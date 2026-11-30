@@ -8,6 +8,7 @@ import {
   type DatasetListResponse,
   type DatasetVersionItem,
   type DatasetVersionListResponse,
+  type DatasetVersionUsageResponse,
   fetchDatasets,
   type UpdateDatasetRequest,
 } from "@/lib/api/services/fetch-datasets";
@@ -76,6 +77,18 @@ export function useDatasetVersionsQuery(
   return useApiQuery(
     projectKeys.datasetVersions(projectId, datasetId, params),
     (signal) => fetchDatasets.getVersions(projectId, datasetId, params, signal),
+    { ...options, enabled: Boolean(projectId && datasetId) && (options?.enabled ?? true) },
+  );
+}
+/** Which research runs used each version of the dataset; read-only. */
+export function useDatasetVersionUsageQuery(
+  projectId: string,
+  datasetId: string,
+  options?: ApiQueryOptions<DatasetVersionUsageResponse>,
+) {
+  return useApiQuery(
+    [...projectKeys.dataset(projectId, datasetId), "version-usage"],
+    (signal) => fetchDatasets.getVersionUsage(projectId, datasetId, signal),
     { ...options, enabled: Boolean(projectId && datasetId) && (options?.enabled ?? true) },
   );
 }

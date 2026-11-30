@@ -116,6 +116,23 @@ export interface DatasetPreviewData {
   detection_status: "ready" | "off";
 }
 export type DatasetVersionListResponse = ApiResult<DatasetVersionItem[]>;
+
+/** A research run that used a dataset version as its analysis or validation data. */
+export interface DatasetVersionRun {
+  id: string;
+  status: string;
+  label: string | null;
+  role: "analysis" | "validation";
+  created_at: string;
+}
+
+/** How many runs used one version, and the most recent of them. */
+export interface DatasetVersionUsage {
+  version_id: string;
+  run_count: number;
+  runs: DatasetVersionRun[];
+}
+export type DatasetVersionUsageResponse = ApiResult<DatasetVersionUsage[]>;
 export type DatasetVersionDetailResponse = ApiResult<DatasetVersionItem>;
 
 const datasetsPath = (projectId: string) => `${projectPath(projectId)}/datasets`;
@@ -190,6 +207,18 @@ export const fetchDatasets = {
     const response = await apiService.get<DatasetVersionListResponse>(
       `${datasetPath(projectId, datasetId)}/versions`,
       params,
+      { signal },
+    );
+    return response.data;
+  },
+  getVersionUsage: async (
+    projectId: string,
+    datasetId: string,
+    signal?: AbortSignal,
+  ): Promise<DatasetVersionUsageResponse> => {
+    const response = await apiService.get<DatasetVersionUsageResponse>(
+      `${datasetPath(projectId, datasetId)}/versions/usage`,
+      undefined,
       { signal },
     );
     return response.data;

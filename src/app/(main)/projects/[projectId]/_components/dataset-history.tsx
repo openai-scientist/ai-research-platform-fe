@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
+import { useDatasetVersionUsageQuery, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { formatSize, timeAgo } from "./dataset-format";
+import { VersionHash, VersionRuns, VersionUploader } from "./dataset-version-integrity";
 import { LoadMore } from "./workspace-ui";
 
 /** What changed from the version before: rows gained or lost, columns added or dropped. */
@@ -56,6 +57,8 @@ export function DatasetHistory({
 }) {
   const query = useInfiniteDatasetVersions(projectId, dataset.id, { enabled: open });
   const versions = query.versions;
+  const usage = useDatasetVersionUsageQuery(projectId, dataset.id, { enabled: open });
+  const usageOf = (id: string) => usage.data?.data.find((item) => item.version_id === id);
   const latestId = dataset.latest_version?.id;
 
   return (
@@ -138,6 +141,13 @@ export function DatasetHistory({
                         {version.row_count.toLocaleString("en-US")} rows · {version.column_names.length} columns ·{" "}
                         {formatSize(version.size_bytes)}
                       </p>
+                      <VersionUploader
+                        projectId={projectId}
+                        userId={version.created_by_user_id}
+                        createdAt={version.created_at}
+                      />
+                      <VersionHash hash={version.sha256} />
+                      <VersionRuns projectId={projectId} usage={usageOf(version.id)} />
                       {delta.length > 0 && (
                         <ul className="mt-0.5 flex flex-wrap gap-1" aria-label="Changes from the version before">
                           {delta.map((item) => (
