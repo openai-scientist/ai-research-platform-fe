@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 import Link from "next/link";
 
-import { History, RefreshCw } from "lucide-react";
+import { Download, History, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -13,7 +13,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useInfinityScroll } from "@/hooks/use-infinity-scroll";
+import { useMembersQuery } from "@/hooks/use-members-query";
 import { workspaceKeys } from "@/lib/api/query-keys";
 import {
   type ActivityCategory,
@@ -27,6 +29,7 @@ import { getInitials } from "@/lib/utils";
 
 import { ActivityDateFilters, type ActivityDates } from "./activity-date-filters";
 import { projectDayBoundary } from "./activity-date-range";
+import { saveProjectFile } from "./project-file-download";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
 
 const CATEGORIES: Record<ActivityCategory, string> = {
@@ -73,6 +76,7 @@ export const ACTIONS: Record<string, string> = {
   "member.joined": "joined the project",
   "member.role_changed": "changed a member's role",
   "member.removed": "removed a member",
+  "member.left": "left the project",
   "project.ownership_transferred": "transferred project ownership",
   "settings.updated": "changed project settings",
   "project.updated": "updated the project",
@@ -121,6 +125,8 @@ export function WorkspaceActivity({
   hideTitle?: boolean;
 }) {
   const [category, setCategory] = useState<ActivityCategory | "all">("all");
+  const [actor, setActor] = useState("all");
+  const [action, setAction] = useState("all");
   const [dates, setDates] = useState<ActivityDates>({});
   const dateParams = useMemo(
     () => ({
@@ -130,9 +136,24 @@ export function WorkspaceActivity({
     }),
     [dates.from, dates.to, timezone],
   );
+  const filters = useMemo<Omit<ActivityParams, "limit" | "offset">>(
+    () => ({
+      ...dateParams,
+      ...(category === "all" ? {} : { category }),
+      ...(actor === "all" ? {} : { actor }),
+      ...(action === "all" ? {} : { action }),
+    }),
+    [dateParams, category, actor, action],
+  );
+  const people = useMembersQuery(projectId, { limit: 100 });
+  const actions = useApiQuery([...workspaceKeys.activity(projectId), "actions"], (signal) =>
+    fetchWorkspaceSettings.activityActions(projectId, signal),
+  );
+  const exportCsv = useApiMutation(() => fetchWorkspaceSettings.exportActivity(projectId, filters));
+  const filtered = Object.keys(filters).length > 0;
   const query = useInfinityScroll<ProjectActivity, ActivityParams>({
     queryKey: workspaceKeys.activity(projectId),
-    filters: { ...dateParams, ...(category === "all" ? {} : { category }) },
+    filters,
     pageSize: 50,
     fetchPage: (params, signal) => fetchWorkspaceSettings.activity(projectId, params, signal),
   });
@@ -143,6 +164,8 @@ export function WorkspaceActivity({
     day: "numeric",
   });
   const time = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "2-digit", minute: "2-digit" });
+  const failed = !query.isPending && query.isError && !query.data;
+  const settled = !query.isPending && !failed;
   const groups = new Map<string, ProjectActivity[]>();
   for (const event of query.items) {
     const day = formatter.format(new Date(event.created_at));
@@ -161,10 +184,26 @@ export function WorkspaceActivity({
             <p className="text-muted-foreground text-sm">Recorded activity in this project · {timezone}</p>
           </div>
         )}
-        <Button variant="outline" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
-          <RefreshCw data-icon="inline-start" />
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={exportCsv.isPending || query.items.length === 0}
+            onClick={async () => {
+              const file = await exportCsv.mutateAsync().catch(() => null);
+              if (!file) return;
+              saveProjectFile(file, "activity.csv");
+              toast.success(filtered ? "Filtered activity exported." : "Activity exported.");
+            }}
+          >
+            <Download data-icon="inline-start" />
+            Export CSV
+          </Button>
+          <Button variant="outline" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
+            <RefreshCw data-icon="inline-start" />
+            Refresh
+          </Button>
+        </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-muted-foreground text-sm">
@@ -181,6 +220,38 @@ export function WorkspaceActivity({
               setDates(next);
             }}
           />
+          <Select value={actor} onValueChange={setActor}>
+            <SelectTrigger aria-label="Filter by person" className="w-full sm:w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">Everyone</SelectItem>
+                {(people.data?.data ?? [])
+                  .filter((member) => member.status === "active")
+                  .map((member) => (
+                    <SelectItem key={member.user_id} value={member.user_id}>
+                      {member.display_name?.trim() || member.email}
+                    </SelectItem>
+                  ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Select value={action} onValueChange={setAction}>
+            <SelectTrigger aria-label="Filter by action" className="w-full sm:w-48">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">Any action</SelectItem>
+                {(actions.data?.data ?? []).map((item) => (
+                  <SelectItem key={item.action} value={item.action}>
+                    {item.summary.charAt(0).toUpperCase() + item.summary.slice(1)}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
           <Select value={category} onValueChange={(value) => setCategory(value as ActivityCategory | "all")}>
             <SelectTrigger aria-label="Filter activity" className="w-full sm:w-44">
               <SelectValue />
@@ -198,11 +269,9 @@ export function WorkspaceActivity({
           </Select>
         </div>
       </div>
-      {query.isPending ? (
-        <WorkspaceSettingsLoading />
-      ) : query.isError && !query.data ? (
-        <WorkspaceSettingsReload pending={query.isFetching} onReload={() => void query.refetch()} />
-      ) : query.items.length === 0 ? (
+      {query.isPending && <WorkspaceSettingsLoading />}
+      {failed && <WorkspaceSettingsReload pending={query.isFetching} onReload={() => void query.refetch()} />}
+      {settled && query.items.length === 0 && (
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -210,15 +279,15 @@ export function WorkspaceActivity({
             </EmptyMedia>
             <EmptyTitle>No recorded activity</EmptyTitle>
             <EmptyDescription>
-              {dates.from || dates.to
-                ? "No recorded events match these date filters. Try another date range or clear the dates."
-                : category === "all"
-                  ? "Activity will appear here as project events are recorded. Older events may not have been captured."
-                  : "No recorded events match this category."}
+              {filtered
+                ? "No recorded events match these filters. Try another person, action or date range."
+                : "Activity will appear here as project events are recorded. Older events may not have been captured."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
-      ) : (
+      )}
+      {settled &&
+        query.items.length > 0 &&
         Array.from(groups, ([day, events]) => (
           <Card key={day}>
             <CardHeader>
@@ -275,8 +344,7 @@ export function WorkspaceActivity({
               </ol>
             </CardContent>
           </Card>
-        ))
-      )}
+        ))}
       {query.hasNextPage && (
         <Button variant="outline" disabled={query.isFetching} onClick={() => void query.loadMore()}>
           {query.isFetchingNextPage ? "Loading…" : "Load more activity"}

@@ -60,6 +60,8 @@ function describe(item: AuditItem, person: People): { verb: string; object?: str
         : { verb: "added", object: person(details.user_id), tail: role && `as ${role}` };
     case "project.member_role_changed":
       return { verb: "changed the role of", object: person(details.user_id), tail: role && `to ${role}` };
+    case "project.member_left":
+      return { verb: "left the project" };
     case "project.member_revoked":
       return { verb: "removed", object: person(details.user_id), tail: "from the project" };
     case "dataset.created":

@@ -1,15 +1,33 @@
 import type { ApiResult, RequestParams } from "@/types/api";
 
 import apiService from "../core";
-import { projectPath } from "../request";
+import { projectPath, requestDownload } from "../request";
+import type { FileDownload } from "../types";
 
 export type ActivityCategory = "research" | "data" | "members" | "settings";
 export interface ActivityParams extends RequestParams {
   category?: ActivityCategory;
+  /** The user who did it. */
+  actor?: string;
+  /** An action code from `activityActions`. */
+  action?: string;
   from?: string;
   to?: string;
   limit?: number;
   offset?: number;
+}
+/** The filters of the activity feed as a query string; paging is left out, an export is not paged. */
+export function activityQueryString(params: ActivityParams): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && key !== "limit" && key !== "offset") query.set(key, String(value));
+  }
+  return query.toString();
+}
+export interface ActivityAction {
+  action: string;
+  summary: string;
+  category: ActivityCategory;
 }
 export interface ProjectActivity {
   id: string;
@@ -106,6 +124,19 @@ export const fetchWorkspaceSettings = {
       signal,
     });
     return response.data;
+  },
+  activityActions: async (projectId: string, signal?: AbortSignal) => {
+    const response = await apiService.get<ApiResult<ActivityAction[]>>(
+      `${projectPath(projectId)}/activity/actions`,
+      undefined,
+      { signal },
+    );
+    return response.data;
+  },
+  /** The filtered activity as a CSV file. */
+  exportActivity: (projectId: string, params: ActivityParams = {}, signal?: AbortSignal): Promise<FileDownload> => {
+    const text = activityQueryString(params);
+    return requestDownload(`${projectPath(projectId)}/activity/export${text ? `?${text}` : ""}`, signal);
   },
   usage: async (projectId: string, month?: string, signal?: AbortSignal) => {
     const response = await apiService.get<ApiResult<SpendingUsage>>(

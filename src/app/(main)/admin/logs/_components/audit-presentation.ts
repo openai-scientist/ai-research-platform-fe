@@ -17,6 +17,7 @@ export const actionLabels: Record<string, string> = {
   "project.member_added": "Project member added",
   "project.member_role_changed": "Member role changed",
   "project.member_revoked": "Project member removed",
+  "project.member_left": "Project member left",
   "dataset.created": "Dataset created",
   "dataset.updated": "Dataset updated",
   "dataset.version_added": "Dataset version added",
