@@ -297,7 +297,7 @@ export function DatasetLibrary({
             <TableHead className="hidden w-16 md:table-cell">Rows</TableHead>
             <TableHead className="hidden w-20 md:table-cell">Size</TableHead>
             <TableHead className="hidden w-16 sm:table-cell">Version</TableHead>
-            <TableHead className="w-28">
+            <TableHead className="hidden w-28 sm:table-cell">
               <button
                 type="button"
                 onClick={() => setNewestFirst((value) => !value)}
@@ -430,7 +430,7 @@ export function DatasetLibrary({
                   {version ? `v${version.version_number}` : "—"}
                 </TableCell>
                 <TableCell
-                  className="text-muted-foreground"
+                  className="hidden text-muted-foreground sm:table-cell"
                   title={new Date(dataset.updated_at).toLocaleString("en-US")}
                 >
                   {timeAgo(dataset.updated_at)}
