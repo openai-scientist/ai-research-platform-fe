@@ -12,6 +12,7 @@ import { getAuthenticatedUser } from "@/server/auth";
 import { getWorkspaceProject, getWorkspaceProjects } from "@/server/projects";
 import { getPreference } from "@/server/server-actions";
 
+import { InboxLink } from "../../_components/inbox/inbox-link";
 import { NotificationBell } from "../../_components/notifications/notification-bell";
 import { AccountSwitcher } from "../../dashboard/_components/header/account-switcher";
 import { LayoutControls } from "../../dashboard/_components/header/layout-controls";
@@ -76,6 +77,7 @@ export default async function Layout({
               <span className="truncate font-medium text-sm">{project.name}</span>
             </div>
             <div className="flex items-center gap-2">
+              <InboxLink />
               <NotificationBell />
               <LayoutControls />
               <ThemeSwitcher />

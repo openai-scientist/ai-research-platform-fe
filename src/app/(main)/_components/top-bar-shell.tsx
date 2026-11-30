@@ -9,6 +9,7 @@ import type { AuthUser } from "@/lib/auth/auth-config";
 import { AccountSwitcher } from "../dashboard/_components/header/account-switcher";
 import { LayoutControls } from "../dashboard/_components/header/layout-controls";
 import { ThemeSwitcher } from "../dashboard/_components/header/theme-switcher";
+import { InboxLink } from "./inbox/inbox-link";
 import { NotificationBell } from "./notifications/notification-bell";
 
 export function TopBarShell({
@@ -29,6 +30,7 @@ export function TopBarShell({
             <span className="truncate">{APP_CONFIG.shortName}</span>
           </Link>
           <div className="flex items-center gap-2">
+            <InboxLink />
             <NotificationBell />
             <LayoutControls />
             <ThemeSwitcher />
