@@ -24,6 +24,7 @@ import { useProjectAccess } from "@/hooks/use-project-access";
 import type { InviteCandidate } from "@/lib/api/services/fetch-members";
 import type { ProjectAccessContext } from "@/lib/api/services/fetch-project-access";
 import { PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
+import { formatLifetime } from "@/lib/format-lifetime";
 import { ApiError } from "@/types/api";
 import type { ProjectRole } from "@/types/enums";
 
@@ -151,7 +152,7 @@ export function InviteMemberDialog({
           </Field>
           <p className="text-muted-foreground text-xs">
             {defaults.allowed_domains.length > 0 && `Allowed domains: ${defaults.allowed_domains.join(", ")}. `}
-            Invitations sent now expire in {defaults.effective_ttl_hours} hours, up to the platform maximum.
+            Invitations sent now expire in {formatLifetime(defaults.effective_ttl_hours)}.
           </p>
           <DialogFooter>
             <DialogClose asChild>

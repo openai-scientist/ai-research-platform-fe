@@ -2,104 +2,163 @@
 
 import Link from "next/link";
 
-import { MessageCircleQuestionMark, Upload } from "lucide-react";
+import { MessageCircleQuestionMark, RotateCcw, Upload } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { useApiQuery } from "@/hooks/use-api";
+import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { useManagerResearchQuery } from "@/hooks/use-manager-query";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
+import { workspaceKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
+import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 import { getProjectAccess } from "@/lib/auth/project-access";
+import { ProjectStatus } from "@/types/enums";
 
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
 import { BudgetUsageCard } from "./budget-usage-card";
 import { ExperimentActivityCard } from "./experiment-activity-card";
 import { toManagerDashboard } from "./manager-dashboard-data";
 import { ProjectKpiStrip } from "./project-kpi-strip";
+import { RecentActivityCard } from "./recent-activity-card";
 import { RecentExperimentsCard, WarningsCard } from "./research-highlights";
 import { ResearchLoopCard } from "./research-loop-card";
-import { ResearchPreviewDialog } from "./research-preview";
-import { useProjectPreview } from "./use-project-preview";
-import { OverviewSkeleton } from "./workspace-skeletons";
+import { OverviewBodySkeleton } from "./workspace-skeletons";
 
 export function ProjectOverview({ project: initialProject }: { readonly project: ProjectItem }) {
   const projectQuery = useProjectDetailQuery(initialProject.id);
   const research = useManagerResearchQuery(initialProject.id);
-  const preview = useProjectPreview(initialProject.id);
+  const datasets = useDatasetsQuery(initialProject.id, { limit: 100 }, { silentErrorCodes: ["DATASET_ACCESS_DENIED"] });
   const project = projectQuery.data?.data ?? initialProject;
   const access = getProjectAccess(project.my_role, project.status);
+  // Spending and the activity log are a project manager's; asking for them as a member only fails.
+  const spending = useApiQuery(
+    workspaceKeys.usage(initialProject.id),
+    (signal) => fetchWorkspaceSettings.usage(initialProject.id, undefined, signal),
+    { enabled: access.canAccessSettings },
+  );
   const baseUrl = `/projects/${project.id}`;
   if (!access.canRead) return null;
-  if (research.isPending) return <OverviewSkeleton />;
-  if (!research.data) {
-    return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyTitle>Project overview</EmptyTitle>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button variant="outline" onClick={() => void research.refetch()} disabled={research.isFetching}>
-            Reload overview
+  const canWrite = !projectQuery.isError && access.canWrite;
+  // A completed project can still take data, but a new run needs it reopened first.
+  const completed = project.status === ProjectStatus.Completed;
+  const objective = project.objective ?? project.description ?? "No objective provided.";
+
+  const datasetList = datasets.data?.data;
+  const datasetSummary = datasetList
+    ? { total: datasetList.length, ready: datasetList.filter((dataset) => dataset.latest_version !== null).length }
+    : null;
+  const spendingUsage = spending.isError ? null : spending.data?.data;
+
+  // The heading and actions need only the project, so they show while the runs load.
+  const header = (
+    <div className="flex flex-col items-start justify-between gap-4 lg:flex-row lg:items-end">
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="font-heading text-3xl tracking-tight">{project.name}</h1>
+          <ProjectStatusBadge status={project.status} />
+        </div>
+        <p className="line-clamp-1 max-w-3xl text-muted-foreground text-sm" title={objective}>
+          {objective}
+        </p>
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {canWrite && (
+          <Button asChild variant="outline">
+            <Link prefetch={false} href={`${baseUrl}/datasets#upload-dataset`}>
+              <Upload data-icon="inline-start" />
+              Upload dataset
+            </Link>
           </Button>
-        </EmptyContent>
-      </Empty>
+        )}
+        {canWrite && !completed && (
+          <Button asChild>
+            <Link prefetch={false} href={`${baseUrl}/experiments`}>
+              <MessageCircleQuestionMark data-icon="inline-start" />
+              New research question
+            </Link>
+          </Button>
+        )}
+        {completed && access.canAccessSettings && (
+          <Button asChild>
+            <Link prefetch={false} href={`${baseUrl}/settings?tab=danger`}>
+              <RotateCcw data-icon="inline-start" />
+              Reopen project
+            </Link>
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+
+  if (research.isPending) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <OverviewBodySkeleton />
+      </div>
     );
   }
-  const dashboard = toManagerDashboard(project, research.data, preview.data);
-  const canWrite = !projectQuery.isError && access.canWrite;
+  if (!research.data) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>Project overview</EmptyTitle>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button variant="outline" onClick={() => void research.refetch()} disabled={research.isFetching}>
+              Reload overview
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </div>
+    );
+  }
+  const dashboard = toManagerDashboard(project, research.data);
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col items-start justify-between gap-4 lg:flex-row lg:items-end">
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="font-heading text-3xl tracking-tight">{project.name}</h1>
-            <ProjectStatusBadge status={project.status} />
-            <Badge variant="outline">Sample insights</Badge>
-          </div>
-          <p className="line-clamp-1 max-w-3xl text-muted-foreground text-sm" title={dashboard.objective}>
-            {dashboard.objective}
-          </p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <ResearchPreviewDialog projectId={project.id} canEdit={canWrite} />
-          {canWrite && (
-            <>
-              <Button asChild variant="outline">
-                <Link prefetch={false} href={`${baseUrl}/datasets#upload-dataset`}>
-                  <Upload data-icon="inline-start" />
-                  Upload dataset
-                </Link>
-              </Button>
-              <Button asChild>
-                <Link prefetch={false} href={`${baseUrl}/experiments`}>
-                  <MessageCircleQuestionMark data-icon="inline-start" />
-                  New research question
-                </Link>
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
+      {header}
 
-      <ProjectKpiStrip dashboard={dashboard} />
-
-      <div className="grid gap-4 xl:grid-cols-3">
-        <div className="xl:col-span-2">
-          <ResearchLoopCard dashboard={dashboard} />
-        </div>
-        <WarningsCard baseUrl={baseUrl} warnings={dashboard.warnings} />
-      </div>
+      <ProjectKpiStrip
+        baseUrl={baseUrl}
+        canOpenSettings={access.canAccessSettings}
+        dashboard={dashboard}
+        datasets={datasetSummary}
+        spending={spendingUsage}
+      />
 
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="xl:col-span-2">
           <ExperimentActivityCard activity={dashboard.experimentActivity} />
         </div>
-        <BudgetUsageCard budgets={dashboard.budgets} live />
+        <BudgetUsageCard
+          budgets={dashboard.budgets}
+          latestRun={dashboard.latestRunBudget}
+          live
+          settingsHref={access.canAccessSettings ? `${baseUrl}/settings?tab=spending` : undefined}
+        />
       </div>
 
-      <RecentExperimentsCard baseUrl={baseUrl} experiments={dashboard.recentExperiments} />
+      <div className="grid gap-4 xl:grid-cols-3">
+        <div className="flex flex-col gap-4 xl:col-span-2">
+          <ResearchLoopCard baseUrl={baseUrl} dashboard={dashboard} />
+          <div className="flex-1">
+            <RecentExperimentsCard baseUrl={baseUrl} experiments={dashboard.recentExperiments} />
+          </div>
+        </div>
+        <div className="flex flex-col gap-4">
+          <WarningsCard baseUrl={baseUrl} warnings={dashboard.warnings} />
+          {access.canAccessSettings && (
+            <div className="flex-1">
+              <RecentActivityCard projectId={project.id} canOpenAll />
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -21,6 +21,8 @@ export interface RunSession {
   pipeline: boolean;
   /** When the run was created, ISO 8601. */
   createdAt: string;
+  /** The member who started the run. */
+  startedBy?: string;
   /** Has taken in a live event. Until then its events are history, such as a reload replaying how it ended. */
   followed?: boolean;
   state: RunState;
@@ -173,6 +175,7 @@ export const useRunStudio = create<RunStudioState>()((set, get) => {
           label: run.label ?? labelOf(run.id),
           pipeline,
           createdAt: run.created_at,
+          startedBy: run.created_by_user_id,
           // What the run already says about itself, until its events arrive.
           state: {
             ...initialRunState(run.id),

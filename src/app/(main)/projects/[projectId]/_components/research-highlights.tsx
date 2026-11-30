@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 
 import { cn } from "cn";
-import { ArrowRight, ChevronRight, CircleAlert, Info, OctagonAlert } from "lucide-react";
+import { ArrowRight, ChevronRight, CircleAlert, CircleCheck, Info, OctagonAlert } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,15 +55,17 @@ function ViewAllLink({ href }: { readonly href: string }) {
 
 function HighlightRow({
   badge,
+  href,
   meta,
   title,
 }: {
   readonly badge: ReactNode;
+  readonly href?: string;
   readonly meta: string;
   readonly title: string;
 }) {
-  return (
-    <li className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+  const content = (
+    <>
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium text-sm" title={title}>
           {title}
@@ -71,6 +73,21 @@ function HighlightRow({
         <p className="text-muted-foreground text-xs">{meta}</p>
       </div>
       {badge}
+    </>
+  );
+  return (
+    <li className="py-1 first:pt-0 last:pb-0">
+      {href ? (
+        <Link
+          prefetch={false}
+          href={href}
+          className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {content}
+        </Link>
+      ) : (
+        <div className="flex items-center gap-3 py-2">{content}</div>
+      )}
     </li>
   );
 }
@@ -90,7 +107,8 @@ export function RecentExperimentsCard({
           <HighlightRow
             key={experiment.id}
             title={experiment.title}
-            meta={`${experiment.id} · ${experiment.updatedAt}`}
+            href={experiment.href}
+            meta={`${experiment.id.length > 12 ? `Run ${experiment.id.slice(0, 8)}` : experiment.id} · ${experiment.updatedAt}`}
             badge={<StateBadge label={experiment.state} />}
           />
         ))}
@@ -102,37 +120,44 @@ export function RecentExperimentsCard({
 export function WarningsCard({
   baseUrl,
   warnings,
-  live,
 }: {
   readonly baseUrl: string;
   readonly warnings: ProjectDashboard["warnings"];
-  readonly live?: boolean;
 }) {
-  const sortedWarnings = [...warnings].sort(
+  const allWarnings = [...warnings].sort(
     (a, b) => severityOrder.indexOf(a.severity) - severityOrder.indexOf(b.severity),
   );
+  // Few rows keep the column beside "Current research" level with it; the rest are one click away.
+  const sortedWarnings = allWarnings.slice(0, MAX_ITEMS);
+  const hidden = allWarnings.length - sortedWarnings.length;
 
   return (
     <SectionCard
-      title="Warnings"
-      description={live ? undefined : `${warnings.length} unresolved`}
-      className="h-full"
+      title="Needs attention"
+      description={warnings.length === 0 ? undefined : `${warnings.length} to look at`}
+      action={hidden > 0 ? <ViewAllLink href={`${baseUrl}/experiments`} /> : undefined}
       contentClassName="flex flex-1 flex-col"
     >
       {sortedWarnings.length === 0 ? (
-        <p className="m-auto text-muted-foreground text-sm">
-          {live ? "Warning details are not available yet." : "No unresolved warnings."}
-        </p>
+        <div className="flex items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+            <CircleCheck className="size-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="font-medium text-sm">All runs are on track</p>
+            <p className="text-muted-foreground text-xs">None is paused, waiting for a review or failing.</p>
+          </div>
+        </div>
       ) : (
         <ul className="-mx-2 flex flex-col gap-1">
           {sortedWarnings.map((warning) => {
             const { className, icon: Icon } = severityStyles[warning.severity];
 
             return (
-              <li key={warning.title}>
+              <li key={`${warning.source}-${warning.title}`}>
                 <Link
                   prefetch={false}
-                  href={`${baseUrl}/${warning.section}`}
+                  href={warning.href ?? `${baseUrl}/${warning.section}`}
                   className="group flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", className)}>

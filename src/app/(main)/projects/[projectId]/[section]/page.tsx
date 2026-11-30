@@ -35,7 +35,8 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
     redirect(`/projects/${project.id}/settings?tab=access`);
   }
 
-  const header = <SectionHeader section={section} />;
+  const readOnly = !getProjectAccess(project.my_role, project.status).canWrite;
+  const header = <SectionHeader section={section} readOnly={readOnly} />;
 
   return (
     <div className="flex flex-col gap-6">

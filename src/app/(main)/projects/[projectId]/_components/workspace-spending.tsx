@@ -4,17 +4,16 @@ import { useState } from "react";
 
 import { RefreshCw } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useApiQuery } from "@/hooks/use-api";
 import { workspaceKeys } from "@/lib/api/query-keys";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 
 import { SettingsSpending } from "./settings-system";
+import { BudgetMeter, RunTokens } from "./spending-charts";
 import { WorkspaceMonthPicker } from "./workspace-month-picker";
 import { workspaceMonth } from "./workspace-settings-format";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
@@ -80,16 +79,11 @@ export function WorkspaceSpending({
         ) : (
           <>
             {usage.coverage.status !== "complete" && (
-              <div className="flex flex-col items-start gap-2">
-                <Badge variant="outline">
-                  {usage.coverage.status === "partial" ? "Incomplete usage" : "Usage unavailable"}
-                </Badge>
-                <p className="max-w-prose text-muted-foreground text-sm">
-                  {usage.coverage.status === "partial"
-                    ? "Some usage is not recorded yet. Reported tokens are a minimum, and remaining budget cannot be determined."
-                    : "No usage records are available for this month. Usage before the ledger was enabled is not reconstructed."}
-                </p>
-              </div>
+              <p className="max-w-prose text-muted-foreground text-sm">
+                {usage.coverage.status === "partial"
+                  ? "Some usage is not recorded yet, so totals are a minimum."
+                  : "No usage records are available for this month."}
+              </p>
             )}
             <div className="grid gap-4 sm:grid-cols-3">
               {[
@@ -104,19 +98,12 @@ export function WorkspaceSpending({
                 {
                   label: "Budget remaining",
                   value: tokens(budget?.remaining ?? null),
-                  hint: !budget
-                    ? "No historical budget snapshot"
-                    : !budget.capped
-                      ? "No monthly limit set"
-                      : `Limit: ${tokens(budget.token_limit)} tokens`,
+                  hint: budget?.capped ? "" : "No monthly limit set",
                 },
                 {
                   label: "Average tokens per run",
                   value: tokens(usage.totals.average_tokens_per_run),
-                  hint:
-                    usage.coverage.status === "partial"
-                      ? "Based on recorded usage only"
-                      : "Runs with recorded model usage",
+                  hint: "",
                 },
               ].map((metric) => (
                 <Card key={metric.label}>
@@ -127,52 +114,18 @@ export function WorkspaceSpending({
                     </CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <p className="text-muted-foreground text-xs">{metric.hint}</p>
+                    {metric.hint && <p className="text-muted-foreground text-xs">{metric.hint}</p>}
                   </CardContent>
                 </Card>
               ))}
             </div>
             {budget && (
-              <Card>
-                <CardHeader>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <CardTitle>Monthly budget</CardTitle>
-                    <Badge variant={budget.status === "exceeded" ? "destructive" : "secondary"}>
-                      {BUDGET_LABELS[budget.status]}
-                    </Badge>
-                  </div>
-                  <CardDescription>
-                    {budget.capped
-                      ? `${tokens(usage.totals.tokens)} tokens recorded · ${tokens(budget.token_limit)} limit`
-                      : "Research runs have no project monthly spending limit."}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-3">
-                  {budget.used_percent !== null && (
-                    <>
-                      <Progress
-                        value={Math.min(100, Math.max(0, budget.used_percent))}
-                        aria-label="Monthly budget used"
-                      />
-                      <p className="text-muted-foreground text-xs">
-                        {budget.used_percent.toFixed(1)}% used · Warning at {budget.warning_percent}%
-                      </p>
-                    </>
-                  )}
-                  {budget.capped && (
-                    <p className="text-muted-foreground text-sm">
-                      {budget.reason_code === "PAUSE_TREATED_AS_STOP"
-                        ? "The saved pause policy is treated as stop. Choose a supported policy below."
-                        : budget.at_limit === "notify"
-                          ? "Notify only: reaching the limit does not stop research runs."
-                          : budget.enforced
-                            ? "Soft cap: new runs and supported continuation actions are blocked at the limit. Work already sent to the engine may still incur costs."
-                            : "This budget policy is not currently enforced."}
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
+              <BudgetMeter
+                usage={usage}
+                statusLabel={budget.status === "unknown" ? null : BUDGET_LABELS[budget.status]}
+              />
             )}
+            <RunTokens projectId={projectId} usage={usage} />
             <Card>
               <CardHeader>
                 <CardTitle>Usage by model</CardTitle>

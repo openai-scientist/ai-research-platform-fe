@@ -289,34 +289,6 @@ function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boo
           </p>
         </SettingsRow>
       </SettingsGroup>
-      <SettingsGroup title="Copy and export">
-        <SettingsRow label="Export" hint="Download the saved project details and settings as JSON." inline>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              const file = new Blob([JSON.stringify({ project, settings: settings.snapshot }, null, 2)], {
-                type: "application/json",
-              });
-              const url = URL.createObjectURL(file);
-              const link = document.createElement("a");
-              link.href = url;
-              link.download = "project-settings.json";
-              link.click();
-              setTimeout(() => URL.revokeObjectURL(url), 0);
-              toast.success("Project settings exported.");
-            }}
-          >
-            Export settings
-          </Button>
-        </SettingsRow>
-        <SettingsRow label="Duplicate" hint="Project duplication is not available from the backend yet." inline>
-          <Button type="button" variant="outline" size="sm" disabled>
-            Duplicate
-          </Button>
-        </SettingsRow>
-      </SettingsGroup>
       <SaveBar dirty={dirty || prefs.dirty} pending={settings.pending} form="settings-general" onDiscard={discard} />
     </fieldset>
   );
@@ -367,6 +339,10 @@ function TabLink({ id, label, active }: { id: Tab; label: string; active: boolea
 function SettingsContent({ workspace }: { workspace: WorkspaceProps }) {
   const { project, snapshot } = useProjectSettings();
   const archived = project.status === ProjectStatus.Archived;
+  // The project's own time zone once the Platform applies it; until then the day starts where the reader is.
+  const activityTimezone = snapshot.capabilities["general.timezone"]?.supported
+    ? String(snapshot.sections.general.timezone ?? "UTC")
+    : Intl.DateTimeFormat().resolvedOptions().timeZone;
   const requested = useSearchParams().get("tab");
   // A tab made only of settings the Platform does not apply yet is left out, and its link opens General.
   const groups = GROUPS.map((group) => ({
@@ -463,7 +439,7 @@ function SettingsContent({ workspace }: { workspace: WorkspaceProps }) {
             <WorkspaceSpending
               key={project.id}
               projectId={project.id}
-              timezone={String(snapshot.sections.general.timezone ?? "UTC")}
+              timezone={activityTimezone}
               readOnly={archived}
             />
           )}
@@ -475,11 +451,7 @@ function SettingsContent({ workspace }: { workspace: WorkspaceProps }) {
             />
           )}
           {tab === "activity" && (
-            <WorkspaceActivity
-              key={project.id}
-              projectId={project.id}
-              timezone={String(snapshot.sections.general.timezone ?? "UTC")}
-            />
+            <WorkspaceActivity key={project.id} projectId={project.id} timezone={activityTimezone} />
           )}
           {tab === "danger" && <SettingsDangerZone project={project} userId={workspace.userId} />}
         </div>

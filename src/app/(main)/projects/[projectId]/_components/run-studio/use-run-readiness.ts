@@ -46,7 +46,8 @@ export function useRunReadiness(projectId: string, enabled = true): Readiness {
   const spending = useApiQuery(
     workspaceKeys.usage(projectId),
     (signal) => fetchWorkspaceSettings.usage(projectId, undefined, signal),
-    { enabled },
+    // Spending is a manager's page; the budget row is left out for everyone else.
+    { enabled: enabled && manager },
   );
   const limited = settings.data?.data.capabilities["runs.concurrent"]?.supported === true;
   const runs = useRunsQuery(projectId, { limit: 50 }, { enabled: enabled && limited });
@@ -90,6 +91,9 @@ export function useRunReadiness(projectId: string, enabled = true): Readiness {
           unit: "tokens",
           enforced: Boolean(budget?.enforced),
           exceeded: budget?.status === "exceeded",
+          limit: budget?.token_limit ?? null,
+          used: data.totals.tokens,
+          warnPercent: budget?.warning_percent,
         };
       }),
       activeRuns: fact(runs, ({ data }) => data.filter((run) => isActiveRun(run.status)).length),

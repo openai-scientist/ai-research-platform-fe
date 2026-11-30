@@ -1,0 +1,103 @@
+"use client";
+
+import Link from "next/link";
+
+import { cn } from "cn";
+import { formatDistanceToNow } from "date-fns";
+import { ArrowRight } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useApiQuery } from "@/hooks/use-api";
+import { workspaceKeys } from "@/lib/api/query-keys";
+import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
+
+import { SectionCard } from "../../../admin/_components/admin-primitives";
+import { ACTIONS, resourceHref } from "./workspace-activity";
+
+const LIMIT = 6;
+
+const CATEGORY_DOT: Record<string, string> = {
+  research: "bg-blue-500",
+  data: "bg-violet-500",
+  members: "bg-emerald-500",
+  settings: "bg-amber-500",
+};
+
+/** The latest recorded events of the project, with a link to the full list for those who may open it. */
+export function RecentActivityCard({
+  projectId,
+  canOpenAll,
+}: {
+  readonly projectId: string;
+  readonly canOpenAll: boolean;
+}) {
+  const query = useApiQuery([...workspaceKeys.activity(projectId), "recent"], (signal) =>
+    fetchWorkspaceSettings.activity(projectId, { limit: LIMIT }, signal),
+  );
+  const events = query.data?.data ?? [];
+
+  return (
+    <SectionCard
+      title="Recent activity"
+      action={
+        canOpenAll ? (
+          <Button asChild variant="ghost" size="sm">
+            <Link prefetch={false} href={`/projects/${projectId}/settings?tab=activity`}>
+              View all
+              <ArrowRight data-icon="inline-end" />
+            </Link>
+          </Button>
+        ) : undefined
+      }
+      className="h-full"
+    >
+      {query.isPending ? (
+        <div className="flex flex-col gap-3" aria-busy="true">
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
+        </div>
+      ) : events.length === 0 ? (
+        <p className="text-muted-foreground text-sm">
+          {query.isError ? "Recent activity is not available right now." : "Nothing has happened in this project yet."}
+        </p>
+      ) : (
+        <ul className="divide-y">
+          {events.map((event) => {
+            const href = resourceHref(event);
+            const what = ACTIONS[event.action] ?? event.summary;
+            return (
+              <li key={event.id} className="flex flex-col gap-0.5 py-2.5 first:pt-0 last:pb-0">
+                <p className="flex items-center gap-2 truncate text-sm" title={`${event.actor.display_name} ${what}`}>
+                  <span
+                    aria-hidden="true"
+                    className={cn("size-2 shrink-0 rounded-full", CATEGORY_DOT[event.category] ?? "bg-slate-400")}
+                  />
+                  <span className="truncate">
+                    <span className="font-medium">{event.actor.display_name}</span> {what}
+                  </span>
+                </p>
+                <p className="flex items-center gap-1.5 truncate pl-4 text-muted-foreground text-xs">
+                  <span>{formatDistanceToNow(new Date(event.created_at), { addSuffix: true })}</span>
+                  {event.resource.available && event.resource.display_name && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      {href ? (
+                        <Link prefetch={false} href={href} className="truncate underline-offset-2 hover:underline">
+                          {event.resource.display_name}
+                        </Link>
+                      ) : (
+                        <span className="truncate">{event.resource.display_name}</span>
+                      )}
+                    </>
+                  )}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </SectionCard>
+  );
+}

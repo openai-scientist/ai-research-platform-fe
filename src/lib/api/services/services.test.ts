@@ -167,6 +167,13 @@ const contracts: Contract[] = [
     signal,
   },
   {
+    name: "delete several datasets",
+    method: "post",
+    url: `${project}/datasets/bulk-delete`,
+    call: () => fetchDatasets.bulkRemove(p, ["dataset/1", "dataset/2"]),
+    body: { dataset_ids: ["dataset/1", "dataset/2"] },
+  },
+  {
     name: "dataset detail",
     method: "get",
     url: `${project}/datasets/dataset%2F1`,
@@ -581,6 +588,21 @@ describe("API service contracts", () => {
         ? `${run}/artifacts/artifact%2F1/download`
         : `${project}/datasets/dataset%2F1/versions/version%2F1/download`,
     );
+  });
+
+  it("downloads several datasets as one zip with a POST", async () => {
+    const blob = new Blob(["zip"], { type: "application/zip" });
+    adapter.mockImplementation(async (config) =>
+      respond(config, blob, 200, {
+        "content-disposition": 'attachment; filename="datasets-2.zip"',
+        "content-type": "application/zip",
+      }),
+    );
+    const result = await fetchDatasets.bulkDownload(p, ["dataset/1", "dataset/2"], signal);
+    expect(result).toEqual({ blob, filename: "datasets-2.zip", contentType: "application/zip" });
+    expect(adapter.mock.calls[0][0]).toMatchObject({ responseType: "blob", signal, method: "post" });
+    expect(adapter.mock.calls[0][0].url).toBe(`${project}/datasets/bulk-download`);
+    expect(JSON.parse(String(adapter.mock.calls[0][0].data))).toEqual({ dataset_ids: ["dataset/1", "dataset/2"] });
   });
 
   it("enum values serialize to the exact backend values", () => {

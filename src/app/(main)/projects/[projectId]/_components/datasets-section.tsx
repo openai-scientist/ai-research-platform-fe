@@ -10,8 +10,12 @@ import { DatasetLibrary } from "./dataset-library";
 import { DatasetUpload } from "./dataset-upload";
 import { LoadMore, type WorkspaceProps } from "./workspace-ui";
 
-export function DatasetsSection({ project, canWrite, userId }: WorkspaceProps) {
-  const query = useInfiniteDatasets(project.id);
+export function DatasetsSection({ project, canWrite, canManage, userId }: WorkspaceProps) {
+  const query = useInfiniteDatasets(project.id, {
+    // Other members upload and delete too: look again every so often, and when the tab is back.
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: "always",
+  });
   const [picking, setPicking] = useState(false);
   const hasDatasets = query.datasets.length > 0;
 
@@ -42,6 +46,8 @@ export function DatasetsSection({ project, canWrite, userId }: WorkspaceProps) {
           projectId={project.id}
           datasets={query.datasets}
           canWrite={canWrite}
+          canManage={canManage}
+          userId={userId}
           pending={query.isPending}
           footer={
             query.hasNextPage ? <LoadMore visible pending={query.isFetching} onClick={query.loadMore} /> : undefined

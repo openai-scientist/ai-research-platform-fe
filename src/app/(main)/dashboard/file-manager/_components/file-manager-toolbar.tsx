@@ -1,4 +1,4 @@
-import { ArrowUpDown, Search, SlidersHorizontal } from "lucide-react";
+import { ArrowUpDown, Search, SlidersHorizontal, Tag } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -34,6 +34,8 @@ export type FileManagerToolbarControls = {
   search: { value: string; onChange: (value: string) => void };
   show: { value: string; onChange: (value: string) => void; options: readonly ControlOption[] };
   type: { value: string; onChange: (value: string) => void };
+  /** A second filter by label; left out (or with no options) the submenu is not shown. */
+  tag?: { value: string; onChange: (value: string) => void; options: readonly ControlOption[] };
   sort: { value: string; onChange: (value: string) => void; options: readonly ControlOption[] };
 };
 
@@ -121,6 +123,25 @@ export function FileManagerToolbar({
                   </DropdownMenuGroup>
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
+              {controls?.tag && controls.tag.options.length > 1 && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>
+                    <Tag />
+                    Tag
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent sideOffset={8} className="max-h-72 overflow-y-auto">
+                    <DropdownMenuGroup>
+                      <DropdownMenuRadioGroup value={controls.tag.value} onValueChange={controls.tag.onChange}>
+                        {controls.tag.options.map((option) => (
+                          <DropdownMenuRadioItem key={option.value} value={option.value}>
+                            {option.label}
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger>
                   <ArrowUpDown />

@@ -58,6 +58,12 @@ export function connectionOrigin(version: DatasetVersionItem | null | undefined)
   return version?.source_type === "connection" ? version.source : null;
 }
 
+export interface BulkDeleteResult {
+  deleted: { id: string; name: string }[];
+  /** `code` is NOT_FOUND, DATASET_OWNER_ONLY or DATASET_IN_USE, as for a single delete. */
+  failed: { id: string; name: string | null; code: string; message: string }[];
+}
+
 export interface DatasetItem {
   id: string;
   project_id: string;
@@ -105,6 +111,8 @@ export interface DatasetPreviewData {
   truncated: boolean;
   masking_applied: boolean;
   masked_cells: number;
+  /** True when the project masks personal data; absent from older servers, which cannot reveal it. */
+  masking_available?: boolean;
   detection_status: "ready" | "off";
 }
 export type DatasetVersionListResponse = ApiResult<DatasetVersionItem[]>;
@@ -207,6 +215,17 @@ export const fetchDatasets = {
     versionId: string,
     signal?: AbortSignal,
   ): Promise<FileDownload> => requestDownload(versionDownloadPath(projectId, datasetId, versionId), signal),
+  /** Up to 50 datasets in one zip, the latest version of each. */
+  bulkDownload: (projectId: string, datasetIds: string[], signal?: AbortSignal): Promise<FileDownload> =>
+    requestDownload(`${projectPath(projectId)}/datasets/bulk-download`, signal, { dataset_ids: datasetIds }),
+  /** Deletes what it may and lists what it may not: one dataset's refusal does not stop the others. */
+  bulkRemove: async (projectId: string, datasetIds: string[]): Promise<ApiResult<BulkDeleteResult>> => {
+    const response = await apiService.post<ApiResult<BulkDeleteResult>>(
+      `${projectPath(projectId)}/datasets/bulk-delete`,
+      { dataset_ids: datasetIds },
+    );
+    return response.data;
+  },
   /** Refused with `DATASET_IN_USE` (409) once a research run has used the dataset. */
   remove: async (projectId: string, datasetId: string): Promise<ApiResult<null>> => {
     const response = await apiService.delete<ApiResult<null>>(datasetPath(projectId, datasetId));
@@ -214,10 +233,11 @@ export const fetchDatasets = {
   },
   getVersionDownloadUrl: (projectId: string, datasetId: string, versionId: string): string =>
     downloadUrl(versionDownloadPath(projectId, datasetId, versionId)),
-  preview: async (projectId: string, datasetId: string, versionId: string, signal?: AbortSignal) => {
+  /** `reveal` shows the original values where the project would mask them; the server records it. */
+  preview: async (projectId: string, datasetId: string, versionId: string, signal?: AbortSignal, reveal = false) => {
     const response = await apiService.get<ApiResult<DatasetPreviewData>>(
       `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}/preview`,
-      { limit: 100 },
+      { limit: 100, ...(reveal ? { reveal: true } : {}) },
       { signal },
     );
     return response.data;

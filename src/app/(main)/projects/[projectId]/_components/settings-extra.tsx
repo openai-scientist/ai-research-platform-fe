@@ -1,27 +1,11 @@
 "use client";
 
-import { useState } from "react";
-
-import { FolderGit2, Library, MessageSquare, Webhook } from "lucide-react";
-import { toast } from "sonner";
-
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { useProjectAccess } from "@/hooks/use-project-access";
+import { DATASET_FILE_TYPE_LABELS } from "@/lib/dataset-file";
+import { formatLifetime } from "@/lib/format-lifetime";
 
-import { ChoiceRow, DraftTab, NumberRow, type Option, ServiceRow, SwitchRow, useDraft } from "./settings-kit";
+import { ChoiceRow, DraftTab, NumberRow, type Option, SwitchRow, useDraft } from "./settings-kit";
 import { SettingsGroup, SettingsRow, TagInput } from "./settings-panel";
 
 const ROLE_OPTIONS: Option[] = [
@@ -50,6 +34,17 @@ export function SettingsAccess({
     reviewersSeeData: true,
   });
   const { values: v, set } = draft;
+  const maximumHours = access.context?.invitation?.maximum_ttl_hours;
+  // Only choices the platform can keep. One saved above its ceiling stays listed so the field shows what is saved.
+  const expiryOptions = ["3", "7", "14", "30"]
+    .filter((days) => !maximumHours || Number(days) * 24 <= maximumHours || days === v.expiry)
+    .map((days) => ({
+      value: days,
+      label:
+        maximumHours && Number(days) * 24 > maximumHours
+          ? `${days} days (lasts ${formatLifetime(maximumHours)})`
+          : `${days} days`,
+    }));
 
   return (
     <DraftTab
@@ -90,14 +85,14 @@ export function SettingsAccess({
           field="expiry"
           label="Invitations expire after"
           hint={
-            access.context?.invitation
-              ? `New and renewed invitations currently last ${access.context.invitation.effective_ttl_hours} hours, up to the platform maximum.`
+            maximumHours
+              ? `This platform keeps invitations for at most ${formatLifetime(maximumHours)}; a longer choice would not be reached.`
               : "Applied to new and renewed invitations, up to the platform maximum."
           }
           value={v.expiry}
           onChange={set("expiry")}
           disabled={readOnly}
-          options={["3", "7", "14", "30"].map((days) => ({ value: days, label: `${days} days` }))}
+          options={expiryOptions}
         />
         <SettingsRow
           field="domains"
@@ -482,7 +477,7 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
   );
 }
 
-const FILE_TYPES = ["CSV", "Excel", "Parquet", "JSON"] as const;
+const FILE_TYPES = ["CSV", "Excel", "SPSS", "Stata"] as const;
 
 /** How data comes in, how long it's kept and how it's protected. */
 export function SettingsData({ readOnly }: { readOnly: boolean }) {
@@ -542,13 +537,12 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
                 <Checkbox
                   id={`data-type-${type}`}
                   checked={v.types.includes(type)}
-                  disabled={readOnly || ((type === "Parquet" || type === "JSON") && !v.types.includes(type))}
+                  disabled={readOnly}
                   onCheckedChange={(on) =>
                     set("types")(on ? [...v.types, type] : v.types.filter((existing) => existing !== type))
                   }
                 />
-                {type}
-                {(type === "Parquet" || type === "JSON") && " (unavailable)"}
+                {DATASET_FILE_TYPE_LABELS[type]}
               </label>
             ))}
           </div>
@@ -559,7 +553,7 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
           id="data-pii"
           field="pii"
           label="Detect personal data"
-          hint="Flags names, emails, phone numbers and IDs in new uploads."
+          hint="Finds names, emails, phone numbers and IDs by column header and cell content when a dataset is previewed."
           checked={v.pii}
           onChange={set("pii")}
           disabled={readOnly}
@@ -618,196 +612,10 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
   );
 }
 
-const WEBHOOK_EVENTS = [
+const _WEBHOOK_EVENTS = [
   "Run started",
   "Run needs a decision",
   "Run finished",
   "Paper approved",
   "Dataset uploaded",
 ] as const;
-
-type PreviewWebhook = { id: string; url: string; events: string[] };
-
-function AddWebhook({ disabled, onAdd }: { disabled: boolean; onAdd: (webhook: PreviewWebhook) => void }) {
-  const [open, setOpen] = useState(false);
-  const [url, setUrl] = useState("");
-  const [events, setEvents] = useState<string[]>(["Run finished"]);
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) return;
-        setUrl("");
-        setEvents(["Run finished"]);
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm" disabled={disabled}>
-          Add webhook
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Add webhook</DialogTitle>
-          <DialogDescription>Add a sample endpoint. No requests are sent in this preview.</DialogDescription>
-        </DialogHeader>
-        <form
-          id="add-webhook"
-          noValidate
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (!/^https:\/\/\S+\.\S+/.test(url.trim())) return void toast.error("Enter an https:// address.");
-            if (!events.length) return void toast.error("Pick at least one event.");
-            onAdd({ id: crypto.randomUUID(), url: url.trim(), events });
-            setOpen(false);
-            setUrl("");
-            setEvents(["Run finished"]);
-          }}
-        >
-          <div className="flex flex-col gap-2">
-            <label htmlFor="webhook-url" className="font-medium text-sm">
-              Endpoint
-            </label>
-            <Input
-              id="webhook-url"
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              placeholder="https://example.com/hooks/research"
-              autoComplete="off"
-            />
-          </div>
-          <fieldset className="flex flex-col gap-2.5">
-            <legend className="mb-2 font-medium text-sm">Events</legend>
-            {WEBHOOK_EVENTS.map((name) => (
-              <label
-                key={name}
-                htmlFor={`webhook-${name.replace(/\s+/g, "-").toLowerCase()}`}
-                className="flex items-center gap-2.5 text-sm"
-              >
-                <Checkbox
-                  id={`webhook-${name.replace(/\s+/g, "-").toLowerCase()}`}
-                  checked={events.includes(name)}
-                  onCheckedChange={(on) =>
-                    setEvents((current) => (on ? [...current, name] : current.filter((item) => item !== name)))
-                  }
-                />
-                {name}
-              </label>
-            ))}
-          </fieldset>
-        </form>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline">Cancel</Button>
-          </DialogClose>
-          <Button type="submit" form="add-webhook">
-            Add webhook
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** Services outside the platform that hear from the project or receive its work. */
-export function SettingsIntegrations({ readOnly }: { readOnly: boolean }) {
-  const draft = useDraft("integrations", { connected: [] as string[], webhooks: [] as PreviewWebhook[] });
-  const { values: v, set } = draft;
-  const button = (name: string) => {
-    const connected = v.connected.includes(name);
-    return (
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {connected && <Badge variant="secondary">Connected</Badge>}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={readOnly}
-          onClick={() => {
-            set("connected")(connected ? v.connected.filter((item) => item !== name) : [...v.connected, name]);
-          }}
-        >
-          {connected ? "Disconnect" : "Connect"}
-        </Button>
-      </div>
-    );
-  };
-
-  return (
-    <DraftTab
-      id="integrations"
-      title="Integrations"
-      what="integrations"
-      dirty={draft.dirty}
-      onDiscard={draft.discard}
-      onSave={draft.save}
-    >
-      <SettingsGroup title="Messaging">
-        <ServiceRow
-          icon={MessageSquare}
-          name="Slack"
-          description="Post run updates and review requests to a channel."
-          action={button("Slack")}
-        />
-        <ServiceRow
-          icon={MessageSquare}
-          name="Microsoft Teams"
-          description="Post run updates and review requests to a team."
-          action={button("Microsoft Teams")}
-        />
-      </SettingsGroup>
-      <SettingsGroup title="References and code">
-        <ServiceRow
-          icon={Library}
-          name="Zotero"
-          description="Send each run's reading list to a Zotero collection."
-          action={button("Zotero")}
-        />
-        <ServiceRow
-          icon={Library}
-          name="Mendeley"
-          description="Send each run's reading list to a Mendeley folder."
-          action={button("Mendeley")}
-        />
-        <ServiceRow
-          icon={FolderGit2}
-          name="GitHub"
-          description="Push papers and analysis code to a repository."
-          action={button("GitHub")}
-        />
-      </SettingsGroup>
-      <SettingsGroup title="Webhooks">
-        {v.webhooks.map((webhook) => (
-          <ServiceRow
-            key={webhook.id}
-            icon={Webhook}
-            name={webhook.url}
-            description={webhook.events.join(", ")}
-            action={
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={readOnly}
-                onClick={() => {
-                  set("webhooks")(v.webhooks.filter((item) => item.id !== webhook.id));
-                }}
-              >
-                Remove
-              </Button>
-            }
-          />
-        ))}
-        <ServiceRow
-          icon={Webhook}
-          name={v.webhooks.length ? "Add an endpoint" : "No webhooks yet"}
-          description="Preview event subscriptions for your own service."
-          action={<AddWebhook disabled={readOnly} onAdd={(webhook) => set("webhooks")([...v.webhooks, webhook])} />}
-        />
-      </SettingsGroup>
-    </DraftTab>
-  );
-}

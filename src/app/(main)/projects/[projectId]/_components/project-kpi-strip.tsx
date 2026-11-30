@@ -1,13 +1,20 @@
 import type { ReactNode } from "react";
 
+import Link from "next/link";
+
 import { cn } from "cn";
+import { Database, FlaskConical, type LucideIcon, TriangleAlert, Zap } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import type { SpendingUsage } from "@/lib/api/services/fetch-workspace-settings";
 
 import type { ProjectDashboard } from "./project-dashboard-data";
+import { usageBarClass } from "./usage-tone";
 
 type Segment = { label: string; value: number; className: string; emphasize?: boolean };
+
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
 function SegmentBar({ segments }: { readonly segments: readonly Segment[] }) {
   const total = segments.reduce((sum, segment) => sum + segment.value, 0);
@@ -49,24 +56,47 @@ function SegmentBar({ segments }: { readonly segments: readonly Segment[] }) {
 function KpiCell({
   badge,
   children,
+  href,
+  icon: Icon,
   label,
+  tone,
   unit,
   value,
+  valueClassName,
 }: {
   readonly badge?: ReactNode;
   readonly children: ReactNode;
+  /** The page the cell summarises; the whole cell opens it. */
+  readonly href?: string;
+  readonly icon: LucideIcon;
   readonly label: string;
+  /** Colour classes of the icon tile. */
+  readonly tone: string;
   readonly unit?: string;
   readonly value: string;
+  readonly valueClassName?: string;
 }) {
   return (
-    <Card>
+    <Card className={cn("relative", href && "transition-colors hover:bg-muted/40")}>
+      {href && (
+        <Link
+          prefetch={false}
+          href={href}
+          aria-label={`Open ${label}`}
+          className="absolute inset-0 z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        />
+      )}
       <CardHeader className="rounded-none">
-        <CardTitle className="font-normal text-muted-foreground text-sm">{label}</CardTitle>
+        <CardTitle className="flex items-center gap-2 font-normal text-muted-foreground text-sm">
+          <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-md", tone)}>
+            <Icon className="size-3.5" aria-hidden="true" />
+          </span>
+          {label}
+        </CardTitle>
         {badge && <CardAction>{badge}</CardAction>}
       </CardHeader>
       <CardContent className="flex flex-1 flex-col justify-between gap-4">
-        <p className="text-3xl tabular-nums leading-none tracking-tight">
+        <p className={cn("text-3xl tabular-nums leading-none tracking-tight", valueClassName)}>
           {value}
           {unit && <span className="ml-1 text-base text-muted-foreground">{unit}</span>}
         </p>
@@ -76,102 +106,164 @@ function KpiCell({
   );
 }
 
-const reportBadgeClassNames: Record<ProjectDashboard["report"]["status"], string> = {
-  "Not started": "bg-muted text-muted-foreground",
-  Drafting: "bg-blue-500/10 text-blue-700 dark:text-blue-400",
-  "In review": "bg-amber-500/10 text-amber-700 dark:text-amber-400",
-  Published: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-};
+/** Green from 70 %, amber from 30 %, red below: a rate of 0 must not look like good news. */
+function successClassName(rate: number) {
+  if (rate >= 70) return "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400";
+  if (rate >= 30) return "bg-amber-500/10 text-amber-700 dark:text-amber-400";
+  return "bg-destructive/10 text-destructive";
+}
 
-export function ProjectKpiStrip({ dashboard }: { readonly dashboard: ProjectDashboard }) {
-  const { experimentStats: stats, outcomes, report, warnings } = dashboard;
-  const unavailable = dashboard.live && !dashboard.sampleInsights;
-  const finishedRuns = stats.completed + stats.failed;
-  const successRate = finishedRuns === 0 ? 0 : Math.round((stats.completed / finishedRuns) * 100);
+function spendingBadge(spending: SpendingUsage | null | undefined) {
+  const status = spending?.budget?.status;
+  if (status === "exceeded") return <Badge className="bg-destructive/10 text-destructive">Over limit</Badge>;
+  if (status === "warning") {
+    return <Badge className="bg-amber-500/10 text-amber-700 dark:text-amber-400">Near limit</Badge>;
+  }
+  return undefined;
+}
+
+export function ProjectKpiStrip({
+  baseUrl,
+  canOpenSettings,
+  dashboard,
+  datasets,
+  spending,
+}: {
+  readonly baseUrl: string;
+  /** Only a project manager reaches the settings, so only they get the link to Spending. */
+  readonly canOpenSettings: boolean;
+  readonly dashboard: ProjectDashboard;
+  /** Null while the datasets are not known. */
+  readonly datasets: { total: number; ready: number } | null;
+  /** Undefined while loading, null when the Platform cannot say. */
+  readonly spending: SpendingUsage | null | undefined;
+}) {
+  const { experimentStats: stats, warnings } = dashboard;
+  // Of every run that has ended, however it ended: a stopped run did not complete either.
+  const finishedRuns = stats.completed + stats.failed + (stats.stopped ?? 0);
+  const completedRate = finishedRuns === 0 ? 0 : Math.round((stats.completed / finishedRuns) * 100);
   const warningCount = (severity: ProjectDashboard["warnings"][number]["severity"]) =>
     warnings.filter((warning) => warning.severity === severity).length;
-  const reportPercent = report.sectionsTotal > 0 ? Math.round((report.sectionsDone / report.sectionsTotal) * 100) : 0;
+  const tokens = spending?.totals.tokens ?? null;
+  const budget = spending?.budget ?? null;
+  const usedPercent =
+    budget?.capped && budget.used_percent !== null ? Math.min(100, Math.round(budget.used_percent)) : null;
 
   return (
     <div className="overflow-hidden rounded-xl bg-card shadow-xs ring-1 ring-foreground/10">
-      <div className="grid divide-y *:data-[slot=card]:rounded-none *:data-[slot=card]:ring-0 md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-4">
+      <div
+        className={cn(
+          "grid divide-y *:data-[slot=card]:rounded-none *:data-[slot=card]:ring-0 md:divide-x md:divide-y-0",
+          canOpenSettings ? "md:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3",
+        )}
+      >
         <KpiCell
+          href={`${baseUrl}/experiments`}
+          icon={FlaskConical}
           label="Experiments"
+          tone="bg-blue-500/10 text-blue-600 dark:text-blue-400"
           value={String(stats.total)}
           badge={
             finishedRuns > 0 ? (
-              <Badge className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">{successRate}% success</Badge>
+              <Badge
+                className={successClassName(completedRate)}
+                title="Completed runs out of every run that has ended, including failed and stopped ones."
+              >
+                {completedRate}% completed
+              </Badge>
             ) : undefined
           }
         >
           <SegmentBar
             segments={[
-              { label: "done", value: stats.completed, className: "bg-chart-3" },
-              { label: "running", value: stats.running, className: "bg-chart-1" },
-              { label: "review", value: stats.needsReview, className: "bg-chart-4" },
-              { label: "failed", value: stats.failed, className: "bg-chart-2" },
-            ]}
+              { label: "done", value: stats.completed, className: "bg-emerald-500" },
+              { label: "running", value: stats.running, className: "bg-blue-500" },
+              { label: "review", value: stats.needsReview, className: "bg-amber-500" },
+              { label: "paused", value: stats.paused ?? 0, className: "bg-violet-500" },
+              { label: "failed", value: stats.failed, className: "bg-red-500" },
+              { label: "stopped", value: stats.stopped ?? 0, className: "bg-slate-400" },
+            ].filter((segment) => segment.value > 0 || ["done", "running", "failed"].includes(segment.label))}
           />
         </KpiCell>
 
         <KpiCell
-          label="Official outcomes"
-          value={unavailable ? "—" : String(outcomes.finding + outcomes.negative + outcomes.inconclusive)}
-          badge={dashboard.sampleInsights ? <Badge variant="outline">Sample</Badge> : undefined}
+          href={`${baseUrl}/datasets`}
+          icon={Database}
+          label="Datasets"
+          tone="bg-violet-500/10 text-violet-600 dark:text-violet-400"
+          value={datasets ? String(datasets.total) : "—"}
         >
-          {unavailable ? (
-            <p className="text-muted-foreground text-xs">Outcome details are not available yet.</p>
-          ) : (
+          {datasets ? (
             <SegmentBar
               segments={[
-                { label: "findings", value: outcomes.finding, className: "bg-chart-3" },
-                { label: "negative", value: outcomes.negative, className: "bg-chart-4" },
-                { label: "inconclusive", value: outcomes.inconclusive, className: "bg-chart-1" },
+                { label: "ready", value: datasets.ready, className: "bg-emerald-500" },
+                { label: "no version yet", value: datasets.total - datasets.ready, className: "bg-amber-500" },
               ]}
             />
+          ) : (
+            <p className="text-muted-foreground text-xs">Dataset details are not available yet.</p>
           )}
         </KpiCell>
 
         <KpiCell
-          label="Unresolved warnings"
-          value={unavailable ? "—" : String(warnings.length)}
-          badge={dashboard.sampleInsights ? <Badge variant="outline">Sample</Badge> : undefined}
-        >
-          {unavailable ? (
-            <p className="text-muted-foreground text-xs">Warning details are not available yet.</p>
-          ) : (
-            <SegmentBar
-              segments={[
-                { label: "blocking", value: warningCount("Blocking"), className: "bg-chart-2", emphasize: true },
-                { label: "warning", value: warningCount("Warning"), className: "bg-chart-4" },
-                { label: "info", value: warningCount("Info"), className: "bg-chart-1" },
-              ]}
-            />
-          )}
-        </KpiCell>
-
-        <KpiCell
-          label="Report"
-          value={unavailable ? "—" : `${report.sectionsDone}/${report.sectionsTotal}`}
-          unit={unavailable ? undefined : "sections"}
-          badge={
-            unavailable ? undefined : <Badge className={reportBadgeClassNames[report.status]}>{report.status}</Badge>
+          href={warnings[0]?.href ?? `${baseUrl}/experiments`}
+          icon={TriangleAlert}
+          label="Needs attention"
+          tone={
+            warningCount("Blocking") > 0
+              ? "bg-red-500/10 text-red-600 dark:text-red-400"
+              : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+          }
+          value={String(warnings.length)}
+          valueClassName={
+            warningCount("Blocking") > 0
+              ? "text-red-600 dark:text-red-400"
+              : warnings.length > 0
+                ? "text-amber-600 dark:text-amber-400"
+                : undefined
           }
         >
-          <div className="flex flex-col gap-2">
-            <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-              <div className="h-full rounded-full bg-chart-3" style={{ width: `${reportPercent}%` }} />
-            </div>
-            <p className="truncate text-muted-foreground text-xs">
-              {!unavailable && (
-                <>
-                  <span className="font-medium text-foreground tabular-nums">{reportPercent}%</span> complete ·{" "}
-                </>
-              )}
-              {report.detail}
-            </p>
-          </div>
+          <SegmentBar
+            segments={[
+              { label: "latest failed", value: warningCount("Blocking"), className: "bg-red-500", emphasize: true },
+              { label: "paused", value: warningCount("Warning"), className: "bg-amber-500" },
+              { label: "to review", value: warningCount("Info"), className: "bg-blue-500" },
+            ]}
+          />
         </KpiCell>
+
+        {canOpenSettings && (
+          <KpiCell
+            href={`${baseUrl}/settings?tab=spending`}
+            icon={Zap}
+            label="Tokens this month"
+            tone="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+            value={tokens === null ? "—" : compact.format(tokens)}
+            badge={spendingBadge(spending)}
+          >
+            {usedPercent !== null ? (
+              <div className="flex flex-col gap-2">
+                <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                  <div
+                    className={cn("h-full rounded-full", usageBarClass(usedPercent))}
+                    style={{ width: `${usedPercent}%` }}
+                  />
+                </div>
+                <p className="truncate text-muted-foreground text-xs">
+                  <span className="font-medium text-foreground tabular-nums">{usedPercent}%</span> of the monthly limit
+                </p>
+              </div>
+            ) : (
+              <p className="text-muted-foreground text-xs">
+                {spending === undefined
+                  ? "Loading…"
+                  : tokens === null
+                    ? "Usage is not available yet."
+                    : "No monthly limit is set."}
+              </p>
+            )}
+          </KpiCell>
+        )}
       </div>
     </div>
   );

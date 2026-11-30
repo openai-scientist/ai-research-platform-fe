@@ -187,7 +187,8 @@ const listed = (items: string[]) =>
  * The research case a run starts from, within the backend's limits. Shared by the composer and the dialog; `prefix`
  * keeps the ids of the two forms apart.
  */
-export function useTopicDraft(prefix: string) {
+/** `defaultFields` come from the project (its domain); the person may remove them like any suggestion. */
+export function useTopicDraft(prefix: string, defaultFields: readonly string[] = []) {
   const [topic, setTopic] = useState("");
   const [kind, setKind] = useState<IntentKind | null>(null);
   const [intent, setIntent] = useState("");
@@ -212,7 +213,9 @@ export function useTopicDraft(prefix: string) {
     intent: intent.trim().length < MIN_INTENT,
   };
   const missing = (Object.keys(short) as Need[]).filter((need) => short[need]);
-  const fields = [...new Set([...suggestFields(topic).filter((f) => !removed.includes(f)), ...added])];
+  const fields = [
+    ...new Set([...[...defaultFields, ...suggestFields(topic)].filter((f) => !removed.includes(f)), ...added]),
+  ].slice(0, MAX_FIELDS);
   const addField = () => {
     const field = newField.trim();
     if (!field) return;
@@ -560,6 +563,7 @@ export function StartRunDialog({
   readiness,
   onSeeMissing,
   onStart,
+  defaultFields,
 }: {
   open: boolean;
   onOpenChange(open: boolean): void;
@@ -570,11 +574,13 @@ export function StartRunDialog({
   onSeeMissing(): void;
   /** The dialog shows the start as pending until this settles. */
   onStart(mode: ReviewMode, input: RunInput): void | Promise<void>;
+  /** Research fields the project already names. */
+  defaultFields?: readonly string[];
 }) {
   const [step, setStep] = useState(0);
   const [dir, setDir] = useState(1);
   const [mode, setMode] = useState<ReviewMode>(defaultMode);
-  const draft = useTopicDraft("run");
+  const draft = useTopicDraft("run", defaultFields);
   const [starting, setStarting] = useState(false);
   const blockers = readiness.rows.filter((row) => row.status === "blocked").length;
   const start = async () => {

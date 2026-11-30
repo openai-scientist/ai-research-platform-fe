@@ -35,7 +35,7 @@ const CATEGORIES: Record<ActivityCategory, string> = {
   members: "Members",
   settings: "Settings",
 };
-const ACTIONS: Record<string, string> = {
+export const ACTIONS: Record<string, string> = {
   "run.created": "created a research run",
   "run.completed": "completed a research run",
   "run.failed": "had a research run fail",
@@ -86,7 +86,7 @@ const ACTIONS: Record<string, string> = {
   "integration.auto_disabled": "automatically disabled an integration",
 };
 
-function resourceHref(event: ProjectActivity) {
+export function resourceHref(event: ProjectActivity) {
   const { resource, project_id } = event;
   if (!resource.available || !resource.id) return null;
   const base = `/projects/${encodeURIComponent(project_id)}`;

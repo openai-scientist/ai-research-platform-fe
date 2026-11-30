@@ -171,7 +171,8 @@ export function connectionTarget(connection: ConnectionItem) {
 }
 
 export function connectionSourceLabel(source: ConnectionSource) {
-  if (source.type === "table") return `${source.schema}.${source.name}`;
+  // A file read from Google Drive names the file as both its schema and its table: say it once.
+  if (source.type === "table") return source.schema === source.name ? source.name : `${source.schema}.${source.name}`;
   if (source.type === "timeseries") return source.name;
   return "SELECT query";
 }

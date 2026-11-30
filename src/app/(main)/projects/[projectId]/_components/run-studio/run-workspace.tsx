@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowDown, ArrowLeft, ArrowRight, PanelRight, Pause, Play, Square } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, Eye, PanelRight, Pause, Play, Square } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
@@ -88,6 +88,11 @@ function RunWorkspace({ session }: { session: RunSession }) {
   const { state, runId } = session;
   const closeWorkspace = useRunStudio((s) => s.closeWorkspace);
   const answerGate = useRunStudio((s) => s.answerGate);
+  // A stage gate is answered by a researcher or a project manager; a Reviewer only reads it.
+  const { data: projectData } = useProjectDetailQuery(session.projectId);
+  const canAnswer = Boolean(
+    projectData && getProjectAccess(projectData.data.my_role, projectData.data.status).canWrite,
+  );
   const pause = useRunStudio((s) => s.pause);
   const resume = useRunStudio((s) => s.resume);
   const openFrom = useRunStudio((s) => s.openFrom);
@@ -427,7 +432,25 @@ function RunWorkspace({ session }: { session: RunSession }) {
               </AnimatePresence>
 
               <AnimatePresence>
-                {state.gate && !dropMode && (
+                {state.gate && !canAnswer && (
+                  <motion.div
+                    key="gate-read-only"
+                    initial={{ y: 16, opacity: 0 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    exit={{ y: 16, opacity: 0 }}
+                    role="status"
+                    className="absolute bottom-4 left-1/2 z-10 flex w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 items-start gap-3 rounded-xl bg-card p-4 shadow-lg ring-1 ring-foreground/10"
+                  >
+                    <Eye className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <p className="text-sm">
+                      <span className="font-medium">This run is waiting for a decision.</span>{" "}
+                      <span className="text-muted-foreground">
+                        A researcher or project manager answers it. You have read-only access.
+                      </span>
+                    </p>
+                  </motion.div>
+                )}
+                {state.gate && canAnswer && !dropMode && (
                   <GateSheet
                     key={state.gate.id}
                     gate={state.gate}
@@ -445,7 +468,7 @@ function RunWorkspace({ session }: { session: RunSession }) {
                     pending={answering}
                   />
                 )}
-                {state.gate && dropMode && (
+                {state.gate && canAnswer && dropMode && (
                   <DropBar
                     kept={droppable.length - dropped.length + kept.length}
                     total={droppable.length}

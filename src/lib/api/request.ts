@@ -7,8 +7,12 @@ export const runPath = (projectId: string, runId: string) =>
   `${projectPath(projectId)}/runs/${encodeURIComponent(runId)}`;
 export const downloadUrl = (path: string) => `${getApiBaseUrl()}${path}`;
 
-export async function requestDownload(url: string, signal?: AbortSignal): Promise<FileDownload> {
-  const response = await apiService.get<Blob>(url, undefined, { responseType: "blob", signal });
+/** `body` makes it a POST: a download that names what to send, such as several datasets in one zip. */
+export async function requestDownload(url: string, signal?: AbortSignal, body?: unknown): Promise<FileDownload> {
+  const response =
+    body === undefined
+      ? await apiService.get<Blob>(url, undefined, { responseType: "blob", signal })
+      : await apiService.post<Blob>(url, body, { responseType: "blob", signal });
   const disposition = String(response.headers["content-disposition"] ?? "");
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
   const plain = /filename="([^"]+)"|filename=([^;]+)/i.exec(disposition);

@@ -5,7 +5,6 @@ import { type ReactNode, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { ManagementStatusBadge } from "@/components/management-status-badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -32,6 +31,7 @@ import { fetchProject, type ProjectItem } from "@/lib/api/services/fetch-project
 import { PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { ProjectStatus } from "@/types/enums";
 
+import { ProjectStatusBadge } from "../../_components/project-status-badge";
 import { SettingsGroup, SettingsHeading, SettingsRow } from "./settings-panel";
 import { perform, type SuccessMessage } from "./workspace-ui";
 
@@ -74,7 +74,7 @@ export function StatusRow({ project }: { project: ProjectItem }) {
     <SettingsRow label="Status" hint="Moves forward on its own as data arrives and runs finish.">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:pt-1">
         <div className="flex items-center gap-2.5">
-          <ManagementStatusBadge status={project.status} />
+          <ProjectStatusBadge status={project.status} />
           <span className="text-muted-foreground text-sm">{STATUS_NOTES[project.status]}</span>
         </div>
         {!archived &&

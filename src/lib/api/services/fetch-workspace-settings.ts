@@ -65,7 +65,8 @@ export interface SpendingUsage {
 /** The Platform's limits that hold this project's runs, in tokens (input and output). Read-only, for any member. */
 export interface PlatformLimits {
   /** The Platform settings version these values come from; 0 while the Platform runs on its defaults. */
-  version: number;
+  /** Only a server whose Platform settings are versioned sends it. */
+  version?: number;
   /** The budget a new run starts with when it names none. */
   run_default_token_budget: number;
   /** The most a run may have; a project setting above it is cut to it. */

@@ -7,7 +7,7 @@ import { DATASET_REQUIRED, evaluateReadiness, type ReadinessFacts, type Readines
 const ready: ReadinessFacts = {
   projectId: "p1",
   datasetRequired: false,
-  project: { state: "ready", value: { status: ProjectStatus.DataReady, role: ProjectRole.Researcher } },
+  project: { state: "ready", value: { status: ProjectStatus.DataReady, role: ProjectRole.ProjectManager } },
   datasets: { state: "ready", value: [{ name: "Survey 2024", ready: true, connectionId: null }] },
   unhealthyConnectionIds: { state: "ready", value: [] },
   settings: { state: "ready", value: { model: "default", concurrentLimit: null } },
@@ -141,15 +141,16 @@ describe("evaluateReadiness", () => {
     expect(row(spent(true), "budget")?.actions[0]?.href).toBe("/projects/p1/settings?tab=spending");
   });
 
-  it("sends only a project manager to Spending; a member is told to ask one", () => {
+  it("leaves the budget out for a member, who cannot read the spending", () => {
+    expect(row(asRole(ready, ProjectRole.Researcher), "budget")).toBeUndefined();
+    expect(row(asRole(ready, ProjectRole.Reviewer), "budget")).toBeUndefined();
+  });
+
+  it("shows the budget to a project manager", () => {
     const spent: ReadinessFacts = {
       ...ready,
       spending: { state: "ready", value: { capped: true, remaining: 0, unit: "usd", enforced: true, exceeded: true } },
     };
-    const member = row(asRole(spent, ProjectRole.Researcher), "budget");
-    expect(member?.status).toBe("blocked");
-    expect(member?.actions).toEqual([]);
-    expect(member?.reason.endsWith("Ask a project manager to adjust the budget.")).toBe(true);
     const pm = row(manager(spent), "budget");
     expect(pm?.actions[0]?.label).toBe("Review spending");
     expect(pm?.reason).not.toContain("Ask a project manager");
@@ -163,14 +164,14 @@ describe("evaluateReadiness", () => {
       },
       "budget",
     );
-    expect(unknown?.actions).toEqual([]);
-    expect(unknown?.reason.endsWith("Ask a project manager to adjust the budget.")).toBe(true);
+    expect(unknown?.status).toBe("attention");
+    expect(unknown?.actions[0]?.label).toBe("Review spending");
   });
 
   it("never links a non-manager to Settings, whichever row needs action", () => {
     const worst: ReadinessFacts = {
       ...ready,
-      project: { state: "ready", value: { status: ProjectStatus.Archived, role: ProjectRole.Researcher } },
+      project: { state: "ready", value: { status: ProjectStatus.Archived, role: ProjectRole.ProjectManager } },
       settings: { state: "ready", value: { model: "default", concurrentLimit: 1 } },
       activeRuns: { state: "ready", value: 1 },
       spending: { state: "ready", value: { capped: true, remaining: 0, unit: "usd", enforced: true, exceeded: true } },
@@ -201,7 +202,7 @@ describe("evaluateReadiness", () => {
     });
     expect(evaluateReadiness(limited(1)).canStart).toBe(true);
     expect(evaluateReadiness(limited(2)).canStart).toBe(false);
-    expect(row(limited(2), "capacity")?.actions).toEqual([]);
+    expect(row(asRole(limited(2), ProjectRole.Researcher), "capacity")?.actions).toEqual([]);
     expect(row(manager(limited(2)), "capacity")?.actions[0]?.href).toBe("/projects/p1/settings?tab=runs");
   });
 
@@ -212,5 +213,38 @@ describe("evaluateReadiness", () => {
     const failed: ReadinessFacts = { ...ready, spending: { state: "error" } };
     expect(row(failed, "budget")?.status).toBe("unknown");
     expect(evaluateReadiness(failed).canStart).toBe(true);
+  });
+});
+
+describe("budget with a partly counted month", () => {
+  const partial = (used: number, limit: number): ReadinessFacts => ({
+    ...ready,
+    project: { state: "ready", value: { status: ProjectStatus.DataReady, role: ProjectRole.ProjectManager } },
+    spending: {
+      state: "ready",
+      value: {
+        capped: true,
+        remaining: null,
+        unit: "tokens",
+        enforced: true,
+        exceeded: false,
+        limit,
+        used,
+        warnPercent: 80,
+      },
+    },
+  });
+
+  it("states what is counted and asks for nothing while it is far from the limit", () => {
+    const budget = row(partial(14_140_784, 120_000_000), "budget");
+    expect(budget?.status).toBe("ready");
+    expect(budget?.reason).toContain("At least 14.1M tokens of 120M tokens used this month");
+    expect(budget?.actions).toEqual([]);
+  });
+
+  it("asks for attention once the counted part passes the warning level", () => {
+    const budget = row(partial(100_000_000, 120_000_000), "budget");
+    expect(budget?.status).toBe("attention");
+    expect(budget?.actions[0]?.label).toBe("Review spending");
   });
 });

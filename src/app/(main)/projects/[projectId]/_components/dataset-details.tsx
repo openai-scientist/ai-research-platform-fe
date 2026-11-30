@@ -36,9 +36,11 @@ import {
   fetchDatasets,
 } from "@/lib/api/services/fetch-datasets";
 
+import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connections/dataset-connection-source";
 import { timeAgo } from "./dataset-format";
 import { DatasetHistory } from "./dataset-history";
+import { DatasetSourceIcon } from "./dataset-source-icon";
 import { DatasetPreview, UploadVersionButton } from "./dataset-versions";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { DatasetBodySkeleton } from "./workspace-skeletons";
@@ -232,14 +234,27 @@ export function DatasetDetails({
         <>
           <header className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <h1 className="min-w-0 break-words font-heading font-semibold text-xl">{dataset.name}</h1>
+              <div className="flex min-w-0 items-center gap-2.5">
+                <DatasetSourceIcon dataset={dataset} large />
+                <h1 className="min-w-0 break-words font-heading font-semibold text-xl">{dataset.name}</h1>
+              </div>
               <p className="text-muted-foreground text-sm tabular-nums">
                 {latest ? (
                   <>
                     v{latest.version_number} · {latest.row_count.toLocaleString("en-US")} rows ·{" "}
                     {latest.column_names.length} columns
-                    {latest.source_type === "upload" && " · CSV upload"} · updated{" "}
-                    <time dateTime={dataset.updated_at} title={new Date(dataset.updated_at).toLocaleString("en-US")}>
+                    {latest.source_type === "upload" && " · CSV upload"}
+                    {latest.source_type === "connection" &&
+                      ` · ${CONNECTION_PROVIDERS[latest.source.connection_kind].label}`}{" "}
+                    · updated{" "}
+                    <time
+                      dateTime={dataset.updated_at}
+                      title={
+                        latest.source_type === "connection"
+                          ? `Fetched ${new Date(latest.source.fetched_at).toLocaleString("en-US")} from ${latest.source.connection_name}`
+                          : new Date(dataset.updated_at).toLocaleString("en-US")
+                      }
+                    >
                       {timeAgo(dataset.updated_at)}
                     </time>
                   </>

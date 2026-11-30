@@ -301,6 +301,40 @@ export function SectionSkeleton({ section }: { section: string | undefined }) {
   );
 }
 
+/** The overview's KPI strip and cards, for while the runs they summarise load. */
+function OverviewBlocks() {
+  return (
+    <>
+      <div className="grid divide-y overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10 md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-4">
+        {keys(4).map((key) => (
+          <div key={key} className="flex flex-col gap-4 p-4">
+            <Skeleton className="h-4 w-28" />
+            <Skeleton className="h-8 w-16" />
+            <Skeleton className="h-1.5 w-full rounded-full" />
+            <Skeleton className="h-3 w-3/4" />
+          </div>
+        ))}
+      </div>
+      {["h-80", "h-72"].map((height) => (
+        <div key={height} className="grid gap-4 xl:grid-cols-3">
+          <Skeleton className={`${height} w-full rounded-xl xl:col-span-2`} />
+          <Skeleton className={`${height} w-full rounded-xl`} />
+        </div>
+      ))}
+      <Skeleton className="h-64 w-full rounded-xl" />
+    </>
+  );
+}
+
+/** The overview below its heading and actions. */
+export function OverviewBodySkeleton() {
+  return (
+    <SkeletonStatus label="Loading project overview" className="flex flex-col gap-6">
+      <OverviewBlocks />
+    </SkeletonStatus>
+  );
+}
+
 /** The project overview: heading and actions, the KPI strip, then its cards. */
 export function OverviewSkeleton() {
   return (
@@ -319,23 +353,7 @@ export function OverviewSkeleton() {
           <Skeleton className="h-8 w-48" />
         </div>
       </div>
-      <div className="grid divide-y overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10 md:grid-cols-2 md:divide-x md:divide-y-0 xl:grid-cols-4">
-        {keys(4).map((key) => (
-          <div key={key} className="flex flex-col gap-4 p-4">
-            <Skeleton className="h-4 w-28" />
-            <Skeleton className="h-8 w-16" />
-            <Skeleton className="h-1.5 w-full rounded-full" />
-            <Skeleton className="h-3 w-3/4" />
-          </div>
-        ))}
-      </div>
-      {["h-80", "h-72"].map((height) => (
-        <div key={height} className="grid gap-4 xl:grid-cols-3">
-          <Skeleton className={`${height} w-full rounded-xl xl:col-span-2`} />
-          <Skeleton className={`${height} w-full rounded-xl`} />
-        </div>
-      ))}
-      <Skeleton className="h-64 w-full rounded-xl" />
+      <OverviewBlocks />
     </SkeletonStatus>
   );
 }

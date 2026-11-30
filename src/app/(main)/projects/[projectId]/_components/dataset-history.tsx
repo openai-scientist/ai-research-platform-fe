@@ -4,7 +4,7 @@ import { cn } from "cn";
 import { Download } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
@@ -59,16 +59,16 @@ export function DatasetHistory({
   const latestId = dataset.latest_version?.id;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full gap-0 p-0 sm:max-w-md">
-        <SheetHeader className="border-b px-5 py-4">
-          <SheetTitle>Version history</SheetTitle>
-          <SheetDescription>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[85dvh] min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+        <DialogHeader className="border-b px-5 py-4 pr-12">
+          <DialogTitle>Version history</DialogTitle>
+          <DialogDescription>
             {dataset.latest_version
               ? `${dataset.latest_version.version_number} ${dataset.latest_version.version_number === 1 ? "version" : "versions"} of ${dataset.name}. Older versions are kept, so past research runs stay traceable.`
               : dataset.name}
-          </SheetDescription>
-        </SheetHeader>
+          </DialogDescription>
+        </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
           {query.isPending && (
             <div className="flex flex-col gap-2 p-2">
@@ -181,7 +181,7 @@ export function DatasetHistory({
           </ol>
           <LoadMore visible={Boolean(query.hasNextPage)} pending={query.isFetching} onClick={query.loadMore} />
         </div>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -63,6 +63,7 @@ export function WorkspaceProjects({
   const [status, setStatus] = useState("all");
   const [show, setShow] = useState("all");
   const [sort, setSort] = useState("activity");
+  const [tag, setTag] = useState("all");
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 300);
     return () => window.clearTimeout(timer);
@@ -77,10 +78,18 @@ export function WorkspaceProjects({
     },
     { placeholderData: keepPreviousData },
   );
-  const filtersActive = debouncedSearch !== "" || status !== "all" || show !== "all";
+  const filtersActive = debouncedSearch !== "" || status !== "all" || show !== "all" || tag !== "all";
+  // The labels the loaded projects carry, for the Tag filter.
+  const tagOptions = [
+    { label: "All tags", value: "all" },
+    ...[...new Set(query.projects.flatMap((project) => project.tags))]
+      .sort((a, b) => a.localeCompare(b))
+      .map((name) => ({ label: name, value: name })),
+  ];
   // The API lists newest first and has no sort or sharing filter, so those apply to the loaded projects.
   const visible = query.projects
     .filter((project) => show !== "shared" || (userId !== undefined && project.owner_user_id !== userId))
+    .filter((project) => tag === "all" || project.tags.includes(tag))
     .sort((a, b) =>
       sort === "name" ? a.name.localeCompare(b.name) : Date.parse(b.updated_at) - Date.parse(a.updated_at),
     );
@@ -112,6 +121,7 @@ export function WorkspaceProjects({
             search: { value: search, onChange: setSearch },
             show: { value: show, onChange: setShow, options: projectShowOptions },
             type: { value: status, onChange: setStatus },
+            tag: { value: tag, onChange: setTag, options: tagOptions },
             sort: { value: sort, onChange: setSort, options: projectSortOptions },
           }}
           secondaryAction={

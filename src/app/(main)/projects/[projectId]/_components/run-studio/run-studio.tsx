@@ -11,6 +11,8 @@ import { ManagementStatusBadge } from "@/components/management-status-badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldTitle } from "@/components/ui/field";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useMembersQuery } from "@/hooks/use-members-query";
+import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import { useInfiniteRuns } from "@/hooks/use-runs-query";
 import { projectKeys } from "@/lib/api/query-keys";
 import { type RunItem, runTitle } from "@/lib/api/services/fetch-runs";
@@ -72,6 +74,7 @@ function TopicComposer({
   canWrite,
   readiness,
   onStart,
+  defaultFields,
 }: {
   mode: ReviewMode;
   onModeChange(mode: ReviewMode): void;
@@ -80,8 +83,10 @@ function TopicComposer({
   readiness: Readiness;
   /** Settles once the run has started or was refused. */
   onStart(mode: ReviewMode, input: RunInput, from: HTMLElement | null): Promise<void>;
+  /** Research fields the project already names. */
+  defaultFields: readonly string[];
 }) {
-  const draft = useTopicDraft("composer");
+  const draft = useTopicDraft("composer", defaultFields);
   const button = useRef<HTMLButtonElement>(null);
   const [starting, setStarting] = useState(false);
   const stops = stopsFor(mode);
@@ -241,9 +246,13 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
   const h1 = finalResults(state).H1;
   const failed = state.lifecycle === "failed";
   const locked = state.plan.length ? LOCKED_PIPELINE.filter((p) => !state.plan.some((s) => s.stage === p.stage)) : [];
-  const started = state.startedAt
-    ? `started ${new Date(state.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
-    : "starting";
+  const members = useMembersQuery(session.projectId, undefined, { silentErrorCodes: ["ROLE_REQUIRED"] });
+  const starter = members.data?.data.find((member) => member.user_id === session.startedBy);
+  const started = `${
+    state.startedAt
+      ? `started ${new Date(state.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+      : "starting"
+  }${starter ? ` by ${starter.display_name ?? starter.email}` : ""}`;
   return (
     <motion.section
       ref={card}
@@ -475,6 +484,9 @@ function PastRuns({ projectId, hide }: { projectId: string; hide?: string }) {
 /** The research runs tab: the next run or the one in progress, then earlier runs. */
 export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
   const session = useProjectRun(projectId);
+  const project = useProjectDetailQuery(projectId);
+  const domain = project.data?.data.domain?.trim();
+  const defaultFields = domain ? [domain] : [];
   const readiness = useRunReadiness(projectId);
   const startRun = useRunStudio((s) => s.startRun);
   const openWorkspace = useRunStudio((s) => s.openWorkspace);
@@ -541,6 +553,7 @@ export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite
           onModeChange={setMode}
           canWrite={canWrite}
           readiness={readiness}
+          defaultFields={defaultFields}
           onStart={async (chosen, input, el) => {
             from.current = el;
             await start(chosen, input);
@@ -557,6 +570,7 @@ export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite
         readiness={readiness}
         onSeeMissing={seeMissing}
         onStart={start}
+        defaultFields={defaultFields}
       />
     </div>
   );

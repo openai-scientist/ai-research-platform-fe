@@ -46,6 +46,10 @@ export interface ReadinessFacts {
     unit: "usd" | "tokens";
     enforced: boolean;
     exceeded: boolean;
+    /** The monthly limit, and what is counted so far: a floor while older runs are not counted yet. */
+    limit?: number | null;
+    used?: number | null;
+    warnPercent?: number;
   }>;
   /** Runs of the project that are queued, running, paused or waiting for review. */
   activeRuns: Fact<number>;
@@ -188,7 +192,7 @@ function modelRow(fact: ReadinessFacts["settings"]): ReadinessRow {
 function budgetRow(base: string, fact: ReadinessFacts["spending"], viewer: Viewer): ReadinessRow {
   const title = "Budget";
   if (fact.state !== "ready") return unknownRow("budget", title, fact);
-  const { capped, remaining, unit, enforced, exceeded } = fact.value;
+  const { capped, remaining, unit, enforced, exceeded, limit, used, warnPercent } = fact.value;
   // Only a project manager sets the budget and can open Settings.
   const review = viewer.manager ? [{ label: "Review spending", href: `${base}/settings?tab=spending` }] : [];
   const askManager = viewer.manager ? "" : " Ask a project manager to adjust the budget.";
@@ -196,6 +200,18 @@ function budgetRow(base: string, fact: ReadinessFacts["spending"], viewer: Viewe
   const estimate = "Run estimate not available yet.";
   if (!capped) {
     return { id: "budget", title, status: "ready", reason: `No monthly limit is set. ${estimate}`, actions: [] };
+  }
+  if (remaining === null && !exceeded && limit != null && used != null && limit > 0) {
+    // Older runs are not counted yet, so what is left is not known, but what is already counted is. That is
+    // nothing to act on until it nears the warning level; the usage can't be completed from here.
+    const near = warnPercent !== undefined && (used / limit) * 100 >= warnPercent;
+    return {
+      id: "budget",
+      title,
+      status: near ? "attention" : "ready",
+      reason: `At least ${formatBudget(used, unit)} of ${formatBudget(limit, unit)} used this month; earlier runs are not all counted yet. ${estimate}${near ? askManager : ""}`,
+      actions: near ? review : [],
+    };
   }
   if (remaining === null) {
     return {
@@ -267,7 +283,7 @@ export function evaluateReadiness(facts: ReadinessFacts): Readiness {
       actions: [],
     },
     modelRow(facts.settings),
-    budgetRow(base, facts.spending, viewer),
+    ...(viewer.manager ? [budgetRow(base, facts.spending, viewer)] : []),
   ];
   const capacity = capacityRow(base, facts, viewer);
   if (capacity) rows.push(capacity);

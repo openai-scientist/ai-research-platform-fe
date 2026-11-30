@@ -14,7 +14,7 @@ import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import { connectionProvider } from "@/lib/api/services/fetch-data-connections";
 import { type DatasetUploadOutcome, fetchDatasets } from "@/lib/api/services/fetch-datasets";
-import { datasetFileAccept, datasetFileRejection } from "@/lib/dataset-file";
+import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
 
 import { ConnectionLogo } from "./data-connections/connection-display";
 import { formatSize } from "./dataset-format";
@@ -214,7 +214,8 @@ export function DatasetUpload({
               )}
             </span>
             <span className="text-muted-foreground text-xs">
-              {fileTypes.types.join(" or ")} · up to 50 MiB · existing names follow the project's version/copy policy
+              {describeDatasetFileTypes(fileTypes.types)} files · up to 50 MiB · existing names follow the project's
+              version/copy policy
             </span>
           </span>
         </button>
