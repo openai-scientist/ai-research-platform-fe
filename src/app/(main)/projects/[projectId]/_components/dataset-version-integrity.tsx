@@ -67,7 +67,6 @@ export function VersionUploader({
     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground text-xs">
       <span>Added by</span>
       <MemberByline projectId={projectId} userId={userId} />
-      <span>·</span>
       <time dateTime={createdAt}>
         {new Date(createdAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}
       </time>

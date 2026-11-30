@@ -264,7 +264,7 @@ export function DatasetDetails({
       />
       {dataset && (
         <>
-          <header className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <header className="flex min-w-0 flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex min-w-0 items-center gap-2.5">
                 <DatasetSourceIcon dataset={dataset} large />

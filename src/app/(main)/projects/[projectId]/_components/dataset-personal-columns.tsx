@@ -95,11 +95,13 @@ export function PersonalColumnsButton({ dataset, projectId }: { dataset: Dataset
                 );
               })}
             </ul>
+            {unconfirmed > 0 && (
+              <p className="pt-3 text-muted-foreground text-xs">
+                {unconfirmed} of {columns.length} columns are still guessed from their names.
+              </p>
+            )}
           </div>
-          <DialogFooter className="border-t px-5 py-3 sm:items-center sm:justify-between">
-            <p className="text-muted-foreground text-xs">
-              {unconfirmed > 0 ? `${unconfirmed} of ${columns.length} columns are still guessed.` : ""}
-            </p>
+          <DialogFooter className="border-t px-5 py-3">
             {canEdit && (
               <Button
                 disabled={save.isPending || (changes.length === 0 && unconfirmed === 0)}
