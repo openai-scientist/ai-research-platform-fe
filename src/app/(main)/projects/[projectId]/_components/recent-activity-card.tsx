@@ -28,9 +28,12 @@ const CATEGORY_DOT: Record<string, string> = {
 export function RecentActivityCard({
   projectId,
   canOpenAll,
+  allHref,
 }: {
   readonly projectId: string;
   readonly canOpenAll: boolean;
+  /** Where "View all" goes; a Project Manager's log lives in Settings, a Researcher's has its own page. */
+  readonly allHref: string;
 }) {
   const query = useApiQuery([...workspaceKeys.activity(projectId), "recent"], (signal) =>
     fetchWorkspaceSettings.activity(projectId, { limit: LIMIT }, signal),
@@ -43,7 +46,7 @@ export function RecentActivityCard({
       action={
         canOpenAll ? (
           <Button asChild variant="ghost" size="sm">
-            <Link prefetch={false} href={`/projects/${projectId}/settings?tab=activity`}>
+            <Link prefetch={false} href={allHref}>
               View all
               <ArrowRight data-icon="inline-end" />
             </Link>

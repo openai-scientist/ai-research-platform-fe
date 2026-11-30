@@ -22,6 +22,11 @@ export const WORKSPACE_SECTIONS: Record<
   files: {
     title: "Documents",
     description: "Share PDF, CSV, and Excel reference documents with this project.",
+    readOnlyDescription: "Preview and download the reference documents shared with this project.",
+  },
+  activity: {
+    title: "Activity",
+    description: "Everything recorded in this project, newest first.",
   },
   experiments: {
     title: "Research flow",

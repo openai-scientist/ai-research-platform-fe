@@ -22,20 +22,26 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
     notFound();
   }
 
-  // Documents are hidden until a run can attach them; old links open the project.
-  if (section === "files") {
+  const access = getProjectAccess(project.my_role, project.status);
+
+  if (config.managerOnly && !access.canAccessSettings) {
     redirect(`/projects/${project.id}`);
   }
 
-  if (config.managerOnly && !getProjectAccess(project.my_role, project.status).canAccessSettings) {
+  if (section === "activity" && !access.canViewActivity) {
     redirect(`/projects/${project.id}`);
   }
 
-  if (section === "members" && getProjectAccess(project.my_role, project.status).canAccessSettings) {
+  // A Project Manager reads the full log inside Settings.
+  if (section === "activity" && access.canAccessSettings) {
+    redirect(`/projects/${project.id}/settings?tab=activity`);
+  }
+
+  if (section === "members" && access.canAccessSettings) {
     redirect(`/projects/${project.id}/settings?tab=access`);
   }
 
-  const readOnly = !getProjectAccess(project.my_role, project.status).canWrite;
+  const readOnly = !access.canWrite;
   const header = <SectionHeader section={section} readOnly={readOnly} />;
 
   return (

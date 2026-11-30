@@ -32,7 +32,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
   const datasets = useDatasetsQuery(initialProject.id, { limit: 100 }, { silentErrorCodes: ["DATASET_ACCESS_DENIED"] });
   const project = projectQuery.data?.data ?? initialProject;
   const access = getProjectAccess(project.my_role, project.status);
-  // Spending and the activity log are a project manager's; asking for them as a member only fails.
+  // Spending is a project manager's; asking for it as another member only fails.
   const spending = useApiQuery(
     workspaceKeys.usage(initialProject.id),
     (signal) => fetchWorkspaceSettings.usage(initialProject.id, undefined, signal),
@@ -152,9 +152,13 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
         </div>
         <div className="flex flex-col gap-4">
           <WarningsCard baseUrl={baseUrl} warnings={dashboard.warnings} />
-          {access.canAccessSettings && (
+          {access.canViewActivity && (
             <div className="flex-1">
-              <RecentActivityCard projectId={project.id} canOpenAll />
+              <RecentActivityCard
+                projectId={project.id}
+                canOpenAll
+                allHref={access.canAccessSettings ? `${baseUrl}/settings?tab=activity` : `${baseUrl}/activity`}
+              />
             </div>
           )}
         </div>

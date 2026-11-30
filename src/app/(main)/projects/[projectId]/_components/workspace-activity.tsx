@@ -110,7 +110,16 @@ function changeValue(value: unknown): string {
   return "—";
 }
 
-export function WorkspaceActivity({ projectId, timezone }: { projectId: string; timezone: string }) {
+export function WorkspaceActivity({
+  projectId,
+  timezone,
+  hideTitle = false,
+}: {
+  projectId: string;
+  timezone: string;
+  /** For a page that already has its own heading. */
+  hideTitle?: boolean;
+}) {
   const [category, setCategory] = useState<ActivityCategory | "all">("all");
   const [dates, setDates] = useState<ActivityDates>({});
   const dateParams = useMemo(
@@ -144,10 +153,14 @@ export function WorkspaceActivity({ projectId, timezone }: { projectId: string; 
   return (
     <section className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-2">
-          <h2 className="font-semibold text-lg">Activity</h2>
+        {hideTitle ? (
           <p className="text-muted-foreground text-sm">Recorded activity in this project · {timezone}</p>
-        </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <h2 className="font-semibold text-lg">Activity</h2>
+            <p className="text-muted-foreground text-sm">Recorded activity in this project · {timezone}</p>
+          </div>
+        )}
         <Button variant="outline" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
           <RefreshCw data-icon="inline-start" />
           Refresh

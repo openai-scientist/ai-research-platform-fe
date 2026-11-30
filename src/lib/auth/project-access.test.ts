@@ -22,6 +22,7 @@ describe("project access follows the project's membership", () => {
       canWrite,
       canManage,
       canAccessSettings: role === ProjectRole.ProjectManager,
+      canViewActivity: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     });
   });
 
@@ -31,6 +32,7 @@ describe("project access follows the project's membership", () => {
       canWrite: false,
       canManage: false,
       canAccessSettings: role === ProjectRole.ProjectManager,
+      canViewActivity: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     });
   });
 
@@ -38,6 +40,7 @@ describe("project access follows the project's membership", () => {
     expect(getProjectAccess("platform_admin" as ProjectRole, ProjectStatus.Draft)).toEqual({
       canRead: false,
       canAccessSettings: false,
+      canViewActivity: false,
       canWrite: false,
       canManage: false,
     });
@@ -79,5 +82,17 @@ describe("only Researcher and Reviewer can be assigned", () => {
         { user_id: "member", role: ProjectRole.Researcher },
       ),
     ).toBe(false);
+  });
+});
+
+describe("the activity log is for people who do the work", () => {
+  it.each([
+    [ProjectRole.ProjectManager, true],
+    [ProjectRole.Researcher, true],
+    [ProjectRole.Reviewer, false],
+    [null, false],
+  ] as const)("%s may view it: %s", (role, allowed) => {
+    expect(getProjectAccess(role, ProjectStatus.Researching).canViewActivity).toBe(allowed);
+    expect(getProjectAccess(role, ProjectStatus.Archived).canViewActivity).toBe(allowed);
   });
 });

@@ -10,6 +10,7 @@ import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { getProjectAccess } from "@/lib/auth/project-access";
 
+import { ActivitySection } from "./activity-section";
 import { ConnectionsSection } from "./data-connections/connections-section";
 import { DatasetDetails } from "./dataset-details";
 import { DatasetsSection } from "./datasets-section";
@@ -20,6 +21,7 @@ import { SettingsSection } from "./settings-section";
 import type { WorkspaceProps } from "./workspace-ui";
 
 const screens: Record<string, ComponentType<WorkspaceProps>> = {
+  activity: ActivitySection,
   connections: ConnectionsSection,
   datasets: DatasetsSection,
   experiments: ExperimentsSection,

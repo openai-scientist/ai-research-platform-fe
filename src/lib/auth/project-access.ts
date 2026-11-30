@@ -29,6 +29,8 @@ export function getProjectAccess(role: ProjectRole | null | undefined, status: P
   return {
     canRead: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher || role === ProjectRole.Reviewer,
     canAccessSettings: role === ProjectRole.ProjectManager,
+    // The activity log is for the people who do the work; a Reviewer never sees it.
+    canViewActivity: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     canManage: writable && role === ProjectRole.ProjectManager,
     canWrite: writable && (role === ProjectRole.ProjectManager || role === ProjectRole.Researcher),
   };
