@@ -92,6 +92,21 @@ export function useDatasetVersionUsageQuery(
     { ...options, enabled: Boolean(projectId && datasetId) && (options?.enabled ?? true) },
   );
 }
+/** Which columns hold personal data, as decided by a person or guessed from the header. */
+export function usePersonalColumnsQuery(projectId: string, datasetId: string, enabled: boolean) {
+  return useApiQuery(
+    [...projectKeys.dataset(projectId, datasetId), "personal-columns"],
+    (signal) => fetchDatasets.getPersonalColumns(projectId, datasetId, signal),
+    { enabled: Boolean(projectId && datasetId) && enabled },
+  );
+}
+export function useSavePersonalColumnsMutation(projectId: string, datasetId: string) {
+  return useApiMutation(
+    (columns: { column: string; personal: boolean }[]) =>
+      fetchDatasets.savePersonalColumns(projectId, datasetId, columns),
+    [projectKeys.dataset(projectId, datasetId)],
+  );
+}
 export function useCreateDatasetMutation(projectId: string, onProgress?: (progress: number) => void) {
   return useApiMutation(
     (data: CreateDatasetRequest) => fetchDatasets.create(projectId, data, onProgress),

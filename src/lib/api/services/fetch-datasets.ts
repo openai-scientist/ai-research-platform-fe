@@ -114,7 +114,22 @@ export interface DatasetPreviewData {
   /** True when the project masks personal data; absent from older servers, which cannot reveal it. */
   masking_available?: boolean;
   detection_status: "ready" | "off";
+  /** True when a person's decisions on the columns were used for the columns they cover. */
+  classification_stored?: boolean;
 }
+/** One column and whether it holds personal data; `confirmed` means a person decided, `detected` is the guess. */
+export interface PersonalColumn {
+  column: string;
+  personal: boolean;
+  source: "detected" | "confirmed";
+  decided_by_user_id: string | null;
+  decided_at: string | null;
+}
+export interface PersonalColumns {
+  columns: PersonalColumn[];
+  can_edit: boolean;
+}
+export type PersonalColumnsResponse = ApiResult<PersonalColumns>;
 export type DatasetVersionListResponse = ApiResult<DatasetVersionItem[]>;
 
 /** A research run that used a dataset version as its analysis or validation data. */
@@ -208,6 +223,25 @@ export const fetchDatasets = {
       `${datasetPath(projectId, datasetId)}/versions`,
       params,
       { signal },
+    );
+    return response.data;
+  },
+  getPersonalColumns: async (projectId: string, datasetId: string, signal?: AbortSignal) => {
+    const response = await apiService.get<PersonalColumnsResponse>(
+      `${datasetPath(projectId, datasetId)}/personal-columns`,
+      undefined,
+      { signal },
+    );
+    return response.data;
+  },
+  savePersonalColumns: async (
+    projectId: string,
+    datasetId: string,
+    columns: { column: string; personal: boolean }[],
+  ) => {
+    const response = await apiService.put<PersonalColumnsResponse>(
+      `${datasetPath(projectId, datasetId)}/personal-columns`,
+      { columns },
     );
     return response.data;
   },

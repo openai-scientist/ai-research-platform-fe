@@ -52,6 +52,7 @@ import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connections/dataset-connection-source";
 import { timeAgo } from "./dataset-format";
 import { DatasetHistory } from "./dataset-history";
+import { PersonalColumnsButton } from "./dataset-personal-columns";
 import { DatasetSourceIcon } from "./dataset-source-icon";
 import { DatasetPreview, UploadVersionButton } from "./dataset-versions";
 import { MemberByline } from "./member-byline";
@@ -326,6 +327,7 @@ export function DatasetDetails({
                 <History data-icon="inline-start" />
                 History
               </Button>
+              <PersonalColumnsButton dataset={dataset} projectId={project.id} />
               {shown && (
                 <Button asChild variant="outline">
                   <a href={fetchDatasets.getVersionDownloadUrl(project.id, dataset.id, shown.id)}>
