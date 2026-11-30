@@ -5,6 +5,7 @@ import { ProjectRole, ProjectStatus } from "@/types/enums";
 import {
   ASSIGNABLE_PROJECT_ROLES,
   canManageProjectMember,
+  getLeaveProjectBlock,
   getProjectAccess,
   isAssignableProjectRole,
 } from "./project-access";
@@ -94,5 +95,22 @@ describe("the activity log is for people who do the work", () => {
   ] as const)("%s may view it: %s", (role, allowed) => {
     expect(getProjectAccess(role, ProjectStatus.Researching).canViewActivity).toBe(allowed);
     expect(getProjectAccess(role, ProjectStatus.Archived).canViewActivity).toBe(allowed);
+  });
+});
+
+describe("who may leave a project", () => {
+  const project = { owner_user_id: "owner" };
+
+  it("blocks the owner", () => {
+    expect(getLeaveProjectBlock(project, { user_id: "owner", role: ProjectRole.ProjectManager }, 2)).toMatch(/own/);
+  });
+
+  it("blocks the only Project Manager but not one of two", () => {
+    expect(getLeaveProjectBlock(project, { user_id: "pm", role: ProjectRole.ProjectManager }, 1)).toMatch(/only/);
+    expect(getLeaveProjectBlock(project, { user_id: "pm", role: ProjectRole.ProjectManager }, 2)).toBeNull();
+  });
+
+  it.each([ProjectRole.Researcher, ProjectRole.Reviewer])("lets a %s leave", (role) => {
+    expect(getLeaveProjectBlock(project, { user_id: "someone", role }, 1)).toBeNull();
   });
 });

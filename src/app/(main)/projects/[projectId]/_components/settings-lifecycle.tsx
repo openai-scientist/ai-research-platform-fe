@@ -32,6 +32,7 @@ import { PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { ProjectStatus } from "@/types/enums";
 
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
+import { LeaveProjectButton } from "./leave-project";
 import { SettingsGroup, SettingsHeading, SettingsRow } from "./settings-panel";
 import { perform, type SuccessMessage } from "./workspace-ui";
 
@@ -294,6 +295,11 @@ export function SettingsDangerZone({ project, userId }: { project: ProjectItem; 
               : "Only the project's owner can hand it over to someone else."
           }
           action={<TransferOwnership project={project} userId={userId} disabled={!owner || archived} />}
+        />
+        <DangerRow
+          title="Leave project"
+          description="Remove yourself from this project. Your uploads and runs stay, and a Project Manager can invite you again."
+          action={<LeaveProjectButton project={project} userId={userId} />}
         />
         <DangerRow
           title="Delete project"
