@@ -1,6 +1,6 @@
 "use client";
 
-import { adminKeys, projectKeys } from "@/lib/api/query-keys";
+import { adminKeys, inboxKeys, projectKeys } from "@/lib/api/query-keys";
 import {
   type CreateDatasetRequest,
   type DatasetDetailResponse,
@@ -105,6 +105,35 @@ export function useSavePersonalColumnsMutation(projectId: string, datasetId: str
     (columns: { column: string; personal: boolean }[]) =>
       fetchDatasets.savePersonalColumns(projectId, datasetId, columns),
     [projectKeys.dataset(projectId, datasetId)],
+  );
+}
+const dataUseKeys = (projectId: string, datasetId: string) =>
+  [...projectKeys.dataset(projectId, datasetId), "data-use"] as const;
+
+/** The caller's standing for using the dataset, and who its steward is. */
+export function useUseGrantQuery(projectId: string, datasetId: string) {
+  return useApiQuery([...dataUseKeys(projectId, datasetId), "grant"], (signal) =>
+    fetchDatasets.getUseGrant(projectId, datasetId, signal),
+  );
+}
+export function useUseRequestsQuery(projectId: string, datasetId: string, enabled: boolean) {
+  return useApiQuery(
+    [...dataUseKeys(projectId, datasetId), "requests"],
+    (signal) => fetchDatasets.getUseRequests(projectId, datasetId, signal),
+    { enabled },
+  );
+}
+export function useRequestUseMutation(projectId: string, datasetId: string) {
+  return useApiMutation(
+    (purpose: string) => fetchDatasets.requestUse(projectId, datasetId, purpose),
+    [dataUseKeys(projectId, datasetId), inboxKeys.all],
+  );
+}
+export function useAnswerUseRequestMutation(projectId: string, datasetId: string) {
+  return useApiMutation(
+    (variables: { requestId: string; answer: "approve" | "reject" | "cancel"; note?: string }) =>
+      fetchDatasets.answerUseRequest(projectId, datasetId, variables.requestId, variables.answer, variables.note),
+    [dataUseKeys(projectId, datasetId), inboxKeys.all],
   );
 }
 export function useCreateDatasetMutation(projectId: string, onProgress?: (progress: number) => void) {

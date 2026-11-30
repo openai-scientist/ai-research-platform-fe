@@ -47,9 +47,11 @@ import {
   type DatasetVersionItem,
   fetchDatasets,
 } from "@/lib/api/services/fetch-datasets";
+import { ProjectRole } from "@/types/enums";
 
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connections/dataset-connection-source";
+import { DatasetDataUse } from "./dataset-data-use";
 import { timeAgo } from "./dataset-format";
 import { DatasetHistory } from "./dataset-history";
 import { PersonalColumnsButton } from "./dataset-personal-columns";
@@ -341,6 +343,12 @@ export function DatasetDetails({
             </div>
           </header>
           {latest?.source_type === "connection" && <DatasetConnectionSource dataset={dataset} />}
+          <DatasetDataUse
+            dataset={dataset}
+            projectId={project.id}
+            canSeeAll={project.my_role === ProjectRole.ProjectManager}
+            canAsk={Boolean(project.my_role)}
+          />
           <DatasetPreview
             dataset={dataset}
             projectId={project.id}

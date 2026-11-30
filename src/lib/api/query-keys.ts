@@ -21,6 +21,9 @@ export const integrationKeys = {
   deliveries: (projectId: string, id: string) =>
     ["projects", "detail", projectId, "integrations", id, "deliveries"] as const,
 };
+export const inboxKeys = {
+  all: ["inbox"] as const,
+};
 export const workspaceKeys = {
   preferenceLists: (id: string) => ["projects", "detail", id, "notification-preferences"] as const,
   activity: (id: string) => ["projects", "detail", id, "activity"] as const,

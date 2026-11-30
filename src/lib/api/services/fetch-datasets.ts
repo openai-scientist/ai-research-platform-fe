@@ -130,6 +130,35 @@ export interface PersonalColumns {
   can_edit: boolean;
 }
 export type PersonalColumnsResponse = ApiResult<PersonalColumns>;
+export type UseRequestStatus = "requested" | "approved" | "rejected" | "cancelled";
+export interface DataUsePerson {
+  user_id: string;
+  display_name: string;
+}
+/** A member's request to use a dataset, with its answer. */
+export interface UseRequestItem {
+  id: string;
+  project_id: string;
+  dataset_id: string;
+  requester: DataUsePerson;
+  purpose: string;
+  status: UseRequestStatus;
+  steward: DataUsePerson | null;
+  decided_by: DataUsePerson | null;
+  decision_note: string | null;
+  created_at: string;
+  decided_at: string | null;
+  can_decide: boolean;
+  can_cancel: boolean;
+}
+/** The caller's own standing for using a dataset. */
+export interface UseGrantStatus {
+  steward: DataUsePerson | null;
+  is_steward: boolean;
+  status: "none" | "requested" | "approved" | "rejected";
+  request: UseRequestItem | null;
+  pending_for_you: number;
+}
 export type DatasetVersionListResponse = ApiResult<DatasetVersionItem[]>;
 
 /** A research run that used a dataset version as its analysis or validation data. */
@@ -242,6 +271,42 @@ export const fetchDatasets = {
     const response = await apiService.put<PersonalColumnsResponse>(
       `${datasetPath(projectId, datasetId)}/personal-columns`,
       { columns },
+    );
+    return response.data;
+  },
+  getUseGrant: async (projectId: string, datasetId: string, signal?: AbortSignal) => {
+    const response = await apiService.get<ApiResult<UseGrantStatus>>(
+      `${datasetPath(projectId, datasetId)}/use-grant`,
+      undefined,
+      { signal },
+    );
+    return response.data;
+  },
+  getUseRequests: async (projectId: string, datasetId: string, signal?: AbortSignal) => {
+    const response = await apiService.get<ApiResult<UseRequestItem[]>>(
+      `${datasetPath(projectId, datasetId)}/use-requests`,
+      undefined,
+      { signal },
+    );
+    return response.data;
+  },
+  requestUse: async (projectId: string, datasetId: string, purpose: string) => {
+    const response = await apiService.post<ApiResult<UseRequestItem>>(
+      `${datasetPath(projectId, datasetId)}/use-requests`,
+      { purpose },
+    );
+    return response.data;
+  },
+  answerUseRequest: async (
+    projectId: string,
+    datasetId: string,
+    requestId: string,
+    answer: "approve" | "reject" | "cancel",
+    note?: string,
+  ) => {
+    const response = await apiService.post<ApiResult<UseRequestItem>>(
+      `${datasetPath(projectId, datasetId)}/use-requests/${encodeURIComponent(requestId)}/${answer}`,
+      note ? { note } : {},
     );
     return response.data;
   },
