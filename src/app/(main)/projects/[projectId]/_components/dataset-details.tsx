@@ -7,7 +7,19 @@ import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Download, History, Pencil, Trash2 } from "lucide-react";
+import {
+  Clock,
+  Columns3,
+  Download,
+  FileUp,
+  GitBranch,
+  History,
+  Pencil,
+  Plug,
+  Rows3,
+  Trash2,
+  UserPlus,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -42,6 +54,7 @@ import { timeAgo } from "./dataset-format";
 import { DatasetHistory } from "./dataset-history";
 import { DatasetSourceIcon } from "./dataset-source-icon";
 import { DatasetPreview, UploadVersionButton } from "./dataset-versions";
+import { MemberByline } from "./member-byline";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { DatasetBodySkeleton } from "./workspace-skeletons";
 import { ListState, perform, type WorkspaceProps } from "./workspace-ui";
@@ -129,6 +142,22 @@ function HeaderIcon({
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** One fact about the dataset in the heading: a small icon, then the text. */
+function Fact({
+  icon: Icon,
+  children,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  children: React.ReactNode;
+}) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground/70" />
+      <span>{children}</span>
+    </span>
   );
 }
 
@@ -238,15 +267,16 @@ export function DatasetDetails({
                 <DatasetSourceIcon dataset={dataset} large />
                 <h1 className="min-w-0 break-words font-heading font-semibold text-xl">{dataset.name}</h1>
               </div>
-              <p className="text-muted-foreground text-sm tabular-nums">
-                {latest ? (
-                  <>
-                    v{latest.version_number} · {latest.row_count.toLocaleString("en-US")} rows ·{" "}
-                    {latest.column_names.length} columns
-                    {latest.source_type === "upload" && " · CSV upload"}
-                    {latest.source_type === "connection" &&
-                      ` · ${CONNECTION_PROVIDERS[latest.source.connection_kind].label}`}{" "}
-                    · updated{" "}
+              {latest ? (
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-muted-foreground text-sm tabular-nums">
+                  <Fact icon={GitBranch}>v{latest.version_number}</Fact>
+                  <Fact icon={Rows3}>{latest.row_count.toLocaleString("en-US")} rows</Fact>
+                  <Fact icon={Columns3}>{latest.column_names.length} columns</Fact>
+                  {latest.source_type === "upload" && <Fact icon={FileUp}>CSV upload</Fact>}
+                  {latest.source_type === "connection" && (
+                    <Fact icon={Plug}>{CONNECTION_PROVIDERS[latest.source.connection_kind].label}</Fact>
+                  )}
+                  <Fact icon={Clock}>
                     <time
                       dateTime={dataset.updated_at}
                       title={
@@ -255,13 +285,19 @@ export function DatasetDetails({
                           : new Date(dataset.updated_at).toLocaleString("en-US")
                       }
                     >
-                      {timeAgo(dataset.updated_at)}
+                      Updated {timeAgo(dataset.updated_at)}
                     </time>
-                  </>
-                ) : (
-                  "No versions yet"
-                )}
-              </p>
+                  </Fact>
+                  <MemberByline projectId={project.id} userId={latest.created_by_user_id} />
+                  {latest.created_by_user_id !== dataset.created_by_user_id && (
+                    <Fact icon={UserPlus}>
+                      Added by <MemberByline projectId={project.id} userId={dataset.created_by_user_id} />
+                    </Fact>
+                  )}
+                </div>
+              ) : (
+                <p className="text-muted-foreground text-sm">No versions yet</p>
+              )}
               {dataset.description?.trim() && (
                 <p className="mt-1 max-w-prose whitespace-pre-wrap break-words text-sm">{dataset.description.trim()}</p>
               )}

@@ -10,6 +10,7 @@ import { ArrowDown, ArrowUp, CircleSlash, CloudDownload, Eye, Search, SearchX, T
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -20,10 +21,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useMembersQuery } from "@/hooks/use-members-query";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { resolveAvatarUrl } from "@/lib/auth/avatar";
+import { getInitials } from "@/lib/utils";
 import { ApiError } from "@/types/api";
 
 import { formatSize, timeAgo } from "./dataset-format";
 import { DatasetSourceIcon } from "./dataset-source-icon";
+import { RoleBadge } from "./member-badges";
 import { saveProjectFile } from "./project-file-download";
 
 function RowAction({
@@ -96,8 +100,10 @@ export function DatasetLibrary({
 }) {
   const queryClient = useQueryClient();
   const members = useMembersQuery(projectId);
+  const uploaderOf = (dataset: DatasetItem) =>
+    members.data?.data.find((item) => item.user_id === dataset.created_by_user_id);
   const uploader = (dataset: DatasetItem) => {
-    const member = members.data?.data.find((item) => item.user_id === dataset.created_by_user_id);
+    const member = uploaderOf(dataset);
     return member ? (member.display_name ?? member.email) : null;
   };
   const canDelete = (dataset: DatasetItem) => canManage || dataset.created_by_user_id === userId;
@@ -236,7 +242,7 @@ export function DatasetLibrary({
     else if (removed) toast.success(`${removed} datasets deleted.`);
   }
 
-  const columns = canWrite ? 7 : 6;
+  const columns = canWrite ? 8 : 7;
 
   return (
     <section aria-label="Dataset library" className="flex min-w-0 flex-col rounded-xl border bg-card">
@@ -287,6 +293,7 @@ export function DatasetLibrary({
               />
             </TableHead>
             <TableHead>Name</TableHead>
+            <TableHead className="hidden w-56 xl:table-cell">Uploaded by</TableHead>
             <TableHead className="hidden w-16 md:table-cell">Rows</TableHead>
             <TableHead className="hidden w-20 md:table-cell">Size</TableHead>
             <TableHead className="hidden w-16 sm:table-cell">Version</TableHead>
@@ -374,18 +381,44 @@ export function DatasetLibrary({
                       </Link>
                       {(uploader(dataset) || dataset.description?.trim()) && (
                         <span
-                          className="truncate text-muted-foreground text-xs"
+                          className={cn(
+                            "truncate text-muted-foreground text-xs",
+                            // From xl the uploader has a column of its own.
+                            !dataset.description?.trim() && "xl:hidden",
+                          )}
                           title={[uploader(dataset) && `Uploaded by ${uploader(dataset)}`, dataset.description?.trim()]
                             .filter(Boolean)
                             .join(" · ")}
                         >
-                          {[uploader(dataset) && `by ${uploader(dataset)}`, dataset.description?.trim()]
-                            .filter(Boolean)
-                            .join(" · ")}
+                          <span className="xl:hidden">
+                            {[uploader(dataset) && `by ${uploader(dataset)}`, dataset.description?.trim()]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                          <span className="max-xl:hidden">{dataset.description?.trim()}</span>
                         </span>
                       )}
                     </div>
                   </div>
+                </TableCell>
+                <TableCell className="hidden xl:table-cell">
+                  {(() => {
+                    const member = uploaderOf(dataset);
+                    if (!member) return <span className="text-muted-foreground">—</span>;
+                    const name = member.display_name ?? member.email;
+                    return (
+                      <div className="flex min-w-0 items-center gap-2.5" title={`${name} · ${member.email}`}>
+                        <Avatar className="size-8 shrink-0">
+                          <AvatarImage src={resolveAvatarUrl(member.avatar_url)} alt="" crossOrigin="use-credentials" />
+                          <AvatarFallback className="text-[10px]">{getInitials(name)}</AvatarFallback>
+                        </Avatar>
+                        <div className="flex min-w-0 flex-col items-start gap-0.5">
+                          <span className="max-w-full truncate text-sm">{name}</span>
+                          <RoleBadge role={member.role} className="h-4 px-1.5 text-[10px]" />
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </TableCell>
                 <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">
                   {version ? version.row_count.toLocaleString("en-US") : "—"}

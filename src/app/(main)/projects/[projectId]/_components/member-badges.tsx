@@ -12,9 +12,9 @@ export const ROLE_CLASSNAMES: Record<ProjectRole, string> = {
   [ProjectRole.Reviewer]: "bg-teal-500/10 text-teal-700 dark:text-teal-400",
 };
 
-export function RoleBadge({ role }: { role: ProjectRole }) {
+export function RoleBadge({ role, className }: { role: ProjectRole; className?: string }) {
   return (
-    <Badge variant="outline" className={cn("h-6 border-transparent px-2.5", ROLE_CLASSNAMES[role])}>
+    <Badge variant="outline" className={cn("h-6 border-transparent px-2.5", ROLE_CLASSNAMES[role], className)}>
       {PROJECT_ROLE_LABELS[role]}
     </Badge>
   );
