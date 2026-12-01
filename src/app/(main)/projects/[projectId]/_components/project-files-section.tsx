@@ -154,8 +154,8 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
           Reload documents
         </Button>
       ) : (
-        <div className={cn("flex min-w-0 flex-col", view === "list" && "rounded-xl border bg-card")}>
-          <div className={cn("flex flex-wrap items-center gap-2", view === "list" ? "p-4" : "pb-4")}>
+        <div className="flex min-w-0 flex-col">
+          <div className="flex flex-wrap items-center gap-2 pb-4">
             <InputGroup className="min-w-48 flex-1">
               <InputGroupAddon align="inline-start">
                 <Search aria-hidden="true" />
@@ -212,47 +212,54 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
               </ToggleGroupItem>
             </ToggleGroup>
           </div>
-          {showEmpty ? (
-            <Empty className={view === "list" ? "border-t" : "border"}>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">{filtered ? <SearchX /> : <FileText />}</EmptyMedia>
-                <EmptyTitle>{filtered ? "No matching documents" : "No documents yet"}</EmptyTitle>
-                <EmptyDescription>{emptyDescription}</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <ProjectFilesView
-              projectId={project.id}
-              files={files}
-              view={view}
-              canWrite={canWrite}
-              pending={query.isPending}
-              onPreview={(file, trigger) => {
-                previewTriggerRef.current = trigger;
-                setPreviewFile(file);
-              }}
-            />
-          )}
-          <div ref={loadMoreRef} className="h-px w-full" aria-hidden="true" />
-          {(query.isFetchingNextPage || (query.isError && hasFiles)) && (
-            <div className="flex items-center justify-center gap-2 border-t p-4 text-muted-foreground text-sm">
-              {query.isFetchingNextPage && (
-                <div role="status" className="flex items-center gap-2">
-                  <Spinner aria-hidden="true" />
-                  Loading more documents…
-                </div>
-              )}
-              {query.isError && hasFiles && (
-                <Button
-                  variant="outline"
-                  disabled={query.isFetching}
-                  onClick={() => void (query.isFetchNextPageError ? loadMore() : query.refetch())}
-                >
-                  {query.isFetchNextPageError ? "Retry loading more" : "Reload documents"}
-                </Button>
-              )}
-            </div>
-          )}
+          <div
+            className={cn(
+              "flex min-w-0 flex-col",
+              view === "list" && !showEmpty && "overflow-hidden rounded-xl border bg-card",
+            )}
+          >
+            {showEmpty ? (
+              <Empty className="border">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">{filtered ? <SearchX /> : <FileText />}</EmptyMedia>
+                  <EmptyTitle>{filtered ? "No matching documents" : "No documents yet"}</EmptyTitle>
+                  <EmptyDescription>{emptyDescription}</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : (
+              <ProjectFilesView
+                projectId={project.id}
+                files={files}
+                view={view}
+                canWrite={canWrite}
+                pending={query.isPending}
+                onPreview={(file, trigger) => {
+                  previewTriggerRef.current = trigger;
+                  setPreviewFile(file);
+                }}
+              />
+            )}
+            <div ref={loadMoreRef} className="h-px w-full" aria-hidden="true" />
+            {(query.isFetchingNextPage || (query.isError && hasFiles)) && (
+              <div className="flex items-center justify-center gap-2 border-t p-4 text-muted-foreground text-sm">
+                {query.isFetchingNextPage && (
+                  <div role="status" className="flex items-center gap-2">
+                    <Spinner aria-hidden="true" />
+                    Loading more documents…
+                  </div>
+                )}
+                {query.isError && hasFiles && (
+                  <Button
+                    variant="outline"
+                    disabled={query.isFetching}
+                    onClick={() => void (query.isFetchNextPageError ? loadMore() : query.refetch())}
+                  >
+                    {query.isFetchNextPageError ? "Retry loading more" : "Reload documents"}
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
       {previewFile && (
