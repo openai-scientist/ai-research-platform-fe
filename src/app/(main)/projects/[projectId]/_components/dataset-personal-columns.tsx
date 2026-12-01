@@ -26,8 +26,22 @@ import { perform } from "./workspace-ui";
  * Which columns hold personal data. The preview hides a column marked personal and shows one marked
  * otherwise; a column nobody decided on is still guessed from its header and its cells.
  */
-export function PersonalColumnsButton({ dataset, projectId }: { dataset: DatasetItem; projectId: string }) {
-  const [open, setOpen] = useState(false);
+export function PersonalColumnsButton({
+  dataset,
+  projectId,
+  open: controlledOpen,
+  onOpenChange,
+}: {
+  dataset: DatasetItem;
+  projectId: string;
+  /** Opened from elsewhere, such as a menu item: the dialog is then shown without a button of its own. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const [ownOpen, setOwnOpen] = useState(false);
+  const controlled = controlledOpen !== undefined;
+  const open = controlled ? controlledOpen : ownOpen;
+  const setOpen = controlled ? (next: boolean) => onOpenChange?.(next) : setOwnOpen;
   const [edits, setEdits] = useState<Record<string, boolean>>({});
   const query = usePersonalColumnsQuery(projectId, dataset.id, open);
   const save = useSavePersonalColumnsMutation(projectId, dataset.id);
@@ -38,10 +52,12 @@ export function PersonalColumnsButton({ dataset, projectId }: { dataset: Dataset
 
   return (
     <>
-      <Button variant="outline" onClick={() => setOpen(true)}>
-        <ShieldAlert data-icon="inline-start" />
-        Personal data
-      </Button>
+      {!controlled && (
+        <Button variant="outline" onClick={() => setOpen(true)}>
+          <ShieldAlert data-icon="inline-start" />
+          Personal data
+        </Button>
+      )}
       <Dialog
         open={open}
         onOpenChange={(next) => {
@@ -101,7 +117,7 @@ export function PersonalColumnsButton({ dataset, projectId }: { dataset: Dataset
               </p>
             )}
           </div>
-          <DialogFooter className="border-t px-5 py-3">
+          <DialogFooter className="m-0 items-center border-t bg-muted/50 px-5 py-3">
             {canEdit && (
               <Button
                 disabled={save.isPending || (changes.length === 0 && unconfirmed === 0)}

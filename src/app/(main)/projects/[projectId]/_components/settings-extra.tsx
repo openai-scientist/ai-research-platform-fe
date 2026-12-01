@@ -484,6 +484,7 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
   const draft = useDraft("data", {
     pinning: "latest",
     sameName: "version",
+    approval: "none",
     types: ["CSV"] as string[],
     pii: true,
     mask: true,
@@ -528,6 +529,20 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
           options={[
             { value: "version", label: "Add it as a new version" },
             { value: "copy", label: "Create a separate dataset" },
+          ]}
+        />
+        <ChoiceRow
+          id="data-approval"
+          field="approval"
+          label="New datasets"
+          hint="A Project Manager's own uploads are always ready to use."
+          value={v.approval}
+          onChange={set("approval")}
+          disabled={readOnly}
+          wide
+          options={[
+            { value: "none", label: "Ready to use as soon as uploaded" },
+            { value: "manager", label: "A manager approves members' uploads" },
           ]}
         />
         <SettingsRow field="types" label="Allowed file types">

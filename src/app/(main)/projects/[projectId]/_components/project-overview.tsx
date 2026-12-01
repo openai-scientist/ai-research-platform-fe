@@ -132,7 +132,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
       />
 
       <div className="grid gap-4 xl:grid-cols-3">
-        <div className="xl:col-span-2">
+        <div className="min-w-0 xl:col-span-2">
           <ExperimentActivityCard activity={dashboard.experimentActivity} />
         </div>
         <BudgetUsageCard
@@ -144,13 +144,13 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
       </div>
 
       <div className="grid gap-4 xl:grid-cols-3">
-        <div className="flex flex-col gap-4 xl:col-span-2">
+        <div className="flex min-w-0 flex-col gap-4 xl:col-span-2">
           <ResearchLoopCard baseUrl={baseUrl} dashboard={dashboard} />
           <div className="flex-1">
             <RecentExperimentsCard baseUrl={baseUrl} experiments={dashboard.recentExperiments} />
           </div>
         </div>
-        <div className="flex flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4">
           <WarningsCard baseUrl={baseUrl} warnings={dashboard.warnings} />
           {access.canViewActivity && (
             <div className="flex-1">

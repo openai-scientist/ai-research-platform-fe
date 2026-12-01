@@ -20,11 +20,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useMembersQuery } from "@/hooks/use-members-query";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
-import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { type DatasetItem, datasetApproval, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { getInitials } from "@/lib/utils";
 import { ApiError } from "@/types/api";
 
+import { ApprovalBadge } from "./dataset-approval";
 import { formatSize, timeAgo } from "./dataset-format";
 import { DatasetSourceIcon } from "./dataset-source-icon";
 import { RoleBadge } from "./member-badges";
@@ -109,6 +110,7 @@ export function DatasetLibrary({
   const canDelete = (dataset: DatasetItem) => canManage || dataset.created_by_user_id === userId;
   const [search, setSearch] = useState("");
   const [newestFirst, setNewestFirst] = useState(true);
+  const [onlyPending, setOnlyPending] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [downloading, setDownloading] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
@@ -116,11 +118,15 @@ export function DatasetLibrary({
 
   const term = search.trim().toLowerCase();
   const rows = useMemo(() => {
-    const shown = term
-      ? datasets.filter((dataset) => `${dataset.name} ${dataset.description ?? ""}`.toLowerCase().includes(term))
+    const matching = onlyPending
+      ? datasets.filter((dataset) => datasetApproval(dataset).status === "pending")
       : [...datasets];
+    const shown = term
+      ? matching.filter((dataset) => `${dataset.name} ${dataset.description ?? ""}`.toLowerCase().includes(term))
+      : matching;
     return shown.sort((a, b) => (newestFirst ? -1 : 1) * a.updated_at.localeCompare(b.updated_at));
-  }, [datasets, term, newestFirst]);
+  }, [datasets, term, newestFirst, onlyPending]);
+  const waitingCount = datasets.filter((dataset) => datasetApproval(dataset).status === "pending").length;
   const picked = datasets.filter((dataset) => selected.has(dataset.id));
   const allShownPicked = rows.length > 0 && rows.every((dataset) => selected.has(dataset.id));
   const somePicked = rows.some((dataset) => selected.has(dataset.id));
@@ -259,6 +265,15 @@ export function DatasetLibrary({
             onChange={(event) => setSearch(event.target.value)}
           />
         </InputGroup>
+        {canManage && waitingCount > 0 && (
+          <Button
+            variant={onlyPending ? "default" : "outline"}
+            aria-pressed={onlyPending}
+            onClick={() => setOnlyPending((value) => !value)}
+          >
+            Needs approval ({waitingCount})
+          </Button>
+        )}
         <Button variant="outline" disabled={!picked.length || busy} onClick={() => void download(picked)}>
           {downloading.size > 0 ? <Spinner data-icon="inline-start" /> : <CloudDownload data-icon="inline-start" />}
           Download ({picked.length})
@@ -379,6 +394,7 @@ export function DatasetLibrary({
                       >
                         {dataset.name}
                       </Link>
+                      <ApprovalBadge dataset={dataset} className="mt-0.5 self-start" />
                       {(uploader(dataset) || dataset.description?.trim()) && (
                         <span
                           className={cn(

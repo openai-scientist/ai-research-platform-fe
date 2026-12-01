@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
 import { Mail } from "lucide-react";
 
 import type { FileManagerFile } from "@/app/(main)/dashboard/file-manager/_components/data";
@@ -95,6 +96,8 @@ export function WorkspaceProjects({
     );
   const invitations = useInvitationsQuery({ limit: 1, offset: 0 });
   const count = invitations.data?.meta.pagination?.total;
+  // Something is waiting for an answer: the button says so before the page is read.
+  const waiting = (count ?? 0) > 0;
   function changeInvitationsOpen(open: boolean) {
     if (!open && invitationsBusy) return;
     setInvitationsOpen(open);
@@ -127,6 +130,10 @@ export function WorkspaceProjects({
           secondaryAction={
             <Button
               variant="outline"
+              className={cn(
+                "relative",
+                waiting && "border-primary/50 bg-primary/5 font-medium text-foreground hover:bg-primary/10",
+              )}
               onClick={() => changeInvitationsOpen(true)}
               aria-label={
                 count === undefined ? "Open project invitations" : "Open project invitations, " + count + " pending"
@@ -134,9 +141,15 @@ export function WorkspaceProjects({
             >
               <Mail data-icon="inline-start" />
               Invitations
-              <Badge variant="secondary" className="tabular-nums">
+              <Badge variant={waiting ? "default" : "secondary"} className="tabular-nums">
                 {count ?? (invitations.isPending ? "…" : "—")}
               </Badge>
+              {waiting && (
+                <span aria-hidden="true" className="absolute -top-1 -right-1 flex size-3">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/50 motion-reduce:animate-none" />
+                  <span className="relative inline-flex size-3 rounded-full bg-primary" />
+                </span>
+              )}
             </Button>
           }
         />

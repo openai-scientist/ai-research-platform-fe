@@ -14,7 +14,6 @@ export const KNOWN_ROUTE_SEGMENTS = new Set([
   "chat",
   "contact",
   "dashboard",
-  "inbox",
   "llms.txt",
   "mail",
   "onboarding",

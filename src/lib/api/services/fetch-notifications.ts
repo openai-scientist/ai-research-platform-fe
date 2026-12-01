@@ -12,6 +12,11 @@ export interface NotificationItem {
   project_id: string;
   project_name: string;
   run_id: string | null;
+  /** The dataset a dataset notice is about; absent on a backend that predates approvals. */
+  dataset_id?: string | null;
+  dataset_name?: string | null;
+  /** The reason a manager gave when rejecting a dataset. */
+  note?: string | null;
   actor_user_id: string | null;
   actor_display_name: string | null;
   created_at: string;

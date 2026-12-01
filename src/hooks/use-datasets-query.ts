@@ -1,6 +1,6 @@
 "use client";
 
-import { adminKeys, inboxKeys, projectKeys } from "@/lib/api/query-keys";
+import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import {
   type CreateDatasetRequest,
   type DatasetDetailResponse,
@@ -107,33 +107,12 @@ export function useSavePersonalColumnsMutation(projectId: string, datasetId: str
     [projectKeys.dataset(projectId, datasetId)],
   );
 }
-const dataUseKeys = (projectId: string, datasetId: string) =>
-  [...projectKeys.dataset(projectId, datasetId), "data-use"] as const;
-
-/** The caller's standing for using the dataset, and who its steward is. */
-export function useUseGrantQuery(projectId: string, datasetId: string) {
-  return useApiQuery([...dataUseKeys(projectId, datasetId), "grant"], (signal) =>
-    fetchDatasets.getUseGrant(projectId, datasetId, signal),
-  );
-}
-export function useUseRequestsQuery(projectId: string, datasetId: string, enabled: boolean) {
-  return useApiQuery(
-    [...dataUseKeys(projectId, datasetId), "requests"],
-    (signal) => fetchDatasets.getUseRequests(projectId, datasetId, signal),
-    { enabled },
-  );
-}
-export function useRequestUseMutation(projectId: string, datasetId: string) {
+/** A Project Manager approves or rejects a dataset a member uploaded. */
+export function useDecideDatasetMutation(projectId: string, datasetId: string) {
   return useApiMutation(
-    (purpose: string) => fetchDatasets.requestUse(projectId, datasetId, purpose),
-    [dataUseKeys(projectId, datasetId), inboxKeys.all],
-  );
-}
-export function useAnswerUseRequestMutation(projectId: string, datasetId: string) {
-  return useApiMutation(
-    (variables: { requestId: string; answer: "approve" | "reject" | "cancel"; note?: string }) =>
-      fetchDatasets.answerUseRequest(projectId, datasetId, variables.requestId, variables.answer, variables.note),
-    [dataUseKeys(projectId, datasetId), inboxKeys.all],
+    (variables: { decision: "approve" | "reject"; note?: string }) =>
+      fetchDatasets.decide(projectId, datasetId, variables.decision, variables.note),
+    [projectKeys.detail(projectId), adminKeys.all],
   );
 }
 export function useCreateDatasetMutation(projectId: string, onProgress?: (progress: number) => void) {

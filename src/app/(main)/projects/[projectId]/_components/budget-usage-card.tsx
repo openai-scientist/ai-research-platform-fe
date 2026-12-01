@@ -55,7 +55,7 @@ function UnitMeter({
             key={index}
             className={cn(
               "h-2 flex-1 rounded-[2px] bg-muted",
-              index < used && (isHigh ? "bg-amber-500" : "bg-primary"),
+              index < used && (isHigh ? "bg-amber-400/80" : "bg-primary"),
             )}
           />
         ))}
@@ -163,7 +163,7 @@ export function BudgetUsageCard({
             className={cn(
               isOverProjected
                 ? "bg-destructive/10 text-destructive"
-                : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+                : "bg-emerald-500/8 text-emerald-700/80 dark:text-emerald-400/80",
             )}
           >
             {isOverProjected ? "Projected over" : "On track"}

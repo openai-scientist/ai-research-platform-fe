@@ -73,6 +73,25 @@ export interface DatasetItem {
   created_at: string;
   updated_at: string;
   latest_version: DatasetVersionItem | null;
+  /** Absent on a backend that predates approvals: read it with {@link datasetApproval}. */
+  approval?: DatasetApproval;
+}
+
+export type DatasetApprovalStatus = "pending" | "approved" | "rejected";
+
+/** A Project Manager's answer on a dataset a member uploaded: it can be used in a run once approved. */
+export interface DatasetApproval {
+  status: DatasetApprovalStatus;
+  decided_by: { user_id: string; display_name: string } | null;
+  decided_at: string | null;
+  note: string | null;
+}
+
+const APPROVED: DatasetApproval = { status: "approved", decided_by: null, decided_at: null, note: null };
+
+/** The approval of a dataset; one from a backend without approvals counts as approved. */
+export function datasetApproval(dataset: Pick<DatasetItem, "approval">): DatasetApproval {
+  return dataset.approval ?? APPROVED;
 }
 
 export interface CreateDatasetRequest {
@@ -130,35 +149,6 @@ export interface PersonalColumns {
   can_edit: boolean;
 }
 export type PersonalColumnsResponse = ApiResult<PersonalColumns>;
-export type UseRequestStatus = "requested" | "approved" | "rejected" | "cancelled";
-export interface DataUsePerson {
-  user_id: string;
-  display_name: string;
-}
-/** A member's request to use a dataset, with its answer. */
-export interface UseRequestItem {
-  id: string;
-  project_id: string;
-  dataset_id: string;
-  requester: DataUsePerson;
-  purpose: string;
-  status: UseRequestStatus;
-  steward: DataUsePerson | null;
-  decided_by: DataUsePerson | null;
-  decision_note: string | null;
-  created_at: string;
-  decided_at: string | null;
-  can_decide: boolean;
-  can_cancel: boolean;
-}
-/** The caller's own standing for using a dataset. */
-export interface UseGrantStatus {
-  steward: DataUsePerson | null;
-  is_steward: boolean;
-  status: "none" | "requested" | "approved" | "rejected";
-  request: UseRequestItem | null;
-  pending_for_you: number;
-}
 export type DatasetVersionListResponse = ApiResult<DatasetVersionItem[]>;
 
 /** A research run that used a dataset version as its analysis or validation data. */
@@ -274,40 +264,11 @@ export const fetchDatasets = {
     );
     return response.data;
   },
-  getUseGrant: async (projectId: string, datasetId: string, signal?: AbortSignal) => {
-    const response = await apiService.get<ApiResult<UseGrantStatus>>(
-      `${datasetPath(projectId, datasetId)}/use-grant`,
-      undefined,
-      { signal },
-    );
-    return response.data;
-  },
-  getUseRequests: async (projectId: string, datasetId: string, signal?: AbortSignal) => {
-    const response = await apiService.get<ApiResult<UseRequestItem[]>>(
-      `${datasetPath(projectId, datasetId)}/use-requests`,
-      undefined,
-      { signal },
-    );
-    return response.data;
-  },
-  requestUse: async (projectId: string, datasetId: string, purpose: string) => {
-    const response = await apiService.post<ApiResult<UseRequestItem>>(
-      `${datasetPath(projectId, datasetId)}/use-requests`,
-      { purpose },
-    );
-    return response.data;
-  },
-  answerUseRequest: async (
-    projectId: string,
-    datasetId: string,
-    requestId: string,
-    answer: "approve" | "reject" | "cancel",
-    note?: string,
-  ) => {
-    const response = await apiService.post<ApiResult<UseRequestItem>>(
-      `${datasetPath(projectId, datasetId)}/use-requests/${encodeURIComponent(requestId)}/${answer}`,
-      note ? { note } : {},
-    );
+  decide: async (projectId: string, datasetId: string, decision: "approve" | "reject", note?: string) => {
+    const response = await apiService.post<DatasetDetailResponse>(`${datasetPath(projectId, datasetId)}/approval`, {
+      decision,
+      ...(note ? { note } : {}),
+    });
     return response.data;
   },
   getVersionUsage: async (

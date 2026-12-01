@@ -32,7 +32,7 @@ import { PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { ProjectStatus } from "@/types/enums";
 
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
-import { LeaveProjectButton } from "./leave-project";
+import { LeaveProjectButton, useLeaveProject } from "./leave-project";
 import { SettingsGroup, SettingsHeading, SettingsRow } from "./settings-panel";
 import { perform, type SuccessMessage } from "./workspace-ui";
 
@@ -101,7 +101,7 @@ export function StatusRow({ project }: { project: ProjectItem }) {
   );
 }
 
-function DangerRow({ title, description, action }: { title: string; description: string; action: ReactNode }) {
+function DangerRow({ title, description, action }: { title: string; description: ReactNode; action: ReactNode }) {
   return (
     <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-8">
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -110,6 +110,23 @@ function DangerRow({ title, description, action }: { title: string; description:
       </div>
       <div className="shrink-0">{action}</div>
     </div>
+  );
+}
+
+/** The reason a member cannot leave reads under the description, so the button stays at the row's edge. */
+function LeaveRow({ project, userId }: { project: ProjectItem; userId: string }) {
+  const { block } = useLeaveProject(project, userId);
+  return (
+    <DangerRow
+      title="Leave project"
+      description={
+        <>
+          Remove yourself from this project. Your uploads and runs stay, and a Project Manager can invite you again.
+          {block && <span className="mt-1 block text-foreground/80">{block}</span>}
+        </>
+      }
+      action={<LeaveProjectButton project={project} userId={userId} showReason={false} />}
+    />
   );
 }
 
@@ -296,11 +313,7 @@ export function SettingsDangerZone({ project, userId }: { project: ProjectItem; 
           }
           action={<TransferOwnership project={project} userId={userId} disabled={!owner || archived} />}
         />
-        <DangerRow
-          title="Leave project"
-          description="Remove yourself from this project. Your uploads and runs stay, and a Project Manager can invite you again."
-          action={<LeaveProjectButton project={project} userId={userId} />}
-        />
+        <LeaveRow project={project} userId={userId} />
         <DangerRow
           title="Delete project"
           description="Permanently delete the project with its datasets, documents and research runs."

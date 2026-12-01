@@ -6,11 +6,14 @@ import { cn } from "cn";
 import { formatDistanceToNow } from "date-fns";
 import { ArrowRight } from "lucide-react";
 
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useApiQuery } from "@/hooks/use-api";
 import { workspaceKeys } from "@/lib/api/query-keys";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
+import { resolveAvatarUrl } from "@/lib/auth/avatar";
+import { getInitials } from "@/lib/utils";
 
 import { SectionCard } from "../../../admin/_components/admin-primitives";
 import { ACTIONS, resourceHref } from "./workspace-activity";
@@ -71,31 +74,37 @@ export function RecentActivityCard({
             const href = resourceHref(event);
             const what = ACTIONS[event.action] ?? event.summary;
             return (
-              <li key={event.id} className="flex flex-col gap-0.5 py-2.5 first:pt-0 last:pb-0">
-                <p className="flex items-center gap-2 truncate text-sm" title={`${event.actor.display_name} ${what}`}>
-                  <span
-                    aria-hidden="true"
-                    className={cn("size-2 shrink-0 rounded-full", CATEGORY_DOT[event.category] ?? "bg-slate-400")}
-                  />
-                  <span className="truncate">
+              <li key={event.id} className="flex items-start gap-3 py-2.5 first:pt-0 last:pb-0">
+                <Avatar className="size-8 shrink-0">
+                  <AvatarImage src={resolveAvatarUrl(event.actor.avatar_url)} alt="" crossOrigin="use-credentials" />
+                  <AvatarFallback className="text-[10px]">{getInitials(event.actor.display_name)}</AvatarFallback>
+                </Avatar>
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <p className="truncate text-sm" title={`${event.actor.display_name} ${what}`}>
                     <span className="font-medium">{event.actor.display_name}</span> {what}
-                  </span>
-                </p>
-                <p className="flex items-center gap-1.5 truncate pl-4 text-muted-foreground text-xs">
-                  <span>{formatDistanceToNow(new Date(event.created_at), { addSuffix: true })}</span>
-                  {event.resource.available && event.resource.display_name && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      {href ? (
-                        <Link prefetch={false} href={href} className="truncate underline-offset-2 hover:underline">
-                          {event.resource.display_name}
-                        </Link>
-                      ) : (
-                        <span className="truncate">{event.resource.display_name}</span>
-                      )}
-                    </>
-                  )}
-                </p>
+                  </p>
+                  <p className="flex items-center gap-1.5 truncate text-muted-foreground text-xs">
+                    <span
+                      aria-hidden="true"
+                      className={cn("size-1.5 shrink-0 rounded-full", CATEGORY_DOT[event.category] ?? "bg-slate-400")}
+                    />
+                    <span className="shrink-0">
+                      {formatDistanceToNow(new Date(event.created_at), { addSuffix: true })}
+                    </span>
+                    {event.resource.available && event.resource.display_name && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        {href ? (
+                          <Link prefetch={false} href={href} className="truncate underline-offset-2 hover:underline">
+                            {event.resource.display_name}
+                          </Link>
+                        ) : (
+                          <span className="truncate">{event.resource.display_name}</span>
+                        )}
+                      </>
+                    )}
+                  </p>
+                </div>
               </li>
             );
           })}

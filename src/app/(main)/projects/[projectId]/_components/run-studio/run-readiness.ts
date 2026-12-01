@@ -148,7 +148,7 @@ function datasetRow(base: string, facts: ReadinessFacts, viewer: Viewer): Readin
       status: facts.datasetRequired ? "blocked" : "attention",
       reason: facts.datasetRequired
         ? datasets.value.length
-          ? "None of the datasets has a ready version yet."
+          ? "None of the datasets can be used yet: a version is missing or a Project Manager has not approved it."
           : "This project has no dataset yet."
         : "No dataset yet. Runs from a topic alone still work; add one to explore your own data.",
       actions: viewer.canWrite

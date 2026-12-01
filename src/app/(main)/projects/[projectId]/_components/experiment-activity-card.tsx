@@ -16,12 +16,12 @@ import type { ProjectDashboard } from "./project-dashboard-data";
 
 const chartConfig = {
   // Same colours as the experiments meter in the KPI strip, so every run state of the strip is in the chart.
-  completed: { color: "var(--color-emerald-500)", label: "Completed" },
-  running: { color: "var(--color-blue-500)", label: "Running" },
-  needsReview: { color: "var(--color-amber-500)", label: "Needs review" },
-  paused: { color: "var(--color-violet-500)", label: "Paused" },
-  stopped: { color: "var(--color-slate-400)", label: "Stopped" },
-  failed: { color: "var(--color-red-500)", label: "Failed or over budget" },
+  completed: { color: "color-mix(in oklab, var(--color-emerald-500) 70%, transparent)", label: "Completed" },
+  running: { color: "color-mix(in oklab, var(--color-blue-500) 70%, transparent)", label: "Running" },
+  needsReview: { color: "color-mix(in oklab, var(--color-amber-500) 70%, transparent)", label: "Needs review" },
+  paused: { color: "color-mix(in oklab, var(--color-violet-500) 70%, transparent)", label: "Paused" },
+  stopped: { color: "color-mix(in oklab, var(--color-slate-400) 55%, transparent)", label: "Stopped" },
+  failed: { color: "color-mix(in oklab, var(--color-red-500) 75%, transparent)", label: "Failed or over budget" },
 } satisfies ChartConfig;
 
 /** `2026-11-23` (the Monday that opens the week) → "Nov 23". */

@@ -52,10 +52,13 @@ export function LeaveProjectButton({
   project,
   userId,
   size = "default",
+  showReason = true,
 }: {
   project: ProjectItem;
   userId: string;
   size?: "default" | "sm";
+  /** False where the page shows the reason itself, next to the description. */
+  showReason?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const state = useLeaveProject(project, userId);
@@ -71,7 +74,7 @@ export function LeaveProjectButton({
         <LogOut data-icon="inline-start" />
         Leave project
       </Button>
-      {state.block && <p className="max-w-xs text-muted-foreground text-xs">{state.block}</p>}
+      {showReason && state.block && <p className="max-w-xs text-muted-foreground text-xs">{state.block}</p>}
       <ConfirmDialog
         open={open}
         onOpenChange={setOpen}

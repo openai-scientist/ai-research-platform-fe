@@ -10,7 +10,7 @@ import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { projectKeys, useProjectDetailQuery } from "@/hooks/use-projects-query";
 import { useRunsQuery } from "@/hooks/use-runs-query";
 import { workspaceKeys } from "@/lib/api/query-keys";
-import { connectionOrigin } from "@/lib/api/services/fetch-datasets";
+import { connectionOrigin, datasetApproval } from "@/lib/api/services/fetch-datasets";
 import { fetchProjectSettings } from "@/lib/api/services/fetch-project-settings";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 import { isActiveRun } from "@/lib/research-workspace";
@@ -65,7 +65,8 @@ export function useRunReadiness(projectId: string, enabled = true): Readiness {
       datasets: fact(datasets, ({ data }) =>
         data.map((dataset) => ({
           name: dataset.name,
-          ready: dataset.latest_version !== null,
+          // A dataset a member uploaded is used once a Project Manager has approved it.
+          ready: dataset.latest_version !== null && datasetApproval(dataset).status === "approved",
           connectionId: connectionOrigin(dataset.latest_version)?.connection_id ?? null,
         })),
       ),
