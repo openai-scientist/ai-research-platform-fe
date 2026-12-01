@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { FileCardsSkeleton, SkeletonStatus } from "@/app/(main)/_components/content-skeletons";
+import { SkeletonStatus } from "@/app/(main)/_components/content-skeletons";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -125,19 +125,7 @@ function DatasetsBody() {
 }
 
 function DocumentsBody() {
-  return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <Skeleton className="h-3.5 w-80 max-w-full" />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          <Skeleton className="h-8 w-full sm:w-72" />
-          <Skeleton className="h-8 w-full sm:w-36" />
-        </div>
-        <Skeleton className="ml-auto h-7 w-52" />
-      </div>
-      <FileCardsSkeleton />
-    </div>
-  );
+  return <TableCardSkeleton />;
 }
 
 /** People in a list: avatar, name and email, role, date. */
