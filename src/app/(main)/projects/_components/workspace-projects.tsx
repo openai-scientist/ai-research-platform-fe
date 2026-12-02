@@ -9,6 +9,7 @@ import { cn } from "cn";
 import { Mail } from "lucide-react";
 
 import type { FileManagerFile } from "@/app/(main)/dashboard/file-manager/_components/data";
+import { PageNav, useFitPageSize, useLoadAll, useLocalPages } from "@/components/page-nav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -43,6 +44,9 @@ function toProjectFile(project: ProjectItem, userId: string | undefined): FileMa
     starred: false,
   };
 }
+
+const projectColumns = () =>
+  window.matchMedia("(min-width: 1280px)").matches ? 4 : window.matchMedia("(min-width: 640px)").matches ? 2 : 1;
 
 export function WorkspaceProjects({
   canCreate,
@@ -94,6 +98,14 @@ export function WorkspaceProjects({
     .sort((a, b) =>
       sort === "name" ? a.name.localeCompare(b.name) : Date.parse(b.updated_at) - Date.parse(a.updated_at),
     );
+  // Sorting and the sharing and tag filters work on what is loaded, so bring in every page and page it here.
+  useLoadAll(query);
+  // The cards sit 1, 2 or 4 across, like the grid they are drawn in; the toolbar and page bar come with them.
+  const fit = useFitPageSize({ rowHeight: 256, chrome: 150, columns: projectColumns, min: 1 });
+  const paged = useLocalPages(visible, {
+    pageSize: fit.size,
+    resetKey: `${debouncedSearch}|${status}|${show}|${sort}|${tag}`,
+  });
   const invitations = useInvitationsQuery({ limit: 1, offset: 0 });
   const count = invitations.data?.meta.pagination?.total;
   // Something is waiting for an answer: the button says so before the page is read.
@@ -111,7 +123,7 @@ export function WorkspaceProjects({
     }
   }
   return (
-    <div className="flex flex-col gap-4">
+    <div ref={fit.ref} className="flex flex-col gap-4">
       {query.isPending ? (
         <ProjectsSkeleton />
       ) : (
@@ -119,7 +131,7 @@ export function WorkspaceProjects({
           canCreateProject={canCreate}
           onCreateProject={() => setCreateOpen(true)}
           filtersActive={filtersActive}
-          projects={visible.map((project) => toProjectFile(project, userId))}
+          projects={paged.rows.map((project) => toProjectFile(project, userId))}
           toolbarControls={{
             search: { value: search, onChange: setSearch },
             show: { value: show, onChange: setShow, options: projectShowOptions },
@@ -154,15 +166,16 @@ export function WorkspaceProjects({
           }
         />
       )}
-      {(query.hasNextPage || query.isError) && (
+      {query.isError && (
         <Button
           variant="outline"
           disabled={query.isFetching}
-          onClick={() => void (query.isError && !query.data ? query.refetch() : query.loadMore())}
+          onClick={() => void (!query.data ? query.refetch() : query.loadMore())}
         >
-          {query.isError ? "Retry" : "Load more projects"}
+          Retry
         </Button>
       )}
+      <PageNav paged={paged} noun="projects" />
       {canCreate && <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen} />}
       <Dialog open={invitationsOpen} onOpenChange={changeInvitationsOpen}>
         <DialogContent

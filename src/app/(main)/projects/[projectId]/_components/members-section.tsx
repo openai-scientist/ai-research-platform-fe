@@ -5,11 +5,11 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { MailX, Search, SearchX, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
+import { type PagedList, PageNav, useFitPageSize, useServerPages } from "@/components/page-nav";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useInfinityScroll } from "@/hooks/use-infinity-scroll";
 import {
   useRemoveMemberMutation,
   useResendProjectInviteMutation,
@@ -24,21 +24,27 @@ import { ProjectRole, ProjectStatus } from "@/types/enums";
 import { InviteMemberDialog } from "./invite-member-dialog";
 import { InvitationRow, MemberRow, nameOf, RowsSkeleton } from "./member-rows";
 import { MembersTable } from "./members-table";
-import { LoadMore, perform, type WorkspaceProps } from "./workspace-ui";
+import { perform, type WorkspaceProps } from "./workspace-ui";
 
 const ROLES = [ProjectRole.ProjectManager, ProjectRole.Researcher, ProjectRole.Reviewer] as const;
 type RoleFilter = "all" | ProjectRole;
 
 type MemberFilters = Omit<MemberListParams, "limit" | "offset">;
 
-function useMemberList(projectId: string, filters: MemberFilters) {
-  return useInfinityScroll<ProjectMemberItem, MemberFilters>({
-    queryKey: projectKeys.memberLists(projectId),
-    fetchPage: (params, signal) => fetchMembers.getList(projectId, params, signal),
-    filters,
-    pageSize: 50,
+/** One page of members (or invitations) from the API, shaped like the lists the rest of this screen reads. */
+function useMemberList(projectId: string, filters: MemberFilters, pageSize: number | null) {
+  const { paged, query } = useServerPages<ProjectMemberItem>({
+    queryKey: [...projectKeys.memberLists(projectId), filters],
+    fetchPage: (page, signal) => fetchMembers.getList(projectId, { ...filters, ...page }, signal),
+    pageSize,
+    resetKey: JSON.stringify(filters),
   });
+  return { ...query, items: paged.rows, totalItems: paged.total, paged };
 }
+
+// A row, and the heading, tabs, search bar, table header and page bar that come with it.
+const ROW_HEIGHT = 114;
+const CHROME = 330;
 
 export function MembersSection({
   project,
@@ -71,8 +77,9 @@ export function MembersSection({
   }, [project.id]);
 
   const filters = { q: q || undefined, role: role === "all" ? undefined : role };
-  const members = useMemberList(project.id, { ...filters, status: "active" });
-  const invitations = useMemberList(project.id, { ...filters, status: "invited" });
+  const fit = useFitPageSize({ rowHeight: ROW_HEIGHT, chrome: CHROME });
+  const members = useMemberList(project.id, { ...filters, status: "active" }, fit.size);
+  const invitations = useMemberList(project.id, { ...filters, status: "invited" }, fit.size);
   const update = useUpdateMemberMutation(project.id);
   const remove = useRemoveMemberMutation(project.id);
   const resend = useResendProjectInviteMutation(project.id);
@@ -191,13 +198,6 @@ export function MembersSection({
     );
   }
 
-  const more = (list: typeof members) =>
-    list.hasNextPage && (
-      <div className="border-t p-3 text-center">
-        <LoadMore visible pending={list.isFetchingNextPage} onClick={list.loadMore} />
-      </div>
-    );
-
   const removeMember = (member: ProjectMemberItem) =>
     perform(() => remove.mutateAsync(member.id), {
       title: "Removed from the project",
@@ -210,7 +210,7 @@ export function MembersSection({
     });
 
   return (
-    <div className="@container/members flex min-w-0 max-w-5xl flex-col gap-6">
+    <div ref={fit.ref} className="@container/members flex min-w-0 max-w-5xl flex-col gap-6">
       {header}
 
       <Tabs
@@ -258,28 +258,31 @@ export function MembersSection({
                   onRemove={removeMember}
                   onResend={resendInvitation}
                   toolbar={toolbar}
+                  footer={<PageNav paged={members.paged} noun="members" className="border-t p-3" />}
                 />
               </div>
               <div className="flex flex-col gap-4 @3xl/members:hidden">
                 {toolbar}
-                <ul className="divide-y border-y">
-                  {ordered.map((member) => (
-                    <MemberRow
-                      key={member.id}
-                      member={member}
-                      you={member.user_id === userId}
-                      owner={member.user_id === project.owner_user_id}
-                      editable={editable(member)}
-                      disabled={busy}
-                      onRoleChange={(next) => changeRole(member, next)}
-                      onRemove={() => removeMember(member)}
-                    />
-                  ))}
-                </ul>
+                <div className="overflow-hidden rounded-xl border bg-card">
+                  <ul className="divide-y">
+                    {ordered.map((member) => (
+                      <MemberRow
+                        key={member.id}
+                        member={member}
+                        you={member.user_id === userId}
+                        owner={member.user_id === project.owner_user_id}
+                        editable={editable(member)}
+                        disabled={busy}
+                        onRoleChange={(next) => changeRole(member, next)}
+                        onRemove={() => removeMember(member)}
+                      />
+                    ))}
+                  </ul>
+                  <PageNav paged={members.paged} noun="members" className="border-t p-3" />
+                </div>
               </div>
             </>
           )}
-          {more(members)}
         </TabsContent>
 
         <TabsContent value="invitations" className="flex min-w-0 flex-col gap-4">
@@ -307,27 +310,30 @@ export function MembersSection({
                   onRemove={cancelInvitation}
                   onResend={resendInvitation}
                   toolbar={toolbar}
+                  footer={<PageNav paged={invitations.paged} noun="invitations" className="border-t p-3" />}
                 />
               </div>
               <div className="flex flex-col gap-4 @3xl/members:hidden">
                 {toolbar}
-                <ul className="divide-y border-y">
-                  {invitations.items.map((member) => (
-                    <InvitationRow
-                      key={member.id}
-                      member={member}
-                      editable={editable(member)}
-                      disabled={busy}
-                      onRoleChange={(next) => changeRole(member, next)}
-                      onResend={() => resendInvitation(member)}
-                      onCancel={() => cancelInvitation(member)}
-                    />
-                  ))}
-                </ul>
+                <div className="overflow-hidden rounded-xl border bg-card">
+                  <ul className="divide-y">
+                    {invitations.items.map((member) => (
+                      <InvitationRow
+                        key={member.id}
+                        member={member}
+                        editable={editable(member)}
+                        disabled={busy}
+                        onRoleChange={(next) => changeRole(member, next)}
+                        onResend={() => resendInvitation(member)}
+                        onCancel={() => cancelInvitation(member)}
+                      />
+                    ))}
+                  </ul>
+                  <PageNav paged={invitations.paged} noun="invitations" className="border-t p-3" />
+                </div>
               </div>
             </>
           )}
-          {more(invitations)}
         </TabsContent>
         {accessPanel && <TabsContent value="access">{accessPanel}</TabsContent>}
       </Tabs>

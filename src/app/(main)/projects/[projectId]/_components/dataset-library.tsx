@@ -1,15 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import Link from "next/link";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { ArrowDown, ArrowUp, CircleSlash, CloudDownload, Eye, Search, SearchX, Trash2 } from "lucide-react";
+import { CircleSlash, CloudDownload, Eye, Search, SearchX, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { type PagedList, PageNav } from "@/components/page-nav";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -82,22 +83,37 @@ const MAX_FAILURE_TOASTS = 3;
 const isBulkUnsupported = (error: unknown) => error instanceof ApiError && error.status === 405;
 
 export function DatasetLibrary({
+  fitRef,
   projectId,
   datasets,
+  paged,
+  search,
+  onSearchChange,
+  onlyPending,
+  onOnlyPendingChange,
+  waitingCount,
   canWrite,
   canManage,
   userId,
   pending,
-  footer,
 }: {
+  /** Marks where the table starts, so a page holds as many rows as the window fits. */
+  fitRef: (node: HTMLElement | null) => void;
   projectId: string;
+  /** The rows of the current page. */
   datasets: readonly DatasetItem[];
+  paged: PagedList<DatasetItem>;
+  search: string;
+  onSearchChange: (value: string) => void;
+  onlyPending: boolean;
+  onOnlyPendingChange: (value: boolean) => void;
+  /** Datasets waiting for a manager, across every page. */
+  waitingCount: number;
   canWrite: boolean;
   /** A project manager deletes any dataset; a researcher only their own. */
   canManage: boolean;
   userId: string;
   pending: boolean;
-  footer?: React.ReactNode;
 }) {
   const queryClient = useQueryClient();
   const members = useMembersQuery(projectId);
@@ -108,25 +124,13 @@ export function DatasetLibrary({
     return member ? (member.display_name ?? member.email) : null;
   };
   const canDelete = (dataset: DatasetItem) => canManage || dataset.created_by_user_id === userId;
-  const [search, setSearch] = useState("");
-  const [newestFirst, setNewestFirst] = useState(true);
-  const [onlyPending, setOnlyPending] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [downloading, setDownloading] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [confirm, setConfirm] = useState<DatasetItem[] | null>(null);
 
-  const term = search.trim().toLowerCase();
-  const rows = useMemo(() => {
-    const matching = onlyPending
-      ? datasets.filter((dataset) => datasetApproval(dataset).status === "pending")
-      : [...datasets];
-    const shown = term
-      ? matching.filter((dataset) => `${dataset.name} ${dataset.description ?? ""}`.toLowerCase().includes(term))
-      : matching;
-    return shown.sort((a, b) => (newestFirst ? -1 : 1) * a.updated_at.localeCompare(b.updated_at));
-  }, [datasets, term, newestFirst, onlyPending]);
-  const waitingCount = datasets.filter((dataset) => datasetApproval(dataset).status === "pending").length;
+  const term = search.trim();
+  const rows = datasets;
   const picked = datasets.filter((dataset) => selected.has(dataset.id));
   const allShownPicked = rows.length > 0 && rows.every((dataset) => selected.has(dataset.id));
   const somePicked = rows.some((dataset) => selected.has(dataset.id));
@@ -251,7 +255,7 @@ export function DatasetLibrary({
   const columns = canWrite ? 8 : 7;
 
   return (
-    <section aria-label="Dataset library" className="flex min-w-0 flex-col rounded-xl border bg-card">
+    <section ref={fitRef} aria-label="Dataset library" className="flex min-w-0 flex-col rounded-xl border bg-card">
       <div className="flex flex-wrap items-center gap-2 p-4">
         <InputGroup className="min-w-48 flex-1">
           <InputGroupAddon align="inline-start">
@@ -262,14 +266,14 @@ export function DatasetLibrary({
             value={search}
             placeholder="Search datasets"
             aria-label="Search datasets"
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => onSearchChange(event.target.value)}
           />
         </InputGroup>
-        {canManage && waitingCount > 0 && (
+        {canManage && (waitingCount > 0 || onlyPending) && (
           <Button
             variant={onlyPending ? "default" : "outline"}
             aria-pressed={onlyPending}
-            onClick={() => setOnlyPending((value) => !value)}
+            onClick={() => onOnlyPendingChange(!onlyPending)}
           >
             Needs approval ({waitingCount})
           </Button>
@@ -312,19 +316,7 @@ export function DatasetLibrary({
             <TableHead className="hidden w-16 md:table-cell">Rows</TableHead>
             <TableHead className="hidden w-20 md:table-cell">Size</TableHead>
             <TableHead className="hidden w-16 sm:table-cell">Version</TableHead>
-            <TableHead className="hidden w-28 sm:table-cell">
-              <button
-                type="button"
-                onClick={() => setNewestFirst((value) => !value)}
-                className="-ml-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label={
-                  newestFirst ? "Updated, newest first. Sort oldest first" : "Updated, oldest first. Sort newest first"
-                }
-              >
-                Updated
-                {newestFirst ? <ArrowDown className="size-3.5" /> : <ArrowUp className="size-3.5" />}
-              </button>
-            </TableHead>
+            <TableHead className="hidden w-28 sm:table-cell">Updated</TableHead>
             <TableHead className={cn("text-right", canWrite ? "w-28" : "w-24")}>
               <span className="sr-only">Actions</span>
             </TableHead>
@@ -351,8 +343,8 @@ export function DatasetLibrary({
                   )}
                   {term ? (
                     <>
-                      <p>No datasets match “{search.trim()}”.</p>
-                      <Button variant="outline" size="sm" onClick={() => setSearch("")}>
+                      <p>No datasets match “{term}”.</p>
+                      <Button variant="outline" size="sm" onClick={() => onSearchChange("")}>
                         Clear search
                       </Button>
                     </>
@@ -475,7 +467,7 @@ export function DatasetLibrary({
           })}
         </TableBody>
       </Table>
-      {footer && <div className="border-t p-4">{footer}</div>}
+      {paged.pageCount > 1 && <PageNav paged={paged} noun="datasets" className="border-t p-4" />}
       <ConfirmDialog
         open={Boolean(confirm)}
         onOpenChange={(open) => {

@@ -7,20 +7,30 @@ import dynamic from "next/dynamic";
 import { cn } from "cn";
 import { FileText, FileUp, Grid2X2, List, Search, SearchX, Upload } from "lucide-react";
 
+import { PageNav, useFitPageSize, useServerPages } from "@/components/page-nav";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useInfiniteProjectFiles } from "@/hooks/use-project-files-query";
-import type { ProjectFileItem, ProjectFileKind } from "@/lib/api/services/fetch-project-files";
+import { projectKeys } from "@/lib/api/query-keys";
+import { fetchProjectFiles, type ProjectFileItem, type ProjectFileKind } from "@/lib/api/services/fetch-project-files";
 
 import { ProjectFilesView } from "./project-files-view";
 import { PROJECT_FILE_ACCEPT, useProjectFileUpload } from "./use-project-file-upload";
 import type { WorkspaceProps } from "./workspace-ui";
 
 const ProjectFilePreview = dynamic(() => import("./project-file-preview"));
+
+// What a page spends height on besides its rows: the search bar above and the page bar below (plus the table
+// header in the list). The grid is 1, 2 or 4 cards wide, like its `sm:grid-cols-2 xl:grid-cols-4`.
+const LIST_ROW = 57;
+const LIST_CHROME = 56 + 41 + 70;
+const GRID_ROW = 256;
+const GRID_CHROME = 56 + 70;
+const gridColumns = () =>
+  window.matchMedia("(min-width: 1280px)").matches ? 4 : window.matchMedia("(min-width: 640px)").matches ? 2 : 1;
 
 export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProps & { header?: ReactNode }) {
   const [search, setSearch] = useState("");
@@ -29,7 +39,6 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
   const previewTriggerRef = useRef<HTMLElement | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const [filters, setFilters] = useState({ q: "", kind: "all" as "all" | ProjectFileKind });
-  const loadMoreRef = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const upload = useProjectFileUpload(project.id, canWrite);
 
@@ -40,34 +49,28 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
     return () => window.clearTimeout(timer);
   }, [search, filters.q]);
 
-  const query = useInfiniteProjectFiles(project.id, {
-    q: filters.q || undefined,
-    kind: filters.kind === "all" ? undefined : filters.kind,
+  const fit = useFitPageSize(
+    view === "grid"
+      ? { rowHeight: GRID_ROW, chrome: GRID_CHROME, columns: gridColumns, min: 1 }
+      : { rowHeight: LIST_ROW, chrome: LIST_CHROME },
+  );
+  const kind = filters.kind === "all" ? undefined : filters.kind;
+  const { paged, query } = useServerPages<ProjectFileItem>({
+    queryKey: [...projectKeys.fileLists(project.id), { q: filters.q, kind }],
+    fetchPage: (page, signal) =>
+      fetchProjectFiles.getList(project.id, { ...page, q: filters.q || undefined, kind }, signal),
+    pageSize: fit.size,
+    resetKey: `${filters.q}|${filters.kind}`,
   });
-  const files = query.files;
+  const files = paged.rows;
   const filtered = Boolean(filters.q || filters.kind !== "all");
-  const showReload = query.isError && files.length === 0;
-  const showEmpty = !showReload && query.isSuccess && files.length === 0;
+  const showReload = query.isError && !query.data;
+  const showEmpty = !showReload && query.isSuccess && (paged.total ?? 0) === 0;
   const hasFiles = files.length > 0;
   const defaultEmptyDescription = canWrite
     ? "Drag files into the upload area above to add reference documents."
     : "Reference documents shared with this project will appear here.";
   const emptyDescription = filtered ? "Try a different filename or clear the filters." : defaultEmptyDescription;
-  const { loadMore } = query;
-  const canLoadMore = Boolean(query.hasNextPage && !query.isFetching && !query.isError);
-
-  useEffect(() => {
-    const target = loadMoreRef.current;
-    if (!target || !canLoadMore) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) void loadMore();
-      },
-      { rootMargin: "240px 0px" },
-    );
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [canLoadMore, loadMore]);
 
   const clearFilters = () => {
     setSearch("");
@@ -154,7 +157,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
           Reload documents
         </Button>
       ) : (
-        <div className="flex min-w-0 flex-col">
+        <div ref={fit.ref} className="flex min-w-0 flex-col">
           <div className="flex flex-wrap items-center gap-2 pb-4">
             <InputGroup className="min-w-48 flex-1">
               <InputGroupAddon align="inline-start">
@@ -229,37 +232,18 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
             ) : (
               <ProjectFilesView
                 projectId={project.id}
-                files={files}
+                files={paged.rows}
                 view={view}
                 canWrite={canWrite}
-                pending={query.isPending}
+                pending={query.isPending || fit.size === null}
                 onPreview={(file, trigger) => {
                   previewTriggerRef.current = trigger;
                   setPreviewFile(file);
                 }}
               />
             )}
-            <div ref={loadMoreRef} className="h-px w-full" aria-hidden="true" />
-            {(query.isFetchingNextPage || (query.isError && hasFiles)) && (
-              <div className="flex items-center justify-center gap-2 border-t p-4 text-muted-foreground text-sm">
-                {query.isFetchingNextPage && (
-                  <div role="status" className="flex items-center gap-2">
-                    <Spinner aria-hidden="true" />
-                    Loading more documents…
-                  </div>
-                )}
-                {query.isError && hasFiles && (
-                  <Button
-                    variant="outline"
-                    disabled={query.isFetching}
-                    onClick={() => void (query.isFetchNextPageError ? loadMore() : query.refetch())}
-                  >
-                    {query.isFetchNextPageError ? "Retry loading more" : "Reload documents"}
-                  </Button>
-                )}
-              </div>
-            )}
           </div>
+          <PageNav paged={paged} noun="documents" className="pt-4" />
         </div>
       )}
       {previewFile && (

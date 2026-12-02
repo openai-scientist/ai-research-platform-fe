@@ -94,6 +94,12 @@ export function datasetApproval(dataset: Pick<DatasetItem, "approval">): Dataset
   return dataset.approval ?? APPROVED;
 }
 
+/** `q` matches the name; `approval_status` keeps the datasets in that state. */
+export interface DatasetListParams extends ListParams {
+  q?: string;
+  approval_status?: DatasetApprovalStatus;
+}
+
 export interface CreateDatasetRequest {
   name: string;
   description?: string;
@@ -206,7 +212,11 @@ export const fetchDatasets = {
       undefined,
       input.connection_id,
     ),
-  getList: async (projectId: string, params?: ListParams, signal?: AbortSignal): Promise<DatasetListResponse> => {
+  getList: async (
+    projectId: string,
+    params?: DatasetListParams,
+    signal?: AbortSignal,
+  ): Promise<DatasetListResponse> => {
     const response = await apiService.get<DatasetListResponse>(datasetsPath(projectId), params, { signal });
     return response.data;
   },

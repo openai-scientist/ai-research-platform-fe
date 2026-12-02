@@ -124,9 +124,9 @@ export function ProjectFilesView({
                   )}
                   <span className="flex min-w-0 flex-col">
                     <span className="truncate">{name ?? "Unknown member"}</span>
-                    <span className="flex min-w-0 items-center gap-1.5 text-xs">
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
                       {member && <RoleBadge role={member.role} className="h-4 px-1.5 text-[10px]" />}
-                      <time dateTime={file.created_at} className="truncate">
+                      <time dateTime={file.created_at} className="whitespace-nowrap">
                         {format(new Date(file.created_at), "MMM d, yyyy")}
                       </time>
                     </span>

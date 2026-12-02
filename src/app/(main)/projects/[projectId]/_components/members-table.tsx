@@ -23,6 +23,7 @@ export function MembersTable({
   onRemove,
   onResend,
   toolbar,
+  footer,
 }: {
   rows: ProjectMemberItem[];
   ownerId: string;
@@ -34,6 +35,8 @@ export function MembersTable({
   onRemove: (member: ProjectMemberItem) => Promise<unknown>;
   onResend: (member: ProjectMemberItem) => Promise<unknown>;
   toolbar: ReactNode;
+  /** Inside the frame, under the rows: the page bar. */
+  footer?: ReactNode;
 }) {
   const columns: DataTableColumn<ProjectMemberItem>[] = [
     {
@@ -120,6 +123,7 @@ export function MembersTable({
             ))}
           </TableBody>
         </Table>
+        {footer}
       </div>
     </div>
   );

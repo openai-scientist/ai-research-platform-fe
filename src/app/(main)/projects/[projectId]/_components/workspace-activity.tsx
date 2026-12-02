@@ -7,6 +7,7 @@ import Link from "next/link";
 import { Download, History, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageNav, useFitPageSize, useServerPages } from "@/components/page-nav";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,7 +15,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
-import { useInfinityScroll } from "@/hooks/use-infinity-scroll";
 import { useMembersQuery } from "@/hooks/use-members-query";
 import { workspaceKeys } from "@/lib/api/query-keys";
 import {
@@ -151,11 +151,13 @@ export function WorkspaceActivity({
   );
   const exportCsv = useApiMutation(() => fetchWorkspaceSettings.exportActivity(projectId, filters));
   const filtered = Object.keys(filters).length > 0;
-  const query = useInfinityScroll<ProjectActivity, ActivityParams>({
-    queryKey: workspaceKeys.activity(projectId),
-    filters,
-    pageSize: 50,
-    fetchPage: (params, signal) => fetchWorkspaceSettings.activity(projectId, params, signal),
+  // An event is about two lines of text; the heading, the filters and the page bar come on top of the rows.
+  const fit = useFitPageSize({ rowHeight: 110, chrome: 320 });
+  const { paged, query } = useServerPages<ProjectActivity>({
+    queryKey: [...workspaceKeys.activity(projectId), filters],
+    fetchPage: (page, signal) => fetchWorkspaceSettings.activity(projectId, { ...filters, ...page }, signal),
+    pageSize: fit.size,
+    resetKey: JSON.stringify(filters),
   });
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
@@ -167,14 +169,14 @@ export function WorkspaceActivity({
   const failed = !query.isPending && query.isError && !query.data;
   const settled = !query.isPending && !failed;
   const groups = new Map<string, ProjectActivity[]>();
-  for (const event of query.items) {
+  for (const event of paged.rows) {
     const day = formatter.format(new Date(event.created_at));
     const group = groups.get(day);
     if (group) group.push(event);
     else groups.set(day, [event]);
   }
   return (
-    <section className="flex min-w-0 flex-col gap-6">
+    <section ref={fit.ref} className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         {hideTitle ? (
           <p className="text-muted-foreground text-sm">Recorded activity in this project · {timezone}</p>
@@ -188,7 +190,7 @@ export function WorkspaceActivity({
           <Button
             variant="outline"
             size="sm"
-            disabled={exportCsv.isPending || query.items.length === 0}
+            disabled={exportCsv.isPending || paged.rows.length === 0}
             onClick={async () => {
               const file = await exportCsv.mutateAsync().catch(() => null);
               if (!file) return;
@@ -207,7 +209,7 @@ export function WorkspaceActivity({
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-muted-foreground text-sm">
-          {query.totalItems === null ? "Project history" : `${query.totalItems} recorded events`}
+          {paged.total === null ? "Project history" : `${paged.total} recorded events`}
         </p>
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
           <ActivityDateFilters
@@ -271,7 +273,7 @@ export function WorkspaceActivity({
       </div>
       {query.isPending && <WorkspaceSettingsLoading />}
       {failed && <WorkspaceSettingsReload pending={query.isFetching} onReload={() => void query.refetch()} />}
-      {settled && query.items.length === 0 && (
+      {settled && paged.rows.length === 0 && (
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -287,7 +289,7 @@ export function WorkspaceActivity({
         </Empty>
       )}
       {settled &&
-        query.items.length > 0 &&
+        paged.rows.length > 0 &&
         Array.from(groups, ([day, events]) => (
           <Card key={day}>
             <CardHeader>
@@ -345,12 +347,8 @@ export function WorkspaceActivity({
             </CardContent>
           </Card>
         ))}
-      {query.hasNextPage && (
-        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.loadMore()}>
-          {query.isFetchingNextPage ? "Loading…" : "Load more activity"}
-        </Button>
-      )}
-      {query.isError && query.data && !query.hasNextPage && (
+      <PageNav paged={paged} noun="events" />
+      {query.isError && query.data && (
         <WorkspaceSettingsReload pending={query.isFetching} onReload={() => void query.refetch()} />
       )}
     </section>
