@@ -1,12 +1,15 @@
 "use client";
 
+import { createContext, useContext } from "react";
+
 import { useQueryClient } from "@tanstack/react-query";
 
-import { writingBankKeys } from "@/lib/api/query-keys";
+import { writingBankKeys, writingFrameKeys } from "@/lib/api/query-keys";
 import {
   fetchWritingBank,
   WRITING_BANK_ERRORS,
   type WritingBankDefault,
+  type WritingBankScope,
   type WritingBankStatus,
 } from "@/lib/api/services/fetch-writing-bank";
 
@@ -58,20 +61,31 @@ export function useWritingBankChecksQuery(enabled: boolean) {
   });
 }
 
+/**
+ * Who reads the bank's cards below it. The admin pages read every bank through the admin routes; a researcher reading a
+ * context before writing to it (logos spec 11, WB-103) reads the same cards through the read-only routes.
+ */
+const ScopeContext = createContext<WritingBankScope>("admin");
+export const WritingBankScopeProvider = ScopeContext.Provider;
+
 /** Every entry of one bank; a release never changes, so the list is kept for long. */
 export function useWritingBankLibraryQuery(collection: string, enabled: boolean) {
+  const scope = useContext(ScopeContext);
   return useApiQuery(
-    writingBankKeys.library(collection),
-    async (signal) => (await fetchWritingBank.getLibrary(collection, signal)).data,
+    scope === "user" ? writingFrameKeys.library(collection) : writingBankKeys.library(collection),
+    async (signal) => (await fetchWritingBank.getLibrary(collection, signal, scope)).data,
     { enabled, silentErrorCodes: EXPLAINED, staleTime: CONTENT_STALE_MS },
   );
 }
 
 /** One bank entry in full with its links; an entry of a release never changes, so it is kept for long. */
 export function useWritingBankEntryQuery(collection: string | null, id: string | null) {
+  const scope = useContext(ScopeContext);
   return useApiQuery(
-    writingBankKeys.entry(collection ?? "", id ?? ""),
-    async (signal) => (await fetchWritingBank.getEntry(collection ?? "", id ?? "", signal)).data,
+    scope === "user"
+      ? writingFrameKeys.entry(collection ?? "", id ?? "")
+      : writingBankKeys.entry(collection ?? "", id ?? ""),
+    async (signal) => (await fetchWritingBank.getEntry(collection ?? "", id ?? "", signal, scope)).data,
     { enabled: Boolean(collection && id), silentErrorCodes: EXPLAINED, staleTime: CONTENT_STALE_MS },
   );
 }

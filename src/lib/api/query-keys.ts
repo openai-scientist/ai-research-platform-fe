@@ -77,3 +77,13 @@ export const writingBankKeys = {
   library: (collection: string) => ["admin", "writing-bank", "library", collection] as const,
   entry: (collection: string, id: string) => ["admin", "writing-bank", "library", collection, id] as const,
 };
+
+/** What a researcher reads of the writing bank, and the frame a run is written to (logos spec 11, WB-101 to WB-108). */
+export const writingFrameKeys = {
+  all: ["writing-frame"] as const,
+  offered: () => ["writing-frame", "offered"] as const,
+  context: (journalId: string, contextId: string) => ["writing-frame", "context", journalId, contextId] as const,
+  library: (collection: string) => ["writing-frame", "library", collection] as const,
+  entry: (collection: string, id: string) => ["writing-frame", "library", collection, id] as const,
+  run: (projectId: string, runId: string) => ["writing-frame", "run", projectId, runId] as const,
+};
