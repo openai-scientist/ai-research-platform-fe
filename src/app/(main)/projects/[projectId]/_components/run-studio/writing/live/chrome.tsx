@@ -773,6 +773,7 @@ const KIND_LINE: Record<LiveStop["kind"], string> = {
   question: "A question of the run",
   artifact_review: "Checkpoint P1 · the lock",
   charter: "Before writing starts",
+  frame: "Before writing starts",
   outcome: "The stage is done",
   close: "The run is done",
   failure: "Something failed",

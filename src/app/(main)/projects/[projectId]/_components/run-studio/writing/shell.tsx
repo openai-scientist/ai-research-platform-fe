@@ -89,6 +89,7 @@ import {
 } from "./live/chrome";
 import { SCREEN_COPY } from "./live/copy";
 import { outlineSections } from "./live/draft-data";
+import { FrameChooser } from "./live/frame-chooser";
 import { heading } from "./live/outline-data";
 import { has, LIVE, OBJECT_NAME, SECTION_OF_STAGE, sectionFile } from "./live/run";
 import { LIVE_SCREENS, LSTAGE } from "./live/stages";
@@ -1732,7 +1733,12 @@ function AswBody({ asideOpen }: { asideOpen: boolean }) {
           </M>
         )}
         {LIVE.on
-          ? LIVE.stop && <LiveStopSheet key={LIVE.stop.id} stop={LIVE.stop} />
+          ? LIVE.stop &&
+            (LIVE.stop.kind === "frame" ? (
+              <FrameChooser key={LIVE.stop.id} stop={LIVE.stop} />
+            ) : (
+              <LiveStopSheet key={LIVE.stop.id} stop={LIVE.stop} />
+            ))
           : S.gate && <GateSheet key={S.gate.id + S.seq} id={S.gate.id} />}
       </div>
       {asideOpen && (

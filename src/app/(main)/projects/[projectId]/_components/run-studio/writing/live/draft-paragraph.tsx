@@ -18,6 +18,7 @@ import { useTyping } from "../../scenes/scene-ui";
 import { S, TYPE_CPS } from "../engine";
 import { cn, Icon, M } from "../lib";
 import { StatusBadge } from "../scenes-gather";
+import { BankTraceLine } from "./bank-trace";
 import {
   D,
   optionsOf,
@@ -381,6 +382,7 @@ export function ParagraphCard({
                     {own.map((h) => (
                       <Hit key={`${h.rule}:${h.locator}:${h.note}`} rule={h.rule} note={h.note} kind={h.kind} />
                     ))}
+                    {i < visible && !reading && <BankTraceLine sentenceId={`${p.paragraph_id}.s${i + 1}`} />}
                   </span>
                 </li>
               );

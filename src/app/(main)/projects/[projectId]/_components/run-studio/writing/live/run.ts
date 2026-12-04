@@ -107,7 +107,7 @@ export interface ModelCall {
 /** A stop the run is waiting at: a question of a step, the lock, or a decision the PI leaves to you. */
 export interface LiveStop {
   id: string;
-  kind: "question" | "artifact_review" | "charter" | "outcome" | "close" | "failure";
+  kind: "question" | "artifact_review" | "charter" | "frame" | "outcome" | "close" | "failure";
   stage: string;
   stageRunId: string | null;
   consultationId?: string;
@@ -375,6 +375,9 @@ export const OBJECT_NAME: Record<string, string> = {
   "paper.json": "Paper",
   "SentenceProvenance.json": "Sentence provenance",
   "FrontDraft.json": "Title and abstract, as written",
+  "BankTrace.json": "Writing Bank trace",
+  "BankChecks.json": "Writing Bank checks",
+  "BankClaims.json": "Claims read against the Writing Bank",
 };
 
 /* ---------- the ledger, the registry: words for the ids every other file uses ---------- */
@@ -598,6 +601,28 @@ function fold(ev: Ev, live: boolean) {
         };
         if (stop.kind === "charter") void loadCharter(stop);
       }
+      break;
+    case "writing.frame_needed":
+      // The writing waits for the journal and research context it is written to (logos spec 11, WB-106).
+      openStop({
+        id: `frame:${(p.stage_run_id as string) ?? ev.stage_run_id ?? ""}`,
+        kind: "frame",
+        stage: "S00",
+        stageRunId: (p.stage_run_id as string) ?? ev.stage_run_id ?? LIVE.stageRunId,
+        prompt: "Pick the journal and research context the paper is written to",
+        why: "The paper follows the frame you pick: its sections, their steps, sentence shapes and rules come from the Writing Bank.",
+        options: [],
+        recommended: null,
+        artifactIds: [],
+        pi: null,
+        sending: false,
+      });
+      break;
+    case "writing.frame_confirmed":
+      if (LIVE.stop?.kind === "frame")
+        closeStop(
+          `The paper is written to ${p.journal_id as string} · ${p.context_id as string} (Writing Bank release ${p.bank_release as string}).`,
+        );
       break;
     case "pi.charter_settled":
       if (LIVE.stop?.kind === "charter") closeStop("The charter is settled; writing starts from it.");

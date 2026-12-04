@@ -678,5 +678,48 @@ export interface RunFiles {
   "paper.md": string;
   "paper.json": PaperFile;
   "SentenceProvenance.json": ProvenanceFile;
+  "BankTrace.json": BankTraceFile;
+}
+
+/** One entry of the Writing Bank a sentence was written under, with its review state (logos spec 11, WB-702). */
+export interface BankTraceEntry {
+  id: string;
+  status: string | null;
+  verification: string | null;
+  use?: "rule" | "suggestion";
+}
+export interface BankTraceClaim {
+  statement: string;
+  claim_type: { value: string | null; source: string | null; where: string; reason: string };
+  evidence: { value: string | null; source: string | null; where: string; reason: string };
+  modifiers: { modifier: string; source: string; where: string; reason: string }[];
+  cell: { start: string; effective: string; net: number } | null;
+  matrix: string | null;
+  bank_strength: string | null;
+  final_strength: string;
+}
+export interface BankTraceSentence {
+  sentence: string;
+  source: "model" | "record";
+  section: string;
+  release?: string;
+  move?: string | null;
+  step?: string | null;
+  step_candidates?: string[];
+  step_strength?: string | null;
+  frames?: string[];
+  rules?: BankTraceEntry[];
+  overclaims?: BankTraceEntry[];
+  claims?: BankTraceClaim[];
+}
+/** Each sentence's Writing Bank trace, beside the paper it traces. */
+export interface BankTraceFile {
+  release: string;
+  content_hash: string;
+  bank_commit: string;
+  paper_rules: BankTraceEntry[];
+  section_rules: Record<string, BankTraceEntry[]>;
+  sentences: BankTraceSentence[];
+  untraced: string[];
 }
 export type RunFileName = keyof RunFiles;

@@ -396,6 +396,8 @@ export interface BankRelease {
   notes: string;
   includes_drafts: boolean;
   content_hash: string;
+  /** The bank commit the Worker was built from; logos's parity cases are tied to it. */
+  bank_commit?: string | null;
 }
 
 export interface WritingBankDefault {
@@ -476,6 +478,9 @@ export const WRITING_BANK_ERRORS = {
 } as const;
 
 const BASE = "/admin/writing-bank";
+/** Who reads the bank: an admin (every page), or a researcher (only what an admin offers, read only). */
+export type WritingBankScope = "admin" | "user";
+const LIBRARY_BASE: Record<WritingBankScope, string> = { admin: BASE, user: "/writing-bank" };
 const journalPath = (journalId: string) => `${BASE}/journals/${encodeURIComponent(journalId)}`;
 const contextPath = (journalId: string, contextId: string) =>
   `${journalPath(journalId)}/contexts/${encodeURIComponent(contextId)}`;
@@ -530,17 +535,26 @@ export const fetchWritingBank = {
     const response = await apiService.get<ApiResult<ChecksData>>(`${BASE}/checks`, undefined, { signal });
     return response.data;
   },
-  getLibrary: async (collection: string, signal?: AbortSignal): Promise<ApiResult<LibraryBankData>> => {
+  getLibrary: async (
+    collection: string,
+    signal?: AbortSignal,
+    scope: WritingBankScope = "admin",
+  ): Promise<ApiResult<LibraryBankData>> => {
     const response = await apiService.get<ApiResult<LibraryBankData>>(
-      `${BASE}/library/${encodeURIComponent(collection)}`,
+      `${LIBRARY_BASE[scope]}/library/${encodeURIComponent(collection)}`,
       undefined,
       { signal },
     );
     return response.data;
   },
-  getEntry: async (collection: string, id: string, signal?: AbortSignal): Promise<ApiResult<LibraryEntryData>> => {
+  getEntry: async (
+    collection: string,
+    id: string,
+    signal?: AbortSignal,
+    scope: WritingBankScope = "admin",
+  ): Promise<ApiResult<LibraryEntryData>> => {
     const response = await apiService.get<ApiResult<LibraryEntryData>>(
-      `${BASE}/library/${encodeURIComponent(collection)}/${encodeURIComponent(id)}`,
+      `${LIBRARY_BASE[scope]}/library/${encodeURIComponent(collection)}/${encodeURIComponent(id)}`,
       undefined,
       { signal },
     );
