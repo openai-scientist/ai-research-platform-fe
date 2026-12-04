@@ -30,6 +30,9 @@ export interface PipelineEnvelope {
   stage_run_id?: string | null;
   step_key?: string | null;
   phase?: string | null;
+  class?: "lifecycle" | "activity" | "platform";
+  refs?: string[];
+  iteration?: number;
   actor?: string | null;
   /** A line the backend wrote about the event, such as the PI's reasoning for a decision. */
   summary?: string | null;
@@ -46,7 +49,7 @@ export type GateRoute =
       artifactId?: string;
       findings?: Record<string, unknown>[];
     }
-  | { to: "accept"; stageRunId: string; hypothesisIds: string[] }
+  | { to: "accept"; stageRunId: string; hypothesisIds: string[]; artifactId?: string }
   /** The PI's charter: endorse its draft, or write it yourself; `retry` asks the PI again after it failed. */
   | { to: "charter"; consultationId: string };
 
@@ -230,6 +233,63 @@ const STEPS: Record<string, Step> = {
     gate: "accept",
     explain: "Pick the hypotheses that go forward; the run ends once you accept.",
   },
+  stage_outcome: {
+    title: "Accept the Hypothesis stage",
+    actor: "pi",
+    pipeline_stage: 8,
+    gate: "decision",
+    artifact: "Published hypotheses",
+    explain: "Review the published hypotheses and accept the stage to hand them to the next stage.",
+  },
+  eligibility: {
+    title: "Check candidate eligibility",
+    actor: "librarian",
+    pipeline_stage: 5,
+    artifact: "Eligibility decisions",
+    explain: "Each candidate has the eligibility score and inclusion reason emitted by the backend.",
+  },
+  read: {
+    title: "Review the available literature",
+    actor: "librarian",
+    pipeline_stage: 6,
+    artifact: "Literature base",
+    explain: "Review the literature and evidence the current stage made available.",
+  },
+  gap_choice: {
+    title: "Choose literature gaps",
+    actor: "pi",
+    pipeline_stage: 7,
+    gate: "decision",
+    explain: "Light mode pauses for the researcher to choose from the ranked gaps.",
+  },
+  develop: {
+    title: "Develop hypotheses",
+    actor: "theorist",
+    pipeline_stage: 8,
+    artifact: "Hypothesis candidates",
+    explain: "Develop hypotheses from the selected literature gaps.",
+  },
+  hypothesis_choice: {
+    title: "Choose hypotheses",
+    actor: "pi",
+    pipeline_stage: 8,
+    gate: "decision",
+    explain: "Light mode pauses for the researcher to choose hypotheses for experiment design.",
+  },
+  independent_review: {
+    title: "Independent review",
+    actor: "reviewer",
+    pipeline_stage: 8,
+    artifact: "Review findings",
+    explain: "The independent review artifact reports any findings and whether the review passed.",
+  },
+  stage_review: {
+    title: "Review the Hypothesis stage",
+    actor: "pi",
+    pipeline_stage: 8,
+    gate: "decision",
+    explain: "Light mode asks the researcher to approve the completed Hypothesis stage or send it back.",
+  },
 };
 
 interface Screen {
@@ -350,9 +410,11 @@ const CONTENT = new Set([
   "search.query",
   "search.sources",
   "literature.batch",
+  "literature.request",
   "literature.merged",
   "literature.collected",
   "screen.criteria",
+  "screen.eligibility",
   "screen.scored",
   "screen.rejected",
   "screen.kept",
@@ -444,8 +506,10 @@ const OPENS: Record<string, string> = {
   "problem.subquestion": "decompose",
   "topic.evaluated": "evaluate",
   "search.strategy": "strategy",
+  "literature.request": "collect",
   "literature.batch": "collect",
   "screen.criteria": "score",
+  "screen.eligibility": "score",
   "screen.scored": "score",
   "screen.kept": "shortlist",
   "card.extracted": "extract",
@@ -648,7 +712,11 @@ export class PipelineAdapter {
   private reached = -1;
   private step: string | null = null;
   private stageRun: string | null = null;
-  private gate: { id: string; kind: GateKind; engineKind: "question" | "artifact_review" | null } | null = null;
+  private gate: {
+    id: string;
+    kind: GateKind;
+    engineKind: "question" | "artifact_review" | "stage_outcome" | null;
+  } | null = null;
   private decision: Record<string, unknown> | null = null;
   private failed = false;
   private completed = false;
@@ -656,6 +724,7 @@ export class PipelineAdapter {
   private charterBy: "you" | "pi" = "pi";
   /** The set the stage published: without the hypotheses dropped at the last stop, with any idea kept there. */
   private published: string[] | null = null;
+  private publishedArtifactId: string | null = null;
   /** What the PI advised, by consultation kind (`charter`, `stage_outcome`). */
   private advice: Record<string, PiAdvice> = {};
   /** The round of hypotheses: each set sent back for revision starts the next one. */
@@ -682,6 +751,16 @@ export class PipelineAdapter {
   private seq = 0;
   private out: RunEvent[] = [];
   private at: PipelineEnvelope | null = null;
+  /** New Logos Hypothesis stages do not emit the old Scope or Map scopes. */
+  private currentWorkflow = false;
+  private hasScope = false;
+  private hasMap = false;
+  private pendingQuestion: {
+    question?: string;
+    why?: string;
+    recommended?: unknown;
+    options: Record<string, unknown>[];
+  } | null = null;
 
   constructor(private readonly run: PipelineRunInfo) {}
 
@@ -705,7 +784,15 @@ export class PipelineAdapter {
   route(gateId: string): GateRoute | null {
     if (this.gate?.kind === "charter" && this.gate.id === gateId) return { to: "charter", consultationId: gateId };
     if (!this.gate || this.gate.id !== gateId || !this.stageRun) return null;
-    if (this.gate.kind === "accept") return { to: "accept", stageRunId: this.stageRun, hypothesisIds: this.final() };
+    if (this.gate.kind === "accept" || this.gate.engineKind === "stage_outcome")
+      return {
+        to: "accept",
+        stageRunId: this.stageRun,
+        hypothesisIds: this.final(),
+        ...(this.gate.engineKind === "stage_outcome" && this.publishedArtifactId
+          ? { artifactId: this.publishedArtifactId }
+          : {}),
+      };
     if (!this.gate.engineKind) return null;
     if (this.gate.engineKind === "question") return { to: "gate", stageRunId: this.stageRun, kind: "question" };
     return {
@@ -719,7 +806,48 @@ export class PipelineAdapter {
 
   /** The screens of the run: one per round of hypotheses. */
   private screens(): Screen[] {
-    return SCREENS.flatMap((screen) => {
+    const available = SCREENS.filter(
+      (screen) =>
+        !this.currentWorkflow ||
+        ((screen.stage !== "scope" || this.hasScope) && (screen.stage !== "map" || this.hasMap)),
+    );
+    const screens = this.currentWorkflow
+      ? available.map((screen) => {
+          if (screen.stage === "screen")
+            return {
+              ...screen,
+              purpose:
+                "The screening protocol evaluates candidate eligibility; each reported decision shows its single score and reason.",
+              steps: ["eligibility"],
+            };
+          if (screen.stage === "read")
+            return {
+              ...screen,
+              purpose: "Review the literature and evidence made available by the current stage.",
+              steps: ["read"],
+            };
+          if (screen.stage === "synthesize")
+            return {
+              ...screen,
+              purpose: "The engine identifies candidate gaps and emits their priority ranking.",
+              steps: ["rank", ...(this.run.mode === "light" ? ["gap_choice"] : [])],
+            };
+          if (screen.stage === "hypothesize")
+            return {
+              ...screen,
+              purpose:
+                "The Hypothesis stage develops and reviews hypotheses from literature gaps, then publishes its stage outcome.",
+              steps: [
+                "develop",
+                ...(this.run.mode === "light" ? ["hypothesis_choice"] : []),
+                "independent_review",
+                ...(this.run.mode === "light" ? ["stage_review", "stage_outcome"] : []),
+              ],
+            };
+          return screen;
+        })
+      : available;
+    return screens.flatMap((screen) => {
       if (screen.stage !== "hypothesize") return [screen];
       return Array.from({ length: this.round }, (_, i) => ({
         ...screen,
@@ -784,15 +912,31 @@ export class PipelineAdapter {
       this.emit("run.started", { mode: this.run.mode, topic: this.run.topic, domains: this.run.domains });
       this.emit("run.plan", { stages: this.screens().map(planned) });
     }
+    if (
+      envelope.stage_key === "hypothesis" &&
+      ["hypothesis.screen.eligibility", "hypothesis.screen_progress", "hypothesis.ask_user"].includes(envelope.type)
+    )
+      this.enableCurrentWorkflow();
     if (this.sent && (envelope.phase === "revising" || envelope.step_key === "critique")) this.revise();
-    const base = envelope.step_key ? SCREEN_OF[envelope.step_key] : undefined;
+    const hypothesisStage = !envelope.stage_key || envelope.stage_key === "hypothesis";
+    const base = hypothesisStage && envelope.step_key ? SCREEN_OF[envelope.step_key] : undefined;
     if (base && envelope.type !== "decision.recorded") this.goTo(this.keyOf(base));
+    if (hypothesisStage && envelope.type === "run.step_changed" && envelope.step_key === "review") {
+      this.goTo(this.keyOf("hypothesize"));
+      this.openStep(this.currentWorkflow ? "stage_review" : "review");
+    }
 
     const { type, payload } = envelope;
     const engine = `${envelope.stage_key ?? "hypothesis"}.`;
     if (type.startsWith(engine)) this.activity(type.slice(engine.length), payload);
-    else this.lifecycle(type, payload, envelope.phase);
+    else this.lifecycle(type, payload, envelope.phase, envelope.stage_key, envelope.step_key);
     return this.out;
+  }
+
+  private enableCurrentWorkflow() {
+    if (this.currentWorkflow) return;
+    this.currentWorkflow = true;
+    this.emit("run.plan", { stages: this.screens().map(planned) });
   }
 
   private emit(type: RunEvent["type"], payload: unknown, actor?: AgentRole, stageKey?: string) {
@@ -884,7 +1028,9 @@ export class PipelineAdapter {
   }
 
   private activity(kind: string, payload: Record<string, unknown>) {
-    if (CONTENT.has(kind)) this.content(kind, payload);
+    if (kind === "hypothesis.ask_user") this.askUser(payload);
+    else if (kind === "screen_progress") this.screenProgress(payload);
+    else if (CONTENT.has(kind)) this.content(kind, payload);
     else if (kind === RESET) this.reset(String(payload.scope ?? ""));
     else if (kind === "progress") this.progress(payload);
     else if (kind === "review.finding") this.finding(payload);
@@ -902,12 +1048,15 @@ export class PipelineAdapter {
 
   private content(kind: string, payload: Record<string, unknown>) {
     const scope = String(payload.scope ?? "");
+    if (this.currentWorkflow && (scope === "stage-01" || scope === "stage-02")) this.enableScope();
+    if (this.currentWorkflow && (scope === "stage-09" || kind.startsWith("map.") || kind === "canvas.piece"))
+      this.enableMap();
     const stage = SCOPE_SCREEN[scope];
     if (stage) this.goTo(this.keyOf(stage));
     const target = stage ? this.keyOf(stage) : this.screen?.key;
     const actor = this.actorOf(kind, payload);
     const items = this.shown.get(scope) ?? new Map<string, Shown>();
-    items.set(String(payload.key ?? items.size), { kind, payload, actor });
+    items.set(String(payload.key ?? payload.id ?? items.size), { kind, payload, actor });
     this.shown.set(scope, items);
     if (target !== this.screen?.key) {
       // Content of a screen the run has moved past (a label added later): it updates that screen in place.
@@ -982,10 +1131,18 @@ export class PipelineAdapter {
       if (!started || (Number(payload.stage) === 8 && (this.failedReview || this.sent))) return;
       // A stage that starts on a screen ahead (the map, while novelty is still on the hypotheses screen) moves the
       // run there first, so its first step and its narration land together.
-      const owner = this.screens().find((s) => s.steps.includes(started.step));
+      const currentSteps: Record<number, string> = { 5: "eligibility", 6: "read", 7: "rank", 8: "develop" };
+      const currentStep = this.currentWorkflow ? (currentSteps[Number(payload.stage)] ?? started.step) : started.step;
+      const owner = this.screens().find((s) => s.steps.includes(currentStep));
       if (owner) this.goTo(this.keyOf(owner.stage));
-      this.openStep(started.step);
-      this.say(started.text);
+      this.openStep(currentStep);
+      const currentNarration: Record<number, string> = {
+        5: "Checking candidate eligibility against the screening protocol.",
+        6: "Reviewing the literature and evidence available to this stage.",
+        7: "Identifying candidate gaps and ranking their priority.",
+        8: "Developing hypotheses from the selected literature gaps.",
+      };
+      this.say(this.currentWorkflow ? (currentNarration[Number(payload.stage)] ?? started.text) : started.text);
       return;
     }
     const step = PROGRESS_STEP[kind];
@@ -999,7 +1156,10 @@ export class PipelineAdapter {
         to_screen: Number(payload.to_screen),
         set_aside: ((payload.prefiltered ?? []) as unknown[]).length,
       });
-    const text = narration(kind, payload, this.sources);
+    const text =
+      this.currentWorkflow && (kind === "screen_plan" || kind === "screen_batch")
+        ? "Applying the eligibility protocol to the candidate set."
+        : narration(kind, payload, this.sources);
     if (!text) return;
     const role = payload.role ? PERSPECTIVE[String(payload.role)] : undefined;
     this.say(text, role);
@@ -1012,14 +1172,53 @@ export class PipelineAdapter {
     const raw = reviewFinding(payload, this.reviewed[round], this.review.artifactId);
     this.review.raw.push(raw);
     const target = this.keyOf("hypothesize");
-    if (target === this.screen?.key) this.openStep("review");
+    if (target === this.screen?.key) this.openStep(this.currentWorkflow ? "independent_review" : "review");
     this.emit("review.finding", { finding: toFinding(raw) }, "reviewer", target);
   }
 
   private stepOf(kind: string, payload: Record<string, unknown>) {
     if (kind === "map.node") return MAP_STEP[String((payload.node as { type?: string } | undefined)?.type)];
     if (kind === "map.edge") return MAP_STEP[String((payload.edge as { relation?: string } | undefined)?.relation)];
+    if (this.currentWorkflow && kind === "screen.eligibility") return "eligibility";
+    if (this.currentWorkflow && kind === "hypothesis.drafted") return "develop";
     return OPENS[kind];
+  }
+
+  private askUser(payload: Record<string, unknown>) {
+    this.pendingQuestion = {
+      ...(typeof payload.question === "string" ? { question: payload.question } : {}),
+      ...(typeof payload.why === "string" ? { why: payload.why } : {}),
+      ...(payload.recommended !== undefined ? { recommended: payload.recommended } : {}),
+      options: Array.isArray(payload.options)
+        ? payload.options.filter((option): option is Record<string, unknown> =>
+            Boolean(option && typeof option === "object"),
+          )
+        : [],
+    };
+  }
+
+  private screenProgress(payload: Record<string, unknown>) {
+    if (this.currentWorkflow) this.openStep("eligibility");
+    this.emit("screen.progress", {
+      done: Number(payload.done ?? 0),
+      looking_up: Number(payload.looking_up ?? 0),
+      not_screened: Number(payload.not_screened ?? 0),
+      running: Number(payload.running ?? 0),
+      state: String(payload.state ?? ""),
+      total: Number(payload.total ?? 0),
+    });
+  }
+
+  private enableScope() {
+    if (this.hasScope) return;
+    this.hasScope = true;
+    this.emit("run.plan", { stages: this.screens().map(planned) });
+  }
+
+  private enableMap() {
+    if (this.hasMap) return;
+    this.hasMap = true;
+    this.emit("run.plan", { stages: this.screens().map(planned) });
   }
 
   /** The payloads of one content kind that the run shows now, across its scopes. */
@@ -1030,10 +1229,39 @@ export class PipelineAdapter {
     return out;
   }
 
-  private lifecycle(type: string, payload: Record<string, unknown>, phase?: string | null) {
+  private lifecycle(
+    type: string,
+    payload: Record<string, unknown>,
+    phase?: string | null,
+    stageKey?: string | null,
+    stepKey?: string | null,
+  ) {
+    const hypothesisStage = !stageKey || stageKey === "hypothesis";
+    const stageEvents = new Set([
+      "review.completed",
+      "run.gate_opened",
+      "run.step_changed",
+      "run.published",
+      "decision.recorded",
+      "run.gate_closed",
+      "artifact.delivered",
+      "stage.status_changed",
+      "stage.healing",
+      "stage.heal_exhausted",
+      "stage.stalled",
+    ]);
+    if (!hypothesisStage && stageEvents.has(type)) return;
+
     if (type.startsWith("pi.") || type === "attention.required") {
       if (type === "pi.decision" && payload.kind) this.advise(String(payload.kind), payload);
       if (payload.kind === "charter" || type.startsWith("pi.charter_")) this.charter(type, payload);
+      else if (
+        type === "pi.consultation_requested" &&
+        payload.kind === "stage_outcome" &&
+        stageKey === "hypothesis" &&
+        payload.authority === "researcher"
+      )
+        this.openStageOutcomeGate(payload);
       return;
     }
     switch (type) {
@@ -1045,14 +1273,16 @@ export class PipelineAdapter {
       case "run.step_changed":
         if (type === "run.step_changed" && this.screen?.stage === "hypothesize") break;
         this.failedReview = false;
-        if (type === "run.gate_opened") this.openGate(payload);
+        if (type === "run.gate_opened") this.openGate(payload, stageKey, stepKey);
         break;
       case "run.phase_changed":
-        if (phase === "reviewing" && this.screen?.stage === "hypothesize") {
-          this.openStep("review");
+        if (hypothesisStage && phase === "reviewing" && this.screen?.stage === "hypothesize") {
+          this.openStep(this.currentWorkflow ? "independent_review" : "review");
           const n = this.items("hypothesis.selected").length;
           this.say(
-            `Reading ${n ? `the ${plural(n, "hypothesis", "hypotheses")}` : "the set"} against the papers they cite: the conditions, the statistics, and whether each paper backs the claim.`,
+            this.currentWorkflow
+              ? "The independent reviewer is checking the Hypothesis stage output."
+              : `Reading ${n ? `the ${plural(n, "hypothesis", "hypotheses")}` : "the set"} against the papers they cite: the conditions, the statistics, and whether each paper backs the claim.`,
             "reviewer",
           );
         }
@@ -1064,6 +1294,10 @@ export class PipelineAdapter {
         if (Array.isArray(ids)) this.published = ids.map(String);
         break;
       }
+      case "artifact.delivered":
+        if (payload.schema === "hypothesis.hypotheses/v2" && typeof payload.artifact_id === "string")
+          this.publishedArtifactId = payload.artifact_id;
+        break;
       case "decision.recorded":
         this.decision = payload;
         break;
@@ -1071,7 +1305,7 @@ export class PipelineAdapter {
         this.closeGate(String(payload.gate_id ?? ""), String(payload.action ?? ""));
         break;
       case "stage.status_changed":
-        this.stageStatus(String(payload.status ?? ""), payload.reason);
+        this.stageStatus(String(payload.status ?? ""), payload.reason, stageKey);
         break;
       case "run.failed":
         this.fail(String(payload.message || "The engine could not finish this run."));
@@ -1147,8 +1381,8 @@ export class PipelineAdapter {
       ...(typeof payload.confidence === "number" ? { confidence: payload.confidence } : {}),
       text,
     };
-    if (kind === "stage_outcome" && this.gate?.kind === "accept")
-      this.emit("gate.opened", { gate: this.acceptGate(this.gate.id) }, "pi");
+    if (kind === "stage_outcome" && this.gate?.engineKind === "stage_outcome")
+      this.emit("gate.opened", { gate: this.stageOutcomeGate(this.gate.id) }, "pi");
   }
 
   private openCharter(id: string, failed: boolean) {
@@ -1215,10 +1449,16 @@ export class PipelineAdapter {
     };
   }
 
-  private openGate(payload: Record<string, unknown>) {
+  private openGate(payload: Record<string, unknown>, stageKey?: string | null, stepKey?: string | null) {
     const engineKind = payload.kind === "artifact_review" ? "artifact_review" : "question";
     const id = String(payload.gate_id ?? "");
-    const kind: GateKind = engineKind === "artifact_review" ? "hypotheses" : "screen";
+    const valid = (payload.selection as { valid_ids?: string[] } | undefined)?.valid_ids;
+    const kind: GateKind =
+      engineKind === "artifact_review"
+        ? "hypotheses"
+        : this.currentWorkflow && stageKey === "hypothesis" && !Array.isArray(valid)
+          ? "decision"
+          : "screen";
     const reviewed = (payload.artifact_ids as string[] | undefined)?.[0];
     if (kind === "hypotheses" && reviewed) {
       this.review.artifactId = reviewed;
@@ -1227,13 +1467,118 @@ export class PipelineAdapter {
         anchor: { ...(f.anchor as object), artifact_id: reviewed },
       }));
     }
-    const valid = (payload.selection as { valid_ids?: string[] } | undefined)?.valid_ids;
-    if (kind === "hypotheses") this.goTo("map");
-    this.openStep(kind === "screen" ? "screen_gate" : "hypotheses_gate");
+    if (kind === "decision") {
+      const gapChoice = this.currentWorkflow && this.screen?.stage === "synthesize";
+      this.goTo(this.keyOf(gapChoice ? "synthesize" : "hypothesize"));
+      if (this.currentWorkflow) {
+        if (stepKey === "review") this.openStep("stage_review");
+        else if (gapChoice) this.openStep("gap_choice");
+        else if (this.run.mode === "light") this.openStep("hypothesis_choice");
+      } else if (stepKey === "review") this.openStep("review");
+    } else {
+      if (kind === "hypotheses") this.goTo("map");
+      this.openStep(kind === "screen" ? "screen_gate" : "hypotheses_gate");
+    }
     this.gate = { id, kind, engineKind };
     this.decision = null;
     this.emit("run.status", { status: "awaiting_review" });
-    this.emit("gate.opened", { gate: kind === "screen" ? this.screenGate(id, valid) : this.hypothesesGate(id) }, "pi");
+    const gate =
+      kind === "screen"
+        ? this.screenGate(id, valid)
+        : kind === "hypotheses"
+          ? this.hypothesesGate(id)
+          : this.questionGate(id, payload);
+    this.emit("gate.opened", { gate }, "pi");
+  }
+
+  private questionGate(id: string, payload: Record<string, unknown>): Gate {
+    const pending = this.pendingQuestion;
+    const priorOptions = new Map(
+      (pending?.options ?? []).map((option) => [String(option.id ?? option.option_id ?? ""), option]),
+    );
+    const rawOptions = Array.isArray(payload.options) ? payload.options : (pending?.options ?? []);
+    const defaultOption = String(payload.default_option_id ?? pending?.recommended ?? "");
+    const options = rawOptions
+      .filter((option): option is Record<string, unknown> => Boolean(option && typeof option === "object"))
+      .map((option) => {
+        const id = String(option.id ?? option.option_id ?? "");
+        const previous = priorOptions.get(id);
+        const label = String(option.label ?? previous?.label ?? id);
+        const description = String(option.description ?? previous?.description ?? "");
+        return {
+          id,
+          label,
+          description,
+          leads_to: String(option.leads_to ?? "The Hypothesis stage applies this choice."),
+          confirm_label: String(option.confirm_label ?? label),
+          ...((option.recommended ?? (previous?.recommended || id === defaultOption)) ? { recommended: true } : {}),
+          ...(option.disabled ? { disabled: true } : {}),
+        };
+      })
+      .filter((option) => option.id && option.label);
+    const prompt = String(payload.prompt ?? pending?.question ?? "");
+    const header = payload.header;
+    const headerTitle =
+      typeof header === "string"
+        ? header
+        : header && typeof header === "object" && typeof (header as Record<string, unknown>).title === "string"
+          ? String((header as Record<string, unknown>).title)
+          : prompt;
+    const why = String(
+      payload.why ?? pending?.why ?? "The Hypothesis stage requested this decision before it can continue.",
+    );
+    return {
+      id,
+      kind: "decision",
+      title: headerTitle || prompt || "Hypothesis stage decision",
+      why,
+      summary: prompt && prompt !== headerTitle ? [prompt] : [],
+      options,
+      stop_index: 0,
+      stop_total: 0,
+    };
+  }
+
+  private openStageOutcomeGate(payload: Record<string, unknown>) {
+    if (!this.stageRun) return;
+    const id = String(payload.consultation_id ?? `stage-outcome-${this.stageRun}`);
+    this.goTo(this.keyOf("hypothesize"));
+    this.openStep("stage_outcome");
+    this.gate = { id, kind: "decision", engineKind: "stage_outcome" };
+    this.decision = null;
+    this.emit("run.status", { status: "awaiting_review" });
+    this.emit("gate.opened", { gate: this.stageOutcomeGate(id) }, "pi");
+  }
+
+  private stageOutcomeGate(id: string): Gate {
+    const ids = this.final();
+    return {
+      id,
+      kind: "decision",
+      title: "Accept the Hypothesis stage",
+      why:
+        ids.length || this.publishedArtifactId
+          ? "The Hypothesis stage is ready for handoff. Accepting passes its published hypothesis set to the next stage."
+          : "The Hypothesis stage is ready, but the run has not provided hypothesis IDs or a readable hypothesis artifact for handoff.",
+      summary: ids.length
+        ? [`${plural(ids.length, "hypothesis", "hypotheses")} published for review`]
+        : this.publishedArtifactId
+          ? ["The published Hypothesis artifact is available for handoff."]
+          : ["The stage has not provided hypothesis IDs or a published Hypothesis artifact."],
+      options: [
+        {
+          id: "accept",
+          label: "Accept the hypotheses",
+          description: "Accept the published Hypothesis stage and continue the run.",
+          leads_to: "The next stage can begin",
+          confirm_label: "Accept stage",
+          recommended: true,
+          ...(!ids.length && !this.publishedArtifactId ? { disabled: true } : {}),
+        },
+      ],
+      ...this.stop("accept"),
+      ...(this.advice.stage_outcome ? { advice: this.advice.stage_outcome } : {}),
+    };
   }
 
   private closeGate(gateId: string, action: string) {
@@ -1249,55 +1594,101 @@ export class PipelineAdapter {
       this.sentBack[this.round] = { count: this.sent.length, by: "you" };
     }
     const answer: GateAnswer = {
-      option_id: option,
+      option_id: gate.engineKind === "stage_outcome" ? "accept" : option,
       ...(dropped.length ? { dropped } : {}),
       ...(params.kept?.length ? { kept: params.kept } : {}),
       ...(decision.text ? { note: String(decision.text) } : {}),
     };
-    const summary = this.answered(gate.kind, option, dropped, this.sent?.length ?? 0, params.kept?.length ?? 0);
+    const summary =
+      gate.engineKind === "stage_outcome"
+        ? this.acceptedSummary()
+        : gate.kind === "decision"
+          ? this.questionSummary(option)
+          : this.answered(gate.kind, option, dropped, this.sent?.length ?? 0, params.kept?.length ?? 0);
     this.emit("gate.resolved", { gate_id: gateId, answer, summary }, "pi");
     this.closeStep();
     this.gate = null;
     this.decision = null;
+    if (gate.engineKind === "question") this.pendingQuestion = null;
     this.emit("run.status", { status: "running" });
   }
 
-  private stageStatus(status: string, reason?: unknown) {
+  private questionSummary(option: string) {
+    const label = this.pendingQuestion?.options.find(
+      (item) => String(item.id ?? item.option_id ?? "") === option,
+    )?.label;
+    const question = this.pendingQuestion?.question;
+    if (!label) return question ? `Recorded a decision for “${question}”.` : "Recorded a stage decision.";
+    return question ? `Selected “${String(label)}” for “${question}”.` : `Selected “${String(label)}”.`;
+  }
+
+  private acceptedSummary() {
+    const all = this.final();
+    const selection = (this.decision?.selection ?? {}) as { hypothesis_ids?: unknown };
+    const taken = Array.isArray(selection.hypothesis_ids) ? selection.hypothesis_ids.map(String) : all;
+    return `Accepted ${taken.length === all.length ? `all ${all.length}` : `${taken.length} of ${all.length}`} hypotheses${taken.length ? `: ${taken.join(", ")}` : ""}.`;
+  }
+
+  private stageStatus(status: string, reason?: unknown, stageKey?: string | null) {
+    if (stageKey && stageKey !== "hypothesis") return;
+    if (!this.currentWorkflow) {
+      if (status === "RUNNING" || status === "PENDING") this.recover();
+      if (status === "COMPLETED") {
+        this.goTo("map");
+        this.openStep("accept");
+        this.gate = { id: `accept-${this.stageRun ?? "stage"}`, kind: "accept", engineKind: null };
+        this.emit("run.status", { status: "awaiting_review" });
+        this.emit("gate.opened", { gate: this.acceptGate(this.gate.id) }, "pi");
+      } else if (status === "ACCEPTED") {
+        const selection = ((this.decision?.selection ?? {}) as { hypothesis_ids?: string[] }).hypothesis_ids;
+        const set = this.final();
+        const taken = selection ?? set;
+        const dropped = set.filter((id) => !taken.includes(id));
+        if (this.gate?.kind === "accept") {
+          const answer: GateAnswer = {
+            option_id: "accept",
+            ...(dropped.length ? { dropped } : {}),
+            ...(this.decision?.note ? { note: String(this.decision.note) } : {}),
+          };
+          const summary = `Accepted ${taken.length === set.length ? `all ${set.length}` : `${taken.length} of ${set.length}`} hypotheses: ${taken.join(", ")}.`;
+          this.emit("gate.resolved", { gate_id: this.gate.id, answer, summary }, "pi");
+        }
+        this.gate = null;
+        this.decision = null;
+        this.closeStep();
+        if (this.screen) this.emit("stage.completed", { summary: this.summary(this.screen.key) });
+        this.completed = true;
+        this.emit("run.completed", {});
+      } else if (status === "FAILED") this.fail("The stage stopped before it finished.");
+      else if (status === "STOPPED")
+        this.fail(
+          reason === "project_budget_exceeded"
+            ? "The run stopped because the project reached its monthly model budget. A Project Manager can raise the limit in Settings → Spending."
+            : "The run was stopped.",
+          reason !== "project_budget_exceeded",
+        );
+      return;
+    }
+
     if (status === "RUNNING" || status === "PENDING") this.recover();
-    if (status === "COMPLETED") {
-      this.goTo("map");
-      this.openStep("accept");
-      this.gate = { id: `accept-${this.stageRun ?? "stage"}`, kind: "accept", engineKind: null };
-      this.emit("run.status", { status: "awaiting_review" });
-      this.emit("gate.opened", { gate: this.acceptGate(this.gate.id) }, "pi");
-    } else if (status === "ACCEPTED") {
-      const selection = ((this.decision?.selection ?? {}) as { hypothesis_ids?: string[] }).hypothesis_ids;
-      const set = this.final();
-      const taken = selection ?? set;
-      const dropped = set.filter((id) => !taken.includes(id));
-      if (this.gate?.kind === "accept") {
-        const answer: GateAnswer = {
-          option_id: "accept",
-          ...(dropped.length ? { dropped } : {}),
-          ...(this.decision?.note ? { note: String(this.decision.note) } : {}),
-        };
-        const summary = `Accepted ${taken.length === set.length ? `all ${set.length}` : `${taken.length} of ${set.length}`} hypotheses: ${taken.join(", ")}.`;
-        this.emit("gate.resolved", { gate_id: this.gate.id, answer, summary }, "pi");
-      }
+    if (status !== "ACCEPTED") return;
+    this.goTo(this.keyOf("hypothesize"));
+    if (this.gate?.engineKind === "stage_outcome") {
+      this.emit(
+        "gate.resolved",
+        {
+          gate_id: this.gate.id,
+          answer: { option_id: "accept" },
+          summary: this.acceptedSummary(),
+        },
+        "pi",
+      );
       this.gate = null;
       this.decision = null;
-      this.closeStep();
-      if (this.screen) this.emit("stage.completed", { summary: this.summary(this.screen.key) });
-      this.completed = true;
-      this.emit("run.completed", {});
-    } else if (status === "FAILED") this.fail("The stage stopped before it finished.");
-    else if (status === "STOPPED")
-      this.fail(
-        reason === "project_budget_exceeded"
-          ? "The run stopped because the project reached its monthly model budget. A Project Manager can raise the limit in Settings → Spending."
-          : "The run was stopped.",
-        reason !== "project_budget_exceeded",
-      );
+      this.emit("run.status", { status: "running" });
+    }
+    this.closeStep();
+    if (this.screen) this.emit("stage.completed", { summary: this.summary(this.screen.key) });
   }
 
   private fail(reason: string, stopped = false) {
@@ -1527,20 +1918,37 @@ export class PipelineAdapter {
         const c = this.items<{ raw: number; unique: number; duplicates: number }>("literature.collected")[0];
         return c ? `${c.raw} hits, ${c.unique} unique papers, ${c.duplicates} duplicates merged.` : null;
       }
+      case "eligibility":
       case "score": {
+        if (this.currentWorkflow) {
+          const decisions = this.items<{ included: boolean }>("screen.eligibility");
+          return decisions.length
+            ? `${plural(decisions.length, "candidate")} screened: ${decisions.filter((paper) => paper.included).length} included, ${decisions.filter((paper) => !paper.included).length} excluded.`
+            : "No individual eligibility decisions were emitted.";
+        }
         const scored = this.items<{ points: unknown[] }>("screen.scored").reduce((a, p) => a + p.points.length, 0);
         return scored ? `${plural(scored, "paper")} scored for relevance and quality.` : null;
       }
       case "shortlist":
         return count("screen.kept") ? `${plural(count("screen.kept"), "paper")} kept, each with a reason.` : null;
+      case "read":
       case "extract":
+        if (this.currentWorkflow && !count("card.extracted")) return "No extracted knowledge cards were emitted.";
         return count("card.extracted") ? `${plural(count("card.extracted"), "knowledge card")} written.` : null;
       case "cluster":
         return count("synthesis.cluster") ? `${plural(count("synthesis.cluster"), "school")} of thought.` : null;
       case "tension":
         return count("synthesis.tension") ? `${plural(count("synthesis.tension"), "tension")} between them.` : null;
       case "gaps":
+        if (this.currentWorkflow && !count("synthesis.gap")) {
+          const ranking = this.items<{ ranking?: unknown[] }>("synthesis.ranked").flatMap((item) => item.ranking ?? []);
+          return ranking.length ? `${plural(ranking.length, "gap")} ranked by priority.` : null;
+        }
         return count("synthesis.gap") ? `${plural(count("synthesis.gap"), "gap")}, each traced to its cards.` : null;
+      case "rank": {
+        const ranking = this.items<{ ranking?: unknown[] }>("synthesis.ranked").flatMap((item) => item.ranking ?? []);
+        return ranking.length ? `${plural(ranking.length, "gap")} ranked by priority.` : null;
+      }
       case "debate":
         return count("debate.turn") ? `${plural(count("debate.turn"), "turn")} in the debate.` : null;
       case "write":
@@ -1581,14 +1989,27 @@ export class PipelineAdapter {
         return c ? `${c.raw} hits • ${c.unique} unique papers • ${c.duplicates} duplicates merged` : "Search finished";
       }
       case "screen": {
+        if (this.currentWorkflow) {
+          const decisions = this.items<{ included: boolean }>("screen.eligibility");
+          return decisions.length
+            ? `${decisions.length} candidates • ${decisions.filter((paper) => paper.included).length} included • ${decisions.filter((paper) => !paper.included).length} excluded`
+            : "No individual eligibility decisions were emitted";
+        }
         const kept = this.kept().length;
         const excluded = Object.values(this.excluded()).reduce((a, b) => a + b, 0);
         const candidates = this.items<{ candidates?: number }>("screen.criteria")[0]?.candidates ?? kept + excluded;
         return `${candidates} candidates • ${kept} kept • ${candidates - kept} excluded`;
       }
       case "read":
+        if (this.currentWorkflow && !count("card.extracted")) return "No extracted knowledge cards were emitted";
         return plural(count("card.extracted"), "knowledge card");
       case "synthesize":
+        if (this.currentWorkflow) {
+          const ranking = this.items<{ ranking?: unknown[] }>("synthesis.ranked").flatMap((item) => item.ranking ?? []);
+          return ranking.length
+            ? `${plural(ranking.length, "gap")} ranked by priority`
+            : "No ranked synthesis payload was emitted";
+        }
         return `${plural(count("synthesis.cluster"), "group")} • ${plural(count("synthesis.tension"), "tension")} • ${plural(count("synthesis.gap"), "gap")}`;
       case "map": {
         const pieces = this.items<{ piece: { status?: string } }>("canvas.piece");
@@ -1599,6 +2020,14 @@ export class PipelineAdapter {
         // A round of hypotheses, `r2-hypothesize`: summed up with its own content, before the next round starts.
         const round = /^r(\d+)-hypothesize$/.exec(key)?.[1];
         if (!round) return "";
+        if (this.currentWorkflow) {
+          const published = this.published?.length ?? 0;
+          return published
+            ? `${plural(published, "hypothesis", "hypotheses")} published`
+            : this.publishedArtifactId
+              ? "Hypothesis artifact published"
+              : "No published hypothesis IDs were emitted";
+        }
         const set = plural(this.set().length, "hypothesis", "hypotheses");
         const back = this.sentBack[Number(round)];
         if (!back) return `${set} to test, each with a way to be wrong`;

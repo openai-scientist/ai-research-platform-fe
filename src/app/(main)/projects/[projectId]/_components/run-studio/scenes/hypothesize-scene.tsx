@@ -39,6 +39,7 @@ import { useReveal, useWorkspace } from "../workspace-context";
 import { DebateBoard, FLAW, SEVERITY, STANCE, STANCE_ORDER } from "./debate-board";
 import { threadsOf, VERDICT_THREAD } from "./debate-positions";
 import { bySeverity, FINDING_SEVERITY, findingTarget } from "./findings";
+import { LogosHypothesisOutput, useLogosHypothesisArtifacts } from "./logos-hypothesis-artifacts";
 import { RevisionPanel } from "./revision-panel";
 import { Bone, Pane, Placeholder, SceneNote, Strike } from "./scene-ui";
 
@@ -976,9 +977,16 @@ export function HypothesizeScene({
   const scene = useRef<HTMLDivElement>(null);
   const draftsRef = useRef<HTMLDivElement>(null);
   const debateEnd = useRef<HTMLDivElement>(null);
-  const { dropMode, dropped, toggleDrop, state } = useWorkspace();
+  const { dropMode, dropped, toggleDrop, state, session } = useWorkspace();
   // The set is edited on the latest round, also while the run waits on the map.
   const latest = state.stageOrder.findLast((k) => state.stages[k]?.content.stage === "hypothesize");
+  const currentWorkflow = session.pipeline && !state.plan.some((stage) => stage.stage === "map");
+  const hypothesisStatus = session.pipelineStages?.hypothesis;
+  const artifacts = useLogosHypothesisArtifacts(
+    session.projectId,
+    session.runId,
+    currentWorkflow && ["COMPLETED", "ACCEPTED"].includes(hypothesisStatus ?? ""),
+  );
   const editing = dropMode && (live || (state.gate?.kind === "hypotheses" && stageKey === latest));
   const keepable = editing && state.gate?.kind === "hypotheses" ? (state.gate.keepable ?? []) : [];
   const notes = decisions.filter((d) => d.stageKey === stageKey);
@@ -1042,6 +1050,24 @@ export function HypothesizeScene({
       el?.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
     });
   };
+
+  const currentPublishedStage = currentWorkflow && stageKey === latest;
+  if (currentPublishedStage && !data.order.length && !data.turns.length) {
+    if (["COMPLETED", "ACCEPTED"].includes(hypothesisStatus ?? ""))
+      return (
+        <LogosHypothesisOutput
+          artifacts={artifacts.artifacts}
+          hasHypothesisArtifact={artifacts.hasHypothesisArtifact}
+          loading={artifacts.loading}
+          mode={session.interactionMode}
+        />
+      );
+    return (
+      <Pane title="Hypothesize" aside={hypothesisStatus ? `Stage ${hypothesisStatus.toLowerCase()}` : undefined}>
+        <Placeholder>The stage has not published hypothesis artifacts yet.</Placeholder>
+      </Pane>
+    );
+  }
 
   return (
     <div ref={scene} className="relative flex flex-col gap-4">
@@ -1319,6 +1345,14 @@ export function HypothesizeScene({
         target={target}
         version={`${data.turns.length}-${drafts.length}-${checkedDrafts.length}-${set.length}-${findings.length}`}
       />
+      {currentPublishedStage && (artifacts.hasHypothesisArtifact || artifacts.loading) && (
+        <LogosHypothesisOutput
+          artifacts={artifacts.artifacts}
+          hasHypothesisArtifact={artifacts.hasHypothesisArtifact}
+          loading={artifacts.loading}
+          mode={session.interactionMode}
+        />
+      )}
     </div>
   );
 }

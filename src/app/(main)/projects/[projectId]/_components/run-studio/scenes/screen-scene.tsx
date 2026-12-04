@@ -7,7 +7,7 @@ import { Check, X } from "lucide-react";
 import { motion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
-import type { RejectedPaper, ShortlistPaper } from "@/lib/run-stream/contract";
+import type { RejectedPaper, ScreenEligibility, ShortlistPaper } from "@/lib/run-stream/contract";
 import type { ScreenContent } from "@/lib/run-stream/run-state";
 
 import { AgentCursor, launchFlight } from "../run-bits";
@@ -23,10 +23,10 @@ const py = (v: number) => H - PAD.b - v * (H - PAD.t - PAD.b);
 /** Rejected papers shown before "Show all". */
 const REJECTED_SHOWN = 6;
 
-const bars = (data: ScreenContent) => ({
-  rMin: data.criteria?.relevanceMin ?? 0.7,
-  qMin: data.criteria?.qualityMin ?? 0.5,
-});
+const bars = (data: ScreenContent) =>
+  typeof data.criteria?.relevanceMin === "number" && typeof data.criteria.qualityMin === "number"
+    ? { rMin: data.criteria.relevanceMin, qMin: data.criteria.qualityMin }
+    : null;
 
 /**
  * Papers the reviewer rejected, each with a reason. Papers ranked below the shortlist cut, set aside before
@@ -41,7 +41,9 @@ function rejectedPapers(data: ScreenContent) {
  * field. Every rejected paper is red; these are the ones drawn full size and labelled.
  */
 function wrongField(data: ScreenContent) {
-  const { rMin, qMin } = bars(data);
+  const thresholds = bars(data);
+  if (!thresholds) return [];
+  const { rMin, qMin } = thresholds;
   const scores = new Map(data.points.map((p) => [p.id, p]));
   return rejectedPapers(data).filter((paper) => {
     const point = scores.get(paper.id);
@@ -55,6 +57,42 @@ function labelled(data: ScreenContent, hover: string | null) {
   const paper = hover ? wrongField(data).find((p) => p.id === hover && p.false_friend) : undefined;
   const point = paper && data.points.find((p) => p.id === paper.id);
   return paper && point ? [{ paper, x: px(point.relevance), y: py(point.quality) }] : [];
+}
+
+function EligibilityItem({ paper }: { paper: ScreenEligibility }) {
+  return (
+    <li className="flex min-w-0 flex-col gap-1.5 border-b py-2.5 last:border-b-0">
+      <div className="flex min-w-0 items-start gap-2">
+        {paper.included ? (
+          <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
+        ) : (
+          <X className="mt-0.5 size-3.5 shrink-0 text-rose-600" />
+        )}
+        <div className="min-w-0 flex-1">
+          <b className="block truncate text-sm font-medium">{paper.title || paper.id}</b>
+          {(Boolean(paper.citation) || Boolean(paper.venue) || Boolean(paper.year)) && (
+            <span className="block truncate text-xs text-muted-foreground">
+              {[paper.citation, paper.venue, paper.year].filter(Boolean).join(" · ")}
+            </span>
+          )}
+        </div>
+        <span
+          className={cn(
+            "shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium",
+            paper.included
+              ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+              : "bg-muted text-muted-foreground",
+          )}
+        >
+          {paper.included ? "Included" : "Excluded"}
+        </span>
+      </div>
+      <div className="ml-5.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
+        <span className="font-mono text-muted-foreground">Screen score · {paper.score}</span>
+        {paper.reason && <span className="text-muted-foreground">{paper.reason}</span>}
+      </div>
+    </li>
+  );
 }
 
 function Scatter({
@@ -398,6 +436,7 @@ export function ScreenScene({
   const listRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [allRejected, setAllRejected] = useState(false);
+  const [allEligibility, setAllEligibility] = useState(false);
   const { dropMode, dropped, toggleDrop } = useWorkspace();
   const editing = dropMode && live;
   useReveal(listRef, data.kept.length, live);
@@ -426,8 +465,10 @@ export function ScreenScene({
     );
   }, [data.kept, live]);
 
-  const { rMin, qMin } = bars(data);
-  const inZone = data.points.filter((p) => p.relevance >= rMin && p.quality >= qMin).length;
+  const thresholds = bars(data);
+  const inZone = thresholds
+    ? data.points.filter((p) => p.relevance >= thresholds.rMin && p.quality >= thresholds.qMin).length
+    : 0;
   // Red papers first (with a shared word before the rest), then those rejected below a bar.
   const wrong = wrongField(data).sort((a, b) => Number(!a.false_friend) - Number(!b.false_friend));
   const red = new Set(wrong.map((p) => p.id));
@@ -441,10 +482,18 @@ export function ScreenScene({
   const wrongLabel = wrong.every((p) => p.false_friend) ? "Wrong field" : "Rejected in the zone";
   // Scored in the keep zone with no call yet: neither kept, rejected nor ranked below the cut.
   const placed = new Set([...data.kept, ...data.rejected].map((p) => p.id));
-  const unplaced = data.points.filter((p) => p.relevance >= rMin && p.quality >= qMin && !placed.has(p.id)).length;
+  const unplaced = thresholds
+    ? data.points.filter((p) => p.relevance >= thresholds.rMin && p.quality >= thresholds.qMin && !placed.has(p.id))
+        .length
+    : 0;
   const toScore = data.planned?.toScreen ?? data.criteria?.candidates ?? data.points.length;
+  const included = data.eligibility.filter((paper) => paper.included).length;
+  const shownEligibility = allEligibility ? data.eligibility : data.eligibility.slice(0, REJECTED_SHOWN);
+  const legacyPlot = Boolean(thresholds && (data.points.length || data.criteria));
+  const eligibilityView =
+    !legacyPlot && (data.eligibility.length > 0 || Boolean(data.progress) || Boolean(data.criteria));
 
-  let target: string | null = data.points.length ? "scatter" : null;
+  let target: string | null = legacyPlot ? "scatter" : null;
   const lastShown = shownRejections[shownRejections.length - 1];
   if (lastShown) target = `rejected:${lastShown.id}`;
   if (data.kept.length) target = `paper:${data.kept[data.kept.length - 1].id}`;
@@ -472,140 +521,176 @@ export function ScreenScene({
           ))}
         </motion.div>
       )}
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,1fr)]">
-        <div className="flex min-w-0 flex-col gap-4">
-          {/* The chart is drawn once the bars are known, so each score lands on the axes it is read against. */}
-          {data.points.length || data.criteria ? (
-            <Pane
-              title="Relevance × quality"
-              aside={
-                data.points.length || toScore
-                  ? `${data.points.length} of ${toScore} scored${data.planned?.setAside ? ` (${data.planned.setAside} set aside first)` : ""} · ${inZone} in the keep zone`
-                  : "no paper scored yet"
-              }
-            >
-              <div data-cursor="scatter">
-                <Scatter data={data} hover={hover} live={live} removed={removed} />
-              </div>
-              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground text-xs">
-                <span className="inline-flex items-center gap-1.5">
-                  <i className="size-2 rounded-full bg-emerald-500" />
-                  Kept · {data.kept.length - removed.length}
-                </span>
-                {unplaced > 0 && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <i className="size-2 rounded-full bg-foreground/70" />
-                    In the zone, not yet placed · {unplaced}
-                  </span>
-                )}
-                {wrong.length > 0 && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <i className="size-2 rounded-full bg-rose-500" />
-                    {wrongLabel} · {wrong.length}
-                  </span>
-                )}
-                <span className="inline-flex items-center gap-1.5">
-                  <i className="size-2 rounded-full bg-rose-500/45" />
-                  Rejected below a bar · {data.points.length - inZone}
-                </span>
-                {belowCut > 0 && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <i className="size-2 rounded-full bg-card ring-1 ring-emerald-600/45 ring-inset" />
-                    Below the shortlist cut · {belowCut}
-                  </span>
-                )}
-                {removed.length > 0 && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <i className="size-2 rounded-full ring-[1.5px] ring-amber-500 ring-inset" />
-                    Removed by you · {removed.length}
-                  </span>
-                )}
-              </div>
-            </Pane>
-          ) : (
-            <Placeholder>Every paper gets a relevance and a quality score</Placeholder>
-          )}
-          {rejections.length > 0 && (
-            <Pane
-              title={wrongFieldOnly ? "Same words, wrong field" : "Rejected"}
-              aside={
-                wrongFieldOnly
-                  ? "cross-domain rejection"
-                  : [
-                      wrong.length && `${wrong.length} ${wrongLabel.toLowerCase()}`,
-                      low.length && `${low.length} below a bar`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")
-              }
-            >
-              <ul className="flex flex-col gap-1.5">
-                {shownRejections.map((p) => (
-                  <RejectedItem key={p.id} paper={p} live={live} onHover={setHover} />
+      {data.progress && (
+        <p className="text-xs text-muted-foreground">
+          Screening progress · {data.progress.done} of {data.progress.total} done
+          {data.progress.looking_up > 0 ? ` · ${data.progress.looking_up} looking up` : ""}
+          {data.progress.not_screened > 0 ? ` · ${data.progress.not_screened} not screened` : ""}
+          {data.progress.running > 0 ? ` · ${data.progress.running} running` : ""}
+        </p>
+      )}
+      {eligibilityView ? (
+        <Pane
+          title="Eligibility decisions"
+          aside={
+            data.eligibility.length
+              ? `${data.eligibility.length} candidates · ${included} included · ${data.eligibility.length - included} excluded`
+              : "Waiting for individual decisions"
+          }
+        >
+          {data.eligibility.length > 0 ? (
+            <>
+              <ul className="flex flex-col">
+                {shownEligibility.map((paper) => (
+                  <EligibilityItem key={paper.id} paper={paper} />
                 ))}
               </ul>
-              {rejections.length > REJECTED_SHOWN && (
-                <Button variant="ghost" size="xs" className="mt-2" onClick={() => setAllRejected((v) => !v)}>
-                  {allRejected ? "Show fewer" : `Show all ${rejections.length}`}
+              {data.eligibility.length > REJECTED_SHOWN && (
+                <Button variant="ghost" size="xs" className="mt-2" onClick={() => setAllEligibility((v) => !v)}>
+                  {allEligibility ? "Show fewer" : `Show all ${data.eligibility.length}`}
                 </Button>
               )}
-            </Pane>
-          )}
-        </div>
-        <div ref={listRef} className="relative min-h-80">
-          {data.kept.length ? (
-            <Pane
-              title="Shortlist"
-              aside="each kept with a reason"
-              className={cn(
-                "flex flex-col xl:absolute xl:inset-0 [&>header]:shrink-0",
-                editing && "ring-3 ring-amber-500/40",
-              )}
-              action={
-                <span className="rounded-full bg-background px-2 py-px font-mono font-semibold text-[11px] text-muted-foreground ring-1 ring-foreground/10">
-                  {data.kept.length - (editing ? dropped.length : data.dropped.length)}
-                </span>
-              }
-            >
-              <ol ref={olRef} className="-mx-1 -mb-2 flex min-h-0 flex-col overflow-y-auto px-1 pb-2">
-                {data.kept.map((paper, i) => (
-                  <ShortlistItem
-                    key={paper.id}
-                    paper={paper}
-                    index={i}
-                    dropped={data.dropped.includes(paper.id) || (editing && dropped.includes(paper.id))}
-                    editing={editing}
-                    live={live}
-                    onHover={setHover}
-                    onToggle={() => toggleDrop(paper.id)}
-                  />
-                ))}
-              </ol>
-            </Pane>
+            </>
           ) : (
-            <Pane
-              title="Shortlist"
-              aside="each kept with a reason"
-              className="flex flex-col xl:absolute xl:inset-0 [&>header]:shrink-0"
-              action={
-                <span className="rounded-full bg-background px-2 py-px font-mono font-semibold text-[11px] text-muted-foreground ring-1 ring-foreground/10">
-                  0
-                </span>
-              }
-            >
-              <ol className="-mx-1 flex flex-col px-1">
-                {Array.from({ length: FRAME_ROWS }, (_, i) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: empty rows have no ids
-                  <PendingPaper key={i} index={i} active={step === "shortlist"} />
-                ))}
-              </ol>
-              <p className="mt-3 text-center text-muted-foreground text-xs">
-                Papers that clear both bars are kept here
-              </p>
-            </Pane>
+            <Placeholder>No individual eligibility decisions have been reported yet</Placeholder>
           )}
+        </Pane>
+      ) : (
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,1fr)]">
+          <div className="flex min-w-0 flex-col gap-4">
+            {/* The chart is drawn once the bars are known, so each score lands on the axes it is read against. */}
+            {legacyPlot ? (
+              <Pane
+                title="Relevance × quality"
+                aside={
+                  data.points.length || toScore
+                    ? `${data.points.length} of ${toScore} scored${data.planned?.setAside ? ` (${data.planned.setAside} set aside first)` : ""} · ${inZone} in the keep zone`
+                    : "no paper scored yet"
+                }
+              >
+                <div data-cursor="scatter">
+                  <Scatter data={data} hover={hover} live={live} removed={removed} />
+                </div>
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground text-xs">
+                  <span className="inline-flex items-center gap-1.5">
+                    <i className="size-2 rounded-full bg-emerald-500" />
+                    Kept · {data.kept.length - removed.length}
+                  </span>
+                  {unplaced > 0 && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <i className="size-2 rounded-full bg-foreground/70" />
+                      In the zone, not yet placed · {unplaced}
+                    </span>
+                  )}
+                  {wrong.length > 0 && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <i className="size-2 rounded-full bg-rose-500" />
+                      {wrongLabel} · {wrong.length}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1.5">
+                    <i className="size-2 rounded-full bg-rose-500/45" />
+                    Rejected below a bar · {data.points.length - inZone}
+                  </span>
+                  {belowCut > 0 && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <i className="size-2 rounded-full bg-card ring-1 ring-emerald-600/45 ring-inset" />
+                      Below the shortlist cut · {belowCut}
+                    </span>
+                  )}
+                  {removed.length > 0 && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <i className="size-2 rounded-full ring-[1.5px] ring-amber-500 ring-inset" />
+                      Removed by you · {removed.length}
+                    </span>
+                  )}
+                </div>
+              </Pane>
+            ) : (
+              <Placeholder>Every paper gets a relevance and a quality score</Placeholder>
+            )}
+            {rejections.length > 0 && (
+              <Pane
+                title={wrongFieldOnly ? "Same words, wrong field" : "Rejected"}
+                aside={
+                  wrongFieldOnly
+                    ? "cross-domain rejection"
+                    : [
+                        wrong.length && `${wrong.length} ${wrongLabel.toLowerCase()}`,
+                        low.length && `${low.length} below a bar`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                }
+              >
+                <ul className="flex flex-col gap-1.5">
+                  {shownRejections.map((p) => (
+                    <RejectedItem key={p.id} paper={p} live={live} onHover={setHover} />
+                  ))}
+                </ul>
+                {rejections.length > REJECTED_SHOWN && (
+                  <Button variant="ghost" size="xs" className="mt-2" onClick={() => setAllRejected((v) => !v)}>
+                    {allRejected ? "Show fewer" : `Show all ${rejections.length}`}
+                  </Button>
+                )}
+              </Pane>
+            )}
+          </div>
+          <div ref={listRef} className="relative min-h-80">
+            {data.kept.length ? (
+              <Pane
+                title="Shortlist"
+                aside="each kept with a reason"
+                className={cn(
+                  "flex flex-col xl:absolute xl:inset-0 [&>header]:shrink-0",
+                  editing && "ring-3 ring-amber-500/40",
+                )}
+                action={
+                  <span className="rounded-full bg-background px-2 py-px font-mono font-semibold text-[11px] text-muted-foreground ring-1 ring-foreground/10">
+                    {data.kept.length - (editing ? dropped.length : data.dropped.length)}
+                  </span>
+                }
+              >
+                <ol ref={olRef} className="-mx-1 -mb-2 flex min-h-0 flex-col overflow-y-auto px-1 pb-2">
+                  {data.kept.map((paper, i) => (
+                    <ShortlistItem
+                      key={paper.id}
+                      paper={paper}
+                      index={i}
+                      dropped={data.dropped.includes(paper.id) || (editing && dropped.includes(paper.id))}
+                      editing={editing}
+                      live={live}
+                      onHover={setHover}
+                      onToggle={() => toggleDrop(paper.id)}
+                    />
+                  ))}
+                </ol>
+              </Pane>
+            ) : (
+              <Pane
+                title="Shortlist"
+                aside="each kept with a reason"
+                className="flex flex-col xl:absolute xl:inset-0 [&>header]:shrink-0"
+                action={
+                  <span className="rounded-full bg-background px-2 py-px font-mono font-semibold text-[11px] text-muted-foreground ring-1 ring-foreground/10">
+                    0
+                  </span>
+                }
+              >
+                <ol className="-mx-1 flex flex-col px-1">
+                  {Array.from({ length: FRAME_ROWS }, (_, i) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: empty rows have no ids
+                    <PendingPaper key={i} index={i} active={step === "shortlist"} />
+                  ))}
+                </ol>
+                <p className="mt-3 text-center text-muted-foreground text-xs">
+                  Papers that clear both bars are kept here
+                </p>
+              </Pane>
+            )}
+          </div>
         </div>
-      </div>
+      )}
       <AgentCursor
         agent={live ? "librarian" : null}
         container={scene}

@@ -69,7 +69,14 @@ export interface RunItem {
   tokens_used?: number;
   token_budget?: number;
   /** A pipeline run's open stage. */
-  current_stage?: { stage_run_id: string; stage_key: string; status: string; phase?: string | null } | null;
+  current_stage?: {
+    stage_run_id: string;
+    stage_key: string;
+    status: string;
+    phase?: string | null;
+    step_key?: string | null;
+    open_gate?: Record<string, unknown> | null;
+  } | null;
   /** Whether the Platform repairs the run by itself, or needs someone to act. */
   recovery?: RunRecovery | null;
 }
@@ -103,13 +110,14 @@ export interface StageGateAnswer {
   option_id?: string;
   text?: string;
   params?: Record<string, unknown>;
+  gate_digest?: string;
   /** For `comment`: what the hypotheses must answer, each anchored to the set under review. */
   findings?: Record<string, unknown>[];
 }
 
 /** Accepts a finished pipeline stage with what goes forward. */
 export interface AcceptStageRequest {
-  selection: { hypothesis_ids: string[] };
+  selection: Record<string, string[]>;
   note?: string;
 }
 

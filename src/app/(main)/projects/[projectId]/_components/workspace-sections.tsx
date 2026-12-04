@@ -30,7 +30,7 @@ export const WORKSPACE_SECTIONS: Record<
   },
   experiments: {
     title: "Research flow",
-    description: "Start a research run from a topic and follow it stage by stage, up to the hypotheses.",
+    description: "Start a research run and follow the evidence, decisions, and results at each stage.",
     readOnlyDescription: "Follow the project's research runs and read their results.",
   },
   members: {

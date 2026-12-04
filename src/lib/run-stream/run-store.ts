@@ -8,6 +8,8 @@ import { RunStatus } from "@/types/enums";
 
 import { ApiRun } from "./api-run";
 import type { GateAnswer, ReviewMode, RunCommands, RunEvent, RunInput } from "./contract";
+import { applyDatasetEvent, type DatasetMode, type DatasetState, emptyDataset } from "./dataset-model";
+import type { PipelineEnvelope } from "./pipeline-adapter";
 import { applyRunEvent } from "./reducer";
 import { initialRunState, type RunState } from "./run-state";
 
@@ -17,8 +19,17 @@ export interface RunSession {
   projectId: string;
   /** Short label shown in the UI, such as `RUN-3F9C`. */
   label: string;
-  /** A pipeline run: stages on engines, which can't be paused yet. */
+  /** A pipeline run with engine-backed stages. */
   pipeline: boolean;
+  platformStatus?: RunStatus;
+  currentStageKey?: string;
+  pipelineStages?: Readonly<Record<string, string>>;
+  /** Researcher-facing Experiment Design milestones from the same raw run stream. */
+  pipelineEvents?: readonly PipelineEnvelope[];
+  pipelinePaused?: boolean;
+  interactionMode?: DatasetMode;
+  dataset?: DatasetState;
+  datasetStream?: "loading" | "ready" | "unavailable";
   /** When the run was created, ISO 8601. */
   createdAt: string;
   /** The member who started the run. */
@@ -57,6 +68,33 @@ export interface Stream extends RunCommands {
 }
 
 const labelOf = (runId: string) => `RUN-${runId.slice(0, 4).toUpperCase()}`;
+
+const DESIGN_ACTIVITY_EVENTS = new Set([
+  "stage.status_changed",
+  "run.status",
+  "run.cancelled",
+  "run.gate_opened",
+  "run.gate_closed",
+  "decision.recorded",
+  "experiment_design.item",
+  "experiment_design.ask_user_answered",
+  "artifact.delivered",
+  "review.completed",
+]);
+
+function isDesignActivityEvent(event: PipelineEnvelope) {
+  if (event.type === "run.status") {
+    return ["completed", "failed", "stopped", "budget_exceeded"].includes(
+      String(event.payload.status ?? "").toLowerCase(),
+    );
+  }
+  const isDesignStage = event.stage_key === "experiment_design" || event.type.startsWith("experiment_design.");
+  if (!isDesignStage || !DESIGN_ACTIVITY_EVENTS.has(event.type)) return false;
+  if (event.type !== "artifact.delivered") return true;
+  return ["experiment_design.plan/v1", "experiment_design.lock/v1"].includes(
+    String(event.payload.schema ?? event.payload.schema_id ?? ""),
+  );
+}
 
 // Live streams sit outside React state; only the folded state goes into the store.
 const streams = new Map<string, Stream>();
@@ -167,6 +205,79 @@ export const useRunStudio = create<RunStudioState>()((set, get) => {
           for (const event of events) receive(event, live);
         },
         pipeline ? { topic: runTitle(run) ?? "", domains: run.domains ?? [], mode } : undefined,
+        pipeline
+          ? {
+              receive: (events, live) => {
+                const current = get().sessions[run.id];
+                if (!current) return;
+                const existingEvents = current.pipelineEvents ?? [];
+                const knownSeqs = new Set(existingEvents.map((event) => event.seq));
+                const newDesignEvents = events.filter(
+                  (event) => isDesignActivityEvent(event) && !knownSeqs.has(event.seq),
+                );
+                const pipelineEvents = newDesignEvents.length
+                  ? [...existingEvents, ...newDesignEvents].sort((a, b) => a.seq - b.seq)
+                  : current.pipelineEvents;
+                const dataset = current.dataset ? events.reduce(applyDatasetEvent, current.dataset) : undefined;
+                const latest = live
+                  ? events.findLast(
+                      (event) => event.type === "stage.status_changed" && event.payload.status === "RUNNING",
+                    )
+                  : undefined;
+                const currentStageKey = latest?.stage_key ?? current.currentStageKey;
+                const runStatus = live
+                  ? events.findLast((event) => event.type === "run.status")?.payload.status
+                  : undefined;
+                const platformStatus =
+                  Object.values(RunStatus).find((status) => status === runStatus) ?? current.platformStatus;
+                const pipelinePaused = platformStatus === RunStatus.Paused;
+                let pipelineStages = current.pipelineStages;
+                for (const event of events) {
+                  const status = event.payload.status;
+                  if (event.type === "stage.status_changed" && event.stage_key && typeof status === "string") {
+                    if (pipelineStages?.[event.stage_key] !== status) {
+                      pipelineStages = { ...pipelineStages, [event.stage_key]: status };
+                    }
+                  }
+                }
+                if (
+                  dataset !== current.dataset ||
+                  pipelineEvents !== current.pipelineEvents ||
+                  currentStageKey !== current.currentStageKey ||
+                  pipelinePaused !== current.pipelinePaused ||
+                  platformStatus !== current.platformStatus ||
+                  pipelineStages !== current.pipelineStages
+                ) {
+                  set((store) => ({
+                    sessions: {
+                      ...store.sessions,
+                      [run.id]: {
+                        ...current,
+                        ...(dataset ? { dataset } : {}),
+                        ...(pipelineEvents ? { pipelineEvents } : {}),
+                        currentStageKey,
+                        platformStatus,
+                        pipelinePaused,
+                        pipelineStages,
+                      },
+                    },
+                  }));
+                }
+              },
+              caughtUp: () => {
+                const current = get().sessions[run.id];
+                if (!current || current.datasetStream === "ready") return;
+                set((store) => ({ sessions: { ...store.sessions, [run.id]: { ...current, datasetStream: "ready" } } }));
+              },
+              failed: () => {
+                const current = get().sessions[run.id];
+                if (!current) return;
+                set((store) => ({
+                  sessions: { ...store.sessions, [run.id]: { ...current, datasetStream: "unavailable" } },
+                }));
+              },
+            }
+          : undefined,
       );
       track(
         {
@@ -174,6 +285,17 @@ export const useRunStudio = create<RunStudioState>()((set, get) => {
           projectId,
           label: run.label ?? labelOf(run.id),
           pipeline,
+          platformStatus: pipeline ? run.status : undefined,
+          currentStageKey: run.current_stage?.stage_key,
+          pipelineStages: run.current_stage ? { [run.current_stage.stage_key]: run.current_stage.status } : undefined,
+          pipelinePaused: pipeline ? run.status === RunStatus.Paused : undefined,
+          interactionMode:
+            run.interaction_mode === "light" || run.interaction_mode === "auto" ? run.interaction_mode : undefined,
+          dataset: pipeline
+            ? emptyDataset(run.current_stage?.stage_key === "dataset" ? run.current_stage : undefined)
+            : undefined,
+          pipelineEvents: pipeline ? [] : undefined,
+          datasetStream: pipeline ? "loading" : undefined,
           createdAt: run.created_at,
           startedBy: run.created_by_user_id,
           // What the run already says about itself, until its events arrive.

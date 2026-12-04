@@ -16,6 +16,7 @@ import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import { useInfiniteRuns } from "@/hooks/use-runs-query";
 import { projectKeys } from "@/lib/api/query-keys";
 import { type RunItem, runTitle } from "@/lib/api/services/fetch-runs";
+import { isActiveRun } from "@/lib/research-workspace";
 import type { GateKind, IntentKind, ReviewMode, RunInput } from "@/lib/run-stream/contract";
 import { SHOW_DATA_STAGE, SHOW_REVIEW_MODE, SHOW_WRITING_PREVIEW } from "@/lib/run-stream/features";
 import { DATASET } from "@/lib/run-stream/mock/scenario";
@@ -23,6 +24,7 @@ import { type RunSession, useProjectRun, useRunStudio } from "@/lib/run-stream/r
 import { displayStatus, finalResults, GATE_TITLE, inSentence, nextStop, signed } from "@/lib/run-stream/selectors";
 
 import { ListState, LoadMore } from "../workspace-ui";
+import { PipelineRunOverview } from "./pipeline-run-overview";
 import { AgentAvatar, StatusPill } from "./run-bits";
 import {
   AGENTS,
@@ -494,7 +496,12 @@ export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite
   const [dialog, setDialog] = useState(false);
   const [mode, setMode] = useState<ReviewMode>("light");
   const from = useRef<HTMLElement | null>(null);
-  const finished = Boolean(session && (session.state.completed || session.state.lifecycle === "failed"));
+  const finished = Boolean(
+    session &&
+      (session.platformStatus !== undefined
+        ? !isActiveRun(session.platformStatus)
+        : session.state.completed || session.state.lifecycle === "failed"),
+  );
   const canStart = canWrite && (!session || finished);
 
   // Links elsewhere in the project use `#start-run`: focus the topic box, or open the dialog after a finished run.
@@ -543,9 +550,13 @@ export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite
           </div>
           {finished && canWrite && <RunReadinessPanel readiness={readiness} />}
           <div data-live-run>
-            <LiveRunCard session={session} onOpen={(el) => openWorkspace(session.runId, el)} />
+            {session.pipeline ? (
+              <PipelineRunOverview session={session} onOpen={(el) => openWorkspace(session.runId, el)} />
+            ) : (
+              <LiveRunCard session={session} onOpen={(el) => openWorkspace(session.runId, el)} />
+            )}
           </div>
-          <RunStats session={session} />
+          {!session.pipeline && <RunStats session={session} />}
         </>
       ) : (
         <TopicComposer

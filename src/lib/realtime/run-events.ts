@@ -24,6 +24,9 @@ const envelopeSchema = z.object({
   phase: z.string().nullish(),
   // A line the backend wrote about the event, such as the PI's reasoning for a decision.
   summary: z.string().nullish(),
+  class: z.enum(["lifecycle", "activity", "platform"]).nullish(),
+  refs: z.array(z.string()).nullish(),
+  iteration: z.number().int().positive().nullish(),
 });
 
 /** Reads one stored event. Returns null when it is not a run event. */
@@ -52,6 +55,7 @@ interface RunEventHandlers {
   onEnded: () => void;
   onSessionEnded: (code: string) => void;
   onError: (error: Error) => void;
+  onCaughtUp?: () => void;
 }
 
 /**
@@ -110,6 +114,7 @@ export function subscribeRunEvents(
     try {
       await catchUp();
       if (disposed) return;
+      handlers.onCaughtUp?.();
       if (options.live) connect();
       else {
         stop();

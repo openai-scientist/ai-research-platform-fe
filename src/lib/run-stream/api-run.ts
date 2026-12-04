@@ -1,5 +1,6 @@
 import { toast } from "sonner";
 
+import { fetchArtifacts } from "@/lib/api/services/fetch-artifacts";
 import { fetchRuns } from "@/lib/api/services/fetch-runs";
 import { subscribeRunEvents } from "@/lib/realtime/run-events";
 import { RunStatus } from "@/types/enums";
@@ -70,6 +71,11 @@ export class ApiRun implements RunCommands {
     receive: (events: RunEvent[], live: boolean) => void,
     /** Set for a pipeline run: what it says about itself before its events. */
     pipeline?: PipelineRunInfo,
+    private readonly raw?: {
+      receive: (events: PipelineEnvelope[], live: boolean) => void;
+      caughtUp: () => void;
+      failed: () => void;
+    },
   ) {
     this.pacer = new RunPacer((events) => receive(events, this.following));
     this.adapter = pipeline ? new PipelineAdapter(pipeline) : null;
@@ -100,6 +106,7 @@ export class ApiRun implements RunCommands {
       {
         onEvents: (events, origin) => {
           this.lastSeq = events[events.length - 1]?.seq ?? this.lastSeq;
+          this.raw?.receive(events as unknown as PipelineEnvelope[], origin === "live");
           if (origin === "history") {
             this.pacer.now(this.adapt(events));
             return;
@@ -109,7 +116,11 @@ export class ApiRun implements RunCommands {
         },
         onEnded: () => void this.settle(),
         onSessionEnded: () => window.dispatchEvent(new Event("auth:expired")),
-        onError: showError,
+        onCaughtUp: this.raw?.caughtUp,
+        onError: (error) => {
+          this.raw?.failed();
+          showError(error);
+        },
       },
     );
   }
@@ -159,8 +170,27 @@ export class ApiRun implements RunCommands {
     }
     if (route.to === "accept") {
       const dropped = answer.dropped ?? [];
+      let hypothesisIds = route.hypothesisIds;
+      if (!hypothesisIds.length && route.artifactId) {
+        const raw = await fetchArtifacts.readJson(this.projectId, this.runId, route.artifactId);
+        const hypotheses =
+          raw &&
+          typeof raw === "object" &&
+          !Array.isArray(raw) &&
+          Array.isArray((raw as { hypotheses?: unknown }).hypotheses)
+            ? (raw as { hypotheses: unknown[] }).hypotheses
+            : [];
+        hypothesisIds = hypotheses
+          .filter((hypothesis): hypothesis is Record<string, unknown> =>
+            Boolean(hypothesis && typeof hypothesis === "object" && !Array.isArray(hypothesis)),
+          )
+          .map((hypothesis) => hypothesis.id)
+          .filter((id): id is string => typeof id === "string" && Boolean(id));
+        if (!hypothesisIds.length)
+          throw new Error("The published Hypothesis artifact contains no selectable hypothesis IDs.");
+      }
       await fetchRuns.acceptStage(this.projectId, this.runId, route.stageRunId, {
-        selection: { hypothesis_ids: route.hypothesisIds.filter((id) => !dropped.includes(id)) },
+        selection: { hypothesis_ids: hypothesisIds.filter((id) => !dropped.includes(id)) },
         ...(note ? { note } : {}),
       });
       return;

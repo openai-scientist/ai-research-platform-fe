@@ -39,7 +39,9 @@ import type {
   RuleId,
   RunLifecycle,
   ScopeRisk,
+  ScreenEligibility,
   ScreenPoint,
+  ScreenProgress,
   SearchNode,
   SearchQuery,
   SearchStrategy,
@@ -114,10 +116,13 @@ export interface SearchContent {
 
 export interface ScreenContent {
   stage: "screen";
-  criteria?: { rules: string[]; relevanceMin: number; qualityMin: number; candidates?: number };
+  criteria?: { rules: string[]; relevanceMin?: number; qualityMin?: number; candidates?: number };
   /** Candidates the scoring takes on, and those set aside before it. */
   planned?: { toScreen: number; setAside: number };
   points: ScreenPoint[];
+  /** Current Logos screening results, retained separately from the legacy two-axis plot. */
+  eligibility: ScreenEligibility[];
+  progress?: ScreenProgress;
   rejected: RejectedPaper[];
   kept: ShortlistPaper[];
   /** Papers the person removed at the review stop. */
@@ -355,7 +360,7 @@ export function emptyContent(plan: StagePlan): StageContent {
         merged: [],
       };
     case "screen":
-      return { stage: "screen", points: [], rejected: [], kept: [], dropped: [] };
+      return { stage: "screen", points: [], eligibility: [], rejected: [], kept: [], dropped: [] };
     case "read":
       return { stage: "read", cards: [] };
     case "synthesize":

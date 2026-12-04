@@ -255,6 +255,31 @@ export interface ScreenPoint {
   quality: number;
 }
 
+/** One current Logos screening decision. Its single score is not the legacy relevance × quality pair. */
+export interface ScreenEligibility {
+  id: string;
+  title: string;
+  citation?: string | null;
+  included: boolean;
+  score: number;
+  venue?: string | null;
+  doi?: string | null;
+  year?: number | null;
+  title_only?: boolean;
+  reason?: string | null;
+  review_round?: number;
+  protocol_version?: string;
+}
+
+export interface ScreenProgress {
+  done: number;
+  looking_up: number;
+  not_screened: number;
+  running: number;
+  state: string;
+  total: number;
+}
+
 export interface ShortlistPaper {
   id: string;
   citation: string;
@@ -877,11 +902,19 @@ export type RunEvent =
   // screen: stage 5
   | EventBase<
       "screen.criteria",
-      { rules: string[]; relevance_min: number; quality_min: number /** Papers to screen. */; candidates?: number }
+      {
+        rules: string[];
+        relevance_min?: number;
+        quality_min?: number;
+        /** Papers to screen. */
+        candidates?: number;
+      }
     >
   /** How many candidates the scoring takes on, after those set aside before it. */
   | EventBase<"screen.planned", { to_screen: number; set_aside: number }>
   | EventBase<"screen.scored", { points: ScreenPoint[] }>
+  | EventBase<"screen.eligibility", ScreenEligibility>
+  | EventBase<"screen.progress", ScreenProgress>
   | EventBase<"screen.rejected", { paper: RejectedPaper }>
   | EventBase<"screen.kept", { paper: ShortlistPaper }>
   // read: stage 6
@@ -894,7 +927,7 @@ export type RunEvent =
   | EventBase<"synthesis.gap", { gap: Gap }>
   /** The field at a glance, written once the clusters are set. */
   | EventBase<"synthesis.overview", { text: string }>
-  | EventBase<"synthesis.ranked", { ranking: Opportunity[] }>
+  | EventBase<"synthesis.ranked", { ranking: Opportunity[]; gaps?: Gap[] }>
   // hypothesize: stage 8
   | EventBase<"debate.turn", { turn: DebateTurn }>
   | EventBase<"hypothesis.drafted", { hypothesis: Hypothesis }>

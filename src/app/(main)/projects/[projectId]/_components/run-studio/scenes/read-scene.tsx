@@ -13,6 +13,7 @@ import type { ReadContent } from "@/lib/run-stream/run-state";
 import { AgentCursor, launchFlight } from "../run-bits";
 import { shortCite } from "../run-meta";
 import { useWorkspace } from "../workspace-context";
+import { LogosEvidenceCards, useLogosHypothesisArtifacts } from "./logos-hypothesis-artifacts";
 import { Bone, Pane, Placeholder } from "./scene-ui";
 
 const FIELDS: { key: CardField; label: string }[] = [
@@ -191,7 +192,11 @@ export function ReadScene({
 }) {
   const scene = useRef<HTMLDivElement>(null);
   const tray = useRef<HTMLDivElement>(null);
-  const { follow } = useWorkspace();
+  const { follow, session, state } = useWorkspace();
+  const currentWorkflow = session.pipeline && !state.plan.some((stage) => stage.stage === "map");
+  const hypothesisStatus = session.pipelineStages?.hypothesis;
+  const artifactsReady = currentWorkflow && ["COMPLETED", "ACCEPTED"].includes(hypothesisStatus ?? "");
+  const artifacts = useLogosHypothesisArtifacts(session.projectId, session.runId, artifactsReady);
   const seen = useRef(data.cards.length);
   const fresh = live ? seen.current : data.cards.length;
   const lastId = data.cards[data.cards.length - 1]?.id;
@@ -235,37 +240,43 @@ export function ReadScene({
     // The limitations collect in a strip above the cards: a side column holding only them left the cards narrow and
     // the column mostly empty.
     <div ref={scene} className="relative flex flex-col gap-4">
-      <div ref={tray}>
-        <Pane title="Gap material" aside={`${limited.length} limitation${limited.length === 1 ? "" : "s"}`}>
-          {limited.length ? (
-            // Each card already shows its limitation in full; here they only collect, so the strip stays short.
-            <ul className="flex flex-wrap gap-1.5">
-              {limited.map((card) => {
-                const isNew = live && data.cards.indexOf(card) >= fresh;
-                return (
-                  <motion.li
-                    key={card.id}
-                    data-tray={card.id}
-                    title={card.limitations}
-                    initial={isNew ? { opacity: 0, scale: 0.8 } : false}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: isNew ? 0.25 + FIELDS.length * FIELD_STEP + 0.6 : 0 }}
-                    className="inline-flex h-6 items-center whitespace-nowrap rounded-md bg-amber-500/12 px-2 font-medium text-[11px] text-amber-800 dark:text-amber-300"
-                  >
-                    {shortCite(card.citation)}
-                  </motion.li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="text-muted-foreground text-xs">
-              {data.cards.length
-                ? "None of the abstracts states a limitation so far."
-                : "What each paper couldn't answer collects here."}
-            </p>
-          )}
+      {currentWorkflow && data.cards.length === 0 ? (
+        <Pane title="Gap material" aside="No Read cards in the event stream">
+          <Placeholder>No limitation fields were emitted in the Read event stream.</Placeholder>
         </Pane>
-      </div>
+      ) : (
+        <div ref={tray}>
+          <Pane title="Gap material" aside={`${limited.length} limitation${limited.length === 1 ? "" : "s"}`}>
+            {limited.length ? (
+              // Each card already shows its limitation in full; here they only collect, so the strip stays short.
+              <ul className="flex flex-wrap gap-1.5">
+                {limited.map((card) => {
+                  const isNew = live && data.cards.indexOf(card) >= fresh;
+                  return (
+                    <motion.li
+                      key={card.id}
+                      data-tray={card.id}
+                      title={card.limitations}
+                      initial={isNew ? { opacity: 0, scale: 0.8 } : false}
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={{ delay: isNew ? 0.25 + FIELDS.length * FIELD_STEP + 0.6 : 0 }}
+                      className="inline-flex h-6 items-center whitespace-nowrap rounded-md bg-amber-500/12 px-2 font-medium text-[11px] text-amber-800 dark:text-amber-300"
+                    >
+                      {shortCite(card.citation)}
+                    </motion.li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground text-xs">
+                {data.cards.length
+                  ? "None of the abstracts states a limitation so far."
+                  : "What each paper couldn't answer collects here."}
+              </p>
+            )}
+          </Pane>
+        </div>
+      )}
       <div className="grid min-w-0 gap-3 md:grid-cols-2 2xl:grid-cols-3">
         {data.cards.map((card, i) => (
           <CardView
@@ -286,9 +297,20 @@ export function ReadScene({
           />
         ))}
         {!total && (
-          <Placeholder className="md:col-span-2 2xl:col-span-3">Each shortlisted paper becomes a card</Placeholder>
+          <Placeholder className="md:col-span-2 2xl:col-span-3">
+            {currentWorkflow
+              ? "No card.extracted events were emitted in this stage."
+              : "Each shortlisted paper becomes a card"}
+          </Placeholder>
         )}
       </div>
+      {artifactsReady && (
+        <LogosEvidenceCards
+          artifacts={artifacts.artifacts}
+          hasHypothesisArtifact={artifacts.hasHypothesisArtifact}
+          loading={artifacts.loading}
+        />
+      )}
       <AgentCursor
         agent={live ? "librarian" : null}
         container={scene}

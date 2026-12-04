@@ -134,7 +134,8 @@ export function GateSheet({
           Your turn
         </span>
         <span className="text-muted-foreground text-xs">
-          Stop {gate.stop_index} of {gate.stop_total} · {MODES[mode].label} mode
+          {gate.stop_index > 0 && gate.stop_total > 0 ? `Stop ${gate.stop_index} of ${gate.stop_total} · ` : ""}
+          {MODES[mode].label} mode
         </span>
         <Button variant="ghost" size="sm" className="ml-auto" onClick={() => onMinimize(true)}>
           <ChevronDown />
@@ -176,7 +177,7 @@ export function GateSheet({
               <div className="grid grid-cols-[auto_1fr] gap-2.5 rounded-xl bg-muted px-3 py-2.5 text-sm">
                 <Info className="mt-0.5 size-4 text-muted-foreground" />
                 <p>
-                  <b className="font-semibold">Why Popper stopped here.</b> {gate.why}
+                  <b className="font-semibold">Why this run stopped here.</b> {gate.why}
                 </p>
               </div>
               {shownDecision ? (

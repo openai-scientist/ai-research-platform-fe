@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
 import { ArrowDown, ArrowLeft, ArrowRight, Eye, PanelRight, Pause, Play, Square } from "lucide-react";
@@ -15,21 +16,27 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Switch } from "@/components/ui/switch";
 import { useApiMutation } from "@/hooks/use-api";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
-import { useRunsQuery } from "@/hooks/use-runs-query";
+import { useRunDetailQuery, useRunsQuery } from "@/hooks/use-runs-query";
 import { projectKeys } from "@/lib/api/query-keys";
-import { fetchRuns, runProblem } from "@/lib/api/services/fetch-runs";
+import { fetchRuns, type RunItem, runProblem } from "@/lib/api/services/fetch-runs";
 import { getProjectAccess } from "@/lib/auth/project-access";
+import { isActiveRun } from "@/lib/research-workspace";
 import type { GateAnswer } from "@/lib/run-stream/contract";
+import type { DatasetState } from "@/lib/run-stream/dataset-model";
 import { SHOW_REVIEW_MODE } from "@/lib/run-stream/features";
 import { type RunSession, useProjectRun, useRunSession, useRunStudio } from "@/lib/run-stream/run-store";
-import { displayStatus, liveStageKey } from "@/lib/run-stream/selectors";
+import { displayStatus, liveStageKey, platformDisplayStatus } from "@/lib/run-stream/selectors";
+import { RunStatus } from "@/types/enums";
 
 import { perform } from "../workspace-ui";
+import { DatasetRun } from "./dataset/dataset-run";
+import { HypothesisTrack, type PipelineStageKey, type PipelineStages } from "./dataset/run-chrome";
 import { DropBar, GateSheet } from "./gate-sheet";
 import { RecoveryBar } from "./recovery-bar";
 import { NowCard, RunAside } from "./run-aside";
 import { FlightLayer, PulseDot, StatusPill } from "./run-bits";
 import { MODES, STAGE_SHORT } from "./run-meta";
+import { ExperimentDesignScene } from "./scenes/experiment-design-scene";
 import { useStageHold } from "./stage-hold";
 import { StageScreen } from "./stage-screen";
 import { StageTrack } from "./stage-track";
@@ -55,6 +62,101 @@ function stageName(session: RunSession, key: string | null) {
   if (key === "write") return "Write";
   const planned = session.state.plan.find((s) => s.key === key);
   return planned ? `${STAGE_SHORT[planned.stage]}${planned.round ? ` · R${planned.round}` : ""}` : key;
+}
+
+const PIPELINE_STAGE_LABELS: Record<PipelineStageKey, string> = {
+  dataset: "Dataset",
+  hypothesis: "Hypothesis",
+  experiment_design: "Experiment design",
+  execution: "Execution",
+  writing: "Writing",
+};
+
+function pipelineStageKey(value: string | undefined): PipelineStageKey | null {
+  return value && value in PIPELINE_STAGE_LABELS ? (value as PipelineStageKey) : null;
+}
+
+function PlatformStageSteps({
+  stage,
+  status,
+  step,
+}: {
+  stage: PipelineStageKey;
+  status?: string;
+  step?: string | null;
+}) {
+  return (
+    <section
+      id={`${stage}-steps`}
+      aria-label={`${PIPELINE_STAGE_LABELS[stage]} stage status`}
+      className="flex min-w-0 flex-1 items-center gap-2 text-xs"
+    >
+      <span className="truncate font-medium">{step ? `Platform step · ${step}` : "Limited stage view"}</span>
+      {status && <span className="shrink-0 text-muted-foreground">{status.replaceAll("_", " ").toLowerCase()}</span>}
+    </section>
+  );
+}
+
+function LimitedPipelineStage({
+  stage,
+  status,
+  step,
+}: {
+  stage: PipelineStageKey;
+  status?: string;
+  step?: string | null;
+}) {
+  return (
+    <section
+      className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pt-6 md:px-8"
+      aria-label={PIPELINE_STAGE_LABELS[stage]}
+    >
+      <header className="flex flex-col gap-1 border-b pb-4">
+        <p className="font-mono text-muted-foreground text-xs">Platform stage</p>
+        <h2 className="font-semibold text-xl tracking-tight">{PIPELINE_STAGE_LABELS[stage]}</h2>
+      </header>
+      <div className="rounded-xl border bg-card p-4">
+        <h3 className="font-semibold text-sm">Limited live view</h3>
+        <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="text-muted-foreground text-xs">Platform status</dt>
+            <dd className="mt-0.5 font-medium">{status ?? "No status recorded"}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground text-xs">Current step</dt>
+            <dd className="mt-0.5 font-mono">{step ?? "No step reported"}</dd>
+          </div>
+        </dl>
+        <p className="mt-4 text-muted-foreground text-sm">
+          This stage does not have a detailed live scene in this frontend yet. The values above come from the Platform
+          run record.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+type ExperimentDesignStageMountProps = {
+  projectId: string;
+  runId: string;
+  stageRunId?: string;
+  status?: string;
+  stepKey?: string | null;
+  interactionMode?: RunSession["interactionMode"];
+  isActive: boolean;
+};
+
+function ExperimentDesignStageMount(props: ExperimentDesignStageMountProps) {
+  return (
+    <ExperimentDesignScene
+      projectId={props.projectId}
+      runId={props.runId}
+      stageRunId={props.stageRunId}
+      status={props.status}
+      interactionMode={props.interactionMode}
+      isActive={props.isActive}
+    />
+  );
 }
 
 /** Stops the run: the open stage is cancelled on its engine, and can be rerun later. */
@@ -84,7 +186,50 @@ function StopRun({ session }: { session: RunSession }) {
   );
 }
 
-function RunWorkspace({ session }: { session: RunSession }) {
+function OpenRunWorkspace({ session }: { session: RunSession }) {
+  const openFrom = useRunStudio((store) => store.openFrom);
+  const [asideOpen, setAsideOpen] = useState(true);
+  const detail = useRunDetailQuery(session.projectId, session.runId, { enabled: session.pipeline });
+  const platformStatus = session.platformStatus ?? detail.data?.data.status;
+  const currentPlatformStage = detail.data?.data.current_stage ?? undefined;
+  const width = typeof window === "undefined" ? 0 : window.innerWidth;
+  const height = typeof window === "undefined" ? 0 : window.innerHeight;
+  const from = openFrom
+    ? `inset(${openFrom.top}px ${width - openFrom.right}px ${height - openFrom.bottom}px ${openFrom.left}px round 12px)`
+    : "inset(0px 0px 0px 0px round 0px)";
+  return (
+    <motion.section
+      aria-label={`Research run ${session.label}`}
+      className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background"
+      initial={{ clipPath: from, opacity: openFrom ? 1 : 0 }}
+      animate={{ clipPath: "inset(0px 0px 0px 0px round 0px)", opacity: 1 }}
+      exit={{ clipPath: from, opacity: 0.6 }}
+      transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+    >
+      <RunWorkspace
+        session={session}
+        platformStatus={platformStatus}
+        currentPlatformStage={currentPlatformStage}
+        asideOpen={asideOpen}
+        onAsideChange={setAsideOpen}
+      />
+    </motion.section>
+  );
+}
+
+function RunWorkspace({
+  session,
+  platformStatus,
+  currentPlatformStage,
+  asideOpen,
+  onAsideChange,
+}: {
+  session: RunSession;
+  platformStatus?: RunSession["platformStatus"];
+  currentPlatformStage?: RunItem["current_stage"];
+  asideOpen: boolean;
+  onAsideChange: (open: boolean) => void;
+}) {
   const { state, runId } = session;
   const closeWorkspace = useRunStudio((s) => s.closeWorkspace);
   const answerGate = useRunStudio((s) => s.answerGate);
@@ -95,35 +240,102 @@ function RunWorkspace({ session }: { session: RunSession }) {
   );
   const pause = useRunStudio((s) => s.pause);
   const resume = useRunStudio((s) => s.resume);
-  const openFrom = useRunStudio((s) => s.openFrom);
   const scroller = useRef<HTMLDivElement>(null);
   const live = liveStageKey(state);
   const [viewKey, setViewKey] = useState<string | null>(null);
+  const [manualPipelineStage, setManualPipelineStage] = useState<PipelineStageKey | null>(null);
+  const [datasetSteps, setDatasetSteps] = useState<ReactNode | null>(null);
+  const [datasetStepStatus, setDatasetStepStatus] = useState<string | null>(null);
+  const [datasetActions, setDatasetActions] = useState<{
+    canPause: boolean;
+    paused: boolean;
+    busy: boolean;
+    togglePause: () => void;
+  } | null>(null);
   const [follow, setFollow] = useState(true);
   const [dropMode, setDropMode] = useState(false);
   const [dropped, setDropped] = useState<string[]>([]);
   const [kept, setKept] = useState<string[]>([]);
   const [minimized, setMinimized] = useState(false);
-  const [asideOpen, setAsideOpen] = useState(true);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [stepPause, setStepPause] = useState(false);
   const [holding, setHolding] = useState(false);
   const [answering, setAnswering] = useState(false);
-  const status = displayStatus(state);
-  const paused = state.lifecycle === "paused";
+  const status = platformStatus === undefined ? displayStatus(state) : platformDisplayStatus(platformStatus);
+  const paused = session.pipeline
+    ? platformStatus === RunStatus.Paused || state.lifecycle === "paused"
+    : state.lifecycle === "paused";
   // A run that failed has ended too: nothing is live and there is nothing to pause.
-  const ended = state.completed || state.lifecycle === "failed";
+  const ended =
+    session.pipeline && platformStatus !== undefined
+      ? !isActiveRun(platformStatus)
+      : state.completed || state.lifecycle === "failed";
+  const currentPlatformStageKey = pipelineStageKey(session.currentStageKey ?? currentPlatformStage?.stage_key);
+  const selectedPipelineStage = session.pipeline
+    ? (manualPipelineStage ??
+      (platformStatus !== undefined && !isActiveRun(platformStatus)
+        ? "dataset"
+        : (currentPlatformStageKey ?? "hypothesis")))
+    : null;
+  const pipelineStages: PipelineStages = {
+    ...session.pipelineStages,
+    ...(currentPlatformStageKey &&
+    currentPlatformStage?.stage_key === currentPlatformStageKey &&
+    !session.pipelineStages?.[currentPlatformStageKey]
+      ? { [currentPlatformStageKey]: currentPlatformStage.status }
+      : {}),
+    ...(session.dataset?.status ? { dataset: session.dataset.status } : {}),
+  };
+  const currentPlatformStep =
+    currentPlatformStageKey === selectedPipelineStage && currentPlatformStage?.stage_key === selectedPipelineStage
+      ? currentPlatformStage.step_key
+      : undefined;
+  const inspectDataset = useCallback(() => setManualPipelineStage("dataset"), []);
+  const selectedPipelineStatus = selectedPipelineStage ? pipelineStages[selectedPipelineStage] : undefined;
+  const asideStageKey = session.pipeline
+    ? ended
+      ? (selectedPipelineStage ?? currentPlatformStageKey)
+      : currentPlatformStageKey
+    : null;
+  const asideDataset = asideStageKey === "dataset" ? session.dataset : undefined;
+  const asidePlatformStage = asideStageKey
+    ? {
+        stageKey: asideStageKey,
+        status:
+          pipelineStages[asideStageKey] ??
+          (currentPlatformStage?.stage_key === asideStageKey ? currentPlatformStage.status : undefined),
+        stepKey: currentPlatformStage?.stage_key === asideStageKey ? currentPlatformStage.step_key : undefined,
+      }
+    : undefined;
+  const platformSteps =
+    selectedPipelineStage && selectedPipelineStage !== "dataset" && selectedPipelineStage !== "hypothesis" ? (
+      <PlatformStageSteps stage={selectedPipelineStage} status={selectedPipelineStatus} step={currentPlatformStep} />
+    ) : null;
+  const selectPipelineStage = (stage: PipelineStageKey) => {
+    setManualPipelineStage(stage);
+    if (stage === "hypothesis" && !viewKey) {
+      const latestHypothesis = state.stageOrder.findLast((key) => state.stages[key]?.content.stage === "hypothesize");
+      if (latestHypothesis) setViewKey(latestHypothesis);
+    }
+    if (stage === "dataset") setViewKey(null);
+  };
   // The live view finishes showing a stage before it follows the run to the next one.
   const hold = useStageHold(live, ended, state.stages, Boolean(state.gate) || viewKey !== null);
   const followed = hold.shown.key;
   const shown = viewKey ?? followed ?? state.stageOrder[0] ?? null;
   const isLiveView = shown === followed;
   /* The Write stage is a preview of the writing run, with its own track, stops and aside. */
-  const writing = shown === "write";
+  const writing = !session.pipeline && shown === "write";
   const openWriting = () => {
     startWriting(runId, session.label);
     setViewKey("write");
-    setAsideOpen(true);
+    onAsideChange(true);
+  };
+  const onStageView = (key: string) => {
+    if (key === "write") return openWriting();
+    if (session.pipeline) setManualPipelineStage("hypothesis");
+    if (key === live) hold.release();
+    setViewKey(key === live || key === followed ? null : key);
   };
   // A toast from the writing run, while the workspace was closed, opens it on the writing view.
   useWritingRun();
@@ -131,7 +343,7 @@ function RunWorkspace({ session }: { session: RunSession }) {
     if (!UI.wantView || HOST.runId !== runId) return;
     UI.wantView = false;
     setViewKey("write");
-    setAsideOpen(true);
+    onAsideChange(true);
   });
 
   // A review stop always brings you back to the live stage.
@@ -147,8 +359,8 @@ function RunWorkspace({ session }: { session: RunSession }) {
 
   // The finished paper gets the full width.
   useEffect(() => {
-    if (state.completed) setAsideOpen(false);
-  }, [state.completed]);
+    if (state.completed && !session.pipeline) onAsideChange(false);
+  }, [state.completed, session.pipeline, onAsideChange]);
 
   // Slide in the direction of travel, and start each stage at the top.
   const order = [...state.plan.map((s) => s.key), "done", "write"];
@@ -222,23 +434,11 @@ function RunWorkspace({ session }: { session: RunSession }) {
     [session, state, follow, dropMode, dropped, kept, droppable.length, dropsPapers],
   );
 
-  const W = typeof window === "undefined" ? 0 : window.innerWidth;
-  const H = typeof window === "undefined" ? 0 : window.innerHeight;
-  const from = openFrom
-    ? `inset(${openFrom.top}px ${W - openFrom.right}px ${H - openFrom.bottom}px ${openFrom.left}px round 12px)`
-    : "inset(0px 0px 0px 0px round 0px)";
   const liveRound = (live && state.stages[live]?.plan.round) || 1;
 
   return (
     <WorkspaceContext.Provider value={ctx}>
-      <motion.section
-        aria-label={`Research run ${session.label}`}
-        className="fixed inset-0 z-50 flex flex-col bg-background"
-        initial={{ clipPath: from, opacity: openFrom ? 1 : 0 }}
-        animate={{ clipPath: "inset(0px 0px 0px 0px round 0px)", opacity: 1 }}
-        exit={{ clipPath: from, opacity: 0.6 }}
-        transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
-      >
+      <div className="flex min-h-0 flex-1 flex-col">
         <header className="flex min-h-14 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b px-3 py-2 md:flex-nowrap md:pr-4">
           <Button variant="ghost" size="sm" onClick={closeWorkspace} title="Leave the workspace. The run keeps going.">
             <ArrowLeft />
@@ -284,28 +484,54 @@ function RunWorkspace({ session }: { session: RunSession }) {
                 </Button>
               </>
             )}
-            {session.pipeline && !ended && <StopRun session={session} />}
+            {session.pipeline && (
+              <div className="flex min-w-20 justify-end">{!ended && <StopRun session={session} />}</div>
+            )}
+            <div className="flex min-w-20 justify-end">
+              {session.pipeline && selectedPipelineStage === "dataset" && datasetActions?.canPause && (
+                <Button variant="outline" size="sm" disabled={datasetActions.busy} onClick={datasetActions.togglePause}>
+                  {datasetActions.paused ? <Play data-icon="inline-start" /> : <Pause data-icon="inline-start" />}
+                  {datasetActions.paused ? "Resume" : "Pause"}
+                </Button>
+              )}
+            </div>
             <Button
               variant="ghost"
               size="icon-sm"
               className="max-lg:hidden"
-              onClick={() => setAsideOpen((o) => !o)}
+              onClick={() => onAsideChange(!asideOpen)}
               aria-label="Show or hide the side panel"
+            >
+              <PanelRight />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="lg:hidden"
+              onClick={() => setDetailsOpen(true)}
+              aria-label="Run details"
             >
               <PanelRight />
             </Button>
           </div>
         </header>
 
-        <StageTrack
-          state={state}
-          viewKey={shown}
-          onView={(key) => {
-            if (key === "write") return openWriting();
-            if (key === live) hold.release();
-            setViewKey(key === live || key === followed ? null : key);
-          }}
-        />
+        {session.pipeline ? (
+          <HypothesisTrack
+            state={state}
+            viewKey={shown}
+            onView={onStageView}
+            datasetAvailable={Boolean(session.dataset?.stageId || pipelineStages.dataset)}
+            hypothesisAvailable={Boolean(pipelineStages.hypothesis)}
+            pipelineStages={pipelineStages}
+            selectedStage={selectedPipelineStage ?? "hypothesis"}
+            datasetSteps={datasetSteps}
+            platformSteps={platformSteps}
+            onStage={selectPipelineStage}
+          />
+        ) : (
+          <StageTrack state={state} viewKey={shown} onView={onStageView} />
+        )}
         <AnimatePresence initial={false}>
           <RecoveryBar session={session} />
         </AnimatePresence>
@@ -315,190 +541,240 @@ function RunWorkspace({ session }: { session: RunSession }) {
         ) : (
           <div className={cn("grid min-h-0 flex-1", asideOpen ? "lg:grid-cols-[minmax(0,1fr)_352px]" : "grid-cols-1")}>
             <div className="relative flex min-h-0 min-w-0 flex-col">
-              <div className="border-b px-4 py-2.5 lg:hidden">
-                <NowCard state={state} holding={holding} onContinue={togglePause} compact typing />
-                <Button variant="ghost" size="xs" className="mt-1.5" onClick={() => setDetailsOpen(true)}>
-                  Steps and activity
-                </Button>
-              </div>
-              <div
-                ref={scroller}
-                className="min-h-0 flex-1 overflow-y-auto"
-                onWheel={() => isLiveView && setFollow(false)}
-                onTouchMove={() => isLiveView && setFollow(false)}
-              >
-                {!shown && (
-                  <div className="grid min-h-[60vh] place-items-center px-4 text-center">
-                    <span className="flex flex-col items-center gap-2">
-                      {state.lifecycle === "failed" ? (
-                        <b className="font-semibold text-sm">The run stopped before its first stage</b>
-                      ) : (
-                        <>
-                          <PulseDot className="bg-sky-500" />
-                          <b className="font-semibold text-sm">Waiting for Popper to start</b>
-                        </>
-                      )}
-                      <span className="max-w-[44ch] text-muted-foreground text-xs">
-                        {state.lifecycle === "failed"
-                          ? (state.failure ?? "Popper could not start this run.")
-                          : "The first stage opens here as soon as it begins. You can leave; the run keeps going."}
-                      </span>
-                    </span>
+              {session.pipeline && session.dataset && (
+                <div
+                  className={cn("absolute inset-0 z-0 flex min-h-0", selectedPipelineStage !== "dataset" && "hidden")}
+                >
+                  <DatasetRun
+                    session={session}
+                    state={session.dataset}
+                    asideOpen={asideOpen}
+                    onHeaderActionsChange={setDatasetActions}
+                    onAsideStatusChange={setDatasetStepStatus}
+                    onTrackStepsChange={setDatasetSteps}
+                    onStageInspected={inspectDataset}
+                  />
+                </div>
+              )}
+              {session.pipeline && selectedPipelineStage === "dataset" ? (
+                !session.dataset && (
+                  <LimitedPipelineStage stage="dataset" status={pipelineStages.dataset} step={currentPlatformStep} />
+                )
+              ) : session.pipeline && selectedPipelineStage === "experiment_design" ? (
+                <ExperimentDesignStageMount
+                  projectId={session.projectId}
+                  runId={runId}
+                  stageRunId={
+                    currentPlatformStage?.stage_key === "experiment_design"
+                      ? currentPlatformStage.stage_run_id
+                      : undefined
+                  }
+                  status={selectedPipelineStatus}
+                  stepKey={currentPlatformStep}
+                  interactionMode={session.interactionMode}
+                  isActive={currentPlatformStageKey === "experiment_design" && !ended}
+                />
+              ) : session.pipeline && selectedPipelineStage && selectedPipelineStage !== "hypothesis" ? (
+                <LimitedPipelineStage
+                  stage={selectedPipelineStage}
+                  status={selectedPipelineStatus}
+                  step={currentPlatformStep}
+                />
+              ) : (
+                <>
+                  <div className="border-b px-4 py-2.5 lg:hidden">
+                    <NowCard state={state} holding={holding} onContinue={togglePause} compact typing />
                   </div>
-                )}
-                <AnimatePresence mode="popLayout" initial={false} custom={direction}>
-                  {shown && (
-                    <motion.div
-                      key={shown}
-                      custom={direction}
-                      initial={{ opacity: 0, x: direction * 32 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: direction * -24 }}
-                      transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                      className="px-4 pt-5 pb-56 md:px-8"
-                    >
-                      <BusyContext.Provider value={isLiveView ? hold.busyContext : null}>
-                        <StageScreen
-                          state={state}
-                          stageKey={shown}
-                          runLabel={session.label}
-                          live={isLiveView && !hold.shown.ended}
-                          scroller={scroller}
-                          onOpenReport={() => setViewKey("report")}
-                          onClose={closeWorkspace}
-                        />
-                      </BusyContext.Provider>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
+                  <div
+                    ref={scroller}
+                    className="min-h-0 flex-1 overflow-y-auto"
+                    onWheel={() => isLiveView && setFollow(false)}
+                    onTouchMove={() => isLiveView && setFollow(false)}
+                  >
+                    {!shown && (
+                      <div className="grid min-h-[60vh] place-items-center px-4 text-center">
+                        <span className="flex flex-col items-center gap-2">
+                          {state.lifecycle === "failed" ? (
+                            <b className="font-semibold text-sm">The run stopped before its first stage</b>
+                          ) : (
+                            <>
+                              <PulseDot className="bg-sky-500" />
+                              <b className="font-semibold text-sm">Waiting for Popper to start</b>
+                            </>
+                          )}
+                          <span className="max-w-[44ch] text-muted-foreground text-xs">
+                            {state.lifecycle === "failed"
+                              ? (state.failure ?? "Popper could not start this run.")
+                              : "The first stage opens here as soon as it begins. You can leave; the run keeps going."}
+                          </span>
+                        </span>
+                      </div>
+                    )}
+                    <AnimatePresence mode="popLayout" initial={false} custom={direction}>
+                      {shown && (
+                        <motion.div
+                          key={shown}
+                          custom={direction}
+                          initial={{ opacity: 0, x: direction * 32 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: direction * -24 }}
+                          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                          className="px-4 pt-5 pb-56 md:px-8"
+                        >
+                          <BusyContext.Provider value={isLiveView ? hold.busyContext : null}>
+                            <StageScreen
+                              state={state}
+                              stageKey={shown}
+                              runLabel={session.label}
+                              live={isLiveView && !hold.shown.ended}
+                              scroller={scroller}
+                              onOpenReport={() => setViewKey("report")}
+                              onClose={closeWorkspace}
+                            />
+                          </BusyContext.Provider>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
 
-              <AnimatePresence>
-                {!isLiveView && live && (
-                  <motion.div
-                    initial={{ y: 16, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: 16, opacity: 0 }}
-                    className="absolute bottom-4 left-1/2 z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 whitespace-nowrap rounded-full bg-card py-1.5 pr-1.5 pl-4 text-sm shadow-lg ring-1 ring-foreground/10"
-                  >
-                    <span className="truncate text-muted-foreground">
-                      Viewing <b className="font-semibold text-foreground">{stageName(session, shown)}</b>
-                      {state.stages[shown ?? ""]?.status === "done" ? ", finished" : ""}
-                    </span>
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        hold.release();
-                        setViewKey(null);
-                      }}
-                    >
-                      {!ended && <PulseDot className="bg-sky-400" />}
-                      {ended ? "Back to" : "Live:"} {stageName(session, live)}
-                      <ArrowRight />
-                    </Button>
-                  </motion.div>
-                )}
-                {isLiveView && hold.holding && live && followed !== live && (
-                  <motion.div
-                    key="finishing"
-                    initial={{ y: 16, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: 16, opacity: 0 }}
-                    className="absolute bottom-4 left-1/2 z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 whitespace-nowrap rounded-full bg-card py-1.5 pr-1.5 pl-4 text-sm shadow-lg ring-1 ring-foreground/10"
-                  >
-                    <span className="truncate text-muted-foreground">
-                      Finishing <b className="font-semibold text-foreground">{stageName(session, followed)}</b>
-                    </span>
-                    <Button size="sm" onClick={hold.release}>
-                      <PulseDot className="bg-sky-400" />
-                      {stageName(session, live)} started
-                      <ArrowRight />
-                    </Button>
-                  </motion.div>
-                )}
-                {isLiveView && !hold.holding && !follow && !ended && !state.gate && (
-                  <motion.div
-                    initial={{ y: 16, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: 16, opacity: 0 }}
-                    className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2"
-                  >
-                    <Button size="sm" variant="outline" className="shadow-md" onClick={() => setFollow(true)}>
-                      <ArrowDown />
-                      Follow the agents
-                    </Button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                  <AnimatePresence>
+                    {!isLiveView && live && (
+                      <motion.div
+                        initial={{ y: 16, opacity: 0 }}
+                        animate={{ y: 0, opacity: 1 }}
+                        exit={{ y: 16, opacity: 0 }}
+                        className="absolute bottom-4 left-1/2 z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 whitespace-nowrap rounded-full bg-card py-1.5 pr-1.5 pl-4 text-sm shadow-lg ring-1 ring-foreground/10"
+                      >
+                        <span className="truncate text-muted-foreground">
+                          Viewing <b className="font-semibold text-foreground">{stageName(session, shown)}</b>
+                          {state.stages[shown ?? ""]?.status === "done" ? ", finished" : ""}
+                        </span>
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            hold.release();
+                            setViewKey(null);
+                          }}
+                        >
+                          {!ended && <PulseDot className="bg-sky-400" />}
+                          {ended ? "Back to" : "Live:"} {stageName(session, live)}
+                          <ArrowRight />
+                        </Button>
+                      </motion.div>
+                    )}
+                    {isLiveView && hold.holding && live && followed !== live && (
+                      <motion.div
+                        key="finishing"
+                        initial={{ y: 16, opacity: 0 }}
+                        animate={{ y: 0, opacity: 1 }}
+                        exit={{ y: 16, opacity: 0 }}
+                        className="absolute bottom-4 left-1/2 z-10 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 whitespace-nowrap rounded-full bg-card py-1.5 pr-1.5 pl-4 text-sm shadow-lg ring-1 ring-foreground/10"
+                      >
+                        <span className="truncate text-muted-foreground">
+                          Finishing <b className="font-semibold text-foreground">{stageName(session, followed)}</b>
+                        </span>
+                        <Button size="sm" onClick={hold.release}>
+                          <PulseDot className="bg-sky-400" />
+                          {stageName(session, live)} started
+                          <ArrowRight />
+                        </Button>
+                      </motion.div>
+                    )}
+                    {isLiveView && !hold.holding && !follow && !ended && !state.gate && (
+                      <motion.div
+                        initial={{ y: 16, opacity: 0 }}
+                        animate={{ y: 0, opacity: 1 }}
+                        exit={{ y: 16, opacity: 0 }}
+                        className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2"
+                      >
+                        <Button size="sm" variant="outline" className="shadow-md" onClick={() => setFollow(true)}>
+                          <ArrowDown />
+                          Follow the agents
+                        </Button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
 
-              <AnimatePresence>
-                {state.gate && !canAnswer && (
-                  <motion.div
-                    key="gate-read-only"
-                    initial={{ y: 16, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: 16, opacity: 0 }}
-                    role="status"
-                    className="absolute bottom-4 left-1/2 z-10 flex w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 items-start gap-3 rounded-xl bg-card p-4 shadow-lg ring-1 ring-foreground/10"
-                  >
-                    <Eye className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                    <p className="text-sm">
-                      <span className="font-medium">This run is waiting for a decision.</span>{" "}
-                      <span className="text-muted-foreground">
-                        A researcher or project manager answers it. You have read-only access.
-                      </span>
-                    </p>
-                  </motion.div>
-                )}
-                {state.gate && canAnswer && !dropMode && (
-                  <GateSheet
-                    key={state.gate.id}
-                    gate={state.gate}
-                    mode={state.mode}
-                    round={liveRound}
-                    minimized={minimized}
-                    onMinimize={setMinimized}
-                    onAnswer={answer}
-                    onStartDrop={() => {
-                      setDropMode(true);
-                      // The set is picked on its round of hypotheses, not on the map where the run stopped.
-                      const round = state.stageOrder.findLast((k) => state.stages[k]?.content.stage === "hypothesize");
-                      if (state.gate?.kind === "hypotheses" && round && round !== shown) setViewKey(round);
-                    }}
-                    pending={answering}
-                  />
-                )}
-                {state.gate && canAnswer && dropMode && (
-                  <DropBar
-                    kept={droppable.length - dropped.length + kept.length}
-                    total={droppable.length}
-                    noun={dropsPapers ? "paper in the shortlist" : "hypothesis in the set"}
-                    keepable={state.gate.keepable?.length ?? 0}
-                    restored={kept.length}
-                    onReset={() => {
-                      setDropped([]);
-                      setKept([]);
-                    }}
-                    onApprove={async () => {
-                      // Nothing dropped or kept is a plain approval; a "drop" with no items is refused.
-                      const change = dropped.length > 0 || kept.length > 0;
-                      const decision: GateAnswer = change
-                        ? { option_id: "drop", dropped, ...(kept.length ? { kept } : {}) }
-                        : { option_id: "approve" };
-                      if (await answer(decision)) {
-                        setDropMode(false);
-                        setKept([]);
-                      }
-                    }}
-                    pending={answering}
-                  />
-                )}
-              </AnimatePresence>
+                  <AnimatePresence>
+                    {state.gate && !canAnswer && (
+                      <motion.div
+                        key="gate-read-only"
+                        initial={{ y: 16, opacity: 0 }}
+                        animate={{ y: 0, opacity: 1 }}
+                        exit={{ y: 16, opacity: 0 }}
+                        role="status"
+                        className="absolute bottom-4 left-1/2 z-10 flex w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 items-start gap-3 rounded-xl bg-card p-4 shadow-lg ring-1 ring-foreground/10"
+                      >
+                        <Eye className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                        <p className="text-sm">
+                          <span className="font-medium">This run is waiting for a decision.</span>{" "}
+                          <span className="text-muted-foreground">
+                            A researcher or project manager answers it. You have read-only access.
+                          </span>
+                        </p>
+                      </motion.div>
+                    )}
+                    {state.gate && canAnswer && !dropMode && (
+                      <GateSheet
+                        key={state.gate.id}
+                        gate={state.gate}
+                        mode={state.mode}
+                        round={liveRound}
+                        minimized={minimized}
+                        onMinimize={setMinimized}
+                        onAnswer={answer}
+                        onStartDrop={() => {
+                          setDropMode(true);
+                          // The set is picked on its round of hypotheses, not on the map where the run stopped.
+                          const round = state.stageOrder.findLast(
+                            (k) => state.stages[k]?.content.stage === "hypothesize",
+                          );
+                          if (state.gate?.kind === "hypotheses" && round && round !== shown) setViewKey(round);
+                        }}
+                        pending={answering}
+                      />
+                    )}
+                    {state.gate && canAnswer && dropMode && (
+                      <DropBar
+                        kept={droppable.length - dropped.length + kept.length}
+                        total={droppable.length}
+                        noun={dropsPapers ? "paper in the shortlist" : "hypothesis in the set"}
+                        keepable={state.gate.keepable?.length ?? 0}
+                        restored={kept.length}
+                        onReset={() => {
+                          setDropped([]);
+                          setKept([]);
+                        }}
+                        onApprove={async () => {
+                          // Nothing dropped or kept is a plain approval; a "drop" with no items is refused.
+                          const change = dropped.length > 0 || kept.length > 0;
+                          const decision: GateAnswer = change
+                            ? { option_id: "drop", dropped, ...(kept.length ? { kept } : {}) }
+                            : { option_id: "approve" };
+                          if (await answer(decision)) {
+                            setDropMode(false);
+                            setKept([]);
+                          }
+                        }}
+                        pending={answering}
+                      />
+                    )}
+                  </AnimatePresence>
+                </>
+              )}
             </div>
 
             {asideOpen && (
               <aside className="min-h-0 border-l bg-sidebar max-lg:hidden">
-                <RunAside state={state} holding={holding} onContinue={togglePause} typing />
+                <RunAside
+                  state={state}
+                  holding={holding}
+                  onContinue={togglePause}
+                  typing
+                  dataset={asideDataset}
+                  datasetStepStatus={datasetStepStatus ?? undefined}
+                  platformStage={asidePlatformStage}
+                />
               </aside>
             )}
           </div>
@@ -508,10 +784,18 @@ function RunWorkspace({ session }: { session: RunSession }) {
             <SheetHeader className="sr-only">
               <SheetTitle>Steps and activity</SheetTitle>
             </SheetHeader>
-            <RunAside state={state} holding={holding} onContinue={togglePause} typing />
+            <RunAside
+              state={state}
+              holding={holding}
+              onContinue={togglePause}
+              typing
+              dataset={asideDataset}
+              datasetStepStatus={datasetStepStatus ?? undefined}
+              platformStage={asidePlatformStage}
+            />
           </SheetContent>
         </Sheet>
-      </motion.section>
+      </div>
     </WorkspaceContext.Provider>
   );
 }
@@ -523,7 +807,9 @@ function RunWorkspace({ session }: { session: RunSession }) {
 function useLatestRun(projectId: string, session: RunSession | undefined) {
   const attachRun = useRunStudio((s) => s.attachRun);
   const openRunId = useRunStudio((s) => s.openRunId);
-  const ended = session ? session.state.completed || session.state.lifecycle === "failed" : false;
+  const ended = session?.platformStatus
+    ? !isActiveRun(session.platformStatus)
+    : Boolean(session && (session.state.completed || session.state.lifecycle === "failed"));
   const latest = useRunsQuery(
     projectId,
     { limit: 10 },
@@ -616,7 +902,7 @@ export function RunWorkspaceHost({ projectId }: { projectId: string }) {
       <FlightLayer />
       <WritingRunHost projectId={projectId} />
       <AnimatePresence>
-        {open?.projectId === projectId && <RunWorkspace key={open.runId} session={open} />}
+        {open?.projectId === projectId && <OpenRunWorkspace key={open.runId} session={open} />}
         {previewOpen && !open && <WritingPreview key="writing-preview" />}
       </AnimatePresence>
     </>,

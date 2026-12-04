@@ -298,10 +298,20 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
         if (!c) break;
         c.criteria = {
           rules: event.payload.rules,
-          relevanceMin: event.payload.relevance_min,
-          qualityMin: event.payload.quality_min,
-          candidates: event.payload.candidates,
+          ...(typeof event.payload.relevance_min === "number" ? { relevanceMin: event.payload.relevance_min } : {}),
+          ...(typeof event.payload.quality_min === "number" ? { qualityMin: event.payload.quality_min } : {}),
+          ...(typeof event.payload.candidates === "number" ? { candidates: event.payload.candidates } : {}),
         };
+        break;
+      }
+      case "screen.eligibility": {
+        const c = content(state, event, "screen");
+        if (c) upsert(c.eligibility, event.payload);
+        break;
+      }
+      case "screen.progress": {
+        const c = content(state, event, "screen");
+        if (c) c.progress = { ...event.payload };
         break;
       }
       case "screen.scored": {
@@ -380,7 +390,9 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
       }
       case "synthesis.ranked": {
         const c = content(state, event, "synthesize");
-        if (c) c.ranking = event.payload.ranking;
+        if (!c) break;
+        c.ranking = event.payload.ranking;
+        for (const gap of event.payload.gaps ?? []) upsert(c.gaps, gap);
         break;
       }
 
