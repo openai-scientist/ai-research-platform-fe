@@ -25,8 +25,8 @@ export interface ReadinessRow {
 export type Fact<T> = { state: "loading" } | { state: "error" } | { state: "ready"; value: T };
 
 /**
- * Whether a run needs a dataset. A run that starts from a topic alone has none; only the `explore_dataset` intent does,
- * and the start form does not offer it. Flip this when a dataset becomes required.
+ * Project-wide readiness permits runs without data. The start form checks the dataset
+ * requirement separately when the researcher chooses `explore_dataset`.
  */
 export const DATASET_REQUIRED = false;
 

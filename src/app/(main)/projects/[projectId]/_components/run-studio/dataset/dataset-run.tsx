@@ -4,13 +4,11 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, ArrowRight, Check, CircleCheck, FileText } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import { fetchRuns } from "@/lib/api/services/fetch-runs";
@@ -24,20 +22,22 @@ import {
   type ScreenKey,
   string,
   strings,
+  words,
 } from "@/lib/run-stream/dataset-model";
 import type { RunSession } from "@/lib/run-stream/run-store";
 import { ApiError } from "@/types/api";
 
-import { WorkOrb } from "../run-bits";
-import { Acceptance, WhyStopped } from "./decisions";
+import { AgentAvatar, PulseDot } from "../run-bits";
+import { DatasetHandoff, WhyStopped } from "./decisions";
 import { DatasetSteps, type PipelineStageKey } from "./run-chrome";
 import { RunGate } from "./run-gate";
-import { Lane, Pane, Signal, wideColumns } from "./scene-ui";
-import { CardDocument, DatasetScene, ReviewSummary } from "./scenes";
-import { publishedScreens, SCREEN_PURPOSE, SCREENS, screenStatus } from "./screens";
-import { StepChecks, StepEvidence } from "./step-evidence";
+import { Lane, Pane, Signal } from "./scene-ui";
+import { DatasetScene, EvidenceDialog } from "./scenes";
+import { publishedScreens, SCREEN_FLOW, SCREEN_PURPOSE, SCREENS, screenStatus } from "./screens";
+import { StepChecks } from "./step-evidence";
 import type { DatasetArtifacts } from "./use-artifacts";
 import { useDatasetArtifacts } from "./use-artifacts";
+import { useDatasetPreview } from "./use-dataset-preview";
 
 function useStageCommand() {
   const [working, setWorking] = useState(false);
@@ -104,7 +104,8 @@ function stepResult(screen: ScreenKey, state: DatasetState, artifacts: DatasetAr
     const published = records(record(columns).columns);
     const missing = records(card.variables).filter((column) => {
       const summary = record(column.summary);
-      return number(summary.n_missing) !== undefined && number(summary.n_missing) > 0;
+      const n = number(summary.n_missing);
+      return n !== undefined && n > 0;
     });
     const total = published.length || missing.length;
     return total ? `Missingness published for ${total} ${total === 1 ? "column" : "columns"}` : undefined;
@@ -165,40 +166,40 @@ function stepResult(screen: ScreenKey, state: DatasetState, artifacts: DatasetAr
 export function DatasetRun({
   session,
   state,
-  asideOpen,
-  onHeaderActionsChange,
+  platformDatasetPaused,
   onAsideStatusChange,
   onTrackStepsChange,
   onStageInspected,
+  onScreenChange,
+  onRegisterSelectScreen,
 }: {
   session: RunSession;
   state: DatasetState;
-  asideOpen: boolean;
-  onHeaderActionsChange: (
-    actions: {
-      canPause: boolean;
-      paused: boolean;
-      busy: boolean;
-      togglePause: () => void;
-    } | null,
-  ) => void;
+  platformDatasetPaused?: boolean;
   onAsideStatusChange: (status: string | null) => void;
   onTrackStepsChange: (steps: ReactNode | null) => void;
   onStageInspected: (stage: PipelineStageKey) => void;
+  onScreenChange: (screen: ScreenKey) => void;
+  onRegisterSelectScreen?: (select: ((screen: ScreenKey) => void) | null) => void;
 }) {
   const { runId, projectId, interactionMode: mode } = session;
   const { data: project } = useProjectDetailQuery(projectId);
   const canWrite = Boolean(project && getProjectAccess(project.data.my_role, project.data.status).canWrite);
   const ready = session.datasetStream === "ready";
   const unavailable = session.datasetStream === "unavailable";
-  const { artifacts, loading } = useDatasetArtifacts(projectId, runId, state, ready);
+  const attemptKey = `${runId}:${state.stageId ?? "pending"}`;
+  const lastAttempt = useRef(attemptKey);
+  const datasetPacing = session.datasetPacing;
+  const pacingLive = Boolean(datasetPacing?.active);
+  const checkpointSeq = pacingLive ? state.lastSeq : undefined;
+  const { artifacts, loading } = useDatasetArtifacts(projectId, runId, state, ready, checkpointSeq);
+  const preview = useDatasetPreview(projectId, runId, ready);
   const evidence = useMemo(() => publishedScreens(artifacts), [artifacts]);
   const evidenceKey = [...evidence].sort().join("|");
   // biome-ignore lint/correctness/useExhaustiveDependencies: keep the array stable until the set of published screens changes
   const trackEvidence = useMemo(() => evidence, [evidenceKey]);
   const { perform, busy } = useStageCommand();
   const [submitted, setSubmitted] = useState<string | null>(null);
-  const [selectedArtifacts, setSelectedArtifacts] = useState<string[]>([]);
   const [selection, setSelection] = useState<ScreenKey | null>(null);
   const [following, setFollowing] = useState(true);
   const [deferred, setDeferred] = useState<string | null>(null);
@@ -208,27 +209,17 @@ export function DatasetRun({
   const content = useRef<HTMLDivElement>(null);
   const lastScroll = useRef(0);
   const reducedMotion = useReducedMotion();
-  const gate = ready ? state.gate : null;
+  const pacingCatchingUp = Boolean(pacingLive && (datasetPacing?.queued ?? 0) > 0);
+  const gate = ready && !pacingCatchingUp ? state.gate : null;
   const gateKey = gate ? `${gate.id}:${gate.openedAt ?? ""}` : null;
   const gateOpen = Boolean(gate && deferred !== gateKey);
-  const view = selection ?? state.current;
-  const index = SCREENS.findIndex((screen) => screen.key === view);
-  const screen = SCREENS[index];
-  const status = screenStatus(state, view, evidence, unavailable);
-  const paused = state.phase === "paused" || (session.currentStageKey === "dataset" && Boolean(session.pipelinePaused));
+  const paused =
+    platformDatasetPaused ??
+    (state.phase === "paused" || (session.currentStageKey === "dataset" && Boolean(session.pipelinePaused)));
   const terminal = ["ACCEPTED", "FAILED", "STOPPED", "SUPERSEDED", "GAP"].includes(state.status ?? "");
   const failed = state.status === "FAILED" || state.phase === "failed";
   const failure = state.failure ?? (session.currentStageKey === "dataset" ? session.state.failure : undefined);
   const hasAnyEvidence = state.lastSeq > 0 || Object.values(artifacts).some((entry) => Object.keys(entry).length > 0);
-  const alongside = SCREENS.filter(
-    (entry) =>
-      entry.key !== view && state.progress[entry.key]?.running && !paused && !terminal && state.status !== "COMPLETED",
-  );
-  const publishedCard = state.status === "COMPLETED" || state.status === "ACCEPTED";
-  const currentRun = session.currentStageKey === "dataset";
-  const canPause = canWrite && ready && currentRun && !gate && (state.status === "RUNNING" || paused);
-  const showHandoff = view === "review" && ready && !failed;
-  const hasDataCard = evidence.has("card");
   const latestEvent = state.activity.at(-1);
   const latestEventSeq = latestEvent?.seq;
   const latestEventTitle = latestEvent?.title;
@@ -236,23 +227,39 @@ export function DatasetRun({
   const latestEventTimestamp = latestEvent?.timestamp;
   const latestEventScreen = latestEvent?.screen;
   const latestEventRunning = latestEvent?.running;
-  const latestEventOutputCount = latestEvent?.outputs?.length;
-  const liveWork = ready && !paused && !terminal && state.status === "RUNNING" && !gate;
+  const liveWork =
+    ready && !paused && !terminal && (state.status === "RUNNING" || pacingLive) && !datasetPacing?.paused && !gate;
+
+  const view = selection ?? state.current;
+  const status = screenStatus(state, view, evidence, unavailable);
+  const index = SCREENS.findIndex((screen) => screen.key === view);
+  const screen = SCREENS[index];
+  const activeAsideStatus = state.gate?.screen === view ? "Needs you" : paused ? "Paused" : status;
+  const alongside = SCREENS.filter(
+    (entry) =>
+      entry.key !== view && state.progress[entry.key]?.running && !paused && !terminal && state.status !== "COMPLETED",
+  );
+  const handoffKey =
+    ready && !paused && !pacingCatchingUp && canWrite && canAcceptDataset(state) ? `accept:${state.stageId}` : null;
+  const stepCheckCount = Object.values(state.items).filter((item) => item.screen === view).length;
+  const recordedOutputs = useMemo(
+    () => [...new Set(state.activity.filter((event) => event.screen === view).flatMap((event) => event.outputs ?? []))],
+    [state.activity, view],
+  );
   const workingStep = liveWork && status === "Working" && view === state.current;
-  const waitingForUser = ready && !terminal && status === "Needs you" && view === state.current;
-  const statusTone = (() => {
-    switch (status) {
-      case "Needs you":
-      case "Awaiting result":
-        return "warn";
-      case "Recorded":
-        return "good";
-      case "Working":
-        return "info";
-      default:
-        return "normal";
-    }
-  })();
+  const stepDone =
+    status === "Recorded" || (evidence.has(view) && !workingStep && status !== "Working" && status !== "Needs you");
+  const [flowInput, plannedOutput] = SCREEN_FLOW[view];
+  const flowOutput = view === "review" && state.status !== "ACCEPTED" ? "Data Card review" : plannedOutput;
+  const takeaway = stepResult(view, state, artifacts);
+
+  useEffect(() => {
+    if (lastAttempt.current === attemptKey) return;
+    lastAttempt.current = attemptKey;
+    setSelection(null);
+    setArrival(null);
+    lastSeenEvent.current = state.activity.at(-1)?.seq ?? state.lastSeq;
+  }, [attemptKey, state.activity, state.lastSeq]);
 
   useEffect(() => {
     if (
@@ -267,6 +274,14 @@ export function DatasetRun({
     lastSeenEvent.current = latestEventSeq;
     const meaningful =
       latestEventType === "dataset.item" ||
+      latestEventType === "dataset.agent.call" ||
+      latestEventType === "dataset.agent.turn" ||
+      latestEventType === "dataset.agent.tool" ||
+      latestEventType === "dataset.agent.tool.failed" ||
+      latestEventType === "dataset.scan" ||
+      latestEventType === "dataset.public_search" ||
+      latestEventType === "dataset.public_import" ||
+      latestEventType === "artifact.delivered" ||
       (latestEventType === "dataset.progress" && latestEventRunning === false) ||
       latestEventType === "dataset.review" ||
       latestEventType === "review.completed" ||
@@ -275,17 +290,11 @@ export function DatasetRun({
       latestEventType === "run.gate_opened" ||
       latestEventType === "run.gate_closed" ||
       latestEventType === "run.published" ||
-      (latestEventType === "dataset.action" && Boolean(latestEventOutputCount));
+      latestEventType === "dataset.action";
     const recordedAt = Date.parse(latestEventTimestamp);
     const age = Date.now() - recordedAt;
-    if (
-      !liveWork ||
-      latestEventScreen !== view ||
-      !meaningful ||
-      !Number.isFinite(recordedAt) ||
-      age < -1000 ||
-      age > 8000
-    ) {
+    const freshEnough = pacingLive || (Number.isFinite(recordedAt) && age >= -1000 && age <= 8000);
+    if (!liveWork || latestEventScreen !== view || !meaningful || !freshEnough) {
       return;
     }
 
@@ -296,7 +305,6 @@ export function DatasetRun({
     );
     return () => window.clearTimeout(timer);
   }, [
-    latestEventOutputCount,
     latestEventRunning,
     latestEventScreen,
     latestEventSeq,
@@ -304,10 +312,10 @@ export function DatasetRun({
     latestEventTitle,
     latestEventType,
     liveWork,
+    pacingLive,
     reducedMotion,
     view,
   ]);
-  const pauseAction = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     if (failed && failure) toast.error(failure, { position: "bottom-right", id: `dataset-failed:${state.stageId}` });
@@ -320,55 +328,43 @@ export function DatasetRun({
     lastScroll.current = 0;
   }, [view]);
 
-  useEffect(() => {
-    const el = scroller.current;
-    const scene = content.current;
-    if (!el || !scene || scene.dataset.scene !== view || !following || publishedCard || terminal) return;
-    let height = scene.offsetHeight;
-    const observer = new ResizeObserver(() => {
-      if (scene.offsetHeight <= height) {
-        height = scene.offsetHeight;
-        return;
-      }
-      height = scene.offsetHeight;
-      el.scrollTop = el.scrollHeight;
-      lastScroll.current = el.scrollTop;
-    });
-    observer.observe(scene);
-    return () => observer.disconnect();
-  }, [view, following, publishedCard, terminal]);
-
   const onView = useCallback(
     (key: ScreenKey) => {
       setSelection(key === state.current ? null : key);
       setFollowing(key === state.current);
       onStageInspected("dataset");
     },
-    [state.current, onStageInspected],
+    [onStageInspected, state.current],
   );
 
   function focusLatest() {
     setSelection(null);
     setFollowing(true);
-    if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+    if (scroller.current && state.current !== "roles") {
+      scroller.current.scrollTop = scroller.current.scrollHeight;
+    }
   }
 
-  function togglePause() {
-    if (!canPause || busy) return;
-    void perform(() => (paused ? fetchRuns.resume(projectId, runId) : fetchRuns.pause(projectId, runId)));
-  }
-
-  pauseAction.current = togglePause;
-
   useEffect(() => {
-    onHeaderActionsChange({ canPause, paused, busy, togglePause: () => pauseAction.current() });
-    return () => onHeaderActionsChange(null);
-  }, [onHeaderActionsChange, canPause, paused, busy]);
-
-  useEffect(() => {
-    onAsideStatusChange(status);
+    onAsideStatusChange(activeAsideStatus);
     return () => onAsideStatusChange(null);
-  }, [onAsideStatusChange, status]);
+  }, [activeAsideStatus, onAsideStatusChange]);
+
+  useEffect(() => {
+    void session.runId;
+    void state.stageId;
+    setSelection(null);
+    setFollowing(true);
+  }, [session.runId, state.stageId]);
+
+  useEffect(() => {
+    onScreenChange(view);
+  }, [view, onScreenChange]);
+
+  useEffect(() => {
+    onRegisterSelectScreen?.(onView);
+    return () => onRegisterSelectScreen?.(null);
+  }, [onRegisterSelectScreen, onView]);
 
   const datasetSteps = useMemo(
     () => (
@@ -379,9 +375,10 @@ export function DatasetRun({
         mode={mode}
         evidence={trackEvidence}
         unavailable={unavailable}
+        liveWork={liveWork}
       />
     ),
-    [state, view, onView, mode, trackEvidence, unavailable],
+    [state, view, onView, mode, trackEvidence, unavailable, liveWork],
   );
   useEffect(() => {
     onTrackStepsChange(datasetSteps);
@@ -392,10 +389,9 @@ export function DatasetRun({
     setDeferred(null);
   }
 
-  async function accept() {
-    if (!canWrite || !canAcceptDataset(state) || !state.stageId || submitted === "accept") return;
+  async function accept(chosen: string[]) {
+    if (!handoffKey || !state.stageId || submitted === handoffKey) return;
     const selection = state.selection;
-    const chosen = selection?.ids.filter((id) => selectedArtifacts.includes(id)) ?? [];
     if (selection?.ids.length && !chosen.length) return;
     const stageId = state.stageId;
     const ok = await perform(() =>
@@ -403,7 +399,7 @@ export function DatasetRun({
         selection: selection ? { [selection.key]: chosen } : {},
       }),
     );
-    if (ok) setSubmitted("accept");
+    if (ok) setSubmitted(handoffKey);
   }
 
   return (
@@ -416,10 +412,12 @@ export function DatasetRun({
         <main
           ref={scroller}
           aria-label="Dataset scene"
-          className="min-h-0 min-w-0 overflow-y-auto overscroll-contain bg-muted/25 [overflow-anchor:none]"
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain bg-background [overflow-anchor:none]"
           onScroll={(event) => {
             const top = event.currentTarget.scrollTop;
-            if (top < lastScroll.current - 2) setFollowing(false);
+            if (top < lastScroll.current - 2) {
+              setFollowing(false);
+            }
             lastScroll.current = top;
           }}
         >
@@ -432,28 +430,103 @@ export function DatasetRun({
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: reducedMotion ? 0 : 0.22 }}
               className={cn(
-                "mx-auto flex w-full min-w-0 max-w-[1600px] flex-col gap-5 px-3 pt-4 pb-5 sm:px-6",
-                (!following || selection !== null || Boolean(gate)) && "pb-16",
+                "mx-auto flex w-full min-w-0 max-w-[1600px] flex-col gap-5 px-4 pt-5 pb-12 md:px-8",
+                (!following || selection !== null || Boolean(gate || handoffKey)) && "pb-24",
               )}
             >
-              <header className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 border-b pb-4">
+              <header className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3.5 gap-y-2 border-b pb-3.5 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
                 <span className="pt-1 font-mono text-muted-foreground text-xs">
-                  {String(index + 1).padStart(2, "0")}/10
+                  {String(index + 1).padStart(2, "0")}/{String(SCREENS.length).padStart(2, "0")}
                 </span>
                 <div className="min-w-0">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <h2 className="font-semibold text-xl tracking-tight sm:text-2xl">{screen.title}</h2>
+                  <h2 className="flex min-w-0 flex-wrap items-center gap-2 font-semibold text-lg tracking-tight">
+                    {screen.title}
                     {"lane" in screen && <Lane lane={screen.lane} />}
+                  </h2>
+                  <p className="mt-1 max-w-[68ch] text-muted-foreground text-sm">{SCREEN_PURPOSE[view]}</p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
+                    <span className="text-muted-foreground">Builds on</span>
+                    <span className="inline-flex h-6 items-center rounded-md bg-muted px-2 text-foreground/80">
+                      {flowInput}
+                    </span>
+                    <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden />
+                    <span className="text-muted-foreground">Writes</span>
+                    <motion.span
+                      layout={!reducedMotion}
+                      className={cn(
+                        "relative inline-flex h-6 items-center gap-1 overflow-hidden rounded-md border px-2 transition-colors duration-500",
+                        stepDone
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
+                          : "border-foreground/20 border-dashed text-muted-foreground",
+                        workingStep && !stepDone && "border-sky-500/50 border-solid text-foreground",
+                      )}
+                    >
+                      {workingStep && !stepDone && !reducedMotion && (
+                        <motion.span
+                          aria-hidden
+                          className="absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-sky-500/15 to-transparent"
+                          initial={{ x: "-100%" }}
+                          animate={{ x: "220%" }}
+                          transition={{ duration: 1.4, repeat: Number.POSITIVE_INFINITY, ease: "linear" }}
+                        />
+                      )}
+                      {stepDone ? (
+                        <motion.span
+                          initial={reducedMotion ? false : { scale: 0 }}
+                          animate={{ scale: 1 }}
+                          transition={{ type: "spring", stiffness: 500, damping: 20 }}
+                        >
+                          <Check className="size-3" />
+                        </motion.span>
+                      ) : (
+                        <FileText className="size-3" />
+                      )}
+                      <span className="relative">{flowOutput}</span>
+                    </motion.span>
                   </div>
-                  <p className="mt-1 max-w-4xl text-muted-foreground text-sm">{SCREEN_PURPOSE[view]}</p>
-                  <div className="mt-3">
-                    <StepEvidence screen={view} state={state} result={stepResult(view, state, artifacts)} />
-                  </div>
+                  {takeaway && (
+                    <motion.p
+                      initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="mt-2 flex items-center gap-2 font-medium text-sm"
+                    >
+                      <CircleCheck className="size-3.5 shrink-0 text-emerald-600" />
+                      <span className="min-w-0 break-words">{takeaway}</span>
+                    </motion.p>
+                  )}
                 </div>
-                <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-                  {!reducedMotion && workingStep && <WorkOrb step={state.current} size={20} />}
-                  {!reducedMotion && waitingForUser && <WorkOrb step={state.current} waiting size={20} />}
-                  <Signal tone={statusTone}>{status}</Signal>
+                <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-3 sm:col-start-3 sm:justify-end sm:pt-0.5">
+                  <ul className="flex pl-2" aria-label="Agents assigned to this step">
+                    {screen.cast.map((role) => (
+                      <li key={role} className="-ml-2 rounded-full bg-background p-0.5">
+                        <AgentAvatar agent={role} />
+                      </li>
+                    ))}
+                  </ul>
+                  {status === "Needs you" ? (
+                    <span className="inline-flex h-6 items-center gap-2 rounded-full bg-amber-500/15 px-2.5 font-medium text-amber-800 text-xs dark:text-amber-300">
+                      <PulseDot className="bg-amber-500" />
+                      Needs you
+                    </span>
+                  ) : stepDone ? (
+                    <motion.span
+                      initial={reducedMotion ? false : { scale: 0.7 }}
+                      animate={{ scale: 1 }}
+                      className="inline-flex h-6 items-center gap-1.5 rounded-full bg-emerald-500/12 px-2.5 font-medium text-emerald-700 text-xs dark:text-emerald-300"
+                    >
+                      <Check className="size-3" />
+                      Done
+                    </motion.span>
+                  ) : workingStep || status === "Working" ? (
+                    <span className="inline-flex h-6 items-center gap-2 rounded-full bg-sky-500/12 px-2.5 font-medium text-sky-700 text-xs dark:text-sky-300">
+                      <PulseDot className="bg-sky-500" />
+                      In progress
+                    </span>
+                  ) : (
+                    <span className="inline-flex h-6 items-center rounded-full bg-muted px-2.5 font-medium text-muted-foreground text-xs">
+                      {paused ? "Paused" : status}
+                    </span>
+                  )}
                   <AnimatePresence initial={false}>
                     {arrival && (
                       <motion.span
@@ -464,7 +537,7 @@ export function DatasetRun({
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -2 }}
                         transition={{ duration: reducedMotion ? 0 : 0.18 }}
-                        className="max-w-48 truncate rounded-full border bg-background px-2 py-1 text-muted-foreground text-xs"
+                        className="max-w-48 truncate rounded-full border bg-card px-2 py-0.5 text-muted-foreground text-xs"
                       >
                         Updated · {arrival.title}
                       </motion.span>
@@ -500,70 +573,63 @@ export function DatasetRun({
                   Loading stage artifacts…
                 </p>
               )}
-              {view === "card" && ready && !loading && hasAnyEvidence && !hasDataCard && (
-                <Pane title="Data card">
-                  <p className="text-muted-foreground text-sm">A data card has not been published for this run.</p>
-                </Pane>
+              {hasAnyEvidence && (
+                <DatasetScene
+                  screen={view}
+                  state={state}
+                  artifacts={artifacts}
+                  preview={preview}
+                  topic={session.state.topic}
+                  follow={following}
+                  onNavigate={onView}
+                  onOpenGate={gate ? openGate : undefined}
+                />
               )}
-              {view === "review" && (hasAnyEvidence || showHandoff) && (
-                <div className={showHandoff ? wideColumns : undefined}>
-                  <ReviewSummary state={state} artifacts={artifacts} topic={session.state.topic} />
-                  {showHandoff && (
-                    <div className="flex min-w-0 flex-col gap-4">
-                      {state.status === "COMPLETED" && Boolean(state.selection?.ids.length) && (
-                        <Pane title="Choose the records to carry forward">
-                          <div className="grid gap-2">
-                            {state.selection?.ids.map((id) => (
-                              <FieldLabel key={id}>
-                                <Checkbox
-                                  checked={selectedArtifacts.includes(id)}
-                                  onCheckedChange={(checked) =>
-                                    setSelectedArtifacts((previous) =>
-                                      checked ? [...previous, id] : previous.filter((item) => item !== id),
-                                    )
-                                  }
-                                />
-                                <code className="break-all">{id}</code>
-                              </FieldLabel>
-                            ))}
-                          </div>
-                        </Pane>
-                      )}
-                      <Acceptance
-                        state={state}
-                        canWrite={canWrite}
-                        disabled={
-                          busy ||
-                          loading ||
-                          submitted === "accept" ||
-                          Boolean(
-                            state.selection?.ids.length &&
-                              !state.selection.ids.some((id) => selectedArtifacts.includes(id)),
-                          )
-                        }
-                        onAccept={() => void accept()}
-                        onGate={openGate}
-                      />
-                    </div>
+              {(stepCheckCount > 0 || recordedOutputs.length > 0) && (
+                <div className="mt-1 flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+                  {stepCheckCount > 0 && (
+                    <EvidenceDialog
+                      title="Step checks"
+                      description="Recorded check outcomes and reasons for the selected Dataset step."
+                      actionLabel={`Open step checks · ${stepCheckCount}`}
+                    >
+                      <StepChecks screen={view} state={state} />
+                    </EvidenceDialog>
+                  )}
+                  {recordedOutputs.length > 0 && (
+                    <EvidenceDialog
+                      title="Recorded outputs"
+                      description="Artifacts and affected columns recorded for this Dataset step."
+                      actionLabel={`Recorded outputs · ${recordedOutputs.length}`}
+                    >
+                      <ul className="flex flex-wrap gap-2">
+                        {recordedOutputs.map((name) => (
+                          <li key={name}>
+                            <Signal tone="good">{words(name)}</Signal>
+                          </li>
+                        ))}
+                      </ul>
+                    </EvidenceDialog>
                   )}
                 </div>
               )}
-              {view === "review" && hasDataCard && <CardDocument artifacts={artifacts} />}
-              {hasAnyEvidence && (
-                <DatasetScene screen={view} state={state} artifacts={artifacts} topic={session.state.topic} />
-              )}
-              <StepChecks screen={view} state={state} />
             </motion.div>
           </AnimatePresence>
         </main>
         {(!following || selection) && (
-          <div
-            className={cn("pointer-events-none absolute right-2 bottom-3 z-10 sm:right-4", asideOpen && "lg:right-92")}
-          >
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3">
             <Button size="sm" variant="outline" onClick={focusLatest} className="pointer-events-auto shadow-sm">
               <ArrowDown data-icon="inline-start" /> Follow the agents
             </Button>
           </div>
+        )}
+        {handoffKey && (
+          <DatasetHandoff
+            key={handoffKey}
+            selection={state.selection}
+            disabled={busy || loading || submitted === handoffKey}
+            onAccept={(ids) => void accept(ids)}
+          />
         )}
         {gate && gateKey && (
           <RunGate

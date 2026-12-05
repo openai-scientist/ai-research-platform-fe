@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { cn } from "cn";
-import { Download, FileSpreadsheet, Maximize2, Minimize2 } from "lucide-react";
+import { Download, FileSpreadsheet, FileText, Maximize2, Minimize2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -34,7 +34,13 @@ export default function ProjectFilePreview({
     useProjectFilePreview(projectId, file);
   const download = useDownloadProjectFileMutation(projectId);
   const table = preview.kind === "table" || preview.kind === "excel" ? preview.table : null;
-  const previewDescription = { pdf: "PDF preview", csv: "CSV preview", excel: "Excel preview" }[file.kind];
+  const previewDescription = {
+    pdf: "PDF preview",
+    docx: "Word document",
+    text: "Text document preview",
+    csv: "Tabular preview",
+    excel: "Excel preview",
+  }[file.kind];
 
   const renderPreview = () => {
     if (preview.kind === "loading" || sheetPending) {
@@ -70,8 +76,37 @@ export default function ProjectFilePreview({
         </Empty>
       );
     }
+    if (preview.kind === "unsupported-preview") {
+      return (
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <FileText />
+            </EmptyMedia>
+            <EmptyTitle>Download to view this Word document</EmptyTitle>
+            <EmptyDescription>
+              Word (.docx) files are read automatically by research runs. Download the file to inspect its full layout.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      );
+    }
     if (preview.kind === "pdf") {
       return <PdfPreview url={preview.url} filename={file.filename} className="min-h-0 flex-1 rounded-lg border" />;
+    }
+    if (preview.kind === "text") {
+      return (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-muted/25">
+          {preview.truncated && (
+            <p className="border-b bg-muted/50 px-3.5 py-2 text-muted-foreground text-xs">
+              Showing the first 512 KiB of this document. Download the original to read the complete file.
+            </p>
+          )}
+          <pre className="min-h-0 flex-1 overflow-auto p-4 font-mono text-foreground text-xs leading-relaxed whitespace-pre-wrap break-words">
+            {preview.content || "(Empty file)"}
+          </pre>
+        </div>
+      );
     }
     if (table) {
       return (

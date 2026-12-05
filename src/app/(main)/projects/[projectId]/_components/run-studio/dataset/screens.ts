@@ -12,19 +12,111 @@ import { AGENTS } from "../run-meta";
 import type { DatasetArtifacts } from "./use-artifacts";
 
 export const SCREENS = [
-  { key: "sources", label: "Sources", title: "Read the goal and sources" },
-  { key: "profile", label: "Column profile", title: "Profile the columns" },
-  { key: "split", label: "Row split", title: "Partition the rows", lane: "A" },
-  { key: "blanks", label: "Blank patterns", title: "Find where values are missing", lane: "B" },
-  { key: "card", label: "Data card", title: "Write the data card", lane: "B" },
-  { key: "labels", label: "Labels & sites", title: "Resolve labels and sources", lane: "C" },
-  { key: "screening", label: "Screening", title: "Screen the exploration rows" },
-  { key: "repairs", label: "Repairs", title: "Resolve the open checks" },
-  { key: "roles", label: "Roles & tests", title: "Map the question to the columns" },
-  { key: "review", label: "Review", title: "Review the data card" },
-] as const satisfies readonly { key: ScreenKey; label: string; title: string; lane?: "A" | "B" | "C" }[];
+  {
+    key: "sources",
+    label: "Sources",
+    title: "Read the goal and sources",
+    primaryRole: "steward",
+    cast: ["steward", "strategist"],
+  },
+  {
+    key: "profile",
+    label: "Column profile",
+    title: "Profile the columns",
+    primaryRole: "steward",
+    cast: ["steward", "code"],
+  },
+  {
+    key: "split",
+    label: "Row split",
+    title: "Partition the rows",
+    lane: "A",
+    primaryRole: "methodologist",
+    cast: ["methodologist", "code"],
+  },
+  {
+    key: "blanks",
+    label: "Blank patterns",
+    title: "Find where values are missing",
+    lane: "B",
+    primaryRole: "steward",
+    cast: ["steward", "code"],
+  },
+  {
+    key: "card",
+    label: "Data card",
+    title: "Write the data card",
+    lane: "B",
+    primaryRole: "steward",
+    cast: ["steward", "reporter"],
+  },
+  {
+    key: "labels",
+    label: "Labels & sites",
+    title: "Resolve labels and sources",
+    lane: "C",
+    primaryRole: "steward",
+    cast: ["steward", "librarian"],
+  },
+  {
+    key: "screening",
+    label: "Screening",
+    title: "Screen the exploration rows",
+    primaryRole: "skeptic",
+    cast: ["skeptic", "code"],
+  },
+  {
+    key: "repairs",
+    label: "Repairs",
+    title: "Resolve the open checks",
+    primaryRole: "steward",
+    cast: ["steward", "methodologist"],
+  },
+  {
+    key: "roles",
+    label: "Roles & tests",
+    title: "Map the question to the columns",
+    primaryRole: "methodologist",
+    cast: ["methodologist", "theorist"],
+  },
+  {
+    key: "review",
+    label: "Review",
+    title: "Review the data card",
+    primaryRole: "reviewer",
+    cast: ["reviewer", "pi"],
+  },
+] as const satisfies readonly {
+  key: ScreenKey;
+  label: string;
+  title: string;
+  lane?: "A" | "B" | "C";
+  primaryRole: AgentRole;
+  cast: readonly AgentRole[];
+}[];
 
 export type Screen = (typeof SCREENS)[number];
+export const SCREEN_FLOW: Record<ScreenKey, readonly [string, string]> = {
+  sources: ["Research question", "Source map"],
+  profile: ["Imported table", "Column profile"],
+  split: ["Complete rows", "Sealed row partitions"],
+  blanks: ["Exploration rows", "Missingness map"],
+  card: ["Column profile and source notes", "Reviewed Data Card"],
+  labels: ["Dictionary and codebook", "Labels with provenance"],
+  screening: ["Exploration profile", "Screening findings"],
+  repairs: ["Open checks", "Recorded repair outcomes"],
+  roles: ["Research question and dictionary", "Question-to-column map"],
+  review: ["Data Card and coverage evidence", "Handoff to Hypothesis"],
+};
+
+export function screenPrimaryRole(screen: ScreenKey): AgentRole {
+  return SCREENS.find((entry) => entry.key === screen)?.primaryRole ?? "steward";
+}
+
+export function screenCast(screen: ScreenKey): readonly AgentRole[] {
+  return SCREENS.find((entry) => entry.key === screen)?.cast ?? ["steward"];
+}
+
 export const SCREEN_PURPOSE: Record<ScreenKey, string> = {
   sources: "Connect the research question to the datasets and documentation available in this run.",
   profile: "Inspect column types, coverage, and published exploration statistics.",
@@ -62,16 +154,37 @@ const agentRole = (value?: string): AgentRole | undefined => {
 };
 
 export function datasetActor(event: DatasetActivity): DatasetActor {
-  const rawActor = event.actor?.trim();
-  const role = agentRole(rawActor) ?? agentRole(event.agent);
+  const rawActor = event.actor?.trim().toLowerCase();
+  const rawAgent = event.agent?.trim().toLowerCase();
+  const role = agentRole(rawActor) ?? agentRole(rawAgent);
   if (role) return { role, name: AGENTS[role].name, initials: AGENTS[role].initials };
   if (rawActor === "user" || rawActor === "researcher") return { name: "You", initials: "Y" };
-  if (rawActor === "code" || event.agent?.toLowerCase() === "code") {
+  if (rawActor === "code" || rawAgent === "code") {
     return { role: "code", name: AGENTS.code.name, initials: AGENTS.code.initials };
   }
-  const name =
-    event.agent?.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()) ??
-    (rawActor === "model" ? "Model" : rawActor === "agent" ? "Agent" : "Platform");
+  if (
+    event.type === "dataset.review" ||
+    event.type === "review.completed" ||
+    rawAgent?.includes("audit") ||
+    rawAgent?.includes("review")
+  ) {
+    return { role: "reviewer", name: AGENTS.reviewer.name, initials: AGENTS.reviewer.initials };
+  }
+  if (rawAgent?.includes("repair") || rawAgent?.includes("clean")) {
+    return { role: "steward", name: AGENTS.steward.name, initials: AGENTS.steward.initials };
+  }
+  if (
+    rawActor === "agent" ||
+    rawActor === "model" ||
+    rawActor === "dataset" ||
+    event.type.startsWith("dataset.") ||
+    event.type === "artifact.delivered" ||
+    event.type === "run.published"
+  ) {
+    const inferred = screenPrimaryRole(event.screen);
+    return { role: inferred, name: AGENTS[inferred].name, initials: AGENTS[inferred].initials };
+  }
+  const name = event.agent?.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()) ?? "Platform";
   const initials = name
     .split(/\s+/)
     .filter(Boolean)
@@ -129,11 +242,23 @@ export function screenStatus(
   const items = Object.values(state.items).filter((item) => item.screen === screen);
   const ended = ["COMPLETED", "ACCEPTED", "STOPPED", "FAILED", "SUPERSEDED", "GAP"].includes(state.status ?? "");
   if (!ended && items.some((item) => item.state === "needs_you")) return "Needs you";
-  if (
-    state.completedScreens[screen] ||
-    (ended && (items.length > 0 || state.startedScreens[screen])) ||
-    (items.length > 0 && items.every(({ state }) => state === "green" || state === "not_applicable"))
-  )
+
+  const screenIndex = SCREENS.findIndex((entry) => entry.key === screen);
+  const currentIndex = SCREENS.findIndex((entry) => entry.key === state.current);
+  const aheadOfCurrent = !ended && currentIndex >= 0 && screenIndex > currentIndex;
+  if (aheadOfCurrent) {
+    return state.progress[screen]?.running ? "Working" : "Awaiting result";
+  }
+
+  const hasUnresolvedItems = !ended && items.some((item) => item.state === "red");
+  if (hasUnresolvedItems) {
+    return "Working";
+  }
+
+  const itemsPassed =
+    items.some((item) => item.state === "green") &&
+    items.every(({ state: itemState }) => itemState === "green" || itemState === "not_applicable");
+  if (state.completedScreens[screen] || (ended && (items.length > 0 || state.startedScreens[screen])) || itemsPassed)
     return "Recorded";
   if (state.current === screen && state.startedScreens[screen] && !ended) return "Working";
   if (evidence.has(screen)) return "Evidence available";

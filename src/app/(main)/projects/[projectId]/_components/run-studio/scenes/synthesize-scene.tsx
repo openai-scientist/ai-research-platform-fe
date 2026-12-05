@@ -12,6 +12,7 @@ import type { SynthesizeContent } from "@/lib/run-stream/run-state";
 import { AgentCursor } from "../run-bits";
 import { shortCite } from "../run-meta";
 import { useReveal } from "../workspace-context";
+import { HarnessActivityFeed, HarnessCheckStrip } from "./harness-live-panel";
 import { Pane, Placeholder, TypeText } from "./scene-ui";
 
 const TONES = [
@@ -243,7 +244,7 @@ export function SynthesizeScene({
               ))}
             </div>
           </Pane>
-        ) : (
+        ) : cards.length > 0 ? (
           <motion.p
             initial={live ? { opacity: 0 } : false}
             animate={{ opacity: 1 }}
@@ -254,50 +255,49 @@ export function SynthesizeScene({
               ? `All ${cards.length} cards accounted for: ${cards.length - asideCount} in ${data.clusters.length} schools of thought, ${asideCount} set aside with a reason.`
               : `All ${cards.length} cards sorted into ${data.clusters.length} schools of thought. Grouped by approach, not listed paper by paper.`}
           </motion.p>
+        ) : null}
+        {data.clusters.length > 0 && (
+          <div className="grid gap-3 md:grid-cols-2">
+            {data.clusters.map((cluster) => {
+              const tone = toneOf(cluster.id);
+              const pulled = Boolean(betweenList.includes(cluster.id));
+              return (
+                <motion.section
+                  key={cluster.id}
+                  data-cursor={`cluster:${cluster.id}`}
+                  initial={live ? { opacity: 0, y: 10 } : false}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                  className={cn(
+                    "flex min-w-0 flex-col gap-2 rounded-xl bg-card p-3.5 ring-1 ring-foreground/10 transition-shadow duration-500",
+                    pulled && "ring-2 ring-orange-500/40",
+                  )}
+                >
+                  <header className="flex items-center gap-2 text-sm">
+                    <b
+                      className={cn(
+                        "inline-flex h-5 shrink-0 items-center rounded-md px-1.5 font-mono font-semibold text-[11px]",
+                        tone.badge,
+                      )}
+                    >
+                      {cluster.id}
+                    </b>
+                    <b className="font-semibold">{cluster.title}</b>
+                    <span className="ml-auto font-mono text-[11px] text-muted-foreground">
+                      {(cluster.card_ids ?? []).length} paper{cluster.card_ids.length === 1 ? "" : "s"}
+                    </span>
+                  </header>
+                  <p className="text-muted-foreground text-xs leading-snug">{cluster.claim}</p>
+                  <div className="mt-auto flex flex-wrap gap-1.5">
+                    {(cluster.card_ids ?? []).map((id) => (
+                      <Chip key={id} id={id} label={label(id)} tone={tone.chip} lit={lit.has(id)} />
+                    ))}
+                  </div>
+                </motion.section>
+              );
+            })}
+          </div>
         )}
-        <div className="grid gap-3 md:grid-cols-2">
-          {data.clusters.map((cluster) => {
-            const tone = toneOf(cluster.id);
-            const pulled = Boolean(betweenList.includes(cluster.id));
-            return (
-              <motion.section
-                key={cluster.id}
-                data-cursor={`cluster:${cluster.id}`}
-                initial={live ? { opacity: 0, y: 10 } : false}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-                className={cn(
-                  "flex min-w-0 flex-col gap-2 rounded-xl bg-card p-3.5 ring-1 ring-foreground/10 transition-shadow duration-500",
-                  pulled && "ring-2 ring-orange-500/40",
-                )}
-              >
-                <header className="flex items-center gap-2 text-sm">
-                  <b
-                    className={cn(
-                      "inline-flex h-5 shrink-0 items-center rounded-md px-1.5 font-mono font-semibold text-[11px]",
-                      tone.badge,
-                    )}
-                  >
-                    {cluster.id}
-                  </b>
-                  <b className="font-semibold">{cluster.title}</b>
-                  <span className="ml-auto font-mono text-[11px] text-muted-foreground">
-                    {(cluster.card_ids ?? []).length} paper{cluster.card_ids.length === 1 ? "" : "s"}
-                  </span>
-                </header>
-                <p className="text-muted-foreground text-xs leading-snug">{cluster.claim}</p>
-                <div className="mt-auto flex flex-wrap gap-1.5">
-                  {(cluster.card_ids ?? []).map((id) => (
-                    <Chip key={id} id={id} label={label(id)} tone={tone.chip} lit={lit.has(id)} />
-                  ))}
-                </div>
-              </motion.section>
-            );
-          })}
-          {!data.clusters.length && (
-            <Placeholder className="md:col-span-2">The cards are grouped by approach</Placeholder>
-          )}
-        </div>
         {data.setAside.length > 0 && (
           <Pane title="Set aside" aside={`${asideCount} card${asideCount === 1 ? "" : "s"} in no school of thought`}>
             <ul className="flex flex-col gap-2">
@@ -331,7 +331,13 @@ export function SynthesizeScene({
         data.clusters.length > 0 && <Placeholder>Then the field is summed up in one paragraph</Placeholder>
       )}
 
-      <div ref={gapsRef} className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+      <div
+        ref={gapsRef}
+        className={cn(
+          "grid gap-4",
+          (Boolean(tension) || data.clusters.length > 0) && "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]",
+        )}
+      >
         {tension ? (
           <Pane
             title="Where they pull apart"
@@ -354,9 +360,11 @@ export function SynthesizeScene({
               ))}
             </div>
           </Pane>
-        ) : (
-          <Placeholder>Then where the groups disagree</Placeholder>
-        )}
+        ) : data.clusters.length > 0 ? (
+          <p className="self-start text-xs text-muted-foreground">
+            No disagreement was reported between these clusters.
+          </p>
+        ) : null}
         {data.gaps.length ? (
           <Pane
             title={ranked ? "Gaps, ranked as opportunities" : "Gaps"}
@@ -438,11 +446,21 @@ export function SynthesizeScene({
                 );
               })}
             </ul>
+            {!cards.length && !data.clusters.length && (
+              <p className="mt-3 border-t pt-3 text-xs leading-relaxed text-muted-foreground">
+                No knowledge cards or clusters were available to compare. Treat this ranked gap as a lead for review,
+                not a literature-backed finding.
+              </p>
+            )}
           </Pane>
-        ) : (
-          <Placeholder>Gaps are named last</Placeholder>
-        )}
+        ) : live && !data.activities.length && !data.checks.length ? (
+          <p className="text-xs text-muted-foreground">
+            Gap ranking will appear when the available evidence is assessed.
+          </p>
+        ) : null}
       </div>
+      <HarnessCheckStrip checks={data.checks} live={live} />
+      <HarnessActivityFeed activities={data.activities} live={live} />
       <AgentCursor
         agent={live ? "theorist" : null}
         container={scene}

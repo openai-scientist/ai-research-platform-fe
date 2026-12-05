@@ -8,14 +8,19 @@ import {
 } from "@/lib/api/services/fetch-project-files";
 
 import { useApiMutation } from "./use-api";
-import { type InfiniteFilters, useInfinityScroll } from "./use-infinity-scroll";
+import { type InfiniteFilters, type InfiniteQueryOptions, useInfinityScroll } from "./use-infinity-scroll";
 
-export function useInfiniteProjectFiles(projectId: string, filters?: InfiniteFilters<ProjectFileListParams>) {
+export function useInfiniteProjectFiles(
+  projectId: string,
+  filters?: InfiniteFilters<ProjectFileListParams>,
+  options?: InfiniteQueryOptions<ProjectFileItem>,
+) {
   const query = useInfinityScroll<ProjectFileItem, ProjectFileListParams>({
+    ...options,
     queryKey: projectKeys.fileLists(projectId),
     filters,
     fetchPage: (params, signal) => fetchProjectFiles.getList(projectId, params, signal),
-    enabled: Boolean(projectId),
+    enabled: Boolean(projectId) && (options?.enabled ?? true),
   });
   return { ...query, files: query.items };
 }

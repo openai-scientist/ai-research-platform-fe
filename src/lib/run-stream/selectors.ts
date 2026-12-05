@@ -42,6 +42,15 @@ export function plannedIndex(state: RunState, key: string | null) {
 
 export type RunDisplayStatus = "running" | "waiting" | "paused" | "completed" | "stopped" | "failed";
 
+export function latestPlatformStatus(
+  streamStatus: RunStatus | undefined,
+  streamSeq: number | undefined,
+  detail: { status: RunStatus; last_seq?: number } | undefined,
+) {
+  if (detail && (!streamStatus || (detail.last_seq ?? 0) >= (streamSeq ?? 0))) return detail.status;
+  return streamStatus;
+}
+
 export function platformDisplayStatus(status: RunStatus): RunDisplayStatus {
   switch (status) {
     case RunStatus.AwaitingReview:

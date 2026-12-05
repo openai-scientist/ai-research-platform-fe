@@ -1,15 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { cn } from "cn";
 import {
   ArrowRight,
   Check,
   ChevronRight,
+  Database,
   Flag,
   FlaskConical,
-  Info,
   Lightbulb,
   type LucideIcon,
   Play,
@@ -33,20 +33,15 @@ import {
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { GateKind, IntentKind, ReviewMode, RunInput } from "@/lib/run-stream/contract";
-import { SHOW_DATA_STAGE, SHOW_REVIEW_MODE } from "@/lib/run-stream/features";
-import { DATASET } from "@/lib/run-stream/mock/scenario";
+import { SHOW_REVIEW_MODE } from "@/lib/run-stream/features";
 
 import { MODES, PIPELINE, RUN_MODES, STAGE_SHORT, STOP_INFO, stopsFor } from "./run-meta";
 import type { Readiness } from "./run-readiness";
+import { StartRunData, StartRunDataDetails, useStartRunData } from "./start-run-data";
 
-const STEPS = [
-  "Your question",
-  ...(SHOW_DATA_STAGE ? ["Data"] : []),
-  ...(SHOW_REVIEW_MODE ? ["Your involvement"] : []),
-];
+const STEPS = ["Question", "Data & files", "Context & papers", ...(SHOW_REVIEW_MODE ? ["Involvement"] : [])];
 
 /** Fields suggested from the words of the topic. The person keeps, removes or adds to them. */
 const FIELD_HINTS: [RegExp, string][] = [
@@ -73,11 +68,12 @@ const MAX_ITEM = 500;
 const MAX_CONSTRAINTS = 20;
 const MAX_REFERENCES = 30;
 
-/** What the researcher means to do. Exploring a dataset needs a dataset, which this form does not pick yet. */
-export const INTENTS: { kind: Exclude<IntentKind, "explore_dataset">; label: string; line: string }[] = [
+/** What the researcher means to do. */
+export const INTENTS: { kind: IntentKind; label: string; line: string }[] = [
   { kind: "test", label: "Test a claim", line: "Check a claim you already hold." },
   { kind: "compare", label: "Compare", line: "Compare methods, conditions or groups." },
   { kind: "explain", label: "Explain", line: "Find what explains an outcome." },
+  { kind: "explore_dataset", label: "Explore a dataset", line: "Find out which questions your data can answer." },
 ];
 
 const lines = (text: string) =>
@@ -208,7 +204,7 @@ export function useTopicDraft(prefix: string, defaultFields: readonly string[] =
     case: `${prefix}-case`,
   };
   const short: Record<Need, boolean> = {
-    topic: topic.trim().length < MIN_TOPIC,
+    topic: kind !== "explore_dataset" && topic.trim().length < MIN_TOPIC,
     kind: kind === null,
     intent: intent.trim().length < MIN_INTENT,
   };
@@ -311,7 +307,7 @@ export function useTopicDraft(prefix: string, defaultFields: readonly string[] =
         return null;
       }
       return {
-        problem: topic.trim(),
+        problem: kind === "explore_dataset" ? "" : topic.trim(),
         intent: { kind, text: intent.trim() },
         context: context.trim(),
         constraints: limits,
@@ -371,6 +367,11 @@ const INTENT_LOOK: Record<string, { icon: LucideIcon; tile: string; on: string }
     tile: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
     on: "border-emerald-500 bg-emerald-500/5 ring-1 ring-emerald-500",
   },
+  explore_dataset: {
+    icon: Database,
+    tile: "bg-muted text-foreground",
+    on: "border-foreground bg-muted",
+  },
 };
 
 /** What the run is for: the kind of answer, and what you will do with it. Both are part of the case. */
@@ -387,7 +388,7 @@ export function IntentInput({ draft }: { draft: TopicDraft }) {
           value={draft.kind ?? ""}
           onValueChange={(value) => draft.setKind(value as IntentKind)}
           aria-labelledby={`${ids.kind}-label`}
-          className="grid gap-2.5 sm:grid-cols-3"
+          className="grid gap-2.5 sm:grid-cols-2"
         >
           {INTENTS.map((it) => {
             const look = INTENT_LOOK[it.kind];
@@ -440,9 +441,76 @@ export function IntentInput({ draft }: { draft: TopicDraft }) {
   );
 }
 
-/** The optional parts of the case, kept apart from what a run needs. None blocks the run. */
-export function CaseDetailsInput({ draft }: { draft: TopicDraft }) {
+/** Full-width optional case fields: fields, context, constraints, and known papers. */
+export function CaseContextFields({ draft }: { draft: TopicDraft }) {
   const id = draft.ids.case;
+  const constraintLines = draft.constraints
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean).length;
+  const referenceLines = draft.references
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean).length;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4.5">
+      <FieldsInput draft={draft} />
+
+      <Field>
+        <div className="flex items-center justify-between gap-2">
+          <FieldLabel htmlFor={`${id}-context`}>Context (optional)</FieldLabel>
+          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+            {draft.context.length.toLocaleString("en-US")} / {MAX_CONTEXT.toLocaleString("en-US")}
+          </span>
+        </div>
+        <Textarea
+          id={`${id}-context`}
+          value={draft.context}
+          onChange={(e) => draft.setContext(e.target.value)}
+          maxLength={MAX_CONTEXT}
+          placeholder="Your setting, what you have tried, and who the result is for"
+          className="min-h-20 max-h-36 overflow-y-auto resize-y"
+        />
+      </Field>
+
+      <Field>
+        <div className="flex items-center justify-between gap-2">
+          <FieldLabel htmlFor={`${id}-constraints`}>Constraints (optional)</FieldLabel>
+          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+            {constraintLines} / 20 {constraintLines === 1 ? "line" : "lines"}
+          </span>
+        </div>
+        <Textarea
+          id={`${id}-constraints`}
+          value={draft.constraints}
+          onChange={(e) => draft.setConstraints(e.target.value)}
+          placeholder={"One per line, for example:\nUse cultivar_class only as the target\nNo studies before 2015"}
+          className="min-h-24 max-h-44 overflow-y-auto resize-y text-xs leading-relaxed md:text-xs"
+        />
+      </Field>
+
+      <Field>
+        <div className="flex items-center justify-between gap-2">
+          <FieldLabel htmlFor={`${id}-references`}>Papers you already know (optional)</FieldLabel>
+          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{referenceLines} / 30</span>
+        </div>
+        <Textarea
+          id={`${id}-references`}
+          value={draft.references}
+          onChange={(e) => draft.setReferences(e.target.value)}
+          placeholder={"One per line: a DOI, a URL, or a paper title"}
+          className="min-h-20 max-h-32 overflow-y-auto resize-y font-mono text-xs leading-relaxed md:text-xs"
+        />
+      </Field>
+
+      <FieldDescription>Every stage reads these. Left empty, the PI makes its own assumptions.</FieldDescription>
+    </div>
+  );
+}
+
+/** The optional parts of the case, kept apart from what a run needs. None blocks the run. */
+export function CaseDetailsInput({ draft, children }: { draft: TopicDraft; children?: ReactNode }) {
   const added = [draft.context, draft.constraints, draft.references].filter((v) => v.trim()).length;
   const [open, setOpen] = useState(false);
   const status = [
@@ -464,41 +532,8 @@ export function CaseDetailsInput({ draft }: { draft: TopicDraft }) {
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-5 pt-4 pl-6">
-        <FieldsInput draft={draft} />
-        <Field>
-          <FieldLabel htmlFor={`${id}-context`}>Context</FieldLabel>
-          <Textarea
-            id={`${id}-context`}
-            value={draft.context}
-            onChange={(e) => draft.setContext(e.target.value)}
-            maxLength={MAX_CONTEXT}
-            placeholder="Your setting, what you have tried, who the result is for"
-            className="min-h-16"
-          />
-        </Field>
-        <div className="grid gap-5 md:grid-cols-2">
-          <Field>
-            <FieldLabel htmlFor={`${id}-constraints`}>Constraints</FieldLabel>
-            <Textarea
-              id={`${id}-constraints`}
-              value={draft.constraints}
-              onChange={(e) => draft.setConstraints(e.target.value)}
-              placeholder={"One per line, for example:\nNo studies before 2015"}
-              className="min-h-16"
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor={`${id}-references`}>Papers you already know</FieldLabel>
-            <Textarea
-              id={`${id}-references`}
-              value={draft.references}
-              onChange={(e) => draft.setReferences(e.target.value)}
-              placeholder={"One per line: a DOI, a URL or a title"}
-              className="min-h-16"
-            />
-          </Field>
-        </div>
-        <FieldDescription>Every stage reads these. Left empty, the PI makes its own assumptions.</FieldDescription>
+        {children}
+        <CaseContextFields draft={draft} />
       </CollapsibleContent>
     </Collapsible>
   );
@@ -557,6 +592,7 @@ function FieldsInput({ draft }: { draft: TopicDraft }) {
 }
 
 export function StartRunDialog({
+  projectId,
   open,
   onOpenChange,
   defaultMode,
@@ -565,6 +601,7 @@ export function StartRunDialog({
   onStart,
   defaultFields,
 }: {
+  projectId: string;
   open: boolean;
   onOpenChange(open: boolean): void;
   defaultMode: ReviewMode;
@@ -581,14 +618,15 @@ export function StartRunDialog({
   const [dir, setDir] = useState(1);
   const [mode, setMode] = useState<ReviewMode>(defaultMode);
   const draft = useTopicDraft("run", defaultFields);
+  const data = useStartRunData();
   const [starting, setStarting] = useState(false);
   const blockers = readiness.rows.filter((row) => row.status === "blocked").length;
   const start = async () => {
     const input = draft.input();
-    if (!input) return;
+    if (!input || !data.check(draft.kind)) return;
     setStarting(true);
     try {
-      await onStart(mode, input);
+      await onStart(mode, data.attach(input));
     } finally {
       setStarting(false);
     }
@@ -606,45 +644,60 @@ export function StartRunDialog({
           setStep(0);
           setMode(defaultMode);
           draft.reset();
+          data.reset();
         }
       }}
     >
       <DialogContent className="flex max-h-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
         <DialogHeader className="gap-1 px-5.5 pt-5">
           <DialogTitle className="text-base">Start a research run</DialogTitle>
-          <DialogDescription>
-            {STEPS.length > 1
-              ? `${STEPS.length === 3 ? "Three" : "Two"} choices. After that the agents work on their own and only stop where you tell them to.`
-              : "Type a topic. The agents take it from there, from the goal to the hypotheses, and stop once so you can check the reading list."}
-          </DialogDescription>
-          <ol className={cn("mt-4 flex border-b", STEPS.length === 1 && "hidden")}>
-            {STEPS.map((label, i) => (
-              <li
-                key={label}
-                className={cn(
-                  "relative flex flex-1 items-center gap-2 pb-3 text-[13px]",
-                  i === step ? "font-medium text-foreground" : "text-muted-foreground",
-                  i > step && "max-sm:[&>span:last-child]:hidden",
-                )}
-              >
-                <span
+          <DialogDescription>Define your research question or attach a dataset to explore.</DialogDescription>
+          <ol className={cn("mt-4 flex gap-3 border-b", STEPS.length === 1 && "hidden")}>
+            {STEPS.map((label, i) => {
+              const clickable = i < step;
+              const inner = (
+                <>
+                  <span
+                    className={cn(
+                      "grid size-5 shrink-0 place-items-center rounded-full border font-mono font-semibold text-[11px] transition-colors",
+                      i < step && "border-foreground bg-foreground text-background",
+                      i === step && "border-foreground",
+                    )}
+                  >
+                    {i < step ? <Check className="size-3" strokeWidth={3} /> : i + 1}
+                  </span>
+                  <span className="step-label truncate">{label}</span>
+                  <motion.span
+                    className="absolute inset-x-0 -bottom-px h-0.5 origin-left bg-foreground"
+                    initial={false}
+                    animate={{ scaleX: i <= step ? 1 : 0 }}
+                    transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                  />
+                </>
+              );
+              return (
+                <li
+                  key={label}
                   className={cn(
-                    "grid size-5 place-items-center rounded-full border font-mono font-semibold text-[11px] transition-colors",
-                    i < step && "border-foreground bg-foreground text-background",
-                    i === step && "border-foreground",
+                    "relative min-w-0 flex-1 pb-3 text-[13px]",
+                    i === step ? "font-medium text-foreground" : "text-muted-foreground",
+                    i > step && "max-sm:[&_.step-label]:hidden",
                   )}
                 >
-                  {i < step ? <Check className="size-3" strokeWidth={3} /> : i + 1}
-                </span>
-                <span>{label}</span>
-                <motion.span
-                  className="absolute inset-x-0 -bottom-px h-0.5 origin-left bg-foreground"
-                  initial={false}
-                  animate={{ scaleX: i <= step ? 1 : 0 }}
-                  transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-                />
-              </li>
-            ))}
+                  {clickable ? (
+                    <button
+                      type="button"
+                      onClick={() => move(i)}
+                      className="flex w-full cursor-pointer items-center gap-2 text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {inner}
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2">{inner}</div>
+                  )}
+                </li>
+              );
+            })}
           </ol>
         </DialogHeader>
         <div className="min-h-[340px] overflow-y-auto overflow-x-hidden px-5.5 py-5">
@@ -660,50 +713,66 @@ export function StartRunDialog({
             >
               {step === 0 && (
                 <>
-                  <TopicInput draft={draft} autoFocus />
+                  {draft.kind !== "explore_dataset" && <TopicInput draft={draft} autoFocus />}
                   <IntentInput draft={draft} />
-                  <CaseDetailsInput draft={draft} />
                 </>
               )}
-              {STEPS[step] === "Data" && (
+              {step === 1 && (
                 <>
-                  <Field>
-                    <FieldLabel htmlFor="mock-dataset">Dataset</FieldLabel>
-                    <Select value="dataset" disabled>
-                      <SelectTrigger id="mock-dataset" className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="dataset">{DATASET.name} · 8 columns</SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="mock-version">Dataset version</FieldLabel>
-                    <Select value="v1" disabled>
-                      <SelectTrigger id="mock-version" className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="v1">v1 · as uploaded · 1,240 rows</SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <div className="grid grid-cols-[auto_1fr] gap-2.5 rounded-xl border px-3.5 py-3 text-sm">
-                    <Info className="mt-0.5 size-4 text-muted-foreground" />
-                    <p>
-                      <b className="font-semibold">The Steward checks the data first.</b> It fixes problems in a copy
-                      and saves that as v2. v1 stays exactly as uploaded, so you can always compare.
-                    </p>
+                  <StartRunData
+                    projectId={projectId}
+                    selection={data.selection}
+                    required={draft.kind === "explore_dataset"}
+                    onChange={data.setSelection}
+                  />
+                  {data.selection.primary && (
+                    <StartRunDataDetails
+                      projectId={projectId}
+                      selection={data.selection}
+                      onChange={data.setSelection}
+                    />
+                  )}
+                </>
+              )}
+              {step === 2 && <CaseContextFields draft={draft} />}
+              {STEPS[step] === "Involvement" && (
+                <>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-border/70 bg-muted/25 px-3.5 py-2.5 text-xs">
+                    <span className="text-muted-foreground">
+                      Goal:{" "}
+                      <strong className="font-medium text-foreground">
+                        {INTENTS.find((it) => it.kind === draft.kind)?.label ?? "Research run"}
+                      </strong>
+                    </span>
+                    <span className="text-muted-foreground">
+                      Dataset:{" "}
+                      <strong className="font-medium text-foreground">
+                        {data.selection.primary
+                          ? (data.selection.primaryName ?? data.selection.primary.original_filename)
+                          : "None"}
+                      </strong>
+                    </span>
+                    {(data.selection.documents?.length ?? 0) > 0 && (
+                      <span className="text-muted-foreground">
+                        Documents:{" "}
+                        <strong className="font-medium text-foreground">
+                          {data.selection.documents?.length} attached
+                        </strong>
+                      </span>
+                    )}
+                    {[draft.context, draft.constraints, draft.references].some((v) => v.trim()) && (
+                      <span className="text-muted-foreground">
+                        Context:{" "}
+                        <strong className="font-medium text-foreground">
+                          {[draft.context, draft.constraints, draft.references].filter((v) => v.trim()).length} section
+                          {[draft.context, draft.constraints, draft.references].filter((v) => v.trim()).length === 1
+                            ? ""
+                            : "s"}{" "}
+                          added
+                        </strong>
+                      </span>
+                    )}
                   </div>
-                </>
-              )}
-              {STEPS[step] === "Your involvement" && (
-                <>
                   <Field>
                     <FieldLabel>How often should Popper stop and ask you?</FieldLabel>
                     <RadioGroup
@@ -759,7 +828,13 @@ export function StartRunDialog({
             {STEPS.length > 1 && `Step ${step + 1} of ${STEPS.length}`}
           </span>
           {step < STEPS.length - 1 ? (
-            <Button onClick={() => (step > 0 || draft.check()) && move(step + 1)}>
+            <Button
+              onClick={() => {
+                if (step === 0 && !draft.check()) return;
+                if (step === 1 && !data.check(draft.kind)) return;
+                move(step + 1);
+              }}
+            >
               Next: {STEPS[step + 1]}
               <ArrowRight />
             </Button>

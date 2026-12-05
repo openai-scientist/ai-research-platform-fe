@@ -2,7 +2,7 @@
 
 import { cn } from "cn";
 import { format } from "date-fns";
-import { FileSpreadsheet, FileText } from "lucide-react";
+import { FileCode2, FileSpreadsheet, FileText } from "lucide-react";
 
 import { FileCardsSkeleton } from "@/app/(main)/_components/content-skeletons";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -23,6 +23,18 @@ const FILE_TYPES = {
     icon: FileText,
     iconClassName: "text-red-600 dark:text-red-400",
     chipClassName: "bg-red-500/10",
+  },
+  docx: {
+    label: "Word",
+    icon: FileText,
+    iconClassName: "text-indigo-600 dark:text-indigo-400",
+    chipClassName: "bg-indigo-500/10",
+  },
+  text: {
+    label: "Text",
+    icon: FileCode2,
+    iconClassName: "text-amber-600 dark:text-amber-400",
+    chipClassName: "bg-amber-500/10",
   },
   csv: {
     label: "CSV",
@@ -79,7 +91,7 @@ export function ProjectFilesView({
     return (
       <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {files.map((file) => {
-          const fileType = FILE_TYPES[file.kind];
+          const fileType = FILE_TYPES[file.kind] ?? FILE_TYPES.text;
           const FileIcon = fileType.icon;
           const member = uploaderOf(file);
           const name = member ? (member.display_name ?? member.email) : null;
@@ -173,7 +185,7 @@ export function ProjectFilesView({
           ))}
         {!pending &&
           files.map((file) => {
-            const fileType = FILE_TYPES[file.kind];
+            const fileType = FILE_TYPES[file.kind] ?? FILE_TYPES.text;
             const FileIcon = fileType.icon;
             const member = uploaderOf(file);
             const name = member ? (member.display_name ?? member.email) : null;

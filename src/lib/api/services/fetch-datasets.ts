@@ -36,6 +36,7 @@ interface DatasetVersionFields {
   size_bytes: number;
   sha256: string;
   row_count: number;
+  storage?: "platform" | "local";
   column_names: string[];
   created_by_user_id: string;
   created_at: string;

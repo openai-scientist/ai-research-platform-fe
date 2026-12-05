@@ -292,6 +292,15 @@ function FindingsChart({ state }: { state?: RunState }) {
   );
 }
 
+function formatTimeTick(minutes: number) {
+  if (minutes === 0) return "0m";
+  if (minutes >= 60) {
+    const hours = minutes / 60;
+    return Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
+  }
+  return `${minutes}m`;
+}
+
 const timeConfig = { minutes: { label: "Minutes", color: "var(--color-sky-500)" } } satisfies ChartConfig;
 
 /** How long each stage worked, without the time it waited for you. */
@@ -330,9 +339,10 @@ function TimeChart({ state }: { state?: RunState }) {
               <YAxis
                 tickLine={false}
                 axisLine={false}
-                width={40}
+                width={48}
                 allowDecimals={false}
-                tickFormatter={(v: number) => `${v}m`}
+                tick={{ fontSize: 11 }}
+                tickFormatter={formatTimeTick}
               />
               <ChartTooltip
                 cursor={false}
@@ -383,6 +393,207 @@ function EmptyKpis() {
   );
 }
 
+const PIPELINE_STAGE_META = [
+  { key: "dataset", stage: "Dataset", name: "Dataset" },
+  { key: "hypothesis", stage: "Hypothesis", name: "Hypothesis" },
+  { key: "experiment_design", stage: "Design", name: "Experiment design" },
+  { key: "execution", stage: "Execution", name: "Execution" },
+  { key: "writing", stage: "Writing", name: "Writing" },
+] as const;
+
+function hypothesisFallbackWorkedMs(state: RunState) {
+  return state.stageOrder.reduce((sum, key) => {
+    const entry = state.stages[key];
+    return entry?.startedAt && entry.workedUntil
+      ? sum + Math.max(0, Date.parse(entry.workedUntil) - Date.parse(entry.startedAt))
+      : sum;
+  }, 0);
+}
+
+/** Active working time per pipeline stage (excluding time spent paused or waiting at gates). */
+function stageWorkedMs(session: RunSession, key: (typeof PIPELINE_STAGE_META)[number]["key"]) {
+  const fromStream = session.pipelineStageMetrics?.[key]?.workedMs ?? 0;
+  if (fromStream > 0) return fromStream;
+  if (key === "hypothesis") return hypothesisFallbackWorkedMs(session.state);
+  return 0;
+}
+
+/** Total active working time across all 5 pipeline stages. */
+export function pipelineTotalWorkedMs(session: RunSession) {
+  return PIPELINE_STAGE_META.reduce((sum, item) => sum + stageWorkedMs(session, item.key), 0);
+}
+
+function stageFindingsRow(session: RunSession, item: (typeof PIPELINE_STAGE_META)[number]) {
+  const metrics = session.pipelineStageMetrics?.[item.key];
+  let blocking = metrics?.blocking ?? 0;
+  let major = metrics?.major ?? 0;
+  let minor = metrics?.minor ?? 0;
+
+  if (item.key === "dataset") {
+    const review = session.dataset?.review;
+    const total = review?.findings ?? metrics?.findingsTotal ?? 0;
+    blocking = review?.blocking ?? metrics?.blocking ?? 0;
+    major = 0;
+    minor = Math.max(0, total - blocking);
+  } else if (item.key === "hypothesis") {
+    let stateBlocking = 0;
+    let stateMajor = 0;
+    let stateMinor = 0;
+    for (const key of session.state.stageOrder) {
+      const content = session.state.stages[key]?.content;
+      if (content?.stage !== "hypothesize") continue;
+      for (const finding of content.findings) {
+        if (finding.severity === "blocking") stateBlocking += 1;
+        else if (finding.severity === "major") stateMajor += 1;
+        else stateMinor += 1;
+      }
+    }
+    if (stateBlocking + stateMajor + stateMinor > 0) {
+      blocking = stateBlocking;
+      major = stateMajor;
+      minor = stateMinor;
+    } else if (metrics?.findingsTotal !== undefined) {
+      const remainder = Math.max(0, metrics.findingsTotal - blocking - major - minor);
+      minor += remainder;
+    }
+  } else if (metrics?.findingsTotal !== undefined) {
+    const remainder = Math.max(0, metrics.findingsTotal - blocking - major - minor);
+    minor += remainder;
+  }
+
+  return { stage: item.stage, name: item.name, blocking, major, minor };
+}
+
+function PipelineFindingsChart({ session }: { session: RunSession }) {
+  const data = PIPELINE_STAGE_META.map((item) => stageFindingsRow(session, item));
+  const totalBlocking = data.reduce((sum, row) => sum + row.blocking, 0);
+  const totalFindings = data.reduce((sum, row) => sum + row.blocking + row.major + row.minor, 0);
+  const anyReviewPassed =
+    session.dataset?.review?.passed === true ||
+    PIPELINE_STAGE_META.some((item) => session.pipelineStageMetrics?.[item.key]?.reviewPassed === true);
+
+  let actionText: string | undefined;
+  if (totalFindings > 0) {
+    actionText =
+      totalBlocking > 0 ? `${totalBlocking} blocking · ${totalFindings} total` : `${totalFindings} total · No blocking`;
+  } else if (anyReviewPassed) {
+    actionText = "0 findings · Passed";
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Reviewer findings</CardTitle>
+        <CardDescription>Across the 5 pipeline stages</CardDescription>
+        {actionText && <CardAction className="text-muted-foreground text-xs tabular-nums">{actionText}</CardAction>}
+      </CardHeader>
+      <CardContent>
+        {totalFindings > 0 ? (
+          <ChartContainer config={findingsConfig} className="aspect-auto h-56 w-full">
+            <BarChart data={data} margin={{ left: 0, right: 4, top: 8 }}>
+              <CartesianGrid vertical={false} />
+              <XAxis dataKey="stage" tickLine={false} axisLine={false} tickMargin={8} fontSize={12} />
+              <YAxis tickLine={false} axisLine={false} allowDecimals={false} width={32} />
+              <ChartTooltip
+                cursor={false}
+                content={<ChartTooltipContent labelFormatter={(_, items) => String(items[0]?.payload?.name ?? "")} />}
+              />
+              <ChartLegend content={<ChartLegendContent />} />
+              <Bar dataKey="blocking" stackId="f" fill="var(--color-blocking)" maxBarSize={48} />
+              <Bar dataKey="major" stackId="f" fill="var(--color-major)" maxBarSize={48} />
+              <Bar dataKey="minor" stackId="f" fill="var(--color-minor)" radius={[4, 4, 0, 0]} maxBarSize={48} />
+            </BarChart>
+          </ChartContainer>
+        ) : (
+          <EmptyChart
+            text={
+              anyReviewPassed
+                ? "Independent reviews passed with no open findings recorded."
+                : "Independent reviewer findings for Dataset, Hypothesis, Design, Execution, and Writing appear here as each stage is reviewed."
+            }
+          />
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function PipelineTimeChart({ session }: { session: RunSession }) {
+  const data = PIPELINE_STAGE_META.map((item) => {
+    const ms = stageWorkedMs(session, item.key);
+    return {
+      stage: item.stage,
+      name: item.name,
+      minutes: Math.round((ms / 60_000) * 10) / 10,
+      ms,
+    };
+  });
+  const total = data.reduce((sum, row) => sum + row.ms, 0);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Time per stage</CardTitle>
+        <CardDescription>Active work across the 5 stages (waiting isn't counted)</CardDescription>
+        {total > 0 && <CardAction className="text-muted-foreground text-xs tabular-nums">{duration(total)}</CardAction>}
+      </CardHeader>
+      <CardContent>
+        {total === 0 ? (
+          <EmptyChart text="Active working time for each of the 5 stages shows here as it runs." />
+        ) : (
+          <ChartContainer config={timeConfig} className="aspect-auto h-56 w-full">
+            <BarChart data={data} margin={{ left: 0, right: 4, top: 8 }}>
+              <CartesianGrid vertical={false} />
+              <XAxis dataKey="stage" tickLine={false} axisLine={false} tickMargin={8} fontSize={12} />
+              <YAxis
+                tickLine={false}
+                axisLine={false}
+                width={48}
+                allowDecimals={false}
+                tick={{ fontSize: 11 }}
+                tickFormatter={formatTimeTick}
+              />
+              <ChartTooltip
+                cursor={false}
+                content={
+                  <ChartTooltipContent
+                    labelFormatter={(_, items) => String(items[0]?.payload?.name ?? "")}
+                    formatter={(_, __, item) => {
+                      const ms = Number(item.payload.ms);
+                      return ms > 0 ? duration(ms) : "Not started yet";
+                    }}
+                  />
+                }
+              />
+              <Bar dataKey="minutes" fill="var(--color-minutes)" radius={[4, 4, 0, 0]} maxBarSize={48} />
+            </BarChart>
+          </ChartContainer>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** The 5-stage reviewer findings and time-per-stage charts for pipeline runs. */
+export function PipelineRunCharts({ session }: { session: RunSession }) {
+  return (
+    <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+      <PipelineFindingsChart session={session} />
+      <PipelineTimeChart session={session} />
+    </div>
+  );
+}
+
+/** The reviewer findings and time-per-stage charts under the KPI strip. */
+export function RunCharts({ state }: { state?: RunState }) {
+  return (
+    <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+      <FindingsChart state={state} />
+      <TimeChart state={state} />
+    </div>
+  );
+}
+
 /** The run in numbers, under its card. Before a run, or before its first stage, the cards wait empty. */
 export function RunStats({ session }: { session?: RunSession }) {
   const state = session?.state;
@@ -390,10 +601,7 @@ export function RunStats({ session }: { session?: RunSession }) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {started ? <KpiStrip session={started} /> : <EmptyKpis />}
-      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        <FindingsChart state={started ? state : undefined} />
-        <TimeChart state={started ? state : undefined} />
-      </div>
+      <RunCharts state={started ? state : undefined} />
     </div>
   );
 }

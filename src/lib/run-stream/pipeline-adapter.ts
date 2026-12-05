@@ -9,6 +9,9 @@ import type {
   Gate,
   GateAnswer,
   GateKind,
+  HarnessActivity,
+  HarnessCheckItem,
+  LiveProposal,
   PiAdvice,
   PlannedStage,
   ReviewFinding,
@@ -16,6 +19,7 @@ import type {
   RoundKind,
   RunEvent,
   RunStage,
+  SearchProgress,
   StagePlan,
   StagePlanStep,
 } from "./contract";
@@ -393,6 +397,7 @@ const SCREEN_OF: Record<string, string> = {
   search: "search",
   screen: "screen",
   extract: "read",
+  read: "read",
   synthesize: "synthesize",
   // Each round of hypotheses has its own screen, `r1-hypothesize`, `r2-hypothesize`…
   hypothesize: "hypothesize",
@@ -671,6 +676,217 @@ function narration(kind: string, p: Record<string, unknown>, sources: string[]):
 
 const AGENT_NAME: Record<string, string> = { theorist: "Theorist", methodologist: "Methodologist", skeptic: "Skeptic" };
 
+const SOURCE_LABELS: Record<string, string> = {
+  arxiv: "arXiv",
+  crossref: "Crossref",
+  openalex: "OpenAlex",
+  semantic_scholar: "Semantic Scholar",
+  s2: "Semantic Scholar",
+  pubmed: "PubMed",
+  europe_pmc: "Europe PMC",
+};
+
+const HARNESS_ITEMS: Record<string, { stage: RunStage; label: string; actor: AgentRole }> = {
+  protocol: { stage: "search", label: "Search protocol", actor: "librarian" },
+  search_log: { stage: "search", label: "Search log", actor: "librarian" },
+  stopping: { stage: "search", label: "Stopping rule", actor: "librarian" },
+  screening: { stage: "screen", label: "Screening agreement", actor: "librarian" },
+  cards: { stage: "read", label: "Knowledge cards", actor: "librarian" },
+  appraisal: { stage: "read", label: "Evidence appraisal", actor: "librarian" },
+  evidence_map: { stage: "synthesize", label: "Evidence map", actor: "theorist" },
+  brief: { stage: "synthesize", label: "Evidence brief", actor: "theorist" },
+  selected_gaps: { stage: "synthesize", label: "Selected gaps", actor: "theorist" },
+  hypotheses: { stage: "hypothesize", label: "Hypotheses", actor: "theorist" },
+  literature_hypotheses: { stage: "hypothesize", label: "Literature hypotheses", actor: "theorist" },
+  data_hypotheses: { stage: "hypothesize", label: "Data-driven hypotheses", actor: "theorist" },
+  selected_set: { stage: "hypothesize", label: "Selected hypothesis set", actor: "pi" },
+};
+
+interface HarnessToolMeta {
+  stage?: RunStage;
+  step?: string;
+  actor: AgentRole;
+  title: string;
+  milestone?: boolean;
+}
+
+const HARNESS_TOOLS: Record<string, HarnessToolMeta> = {
+  write_protocol: {
+    stage: "search",
+    step: "strategy",
+    actor: "librarian",
+    title: "Drafted search protocol",
+    milestone: true,
+  },
+  lock_protocol: {
+    stage: "search",
+    step: "strategy",
+    actor: "librarian",
+    title: "Locked search protocol",
+    milestone: true,
+  },
+  run_search: { stage: "search", step: "collect", actor: "librarian", title: "Ran literature search", milestone: true },
+  review_round: {
+    stage: "search",
+    step: "collect",
+    actor: "librarian",
+    title: "Completed literature review round",
+    milestone: true,
+  },
+  screen: {
+    stage: "screen",
+    step: "eligibility",
+    actor: "librarian",
+    title: "Screened candidate papers",
+    milestone: true,
+  },
+  extract_cards: {
+    stage: "read",
+    step: "read",
+    actor: "librarian",
+    title: "Extracted knowledge cards",
+    milestone: true,
+  },
+  appraise: { stage: "read", step: "read", actor: "librarian", title: "Appraised evidence strength", milestone: true },
+  build_map: { stage: "synthesize", step: "rank", actor: "theorist", title: "Built evidence map", milestone: true },
+  write_brief: { stage: "synthesize", step: "rank", actor: "theorist", title: "Wrote evidence brief", milestone: true },
+  record_gap_choice: {
+    stage: "synthesize",
+    step: "rank",
+    actor: "theorist",
+    title: "Selected literature gaps",
+    milestone: true,
+  },
+  propose_hypothesis: {
+    stage: "hypothesize",
+    step: "develop",
+    actor: "theorist",
+    title: "Proposed a hypothesis",
+    milestone: true,
+  },
+  select_set: {
+    stage: "hypothesize",
+    step: "develop",
+    actor: "pi",
+    title: "Selected final hypothesis set",
+    milestone: true,
+  },
+  finish: {
+    stage: "hypothesize",
+    step: "develop",
+    actor: "pi",
+    title: "Completed hypothesis drafting",
+    milestone: true,
+  },
+  cannot_repair: {
+    stage: "hypothesize",
+    step: "develop",
+    actor: "pi",
+    title: "Reported unresolved check",
+    milestone: true,
+  },
+  project_brief: { actor: "librarian", title: "Reviewed project brief" },
+  dictionary_columns: { actor: "librarian", title: "Reviewed dataset column dictionary" },
+  project_records: { actor: "librarian", title: "Reviewed project records" },
+  read_object: { actor: "librarian", title: "Inspected stage records" },
+  contract_status: { actor: "pi", title: "Checked stage readiness" },
+};
+
+const HARNESS_WORKFLOW_EVENTS = new Set([
+  "hypothesis.screen.eligibility",
+  "hypothesis.screen_progress",
+  "hypothesis.ask_user",
+  "hypothesis.search_progress",
+  "hypothesis.cards_progress",
+  "hypothesis.appraise_progress",
+  "hypothesis.item",
+  "hypothesis.agent.tool",
+  "hypothesis.agent.call",
+  "hypothesis.review",
+]);
+
+function humanSlug(value: string) {
+  const cleaned = value.trim().replaceAll("_", " ");
+  return cleaned ? `${cleaned[0].toUpperCase()}${cleaned.slice(1)}` : "";
+}
+
+function sourceLabel(id: string) {
+  return SOURCE_LABELS[id] ?? humanSlug(id);
+}
+
+function clipText(value: string, max = 160) {
+  const single = value.replace(/\s+/g, " ").trim();
+  return single.length > max ? `${single.slice(0, max - 1).trimEnd()}…` : single;
+}
+
+function parseToolArgs(raw: unknown): Record<string, unknown> | null {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    // Backend truncates `agent.tool` args around 200 chars; extract key string/array fields cleanly.
+    const extracted: Record<string, unknown> = {};
+    for (const key of ["statement", "question", "reason", "exposure", "outcome", "name"]) {
+      const match = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)`).exec(raw);
+      if (match?.[1])
+        extracted[key] = match[1]
+          .replace(/\\"/g, '"')
+          .replace(/\\n/g, " ")
+          .replace(/\.{3}$/, "…");
+    }
+    for (const key of ["ids", "hypothesis_ids", "names"]) {
+      const match = new RegExp(`"${key}"\\s*:\\s*\\[([^\\]]*)`).exec(raw);
+      if (match?.[1]) {
+        const values = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+        if (values.length) extracted[key] = values;
+      }
+    }
+    return Object.keys(extracted).length ? extracted : null;
+  }
+}
+
+function toolDetail(tool: string, args: Record<string, unknown> | null): string | undefined {
+  if (!args) return undefined;
+  if (tool === "write_protocol" && typeof args.question === "string" && args.question.trim())
+    return clipText(args.question, 150);
+  if (tool === "review_round" && typeof args.reason === "string" && args.reason.trim())
+    return clipText(args.reason, 160);
+  if (tool === "record_gap_choice") {
+    const ids = Array.isArray(args.ids) ? args.ids.map(String).filter(Boolean) : [];
+    const reason = typeof args.reason === "string" ? clipText(args.reason, 140) : "";
+    if (ids.length && reason) return `${ids.join(", ")} — ${reason}`;
+    if (ids.length) return `Selected ${ids.join(", ")}`;
+    return reason || undefined;
+  }
+  if (tool === "propose_hypothesis" && typeof args.statement === "string" && args.statement.trim())
+    return clipText(args.statement, 170);
+  if (tool === "select_set") {
+    const ids = Array.isArray(args.ids)
+      ? args.ids.map(String)
+      : Array.isArray(args.hypothesis_ids)
+        ? args.hypothesis_ids.map(String)
+        : [];
+    const reason = typeof args.reason === "string" ? clipText(args.reason, 130) : "";
+    if (ids.length && reason) return `${ids.join(", ")} — ${reason}`;
+    if (ids.length) return `Selected ${ids.join(", ")}`;
+    return reason || undefined;
+  }
+  if (tool === "read_object") {
+    const names = [
+      ...(typeof args.name === "string" && args.name ? [args.name] : []),
+      ...(Array.isArray(args.names) ? args.names.filter((item): item is string => typeof item === "string") : []),
+    ];
+    if (names.length)
+      return `Read ${names
+        .slice(0, 4)
+        .map((name) => name.replaceAll("_", " "))
+        .join(", ")}`;
+  }
+  return undefined;
+}
+
 /** A finding as the engine sends it, in the run studio's shape. */
 function toFinding(raw: Record<string, unknown>): ReviewFinding {
   const anchor = (raw.anchor ?? {}) as { locator?: string };
@@ -761,6 +977,15 @@ export class PipelineAdapter {
     recommended?: unknown;
     options: Record<string, unknown>[];
   } | null = null;
+  /** Latest checklist items from the Logos harness, replayed when their screen opens. */
+  private harnessChecks = new Map<string, { stage: RunStage; item: HarnessCheckItem }>();
+  /** Screens that have emitted `stage.started`, so late updates can patch them in place. */
+  private enteredScreens = new Set<string>();
+  private lastSearchProgress: SearchProgress | null = null;
+  private lastScreenProgress: { done: number; total: number } | null = null;
+  private lastReadProgress: { extracted: number; appraised: number } = { extracted: 0, appraised: 0 };
+  private synthesizeMilestones = new Set<string>();
+  private acceptedProposals = 0;
 
   constructor(private readonly run: PipelineRunInfo) {}
 
@@ -906,29 +1131,36 @@ export class PipelineAdapter {
     if (envelope.seq <= this.lastEnvelope) return this.out;
     this.lastEnvelope = envelope.seq;
     this.at = envelope;
-    if (envelope.stage_run_id) this.stageRun = envelope.stage_run_id;
+    const hypothesisStage = !envelope.stage_key || envelope.stage_key === "hypothesis";
+    if (hypothesisStage && envelope.stage_run_id) this.stageRun = envelope.stage_run_id;
     if (!this.started) {
       this.started = true;
       this.emit("run.started", { mode: this.run.mode, topic: this.run.topic, domains: this.run.domains });
       this.emit("run.plan", { stages: this.screens().map(planned) });
     }
-    if (
-      envelope.stage_key === "hypothesis" &&
-      ["hypothesis.screen.eligibility", "hypothesis.screen_progress", "hypothesis.ask_user"].includes(envelope.type)
-    )
-      this.enableCurrentWorkflow();
+    if (envelope.stage_key === "hypothesis" && HARNESS_WORKFLOW_EVENTS.has(envelope.type)) this.enableCurrentWorkflow();
     if (this.sent && (envelope.phase === "revising" || envelope.step_key === "critique")) this.revise();
-    const hypothesisStage = !envelope.stage_key || envelope.stage_key === "hypothesis";
     const base = hypothesisStage && envelope.step_key ? SCREEN_OF[envelope.step_key] : undefined;
     if (base && envelope.type !== "decision.recorded") this.goTo(this.keyOf(base));
+    if (
+      this.currentWorkflow &&
+      hypothesisStage &&
+      envelope.type === "run.step_changed" &&
+      base &&
+      this.screen?.stage === base &&
+      this.reached === -1 &&
+      !this.step
+    ) {
+      const firstStep = this.screen.steps[0];
+      if (firstStep && !STEPS[firstStep].gate) this.openStep(firstStep);
+    }
     if (hypothesisStage && envelope.type === "run.step_changed" && envelope.step_key === "review") {
       this.goTo(this.keyOf("hypothesize"));
       this.openStep(this.currentWorkflow ? "stage_review" : "review");
     }
 
     const { type, payload } = envelope;
-    const engine = `${envelope.stage_key ?? "hypothesis"}.`;
-    if (type.startsWith(engine)) this.activity(type.slice(engine.length), payload);
+    if (hypothesisStage && type.startsWith("hypothesis.")) this.activity(type.slice("hypothesis.".length), payload);
     else this.lifecycle(type, payload, envelope.phase, envelope.stage_key, envelope.step_key);
     return this.out;
   }
@@ -936,7 +1168,15 @@ export class PipelineAdapter {
   private enableCurrentWorkflow() {
     if (this.currentWorkflow) return;
     this.currentWorkflow = true;
-    this.emit("run.plan", { stages: this.screens().map(planned) });
+    const screens = this.screens();
+    this.emit("run.plan", { stages: screens.map(planned) });
+    if (this.screen && this.reached === -1) {
+      const updated = screens.find((screen) => screen.key === this.screen?.key);
+      if (updated) {
+        this.screen = updated;
+        this.emit("stage.started", { plan: stagePlan(updated) });
+      }
+    }
   }
 
   private emit(type: RunEvent["type"], payload: unknown, actor?: AgentRole, stageKey?: string) {
@@ -968,17 +1208,37 @@ export class PipelineAdapter {
   }
 
   private enter(key: string) {
-    const next = this.screens().find((s) => s.key === key);
+    const allScreens = this.screens();
+    const nextIndex = allScreens.findIndex((s) => s.key === key);
+    const next = nextIndex >= 0 ? allScreens[nextIndex] : undefined;
     if (!next) return;
     if (this.screen) {
       this.closeStep();
       this.emit("stage.completed", { summary: this.summary(this.screen.key) });
     }
+    // In the Logos harness workflow, if the engine advances past intermediate screens (e.g. Read / Synthesize)
+    // without emitting a dedicated step transition for them, initialize and close them so their tabs remain
+    // clickable and late harness checks/activities for those screens are preserved.
+    if (this.currentWorkflow) {
+      for (const skipped of allScreens.slice(0, nextIndex)) {
+        if (this.enteredScreens.has(skipped.key)) continue;
+        this.enteredScreens.add(skipped.key);
+        this.emit("stage.started", { plan: stagePlan(skipped) }, undefined, skipped.key);
+        for (const entry of this.harnessChecks.values()) {
+          if (entry.stage === skipped.stage) this.emit("harness.check", { item: entry.item }, undefined, skipped.key);
+        }
+        this.emit("stage.completed", { summary: this.summary(skipped.key) }, undefined, skipped.key);
+      }
+    }
     // What its scopes showed before belongs to the earlier pass; the engine sends the new pass.
     for (const scope of [...this.shown.keys()]) if (SCOPE_SCREEN[scope] === next.stage) this.shown.delete(scope);
     this.screen = next;
     this.reached = -1;
+    this.enteredScreens.add(next.key);
     this.emit("stage.started", { plan: stagePlan(next) });
+    for (const entry of this.harnessChecks.values()) {
+      if (entry.stage === next.stage) this.emit("harness.check", { item: entry.item }, undefined, next.key);
+    }
   }
 
   /** Starts a step of this screen, unless the run is already past it. */
@@ -1027,9 +1287,25 @@ export class PipelineAdapter {
     this.emit("agent.message", { message_id: id, text, done: false }, speaker);
   }
 
+  /** Records a completed milestone line in the activity feed without clobbering the live line id. */
+  private recordFeed(text: string, actor?: AgentRole) {
+    if (!this.screen) return;
+    const speaker = actor ?? (this.step ? STEPS[this.step].actor : undefined);
+    const id = `${this.stageRun ?? "stage"}.feed.${this.at?.seq ?? this.seq}`;
+    this.emit("agent.message", { message_id: id, text, done: true }, speaker);
+  }
+
   private activity(kind: string, payload: Record<string, unknown>) {
-    if (kind === "hypothesis.ask_user") this.askUser(payload);
+    if (kind === "ask_user" || kind === "hypothesis.ask_user") this.askUser(payload);
+    else if (kind === "search_progress") this.searchProgress(payload);
     else if (kind === "screen_progress") this.screenProgress(payload);
+    else if (kind === "cards_progress") this.cardsProgress(payload);
+    else if (kind === "appraise_progress") this.appraiseProgress(payload);
+    else if (kind === "item") this.harnessItem(payload);
+    else if (kind === "agent.tool") this.agentTool(payload);
+    else if (kind === "agent.call") this.agentCall(payload);
+    else if (kind === "agent.turn") this.agentTurn(payload);
+    else if (kind === "review") this.harnessReview(payload);
     else if (CONTENT.has(kind)) this.content(kind, payload);
     else if (kind === RESET) this.reset(String(payload.scope ?? ""));
     else if (kind === "progress") this.progress(payload);
@@ -1179,8 +1455,18 @@ export class PipelineAdapter {
   private stepOf(kind: string, payload: Record<string, unknown>) {
     if (kind === "map.node") return MAP_STEP[String((payload.node as { type?: string } | undefined)?.type)];
     if (kind === "map.edge") return MAP_STEP[String((payload.edge as { relation?: string } | undefined)?.relation)];
-    if (this.currentWorkflow && kind === "screen.eligibility") return "eligibility";
-    if (this.currentWorkflow && kind === "hypothesis.drafted") return "develop";
+    if (this.currentWorkflow) {
+      if (["screen.criteria", "screen.eligibility", "screen.kept", "screen.rejected"].includes(kind))
+        return "eligibility";
+      if (kind === "card.extracted") return "read";
+      if (
+        ["synthesis.cluster", "synthesis.overview", "synthesis.tension", "synthesis.gap", "synthesis.ranked"].includes(
+          kind,
+        )
+      )
+        return "rank";
+      if (kind === "hypothesis.drafted" || kind === "hypothesis.selected") return "develop";
+    }
     return OPENS[kind];
   }
 
@@ -1197,16 +1483,231 @@ export class PipelineAdapter {
     };
   }
 
+  private searchProgress(payload: Record<string, unknown>) {
+    this.goTo("search");
+    if (this.screen?.key === "search") this.openStep("collect");
+    const round = Number(payload.round ?? 1);
+    const queries = Number(payload.queries ?? 0);
+    const sources = Array.isArray(payload.sources) ? payload.sources.map(String) : [];
+    const summary =
+      this.at?.summary?.trim() ||
+      `Searching the literature, round ${round}: ${plural(queries, "query", "queries")} sent to ${sources.map(sourceLabel).join(", ") || "the configured sources"}.`;
+    const progress: SearchProgress = { round, queries, sources, summary };
+    const isNewRound = !this.lastSearchProgress || this.lastSearchProgress.round !== round;
+    this.lastSearchProgress = progress;
+    if (this.enteredScreens.has("search")) this.emit("search.progress", progress, "librarian", "search");
+    this.say(summary, "librarian");
+    if (isNewRound) this.recordFeed(summary, "librarian");
+  }
+
   private screenProgress(payload: Record<string, unknown>) {
-    if (this.currentWorkflow) this.openStep("eligibility");
-    this.emit("screen.progress", {
-      done: Number(payload.done ?? 0),
-      looking_up: Number(payload.looking_up ?? 0),
-      not_screened: Number(payload.not_screened ?? 0),
-      running: Number(payload.running ?? 0),
-      state: String(payload.state ?? ""),
-      total: Number(payload.total ?? 0),
-    });
+    if (this.currentWorkflow) {
+      this.goTo("screen");
+      if (this.screen?.key === "screen") this.openStep("eligibility");
+    }
+    const done = Number(payload.done ?? 0);
+    const total = Number(payload.total ?? 0);
+    const lookingUp = Number(payload.looking_up ?? 0);
+    const running = Number(payload.running ?? 0);
+    const notScreened = Number(payload.not_screened ?? 0);
+    const summary =
+      this.at?.summary?.trim() ||
+      (lookingUp > 0 && done === 0
+        ? `Looking up abstracts for ${plural(lookingUp, "paper")} before screening.`
+        : `Screening ${plural(total, "candidate")}: ${done} done${running ? `, ${running} running` : ""}.`);
+    this.lastScreenProgress = { done, total };
+    if (this.enteredScreens.has("screen")) {
+      this.emit(
+        "screen.progress",
+        {
+          done,
+          looking_up: lookingUp,
+          not_screened: notScreened,
+          running,
+          state: String(payload.state ?? ""),
+          total,
+          summary,
+        },
+        "librarian",
+        "screen",
+      );
+    }
+    this.say(summary, "librarian");
+  }
+
+  private cardsProgress(payload: Record<string, unknown>) {
+    this.goTo("read");
+    if (this.screen?.key === "read") this.openStep("read");
+    const kind = payload.step === "support" ? "support" : "extract";
+    const done = Number(payload.done ?? 0);
+    const total = Number(payload.total ?? 0);
+    const recordId = typeof payload.record_id === "string" ? payload.record_id : undefined;
+    const summary =
+      this.at?.summary?.trim() ||
+      (kind === "support"
+        ? `Checking paper evidence support: ${done} of ${total} done.`
+        : `Reading each paper closely: ${done} of ${total} done.`);
+    if (kind === "extract") this.lastReadProgress.extracted = Math.max(this.lastReadProgress.extracted, done);
+    if (this.enteredScreens.has("read")) {
+      this.emit(
+        "read.progress",
+        { kind, done, total, ...(recordId ? { record_id: recordId } : {}), summary },
+        "librarian",
+        "read",
+      );
+    }
+    this.say(summary, "librarian");
+  }
+
+  private appraiseProgress(payload: Record<string, unknown>) {
+    this.goTo("read");
+    if (this.screen?.key === "read") this.openStep("read");
+    const done = Number(payload.done ?? 0);
+    const total = Number(payload.total ?? 0);
+    const failed = Number(payload.failed ?? 0);
+    const pending = Number(payload.pending ?? 0);
+    const summary = this.at?.summary?.trim() || `Judging how strong the evidence is: ${done} of ${total} papers.`;
+    this.lastReadProgress.appraised = Math.max(this.lastReadProgress.appraised, done);
+    if (this.enteredScreens.has("read")) {
+      this.emit("read.progress", { kind: "appraise", done, total, failed, pending, summary }, "librarian", "read");
+    }
+    this.say(summary, "librarian");
+  }
+
+  private harnessItem(payload: Record<string, unknown>) {
+    const key = String(payload.key ?? "");
+    const meta = HARNESS_ITEMS[key];
+    if (!meta) return;
+    const rawState = String(payload.state ?? "red");
+    const state: HarnessCheckItem["state"] = rawState === "green" || rawState === "not_applicable" ? rawState : "red";
+    const reason = typeof payload.reason === "string" && payload.reason.trim() ? payload.reason.trim() : undefined;
+    const previous = this.harnessChecks.get(key)?.item;
+    const item: HarnessCheckItem = { key, label: meta.label, state, ...(reason ? { reason } : {}) };
+    this.harnessChecks.set(key, { stage: meta.stage, item });
+    const targetKey = this.keyOf(meta.stage);
+    if (this.enteredScreens.has(targetKey)) this.emit("harness.check", { item }, meta.actor, targetKey);
+    if (previous && previous.state !== "green" && state === "green") {
+      this.recordFeed(`${meta.label} check passed.`, meta.actor);
+    }
+  }
+
+  private agentCall(payload: Record<string, unknown>) {
+    if (!this.screen) this.goTo(this.screens()[0]?.key ?? "search");
+    if (this.screen?.key === "search" && this.reached === -1) this.openStep("strategy");
+    const call = String(payload.call ?? "");
+    const label =
+      call === "draft_claim" ? "Drafted initial claim from your research question" : humanSlug(call || "agent step");
+    const ms = typeof payload.ms === "number" ? payload.ms : undefined;
+    const item: HarnessActivity = {
+      id: `call-${this.at?.seq ?? this.seq}`,
+      actor: "theorist",
+      title: label,
+      status: "done",
+      ...(ms !== undefined ? { durationMs: ms } : {}),
+    };
+    if (this.screen) {
+      this.emit("harness.activity", { item }, "theorist", this.screen.key);
+      this.say(`${label}.`, "theorist");
+      this.recordFeed(`${label}.`, "theorist");
+    }
+  }
+
+  private agentTool(payload: Record<string, unknown>) {
+    const tool = String(payload.tool ?? "");
+    if (!tool) return;
+    const meta = HARNESS_TOOLS[tool] ?? { actor: "librarian" as AgentRole, title: humanSlug(tool) };
+    const args = parseToolArgs(payload.args);
+    const ok = payload.ok !== false;
+    const turn = typeof payload.turn === "number" ? payload.turn : undefined;
+    const durationMs = typeof payload.ms === "number" ? payload.ms : undefined;
+
+    if (meta.stage) {
+      const destination = this.keyOf(meta.stage);
+      this.goTo(destination);
+      if (meta.step && this.screen?.key === destination) this.openStep(meta.step);
+    } else if (!this.screen) {
+      const initialKey = this.screens()[0]?.key ?? "search";
+      this.goTo(initialKey);
+      if (initialKey === "search" && this.reached === -1) this.openStep("strategy");
+    }
+
+    const detail = toolDetail(tool, args);
+    const targetKey =
+      meta.stage && this.enteredScreens.has(this.keyOf(meta.stage))
+        ? this.keyOf(meta.stage)
+        : (this.screen?.key ?? "search");
+    const item: HarnessActivity = {
+      id: `tool-${this.at?.seq ?? this.seq}`,
+      ...(turn !== undefined ? { turn } : {}),
+      actor: meta.actor,
+      title: meta.title,
+      ...(detail ? { detail } : {}),
+      status: ok ? "done" : "refused",
+      ...(durationMs !== undefined ? { durationMs } : {}),
+    };
+    if (this.enteredScreens.has(targetKey)) this.emit("harness.activity", { item }, meta.actor, targetKey);
+
+    if (tool === "build_map" && ok) this.synthesizeMilestones.add("map");
+    if (tool === "record_gap_choice" && ok) this.synthesizeMilestones.add("gaps");
+
+    if (tool === "propose_hypothesis" && args && typeof args.statement === "string" && args.statement.trim()) {
+      const proposal: LiveProposal = {
+        id: `proposal-${this.at?.seq ?? this.seq}`,
+        ...(turn !== undefined ? { turn } : {}),
+        statement: args.statement.trim(),
+        ...(typeof args.exposure === "string" ? { exposure: args.exposure.replaceAll("_", " ") } : {}),
+        ...(typeof args.outcome === "string" ? { outcome: args.outcome.replaceAll("_", " ") } : {}),
+        status: ok ? "accepted" : "refused",
+        ...(!ok ? { detail: "A quality check refused this draft; revising." } : {}),
+      };
+      if (ok) this.acceptedProposals += 1;
+      const hypKey = this.keyOf("hypothesize");
+      if (this.enteredScreens.has(hypKey)) this.emit("harness.proposal", { proposal }, "theorist", hypKey);
+    }
+
+    const line = ok
+      ? detail
+        ? `${meta.title}: ${detail}`
+        : `${meta.title}.`
+      : `${meta.title} was refused by a check; the assistant is revising it.`;
+    this.say(line, meta.actor);
+    if (meta.milestone) this.recordFeed(line, meta.actor);
+  }
+
+  private agentTurn(payload: Record<string, unknown>) {
+    if (!this.screen) return;
+    const turn = Number(payload.turn ?? 0);
+    if (!turn) return;
+    const tools = Array.isArray(payload.tools) ? payload.tools.filter((t): t is string => typeof t === "string") : [];
+    const lastTool = tools.at(-1);
+    const meta = lastTool ? HARNESS_TOOLS[lastTool] : undefined;
+    const actor = meta?.actor ?? (this.step ? STEPS[this.step].actor : "librarian");
+    const summary = this.at?.summary?.trim() || `Turn ${turn} finished; reviewing results and choosing the next step.`;
+    this.say(summary, actor);
+  }
+
+  private harnessReview(payload: Record<string, unknown>) {
+    this.goTo(this.keyOf("hypothesize"));
+    if (this.screen?.stage === "hypothesize") this.openStep("independent_review");
+    const passed = payload.passed;
+    const summary =
+      this.at?.summary?.trim() ||
+      (passed === true
+        ? "Independent review passed the hypothesis set."
+        : passed === false
+          ? "Independent review reported issues to fix before release."
+          : "Independent review checked the drafted hypotheses.");
+    const item: HarnessActivity = {
+      id: `review-${this.at?.seq ?? this.seq}`,
+      actor: "reviewer",
+      title: "Independent review",
+      detail: summary,
+      status: passed === false ? "refused" : "done",
+    };
+    const hypKey = this.keyOf("hypothesize");
+    if (this.enteredScreens.has(hypKey)) this.emit("harness.activity", { item }, "reviewer", hypKey);
+    this.say(summary, "reviewer");
+    this.recordFeed(summary, "reviewer");
   }
 
   private enableScope() {
@@ -1311,7 +1812,7 @@ export class PipelineAdapter {
         this.fail(String(payload.message || "The engine could not finish this run."));
         break;
       case "run.cancelled":
-        this.fail("The run was cancelled.");
+        this.fail("The run was cancelled.", true);
         break;
       // The Platform starts a stage that failed on its own again, after a wait.
       case "stage.healing":
@@ -1468,12 +1969,18 @@ export class PipelineAdapter {
       }));
     }
     if (kind === "decision") {
-      const gapChoice = this.currentWorkflow && this.screen?.stage === "synthesize";
-      this.goTo(this.keyOf(gapChoice ? "synthesize" : "hypothesize"));
+      const screens = this.screens();
+      const stepScreen = stepKey === "review" ? "hypothesize" : stepKey ? SCREEN_OF[stepKey] : undefined;
+      const availableStepScreen =
+        stepScreen && screens.some((screen) => screen.stage === stepScreen) ? stepScreen : undefined;
+      const currentStage =
+        this.screen && screens.some((screen) => screen.stage === this.screen?.stage) ? this.screen.stage : undefined;
+      const targetStage = availableStepScreen ?? currentStage ?? screens[0]?.stage ?? "search";
+      this.goTo(this.keyOf(targetStage));
       if (this.currentWorkflow) {
         if (stepKey === "review") this.openStep("stage_review");
-        else if (gapChoice) this.openStep("gap_choice");
-        else if (this.run.mode === "light") this.openStep("hypothesis_choice");
+        else if (targetStage === "synthesize" && this.run.mode === "light") this.openStep("gap_choice");
+        else if (targetStage === "hypothesize" && this.run.mode === "light") this.openStep("hypothesis_choice");
       } else if (stepKey === "review") this.openStep("review");
     } else {
       if (kind === "hypotheses") this.goTo("map");
@@ -1516,21 +2023,31 @@ export class PipelineAdapter {
         };
       })
       .filter((option) => option.id && option.label);
-    const prompt = String(payload.prompt ?? pending?.question ?? "");
+    const prompt = String(payload.prompt ?? pending?.question ?? "").trim();
     const header = payload.header;
-    const headerTitle =
+    const rawHeader =
       typeof header === "string"
-        ? header
+        ? header.trim()
         : header && typeof header === "object" && typeof (header as Record<string, unknown>).title === "string"
-          ? String((header as Record<string, unknown>).title)
-          : prompt;
+          ? String((header as Record<string, unknown>).title).trim()
+          : "";
+    const deriveShortTitle = (source: string) => {
+      const normalized = source.replace(/\s+/g, " ").trim();
+      if (!normalized) return "";
+      const firstLine = source.split(/\r?\n/)[0]?.trim() ?? normalized;
+      const firstSentence = firstLine.match(/^.+?[.?!](?=\s|$)/)?.[0]?.trim() ?? firstLine;
+      const candidate = firstSentence.length <= 120 ? firstSentence : normalized;
+      if (candidate.length <= 120) return candidate;
+      return `${candidate.slice(0, 117).replace(/\s+\S*$/, "")}…`;
+    };
+    const headerTitle = rawHeader ? deriveShortTitle(rawHeader) : deriveShortTitle(prompt);
     const why = String(
       payload.why ?? pending?.why ?? "The Hypothesis stage requested this decision before it can continue.",
     );
     return {
       id,
       kind: "decision",
-      title: headerTitle || prompt || "Hypothesis stage decision",
+      title: headerTitle || "Hypothesis stage decision",
       why,
       summary: prompt && prompt !== headerTitle ? [prompt] : [],
       options,
@@ -1922,9 +2439,11 @@ export class PipelineAdapter {
       case "score": {
         if (this.currentWorkflow) {
           const decisions = this.items<{ included: boolean }>("screen.eligibility");
-          return decisions.length
-            ? `${plural(decisions.length, "candidate")} screened: ${decisions.filter((paper) => paper.included).length} included, ${decisions.filter((paper) => !paper.included).length} excluded.`
-            : "No individual eligibility decisions were emitted.";
+          if (decisions.length)
+            return `${plural(decisions.length, "candidate")} screened: ${decisions.filter((paper) => paper.included).length} included, ${decisions.filter((paper) => !paper.included).length} excluded.`;
+          if (this.lastScreenProgress)
+            return `${this.lastScreenProgress.done} of ${this.lastScreenProgress.total} candidates screened.`;
+          return null;
         }
         const scored = this.items<{ points: unknown[] }>("screen.scored").reduce((a, p) => a + p.points.length, 0);
         return scored ? `${plural(scored, "paper")} scored for relevance and quality.` : null;
@@ -1933,7 +2452,15 @@ export class PipelineAdapter {
         return count("screen.kept") ? `${plural(count("screen.kept"), "paper")} kept, each with a reason.` : null;
       case "read":
       case "extract":
-        if (this.currentWorkflow && !count("card.extracted")) return "No extracted knowledge cards were emitted.";
+        if (this.currentWorkflow && !count("card.extracted")) {
+          const parts = [
+            ...(this.lastReadProgress.extracted ? [`${plural(this.lastReadProgress.extracted, "paper")} read`] : []),
+            ...(this.lastReadProgress.appraised
+              ? [`${plural(this.lastReadProgress.appraised, "paper")} appraised`]
+              : []),
+          ];
+          return parts.length ? `${parts.join(", ")}.` : null;
+        }
         return count("card.extracted") ? `${plural(count("card.extracted"), "knowledge card")} written.` : null;
       case "cluster":
         return count("synthesis.cluster") ? `${plural(count("synthesis.cluster"), "school")} of thought.` : null;
@@ -1986,14 +2513,21 @@ export class PipelineAdapter {
       }
       case "search": {
         const c = this.items<{ raw: number; unique: number; duplicates: number }>("literature.collected")[0];
-        return c ? `${c.raw} hits • ${c.unique} unique papers • ${c.duplicates} duplicates merged` : "Search finished";
+        if (c) return `${c.raw} hits • ${c.unique} unique papers • ${c.duplicates} duplicates merged`;
+        if (this.lastSearchProgress) {
+          const p = this.lastSearchProgress;
+          return `${plural(p.queries, "query", "queries")} sent across ${plural(p.sources.length, "source")} (round ${p.round})`;
+        }
+        return "Search finished";
       }
       case "screen": {
         if (this.currentWorkflow) {
           const decisions = this.items<{ included: boolean }>("screen.eligibility");
-          return decisions.length
-            ? `${decisions.length} candidates • ${decisions.filter((paper) => paper.included).length} included • ${decisions.filter((paper) => !paper.included).length} excluded`
-            : "No individual eligibility decisions were emitted";
+          if (decisions.length)
+            return `${decisions.length} candidates • ${decisions.filter((paper) => paper.included).length} included • ${decisions.filter((paper) => !paper.included).length} excluded`;
+          if (this.lastScreenProgress)
+            return `${this.lastScreenProgress.done} of ${this.lastScreenProgress.total} candidates screened`;
+          return "Screening finished";
         }
         const kept = this.kept().length;
         const excluded = Object.values(this.excluded()).reduce((a, b) => a + b, 0);
@@ -2001,14 +2535,25 @@ export class PipelineAdapter {
         return `${candidates} candidates • ${kept} kept • ${candidates - kept} excluded`;
       }
       case "read":
-        if (this.currentWorkflow && !count("card.extracted")) return "No extracted knowledge cards were emitted";
+        if (this.currentWorkflow && !count("card.extracted")) {
+          const parts = [
+            ...(this.lastReadProgress.extracted ? [`${plural(this.lastReadProgress.extracted, "paper")} read`] : []),
+            ...(this.lastReadProgress.appraised
+              ? [`${plural(this.lastReadProgress.appraised, "paper")} appraised`]
+              : []),
+          ];
+          return parts.length ? parts.join(" • ") : "Literature reading finished";
+        }
         return plural(count("card.extracted"), "knowledge card");
       case "synthesize":
         if (this.currentWorkflow) {
           const ranking = this.items<{ ranking?: unknown[] }>("synthesis.ranked").flatMap((item) => item.ranking ?? []);
-          return ranking.length
-            ? `${plural(ranking.length, "gap")} ranked by priority`
-            : "No ranked synthesis payload was emitted";
+          if (ranking.length) return `${plural(ranking.length, "gap")} ranked by priority`;
+          const parts = [
+            ...(this.synthesizeMilestones.has("map") ? ["Evidence map built"] : []),
+            ...(this.synthesizeMilestones.has("gaps") ? ["gaps selected"] : []),
+          ];
+          return parts.length ? parts.join(" • ") : "Synthesis finished";
         }
         return `${plural(count("synthesis.cluster"), "group")} • ${plural(count("synthesis.tension"), "tension")} • ${plural(count("synthesis.gap"), "gap")}`;
       case "map": {
@@ -2026,7 +2571,9 @@ export class PipelineAdapter {
             ? `${plural(published, "hypothesis", "hypotheses")} published`
             : this.publishedArtifactId
               ? "Hypothesis artifact published"
-              : "No published hypothesis IDs were emitted";
+              : this.acceptedProposals
+                ? `${plural(this.acceptedProposals, "hypothesis", "hypotheses")} drafted`
+                : "Hypothesis stage finished";
         }
         const set = plural(this.set().length, "hypothesis", "hypotheses");
         const back = this.sentBack[Number(round)];

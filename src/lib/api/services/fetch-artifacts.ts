@@ -37,6 +37,14 @@ export const fetchArtifacts = {
     });
     return response.data;
   },
+  /** A published text artifact, such as the statistical analysis plan. */
+  readText: async (projectId: string, runId: string, artifactId: string, signal?: AbortSignal): Promise<string> => {
+    const response = await apiService.get<string>(artifactDownloadPath(projectId, runId, artifactId), undefined, {
+      responseType: "text",
+      signal,
+    });
+    return response.data;
+  },
   getList: async (projectId: string, runId: string, signal?: AbortSignal): Promise<ArtifactListResponse> => {
     const response = await apiService.get<ArtifactListResponse>(`${runPath(projectId, runId)}/artifacts`, undefined, {
       signal,

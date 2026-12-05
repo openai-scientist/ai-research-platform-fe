@@ -5,6 +5,7 @@ import {
   type CreateDatasetRequest,
   type DatasetDetailResponse,
   type DatasetItem,
+  type DatasetListParams,
   type DatasetListResponse,
   type DatasetVersionItem,
   type DatasetVersionListResponse,
@@ -15,12 +16,17 @@ import {
 import type { ListParams } from "@/lib/api/types";
 
 import { type ApiQueryOptions, useApiMutation, useApiQuery } from "./use-api";
-import { type InfiniteQueryOptions, useInfinityScroll } from "./use-infinity-scroll";
+import { type InfiniteFilters, type InfiniteQueryOptions, useInfinityScroll } from "./use-infinity-scroll";
 import { useDatasetAccessRefresh } from "./use-project-access";
 
-export function useInfiniteDatasets(projectId: string, options?: InfiniteQueryOptions<DatasetItem>) {
-  const query = useInfinityScroll<DatasetItem, ListParams>({
-    ...options,
+export function useInfiniteDatasets(
+  projectId: string,
+  options?: InfiniteQueryOptions<DatasetItem> & { filters?: InfiniteFilters<DatasetListParams> },
+) {
+  const { filters, ...rest } = options ?? {};
+  const query = useInfinityScroll<DatasetItem, DatasetListParams>({
+    ...rest,
+    filters,
     queryKey: projectKeys.datasets(projectId),
     fetchPage: (params, signal) => fetchDatasets.getList(projectId, params, signal),
     enabled: Boolean(projectId) && (options?.enabled ?? true),

@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 /** After its last change, a stage's short animations (cards filling in, dots flying, numbers counting) need this long. */
-export const QUIET_MS = 1600;
+export const QUIET_MS = 2400;
 /** A finished stage is never kept on screen longer than this once the next one has started. */
-export const MAX_HOLD_MS = 8000;
+export const MAX_HOLD_MS = 14000;
 const POLL_MS = 250;
 
 /** Whether the live view may leave the stage it shows for the one now running. */

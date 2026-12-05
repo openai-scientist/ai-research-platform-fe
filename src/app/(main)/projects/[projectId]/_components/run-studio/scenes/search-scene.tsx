@@ -12,6 +12,7 @@ import type { SearchContent } from "@/lib/run-stream/run-state";
 import { AnimatedNumber } from "../animated-number";
 import { AgentCursor, PulseDot } from "../run-bits";
 import { useReveal, WorkspaceContext } from "../workspace-context";
+import { HarnessActivityFeed, HarnessCheckStrip, sourceDisplayName } from "./harness-live-panel";
 import { Pane, Placeholder, TypeText } from "./scene-ui";
 
 const SOURCE_TONE: Record<string, string> = {
@@ -124,6 +125,48 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
   if (lastCell) target = `cell:${lastCell}`;
   if (shownMerged.length) target = `merged:${shownMerged.length - 1}`;
   if (data.collected) target = "files";
+
+  const harnessOnly =
+    !data.strategies.length &&
+    !data.sources.length &&
+    (Boolean(data.progress) || data.activities.length > 0 || data.checks.length > 0);
+
+  if (harnessOnly) {
+    return (
+      <div ref={scene} className="relative flex flex-col gap-4">
+        {data.progress && (
+          <Pane
+            title="Literature search"
+            aside={`Round ${data.progress.round} · ${data.progress.queries} ${data.progress.queries === 1 ? "query" : "queries"}`}
+          >
+            <div className="flex flex-col gap-3">
+              {data.progress.summary && (
+                <p className="flex items-center gap-2 text-sm leading-relaxed">
+                  {live && <PulseDot className="bg-cyan-500" />}
+                  <span>{data.progress.summary}</span>
+                </p>
+              )}
+              {data.progress.sources.length > 0 && (
+                <ul className="flex flex-wrap gap-2">
+                  {data.progress.sources.map((src) => (
+                    <li
+                      key={src}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2.5 py-1 font-medium text-xs ring-1 ring-foreground/10"
+                    >
+                      <i className={cn("size-2 rounded-sm", SOURCE_TONE[src] ?? "bg-sky-500")} />
+                      {sourceDisplayName(src)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </Pane>
+        )}
+        <HarnessCheckStrip checks={data.checks} live={live} />
+        <HarnessActivityFeed activities={data.activities} live={live} />
+      </div>
+    );
+  }
 
   return (
     <div ref={scene} className="relative flex flex-col gap-4">

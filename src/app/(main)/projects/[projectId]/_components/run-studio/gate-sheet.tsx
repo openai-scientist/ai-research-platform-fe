@@ -7,6 +7,7 @@ import { ArrowRight, Check, ChevronDown, ChevronUp, Info } from "lucide-react";
 import { motion } from "motion/react";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -258,11 +259,7 @@ export function GateSheet({
                       />
                       <span className="flex flex-wrap items-center gap-2 font-semibold text-sm">
                         {o.label}
-                        {o.recommended && (
-                          <span className="rounded-full bg-muted px-1.5 py-px font-medium text-[11px] text-muted-foreground">
-                            PI recommends
-                          </span>
-                        )}
+                        {o.recommended && <Badge variant="secondary">PI recommends</Badge>}
                       </span>
                       <span className="text-muted-foreground text-xs">{o.description}</span>
                       <span className="flex items-center gap-1.5 text-xs">
@@ -293,6 +290,9 @@ export function GateSheet({
                     : revising
                       ? `${option?.confirm_label ?? "Send back"} ${sendCount}`
                       : (option?.confirm_label ?? "Confirm")}
+                {gate.selection && option?.recommended && left.length === 0 && (
+                  <Badge variant="secondary">PI recommends</Badge>
+                )}
               </Button>
             </div>
           </>

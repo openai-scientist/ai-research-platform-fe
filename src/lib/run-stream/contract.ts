@@ -278,6 +278,48 @@ export interface ScreenProgress {
   running: number;
   state: string;
   total: number;
+  summary?: string;
+}
+
+export interface SearchProgress {
+  round: number;
+  queries: number;
+  sources: string[];
+  summary?: string;
+}
+
+export interface ReadProgress {
+  extract?: { done: number; total: number; records: string[] };
+  support?: { done: number; total: number; records: string[] };
+  appraise?: { done: number; total: number; failed: number; pending: number };
+  summary?: string;
+}
+
+export interface HarnessActivity {
+  id: string;
+  turn?: number;
+  actor: AgentRole;
+  title: string;
+  detail?: string;
+  status: "working" | "done" | "refused";
+  durationMs?: number;
+}
+
+export interface HarnessCheckItem {
+  key: string;
+  label: string;
+  state: "red" | "green" | "not_applicable";
+  reason?: string;
+}
+
+export interface LiveProposal {
+  id: string;
+  turn?: number;
+  statement: string;
+  exposure?: string;
+  outcome?: string;
+  status: "accepted" | "refused";
+  detail?: string;
 }
 
 export interface ShortlistPaper {
@@ -899,6 +941,22 @@ export type RunEvent =
         per_source?: Record<string, { requests: number; papers: number; errors?: string[] }>;
       }
     >
+  | EventBase<"search.progress", SearchProgress>
+  | EventBase<
+      "read.progress",
+      {
+        kind: "extract" | "support" | "appraise";
+        done: number;
+        total: number;
+        record_id?: string;
+        failed?: number;
+        pending?: number;
+        summary?: string;
+      }
+    >
+  | EventBase<"harness.activity", { item: HarnessActivity }>
+  | EventBase<"harness.check", { item: HarnessCheckItem }>
+  | EventBase<"harness.proposal", { proposal: LiveProposal }>
   // screen: stage 5
   | EventBase<
       "screen.criteria",
@@ -1046,6 +1104,9 @@ export interface CaseReference {
  */
 export interface RunInput {
   problem: string;
+  datasetVersionId?: string;
+  validationDatasetVersionId?: string;
+  documentationFileIds?: string[];
   intent: { kind: IntentKind; text: string };
   context?: string;
   constraints?: string[];
