@@ -90,6 +90,7 @@ export function AgentAvatar({
   size?: "sm" | "md" | "lg";
   className?: string;
 }) {
+  if (role === "code") return null;
   const agent = AGENTS[role];
   return (
     <span

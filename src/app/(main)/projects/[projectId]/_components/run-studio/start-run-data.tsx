@@ -2,7 +2,6 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { Check, ChevronDown, Database, FileCode2, FileText, Paperclip, Search, Upload, X } from "lucide-react";
 import { toast } from "sonner";
@@ -14,21 +13,13 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useInfiniteDatasets, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
 import { useInfiniteProjectFiles, useUploadProjectFileMutation } from "@/hooks/use-project-files-query";
-import { projectKeys } from "@/lib/api/query-keys";
-import {
-  type DatasetItem,
-  type DatasetVersionItem,
-  datasetApproval,
-  fetchDatasets,
-} from "@/lib/api/services/fetch-datasets";
+import { type DatasetItem, type DatasetVersionItem, datasetApproval } from "@/lib/api/services/fetch-datasets";
 import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
-import { datasetFileAccept, datasetFileRejection } from "@/lib/dataset-file";
 import type { IntentKind, RunInput } from "@/lib/run-stream/contract";
 
-import { datasetNameFor } from "../dataset-upload";
+import { StartRunDatasetSource } from "./start-run-dataset-source";
 
 const DOCUMENTATION_FILE_ACCEPT = ".pdf,.docx,.txt,.md,.markdown,.rst,.tex,.json,.yaml,.yml";
 const DOCUMENTATION_FILE_REGEX = /\.(pdf|docx|txt|md|markdown|rst|tex|json|yaml|yml)$/i;
@@ -70,13 +61,20 @@ function docKindTag(file: { filename: string; kind?: ProjectFileItem["kind"] }) 
 
 export function useStartRunData() {
   const [selection, setSelection] = useState<RunDataSelection>({});
+  const [busy, setBusy] = useState(false);
   return {
     selection,
     setSelection,
+    busy,
+    setBusy,
     reset() {
       setSelection({});
     },
     check(kind: IntentKind | null) {
+      if (busy) {
+        toast.info("Finish adding your dataset before starting the run.");
+        return false;
+      }
       if (kind !== "explore_dataset" || selection.primary) return true;
       toast.error("Choose a dataset to explore.");
       return false;
@@ -670,120 +668,59 @@ export function StartRunData({
   required,
   canUpload = true,
   onChange,
+  onBusyChange,
 }: {
   projectId: string;
   selection: RunDataSelection;
   required: boolean;
   canUpload?: boolean;
   onChange: (value: RunDataSelection) => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const id = useId();
-  const queryClient = useQueryClient();
-  const datasetInputRef = useRef<HTMLInputElement>(null);
-  const [uploadingDataset, setUploadingDataset] = useState(false);
-  const datasetTypes = useDatasetFileTypes(projectId);
+  const [sourceBusy, setSourceBusy] = useState(false);
   const primary = selection.primary;
   const versions = useInfiniteDatasetVersions(projectId, primary?.dataset_id ?? "");
   const versionItems = primary ? [primary, ...versions.versions.filter((version) => version.id !== primary.id)] : [];
 
-  const handleDatasetUpload = async (file: File | undefined) => {
-    if (!file || !canUpload || uploadingDataset || !datasetTypes.ready) return;
-    const reason = datasetFileRejection(file, datasetTypes.types);
-    if (reason) {
-      toast.error(reason, { description: file.name });
-      return;
-    }
-    setUploadingDataset(true);
-    try {
-      const { data: created } = await fetchDatasets.create(projectId, {
-        name: datasetNameFor(file.name),
-        file,
-      });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: projectKeys.datasets(projectId) }),
-        queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) }),
-      ]);
-      const approved = datasetApproval(created).status === "approved";
-      if (approved && created.latest_version) {
-        onChange({
-          ...selection,
-          primary: created.latest_version,
-          primaryName: created.name,
-          validation: undefined,
-          validationName: undefined,
-        });
-        toast.success("Dataset uploaded & selected", { description: created.name });
-      } else {
-        toast.info("Dataset uploaded — awaiting approval", {
-          description: `${created.name} must be approved in the project Datasets tab before it can be used in a run.`,
-        });
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to upload the dataset. Please try again.", {
-        description: file.name,
-      });
-    } finally {
-      setUploadingDataset(false);
-    }
-  };
+  useEffect(() => {
+    onBusyChange?.(sourceBusy);
+  }, [onBusyChange, sourceBusy]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+
+  function selectDataset(dataset: DatasetItem | null) {
+    onChange(
+      dataset?.latest_version
+        ? {
+            ...selection,
+            primary: dataset.latest_version,
+            primaryName: dataset.name,
+            validation: undefined,
+            validationName: undefined,
+          }
+        : {},
+    );
+  }
 
   return (
     <FieldGroup className="gap-4">
       <Field>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <FieldLabel htmlFor={`${id}-dataset`}>Dataset{required ? "" : " (optional)"}</FieldLabel>
-          {canUpload && (
-            <>
-              <input
-                ref={datasetInputRef}
-                type="file"
-                accept={datasetFileAccept(datasetTypes.types)}
-                className="hidden"
-                tabIndex={-1}
-                aria-hidden="true"
-                disabled={uploadingDataset || !datasetTypes.ready}
-                onChange={(event) => {
-                  const picked = event.target.files?.[0];
-                  event.target.value = "";
-                  void handleDatasetUpload(picked);
-                }}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={uploadingDataset || !datasetTypes.ready}
-                onClick={() => datasetInputRef.current?.click()}
-              >
-                {uploadingDataset ? <Spinner aria-hidden /> : <Upload className="size-3" aria-hidden />}
-                {uploadingDataset ? "Uploading…" : "Upload dataset"}
-              </Button>
-            </>
-          )}
-        </div>
+        <FieldLabel htmlFor={`${id}-dataset`}>Dataset{required ? "" : " (optional)"}</FieldLabel>
+
+        {canUpload && (
+          <StartRunDatasetSource projectId={projectId} onSelect={selectDataset} onBusyChange={setSourceBusy} />
+        )}
 
         <DatasetPickerDropdown
           id={`${id}-dataset`}
           projectId={projectId}
           selectedVersion={primary}
           selectedName={selection.primaryName}
-          placeholder="No dataset attached"
+          placeholder="Choose an existing project dataset"
           emptyOptionLabel={required ? undefined : "No dataset attached"}
-          disabled={uploadingDataset}
+          disabled={sourceBusy}
           required={required}
-          onSelect={(dataset) =>
-            onChange(
-              dataset?.latest_version
-                ? {
-                    ...selection,
-                    primary: dataset.latest_version,
-                    primaryName: dataset.name,
-                    validation: undefined,
-                    validationName: undefined,
-                  }
-                : {},
-            )
-          }
+          onSelect={selectDataset}
         />
 
         <FieldDescription>

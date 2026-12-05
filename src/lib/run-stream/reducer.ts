@@ -287,11 +287,21 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
         break;
       }
       case "search.progress": {
+        const stage = event.stage_key ? state.stages[event.stage_key] : undefined;
         const c = content(state, event, "search");
-        if (c) c.progress = { ...event.payload };
+        if (c) {
+          const entry = { ...event.payload };
+          c.progress = entry;
+          const idx = c.rounds.findIndex((item) => item.round === entry.round);
+          if (idx === -1) c.rounds.push(entry);
+          else c.rounds[idx] = entry;
+          c.rounds.sort((a, b) => a.round - b.round);
+        }
+        if (stage) stage.lastUpdatedSeq = event.seq;
         break;
       }
       case "read.progress": {
+        const stage = event.stage_key ? state.stages[event.stage_key] : undefined;
         const c = content(state, event, "read");
         if (!c) break;
         const p = event.payload;
@@ -311,12 +321,15 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
         }
         if (p.summary) next.summary = p.summary;
         c.progress = next;
+        if (stage) stage.lastUpdatedSeq = event.seq;
         break;
       }
       case "harness.activity": {
         const key = event.stage_key ?? state.currentStageKey;
-        const target = key ? state.stages[key]?.content : undefined;
+        const stage = key ? state.stages[key] : undefined;
+        const target = stage?.content;
         if (target && "activities" in target) upsert(target.activities, event.payload.item);
+        if (stage) stage.lastUpdatedSeq = event.seq;
         break;
       }
       case "harness.check": {
@@ -358,8 +371,10 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
         break;
       }
       case "screen.progress": {
+        const stage = event.stage_key ? state.stages[event.stage_key] : undefined;
         const c = content(state, event, "screen");
         if (c) c.progress = { ...event.payload };
+        if (stage) stage.lastUpdatedSeq = event.seq;
         break;
       }
       case "screen.scored": {

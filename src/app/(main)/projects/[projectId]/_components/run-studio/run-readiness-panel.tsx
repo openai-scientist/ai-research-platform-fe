@@ -26,7 +26,15 @@ export function focusReadinessPanel() {
  * What stands between the person and a run, next to the Start button: only the items that need action, one line each.
  * Nothing shows when nothing needs action; "ready" and "coming soon" items are left out.
  */
-export function RunReadinessPanel({ readiness, className }: { readiness: Readiness; className?: string }) {
+export function RunReadinessPanel({
+  readiness,
+  className,
+  onChooseDataset,
+}: {
+  readiness: Readiness;
+  className?: string;
+  onChooseDataset?: () => void;
+}) {
   const rows = readiness.rows.filter((row) => row.status === "blocked" || row.status === "attention");
   if (readiness.checking) {
     return (
@@ -78,17 +86,23 @@ export function RunReadinessPanel({ readiness, className }: { readiness: Readine
               </p>
               {row.actions.length > 0 && (
                 <div className="col-start-2 flex flex-wrap gap-2 sm:col-start-3">
-                  {row.actions.map((action, index) => (
-                    <Button
-                      key={action.href}
-                      asChild
-                      size="sm"
-                      variant={index === 0 && row.status === "blocked" ? "default" : "outline"}
-                      className="whitespace-nowrap"
-                    >
-                      <Link href={action.href}>{action.label}</Link>
+                  {row.id === "dataset" && onChooseDataset ? (
+                    <Button size="sm" variant="outline" onClick={onChooseDataset}>
+                      Choose dataset
                     </Button>
-                  ))}
+                  ) : (
+                    row.actions.map((action, index) => (
+                      <Button
+                        key={action.href}
+                        asChild
+                        size="sm"
+                        variant={index === 0 && row.status === "blocked" ? "default" : "outline"}
+                        className="whitespace-nowrap"
+                      >
+                        <Link href={action.href}>{action.label}</Link>
+                      </Button>
+                    ))
+                  )}
                 </div>
               )}
             </li>

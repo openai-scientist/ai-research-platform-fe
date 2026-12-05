@@ -21,7 +21,6 @@ import { Button } from "@/components/ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import type {
   AgentRole,
-  DebateStance,
   DebateTurn,
   Hypothesis,
   NoveltyCheck,
@@ -750,6 +749,11 @@ function HypothesisCard({
     wasChecked.current = checked;
   }, [checked, live]);
 
+  const gapText = (h.gap || "").trim();
+  const isLongGap = gapText.length > 14;
+  const subQuestion = (h.sub_question || "").trim();
+  const prediction = (h.prediction || "").trim();
+
   const parts = [
     {
       n: 1,
@@ -763,12 +767,24 @@ function HypothesisCard({
     {
       n: 2,
       label: "Why it's new",
-      body: (
+      body: isLongGap ? (
+        <div className="flex flex-col gap-1.5">
+          <span className="inline-flex max-w-full items-start gap-1.5 rounded-md bg-amber-500/12 px-2 py-1 font-medium text-[11px] leading-snug text-amber-800 dark:text-amber-300">
+            <Lightbulb className="mt-0.5 size-3 shrink-0" />
+            <span className="min-w-0 break-words">{gapText}</span>
+          </span>
+          <p className="leading-snug">
+            <CitedText text={h.novelty} />
+          </p>
+        </div>
+      ) : (
         <p className="leading-snug">
-          <b className="mr-1.5 inline-flex h-[18px] items-center gap-0.5 rounded bg-amber-500/15 px-1 align-[1px] font-mono font-semibold text-[10.5px] text-amber-800 dark:text-amber-300">
-            <Lightbulb className="size-2.5" />
-            {h.gap}
-          </b>
+          {gapText && (
+            <b className="mr-1.5 inline-flex h-[18px] items-center gap-0.5 rounded bg-amber-500/15 px-1 align-[1px] font-mono font-semibold text-[10.5px] text-amber-800 dark:text-amber-300">
+              <Lightbulb className="size-2.5" />
+              {gapText}
+            </b>
+          )}
           <CitedText text={h.novelty} />
         </p>
       ),
@@ -843,10 +859,21 @@ function HypothesisCard({
         >
           {h.id}
         </motion.span>
-        <span className="text-muted-foreground text-xs">
-          answers <b className="font-mono text-foreground">{h.sub_question}</b> · predicts{" "}
-          <b className="font-mono text-foreground">{h.prediction}</b>
-        </span>
+        {(subQuestion || prediction) && (
+          <span className="text-muted-foreground text-xs">
+            {subQuestion && (
+              <>
+                answers <b className="font-mono text-foreground">{subQuestion}</b>
+              </>
+            )}
+            {subQuestion && prediction && " · "}
+            {prediction && (
+              <>
+                {subQuestion ? "predicts" : "Predicts"} <b className="font-mono text-foreground">{prediction}</b>
+              </>
+            )}
+          </span>
+        )}
         {tensions.map((t, i) => (
           <SettlesBadge key={t.id} tension={t} delay={fresh ? 0.2 + i * 0.08 : null} />
         ))}
@@ -996,11 +1023,17 @@ function DraftingHypothesisSlot({
         </span>
       </header>
       <div className="flex items-start gap-2 text-xs">
-        <AgentAvatar agent={actor} size="sm" className="mt-0.5 shrink-0" />
+        {actor === "code" ? (
+          <span className="mt-0.5 inline-flex h-5 shrink-0 items-center rounded-md bg-muted px-1.5 font-mono text-[10px] text-muted-foreground">
+            Code
+          </span>
+        ) : (
+          <AgentAvatar agent={actor} size="sm" className="mt-0.5 shrink-0" />
+        )}
         <div className="min-w-0 flex-1">
           <p className="leading-relaxed text-muted-foreground">
-            <b className={cn("font-medium", agentMeta.text)}>{agentMeta.name}</b>{" "}
-            {(parsed.summary?.trim() ? parsed.summary : null) ??
+            {actor !== "code" && <b className={cn("font-medium", agentMeta.text)}>{agentMeta.name} </b>}
+            {(parsed.summary.trim() ? parsed.summary : null) ??
               (statusLine?.trim() ? statusLine : null) ??
               "Synthesizing evidence into the next testable hypothesis."}
           </p>
@@ -1066,7 +1099,7 @@ export function HypothesizeScene({
   const artifacts = useLogosHypothesisArtifacts(
     session.projectId,
     session.runId,
-    currentWorkflow && ["COMPLETED", "ACCEPTED"].includes(hypothesisStatus ?? ""),
+    currentWorkflow && !data.order.length && ["COMPLETED", "ACCEPTED"].includes(hypothesisStatus ?? ""),
   );
   const editing = dropMode && (live || (state.gate?.kind === "hypotheses" && stageKey === latest));
   const keepable = editing && state.gate?.kind === "hypotheses" ? (state.gate.keepable ?? []) : [];
@@ -1193,14 +1226,14 @@ export function HypothesizeScene({
         )}
         {showLiveDraftSlot && openDraftCheck && (
           <DraftingHypothesisSlot
-            nextIndex={data.proposals.length + 1}
+            nextIndex={data.proposals.filter((p) => p.status === "accepted").length + 1}
             check={openDraftCheck}
             actor={activeThinkingActor}
             statusLine={activeThinkingLine}
           />
         )}
-        <LiveProposalsPane proposals={data.proposals} live={live} />
-        <HarnessCheckStrip checks={data.checks} live={live} />
+        {live && <LiveProposalsPane proposals={data.proposals} live={live} />}
+        {live && <HarnessCheckStrip checks={data.checks} live={live} />}
         <HarnessActivityFeed activities={data.activities} live={live} />
         {notes.map((n) => (
           <SceneNote
@@ -1226,7 +1259,7 @@ export function HypothesizeScene({
         />
       )}
       {/* The three lanes stand from the start; the turns fill in below them. */}
-      {data.turns.length || !drafts.length ? (
+      {data.turns.length > 0 || (!drafts.length && !currentWorkflow) ? (
         <Pane title="Debate" aside={debateAside(data.turns, threads.filter((t) => t.id !== VERDICT_THREAD).length)}>
           <div className="mb-4 grid gap-2 sm:grid-cols-3">
             {LANES.map((lane) => {
@@ -1493,7 +1526,7 @@ export function HypothesizeScene({
           note={n.note}
         />
       ))}
-      <HarnessCheckStrip checks={data.checks} live={live} />
+      {live && <HarnessCheckStrip checks={data.checks} live={live} />}
       <HarnessActivityFeed activities={data.activities} live={live} />
       <AgentCursor
         agent={live ? agent : null}
@@ -1501,17 +1534,6 @@ export function HypothesizeScene({
         target={target}
         version={`${data.turns.length}-${drafts.length}-${checkedDrafts.length}-${set.length}-${findings.length}`}
       />
-      {currentPublishedStage && (artifacts.hasHypothesisArtifact || artifacts.loading || artifacts.listFailed) && (
-        <LogosHypothesisOutput
-          artifacts={artifacts.artifacts}
-          hasHypothesisArtifact={artifacts.hasHypothesisArtifact}
-          available={artifacts.available}
-          failed={artifacts.failed}
-          listFailed={artifacts.listFailed}
-          loading={artifacts.loading}
-          mode={session.interactionMode}
-        />
-      )}
     </div>
   );
 }

@@ -85,6 +85,7 @@ function TopicComposer({
 }) {
   const draft = useTopicDraft("composer", defaultFields);
   const data = useStartRunData();
+  const datasetSource = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [starting, setStarting] = useState(false);
   const stops = stopsFor(mode);
@@ -134,13 +135,16 @@ function TopicComposer({
             />
           )}
           <IntentInput draft={draft} />
-          <StartRunData
-            projectId={projectId}
-            selection={data.selection}
-            required={draft.kind === "explore_dataset"}
-            canUpload={canWrite}
-            onChange={data.setSelection}
-          />
+          <div ref={datasetSource} className="min-w-0">
+            <StartRunData
+              projectId={projectId}
+              selection={data.selection}
+              required={draft.kind === "explore_dataset"}
+              canUpload={canWrite}
+              onChange={data.setSelection}
+              onBusyChange={data.setBusy}
+            />
+          </div>
           <CaseDetailsInput draft={draft}>
             {data.selection.primary && (
               <StartRunDataDetails projectId={projectId} selection={data.selection} onChange={data.setSelection} />
@@ -152,7 +156,16 @@ function TopicComposer({
           <p className="text-muted-foreground text-xs leading-relaxed">{MODES[mode].line}</p>
         </RunPath>
       </div>
-      <RunReadinessPanel readiness={readiness} className="rounded-none border-x-0 border-b-0" />
+      <RunReadinessPanel
+        readiness={readiness}
+        className="rounded-none border-x-0 border-b-0"
+        onChooseDataset={() => {
+          datasetSource.current?.scrollIntoView({ block: "center", behavior: "instant" });
+          datasetSource.current
+            ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+            ?.focus({ preventScroll: true });
+        }}
+      />
       <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/40 px-5 py-3.5 md:px-6">
         <span className="flex items-center gap-2 text-muted-foreground text-sm">
           <Flag className="size-3.5 fill-amber-500/30 text-amber-600 dark:text-amber-400" />
@@ -160,7 +173,7 @@ function TopicComposer({
         </span>
         <span className="flex flex-wrap items-center gap-2.5 max-sm:w-full max-sm:justify-between">
           <span className="xl:hidden">{modes}</span>
-          <Button ref={button} disabled={!canWrite || starting || !readiness.canStart} onClick={start}>
+          <Button ref={button} disabled={!canWrite || starting || data.busy || !readiness.canStart} onClick={start}>
             <Play />
             {starting ? "Starting…" : "Start research run"}
           </Button>

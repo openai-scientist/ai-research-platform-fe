@@ -1,43 +1,13 @@
 import type { PipelineEnvelope } from "./pipeline-adapter";
 
-export type ScreenKey =
-  | "sources"
-  | "profile"
-  | "split"
-  | "blanks"
-  | "card"
-  | "labels"
-  | "screening"
-  | "repairs"
-  | "roles"
-  | "review";
+export type ScreenKey = "intake" | "roles" | "review";
 
-const SCREEN_ORDER: readonly ScreenKey[] = [
-  "sources",
-  "profile",
-  "split",
-  "blanks",
-  "card",
-  "labels",
-  "screening",
-  "repairs",
-  "roles",
-  "review",
-];
+const SCREEN_ORDER: readonly ScreenKey[] = ["intake", "roles", "review"];
 
 type ItemState = "red" | "green" | "not_applicable" | "needs_you";
 type Item = { key: string; state: ItemState; reason?: string; screen: ScreenKey; seq: number };
 
-function hasOpenRepairs(items: Record<string, Item>) {
-  return Object.values(items).some(
-    (item) => item.screen === "repairs" && (item.state === "red" || item.state === "needs_you"),
-  );
-}
-
-function advanceScreen(current: ScreenKey, candidate: ScreenKey, items?: Record<string, Item>): ScreenKey {
-  if (items && current === "repairs" && candidate === "roles" && hasOpenRepairs(items)) {
-    return current;
-  }
+function advanceScreen(current: ScreenKey, candidate: ScreenKey): ScreenKey {
   return SCREEN_ORDER.indexOf(candidate) > SCREEN_ORDER.indexOf(current) ? candidate : current;
 }
 export type DatasetMode = "light" | "auto";
@@ -142,61 +112,62 @@ export type DatasetActivityMilestone = {
 };
 
 const screensByItem: Record<string, ScreenKey> = {
-  sources: "sources",
-  source_attributes: "sources",
-  set_source_attributes: "sources",
-  search_public_data: "sources",
-  public_data: "sources",
-  project_brief: "sources",
-  table_model: "sources",
-  prelude_intent: "sources",
-  prelude_sources: "sources",
-  read: "sources",
-  profile: "profile",
-  profile_quality: "profile",
-  survey: "profile",
-  quality: "profile",
-  anomalies: "profile",
-  split: "split",
-  open_split: "split",
-  split_balance: "split",
-  missingness: "blanks",
-  missing: "blanks",
-  blanks: "blanks",
-  card: "card",
-  data_card: "card",
-  dictionary: "card",
-  documents: "card",
-  read_document: "card",
-  description: "card",
-  describing: "card",
-  describe: "card",
-  describe_columns: "card",
-  documentation: "card",
-  provenance: "card",
-  labels: "labels",
-  text_variants: "labels",
-  label_groups: "labels",
-  order_encodings: "labels",
-  harmonisation: "labels",
-  harmonise: "labels",
-  variants: "labels",
-  confirm_codes: "labels",
-  confirm_provenance: "labels",
-  confirmations: "labels",
-  screening: "screening",
-  review_profile: "screening",
-  apply: "screening",
-  data_checks: "screening",
-  propose_check: "screening",
-  checks: "screening",
-  cleaning: "repairs",
-  cleaning_recipe: "repairs",
-  record_no_rule: "repairs",
-  work: "repairs",
-  repair: "repairs",
-  investigation: "repairs",
-  gap_search: "repairs",
+  intake: "intake",
+  sources: "intake",
+  source_attributes: "intake",
+  set_source_attributes: "intake",
+  search_public_data: "intake",
+  public_data: "intake",
+  project_brief: "intake",
+  table_model: "intake",
+  prelude_intent: "intake",
+  prelude_sources: "intake",
+  read: "intake",
+  profile: "intake",
+  profile_quality: "intake",
+  survey: "intake",
+  quality: "intake",
+  anomalies: "intake",
+  split: "intake",
+  open_split: "intake",
+  split_balance: "intake",
+  missingness: "intake",
+  missing: "intake",
+  blanks: "intake",
+  card: "intake",
+  data_card: "intake",
+  dictionary: "intake",
+  documents: "intake",
+  read_document: "intake",
+  description: "intake",
+  describing: "intake",
+  describe: "intake",
+  describe_columns: "intake",
+  documentation: "intake",
+  provenance: "intake",
+  labels: "intake",
+  text_variants: "intake",
+  label_groups: "intake",
+  order_encodings: "intake",
+  harmonisation: "intake",
+  harmonise: "intake",
+  variants: "intake",
+  confirm_codes: "intake",
+  confirm_provenance: "intake",
+  confirmations: "intake",
+  screening: "intake",
+  review_profile: "intake",
+  apply: "intake",
+  data_checks: "intake",
+  propose_check: "intake",
+  checks: "intake",
+  cleaning: "roles",
+  cleaning_recipe: "roles",
+  record_no_rule: "roles",
+  work: "roles",
+  repair: "roles",
+  investigation: "roles",
+  gap_search: "roles",
   roles: "roles",
   question_map: "roles",
   map_question: "roles",
@@ -247,7 +218,7 @@ function eventScreen(event: PipelineEnvelope, fallback: ScreenKey): ScreenKey {
   const { type, payload } = event;
   if (type.startsWith("review.") || type === "dataset.review" || type === "run.published") return "review";
   if (type === "dataset.span" && payload.kind === "review") return "review";
-  if (type === "artifact.delivered" && payload.primary) return "card";
+  if (type === "artifact.delivered" && payload.primary) return "intake";
   return (
     knownScreen(payload.screen) ??
     knownScreen(payload.key) ??
@@ -299,7 +270,7 @@ export function emptyDataset(stage?: {
   step_key?: string | null;
   open_gate?: unknown;
 }) {
-  const screen = knownScreen(stage?.step_key) ?? "sources";
+  const screen = knownScreen(stage?.step_key) ?? "intake";
   return {
     stageId: stage?.stage_run_id,
     status: stage?.status,
@@ -511,12 +482,12 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
       return { ...next, status, gate: status && decisiveStatuses.has(status) ? null : next.gate };
     }
     case "run.step_changed": {
-      const current = event.step_key === "work" ? next.current : advanceScreen(next.current, screen, next.items);
+      const current = event.step_key === "work" ? next.current : advanceScreen(next.current, screen);
       return { ...next, current, startedScreens: { ...next.startedScreens, [current]: true } };
     }
     case "dataset.progress": {
       const done = payload.state === "done";
-      const current = advanceScreen(next.current, screen, next.items);
+      const current = advanceScreen(next.current, screen);
       return {
         ...next,
         current,
@@ -532,14 +503,8 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
         ...next.items,
         [key]: { key, state: payload.state as ItemState, reason: string(payload.reason), screen, seq: event.seq },
       };
-      const repairsJustCleared =
-        next.current === "repairs" &&
-        screen === "repairs" &&
-        !hasOpenRepairs(updatedItems) &&
-        Boolean(next.startedScreens.roles);
       return {
         ...next,
-        current: repairsJustCleared ? "roles" : next.current,
         items: updatedItems,
         startedScreens:
           payload.state === "not_applicable" ? next.startedScreens : { ...next.startedScreens, [screen]: true },
@@ -567,15 +532,13 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
         ...(Object.keys(record(rawPatch.story)).length ? { story: record(rawPatch.story) } : {}),
         ...(Object.keys(record(rawPatch.findings)).length ? { findings: record(rawPatch.findings) } : {}),
       };
-      const hasMissingMap = records(patch.story?.figures).some((figure) => string(figure.kind) === "missing_map");
       const startedScreens = {
         ...next.startedScreens,
         [viewScreen]: true,
-        ...(hasMissingMap ? { blanks: true } : {}),
       };
       return {
         ...next,
-        current: advanceScreen(next.current, viewScreen, next.items),
+        current: advanceScreen(next.current, viewScreen),
         startedScreens,
         liveViews: [
           ...next.liveViews.slice(-79),
@@ -587,7 +550,7 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
     case "dataset.scan":
       return {
         ...next,
-        current: advanceScreen(next.current, screen, next.items),
+        current: advanceScreen(next.current, screen),
         startedScreens: { ...next.startedScreens, [screen]: true },
       };
     case "dataset.agent.turn":

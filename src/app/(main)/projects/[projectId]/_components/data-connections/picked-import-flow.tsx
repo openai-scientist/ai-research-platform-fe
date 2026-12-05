@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 
 import { useConnectionActions } from "@/hooks/use-data-connections";
+import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
 
 import type { WorkspaceProps } from "../workspace-ui";
 import { ConnectionFlow } from "./connection-flow";
@@ -18,10 +19,12 @@ export function PickedImportFlow({
   picked,
   backLabel,
   onClose,
+  onComplete,
 }: Pick<WorkspaceProps, "project" | "canWrite"> & {
   picked: GoogleSelectionResult;
   backLabel: string;
   onClose: () => void;
+  onComplete?: (dataset: DatasetItem) => void;
 }) {
   const router = useRouter();
   const actions = useConnectionActions(project.id);
@@ -39,7 +42,8 @@ export function PickedImportFlow({
       }}
       onComplete={(dataset) => {
         onClose();
-        router.push(`/projects/${project.id}/datasets/${dataset.id}`);
+        if (onComplete) onComplete(dataset);
+        else router.push(`/projects/${project.id}/datasets/${dataset.id}`);
       }}
     />
   );
