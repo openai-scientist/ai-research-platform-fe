@@ -14,11 +14,13 @@ import { AgentCursor, PulseDot } from "../run-bits";
 import { useReveal, WorkspaceContext } from "../workspace-context";
 import { HarnessActivityFeed, HarnessCheckStrip, sourceDisplayName } from "./harness-live-panel";
 import { Pane, Placeholder, TypeText } from "./scene-ui";
+import { DataCardToProtocolBridge } from "./search-protocol-bridge";
 
 const SOURCE_TONE: Record<string, string> = {
   openalex: "bg-cyan-600",
   s2: "bg-blue-600",
   semantic_scholar: "bg-blue-600",
+  crossref: "bg-amber-600",
   arxiv: "bg-rose-600",
 };
 
@@ -104,7 +106,6 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
   const mergedRecords = data.merged.reduce((n, m) => n + m.records.length - 1, 0);
   const repeats = data.collected?.repeats;
   const shownMerged = allMerged ? data.merged : data.merged.slice(0, MERGED_SHOWN);
-  const lastCell = sent[sent.length - 1];
   const order = data.sources.map((s) => s.name);
   const bySourceOrder = (records: SearchContent["merged"][number]["records"]) =>
     [...records].sort((a, b) => order.indexOf(a.source) - order.indexOf(b.source));
@@ -115,16 +116,18 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
     .map((s) => sourceTrouble(s.name, data.collected?.per_source?.[s.id]))
     .filter((t): t is string => Boolean(t));
   const merging = data.merged.length > 0 || Boolean(data.collected);
+  const workspace = useContext(WorkspaceContext);
+  const hasLegacyScope = Boolean(workspace?.state.stages.scope);
+  const screenStageContent = workspace?.state.stages.screen?.content;
+  const criteriaRules = screenStageContent?.stage === "screen" ? (screenStageContent.criteria?.rules ?? []) : [];
   // A shortlist you rejected sends the run back here; the new search replaces the old one on this screen.
-  const again = (useContext(WorkspaceContext)?.state.decisions ?? []).filter(
-    (d) => d.gateKind === "screen" && d.option === "reject",
-  );
+  const again = (workspace?.state.decisions ?? []).filter((d) => d.gateKind === "screen" && d.option === "reject");
   const lastAgain = again.at(-1);
 
-  let target: string | null = data.queries.length ? `query:${data.queries[data.queries.length - 1].id}` : null;
-  if (lastCell) target = `cell:${lastCell}`;
-  if (shownMerged.length) target = `merged:${shownMerged.length - 1}`;
-  if (data.collected) target = "files";
+  const planningQueryTarget: string | null =
+    hasLegacyScope && sent.length === 0 && data.queries.length
+      ? `query:${data.queries[data.queries.length - 1].id}`
+      : null;
 
   const harnessOnly =
     !data.strategies.length &&
@@ -132,23 +135,53 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
     (Boolean(data.progress) || data.activities.length > 0 || data.checks.length > 0);
 
   if (harnessOnly) {
+    const rounds = data.rounds.length > 0 ? data.rounds : data.progress ? [data.progress] : [];
+    const totalQueries = rounds.reduce((sum, item) => sum + item.queries, 0);
+    const allSources = [...new Set(rounds.flatMap((item) => item.sources))];
     return (
       <div ref={scene} className="relative flex flex-col gap-4">
-        {data.progress && (
+        {!hasLegacyScope && <DataCardToProtocolBridge data={data} criteriaRules={criteriaRules} live={live} />}
+        {rounds.length > 0 && (
           <Pane
             title="Literature search"
-            aside={`Round ${data.progress.round} · ${data.progress.queries} ${data.progress.queries === 1 ? "query" : "queries"}`}
+            aside={
+              rounds.length > 1
+                ? `${rounds.length} rounds · ${totalQueries} ${totalQueries === 1 ? "query" : "queries"}`
+                : `Round ${rounds[0].round} · ${rounds[0].queries} ${rounds[0].queries === 1 ? "query" : "queries"}`
+            }
           >
             <div className="flex flex-col gap-3">
-              {data.progress.summary && (
-                <p className="flex items-center gap-2 text-sm leading-relaxed">
-                  {live && <PulseDot className="bg-cyan-500" />}
-                  <span>{data.progress.summary}</span>
-                </p>
+              {rounds.length > 1 ? (
+                <ol className="flex flex-col divide-y">
+                  {rounds.map((round, index) => {
+                    const isLatest = index === rounds.length - 1;
+                    return (
+                      <li key={round.round} className="flex flex-col gap-1.5 py-2.5 first:pt-0 last:pb-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 font-mono font-semibold text-[10.5px] text-foreground">
+                            R{round.round}
+                          </span>
+                          <span className="font-mono text-muted-foreground tabular-nums">
+                            {round.queries} {round.queries === 1 ? "query" : "queries"}
+                          </span>
+                          {isLatest && live && <PulseDot className="bg-cyan-500" />}
+                        </div>
+                        {round.summary && <p className="text-sm leading-relaxed">{round.summary}</p>}
+                      </li>
+                    );
+                  })}
+                </ol>
+              ) : (
+                rounds[0].summary && (
+                  <p className="flex items-center gap-2 text-sm leading-relaxed">
+                    {live && <PulseDot className="bg-cyan-500" />}
+                    <span>{rounds[0].summary}</span>
+                  </p>
+                )
               )}
-              {data.progress.sources.length > 0 && (
+              {allSources.length > 0 && (
                 <ul className="flex flex-wrap gap-2">
-                  {data.progress.sources.map((src) => (
+                  {allSources.map((src) => (
                     <li
                       key={src}
                       className="inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2.5 py-1 font-medium text-xs ring-1 ring-foreground/10"
@@ -186,76 +219,87 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
           </span>
         </p>
       )}
-      <div className={cn("grid gap-4", angles === 4 ? "lg:grid-cols-2" : "lg:grid-cols-3")}>
-        {data.strategies.map((strategy, si) => {
-          const queries = data.queries.filter((q) => q.strategy_id === strategy.id);
-          return (
-            <motion.section
-              key={strategy.id}
-              initial={live ? { opacity: 0, y: 10 } : false}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-              className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
-            >
-              <header className="flex items-start gap-2 text-sm">
-                <b className="inline-flex h-5 shrink-0 items-center rounded-md bg-cyan-500/12 px-1.5 font-mono font-semibold text-[11px] text-cyan-700 dark:text-cyan-300">
-                  {strategy.id}
-                </b>
-                <b className="min-w-0 text-pretty font-semibold leading-5">{titleOf(strategy.title)}</b>
-                <span className="ml-auto shrink-0 whitespace-nowrap text-[11px] text-muted-foreground leading-5">
-                  angle {si + 1} of {angles}
-                </span>
-              </header>
-              <p className="-mt-1 text-muted-foreground text-xs">{strategy.why}</p>
-              <ul className="flex flex-col gap-1.5">
-                {queries.map((q) => (
-                  <motion.li
-                    key={q.id}
-                    data-cursor={`query:${q.id}`}
-                    initial={live ? { opacity: 0, x: -6 } : false}
-                    animate={{ opacity: 1, x: 0 }}
-                    className="flex items-center gap-2.5 rounded-lg bg-muted/60 px-2.5 py-1.5"
-                  >
-                    <TypeText
-                      text={q.text}
-                      live={live}
-                      speed={70}
-                      className="min-w-0 flex-1 truncate font-mono text-xs"
-                    />
-                    <WordMeter words={q.text.split(" ").length} />
-                  </motion.li>
-                ))}
-              </ul>
-              <span className="mt-auto flex items-center gap-1.5 border-t pt-2 text-[11px] text-muted-foreground">
-                {queries.length} {queries.length === 1 ? "query" : "queries"}
-                {queries.length > 0 && queries.every((q) => q.text.split(" ").length <= 6) && (
-                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
-                    <Check className="size-3" />
-                    all short enough
+      {!hasLegacyScope ? (
+        <DataCardToProtocolBridge data={data} criteriaRules={criteriaRules} live={live} />
+      ) : (
+        <div className={cn("grid gap-4", angles === 4 ? "lg:grid-cols-2" : "lg:grid-cols-3")}>
+          {data.strategies.map((strategy, si) => {
+            const queries = data.queries.filter((q) => q.strategy_id === strategy.id);
+            return (
+              <motion.section
+                key={strategy.id}
+                initial={live ? { opacity: 0, y: 10 } : false}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+                className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
+              >
+                <header className="flex items-start gap-2 text-sm">
+                  <b className="inline-flex h-5 shrink-0 items-center rounded-md bg-cyan-500/12 px-1.5 font-mono font-semibold text-[11px] text-cyan-700 dark:text-cyan-300">
+                    {strategy.id}
+                  </b>
+                  <b className="min-w-0 text-pretty font-semibold leading-5">{titleOf(strategy.title)}</b>
+                  <span className="ml-auto shrink-0 whitespace-nowrap text-[11px] text-muted-foreground leading-5">
+                    angle {si + 1} of {angles}
                   </span>
-                )}
-              </span>
-            </motion.section>
-          );
-        })}
-        {data.strategies.length > 0 &&
-          data.strategies.length < angles &&
-          Array.from({ length: angles - data.strategies.length }, (_, i) => (
-            <Placeholder key={`angle-${data.strategies.length + i}`} className="h-full">
-              Angle {data.strategies.length + i + 1} of {angles}
-            </Placeholder>
-          ))}
-        {!data.strategies.length && (
-          <Placeholder className="lg:col-span-3">Search angles are planned first</Placeholder>
-        )}
-      </div>
+                </header>
+                <p className="-mt-1 text-muted-foreground text-xs">{strategy.why}</p>
+                <ul className="flex flex-col gap-1.5">
+                  {queries.map((q) => (
+                    <motion.li
+                      key={q.id}
+                      data-cursor={`query:${q.id}`}
+                      initial={live ? { opacity: 0, x: -6 } : false}
+                      animate={{ opacity: 1, x: 0 }}
+                      className="flex items-center gap-2.5 rounded-lg bg-muted/60 px-2.5 py-1.5"
+                    >
+                      <TypeText
+                        text={q.text}
+                        live={live}
+                        speed={70}
+                        className="min-w-0 flex-1 truncate font-mono text-xs"
+                      />
+                      <WordMeter words={q.text.split(" ").length} />
+                    </motion.li>
+                  ))}
+                </ul>
+                <span className="mt-auto flex items-center gap-1.5 border-t pt-2 text-[11px] text-muted-foreground">
+                  {queries.length} {queries.length === 1 ? "query" : "queries"}
+                  {queries.length > 0 && queries.every((q) => q.text.split(" ").length <= 6) && (
+                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                      <Check className="size-3" />
+                      all short enough
+                    </span>
+                  )}
+                </span>
+              </motion.section>
+            );
+          })}
+          {data.strategies.length > 0 &&
+            data.strategies.length < angles &&
+            Array.from({ length: angles - data.strategies.length }, (_, i) => (
+              <Placeholder key={`angle-${data.strategies.length + i}`} className="h-full">
+                Angle {data.strategies.length + i + 1} of {angles}
+              </Placeholder>
+            ))}
+          {!data.strategies.length && (
+            <Placeholder className="lg:col-span-3">Search angles are planned first</Placeholder>
+          )}
+        </div>
+      )}
 
       <div className={cn("grid gap-4", merging && "xl:grid-cols-[minmax(0,1.5fr)_minmax(300px,1fr)]")}>
         <div ref={collectRef} className="flex min-w-0 flex-col gap-4">
           {data.sources.length ? (
             <Pane
-              title="Collecting"
-              aside={`${(data.delayMs / 1000).toFixed(1)} s between requests, to respect each source · ${sent.length} of ${total} sent`}
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <span>Collecting across databases</span>
+                  <span className="rounded bg-muted px-1.5 py-px font-mono font-normal text-[10.5px] text-muted-foreground">
+                    Code
+                  </span>
+                </span>
+              }
+              aside={`${(data.delayMs / 1000).toFixed(1)} s between requests · ${sent.length} of ${total} sent`}
               className={data.collected ? undefined : "flex-1"}
             >
               <div className="mb-3 flex h-2.5 items-center gap-1" aria-hidden>
@@ -502,12 +546,14 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
           )}
         </div>
       </div>
-      <AgentCursor
-        agent={live ? "librarian" : null}
-        container={scene}
-        target={target}
-        version={`${data.queries.length}-${sent.length}-${data.merged.length}`}
-      />
+      {planningQueryTarget && (
+        <AgentCursor
+          agent={live ? "librarian" : null}
+          container={scene}
+          target={planningQueryTarget}
+          version={`${data.queries.length}`}
+        />
+      )}
     </div>
   );
 }

@@ -16,6 +16,7 @@ import {
 import { type DatasetActivity, record, records, string, strings, words } from "@/lib/run-stream/dataset-model";
 
 import { AgentCursor, PulseDot } from "../run-bits";
+import { useSceneAutoPlay } from "../use-scene-auto-play";
 import { BOX_TYPES, type Box, type BoxNode, Diagram, type LinkEdge, sides } from "../writing/flow";
 import { DataTable, Pane, Signal } from "./scene-ui";
 import { fitnessVerdictTone } from "./semantics";
@@ -117,6 +118,7 @@ function RelationshipNode({
   fresh = false,
   highlighted = false,
   reducedMotion = false,
+  compact = false,
 }: {
   title: string;
   detail?: string;
@@ -126,6 +128,7 @@ function RelationshipNode({
   fresh?: boolean;
   highlighted?: boolean;
   reducedMotion?: boolean;
+  compact?: boolean;
 }) {
   return (
     <motion.div
@@ -134,7 +137,8 @@ function RelationshipNode({
       animate={{ opacity: 1, scale: 1, y: 0 }}
       transition={{ duration: reducedMotion ? 0 : 0.34, ease: [0.16, 1, 0.3, 1] }}
       className={cn(
-        "flex h-[76px] w-full min-w-0 flex-col justify-center gap-1 rounded-lg border px-3 py-2 transition-shadow duration-300",
+        "flex w-full min-w-0 flex-col justify-center gap-0.5 rounded-lg border px-3 py-1.5 transition-shadow duration-300",
+        compact ? "h-[68px]" : "h-[76px] gap-1 py-2",
         tone,
         highlighted && "shadow-md ring-2 ring-sky-500/60",
       )}
@@ -152,14 +156,24 @@ function RelationshipNode({
 export function RolesDiagram({
   artifacts,
   active = false,
+  paused = false,
   reducedMotion = false,
   follow = true,
+  stageId,
+  compact = false,
+  highlightedColumn = null,
+  replaySignal = 0,
 }: {
   artifacts: DatasetArtifacts;
   events?: DatasetActivity[];
   active?: boolean;
+  paused?: boolean;
   reducedMotion?: boolean;
   follow?: boolean;
+  stageId?: string;
+  compact?: boolean;
+  highlightedColumn?: string | null;
+  replaySignal?: number;
 }) {
   const map = records(artifacts.snapshot.question_map);
   const pairs = records(artifacts.snapshot.pair_fitness);
@@ -197,22 +211,33 @@ export function RolesDiagram({
   }, [pairs]);
 
   const totalSteps = rows.length * 2 + (pairCount > 0 ? 1 : 0);
-  const graphSignature = `${rows.map((r) => `${r.kind}:${r.column ?? "gap"}`).join("|")}:${pairCount}`;
+  const graphSignature = `${stageId ?? ""}:${rows.map((r) => `${r.kind}:${r.column ?? "gap"}`).join("|")}:${pairCount}`;
+  const autoPlay = useSceneAutoPlay(
+    `dataset-roles:${stageId ?? "roles"}`,
+    active,
+    rows.length > 0,
+    reducedMotion,
+    completedRoleGraphs.has(graphSignature),
+  );
 
   // Step-by-step drawing state: 1..totalSteps while drawing, >= totalSteps when complete.
   const [drawStep, setDrawStep] = useState<number>(() =>
-    reducedMotion || !active || completedRoleGraphs.has(graphSignature) ? totalSteps : 1,
+    !autoPlay || completedRoleGraphs.has(graphSignature) ? totalSteps : 1,
   );
   const [replayNonce, setReplayNonce] = useState(0);
+  const automaticDraw = useRef({ key: stageId, steps: totalSteps });
+  if (automaticDraw.current.key !== stageId || automaticDraw.current.steps === 0) {
+    automaticDraw.current = { key: stageId, steps: totalSteps };
+  }
+  const playbackSteps = replayNonce > 0 ? totalSteps : Math.min(totalSteps, automaticDraw.current.steps);
   const animatedSignature = useRef<string | null>(completedRoleGraphs.has(graphSignature) ? graphSignature : null);
   const diagramHostRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!rows.length) {
-      setDrawStep(0);
       return;
     }
-    if (reducedMotion || completedRoleGraphs.has(graphSignature)) {
+    if (reducedMotion || (!autoPlay && replayNonce === 0) || completedRoleGraphs.has(graphSignature)) {
       animatedSignature.current = graphSignature;
       completedRoleGraphs.add(graphSignature);
       setDrawStep(totalSteps);
@@ -220,21 +245,22 @@ export function RolesDiagram({
     }
     // Start progressive drawing once when a live graph first arrives (or when the user clicks Replay).
     if (animatedSignature.current !== graphSignature) {
+      const firstGraph = animatedSignature.current === null;
       animatedSignature.current = graphSignature;
-      setDrawStep(active ? 1 : totalSteps);
-      if (!active) completedRoleGraphs.add(graphSignature);
+      setDrawStep((current) => (firstGraph ? 1 : Math.min(Math.max(current, 1), totalSteps)));
     }
-  }, [active, graphSignature, reducedMotion, rows.length, totalSteps]);
+  }, [autoPlay, graphSignature, reducedMotion, replayNonce, rows.length, totalSteps]);
 
-  const isDrawing = totalSteps > 0 && drawStep > 0 && drawStep < totalSteps && !reducedMotion;
+  const isDrawing =
+    (autoPlay || replayNonce > 0) && playbackSteps > 0 && drawStep > 0 && drawStep < playbackSteps && !reducedMotion;
   const drawStepRef = useRef(drawStep);
   drawStepRef.current = drawStep;
 
   useEffect(() => {
-    if (totalSteps > 0 && drawStep >= totalSteps && graphSignature) {
+    if (playbackSteps > 0 && drawStep >= playbackSteps && graphSignature) {
       completedRoleGraphs.add(graphSignature);
     }
-  }, [drawStep, graphSignature, totalSteps]);
+  }, [drawStep, graphSignature, playbackSteps]);
 
   useEffect(() => {
     return () => {
@@ -244,18 +270,30 @@ export function RolesDiagram({
     };
   }, [graphSignature]);
 
+  const lastReplaySignal = useRef(replaySignal);
+  useEffect(() => {
+    if (replaySignal === lastReplaySignal.current) return;
+    lastReplaySignal.current = replaySignal;
+    if (reducedMotion || !rows.length) return;
+    completedRoleGraphs.delete(graphSignature);
+    setReplayNonce((n) => n + 1);
+    setDrawStep(1);
+  }, [graphSignature, reducedMotion, replaySignal, rows.length]);
+
   useEffect(() => {
     void replayNonce;
     if (!isDrawing) return;
+    if (paused && replayNonce === 0) return;
     const isRequirementBeat = drawStep % 2 === 1 && drawStep <= rows.length * 2;
     const delay = isRequirementBeat ? REQ_DRAW_MS : TARGET_DRAW_MS;
     const timer = window.setTimeout(() => {
-      setDrawStep((current) => Math.min(totalSteps, current + 1));
+      setDrawStep((current) => Math.min(playbackSteps, current + 1));
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [drawStep, isDrawing, replayNonce, rows.length, totalSteps]);
+  }, [drawStep, isDrawing, paused, playbackSteps, replayNonce, rows.length]);
 
-  const effectiveStep = reducedMotion ? totalSteps : Math.min(drawStep, totalSteps);
+  const effectiveStep =
+    reducedMotion || (!isDrawing && drawStep >= playbackSteps) ? totalSteps : Math.min(drawStep, totalSteps);
   const visibleRowCount = Math.min(rows.length, Math.ceil(effectiveStep / 2));
 
   // Determine which node is currently being drawn so the Methodologist cursor flies right onto it.
@@ -282,7 +320,16 @@ export function RolesDiagram({
   }, [effectiveStep, isDrawing, rows]);
 
   const [cursorTarget, setCursorTarget] = useState<string | null>(null);
-  const cursorVersion = `${graphSignature}:${effectiveStep}:${replayNonce}`;
+  const [viewportTick, setViewportTick] = useState(0);
+  const cursorVersion = `${graphSignature}:${effectiveStep}:${replayNonce}:${viewportTick}`;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh the cursor after each playback step moves the viewport.
+  useEffect(() => {
+    if (!compact || !isDrawing || reducedMotion) return;
+    // Refresh the cursor position after the canvas has finished following the new row.
+    const timer = window.setTimeout(() => setViewportTick((tick) => tick + 1), 380);
+    return () => window.clearTimeout(timer);
+  }, [compact, effectiveStep, isDrawing, reducedMotion]);
 
   useLayoutEffect(() => {
     void cursorVersion;
@@ -296,7 +343,7 @@ export function RolesDiagram({
       const targetEl = host?.querySelector<HTMLElement>(`[data-cursor="${CSS.escape(activeNodeTarget)}"]`);
       if (targetEl) {
         setCursorTarget(activeNodeTarget);
-        if (follow) {
+        if (follow && !compact) {
           targetEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
         }
       } else {
@@ -304,9 +351,29 @@ export function RolesDiagram({
       }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [activeNodeTarget, cursorVersion, follow, reducedMotion]);
+  }, [activeNodeTarget, compact, cursorVersion, follow, reducedMotion]);
 
-  const requirements = new Map(rows.map((row, index) => [row.id, { ...row, y: firstY + index * rowGap }]));
+  const reqW = compact ? 236 : requirementWidth;
+  const fldW = compact ? 268 : fieldWidth;
+  const nodeH = compact ? 68 : nodeHeight;
+  const stepY = compact ? 82 : rowGap;
+  const startY = compact ? 14 : firstY;
+  const reqX = compact ? 16 : 24;
+  const fldX = compact ? 388 : 430;
+  const gapX = compact ? 388 : 770;
+  const focusRowIndex = Math.max(
+    0,
+    Math.min(rows.length - 1, Math.floor(((active || replayNonce > 0 ? effectiveStep : 1) - 1) / 2)),
+  );
+  const focusedRow = useMemo(
+    () =>
+      compact && rows.length > 0
+        ? { x: reqX, y: startY + focusRowIndex * stepY, w: fldX + fldW - reqX, h: nodeH }
+        : undefined,
+    [compact, fldW, fldX, focusRowIndex, nodeH, reqX, rows.length, startY, stepY],
+  );
+
+  const requirements = new Map(rows.map((row, index) => [row.id, { ...row, y: startY + index * stepY }]));
   const fields = new Map<string, { name: string; role: string; note?: string; y: number; firstRowIndex: number }>();
   for (const row of rows) {
     if (row.gap || !row.column || fields.has(row.column)) continue;
@@ -315,7 +382,7 @@ export function RolesDiagram({
       name: row.column,
       role: source?.kind ?? "Dataset column",
       note: source?.note,
-      y: firstY + row.index * rowGap,
+      y: startY + row.index * stepY,
       firstRowIndex: row.index,
     });
   }
@@ -328,7 +395,7 @@ export function RolesDiagram({
         fields.set(column, {
           name: column,
           role,
-          y: firstY + (rows.length + fields.size) * rowGap,
+          y: startY + (rows.length + fields.size) * stepY,
           firstRowIndex: rows.length,
         });
       }
@@ -340,14 +407,14 @@ export function RolesDiagram({
       gaps.set(row.id, {
         name: row.requirement,
         note: row.note,
-        y: requirements.get(row.id)?.y ?? firstY,
+        y: requirements.get(row.id)?.y ?? startY,
         rowIndex: row.index,
       });
     }
   }
 
-  const maxX = gaps.size > 0 ? 770 + fieldWidth : 430 + fieldWidth;
-  const maxY = firstY + Math.max(0, Math.max(rows.length, fields.size + gaps.size) - 1) * rowGap + nodeHeight;
+  const maxX = gaps.size > 0 ? gapX + fldW : fldX + fldW;
+  const maxY = startY + Math.max(0, Math.max(rows.length, fields.size + gaps.size) - 1) * stepY + nodeH;
 
   // Invisible corner bounds anchors keep ReactFlow's fitView locked steady while nodes draw in one by one.
   const boundAnchors: BoxNode[] = rows.length
@@ -355,7 +422,7 @@ export function RolesDiagram({
         {
           id: "bounds:tl",
           type: "box",
-          position: { x: 24, y: firstY },
+          position: { x: reqX, y: startY },
           selectable: false,
           draggable: false,
           focusable: false,
@@ -375,13 +442,13 @@ export function RolesDiagram({
 
   const allPositions = new Map<string, Box>();
   for (const row of requirements.values()) {
-    allPositions.set(row.id, { x: 24, y: row.y, w: requirementWidth, h: nodeHeight });
+    allPositions.set(row.id, { x: reqX, y: row.y, w: reqW, h: nodeH });
   }
   for (const [column, field] of fields.entries()) {
-    allPositions.set(`field:${column}`, { x: 430, y: field.y, w: fieldWidth, h: nodeHeight });
+    allPositions.set(`field:${column}`, { x: fldX, y: field.y, w: fldW, h: nodeH });
   }
   for (const [id, gap] of gaps.entries()) {
-    allPositions.set(`gap:${id}`, { x: 770, y: gap.y, w: fieldWidth, h: nodeHeight });
+    allPositions.set(`gap:${id}`, { x: gapX, y: gap.y, w: fldW, h: nodeH });
   }
 
   const visibleNodes: BoxNode[] = [
@@ -394,10 +461,10 @@ export function RolesDiagram({
         return {
           id: row.id,
           type: "box" as const,
-          position: { x: 24, y: row.y },
+          position: { x: reqX, y: row.y },
           data: {
-            w: requirementWidth,
-            h: nodeHeight,
+            w: reqW,
+            h: nodeH,
             content: (
               <RelationshipNode
                 title={words(row.kind)}
@@ -408,6 +475,7 @@ export function RolesDiagram({
                 fresh={effectiveStep < totalSteps || replayNonce > 0}
                 highlighted={highlighted}
                 reducedMotion={reducedMotion}
+                compact={compact}
               />
             ),
           },
@@ -417,14 +485,16 @@ export function RolesDiagram({
       .filter(([, field]) => effectiveStep >= (field.firstRowIndex + 1) * 2)
       .map(([column, field]) => {
         const beatIndex = (field.firstRowIndex + 1) * 2;
-        const highlighted = isDrawing && effectiveStep === beatIndex;
+        const externallySelected =
+          Boolean(highlightedColumn) && field.name.toLowerCase() === highlightedColumn?.toLowerCase();
+        const highlighted = (isDrawing && effectiveStep === beatIndex) || externallySelected;
         return {
           id: `field:${column}`,
           type: "box" as const,
-          position: { x: 430, y: field.y },
+          position: { x: fldX, y: field.y },
           data: {
-            w: fieldWidth,
-            h: nodeHeight,
+            w: fldW,
+            h: nodeH,
             content: (
               <RelationshipNode
                 title={field.name}
@@ -435,6 +505,7 @@ export function RolesDiagram({
                 fresh={effectiveStep < totalSteps || replayNonce > 0}
                 highlighted={highlighted}
                 reducedMotion={reducedMotion}
+                compact={compact}
               />
             ),
           },
@@ -448,10 +519,10 @@ export function RolesDiagram({
         return {
           id: `gap:${id}`,
           type: "box" as const,
-          position: { x: 770, y: gap.y },
+          position: { x: gapX, y: gap.y },
           data: {
-            w: fieldWidth,
-            h: nodeHeight,
+            w: fldW,
+            h: nodeH,
             content: (
               <RelationshipNode
                 title="No mapped column"
@@ -462,6 +533,7 @@ export function RolesDiagram({
                 fresh={effectiveStep < totalSteps || replayNonce > 0}
                 highlighted={highlighted}
                 reducedMotion={reducedMotion}
+                compact={compact}
               />
             ),
           },
@@ -483,7 +555,15 @@ export function RolesDiagram({
         type: "link",
         ...sides(source, target),
         data: {
-          label: row.gap ? "coverage gap" : row.coverage ? words(row.coverage) : "mapped",
+          label: row.gap ? "Coverage gap" : row.coverage ? words(row.coverage) : "Mapped",
+          labelClassName: cn(
+            "px-2 py-1 font-semibold text-xs ring-1",
+            justDrawn
+              ? "bg-primary text-primary-foreground ring-primary"
+              : row.gap
+                ? "bg-amber-100 text-amber-950 ring-amber-500/50 dark:bg-amber-950 dark:text-amber-100"
+                : "bg-card text-foreground ring-border",
+          ),
           stroke: row.gap ? "stroke-amber-600" : justDrawn ? "stroke-sky-600" : "stroke-foreground/35",
           fill: row.gap ? "fill-amber-600" : justDrawn ? "fill-sky-600" : "fill-foreground/35",
           dash: row.gap ? "4 4" : undefined,
@@ -606,6 +686,164 @@ export function RolesDiagram({
     setReplayNonce((n) => n + 1);
     setDrawStep(1);
   };
+
+  if (compact) {
+    const mappedCount = rows.length - gapsCount;
+    return (
+      <section
+        data-intake-animating={isDrawing ? "true" : undefined}
+        className="flex min-h-0 min-w-0 flex-col bg-card/50 text-card-foreground max-xl:h-[min(64vh,540px)] xl:h-full"
+      >
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h3 className="font-semibold text-sm">Question-to-data map</h3>
+            {hasGraph && (
+              <span className="font-mono text-muted-foreground text-xs tabular-nums">
+                {mappedCount}/{rows.length} mapped{gapsCount > 0 ? ` · ${gapsCount} gap` : ""}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isDrawing && activeCaption && (
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-sky-500/12 px-2 py-0.5 font-medium text-[11px] text-sky-700 dark:text-sky-300">
+                <PulseDot className="bg-sky-500" />
+                {activeCaption}
+              </span>
+            )}
+            {(rows.length > 0 || pairs.length > 0) && (
+              <Dialog>
+                <DialogTrigger asChild>
+                  <Button type="button" variant="ghost" size="xs" className="h-7 px-2 text-muted-foreground text-xs">
+                    Details
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="flex max-h-[85vh] max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+                  <DialogHeader className="border-b px-4 py-3 pr-12">
+                    <DialogTitle>Published role mapping</DialogTitle>
+                    <DialogDescription className="text-xs leading-relaxed">
+                      Recorded question requirements, mapped columns, coverage, and notes.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+                    <DataTable
+                      labels={["Requirement", "Column", "Coverage", "Notes"]}
+                      rows={rows.map((row) => [
+                        words(row.kind),
+                        row.column ?? "No column mapped",
+                        row.coverage ? words(row.coverage) : "No coverage status",
+                        row.note ?? "—",
+                      ])}
+                    />
+                  </div>
+                </DialogContent>
+              </Dialog>
+            )}
+            {isDrawing ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="h-7 px-2 text-xs"
+                onClick={() => setDrawStep(totalSteps)}
+              >
+                <SkipForward data-icon="inline-start" className="size-3" />
+                Show all
+              </Button>
+            ) : (
+              hasGraph &&
+              !reducedMotion && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="h-7 px-2 text-muted-foreground text-xs"
+                  onClick={handleReplay}
+                >
+                  <RotateCcw data-icon="inline-start" className="size-3" />
+                  Replay
+                </Button>
+              )
+            )}
+          </div>
+        </header>
+
+        {hasGraph ? (
+          <>
+            <div ref={diagramHostRef} className="relative min-h-0 min-w-0 flex-1 bg-muted/15">
+              <AgentCursor
+                agent={isDrawing && !reducedMotion ? "methodologist" : null}
+                container={diagramHostRef}
+                target={cursorTarget}
+                version={cursorVersion}
+                clickKey={effectiveStep}
+              />
+              <Diagram
+                nodes={visibleNodes}
+                edges={visibleEdges}
+                nodeTypes={BOX_TYPES}
+                fitKey={`dataset-relationships-v7:${graphSignature}`}
+                focus={focusedRow}
+                label="Published question roles, dataset columns, and coverage relationships"
+                className="h-full w-full min-w-0 rounded-none bg-transparent ring-0"
+              />
+            </div>
+
+            {(nodeLegend.length > 0 || edgeLegend.length > 0) && (
+              <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-t bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground">
+                {nodeLegend.map((node) => (
+                  <span key={node.label} className="inline-flex items-center gap-1.5">
+                    <span aria-hidden className={`size-2.5 rounded-[2px] border ${node.tone}`} />
+                    <span>{node.label}</span>
+                  </span>
+                ))}
+                {edgeLegend.map((edge) => (
+                  <span key={edge.label} className="inline-flex items-center gap-1.5">
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "inline-block w-4 border-t-[1.5px]",
+                        edge.dash ? "border-dashed" : "border-solid",
+                        edge.label === "Coverage gap"
+                          ? "border-amber-600"
+                          : edge.label === "Fitness pair"
+                            ? "border-sky-700"
+                            : "border-foreground/45",
+                      )}
+                    />
+                    <span>{edge.label}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+            <span className="inline-flex items-center gap-2 text-muted-foreground text-xs">
+              <PulseDot className="bg-sky-500" />
+              Waiting for question-to-column relationships…
+            </span>
+            <p className="max-w-sm text-muted-foreground/80 text-xs">
+              Nodes and links will draw live here as the Methodologist maps your research question to dataset columns.
+            </p>
+          </div>
+        )}
+
+        {string(verdict.verdict) && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-2 text-xs">
+            <Signal tone={fitnessVerdictTone(verdict.verdict)}>Fitness · {words(string(verdict.verdict) ?? "")}</Signal>
+            {strings(verdict.reasons)[0] && (
+              <span
+                className="min-w-0 flex-1 truncate text-muted-foreground"
+                title={strings(verdict.reasons).join(" ")}
+              >
+                {strings(verdict.reasons)[0]}
+              </span>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-5">

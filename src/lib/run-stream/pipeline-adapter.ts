@@ -91,18 +91,18 @@ const STEPS: Record<string, Step> = {
     explain: "Scores novelty, specificity and feasibility before any search starts.",
   },
   strategy: {
-    title: "Plan the searches",
+    title: "Translate Data Card into search protocol",
     actor: "librarian",
     pipeline_stage: 3,
-    artifact: "Search plan",
-    explain: "Search strategies and queries, each tied to sub-questions.",
+    artifact: "Search protocol",
+    explain: "Maps dataset roles and columns to scholarly concepts, synonyms, and PECO rules, then locks the queries.",
   },
   collect: {
-    title: "Collect candidates",
-    actor: "librarian",
+    title: "Query scholarly sources & deduplicate",
+    actor: "code",
     pipeline_stage: 4,
     artifact: "Candidate list",
-    explain: "Every query goes to every configured source; duplicates are merged.",
+    explain: "Code sends every locked query to the configured scholarly databases and merges duplicates.",
   },
   score: {
     title: "Score every paper",
@@ -688,11 +688,11 @@ const SOURCE_LABELS: Record<string, string> = {
 
 const HARNESS_ITEMS: Record<string, { stage: RunStage; label: string; actor: AgentRole }> = {
   protocol: { stage: "search", label: "Search protocol", actor: "librarian" },
-  search_log: { stage: "search", label: "Search log", actor: "librarian" },
-  stopping: { stage: "search", label: "Stopping rule", actor: "librarian" },
-  screening: { stage: "screen", label: "Screening agreement", actor: "librarian" },
-  cards: { stage: "read", label: "Knowledge cards", actor: "librarian" },
-  appraisal: { stage: "read", label: "Evidence appraisal", actor: "librarian" },
+  search_log: { stage: "search", label: "Search log", actor: "code" },
+  stopping: { stage: "search", label: "Stopping rule", actor: "code" },
+  screening: { stage: "screen", label: "Screening agreement", actor: "code" },
+  cards: { stage: "read", label: "Knowledge cards", actor: "code" },
+  appraisal: { stage: "read", label: "Evidence appraisal", actor: "code" },
   evidence_map: { stage: "synthesize", label: "Evidence map", actor: "theorist" },
   brief: { stage: "synthesize", label: "Evidence brief", actor: "theorist" },
   selected_gaps: { stage: "synthesize", label: "Selected gaps", actor: "theorist" },
@@ -725,7 +725,7 @@ const HARNESS_TOOLS: Record<string, HarnessToolMeta> = {
     title: "Locked search protocol",
     milestone: true,
   },
-  run_search: { stage: "search", step: "collect", actor: "librarian", title: "Ran literature search", milestone: true },
+  run_search: { stage: "search", step: "collect", actor: "code", title: "Ran literature search", milestone: true },
   review_round: {
     stage: "search",
     step: "collect",
@@ -736,18 +736,18 @@ const HARNESS_TOOLS: Record<string, HarnessToolMeta> = {
   screen: {
     stage: "screen",
     step: "eligibility",
-    actor: "librarian",
+    actor: "code",
     title: "Screened candidate papers",
     milestone: true,
   },
   extract_cards: {
     stage: "read",
     step: "read",
-    actor: "librarian",
+    actor: "code",
     title: "Extracted knowledge cards",
     milestone: true,
   },
-  appraise: { stage: "read", step: "read", actor: "librarian", title: "Appraised evidence strength", milestone: true },
+  appraise: { stage: "read", step: "read", actor: "code", title: "Appraised evidence strength", milestone: true },
   build_map: { stage: "synthesize", step: "rank", actor: "theorist", title: "Built evidence map", milestone: true },
   write_brief: { stage: "synthesize", step: "rank", actor: "theorist", title: "Wrote evidence brief", milestone: true },
   record_gap_choice: {
@@ -785,11 +785,11 @@ const HARNESS_TOOLS: Record<string, HarnessToolMeta> = {
     title: "Reported unresolved check",
     milestone: true,
   },
-  project_brief: { actor: "librarian", title: "Reviewed project brief" },
-  dictionary_columns: { actor: "librarian", title: "Reviewed dataset column dictionary" },
-  project_records: { actor: "librarian", title: "Reviewed project records" },
-  read_object: { actor: "librarian", title: "Inspected stage records" },
-  contract_status: { actor: "pi", title: "Checked stage readiness" },
+  project_brief: { actor: "code", title: "Reviewed project brief" },
+  dictionary_columns: { actor: "code", title: "Reviewed dataset column dictionary" },
+  project_records: { actor: "code", title: "Reviewed project records" },
+  read_object: { actor: "code", title: "Inspected stage records" },
+  contract_status: { actor: "code", title: "Checked stage readiness" },
 };
 
 const HARNESS_WORKFLOW_EVENTS = new Set([
@@ -828,7 +828,7 @@ function parseToolArgs(raw: unknown): Record<string, unknown> | null {
   } catch {
     // Backend truncates `agent.tool` args around 200 chars; extract key string/array fields cleanly.
     const extracted: Record<string, unknown> = {};
-    for (const key of ["statement", "question", "reason", "exposure", "outcome", "name"]) {
+    for (const key of ["statement", "question", "reason", "exposure", "outcome", "name", "summary", "brief", "text"]) {
       const match = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)`).exec(raw);
       if (match?.[1])
         extracted[key] = match[1]
@@ -851,11 +851,17 @@ function toolDetail(tool: string, args: Record<string, unknown> | null): string 
   if (!args) return undefined;
   if (tool === "write_protocol" && typeof args.question === "string" && args.question.trim())
     return clipText(args.question, 150);
+  if (tool === "write_brief") {
+    const body = [args.summary, args.brief, args.text, args.overview].find(
+      (value): value is string => typeof value === "string" && value.trim().length > 0,
+    );
+    if (body) return clipText(body, 600);
+  }
   if (tool === "review_round" && typeof args.reason === "string" && args.reason.trim())
     return clipText(args.reason, 160);
   if (tool === "record_gap_choice") {
     const ids = Array.isArray(args.ids) ? args.ids.map(String).filter(Boolean) : [];
-    const reason = typeof args.reason === "string" ? clipText(args.reason, 140) : "";
+    const reason = typeof args.reason === "string" ? clipText(args.reason, 400) : "";
     if (ids.length && reason) return `${ids.join(", ")} — ${reason}`;
     if (ids.length) return `Selected ${ids.join(", ")}`;
     return reason || undefined;
@@ -982,6 +988,7 @@ export class PipelineAdapter {
   /** Screens that have emitted `stage.started`, so late updates can patch them in place. */
   private enteredScreens = new Set<string>();
   private lastSearchProgress: SearchProgress | null = null;
+  private searchRounds = new Map<number, SearchProgress>();
   private lastScreenProgress: { done: number; total: number } | null = null;
   private lastReadProgress: { extracted: number; appraised: number } = { extracted: 0, appraised: 0 };
   private synthesizeMilestones = new Set<string>();
@@ -1038,9 +1045,18 @@ export class PipelineAdapter {
     );
     const screens = this.currentWorkflow
       ? available.map((screen) => {
+          if (screen.stage === "search")
+            return {
+              ...screen,
+              title: "Plan & search literature",
+              reads: this.hasScope ? screen.reads : ["Reviewed Data Card"],
+              purpose:
+                "Librarian translates the Reviewed Data Card's roles, columns, and limits into academic PECO concepts, English synonyms, and eligibility rules, locks the search protocol, and queries scholarly databases.",
+            };
           if (screen.stage === "screen")
             return {
               ...screen,
+              reads: this.hasScope ? screen.reads : ["Search protocol", "Candidate list"],
               purpose:
                 "The screening protocol evaluates candidate eligibility; each reported decision shows its single score and reason.",
               steps: ["eligibility"],
@@ -1054,6 +1070,7 @@ export class PipelineAdapter {
           if (screen.stage === "synthesize")
             return {
               ...screen,
+              reads: this.hasScope ? screen.reads : ["Knowledge cards", "Reviewed Data Card"],
               purpose: "The engine identifies candidate gaps and emits their priority ranking.",
               steps: ["rank", ...(this.run.mode === "light" ? ["gap_choice"] : [])],
             };
@@ -1493,11 +1510,12 @@ export class PipelineAdapter {
       this.at?.summary?.trim() ||
       `Searching the literature, round ${round}: ${plural(queries, "query", "queries")} sent to ${sources.map(sourceLabel).join(", ") || "the configured sources"}.`;
     const progress: SearchProgress = { round, queries, sources, summary };
-    const isNewRound = !this.lastSearchProgress || this.lastSearchProgress.round !== round;
+    const isNewRound = !this.searchRounds.has(round);
     this.lastSearchProgress = progress;
-    if (this.enteredScreens.has("search")) this.emit("search.progress", progress, "librarian", "search");
-    this.say(summary, "librarian");
-    if (isNewRound) this.recordFeed(summary, "librarian");
+    this.searchRounds.set(round, progress);
+    if (this.enteredScreens.has("search")) this.emit("search.progress", progress, "code", "search");
+    this.say(summary, "code");
+    if (isNewRound) this.recordFeed(summary, "code");
   }
 
   private screenProgress(payload: Record<string, unknown>) {
@@ -1528,11 +1546,11 @@ export class PipelineAdapter {
           total,
           summary,
         },
-        "librarian",
+        "code",
         "screen",
       );
     }
-    this.say(summary, "librarian");
+    this.say(summary, "code");
   }
 
   private cardsProgress(payload: Record<string, unknown>) {
@@ -1552,11 +1570,11 @@ export class PipelineAdapter {
       this.emit(
         "read.progress",
         { kind, done, total, ...(recordId ? { record_id: recordId } : {}), summary },
-        "librarian",
+        "code",
         "read",
       );
     }
-    this.say(summary, "librarian");
+    this.say(summary, "code");
   }
 
   private appraiseProgress(payload: Record<string, unknown>) {
@@ -1569,9 +1587,9 @@ export class PipelineAdapter {
     const summary = this.at?.summary?.trim() || `Judging how strong the evidence is: ${done} of ${total} papers.`;
     this.lastReadProgress.appraised = Math.max(this.lastReadProgress.appraised, done);
     if (this.enteredScreens.has("read")) {
-      this.emit("read.progress", { kind: "appraise", done, total, failed, pending, summary }, "librarian", "read");
+      this.emit("read.progress", { kind: "appraise", done, total, failed, pending, summary }, "code", "read");
     }
-    this.say(summary, "librarian");
+    this.say(summary, "code");
   }
 
   private harnessItem(payload: Record<string, unknown>) {
@@ -1595,20 +1613,24 @@ export class PipelineAdapter {
     if (!this.screen) this.goTo(this.screens()[0]?.key ?? "search");
     if (this.screen?.key === "search" && this.reached === -1) this.openStep("strategy");
     const call = String(payload.call ?? "");
+    const lower = call.toLowerCase();
+    const isCodeCall =
+      lower.startsWith("_prelude") || lower.startsWith("prelude") || lower.includes("exploration_scan");
+    const actor: AgentRole = isCodeCall ? "code" : "theorist";
     const label =
       call === "draft_claim" ? "Drafted initial claim from your research question" : humanSlug(call || "agent step");
     const ms = typeof payload.ms === "number" ? payload.ms : undefined;
     const item: HarnessActivity = {
       id: `call-${this.at?.seq ?? this.seq}`,
-      actor: "theorist",
+      actor,
       title: label,
       status: "done",
       ...(ms !== undefined ? { durationMs: ms } : {}),
     };
     if (this.screen) {
-      this.emit("harness.activity", { item }, "theorist", this.screen.key);
-      this.say(`${label}.`, "theorist");
-      this.recordFeed(`${label}.`, "theorist");
+      this.emit("harness.activity", { item }, actor, this.screen.key);
+      this.say(`${label}.`, actor);
+      this.recordFeed(`${label}.`, actor);
     }
   }
 
@@ -2514,6 +2536,12 @@ export class PipelineAdapter {
       case "search": {
         const c = this.items<{ raw: number; unique: number; duplicates: number }>("literature.collected")[0];
         if (c) return `${c.raw} hits • ${c.unique} unique papers • ${c.duplicates} duplicates merged`;
+        if (this.searchRounds.size > 1) {
+          const all = [...this.searchRounds.values()];
+          const totalQueries = all.reduce((sum, item) => sum + item.queries, 0);
+          const uniqueSources = new Set(all.flatMap((item) => item.sources)).size;
+          return `${plural(all.length, "round")} • ${plural(totalQueries, "query", "queries")} sent across ${plural(uniqueSources, "source")}`;
+        }
         if (this.lastSearchProgress) {
           const p = this.lastSearchProgress;
           return `${plural(p.queries, "query", "queries")} sent across ${plural(p.sources.length, "source")} (round ${p.round})`;

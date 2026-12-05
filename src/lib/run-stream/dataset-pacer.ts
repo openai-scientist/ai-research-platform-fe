@@ -41,60 +41,74 @@ function isGateOrCompletion(event: PipelineEnvelope | undefined): boolean {
   return false;
 }
 
+const INTAKE_SCREENS = new Set([
+  "sources",
+  "profile",
+  "split",
+  "blanks",
+  "card",
+  "labels",
+  "screening",
+  "apply",
+  "intake",
+]);
+const ROLES_SCREENS = new Set(["repairs", "cleaning", "roles"]);
+
+function normalizeScreen(raw: string | null): string | null {
+  if (!raw) return null;
+  if (INTAKE_SCREENS.has(raw)) return "intake";
+  if (ROLES_SCREENS.has(raw)) return "roles";
+  return raw;
+}
+
 function eventScreen(event: PipelineEnvelope | undefined): string | null {
   if (!event) return null;
   if (event.type === "dataset.live.view" && typeof event.payload.screen === "string") {
-    return event.payload.screen;
+    return normalizeScreen(event.payload.screen);
   }
   if (event.type === "dataset.scan" && typeof event.payload.task === "string") {
-    return event.payload.task;
+    return normalizeScreen(event.payload.task);
   }
   if (
     (event.type === "dataset.progress" || event.type === "dataset.action") &&
     typeof event.payload.screen === "string"
   ) {
-    return event.payload.screen;
+    return normalizeScreen(event.payload.screen);
   }
   if (event.type === "run.step_changed" && typeof event.step_key === "string") {
-    return event.step_key;
+    return normalizeScreen(event.step_key);
   }
   return null;
 }
 
 /**
  * Time to let a Dataset event settle on screen before releasing the next one, at 1x speed.
- * Early Dataset screens (sources, profile, split, blanks, card, labels, screening) get generous
- * breathing room so progressive tables and scans unfold calmly before advancing.
+ * Prelude intake patches (sources, profile, split, blanks, card, labels) stream quickly into
+ * the unified Dataset intake view, while later agent stages unfold at a calm pace.
  */
 function datasetBeat(event: PipelineEnvelope): number {
   switch (event.type) {
     case "run.step_changed":
-      return 2400;
+      return 1200;
     case "dataset.live.view": {
-      const screen = typeof event.payload.screen === "string" ? event.payload.screen : "";
-      if (screen === "sources") return 4200;
-      if (screen === "profile") return 6500;
-      if (screen === "split") return 5600;
-      if (screen === "blanks") return 4200;
-      if (screen === "card") return 4600;
-      if (screen === "labels") return 4000;
-      if (screen === "screening") return 5200;
-      if (screen === "repairs") return 5600;
-      return 3400;
+      const raw = typeof event.payload.screen === "string" ? event.payload.screen : "";
+      if (INTAKE_SCREENS.has(raw)) return 480;
+      if (raw === "repairs") return 3200;
+      return 2600;
     }
     case "dataset.progress":
-      if (event.payload.state === "running") return 1600;
-      if (event.payload.state === "done") return 1400;
-      return 900;
+      if (event.payload.state === "running") return 900;
+      if (event.payload.state === "done") return 750;
+      return 500;
     case "dataset.action":
-      return 1600;
+      return 1100;
     case "dataset.agent.call":
     case "dataset.agent.turn":
     case "dataset.agent.tool":
     case "dataset.agent.tool.failed":
-      return 950;
+      return 750;
     case "dataset.scan":
-      return 2200;
+      return 1100;
     case "dataset.public_search":
     case "dataset.public_import":
       return 1600;

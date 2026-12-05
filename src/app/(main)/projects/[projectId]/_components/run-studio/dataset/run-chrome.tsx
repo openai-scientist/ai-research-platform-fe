@@ -26,7 +26,6 @@ import { liveStageKey } from "@/lib/run-stream/selectors";
 import { PulseDot } from "../run-bits";
 import { AGENTS, STAGE_SHORT } from "../run-meta";
 import { type StepTrackTone, StepTrackVisual } from "../step-track-visuals";
-import { Lane } from "./scene-ui";
 import { SCREENS, type Screen, STAGES, screenStatus } from "./screens";
 
 type ViewProps = {
@@ -40,8 +39,6 @@ type ViewProps = {
 };
 export type PipelineStageKey = "dataset" | "hypothesis" | "experiment_design" | "execution" | "writing";
 export type PipelineStages = Partial<Record<PipelineStageKey, string>>;
-
-const parallel = SCREENS.filter((screen) => "lane" in screen);
 
 function dependencyLabel(state: DatasetState, screen: ScreenKey, mode?: DatasetMode) {
   if (mode !== "light") return undefined;
@@ -96,7 +93,6 @@ function ScreenButton({
       )}
     >
       <span className="flex min-w-0 items-center gap-1">
-        {"lane" in screen && <Lane lane={screen.lane} />}
         <span className={cn("min-w-0 truncate", selected ? "font-semibold" : "font-medium")}>{screen.label}</span>
         {needsYou && <Flag aria-hidden className="ml-auto size-2.5 shrink-0 text-amber-600" />}
         {depends && <ArrowRight aria-hidden className="ml-auto size-3 shrink-0 text-muted-foreground" />}
@@ -359,16 +355,7 @@ export function DatasetSteps({ state, view, onView, mode, evidence, unavailable,
       aria-label="Steps of the Dataset stage"
       className="flex min-w-0 flex-1 items-center sm:h-full"
     >
-      <div className="hidden h-full min-w-0 flex-1 gap-0.5 pt-2 sm:flex">
-        {SCREENS.slice(0, 2).map(screenButton)}
-        <div className="relative flex min-w-0 flex-[4] gap-0.5 rounded-t-sm border-border/90 border-x border-t">
-          <span className="absolute -top-2 left-1 bg-background px-1 font-mono text-[9px] text-muted-foreground uppercase">
-            Side by side
-          </span>
-          {parallel.map(screenButton)}
-        </div>
-        {SCREENS.slice(6).map(screenButton)}
-      </div>
+      <div className="hidden h-full min-w-0 flex-1 gap-1 pt-2 sm:flex">{SCREENS.map(screenButton)}</div>
       <div className="min-w-0 sm:hidden">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -391,7 +378,6 @@ export function DatasetSteps({ state, view, onView, mode, evidence, unavailable,
               >
                 {SCREENS.map((screen) => (
                   <DropdownMenuRadioItem value={screen.key} key={screen.key}>
-                    {"lane" in screen && <Lane lane={screen.lane} />}
                     {screen.label}
                     {screenStatus(state, screen.key, evidence, unavailable) === "Needs you" && (
                       <Flag className="size-3 text-amber-600" aria-label="Needs you" />
@@ -407,6 +393,34 @@ export function DatasetSteps({ state, view, onView, mode, evidence, unavailable,
   );
 }
 
+function isParallelHypothesisStepWorking(stage: RunState["stages"][string] | undefined, lastSeq: number): boolean {
+  if (!stage) return false;
+  const c = stage.content;
+  if (c.stage === "screen" && c.progress) {
+    return (
+      c.progress.running > 0 ||
+      c.progress.looking_up > 0 ||
+      (c.progress.total > 0 && c.progress.done < c.progress.total)
+    );
+  }
+  if (c.stage === "read" && c.progress) {
+    const { extract, support, appraise } = c.progress;
+    return Boolean(
+      (extract && extract.total > 0 && extract.done < extract.total) ||
+        (support && support.total > 0 && support.done < support.total) ||
+        (appraise && ((appraise.total > 0 && appraise.done < appraise.total) || appraise.pending > 0)),
+    );
+  }
+  if (c.stage === "search" && c.rounds.length > 0) {
+    const searchCheckOpen = c.checks.some((item) => item.key === "search_log" && item.state !== "green");
+    return Boolean(
+      (stage.lastUpdatedSeq !== undefined && stage.lastUpdatedSeq >= lastSeq) ||
+        (c.rounds.length > 1 && searchCheckOpen),
+    );
+  }
+  return false;
+}
+
 function HypothesisSteps({
   state,
   viewKey,
@@ -419,30 +433,35 @@ function HypothesisSteps({
   const currentKey = liveStageKey(state);
   const liveIndex = state.plan.findIndex((step) => step.key === currentKey);
   const currentView = viewKey ?? currentKey;
+  const runActive = !state.completed && state.lifecycle === "running" && !state.gate && !state.stopped;
   const items = state.plan.map((plan, index) => {
     const stage = state.stages[plan.key];
     const live = plan.key === currentKey && !state.completed && state.lifecycle !== "failed";
-    const past = stage?.status === "done" || (liveIndex >= 0 && index < liveIndex);
+    const parallelWorking = runActive && !live && isParallelHypothesisStepWorking(stage, state.lastSeq);
+    const past = !parallelWorking && (stage?.status === "done" || (liveIndex >= 0 && index < liveIndex));
     const waiting = live && Boolean(state.gate);
     const doneSteps = stage?.doneStepIds.length ?? 0;
     const totalSteps = stage?.plan.steps.length ?? 0;
+    const searchRounds = stage?.content.stage === "search" ? stage.content.rounds.length : 0;
+    const roundBadge = plan.round ? `R${plan.round}` : searchRounds > 1 ? `R${searchRounds}` : null;
+    const baseWorking =
+      live &&
+      runActive &&
+      stage?.status === "active" &&
+      Boolean(stage.currentStepId && !stage.doneStepIds.includes(stage.currentStepId));
+    const working = baseWorking || parallelWorking;
     return {
       key: plan.key,
       label: STAGE_SHORT[plan.stage],
-      fullLabel: `${STAGE_SHORT[plan.stage]}${plan.round ? ` · R${plan.round}` : ""}`,
+      roundBadge,
+      fullLabel: `${STAGE_SHORT[plan.stage]}${roundBadge ? ` · ${roundBadge}` : ""}`,
       available: Boolean(stage),
       current: live,
       past,
       waiting,
       gate: Boolean(plan.has_gate),
       selected: plan.key === currentView,
-      working:
-        live &&
-        state.lifecycle === "running" &&
-        !state.gate &&
-        !state.stopped &&
-        stage?.status === "active" &&
-        Boolean(stage.currentStepId && !stage.doneStepIds.includes(stage.currentStepId)),
+      working,
       fill: past ? 100 : totalSteps > 0 ? (doneSteps / totalSteps) * 100 : 0,
     };
   });
@@ -466,9 +485,9 @@ function HypothesisSteps({
             )}
           >
             <span className="flex min-w-0 items-center gap-1">
-              {item.fullLabel.includes(" · R") && (
+              {item.roundBadge && (
                 <span className="shrink-0 rounded bg-muted px-1 font-mono text-[9px] text-muted-foreground">
-                  R{item.fullLabel.split(" · R")[1]}
+                  {item.roundBadge}
                 </span>
               )}
               <span className="min-w-0 truncate">{item.label}</span>

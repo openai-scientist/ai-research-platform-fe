@@ -240,11 +240,13 @@ function StageHeader({
       </div>
       <div className="col-start-2 flex items-center gap-3 sm:col-start-3 sm:pt-0.5">
         <div className="flex pl-2">
-          {plan.cast.map((role) => (
-            <span key={role} className="-ml-2 rounded-full bg-background p-0.5">
-              <AgentAvatar agent={role} />
-            </span>
-          ))}
+          {plan.cast
+            .filter((role) => role !== "code")
+            .map((role) => (
+              <span key={role} className="-ml-2 rounded-full bg-background p-0.5">
+                <AgentAvatar agent={role} />
+              </span>
+            ))}
         </div>
         {done ? (
           <motion.span

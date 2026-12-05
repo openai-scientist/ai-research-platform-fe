@@ -332,10 +332,6 @@ export function LogosHypothesisOutput({
     evidenceCards.map((card) => [text(card.card_id), text(card.title) || text(card.card_id)]),
   );
   const findings = records(artifacts.review?.findings);
-  const decisions = records(artifacts.story?.decisions);
-  const limitations = records(artifacts.story?.limitations);
-  const reviewPassed = artifacts.review?.passed;
-  const reviewFailed = failed.review || listFailed;
   return (
     <div className="flex flex-col gap-4">
       <Pane
@@ -358,113 +354,28 @@ export function LogosHypothesisOutput({
         )}
       </Pane>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <LogosEvidenceCards
-          artifacts={artifacts}
-          hasHypothesisArtifact={hasHypothesisArtifact}
-          available={available}
-          failed={failed}
-          listFailed={listFailed}
-          loading={loading}
-        />
-        <Pane
-          title="Independent review"
-          aside={
-            reviewFailed
-              ? "Load failed"
-              : artifacts.review
-                ? typeof reviewPassed === "boolean"
-                  ? reviewPassed
-                    ? "Passed"
-                    : "Needs changes"
-                  : `${findings.length} findings`
-                : "Artifact unavailable"
-          }
-        >
-          {findings.length > 0 ? (
-            <ul className="flex flex-col gap-2">
-              {findings.map((finding) => (
-                <li key={text(finding.finding_id)} className="rounded-lg bg-muted/50 p-2.5 text-xs">
-                  <div className="flex items-center gap-2">
-                    {finding.open === false ? (
-                      <CircleCheck className="size-3.5 text-emerald-600" />
-                    ) : (
-                      <CircleSlash className="size-3.5 text-amber-600" />
-                    )}
-                    <b>{text(finding.severity) || "Finding"}</b>
-                    {text(finding.finding_id) && (
-                      <span className="font-mono text-muted-foreground">{text(finding.finding_id)}</span>
-                    )}
-                  </div>
-                  <p className="mt-1.5 leading-snug">{text(finding.issue)}</p>
-                  {text(finding.suggestion) && <p className="mt-1 text-muted-foreground">{text(finding.suggestion)}</p>}
-                </li>
-              ))}
-            </ul>
-          ) : artifacts.review ? (
-            <p className="flex items-center gap-2 text-xs text-muted-foreground">
-              <CircleCheck className="size-3.5 text-emerald-600" />
-              {reviewPassed === true
-                ? "The published review passed with no findings."
-                : "The review artifact contains no findings."}
-            </p>
-          ) : reviewFailed ? (
-            <Placeholder>The review artifact is unavailable.</Placeholder>
-          ) : available.review ? (
-            <Placeholder>The review artifact could not be read.</Placeholder>
-          ) : (
-            <Placeholder>No review findings artifact was published for this stage.</Placeholder>
-          )}
+      {findings.length > 0 && (
+        <Pane title="Independent review" aside={`${findings.length} ${findings.length === 1 ? "finding" : "findings"}`}>
+          <ul className="flex flex-col gap-2">
+            {findings.map((finding) => (
+              <li key={text(finding.finding_id)} className="rounded-lg bg-muted/50 p-2.5 text-xs">
+                <div className="flex items-center gap-2">
+                  {finding.open === false ? (
+                    <CircleCheck className="size-3.5 text-emerald-600" />
+                  ) : (
+                    <CircleSlash className="size-3.5 text-amber-600" />
+                  )}
+                  <b>{text(finding.severity) || "Finding"}</b>
+                  {text(finding.finding_id) && (
+                    <span className="font-mono text-muted-foreground">{text(finding.finding_id)}</span>
+                  )}
+                </div>
+                <p className="mt-1.5 leading-snug">{text(finding.issue)}</p>
+                {text(finding.suggestion) && <p className="mt-1 text-muted-foreground">{text(finding.suggestion)}</p>}
+              </li>
+            ))}
+          </ul>
         </Pane>
-      </div>
-
-      {(decisions.length > 0 || limitations.length > 0) && (
-        <div className="grid gap-4 xl:grid-cols-2">
-          {decisions.length > 0 && (
-            <Pane title="Stage decisions" aside={`${decisions.length} recorded`}>
-              <ul className="flex flex-col gap-2">
-                {decisions.map((decision, index) => (
-                  <li key={`${text(decision.action)}-${index}`} className="rounded-lg bg-muted/50 p-2.5 text-xs">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <b>{text(decision.action)}</b>
-                      <span className="text-muted-foreground">by {text(decision.actor) || "unknown actor"}</span>
-                      {decision.confirmed === true ? (
-                        <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
-                          Researcher confirmed
-                        </span>
-                      ) : (
-                        <span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground">
-                          Not researcher-confirmed
-                        </span>
-                      )}
-                    </div>
-                    {text(decision.outcome) && <p className="mt-1.5 leading-snug">{text(decision.outcome)}</p>}
-                    {text(decision.reason) && <p className="mt-1 text-muted-foreground">{text(decision.reason)}</p>}
-                    {text(decision.typed) && <p className="mt-1 text-muted-foreground">Note: {text(decision.typed)}</p>}
-                  </li>
-                ))}
-              </ul>
-            </Pane>
-          )}
-          {limitations.length > 0 && (
-            <Pane title="Stage limitations" aside={`${limitations.length} recorded`}>
-              <ul className="flex flex-col gap-2">
-                {limitations.map((limitation, index) => (
-                  <li
-                    key={`${text(limitation.kind)}-${index}`}
-                    className="flex items-start gap-2 rounded-lg bg-muted/50 p-2.5 text-xs"
-                  >
-                    <CircleSlash className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
-                    <span>
-                      <b>{text(limitation.kind)}</b>
-                      <span className="block mt-1 leading-snug">{text(limitation.text)}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </Pane>
-          )}
-        </div>
       )}
     </div>
   );

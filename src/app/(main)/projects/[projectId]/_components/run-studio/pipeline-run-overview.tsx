@@ -542,12 +542,18 @@ function StatusCallout({
 
   return (
     <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg bg-muted/70 px-4 py-3.5 text-sm">
-      {activeActor ? <AgentAvatar agent={activeActor} size="md" /> : <WorkOrb step={activeStep?.key} size={20} />}
+      {activeActor && activeActor !== "code" ? (
+        <AgentAvatar agent={activeActor} size="md" />
+      ) : (
+        <WorkOrb step={activeStep?.key} size={20} />
+      )}
       <span className="min-w-0">
         <b className="block truncate font-semibold text-sm">
           {activeActor && (
             <>
-              <span className={AGENTS[activeActor].text}>{AGENTS[activeActor].name}</span>{" "}
+              <span className={AGENTS[activeActor].text}>
+                {activeActor === "code" ? "Code" : AGENTS[activeActor].name}
+              </span>{" "}
               <span aria-hidden="true">·</span>{" "}
             </>
           )}
@@ -767,7 +773,7 @@ export function PipelineRunOverview({
         state: stepState,
         status: stepStatus,
         hasGate: screen.key === "review" && mode === "light",
-        actor: "steward",
+        actor: screen.primaryRole,
       };
     });
   })();

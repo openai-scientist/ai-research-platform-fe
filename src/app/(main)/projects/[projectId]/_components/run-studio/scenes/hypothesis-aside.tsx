@@ -121,9 +121,16 @@ export function HypothesisNowCard({ state, viewKey }: { state: RunState; viewKey
                   terminal,
                 );
                 const active = status === "Working";
+                const isCode = step.actor === "code";
                 return (
                   <li key={step.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-2.5 text-xs">
-                    <AgentAvatar agent={step.actor} size="sm" />
+                    {isCode ? (
+                      <span className="mt-0.5 grid size-6 place-items-center rounded-md bg-muted font-mono text-[10px] text-muted-foreground">
+                        {"{}"}
+                      </span>
+                    ) : (
+                      <AgentAvatar agent={step.actor} size="sm" />
+                    )}
                     <div className="min-w-0">
                       <div className="flex items-start justify-between gap-2">
                         <b className={cn("min-w-0 font-medium", status === "Unknown" && "text-muted-foreground")}>
@@ -132,14 +139,20 @@ export function HypothesisNowCard({ state, viewKey }: { state: RunState; viewKey
                         <span
                           className={cn(
                             "shrink-0 text-[10.5px]",
-                            active ? AGENTS[step.actor].text : "text-muted-foreground",
+                            active
+                              ? isCode
+                                ? "text-sky-600 dark:text-sky-400"
+                                : AGENTS[step.actor].text
+                              : "text-muted-foreground",
                           )}
                         >
                           {status}
                         </span>
                       </div>
                       <p className="mt-0.5 text-muted-foreground">
-                        <span className={cn("font-medium", AGENTS[step.actor].text)}>{AGENTS[step.actor].name}</span>
+                        <span className={cn("font-medium", isCode ? "text-muted-foreground" : AGENTS[step.actor].text)}>
+                          {isCode ? "Code" : AGENTS[step.actor].name}
+                        </span>
                         {" · "}
                         {step.explain}
                       </p>

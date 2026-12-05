@@ -108,6 +108,8 @@ export interface SearchContent {
   requests: number;
   merged: { title: string; records: SourceRecord[]; kept: string; kept_record?: string }[];
   progress?: SearchProgress;
+  /** All literature search rounds recorded in order (Round 1, Round 2, …) so follow-up rounds never overwrite earlier ones. */
+  rounds: SearchProgress[];
   activities: HarnessActivity[];
   checks: HarnessCheckItem[];
   collected?: {
@@ -294,6 +296,8 @@ export interface StageState {
   workedUntil?: string;
   /** Skills matched to this stage. */
   skills: Skill[];
+  /** Latest event seq that updated this stage (used to show live parallel re-entry across tabs). */
+  lastUpdatedSeq?: number;
   content: StageContent;
 }
 
@@ -376,6 +380,7 @@ export function emptyContent(plan: StagePlan): StageContent {
         cells: {},
         requests: 0,
         merged: [],
+        rounds: [],
         activities: [],
         checks: [],
       };

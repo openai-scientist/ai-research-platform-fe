@@ -163,8 +163,12 @@ export function LiveAgentStrip({
       aria-live="polite"
       className={cn("flex min-w-0 items-center gap-3 rounded-xl px-3.5 py-2.5 transition-colors", surfaceClass)}
     >
-      {agent ? (
+      {agent && agent !== "code" ? (
         <AgentAvatar agent={agent} size="sm" />
+      ) : agent === "code" ? (
+        <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-muted px-1.5 font-mono font-medium text-[10px] text-muted-foreground">
+          Code
+        </span>
       ) : (
         <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted font-mono font-semibold text-[9px] text-muted-foreground">
           {label.slice(0, 2).toUpperCase()}

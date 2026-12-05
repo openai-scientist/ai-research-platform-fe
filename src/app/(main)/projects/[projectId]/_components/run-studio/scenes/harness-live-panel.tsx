@@ -295,8 +295,9 @@ export function HarnessActivityFeed({
             const duration = formatDuration(item.durationMs);
             const refused = item.status === "refused";
             const isLatest = index === 0;
+            const isCodeActor = item.actor === "code";
             const agent = AGENTS[item.actor];
-            const softBg = agent.soft.split(" ")[0];
+            const softBg = isCodeActor ? "bg-muted/50" : agent.soft.split(" ")[0];
             return (
               <motion.li
                 key={item.id}
@@ -319,18 +320,20 @@ export function HarnessActivityFeed({
                     !item.milestone && !isLatest && "opacity-75",
                   )}
                 >
-                  <span className={cn("relative shrink-0", item.detail && "mt-0.5")}>
-                    <AgentAvatar agent={item.actor} size="sm" />
-                    {isLatest && live && !still && (
-                      <span
-                        aria-hidden
-                        className={cn(
-                          "pointer-events-none absolute -inset-[2px] animate-ping rounded-full opacity-40 ring-[1.5px] ring-current",
-                          agent.text,
-                        )}
-                      />
-                    )}
-                  </span>
+                  {!isCodeActor && (
+                    <span className={cn("relative shrink-0", item.detail && "mt-0.5")}>
+                      <AgentAvatar agent={item.actor} size="sm" />
+                      {isLatest && live && !still && (
+                        <span
+                          aria-hidden
+                          className={cn(
+                            "pointer-events-none absolute -inset-[2px] animate-ping rounded-full opacity-40 ring-[1.5px] ring-current",
+                            agent.text,
+                          )}
+                        />
+                      )}
+                    </span>
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <b className={cn("font-medium", item.milestone ? "text-foreground" : "text-foreground/80")}>
@@ -341,22 +344,28 @@ export function HarnessActivityFeed({
                           ×{item.count}
                         </span>
                       )}
-                      {item.milestone && !refused && (
+                      {item.milestone && !refused && !isCodeActor && (
                         <span className="rounded-full bg-indigo-500/12 px-1.5 py-px font-medium text-[10px] text-indigo-700 dark:text-indigo-300">
                           Milestone
                         </span>
                       )}
-                      <motion.span
-                        initial={isLatest && live && !still ? { width: 0, opacity: 0 } : false}
-                        animate={{ width: "auto", opacity: 1 }}
-                        transition={still ? { duration: 0 } : { type: "spring", stiffness: 400, damping: 32 }}
-                        className={cn(
-                          "inline-block overflow-hidden whitespace-nowrap font-medium text-[11px]",
-                          agent.text,
-                        )}
-                      >
-                        {agent.name}
-                      </motion.span>
+                      {isCodeActor ? (
+                        <span className="rounded-md bg-muted px-1.5 py-px font-mono text-[10.5px] text-muted-foreground">
+                          Code
+                        </span>
+                      ) : (
+                        <motion.span
+                          initial={isLatest && live && !still ? { width: 0, opacity: 0 } : false}
+                          animate={{ width: "auto", opacity: 1 }}
+                          transition={still ? { duration: 0 } : { type: "spring", stiffness: 400, damping: 32 }}
+                          className={cn(
+                            "inline-block overflow-hidden whitespace-nowrap font-medium text-[11px]",
+                            agent.text,
+                          )}
+                        >
+                          {agent.name}
+                        </motion.span>
+                      )}
                       {item.turnRange && (
                         <span className="font-mono text-[10.5px] text-muted-foreground">{item.turnRange}</span>
                       )}

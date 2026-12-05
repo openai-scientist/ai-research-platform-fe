@@ -11,103 +11,52 @@ import {
 import { AGENTS } from "../run-meta";
 import type { DatasetArtifacts } from "./use-artifacts";
 
+export type StepExecutionKind = "code" | "agent" | "reviewer";
+
 export const SCREENS = [
   {
-    key: "sources",
-    label: "Sources",
-    title: "Read the goal and sources",
-    primaryRole: "steward",
-    cast: ["steward", "strategist"],
-  },
-  {
-    key: "profile",
-    label: "Column profile",
-    title: "Profile the columns",
-    primaryRole: "steward",
-    cast: ["steward", "code"],
-  },
-  {
-    key: "split",
-    label: "Row split",
-    title: "Partition the rows",
-    lane: "A",
-    primaryRole: "methodologist",
-    cast: ["methodologist", "code"],
-  },
-  {
-    key: "blanks",
-    label: "Blank patterns",
-    title: "Find where values are missing",
-    lane: "B",
-    primaryRole: "steward",
-    cast: ["steward", "code"],
-  },
-  {
-    key: "card",
-    label: "Data card",
-    title: "Write the data card",
-    lane: "B",
-    primaryRole: "steward",
-    cast: ["steward", "reporter"],
-  },
-  {
-    key: "labels",
-    label: "Labels & sites",
-    title: "Resolve labels and sources",
-    lane: "C",
-    primaryRole: "steward",
-    cast: ["steward", "librarian"],
-  },
-  {
-    key: "screening",
-    label: "Screening",
-    title: "Screen the exploration rows",
-    primaryRole: "skeptic",
-    cast: ["skeptic", "code"],
-  },
-  {
-    key: "repairs",
-    label: "Repairs",
-    title: "Resolve the open checks",
-    primaryRole: "steward",
-    cast: ["steward", "methodologist"],
+    key: "intake",
+    label: "Dataset intake",
+    title: "Inspect dataset & screen exploration rows",
+    kind: "code",
+    primaryRole: "code",
+    cast: ["code"],
   },
   {
     key: "roles",
-    label: "Roles & tests",
-    title: "Map the question to the columns",
+    label: "Debate & roles",
+    title: "Resolve checks & map question to columns",
+    kind: "agent",
     primaryRole: "methodologist",
-    cast: ["methodologist", "theorist"],
+    cast: ["skeptic", "steward", "methodologist"],
   },
   {
     key: "review",
-    label: "Review",
-    title: "Review the data card",
+    label: "Data card & review",
+    title: "Build & review the data card",
+    kind: "reviewer",
     primaryRole: "reviewer",
-    cast: ["reviewer", "pi"],
+    cast: ["steward", "reviewer", "pi"],
   },
 ] as const satisfies readonly {
   key: ScreenKey;
   label: string;
   title: string;
-  lane?: "A" | "B" | "C";
+  kind: StepExecutionKind;
   primaryRole: AgentRole;
   cast: readonly AgentRole[];
 }[];
 
 export type Screen = (typeof SCREENS)[number];
 export const SCREEN_FLOW: Record<ScreenKey, readonly [string, string]> = {
-  sources: ["Research question", "Source map"],
-  profile: ["Imported table", "Column profile"],
-  split: ["Complete rows", "Sealed row partitions"],
-  blanks: ["Exploration rows", "Missingness map"],
-  card: ["Column profile and source notes", "Reviewed Data Card"],
-  labels: ["Dictionary and codebook", "Labels with provenance"],
-  screening: ["Exploration profile", "Screening findings"],
-  repairs: ["Open checks", "Recorded repair outcomes"],
-  roles: ["Research question and dictionary", "Question-to-column map"],
-  review: ["Data Card and coverage evidence", "Handoff to Hypothesis"],
+  intake: ["Research question & CSV", "Profiled table & screening findings"],
+  roles: ["Open checks & dictionary", "Resolutions & question-to-column map"],
+  review: ["Resolutions & question map", "Reviewed Data Card"],
 };
+
+export function isCodeScreen(screen: ScreenKey): boolean {
+  return SCREENS.find((entry) => entry.key === screen)?.kind === "code";
+}
 
 export function screenPrimaryRole(screen: ScreenKey): AgentRole {
   return SCREENS.find((entry) => entry.key === screen)?.primaryRole ?? "steward";
@@ -118,16 +67,12 @@ export function screenCast(screen: ScreenKey): readonly AgentRole[] {
 }
 
 export const SCREEN_PURPOSE: Record<ScreenKey, string> = {
-  sources: "Connect the research question to the datasets and documentation available in this run.",
-  profile: "Inspect column types, coverage, and published exploration statistics.",
-  split: "See which rows were allocated to exploration, confirmation, and reserve.",
-  blanks: "Check which variables have missing values before interpreting the data.",
-  card: "Read the published meanings, measurements, and limitations of the dataset.",
-  labels: "Trace column meanings to their sources and inspect published category labels.",
-  screening: "See which data quality checks ran and what they found.",
-  repairs: "Follow how the agent investigated and resolved data quality issues.",
-  roles: "Check which columns answer each part of the research question and where coverage is missing.",
-  review: "Check whether the data can support the question and what needs attention before handoff.",
+  intake:
+    "Code profiles the CSV, marks missing cells, seals the row split, and screens the exploration rows for statistical risks.",
+  roles:
+    "Agents debate open quality checks and cleaning decisions on the left while mapping question roles to dataset columns on the right.",
+  review:
+    "Steward populates the Data Card fields, column dictionary, and caveats, then Reviewer audits each section before handoff.",
 };
 export type VoiceKey = AgentRole | "agent" | "you" | "model" | "unknown";
 export const STAGES = ["Dataset", "Hypothesis", "Experiment design", "Execution", "Writing"] as const;
@@ -218,21 +163,29 @@ export function publishedScreens({ card, snapshot, story, findings }: DatasetArt
     return valid !== undefined && missing !== undefined && valid + missing > 0;
   });
   const screens = new Set<ScreenKey>();
-  if (has(card.source) || records(snapshot.sources).length) screens.add("sources");
-  if (variables.length || has(record(snapshot.table_profile).columns)) screens.add("profile");
-  if (has(card.split) || has(snapshot.split) || figure("row_flow")) screens.add("split");
-  if (figure("missing_map") || hasMissingShare) screens.add("blanks");
-  if (has(card) || records(snapshot.dictionary).length) screens.add("card");
-  if (figure("label_provenance") || records(snapshot.dictionary).length) screens.add("labels");
   if (
+    has(card.source) ||
+    records(snapshot.sources).length ||
+    variables.length ||
+    has(record(snapshot.table_profile).columns) ||
+    has(card.split) ||
+    has(snapshot.split) ||
+    figure("row_flow") ||
+    figure("missing_map") ||
+    hasMissingShare ||
+    has(card) ||
+    records(snapshot.dictionary).length ||
+    figure("label_provenance") ||
     records(snapshot.data_checks).length ||
     records(record(snapshot.ida_summary).checks).length ||
     records(snapshot.findings).length
-  )
-    screens.add("screening");
-  if (has(snapshot.cleaning_recipe)) screens.add("repairs");
-  if (records(snapshot.question_map).length || records(snapshot.pair_fitness).length) screens.add("roles");
-  if (records(findings.findings).length) screens.add("review");
+  ) {
+    screens.add("intake");
+  }
+  if (has(snapshot.cleaning_recipe) || records(snapshot.question_map).length || records(snapshot.pair_fitness).length) {
+    screens.add("roles");
+  }
+  if (records(findings.findings).length || has(snapshot.fitness_verdict)) screens.add("review");
   return screens;
 }
 
@@ -246,6 +199,8 @@ export function screenStatus(
   const items = Object.values(state.items).filter((item) => item.screen === screen);
   const ended = ["COMPLETED", "ACCEPTED", "STOPPED", "FAILED", "SUPERSEDED", "GAP"].includes(state.status ?? "");
   if (!ended && items.some((item) => item.state === "needs_you")) return "Needs you";
+  // Populating the card or recording fitness is not completion of the independent review and handoff.
+  if (screen === "review" && !ended && state.current === "review") return "Working";
 
   const screenIndex = SCREENS.findIndex((entry) => entry.key === screen);
   const currentIndex = SCREENS.findIndex((entry) => entry.key === state.current);

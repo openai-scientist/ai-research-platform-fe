@@ -21,7 +21,6 @@ import {
   records,
   type ScreenKey,
   string,
-  strings,
   words,
 } from "@/lib/run-stream/dataset-model";
 import type { RunSession } from "@/lib/run-stream/run-store";
@@ -31,7 +30,7 @@ import { AgentAvatar, PulseDot } from "../run-bits";
 import { DatasetHandoff, WhyStopped } from "./decisions";
 import { DatasetSteps, type PipelineStageKey } from "./run-chrome";
 import { RunGate } from "./run-gate";
-import { Lane, Pane, Signal } from "./scene-ui";
+import { Pane, Signal } from "./scene-ui";
 import { DatasetScene, EvidenceDialog } from "./scenes";
 import { publishedScreens, SCREEN_FLOW, SCREEN_PURPOSE, SCREENS, screenStatus } from "./screens";
 import { StepChecks } from "./step-evidence";
@@ -76,15 +75,8 @@ function useStageCommand() {
 const count = (value: unknown) => number(value)?.toLocaleString("en-US");
 
 const STEP_DWELL_MS: Record<ScreenKey, number> = {
-  sources: 3000,
-  profile: 5400,
-  split: 4400,
-  blanks: 3200,
-  card: 3600,
-  labels: 3200,
-  screening: 3800,
-  repairs: 4200,
-  roles: 4500,
+  intake: 6400,
+  roles: 5600,
   review: 0,
 };
 
@@ -96,96 +88,72 @@ function screenHasDisplayableContent(
 ): boolean {
   if (state.gate?.screen === screen) return true;
   if (evidence.has(screen)) return true;
-  if (screen === "sources") return true;
-  if ((screen === "profile" || screen === "split") && hasPreview) return true;
-  if (screen === "screening" && state.activity.some((e) => e.screen === "screening" && e.type === "dataset.scan")) {
-    return true;
-  }
+  if (screen === "intake") return true;
   if (
-    screen === "repairs" &&
-    (state.activity.some((e) => e.screen === "repairs" && Boolean(e.outputs?.length)) ||
-      Object.values(state.items).some((item) => item.screen === "repairs"))
+    screen === "roles" &&
+    (state.activity.some((e) => e.screen === "roles" && Boolean(e.outputs?.length)) ||
+      Object.values(state.items).some((item) => item.screen === "roles"))
   ) {
     return true;
   }
-  if (screen === "review" && (Boolean(state.review) || state.status === "COMPLETED")) {
+  if (
+    screen === "review" &&
+    (state.current === "review" ||
+      Boolean(state.startedScreens.review) ||
+      Boolean(state.review) ||
+      state.status === "COMPLETED")
+  ) {
     return true;
   }
+  void hasPreview;
   return false;
 }
 
 function stepResult(screen: ScreenKey, state: DatasetState, artifacts: DatasetArtifacts) {
   const card = artifacts.card;
   const snapshot = artifacts.snapshot;
-  const dictionary = records(snapshot.dictionary);
-  if (screen === "sources") {
+  if (screen === "intake") {
     const source = record(card.source);
     const filename = string(source.filename);
     const rows = count(card.n_rows);
-    const columns = count(card.n_columns);
-    return [filename, rows && `${rows} rows`, columns && `${columns} columns`].filter(Boolean).join(" · ") || undefined;
-  }
-  if (screen === "profile") {
-    const columns = records(card.variables);
-    return columns.length ? `${columns.length} columns in the published profile` : undefined;
-  }
-  if (screen === "split") {
+    const columns =
+      count(card.n_columns) ?? (records(card.variables).length ? String(records(card.variables).length) : undefined);
     const split = { ...record(card.split), ...record(snapshot.split) };
-    const names = ["exploration", "confirmation", "reserve"] as const;
-    const parts = names.flatMap((name) => {
-      const n = number(split[`n_${name}`]) ?? number(record(split.parts)[name]);
-      return n === undefined ? [] : [`${name} ${count(n)}`];
-    });
-    return parts.length ? parts.join(" · ") : undefined;
-  }
-  if (screen === "blanks") {
-    const columns = records(record(artifacts.story).figures).find((entry) => entry.kind === "missing_map")?.data;
-    const published = records(record(columns).columns);
-    const missing = records(card.variables).filter((column) => {
-      const summary = record(column.summary);
-      const n = number(summary.n_missing);
-      return n !== undefined && n > 0;
-    });
-    const total = published.length || missing.length;
-    return total ? `Missingness published for ${total} ${total === 1 ? "column" : "columns"}` : undefined;
-  }
-  if (screen === "card") {
-    const rows = count(card.n_rows);
-    const columns = count(card.n_columns);
-    const limits = new Set([...strings(card.caveats), ...strings(snapshot.table_limits)]).size;
+    const exp = number(split.n_exploration) ?? number(record(split.parts).exploration);
+    const conf = number(split.n_confirmation) ?? number(record(split.parts).confirmation);
+    const res = number(split.n_reserve) ?? number(record(split.parts).reserve);
+    const splitSummary =
+      exp !== undefined && conf !== undefined
+        ? `split ${count(exp)}/${count(conf)}${res ? `/${count(res)}` : ""}`
+        : undefined;
+    const checks = records(record(snapshot.ida_summary).checks);
+    const recordedChecks = checks.length ? checks : records(snapshot.data_checks);
+    const foundChecks = recordedChecks.filter((item) => item.result === "found").length;
+    const screeningSummary = recordedChecks.length
+      ? `${recordedChecks.length} checks${foundChecks ? ` · ${foundChecks} flagged` : ""}`
+      : undefined;
     return (
-      [rows && `${rows} rows`, columns && `${columns} columns`, limits > 0 && `${limits} limitations`]
+      [filename, rows && `${rows} rows`, columns && `${columns} cols`, splitSummary, screeningSummary]
         .filter(Boolean)
         .join(" · ") || undefined
     );
   }
-  if (screen === "labels") {
-    const meanings = dictionary.filter((entry) => string(entry.meaning)).length;
-    return meanings ? `${meanings} column meanings published` : undefined;
-  }
-  if (screen === "screening") {
-    const summary = record(snapshot.ida_summary);
-    const checks = records(summary.checks);
-    const recorded = checks.length ? checks : records(snapshot.data_checks);
-    if (!recorded.length) return undefined;
-    const found = recorded.filter((item) => item.result === "found").length;
-    return `${recorded.length} checks${checks.length ? ` · ${found} with findings` : " recorded"}`;
-  }
-  if (screen === "repairs") {
-    const passes = state.activity.filter((event) => event.type === "dataset.agent.done");
-    const toolCalls = passes.reduce((total, event) => total + (event.toolCalls ?? 0), 0);
-    const toolErrors = passes.reduce((total, event) => total + (event.toolErrors ?? 0), 0);
-    const hasToolCounts = passes.some((event) => event.toolCalls !== undefined || event.toolErrors !== undefined);
-    const changes = new Set(state.activity.flatMap((event) => event.outputs ?? [])).size;
-    return hasToolCounts
-      ? `${count(toolCalls)} tool calls · ${count(toolErrors)} errors${changes ? ` · ${changes} recorded changes` : ""}`
-      : undefined;
-  }
   if (screen === "roles") {
     const map = records(snapshot.question_map);
-    if (!map.length) return undefined;
+    const passes = state.activity.filter((event) => event.type === "dataset.agent.done");
+    const toolCalls = passes.reduce((total, event) => total + (event.toolCalls ?? 0), 0);
+    const changes = new Set(state.activity.flatMap((event) => event.outputs ?? [])).size;
     const gaps = map.filter((item) => item.coverage === "gap").length;
-    return `${map.length} role mappings · ${gaps} coverage ${gaps === 1 ? "gap" : "gaps"}`;
+    return (
+      [
+        map.length ? `${map.length} role mappings` : undefined,
+        map.length ? `${gaps} coverage ${gaps === 1 ? "gap" : "gaps"}` : undefined,
+        passes.length && toolCalls > 0 ? `${count(toolCalls)} tool calls` : undefined,
+        changes > 0 ? `${changes} recorded changes` : undefined,
+      ]
+        .filter(Boolean)
+        .join(" · ") || undefined
+    );
   }
   if (screen === "review") {
     const status =
@@ -255,8 +223,23 @@ export function DatasetRun({
   const failed = state.status === "FAILED" || state.phase === "failed";
   const failure = state.failure ?? (session.currentStageKey === "dataset" ? session.state.failure : undefined);
   const hasPreview = Boolean(preview.data && preview.data.columns.length > 0);
+  const enteredLiveRef = useRef(
+    !terminal && (pacingLive || state.status === "RUNNING" || state.status === undefined || state.lastSeq === 0),
+  );
+  if (pacingLive || state.status === "RUNNING") {
+    enteredLiveRef.current = true;
+  }
+  const previewLoadingRef = useRef(preview.loading);
+  previewLoadingRef.current = preview.loading;
+  const artifactsLoadingRef = useRef(loading);
+  artifactsLoadingRef.current = loading;
+
   const [presentedScreen, setPresentedScreen] = useState<ScreenKey>(() =>
-    terminal || state.status === "COMPLETED" || (state.lastSeq > 0 && !pacingLive) ? state.current : "sources",
+    terminal ||
+    (state.status === "COMPLETED" && !pacingLive) ||
+    (state.lastSeq > 0 && !pacingLive && state.status !== "RUNNING")
+      ? state.current
+      : "intake",
   );
   const presentedAtRef = useRef<number>(Date.now());
   const [settledGateKey, setSettledGateKey] = useState<string | null>(null);
@@ -266,7 +249,7 @@ export function DatasetRun({
   const gateIdx = state.gate ? SCREENS.findIndex((entry) => entry.key === state.gate?.screen) : -1;
   const maxBackendIdx = Math.max(currentIdx, gateIdx, state.status === "COMPLETED" ? SCREENS.length - 1 : 0);
 
-  // Advance strictly step-by-step in order without skipping steps or jumping onto blank skeleton screens.
+  // Follow recorded work in order; Data Card preparation belongs in the review step even before its output arrives.
   const nextWalkScreen: ScreenKey | null = (() => {
     if (selection !== null || paused || terminal || datasetPacing?.paused) return null;
     if (presentedIdx < 0 || presentedIdx >= maxBackendIdx) return null;
@@ -290,14 +273,46 @@ export function DatasetRun({
   const pacingSpeed = datasetPacing?.speed ?? 1;
   useEffect(() => {
     if (!nextWalkScreen) return;
+    let timer: number | null = null;
+    let cancelled = false;
     const baseDwell = reducedMotion ? 120 : Math.round(STEP_DWELL_MS[presentedScreen] / pacingSpeed);
     const elapsed = Date.now() - presentedAtRef.current;
-    const delay = Math.max(reducedMotion ? 80 : 300, baseDwell - elapsed);
-    const timer = window.setTimeout(() => {
-      presentedAtRef.current = Date.now();
-      setPresentedScreen(nextWalkScreen);
-    }, delay);
-    return () => window.clearTimeout(timer);
+    const initialDelay = Math.max(reducedMotion ? 80 : 300, baseDwell - elapsed);
+
+    const scheduleAdvance = (waitMs: number) => {
+      timer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (content.current?.querySelector('[data-intake-pending="true"]')) {
+          // Actual screening work must finish even when presentation animations are disabled.
+          scheduleAdvance(500);
+          return;
+        }
+        if (
+          !reducedMotion &&
+          presentedScreen === "intake" &&
+          (previewLoadingRef.current || artifactsLoadingRef.current)
+        ) {
+          scheduleAdvance(500);
+          return;
+        }
+        if (
+          !reducedMotion &&
+          content.current?.querySelector('[data-cursor="active-item"], [data-intake-animating="true"]')
+        ) {
+          // Wait for active intake marking or row-by-row cursor walk to finish before advancing.
+          scheduleAdvance(650);
+          return;
+        }
+        presentedAtRef.current = Date.now();
+        setPresentedScreen(nextWalkScreen);
+      }, waitMs);
+    };
+
+    scheduleAdvance(initialDelay);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
   }, [nextWalkScreen, pacingSpeed, presentedScreen, reducedMotion]);
 
   const rawGateKey = state.gate ? `${state.gate.id}:${state.gate.openedAt ?? ""}` : null;
@@ -354,11 +369,36 @@ export function DatasetRun({
     (entry) =>
       entry.key !== view && state.progress[entry.key]?.running && !paused && !terminal && state.status !== "COMPLETED",
   );
+  const [sceneAnimating, setSceneAnimating] = useState(false);
+  useEffect(() => {
+    const host = content.current;
+    if (!host || reducedMotion || view !== "review") {
+      setSceneAnimating(false);
+      return;
+    }
+    const sync = () => setSceneAnimating(Boolean(host.querySelector('[data-intake-animating="true"]')));
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(host, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-intake-animating"],
+    });
+    return () => observer.disconnect();
+  }, [reducedMotion, view]);
+
   const walkingBeforeHandoff = Boolean(
     canAcceptDataset(state) && selection === null && !terminal && presentedScreen !== "review",
   );
   const handoffKey =
-    ready && !paused && !pacingCatchingUp && !walkingBeforeHandoff && canWrite && canAcceptDataset(state)
+    ready &&
+    !paused &&
+    !pacingCatchingUp &&
+    !walkingBeforeHandoff &&
+    !sceneAnimating &&
+    canWrite &&
+    canAcceptDataset(state)
       ? `accept:${state.stageId}`
       : null;
   const stepCheckCount = Object.values(state.items).filter((item) => item.screen === view).length;
@@ -368,7 +408,9 @@ export function DatasetRun({
   );
   const workingStep = liveWork && status === "Working" && view === presentedScreen;
   const stepDone =
-    status === "Recorded" || (evidence.has(view) && !workingStep && status !== "Working" && status !== "Needs you");
+    view === "review"
+      ? state.status === "ACCEPTED"
+      : status === "Recorded" || (evidence.has(view) && !workingStep && status !== "Working" && status !== "Needs you");
   const [flowInput, plannedOutput] = SCREEN_FLOW[view];
   const flowOutput = view === "review" && state.status !== "ACCEPTED" ? "Data Card review" : plannedOutput;
   const takeaway = stepResult(view, state, artifacts);
@@ -376,13 +418,16 @@ export function DatasetRun({
   useEffect(() => {
     if (lastAttempt.current === attemptKey) return;
     lastAttempt.current = attemptKey;
+    const liveAttempt =
+      !terminal && (pacingLive || state.status === "RUNNING" || state.status === undefined || state.lastSeq === 0);
+    enteredLiveRef.current = liveAttempt;
     setSelection(null);
     setArrival(null);
     setSettledGateKey(null);
     presentedAtRef.current = Date.now();
-    setPresentedScreen(terminal || state.status === "COMPLETED" ? state.current : "sources");
+    setPresentedScreen(terminal || (state.status === "COMPLETED" && !liveAttempt) ? state.current : "intake");
     lastSeenEvent.current = state.activity.at(-1)?.seq ?? state.lastSeq;
-  }, [attemptKey, state.activity, state.current, state.lastSeq, state.status, terminal]);
+  }, [attemptKey, pacingLive, state.activity, state.current, state.lastSeq, state.status, terminal]);
 
   useEffect(() => {
     if (
@@ -463,7 +508,7 @@ export function DatasetRun({
   function focusLatest() {
     setSelection(null);
     setFollowing(true);
-    if (scroller.current && presentedScreen !== "roles") {
+    if (scroller.current && presentedScreen !== "roles" && presentedScreen !== "review") {
       scroller.current.scrollTop = scroller.current.scrollHeight;
     }
   }
@@ -535,7 +580,7 @@ export function DatasetRun({
         <main
           ref={scroller}
           aria-label="Dataset scene"
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain bg-background [overflow-anchor:none]"
+          className="min-h-0 min-w-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain bg-background [overflow-anchor:none]"
           onScroll={(event) => {
             const top = event.currentTarget.scrollTop;
             if (top < lastScroll.current - 2) {
@@ -553,7 +598,8 @@ export function DatasetRun({
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: reducedMotion ? 0 : 0.22 }}
               className={cn(
-                "mx-auto flex w-full min-w-0 max-w-[1600px] flex-col gap-5 px-4 pt-5 pb-12 md:px-8",
+                "mx-auto flex w-full min-w-0 flex-col gap-5 pt-5 pb-12",
+                view === "intake" || view === "roles" ? "max-w-none px-3 md:px-6" : "max-w-[1600px] px-4 md:px-8",
                 (!following || selection !== null || Boolean(gate || handoffKey)) && "pb-24",
               )}
             >
@@ -564,7 +610,6 @@ export function DatasetRun({
                 <div className="min-w-0">
                   <h2 className="flex min-w-0 flex-wrap items-center gap-2 font-semibold text-lg tracking-tight">
                     {screen.title}
-                    {"lane" in screen && <Lane lane={screen.lane} />}
                   </h2>
                   <p className="mt-1 max-w-[68ch] text-muted-foreground text-sm">{SCREEN_PURPOSE[view]}</p>
                   <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
@@ -619,13 +664,19 @@ export function DatasetRun({
                   )}
                 </div>
                 <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-3 sm:col-start-3 sm:justify-end sm:pt-0.5">
-                  <ul className="flex pl-2" aria-label="Agents assigned to this step">
-                    {screen.cast.map((role) => (
-                      <li key={role} className="-ml-2 rounded-full bg-background p-0.5">
-                        <AgentAvatar agent={role} />
-                      </li>
-                    ))}
-                  </ul>
+                  {screen.kind === "code" ? (
+                    <span className="inline-flex h-6 items-center rounded-md bg-muted px-2 font-mono text-[11px] text-muted-foreground">
+                      Code
+                    </span>
+                  ) : (
+                    <ul className="flex pl-2" aria-label="Agents assigned to this step">
+                      {screen.cast.map((role) => (
+                        <li key={role} className="-ml-2 rounded-full bg-background p-0.5">
+                          <AgentAvatar agent={role} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {status === "Needs you" ? (
                     <span className="inline-flex h-6 items-center gap-2 rounded-full bg-amber-500/15 px-2.5 font-medium text-amber-800 text-xs dark:text-amber-300">
                       <PulseDot className="bg-amber-500" />
@@ -674,7 +725,6 @@ export function DatasetRun({
                   <span className="text-muted-foreground text-xs">Running alongside</span>
                   {alongside.map((entry) => (
                     <Button variant="outline" size="xs" key={entry.key} onClick={() => onView(entry.key)}>
-                      {"lane" in entry && <Lane lane={entry.lane} />}
                       {entry.label}
                     </Button>
                   ))}
@@ -704,6 +754,8 @@ export function DatasetRun({
                   preview={preview}
                   topic={session.state.topic}
                   follow={following}
+                  playScene={Boolean(enteredLiveRef.current && !failed && selection === null)}
+                  playbackPaused={paused || Boolean(datasetPacing?.paused)}
                   onNavigate={onView}
                   onOpenGate={gate ? openGate : undefined}
                 />

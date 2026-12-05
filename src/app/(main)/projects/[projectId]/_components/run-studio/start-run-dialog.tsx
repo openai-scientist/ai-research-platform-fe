@@ -724,6 +724,7 @@ export function StartRunDialog({
                     selection={data.selection}
                     required={draft.kind === "explore_dataset"}
                     onChange={data.setSelection}
+                    onBusyChange={data.setBusy}
                   />
                   {data.selection.primary && (
                     <StartRunDataDetails
@@ -821,7 +822,11 @@ export function StartRunDialog({
           </p>
         )}
         <DialogFooter className="m-0 flex-row items-center gap-2.5 border-t bg-muted/40 px-5.5 py-3.5 sm:justify-between">
-          <Button variant="outline" onClick={() => (step === 0 ? onOpenChange(false) : move(step - 1))}>
+          <Button
+            variant="outline"
+            disabled={data.busy}
+            onClick={() => (step === 0 ? onOpenChange(false) : move(step - 1))}
+          >
             {step === 0 ? "Cancel" : "Back"}
           </Button>
           <span className="ml-auto text-muted-foreground text-xs max-sm:hidden">
@@ -829,6 +834,7 @@ export function StartRunDialog({
           </span>
           {step < STEPS.length - 1 ? (
             <Button
+              disabled={data.busy}
               onClick={() => {
                 if (step === 0 && !draft.check()) return;
                 if (step === 1 && !data.check(draft.kind)) return;
@@ -839,7 +845,7 @@ export function StartRunDialog({
               <ArrowRight />
             </Button>
           ) : (
-            <Button onClick={start} disabled={starting || !readiness.canStart}>
+            <Button onClick={start} disabled={starting || data.busy || !readiness.canStart}>
               <Play />
               {starting ? "Starting…" : "Start research run"}
             </Button>

@@ -296,79 +296,273 @@ export function curatedDatasetActivity(state: DatasetState): ActivityRow[] {
   return rows.sort((left, right) => left.item.seq - right.item.seq);
 }
 
-const STEP_ARTIFACT: Partial<Record<ScreenKey, string>> = {
-  sources: "Source map",
-  profile: "Column profile",
-  split: "Row partitions",
-  blanks: "Missingness map",
-  card: "Data card",
-  labels: "Label provenance",
-  screening: "Screening findings",
-  repairs: "Cleaning recipe",
-  roles: "Question map",
-  review: "Reviewed data card",
-};
-
 const ENDED_STATUSES = new Set(["COMPLETED", "ACCEPTED", "STOPPED", "FAILED", "SUPERSEDED", "GAP"]);
 
-function DatasetStepsList({
+type TaskActor = "code" | "skeptic" | "steward" | "methodologist" | "reviewer" | "you";
+
+type StepTaskDef = {
+  id: string;
+  title: string;
+  artifact: string;
+  actor: TaskActor;
+  gate?: boolean;
+  isDone: (state: DatasetState, stepDone: boolean, mode?: DatasetMode) => boolean;
+  isWaiting?: (state: DatasetState, mode?: DatasetMode) => boolean;
+  isActive?: (state: DatasetState) => boolean;
+};
+
+function itemPassed(state: DatasetState, keys: readonly string[]) {
+  return keys.some((key) => {
+    const item = state.items[key];
+    return Boolean(item && (item.state === "green" || item.state === "not_applicable"));
+  });
+}
+
+function itemPresent(state: DatasetState, keys: readonly string[]) {
+  return keys.some((key) => Boolean(state.items[key]));
+}
+
+function activityMatches(state: DatasetState, tokens: readonly string[]) {
+  return state.activity.some((entry) => {
+    const haystack = [entry.action, entry.step, entry.milestone?.action, entry.milestone?.key, entry.milestone?.schema]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return tokens.some((token) => haystack.includes(token));
+  });
+}
+
+const STEP_TASKS: Record<ScreenKey, readonly StepTaskDef[]> = {
+  intake: [
+    {
+      id: "intake-profile",
+      title: "Read & profile CSV columns",
+      artifact: "Schema & stats",
+      actor: "code",
+      isDone: (state, stepDone) =>
+        stepDone ||
+        itemPassed(state, ["sources", "table_model", "profile_quality", "read", "survey", "profile"]) ||
+        activityMatches(state, ["sources", "read", "survey", "profile"]) ||
+        state.liveViews.some((view) => Boolean(view.patch.card || view.patch.snapshot)),
+    },
+    {
+      id: "intake-missing",
+      title: "Check missingness & column meanings",
+      artifact: "Missing values & dictionary",
+      actor: "code",
+      isDone: (state, stepDone) =>
+        stepDone ||
+        itemPassed(state, [
+          "missingness",
+          "dictionary",
+          "text_variants",
+          "harmonisation",
+          "documents",
+          "source_attributes",
+        ]) ||
+        activityMatches(state, ["missingness", "dictionary", "text_variants", "harmonisation", "source_attributes"]),
+    },
+    {
+      id: "intake-split",
+      title: "Seal Exploration & Confirmation split",
+      artifact: "Locked row split",
+      actor: "code",
+      isDone: (state, stepDone) =>
+        stepDone ||
+        itemPassed(state, ["split", "split_balance", "open_split"]) ||
+        activityMatches(state, ["split", "open_split", "card_split"]),
+    },
+    {
+      id: "intake-screen",
+      title: "Screen exploration rows",
+      artifact: "Exploration checks",
+      actor: "code",
+      isDone: (state, stepDone) =>
+        stepDone ||
+        itemPassed(state, ["screening", "data_checks", "anomalies", "quality"]) ||
+        activityMatches(state, ["screening", "apply", "propose_check", "data_checks"]),
+    },
+  ],
+  roles: [
+    {
+      id: "roles-investigate",
+      title: "Flag anomalies & open checks",
+      artifact: "Open checks & flags",
+      actor: "skeptic",
+      isDone: (state, stepDone) =>
+        stepDone ||
+        itemPresent(state, ["data_checks", "cleaning_recipe", "cleaning", "question_map"]) ||
+        activityMatches(state, ["propose_check", "data_checks", "cleaning", "record_no_rule", "work"]),
+    },
+    {
+      id: "roles-resolve",
+      title: "Resolve rules, waivers & metadata",
+      artifact: "Resolutions & waivers",
+      actor: "steward",
+      isDone: (state, stepDone) =>
+        stepDone ||
+        itemPassed(state, ["cleaning_recipe", "cleaning", "data_checks"]) ||
+        activityMatches(state, [
+          "record_no_rule",
+          "cleaning_recipe",
+          "confirm_provenance",
+          "confirm_codes",
+          "set_source_attributes",
+        ]),
+    },
+    {
+      id: "roles-map",
+      title: "Map research question to columns",
+      artifact: "Question-to-data map",
+      actor: "methodologist",
+      isDone: (state, stepDone) =>
+        stepDone ||
+        itemPassed(state, ["question_map", "roles", "research_leads"]) ||
+        activityMatches(state, ["question_map", "map_question", "define_outcome", "scan_relations", "draft_map"]) ||
+        Boolean(state.artifacts.question_map),
+    },
+    {
+      id: "roles-fitness",
+      title: "Assess role fitness & coverage gaps",
+      artifact: "Fitness & power limits",
+      actor: "methodologist",
+      isWaiting: (state) => state.gate?.screen === "roles",
+      isDone: (state, stepDone) =>
+        stepDone ||
+        itemPassed(state, ["fitness", "pair_fitness", "gap_readings", "method_notes"]) ||
+        activityMatches(state, ["fitness", "pair_fitness", "complete"]),
+    },
+  ],
+  review: [
+    {
+      id: "review-populate",
+      title: "Populate Data Card fields & columns",
+      artifact: "Data Card draft",
+      actor: "steward",
+      isDone: (state) =>
+        Boolean(
+          Object.values(state.artifacts).some((artifact) => artifact.primary || artifact.schema === "data_card") ||
+            state.liveViews.some((view) => Boolean(view.patch.card)) ||
+            state.review !== undefined ||
+            state.published ||
+            state.status === "COMPLETED" ||
+            state.status === "ACCEPTED",
+        ),
+    },
+    {
+      id: "review-audit",
+      title: "Audit Data Card sections",
+      artifact: "Independent review",
+      actor: "reviewer",
+      isActive: (state) =>
+        state.activity.some((entry) => entry.type === "dataset.review") && state.review?.passed === undefined,
+      isDone: (state) =>
+        Boolean(
+          state.review?.passed !== undefined ||
+            state.activity.some((entry) => entry.type === "review.completed") ||
+            state.published ||
+            state.status === "COMPLETED" ||
+            state.status === "ACCEPTED",
+        ),
+    },
+    {
+      id: "review-accept",
+      title: "Accept & hand off to Hypothesis",
+      artifact: "Stage handoff",
+      actor: "you",
+      gate: true,
+      isWaiting: (state, mode) => mode !== "auto" && (state.status === "COMPLETED" || state.gate?.screen === "review"),
+      isDone: (state, _stepDone, mode) =>
+        state.status === "ACCEPTED" || (mode === "auto" && Boolean(state.published || state.status === "COMPLETED")),
+    },
+  ],
+};
+
+function DatasetStepTasks({
   state,
   selectedScreen,
   mode,
-  onSelectScreen,
 }: {
   state: DatasetState;
   selectedScreen: ScreenKey;
   mode?: DatasetMode;
-  onSelectScreen?: (screen: ScreenKey) => void;
 }) {
   const ended = ENDED_STATUSES.has(state.status ?? "");
   const isPaused = state.phase === "paused";
   const currentIndex = SCREENS.findIndex((entry) => entry.key === state.current);
+  const selectedIndex = SCREENS.findIndex((entry) => entry.key === selectedScreen);
+  const aheadOfCurrent = !ended && currentIndex >= 0 && selectedIndex > currentIndex;
+
+  const stepItems = Object.values(state.items).filter((entry) => entry.screen === selectedScreen);
+  const stepItemsPassed =
+    stepItems.some((entry) => entry.state === "green") &&
+    stepItems.every(({ state: checkState }) => checkState === "green" || checkState === "not_applicable");
+  const stepDone =
+    !aheadOfCurrent &&
+    (selectedScreen === "review"
+      ? state.status === "ACCEPTED"
+      : Boolean(
+          state.completedScreens[selectedScreen] ||
+            (ended &&
+              (stepItems.length > 0 || state.startedScreens[selectedScreen] || currentIndex >= selectedIndex)) ||
+            stepItemsPassed,
+        ));
+
+  const stepRunning =
+    !ended &&
+    !isPaused &&
+    !state.gate &&
+    state.status === "RUNNING" &&
+    (state.current === selectedScreen || state.progress[selectedScreen]?.running === true);
+
+  const tasks = STEP_TASKS[selectedScreen];
+  const resolved = tasks.map((task) => {
+    const waiting = !aheadOfCurrent && Boolean(task.isWaiting?.(state, mode));
+    const done = !aheadOfCurrent && !waiting && task.isDone(state, stepDone, mode);
+    const explicitlyActive = !aheadOfCurrent && !done && !waiting && stepRunning && Boolean(task.isActive?.(state));
+    return { task, waiting, done, explicitlyActive };
+  });
+
+  const hasExplicitActive = resolved.some((entry) => entry.explicitlyActive);
+  const firstPendingIndex = resolved.findIndex((entry) => !entry.done && !entry.waiting);
+  const doneCount = resolved.filter((entry) => entry.done).length;
+
   return (
     <div className="flex flex-col gap-2">
       <p className="flex justify-between font-medium text-muted-foreground text-xs">
-        <span>Steps in this stage</span>
-        <span>Stage 1 of 5</span>
+        <span>Tasks in this step</span>
+        <span>
+          {doneCount} of {tasks.length}
+        </span>
       </p>
       <ol className="flex flex-col">
-        {SCREENS.map((item, i) => {
-          const stepItems = Object.values(state.items).filter((entry) => entry.screen === item.key);
-          const aheadOfCurrent = !ended && currentIndex >= 0 && i > currentIndex;
-          const waiting =
-            state.gate?.screen === item.key ||
-            (item.key === "review" && state.status === "COMPLETED") ||
-            (!ended && !aheadOfCurrent && stepItems.some((entry) => entry.state === "needs_you"));
-          const itemsPassed =
-            stepItems.some((entry) => entry.state === "green") &&
-            stepItems.every(({ state: checkState }) => checkState === "green" || checkState === "not_applicable");
-          const done =
-            !waiting &&
-            !aheadOfCurrent &&
-            Boolean(
-              state.completedScreens[item.key] ||
-                (ended && (stepItems.length > 0 || state.startedScreens[item.key])) ||
-                itemsPassed,
-            );
+        {resolved.map(({ task, waiting, done, explicitlyActive }, i) => {
           const now =
-            !done &&
-            !waiting &&
-            !ended &&
-            !isPaused &&
-            !state.gate &&
-            (state.current === item.key || state.progress[item.key]?.running === true) &&
-            (state.status === "RUNNING" || state.startedScreens[item.key]);
-          const gateStep = waiting || (item.key === "review" && mode !== "auto");
-          const stepEvent = state.progress[item.key] ?? state.activity.findLast((entry) => entry.screen === item.key);
-          const actor = stepEvent ? asideActor(stepEvent) : undefined;
-          const artifact = STEP_ARTIFACT[item.key];
-          const selected = item.key === selectedScreen;
+            explicitlyActive || (!hasExplicitActive && stepRunning && !aheadOfCurrent && i === firstPendingIndex);
+          const gateTask = waiting || Boolean(task.gate && mode !== "auto");
+          const actorLabel =
+            task.actor === "code"
+              ? "Code"
+              : task.actor === "you"
+                ? mode === "auto"
+                  ? "Platform"
+                  : "You"
+                : AGENTS[task.actor].name;
+          const actorClass =
+            task.actor === "code"
+              ? "text-muted-foreground"
+              : task.actor === "you"
+                ? mode === "auto"
+                  ? "text-muted-foreground"
+                  : "text-amber-700 dark:text-amber-300"
+                : AGENTS[task.actor].text;
+
           return (
             <li
-              key={item.key}
+              key={task.id}
               className={cn(
                 "relative grid grid-cols-[18px_1fr] gap-2.5 rounded-lg px-1 pb-3 last:pb-0",
-                i < SCREENS.length - 1 &&
+                i < resolved.length - 1 &&
                   cn(
                     "before:absolute before:top-[22px] before:bottom-1 before:left-[13px] before:w-px",
                     done ? "before:bg-foreground" : "before:bg-border",
@@ -380,12 +574,12 @@ function DatasetStepsList({
                   "mt-0.5 grid size-[18px] place-items-center rounded-full border bg-card transition-colors",
                   done && "border-foreground bg-foreground text-background",
                   now && "border-2 border-sky-500",
-                  gateStep && !done && !now && !waiting && "border-amber-500 text-amber-600",
+                  gateTask && !done && !now && !waiting && "border-amber-500 text-amber-600",
                   waiting && "border-amber-500 bg-amber-500 text-white",
                 )}
               >
                 {done && <Check className="size-2.5" strokeWidth={3.5} />}
-                {!done && gateStep && (!now || waiting) && <Flag className="size-2.5" />}
+                {!done && gateTask && (!now || waiting) && <Flag className="size-2.5" />}
                 {now && (
                   <motion.span
                     className="size-1.5 rounded-full bg-sky-500"
@@ -394,36 +588,37 @@ function DatasetStepsList({
                   />
                 )}
               </span>
-              <button
-                type="button"
-                onClick={() => onSelectScreen?.(item.key)}
-                aria-current={selected ? "step" : undefined}
-                className="min-w-0 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
+              <div className="min-w-0">
                 <b
                   className={cn(
-                    "block font-medium text-[13px]",
-                    !done && !now && !waiting && !selected && "font-normal text-muted-foreground",
-                    selected && "text-foreground underline decoration-foreground/30 underline-offset-2",
+                    "block font-medium text-[13px] leading-snug",
+                    !done && !now && !waiting && "font-normal text-muted-foreground",
                   )}
                 >
-                  {item.title}
+                  {task.title}
                 </b>
                 <small
                   className={cn(
-                    "block text-[11.5px]",
-                    gateStep && !done ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
+                    "mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11.5px]",
+                    waiting ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
                   )}
                 >
-                  {gateStep && !done ? "You decide · Dataset waits" : (actor?.name ?? AGENTS[item.primaryRole].name)}
-                  {artifact && (!gateStep || done) && (
-                    <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground/80">
-                      <FileText className="size-3" />
-                      {artifact}
-                    </span>
+                  {waiting ? (
+                    <span>You decide · Dataset waits</span>
+                  ) : (
+                    <>
+                      <span className={cn("font-medium", done || now ? actorClass : "text-muted-foreground")}>
+                        {actorLabel}
+                      </span>
+                      {now && <span className="text-sky-600 dark:text-sky-400">· working</span>}
+                      <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/80">
+                        <FileText className="size-3" />
+                        {task.artifact}
+                      </span>
+                    </>
                   )}
                 </small>
-              </button>
+              </div>
             </li>
           );
         })}
@@ -523,7 +718,6 @@ export function DatasetNowCard({
   stepStatus,
   paused,
   mode,
-  onSelectScreen,
 }: {
   state: DatasetState;
   screenKey?: ScreenKey;
@@ -543,7 +737,15 @@ export function DatasetNowCard({
     name: AGENTS[fallbackRole].name,
     initials: AGENTS[fallbackRole].initials,
   };
-  const actor = actorEvent ? asideActor(actorEvent) : fallbackActor;
+  const isCodeStep = screen?.kind === "code";
+  const eventActor = actorEvent ? datasetActor(actorEvent) : undefined;
+  const resolvedEventActor = eventActor && (eventActor.role || eventActor.name === "You") ? eventActor : undefined;
+  const waitingForAcceptance = selectedScreen === "review" && state.status === "COMPLETED" && mode !== "auto";
+  const actor: DatasetActor = isCodeStep
+    ? { role: "code", name: "Code", initials: "{}" }
+    : waitingForAcceptance
+      ? { name: "You", initials: "You" }
+      : (resolvedEventActor ?? fallbackActor);
   const waiting =
     state.gate?.screen === selectedScreen || (selectedScreen === "review" && state.status === "COMPLETED");
   const isPaused = Boolean(paused) || state.phase === "paused" || stepStatus === "Paused";
@@ -587,29 +789,41 @@ export function DatasetNowCard({
               {detail}
             </p>
             <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground">
-              <span
-                className={cn(
-                  "size-1.5 rounded-full",
-                  actor?.role ? AGENTS[actor.role].solid : actor?.name === "You" ? "bg-amber-500" : "bg-foreground/70",
-                )}
-              />
-              <span
-                className={cn(
-                  "font-medium",
-                  actor?.role
-                    ? AGENTS[actor.role].text
-                    : actor?.name === "You"
-                      ? "text-amber-800 dark:text-amber-300"
-                      : "text-foreground",
-                )}
-              >
-                {actor?.name ?? "Platform"}
-              </span>
+              {isCodeStep ? (
+                <span className="rounded bg-muted px-1.5 py-px font-mono text-[10.5px] text-muted-foreground">
+                  Code · deterministic
+                </span>
+              ) : (
+                <>
+                  <span
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      actor?.role
+                        ? AGENTS[actor.role].solid
+                        : actor?.name === "You"
+                          ? "bg-amber-500"
+                          : "bg-foreground/70",
+                    )}
+                  />
+                  <span
+                    className={cn(
+                      "font-medium",
+                      actor?.role
+                        ? AGENTS[actor.role].text
+                        : actor?.name === "You"
+                          ? "text-amber-800 dark:text-amber-300"
+                          : "text-foreground",
+                    )}
+                  >
+                    {actor?.name ?? "Platform"}
+                  </span>
+                </>
+              )}
             </p>
           </div>
         </div>
       </div>
-      <DatasetStepsList state={state} selectedScreen={selectedScreen} mode={mode} onSelectScreen={onSelectScreen} />
+      <DatasetStepTasks state={state} selectedScreen={selectedScreen} mode={mode} />
       <DatasetNextStop state={state} mode={mode} />
       <DatasetChecksSummary state={state} />
     </>
@@ -637,8 +851,12 @@ export function DatasetActivity({ state }: { state: DatasetState }) {
             animate={{ opacity: 1, y: 0 }}
             className="grid grid-cols-[auto_1fr] gap-2.5 text-xs"
           >
-            {actor.role ? (
+            {actor.role && actor.role !== "code" ? (
               <AgentAvatar agent={actor.role} size="sm" />
+            ) : actor.role === "code" ? (
+              <span className="grid size-5 place-items-center rounded-md bg-muted font-mono text-[9px] text-muted-foreground">
+                {"{}"}
+              </span>
             ) : you ? (
               <span className="grid size-5 place-items-center rounded-full bg-amber-500/20 font-semibold text-[8.5px] text-amber-800 dark:text-amber-300">
                 You

@@ -302,6 +302,19 @@ function Steps({ state }: { state: RunState }) {
           // A run that ended works on nothing; a stop waits for you only once its question is open.
           const now = stage.currentStepId === step.id && state.lifecycle !== "failed";
           const asking = now && Boolean(step.gate && state.gate);
+          // A gate that was skipped in Auto mode (a later step is already running or done) should not stay amber.
+          const skippedGate =
+            Boolean(step.gate) &&
+            !done &&
+            !now &&
+            stage.plan.steps
+              .slice(i + 1)
+              .some((later) => stage.doneStepIds.includes(later.id) || stage.currentStepId === later.id);
+          let stepSubtitle = AGENTS[step.actor].name;
+          if (step.gate) {
+            if (skippedGate) stepSubtitle = state.mode === "auto" ? "Handled automatically" : "Skipped";
+            else stepSubtitle = asking ? "Waiting for your decision" : "Decision checkpoint";
+          }
           return (
             <li
               key={step.id}
@@ -310,7 +323,7 @@ function Steps({ state }: { state: RunState }) {
                 i < stage.plan.steps.length - 1 &&
                   cn(
                     "before:absolute before:top-[22px] before:bottom-1 before:left-[13px] before:w-px",
-                    done ? "before:bg-foreground" : "before:bg-border",
+                    done || skippedGate ? "before:bg-foreground" : "before:bg-border",
                   ),
               )}
             >
@@ -318,13 +331,14 @@ function Steps({ state }: { state: RunState }) {
                 className={cn(
                   "mt-0.5 grid size-[18px] place-items-center rounded-full border bg-card transition-colors",
                   done && "border-foreground bg-foreground text-background",
+                  skippedGate && "border-muted-foreground/40 bg-muted text-muted-foreground",
                   now && !asking && "border-2 border-sky-500",
-                  step.gate && !done && !now && "border-amber-500 text-amber-600",
+                  step.gate && !done && !now && !skippedGate && "border-amber-500 text-amber-600",
                   asking && "border-amber-500 bg-amber-500 text-white",
                 )}
               >
-                {done && <Check className="size-2.5" strokeWidth={3.5} />}
-                {!done && step.gate && (!now || asking) && <Flag className="size-2.5" />}
+                {(done || skippedGate) && <Check className="size-2.5" strokeWidth={3.5} />}
+                {!done && !skippedGate && step.gate && (!now || asking) && <Flag className="size-2.5" />}
                 {now && !asking && (
                   <motion.span
                     className="size-1.5 rounded-full bg-sky-500"
@@ -342,10 +356,10 @@ function Steps({ state }: { state: RunState }) {
                 <small
                   className={cn(
                     "text-[11.5px]",
-                    step.gate ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
+                    step.gate && !skippedGate ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
                   )}
                 >
-                  {step.gate ? "You decide · Popper waits" : AGENTS[step.actor].name}
+                  {stepSubtitle}
                   {step.artifact && !step.gate && (
                     <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground/80">
                       <FileText className="size-3" />
@@ -392,7 +406,7 @@ function NextStop({ state }: { state: RunState }) {
           {next
             ? `Next stop for you: ${inSentence(GATE_TITLE[next.gate])}`
             : state.mode === "auto"
-              ? "Popper won't stop for you"
+              ? "No stops scheduled"
               : "No more stops"}
         </b>
         <span className="text-muted-foreground">
@@ -409,6 +423,9 @@ function NextStop({ state }: { state: RunState }) {
 
 function Rules({ state }: { state: RunState }) {
   const checked = Object.keys(state.rules).length;
+  // Logos harness runs report readiness checks inside each scene instead of legacy claim.check rules.
+  const isLogosWorkflow = !state.plan.some((s) => s.stage === "map" || s.stage === "scope");
+  if (isLogosWorkflow && checked === 0) return null;
   return (
     <Collapsible className="rounded-xl bg-card ring-1 ring-foreground/10">
       <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2.5 text-left font-medium text-xs outline-none">
@@ -470,6 +487,10 @@ function Activity({ state }: { state: RunState }) {
             {you ? (
               <span className="grid size-5 place-items-center rounded-full bg-amber-500/20 font-semibold text-[8.5px] text-amber-800 dark:text-amber-300">
                 You
+              </span>
+            ) : item.actor === "code" ? (
+              <span className="inline-flex h-5 items-center rounded-md bg-muted px-1.5 font-mono text-[10px] text-muted-foreground">
+                Code
               </span>
             ) : (
               <AgentAvatar agent={item.actor as AgentRole} size="sm" />

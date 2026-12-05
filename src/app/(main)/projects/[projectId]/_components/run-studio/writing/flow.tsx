@@ -86,6 +86,8 @@ export interface LinkData extends Record<string, unknown> {
   /** New since the last render of a live run: the line draws itself in, once the cards it joins are in place. */
   fresh?: boolean;
   label?: string;
+  /** Optional emphasis for a relationship label; other diagrams retain the default treatment. */
+  labelClassName?: string;
   /** Square corners instead of a curve: the line runs along the gaps between cards, never across one. */
   step?: boolean;
   /** For a stepped line: where its middle segment runs, and how far it clears a card it turns around. */
@@ -140,7 +142,10 @@ function Link({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPositi
         <EdgeLabelRenderer>
           <span
             style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
-            className="nodrag nopan pointer-events-none absolute whitespace-nowrap rounded-full bg-background px-1.5 py-px text-[10.5px] text-muted-foreground ring-1 ring-foreground/10"
+            className={cn(
+              "nodrag nopan pointer-events-none absolute whitespace-nowrap rounded-full bg-background px-1.5 py-px text-[10.5px] text-muted-foreground ring-1 ring-foreground/10",
+              data.labelClassName,
+            )}
           >
             {data.label}
           </span>
@@ -200,7 +205,7 @@ export const BOX_TYPES = { box: BoxCard };
 const READABLE = 0.55;
 
 /** Fits the drawing whenever `key` changes; one much wider than its frame is shown from the left, to be panned. */
-function Fit({ fitKey }: { fitKey: string }) {
+function Fit({ fitKey, focus }: { fitKey: string; focus?: Box }) {
   const flow = useReactFlow();
   const width = useStore((s) => s.width);
   const height = useStore((s) => s.height);
@@ -211,6 +216,14 @@ function Fit({ fitKey }: { fitKey: string }) {
       const nodes = flow.getNodes();
       if (!nodes.length || !width || !height) return;
       const bounds = flow.getNodesBounds(nodes);
+      if (focus) {
+        // Fit a working row to the frame's width instead of shrinking a long graph to its full height.
+        const zoom = Math.min(width / (focus.w * 1.12), 1);
+        const x = (width - focus.w * zoom) / 2 - focus.x * zoom;
+        const y = height * 0.56 - (focus.y + focus.h / 2) * zoom;
+        void flow.setViewport({ x, y, zoom }, { duration: canEnter() ? 220 : 0 });
+        return;
+      }
       const pad = 1.1;
       const whole = Math.min(width / (bounds.width * pad), height / (bounds.height * pad), 1);
       const duration = canEnter() ? 400 : 0;
@@ -223,7 +236,7 @@ function Fit({ fitKey }: { fitKey: string }) {
       void flow.setViewport({ x: 12 - bounds.x * zoom, y: y - bounds.y * zoom, zoom }, { duration });
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [fitKey, flow, width, height]);
+  }, [fitKey, flow, width, height, focus]);
   return null;
 }
 
@@ -246,6 +259,7 @@ export function Diagram<N extends Node>({
   label,
   style,
   still = false,
+  focus,
 }: {
   nodes: N[];
   edges: LinkEdge[];
@@ -263,6 +277,8 @@ export function Diagram<N extends Node>({
   style?: CSSProperties;
   /** A small drawing to look at, not to explore: no panning, no zoom. */
   still?: boolean;
+  /** Keep the current working area readable while a long diagram unfolds. */
+  focus?: Box;
 }) {
   // The scenes rebuild their nodes on every render. Without the size React Flow measured, each rebuilt node counts as
   // unmeasured, every line on it is taken down and put back, and a new line draws itself again: keep the sizes.
@@ -313,7 +329,7 @@ export function Diagram<N extends Node>({
         >
           {!still && <Background gap={18} size={1} className="[&_circle]:fill-foreground/10" />}
           {controls && !still && <Controls showInteractive={false} position="bottom-left" />}
-          <Fit fitKey={fitKey} />
+          <Fit fitKey={fitKey} focus={focus} />
         </ReactFlow>
       </ReactFlowProvider>
       {children}
