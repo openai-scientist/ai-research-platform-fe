@@ -699,13 +699,15 @@ function Profile({
   if (!columns.length && !present(tableProfile)) {
     if (hasPreview && preview?.data) {
       return (
-        <LiveProfileTable
-          preview={preview.data}
-          versionNumber={preview.versionNumber}
-          artifacts={artifacts}
-          active={active}
-          reducedMotion={reducedMotion}
-        />
+        <>
+          <LiveProfileTable
+            preview={preview.data}
+            versionNumber={preview.versionNumber}
+            artifacts={artifacts}
+            active={active}
+            reducedMotion={reducedMotion}
+          />
+        </>
       );
     }
     if (!scan) return null;
@@ -4003,7 +4005,10 @@ function cleanFeedText(value?: string) {
   if (/^turn\s+\d+\s+is\s+done/i.test(trimmed)) return undefined;
   if (/^finished\s+this\s+part\s+after/i.test(trimmed)) return undefined;
   if (/[a-z0-9]_[a-z0-9]/i.test(trimmed) && !trimmed.includes(" ")) return words(trimmed);
-  return trimmed.replace(/\b([a-z0-9]+_[a-z0-9_]+)\b/gi, (token) => words(token));
+  return trimmed
+    .replace(/\b([a-z0-9]+_[a-z0-9_]+)\b/gi, (token) => words(token))
+    .replace(/\s*·\s*$/, "")
+    .trim();
 }
 
 function datasetActivitiesForFeed(events: DatasetActivity[], screen: ScreenKey): HarnessActivity[] {
@@ -4122,7 +4127,8 @@ export function DatasetScene({
       case "screening":
         return (
           records(artifacts.snapshot.data_checks).length > 0 ||
-          records(record(artifacts.snapshot.ida_summary).checks).length > 0
+          records(record(artifacts.snapshot.ida_summary).checks).length > 0 ||
+          records(artifacts.snapshot.findings).length > 0
         );
       case "repairs":
         return present(artifacts.snapshot.cleaning_recipe) || events.some((item) => item.outputs?.length);

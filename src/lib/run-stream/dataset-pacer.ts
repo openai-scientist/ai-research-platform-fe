@@ -46,6 +46,15 @@ function eventScreen(event: PipelineEnvelope | undefined): string | null {
   if (event.type === "dataset.live.view" && typeof event.payload.screen === "string") {
     return event.payload.screen;
   }
+  if (event.type === "dataset.scan" && typeof event.payload.task === "string") {
+    return event.payload.task;
+  }
+  if (
+    (event.type === "dataset.progress" || event.type === "dataset.action") &&
+    typeof event.payload.screen === "string"
+  ) {
+    return event.payload.screen;
+  }
   if (event.type === "run.step_changed" && typeof event.step_key === "string") {
     return event.step_key;
   }

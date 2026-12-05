@@ -224,7 +224,11 @@ export function publishedScreens({ card, snapshot, story, findings }: DatasetArt
   if (figure("missing_map") || hasMissingShare) screens.add("blanks");
   if (has(card) || records(snapshot.dictionary).length) screens.add("card");
   if (figure("label_provenance") || records(snapshot.dictionary).length) screens.add("labels");
-  if (records(snapshot.data_checks).length || records(record(snapshot.ida_summary).checks).length)
+  if (
+    records(snapshot.data_checks).length ||
+    records(record(snapshot.ida_summary).checks).length ||
+    records(snapshot.findings).length
+  )
     screens.add("screening");
   if (has(snapshot.cleaning_recipe)) screens.add("repairs");
   if (records(snapshot.question_map).length || records(snapshot.pair_fitness).length) screens.add("roles");
@@ -251,7 +255,7 @@ export function screenStatus(
   }
 
   const hasUnresolvedItems = !ended && items.some((item) => item.state === "red");
-  if (hasUnresolvedItems) {
+  if (hasUnresolvedItems && (screenIndex >= currentIndex || state.progress[screen]?.running || !evidence.has(screen))) {
     return "Working";
   }
 

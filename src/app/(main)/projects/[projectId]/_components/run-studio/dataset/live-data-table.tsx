@@ -274,8 +274,7 @@ export function LiveProfileTable({
   );
 
   const colSignature = columns.map((c) => c.name).join("|");
-  const issueSignature = issues.map((i) => i.id).join("|");
-  const profileKey = `${filename}:${colSignature}:${issueSignature}`;
+  const profileKey = colSignature;
   const initialPlayed = !active || reducedMotion || completedProfileInspections.has(profileKey);
 
   const [replayNonce, setReplayNonce] = useState(0);
@@ -289,17 +288,27 @@ export function LiveProfileTable({
   const [flash, setFlash] = useState<{ id: string; at: number } | null>(null);
   const [selectedColumn, setSelectedColumn] = useState<string | null>(null);
 
+  const columnsRef = useRef(columns);
+  columnsRef.current = columns;
+  const issuesRef = useRef(issues);
+  issuesRef.current = issues;
+  const rowsLengthRef = useRef(rows.length);
+  rowsLengthRef.current = rows.length;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
   const shouldPlay = (replayNonce > 0 || (active && !completedProfileInspections.has(profileKey))) && !reducedMotion;
 
   useEffect(() => {
     void colSignature;
-    void issueSignature;
     void replayNonce;
+    const currentColumns = columnsRef.current;
+    const currentIssues = issuesRef.current;
     if (!shouldPlay) {
-      if (columns.length > 0) completedProfileInspections.add(profileKey);
+      if (currentColumns.length > 0) completedProfileInspections.add(profileKey);
       setAnimating(false);
-      setProfiledCount(columns.length);
-      setRevealedIssues(issues.length);
+      setProfiledCount(currentColumns.length);
+      setRevealedIssues(currentIssues.length);
       setCursorTarget(null);
       return;
     }
@@ -318,25 +327,28 @@ export function LiveProfileTable({
       setProfiledCount(0);
       setRevealedIssues(0);
       setCursorTarget(null);
-      await wait(600);
+      await wait(500);
 
-      for (let i = 0; i < columns.length; i++) {
+      const cols = columnsRef.current;
+      for (let i = 0; i < cols.length; i++) {
         if (cancelled) return;
-        const col = columns[i];
+        const col = cols[i];
         const th = gridRef.current?.querySelector<HTMLElement>(`th[data-cursor="${CSS.escape(`col:${col.name}`)}"]`);
         th?.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
         setCursorTarget(`col:${col.name}`);
-        await wait(i === 0 ? 850 : 620);
+        await wait(i === 0 ? 750 : 540);
         if (cancelled) return;
         setClickKey((n) => n + 1);
         setProfiledCount(i + 1);
-        await wait(420);
+        await wait(360);
       }
 
-      if (issues.length > 0) {
-        for (let i = 0; i < issues.length; i++) {
+      const latestIssues = issuesRef.current;
+      const latestRowCount = rowsLengthRef.current;
+      if (latestIssues.length > 0) {
+        for (let i = 0; i < latestIssues.length; i++) {
           if (cancelled) return;
-          const issue = issues[i];
+          const issue = latestIssues[i];
           const firstCell =
             issue.cells[0] ?? (issue.rows[0] !== undefined ? { row: issue.rows[0], column: issue.column } : null);
           if (firstCell) {
@@ -344,46 +356,54 @@ export function LiveProfileTable({
             if (tr && gridRef.current) {
               gridRef.current.scrollTo({ top: Math.max(0, tr.offsetTop - 90), behavior: "smooth" });
             }
-            await wait(260);
+            await wait(240);
             if (cancelled) return;
             setCursorTarget(`cell:${cellKey(firstCell.row, firstCell.column)}`);
-            await wait(720);
+            await wait(660);
             if (cancelled) return;
             setClickKey((n) => n + 1);
           }
           setRevealedIssues(i + 1);
-          await wait(680);
+          await wait(600);
         }
-      } else if (rows.length > 0 && columns.length > 0) {
+      } else if (latestRowCount > 0 && cols.length > 0) {
         // Clean dataset: inspect 2 representative sample cells so Steward's click-check is still tangible.
         const sampleSpots = [
-          { row: 0, column: columns[0].name },
-          { row: Math.min(2, rows.length - 1), column: columns[Math.min(columns.length - 1, 3)].name },
+          { row: 0, column: cols[0].name },
+          { row: Math.min(2, latestRowCount - 1), column: cols[Math.min(cols.length - 1, 3)].name },
         ];
         for (const spot of sampleSpots) {
           if (cancelled) return;
           setCursorTarget(`cell:${cellKey(spot.row, spot.column)}`);
-          await wait(720);
+          await wait(660);
           if (cancelled) return;
           setClickKey((n) => n + 1);
-          await wait(620);
+          await wait(540);
         }
       }
 
-      await wait(900);
+      await wait(750);
       if (cancelled) return;
       completedProfileInspections.add(profileKey);
       setAnimating(false);
-      if (!active) setCursorTarget(null);
+      setProfiledCount(columnsRef.current.length);
+      setRevealedIssues(issuesRef.current.length);
+      if (!activeRef.current) setCursorTarget(null);
     }
 
     void runInspection();
     return () => {
       cancelled = true;
       for (const id of timers) window.clearTimeout(id);
-      if (started && columns.length > 0) completedProfileInspections.add(profileKey);
+      if (started && columnsRef.current.length > 0) completedProfileInspections.add(profileKey);
     };
-  }, [active, colSignature, columns, issueSignature, issues, profileKey, replayNonce, rows.length, shouldPlay]);
+  }, [colSignature, profileKey, replayNonce, shouldPlay]);
+
+  useEffect(() => {
+    if (animating) return;
+    setProfiledCount(columns.length);
+    setRevealedIssues(issues.length);
+  }, [animating, columns.length, issues.length]);
 
   const visibleIssues = issues.slice(0, revealedIssues);
   const issueCells = useMemo(() => {
@@ -803,7 +823,7 @@ export function LiveSplitTable({
     [rows.length, counts, digest, filename],
   );
 
-  const splitKey = `${filename}:${rows.length}:${digest ?? ""}`;
+  const splitKey = `${preview.columns.join("|")}:${rows.length}`;
   const splitAlreadyPlayed = !active || reducedMotion || completedSplitAnimations.has(splitKey);
 
   const [replayNonce, setReplayNonce] = useState(0);
@@ -815,6 +835,9 @@ export function LiveSplitTable({
   const [scrollTick, setScrollTick] = useState(0);
   const [activeFilter, setActiveFilter] = useState<SplitRole | null>(null);
   const [flashRow, setFlashRow] = useState<number | null>(null);
+
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
   const shouldPlay = (replayNonce > 0 || (active && !completedSplitAnimations.has(splitKey))) && !reducedMotion;
 
@@ -878,7 +901,7 @@ export function LiveSplitTable({
       if (cancelled) return;
       completedSplitAnimations.add(splitKey);
       setAnimating(false);
-      if (!active) setCursorTarget(null);
+      if (!activeRef.current) setCursorTarget(null);
     }
 
     void runSplitAnimation();
@@ -887,7 +910,7 @@ export function LiveSplitTable({
       for (const id of timers) window.clearTimeout(id);
       if (started && rows.length > 0) completedSplitAnimations.add(splitKey);
     };
-  }, [active, replayNonce, rows.length, shouldPlay, splitKey]);
+  }, [replayNonce, rows.length, shouldPlay, splitKey]);
 
   function focusPartition(role: SplitRole) {
     const next = activeFilter === role ? null : role;

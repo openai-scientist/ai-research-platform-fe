@@ -185,6 +185,7 @@ const screensByItem: Record<string, ScreenKey> = {
   confirm_provenance: "labels",
   confirmations: "labels",
   screening: "screening",
+  review_profile: "screening",
   apply: "screening",
   data_checks: "screening",
   propose_check: "screening",
@@ -226,7 +227,14 @@ export const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 export const records = (value: unknown) => (Array.isArray(value) ? value.map(record) : []);
 export const strings = (value: unknown) => (Array.isArray(value) ? value.flatMap((item) => string(item) ?? []) : []);
-export const words = (value: string) => value.replaceAll("_", " ").replaceAll(".", " · ");
+export const words = (value: string) => {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (/\s/.test(trimmed)) {
+    return trimmed.replace(/\b([a-z0-9]+_[a-z0-9_]+)\b/gi, (token) => token.replaceAll("_", " "));
+  }
+  return trimmed.replaceAll("_", " ").replace(/\.+$/, "").replaceAll(".", " · ");
+};
 
 function knownScreen(value: unknown) {
   const name = string(value)
@@ -420,10 +428,15 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
           : type === "dataset.agent.turn"
             ? "Agent update"
             : undefined;
+  const summary = string(event.summary)?.trim();
   const title =
     (action ? words(action) : undefined) ??
     (agentAction ? words(agentAction.replace(/^dataset\./, "")) : undefined) ??
-    (event.summary ? words(event.summary.replace(/^dataset\./, "")) : undefined) ??
+    (summary
+      ? /\s/.test(summary)
+        ? words(summary).replace(/\.+$/, "")
+        : words(summary.replace(/^dataset\./, ""))
+      : undefined) ??
     agentTitle ??
     string(payload.name) ??
     string(payload.tool) ??

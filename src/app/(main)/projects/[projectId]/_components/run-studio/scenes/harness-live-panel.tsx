@@ -311,14 +311,15 @@ export function HarnessActivityFeed({
               >
                 <div
                   className={cn(
-                    "flex min-w-0 items-start gap-2.5 px-2.5 py-2.5 text-xs transition-colors",
-                    isLatest && live && cn("mb-1 rounded-lg", softBg),
+                    "flex min-w-0 gap-2.5 px-2.5 py-2.5 text-xs transition-colors",
+                    item.detail ? "items-start" : "items-center",
+                    isLatest && live && cn("rounded-lg", index < shown.length - 1 && "mb-1", softBg),
                     isLatest && !live && "pt-0",
-                    index === shown.length - 1 && "pb-0",
+                    index === shown.length - 1 && !(isLatest && live) && "pb-0",
                     !item.milestone && !isLatest && "opacity-75",
                   )}
                 >
-                  <span className="relative mt-0.5 shrink-0">
+                  <span className={cn("relative shrink-0", item.detail && "mt-0.5")}>
                     <AgentAvatar agent={item.actor} size="sm" />
                     {isLatest && live && !still && (
                       <span

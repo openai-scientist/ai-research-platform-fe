@@ -210,10 +210,18 @@ export function RunGate({
           </div>
         </FieldSet>
       )}
-      {(choice === "other" || choice === "reject" || choice === "send_back") && (
+      {(choice === "other" ||
+        choice === "reject" ||
+        choice === "send_back" ||
+        choice === "flag_note" ||
+        choice === "add_note") && (
         <Field>
           <FieldLabel htmlFor={`${id}-answer`}>
-            {choice === "other" ? "Your answer" : "What should the agent change?"}
+            {choice === "other"
+              ? "Your answer"
+              : choice === "flag_note" || choice === "add_note"
+                ? "Your note for the data card"
+                : "What should the agent change?"}
           </FieldLabel>
           <Textarea
             id={`${id}-answer`}
@@ -224,7 +232,9 @@ export function RunGate({
             placeholder={
               choice === "other"
                 ? "Write your answer for the agent…"
-                : "Describe what to change before the agent tries again…"
+                : choice === "flag_note" || choice === "add_note"
+                  ? "Write a constraint or caveat to record before continuing…"
+                  : "Describe what to change before the agent tries again…"
             }
           />
         </Field>

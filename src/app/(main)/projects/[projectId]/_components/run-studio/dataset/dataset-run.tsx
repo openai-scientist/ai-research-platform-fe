@@ -75,6 +75,45 @@ function useStageCommand() {
 
 const count = (value: unknown) => number(value)?.toLocaleString("en-US");
 
+const STEP_DWELL_MS: Record<ScreenKey, number> = {
+  sources: 3000,
+  profile: 5400,
+  split: 4400,
+  blanks: 3200,
+  card: 3600,
+  labels: 3200,
+  screening: 3800,
+  repairs: 4200,
+  roles: 4500,
+  review: 0,
+};
+
+function screenHasDisplayableContent(
+  screen: ScreenKey,
+  state: DatasetState,
+  evidence: ReadonlySet<ScreenKey>,
+  hasPreview: boolean,
+): boolean {
+  if (state.gate?.screen === screen) return true;
+  if (evidence.has(screen)) return true;
+  if (screen === "sources") return true;
+  if ((screen === "profile" || screen === "split") && hasPreview) return true;
+  if (screen === "screening" && state.activity.some((e) => e.screen === "screening" && e.type === "dataset.scan")) {
+    return true;
+  }
+  if (
+    screen === "repairs" &&
+    (state.activity.some((e) => e.screen === "repairs" && Boolean(e.outputs?.length)) ||
+      Object.values(state.items).some((item) => item.screen === "repairs"))
+  ) {
+    return true;
+  }
+  if (screen === "review" && (Boolean(state.review) || state.status === "COMPLETED")) {
+    return true;
+  }
+  return false;
+}
+
 function stepResult(screen: ScreenKey, state: DatasetState, artifacts: DatasetArtifacts) {
   const card = artifacts.card;
   const snapshot = artifacts.snapshot;
@@ -209,16 +248,86 @@ export function DatasetRun({
   const content = useRef<HTMLDivElement>(null);
   const lastScroll = useRef(0);
   const reducedMotion = useReducedMotion();
-  const pacingCatchingUp = Boolean(pacingLive && (datasetPacing?.queued ?? 0) > 0);
-  const gate = ready && !pacingCatchingUp ? state.gate : null;
-  const gateKey = gate ? `${gate.id}:${gate.openedAt ?? ""}` : null;
-  const gateOpen = Boolean(gate && deferred !== gateKey);
   const paused =
     platformDatasetPaused ??
     (state.phase === "paused" || (session.currentStageKey === "dataset" && Boolean(session.pipelinePaused)));
   const terminal = ["ACCEPTED", "FAILED", "STOPPED", "SUPERSEDED", "GAP"].includes(state.status ?? "");
   const failed = state.status === "FAILED" || state.phase === "failed";
   const failure = state.failure ?? (session.currentStageKey === "dataset" ? session.state.failure : undefined);
+  const hasPreview = Boolean(preview.data && preview.data.columns.length > 0);
+  const [presentedScreen, setPresentedScreen] = useState<ScreenKey>(() =>
+    terminal || state.status === "COMPLETED" || (state.lastSeq > 0 && !pacingLive) ? state.current : "sources",
+  );
+  const presentedAtRef = useRef<number>(Date.now());
+  const [settledGateKey, setSettledGateKey] = useState<string | null>(null);
+
+  const presentedIdx = SCREENS.findIndex((entry) => entry.key === presentedScreen);
+  const currentIdx = SCREENS.findIndex((entry) => entry.key === state.current);
+  const gateIdx = state.gate ? SCREENS.findIndex((entry) => entry.key === state.gate?.screen) : -1;
+  const maxBackendIdx = Math.max(currentIdx, gateIdx, state.status === "COMPLETED" ? SCREENS.length - 1 : 0);
+
+  // Advance strictly step-by-step in order without skipping steps or jumping onto blank skeleton screens.
+  const nextWalkScreen: ScreenKey | null = (() => {
+    if (selection !== null || paused || terminal || datasetPacing?.paused) return null;
+    if (presentedIdx < 0 || presentedIdx >= maxBackendIdx) return null;
+    const candidateIdx = presentedIdx + 1;
+    const candidateKey = SCREENS[candidateIdx]?.key;
+    if (!candidateKey) return null;
+    if (screenHasDisplayableContent(candidateKey, state, evidence, hasPreview)) {
+      return candidateKey;
+    }
+    // Never jump onto an empty next step while the LLM is still computing it.
+    // Only skip a genuinely empty intermediate step if a later step already has real displayable content.
+    for (let k = candidateIdx + 1; k <= maxBackendIdx; k++) {
+      const laterKey = SCREENS[k]?.key;
+      if (laterKey && screenHasDisplayableContent(laterKey, state, evidence, hasPreview)) {
+        return laterKey;
+      }
+    }
+    return null;
+  })();
+
+  const pacingSpeed = datasetPacing?.speed ?? 1;
+  useEffect(() => {
+    if (!nextWalkScreen) return;
+    const baseDwell = reducedMotion ? 120 : Math.round(STEP_DWELL_MS[presentedScreen] / pacingSpeed);
+    const elapsed = Date.now() - presentedAtRef.current;
+    const delay = Math.max(reducedMotion ? 80 : 300, baseDwell - elapsed);
+    const timer = window.setTimeout(() => {
+      presentedAtRef.current = Date.now();
+      setPresentedScreen(nextWalkScreen);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [nextWalkScreen, pacingSpeed, presentedScreen, reducedMotion]);
+
+  const rawGateKey = state.gate ? `${state.gate.id}:${state.gate.openedAt ?? ""}` : null;
+  const pacingCatchingUp = Boolean(pacingLive && (datasetPacing?.queued ?? 0) > 0);
+  const walkingBeforeGate = Boolean(
+    state.gate && selection === null && !terminal && presentedIdx >= 0 && gateIdx >= 0 && presentedIdx < gateIdx,
+  );
+
+  useEffect(() => {
+    if (!rawGateKey || !state.gate || !ready || pacingCatchingUp || walkingBeforeGate) {
+      setSettledGateKey(null);
+      return;
+    }
+    if (reducedMotion || presentedScreen !== state.gate.screen) {
+      setSettledGateKey(rawGateKey);
+      return;
+    }
+    const elapsed = Date.now() - presentedAtRef.current;
+    const wait = Math.max(0, 1400 - elapsed);
+    if (wait === 0) {
+      setSettledGateKey(rawGateKey);
+      return;
+    }
+    const timer = window.setTimeout(() => setSettledGateKey(rawGateKey), wait);
+    return () => window.clearTimeout(timer);
+  }, [pacingCatchingUp, presentedScreen, rawGateKey, ready, reducedMotion, state.gate, walkingBeforeGate]);
+
+  const gate = ready && !pacingCatchingUp && !walkingBeforeGate && settledGateKey === rawGateKey ? state.gate : null;
+  const gateKey = gate ? `${gate.id}:${gate.openedAt ?? ""}` : null;
+  const gateOpen = Boolean(gate && deferred !== gateKey);
   const hasAnyEvidence = state.lastSeq > 0 || Object.values(artifacts).some((entry) => Object.keys(entry).length > 0);
   const latestEvent = state.activity.at(-1);
   const latestEventSeq = latestEvent?.seq;
@@ -230,8 +339,14 @@ export function DatasetRun({
   const liveWork =
     ready && !paused && !terminal && (state.status === "RUNNING" || pacingLive) && !datasetPacing?.paused && !gate;
 
-  const view = selection ?? state.current;
-  const status = screenStatus(state, view, evidence, unavailable);
+  const walkingSteps = Boolean(nextWalkScreen);
+  const presentedState = useMemo(
+    () => (!terminal && presentedScreen !== state.current ? { ...state, current: presentedScreen } : state),
+    [presentedScreen, state, terminal],
+  );
+  const trackState = walkingSteps ? presentedState : state;
+  const view = selection ?? presentedScreen;
+  const status = screenStatus(presentedState, view, evidence, unavailable);
   const index = SCREENS.findIndex((screen) => screen.key === view);
   const screen = SCREENS[index];
   const activeAsideStatus = state.gate?.screen === view ? "Needs you" : paused ? "Paused" : status;
@@ -239,14 +354,19 @@ export function DatasetRun({
     (entry) =>
       entry.key !== view && state.progress[entry.key]?.running && !paused && !terminal && state.status !== "COMPLETED",
   );
+  const walkingBeforeHandoff = Boolean(
+    canAcceptDataset(state) && selection === null && !terminal && presentedScreen !== "review",
+  );
   const handoffKey =
-    ready && !paused && !pacingCatchingUp && canWrite && canAcceptDataset(state) ? `accept:${state.stageId}` : null;
+    ready && !paused && !pacingCatchingUp && !walkingBeforeHandoff && canWrite && canAcceptDataset(state)
+      ? `accept:${state.stageId}`
+      : null;
   const stepCheckCount = Object.values(state.items).filter((item) => item.screen === view).length;
   const recordedOutputs = useMemo(
     () => [...new Set(state.activity.filter((event) => event.screen === view).flatMap((event) => event.outputs ?? []))],
     [state.activity, view],
   );
-  const workingStep = liveWork && status === "Working" && view === state.current;
+  const workingStep = liveWork && status === "Working" && view === presentedScreen;
   const stepDone =
     status === "Recorded" || (evidence.has(view) && !workingStep && status !== "Working" && status !== "Needs you");
   const [flowInput, plannedOutput] = SCREEN_FLOW[view];
@@ -258,8 +378,11 @@ export function DatasetRun({
     lastAttempt.current = attemptKey;
     setSelection(null);
     setArrival(null);
+    setSettledGateKey(null);
+    presentedAtRef.current = Date.now();
+    setPresentedScreen(terminal || state.status === "COMPLETED" ? state.current : "sources");
     lastSeenEvent.current = state.activity.at(-1)?.seq ?? state.lastSeq;
-  }, [attemptKey, state.activity, state.lastSeq]);
+  }, [attemptKey, state.activity, state.current, state.lastSeq, state.status, terminal]);
 
   useEffect(() => {
     if (
@@ -330,17 +453,17 @@ export function DatasetRun({
 
   const onView = useCallback(
     (key: ScreenKey) => {
-      setSelection(key === state.current ? null : key);
-      setFollowing(key === state.current);
+      setSelection(key === presentedScreen ? null : key);
+      setFollowing(key === presentedScreen);
       onStageInspected("dataset");
     },
-    [onStageInspected, state.current],
+    [onStageInspected, presentedScreen],
   );
 
   function focusLatest() {
     setSelection(null);
     setFollowing(true);
-    if (scroller.current && state.current !== "roles") {
+    if (scroller.current && presentedScreen !== "roles") {
       scroller.current.scrollTop = scroller.current.scrollHeight;
     }
   }
@@ -369,7 +492,7 @@ export function DatasetRun({
   const datasetSteps = useMemo(
     () => (
       <DatasetSteps
-        state={state}
+        state={trackState}
         view={view}
         onView={onView}
         mode={mode}
@@ -378,7 +501,7 @@ export function DatasetRun({
         liveWork={liveWork}
       />
     ),
-    [state, view, onView, mode, trackEvidence, unavailable, liveWork],
+    [trackState, view, onView, mode, trackEvidence, unavailable, liveWork],
   );
   useEffect(() => {
     onTrackStepsChange(datasetSteps);
@@ -576,7 +699,7 @@ export function DatasetRun({
               {hasAnyEvidence && (
                 <DatasetScene
                   screen={view}
-                  state={state}
+                  state={presentedState}
                   artifacts={artifacts}
                   preview={preview}
                   topic={session.state.topic}
