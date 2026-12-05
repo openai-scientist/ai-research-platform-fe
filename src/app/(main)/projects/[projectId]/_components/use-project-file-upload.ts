@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { useUploadProjectFileMutation } from "@/hooks/use-project-files-query";
 import { ApiError } from "@/types/api";
 
-export const PROJECT_FILE_ACCEPT = ".pdf,.csv,.xlsx,.xls";
+export const PROJECT_FILE_ACCEPT = ".pdf,.docx,.txt,.md,.markdown,.json,.yaml,.yml,.csv,.tsv,.xlsx,.xls";
 
 export function useProjectFileUpload(projectId: string, canUpload: boolean) {
   const { mutateAsync } = useUploadProjectFileMutation(projectId);
@@ -41,8 +41,8 @@ export function useProjectFileUpload(projectId: string, canUpload: boolean) {
 
       const valid: File[] = [];
       for (const file of files) {
-        const error = !/\.(pdf|csv|xlsx|xls)$/i.test(file.name)
-          ? "Only PDF, CSV, and Excel (.xlsx, .xls) files are supported."
+        const error = !/\.(pdf|docx|txt|md|markdown|json|yaml|yml|csv|tsv|xlsx|xls)$/i.test(file.name)
+          ? "Only PDF, Word (.docx), text/markdown (.txt, .md, .json, .yaml), CSV/TSV, and Excel (.xlsx, .xls) files are supported."
           : file.size === 0
             ? "The file is empty."
             : file.size > 50 * 1024 * 1024

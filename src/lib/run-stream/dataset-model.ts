@@ -11,8 +11,35 @@ export type ScreenKey =
   | "repairs"
   | "roles"
   | "review";
+
+const SCREEN_ORDER: readonly ScreenKey[] = [
+  "sources",
+  "profile",
+  "split",
+  "blanks",
+  "card",
+  "labels",
+  "screening",
+  "repairs",
+  "roles",
+  "review",
+];
+
 type ItemState = "red" | "green" | "not_applicable" | "needs_you";
-type Item = { key: string; state: ItemState; reason?: string; screen: ScreenKey };
+type Item = { key: string; state: ItemState; reason?: string; screen: ScreenKey; seq: number };
+
+function hasOpenRepairs(items: Record<string, Item>) {
+  return Object.values(items).some(
+    (item) => item.screen === "repairs" && (item.state === "red" || item.state === "needs_you"),
+  );
+}
+
+function advanceScreen(current: ScreenKey, candidate: ScreenKey, items?: Record<string, Item>): ScreenKey {
+  if (items && current === "repairs" && candidate === "roles" && hasOpenRepairs(items)) {
+    return current;
+  }
+  return SCREEN_ORDER.indexOf(candidate) > SCREEN_ORDER.indexOf(current) ? candidate : current;
+}
 export type DatasetMode = "light" | "auto";
 export type DatasetGate = {
   id: string;
@@ -56,7 +83,19 @@ export type DatasetDecision = {
   };
 };
 
-export type DatasetArtifact = { id: string; schema: string; primary: boolean; version?: number };
+export type DatasetArtifact = { id: string; schema: string; primary: boolean; version?: number; deliveredSeq?: number };
+export type DatasetLivePatch = {
+  card?: Record<string, unknown>;
+  snapshot?: Record<string, unknown>;
+  story?: Record<string, unknown>;
+  findings?: Record<string, unknown>;
+};
+export type DatasetLiveView = {
+  seq: number;
+  screen: ScreenKey;
+  key?: string;
+  patch: DatasetLivePatch;
+};
 export type DatasetActivity = {
   seq: number;
   timestamp: string;
@@ -65,6 +104,7 @@ export type DatasetActivity = {
   actor?: string;
   type: string;
   title: string;
+  action?: string;
   body?: string;
   ms?: number;
   queuedMs?: number;
@@ -83,6 +123,7 @@ export type DatasetActivity = {
 export type DatasetActivityMilestone = {
   action?: string;
   outcome?: string;
+  completed?: boolean;
   key?: string;
   checkState?: ItemState;
   gateId?: string;
@@ -102,6 +143,11 @@ export type DatasetActivityMilestone = {
 
 const screensByItem: Record<string, ScreenKey> = {
   sources: "sources",
+  source_attributes: "sources",
+  set_source_attributes: "sources",
+  search_public_data: "sources",
+  public_data: "sources",
+  project_brief: "sources",
   table_model: "sources",
   prelude_intent: "sources",
   prelude_sources: "sources",
@@ -116,10 +162,12 @@ const screensByItem: Record<string, ScreenKey> = {
   split_balance: "split",
   missingness: "blanks",
   missing: "blanks",
+  blanks: "blanks",
   card: "card",
   data_card: "card",
   dictionary: "card",
   documents: "card",
+  read_document: "card",
   description: "card",
   describing: "card",
   describe: "card",
@@ -133,12 +181,17 @@ const screensByItem: Record<string, ScreenKey> = {
   harmonisation: "labels",
   harmonise: "labels",
   variants: "labels",
+  confirm_codes: "labels",
+  confirm_provenance: "labels",
+  confirmations: "labels",
   screening: "screening",
   apply: "screening",
   data_checks: "screening",
+  propose_check: "screening",
   checks: "screening",
   cleaning: "repairs",
   cleaning_recipe: "repairs",
+  record_no_rule: "repairs",
   work: "repairs",
   repair: "repairs",
   investigation: "repairs",
@@ -146,6 +199,10 @@ const screensByItem: Record<string, ScreenKey> = {
   roles: "roles",
   question_map: "roles",
   map_question: "roles",
+  define_outcome: "roles",
+  confirm_timing: "roles",
+  scan_relations: "roles",
+  research_leads: "roles",
   draft_map: "roles",
   complete: "roles",
   question_variants: "roles",
@@ -156,6 +213,7 @@ const screensByItem: Record<string, ScreenKey> = {
   fitness: "roles",
   pair_fitness: "roles",
   review: "review",
+  answer_challenge: "review",
   publish: "review",
   accept: "review",
   handoff: "review",
@@ -183,6 +241,7 @@ function eventScreen(event: PipelineEnvelope, fallback: ScreenKey): ScreenKey {
   if (type === "dataset.span" && payload.kind === "review") return "review";
   if (type === "artifact.delivered" && payload.primary) return "card";
   return (
+    knownScreen(payload.screen) ??
     knownScreen(payload.key) ??
     knownScreen(payload.item) ??
     knownScreen(payload.task) ??
@@ -260,25 +319,52 @@ export function emptyDataset(stage?: {
     published: undefined as string | undefined,
     selection: undefined as DatasetGate["selection"],
     failure: undefined as string | undefined,
+    liveViews: [] as DatasetLiveView[],
   };
 }
 export type DatasetState = ReturnType<typeof emptyDataset>;
+
+export function mergeDatasetLiveViews(liveViews: readonly DatasetLiveView[], asOfSeq?: number) {
+  const card: Record<string, unknown> = {};
+  const snapshot: Record<string, unknown> = {};
+  const findings: Record<string, unknown> = {};
+  const figureByKind = new Map<string, Record<string, unknown>>();
+  for (const view of liveViews) {
+    if (asOfSeq !== undefined && view.seq > asOfSeq) continue;
+    const { patch } = view;
+    if (patch.card) Object.assign(card, patch.card);
+    if (patch.snapshot) Object.assign(snapshot, patch.snapshot);
+    if (patch.findings) Object.assign(findings, patch.findings);
+    if (patch.story) {
+      for (const figure of records(patch.story.figures)) {
+        const kind = string(figure.kind);
+        if (kind) figureByKind.set(kind, figure);
+      }
+    }
+  }
+  const story: Record<string, unknown> = figureByKind.size ? { figures: [...figureByKind.values()] } : {};
+  return { card, snapshot, story, findings };
+}
 const states = new Set<unknown>(["red", "green", "not_applicable", "needs_you"]);
 const activityTypes = new Set([
   "dataset.progress",
+  "dataset.scan",
   "dataset.action",
   "dataset.public_search",
   "dataset.public_import",
   "dataset.assumption",
   "dataset.span",
   "dataset.agent.turn",
+  "dataset.agent.call",
   "dataset.agent.tool",
   "dataset.agent.tool.failed",
   "dataset.agent.done",
   "dataset.review",
+  "dataset.live.view",
   "run.gate_opened",
   "run.gate_closed",
   "dataset.item",
+  "artifact.delivered",
   "run.published",
   "run.failed",
   "run.step_changed",
@@ -317,9 +403,28 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
   const screen = eventScreen(event, active.current);
   const next = { ...active, stageId, lastSeq: event.seq, phase: event.phase ?? active.phase };
   const action = type === "dataset.action" ? string(payload.action)?.replace(/^dataset\./, "") : undefined;
+  const agentAction = type.startsWith("dataset.agent.")
+    ? (string(payload.action) ??
+      string(payload.task) ??
+      string(payload.name) ??
+      string(payload.tool_name) ??
+      string(payload.tool))
+    : undefined;
+  const agentTitle =
+    type === "dataset.agent.call"
+      ? "Agent task started"
+      : type === "dataset.agent.tool"
+        ? "Tool action recorded"
+        : type === "dataset.agent.tool.failed"
+          ? "Tool action failed"
+          : type === "dataset.agent.turn"
+            ? "Agent update"
+            : undefined;
   const title =
     (action ? words(action) : undefined) ??
-    event.summary ??
+    (agentAction ? words(agentAction.replace(/^dataset\./, "")) : undefined) ??
+    (event.summary ? words(event.summary.replace(/^dataset\./, "")) : undefined) ??
+    agentTitle ??
     string(payload.name) ??
     string(payload.tool) ??
     string(payload.status) ??
@@ -336,8 +441,10 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
     actor,
     type,
     title,
+    action: action ?? agentAction,
     body:
       string(payload.note) ??
+      (type.startsWith("dataset.agent.") ? (string(payload.message) ?? string(payload.text)) : undefined) ??
       (type === "dataset.item" ? string(payload.reason) : undefined) ??
       (type === "run.failed" ? string(payload.message) : undefined),
     ms: number(payload.ms) ?? number(payload.wall_ms) ?? (seconds === undefined ? undefined : seconds * 1000),
@@ -356,7 +463,11 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
     milestone: milestoneTypes.has(type)
       ? {
           action: action ?? string(payload.action),
-          outcome: string(payload.outcome) ?? string(payload.status),
+          outcome:
+            string(payload.outcome) ??
+            string(payload.status) ??
+            (type === "dataset.public_import" && payload.completed === true ? "completed" : undefined),
+          completed: typeof payload.completed === "boolean" ? payload.completed : undefined,
           key: string(payload.key),
           checkState: states.has(payload.state) ? (payload.state as ItemState) : undefined,
           gateId: string(payload.gate_id),
@@ -374,7 +485,9 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
           status: string(payload.status),
         }
       : undefined,
-    source: ["dataset.assumption", "decision.recorded", "run.gate_opened", "run.gate_closed"].includes(type)
+    source: ["dataset.assumption", "decision.recorded", "run.gate_opened", "run.gate_closed", "dataset.scan"].includes(
+      type,
+    )
       ? event
       : undefined,
   };
@@ -385,14 +498,15 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
       return { ...next, status, gate: status && decisiveStatuses.has(status) ? null : next.gate };
     }
     case "run.step_changed": {
-      const current = event.step_key === "work" ? next.current : screen;
+      const current = event.step_key === "work" ? next.current : advanceScreen(next.current, screen, next.items);
       return { ...next, current, startedScreens: { ...next.startedScreens, [current]: true } };
     }
     case "dataset.progress": {
       const done = payload.state === "done";
+      const current = advanceScreen(next.current, screen, next.items);
       return {
         ...next,
-        current: screen,
+        current,
         startedScreens: { ...next.startedScreens, [screen]: true },
         progress: { ...next.progress, [screen]: activity },
         completedScreens: done ? { ...next.completedScreens, [screen]: true } : next.completedScreens,
@@ -401,13 +515,21 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
     case "dataset.item": {
       const key = string(payload.key);
       if (!key || !states.has(payload.state)) return next;
+      const updatedItems = {
+        ...next.items,
+        [key]: { key, state: payload.state as ItemState, reason: string(payload.reason), screen, seq: event.seq },
+      };
+      const repairsJustCleared =
+        next.current === "repairs" &&
+        screen === "repairs" &&
+        !hasOpenRepairs(updatedItems) &&
+        Boolean(next.startedScreens.roles);
       return {
         ...next,
-        items: {
-          ...next.items,
-          [key]: { key, state: payload.state as ItemState, reason: string(payload.reason), screen },
-        },
-        startedScreens: { ...next.startedScreens, [screen]: true },
+        current: repairsJustCleared ? "roles" : next.current,
+        items: updatedItems,
+        startedScreens:
+          payload.state === "not_applicable" ? next.startedScreens : { ...next.startedScreens, [screen]: true },
       };
     }
     case "dataset.span": {
@@ -415,7 +537,7 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
       const prelude = payload.kind === "prelude" && recorded;
       return {
         ...next,
-        current: prelude ? recorded : next.current,
+        current: prelude ? advanceScreen(next.current, recorded) : next.current,
         startedScreens: { ...next.startedScreens, [screen]: true },
         completedScreens:
           prelude && payload.result === "accepted"
@@ -423,8 +545,43 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
             : next.completedScreens,
       };
     }
+    case "dataset.live.view": {
+      const viewScreen = knownScreen(payload.screen) ?? screen;
+      const rawPatch = record(payload.patch);
+      const patch: DatasetLivePatch = {
+        ...(Object.keys(record(rawPatch.card)).length ? { card: record(rawPatch.card) } : {}),
+        ...(Object.keys(record(rawPatch.snapshot)).length ? { snapshot: record(rawPatch.snapshot) } : {}),
+        ...(Object.keys(record(rawPatch.story)).length ? { story: record(rawPatch.story) } : {}),
+        ...(Object.keys(record(rawPatch.findings)).length ? { findings: record(rawPatch.findings) } : {}),
+      };
+      const hasMissingMap = records(patch.story?.figures).some((figure) => string(figure.kind) === "missing_map");
+      const startedScreens = {
+        ...next.startedScreens,
+        [viewScreen]: true,
+        ...(hasMissingMap ? { blanks: true } : {}),
+      };
+      return {
+        ...next,
+        current: advanceScreen(next.current, viewScreen, next.items),
+        startedScreens,
+        liveViews: [
+          ...next.liveViews.slice(-79),
+          { seq: event.seq, screen: viewScreen, key: string(payload.key), patch },
+        ],
+      };
+    }
+    case "dataset.action":
+    case "dataset.scan":
+      return {
+        ...next,
+        current: advanceScreen(next.current, screen, next.items),
+        startedScreens: { ...next.startedScreens, [screen]: true },
+      };
     case "dataset.agent.turn":
-      return { ...next, current: screen, startedScreens: { ...next.startedScreens, [screen]: true } };
+    case "dataset.agent.call":
+    case "dataset.agent.tool":
+    case "dataset.agent.tool.failed":
+      return next;
     case "dataset.inbox_item":
       return {
         ...next,
@@ -545,7 +702,13 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
             ...next,
             artifacts: {
               ...next.artifacts,
-              [id]: { id, schema, version: number(payload.version), primary: payload.primary === true },
+              [id]: {
+                id,
+                schema,
+                version: number(payload.version),
+                primary: payload.primary === true,
+                deliveredSeq: event.seq,
+              },
             },
           }
         : next;

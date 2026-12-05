@@ -7,6 +7,7 @@ import { Check, Sparkles } from "lucide-react";
 import { motion } from "motion/react";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import type { Gate, GateAnswer, NoveltyCheck, ReviewFinding } from "@/lib/run-stream/contract";
@@ -190,6 +191,7 @@ export function AcceptReview({
   const piLeft = piPick ? selection.map((s) => s.id).filter((id) => !piPick.includes(id)) : null;
   const followsPi = piLeft !== null && piLeft.length === left.length && piLeft.every((id) => left.includes(id));
   const advice = gate.advice;
+  const matchesRecommendation = advice?.action === "accept" && (piPick === null ? left.length === 0 : followsPi);
   const headline = !advice
     ? ""
     : advice.action === "accept"
@@ -267,6 +269,7 @@ export function AcceptReview({
         >
           <Check />
           {pending ? "Accepting…" : `Accept ${picked.length}`}
+          {matchesRecommendation && <Badge variant="secondary">PI recommends</Badge>}
         </Button>
       </footer>
     </>

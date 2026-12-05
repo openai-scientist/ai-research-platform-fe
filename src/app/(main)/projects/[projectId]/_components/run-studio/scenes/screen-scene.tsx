@@ -12,6 +12,7 @@ import type { ScreenContent } from "@/lib/run-stream/run-state";
 
 import { AgentCursor, launchFlight } from "../run-bits";
 import { useReveal, useWorkspace } from "../workspace-context";
+import { HarnessActivityFeed, HarnessCheckStrip, ProgressBarRow } from "./harness-live-panel";
 import { Bone, Pane, Placeholder } from "./scene-ui";
 
 const W = 420;
@@ -22,6 +23,20 @@ const py = (v: number) => H - PAD.b - v * (H - PAD.t - PAD.b);
 
 /** Rejected papers shown before "Show all". */
 const REJECTED_SHOWN = 6;
+
+const eligibilityReasons: Record<string, string> = {
+  wrong_population: "Outside the target learner population",
+  wrong_exposure: "Does not study the target practice condition",
+  wrong_outcome: "Does not report the target assessment outcome",
+  wrong_comparator: "Does not include the target comparison",
+  wrong_design: "Study design does not meet the screening rules",
+  duplicate: "Duplicate record",
+  not_empirical: "Not an empirical study",
+};
+
+function humanReason(reason: string) {
+  return eligibilityReasons[reason] ?? reason.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
 
 const bars = (data: ScreenContent) =>
   typeof data.criteria?.relevanceMin === "number" && typeof data.criteria.qualityMin === "number"
@@ -89,7 +104,7 @@ function EligibilityItem({ paper }: { paper: ScreenEligibility }) {
       </div>
       <div className="ml-5.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
         <span className="font-mono text-muted-foreground">Screen score · {paper.score}</span>
-        {paper.reason && <span className="text-muted-foreground">{paper.reason}</span>}
+        {paper.reason && <span className="text-muted-foreground">{humanReason(paper.reason)}</span>}
       </div>
     </li>
   );
@@ -113,7 +128,7 @@ function Scatter({
   // Cleared both bars but ranked below the papers kept for reading: in the zone, but not what it is about.
   const cut = new Set(data.rejected.filter((p) => p.decision === "below_cutoff").map((p) => p.id));
   const dropped = new Set(removed);
-  const { rMin, qMin } = bars(data);
+  const { rMin, qMin } = bars(data) ?? { rMin: 0.6, qMin: 0.6 };
   const firstNew = useRef(data.points.length);
   useEffect(() => {
     firstNew.current = data.points.length;
@@ -491,7 +506,13 @@ export function ScreenScene({
   const shownEligibility = allEligibility ? data.eligibility : data.eligibility.slice(0, REJECTED_SHOWN);
   const legacyPlot = Boolean(thresholds && (data.points.length || data.criteria));
   const eligibilityView =
-    !legacyPlot && (data.eligibility.length > 0 || Boolean(data.progress) || Boolean(data.criteria));
+    !legacyPlot &&
+    (data.eligibility.length > 0 ||
+      Boolean(data.progress) ||
+      Boolean(data.criteria) ||
+      data.activities.length > 0 ||
+      data.checks.length > 0);
+  const hasOutcomeSummary = eligibilityView && data.eligibility.length > 0;
 
   let target: string | null = legacyPlot ? "scatter" : null;
   const lastShown = shownRejections[shownRejections.length - 1];
@@ -521,40 +542,122 @@ export function ScreenScene({
           ))}
         </motion.div>
       )}
-      {data.progress && (
-        <p className="text-xs text-muted-foreground">
-          Screening progress · {data.progress.done} of {data.progress.total} done
-          {data.progress.looking_up > 0 ? ` · ${data.progress.looking_up} looking up` : ""}
-          {data.progress.not_screened > 0 ? ` · ${data.progress.not_screened} not screened` : ""}
-          {data.progress.running > 0 ? ` · ${data.progress.running} running` : ""}
+      {hasOutcomeSummary && (
+        <p className="rounded-lg bg-muted/50 px-3 py-2 text-xs leading-relaxed">
+          <span className="font-medium">Screening outcome:</span> {data.progress?.done ?? data.eligibility.length}{" "}
+          processed · {included} included · {data.eligibility.length - included} excluded
+          {data.progress?.not_screened ? ` · ${data.progress.not_screened} not screened` : ""}
         </p>
       )}
-      {eligibilityView ? (
+      {data.progress && (
         <Pane
-          title="Eligibility decisions"
+          title="Screening progress"
           aside={
-            data.eligibility.length
-              ? `${data.eligibility.length} candidates · ${included} included · ${data.eligibility.length - included} excluded`
-              : "Waiting for individual decisions"
+            data.progress.total > 0 ? `${data.progress.done} of ${data.progress.total} screened` : "Preparing screening"
           }
         >
-          {data.eligibility.length > 0 ? (
-            <>
-              <ul className="flex flex-col">
-                {shownEligibility.map((paper) => (
-                  <EligibilityItem key={paper.id} paper={paper} />
-                ))}
-              </ul>
-              {data.eligibility.length > REJECTED_SHOWN && (
-                <Button variant="ghost" size="xs" className="mt-2" onClick={() => setAllEligibility((v) => !v)}>
-                  {allEligibility ? "Show fewer" : `Show all ${data.eligibility.length}`}
-                </Button>
-              )}
-            </>
-          ) : (
-            <Placeholder>No individual eligibility decisions have been reported yet</Placeholder>
-          )}
+          <ProgressBarRow
+            label={
+              data.progress.looking_up > 0 && data.progress.done === 0
+                ? `Looking up abstracts for ${data.progress.looking_up} papers`
+                : "Evaluating candidate papers"
+            }
+            done={data.progress.done}
+            total={data.progress.total}
+            detail={
+              [
+                data.progress.summary,
+                data.progress.looking_up > 0 ? `${data.progress.looking_up} looking up` : null,
+                data.progress.running > 0 ? `${data.progress.running} in flight` : null,
+                !hasOutcomeSummary && data.progress.not_screened > 0
+                  ? `${data.progress.not_screened} not screened`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || undefined
+            }
+            active={live}
+            tone="bg-cyan-500"
+          />
         </Pane>
+      )}
+      {eligibilityView ? (
+        <>
+          <div
+            className={cn("grid gap-4", data.kept.length > 0 && "xl:grid-cols-[minmax(0,1.15fr)_minmax(320px,1fr)]")}
+          >
+            {(data.eligibility.length > 0 || !data.progress) && (
+              <Pane
+                title="Eligibility decisions"
+                aside={
+                  data.eligibility.length
+                    ? `${data.eligibility.length} candidates · ${included} included · ${data.eligibility.length - included} excluded`
+                    : "Waiting for individual decisions"
+                }
+              >
+                {data.eligibility.length > 0 ? (
+                  <>
+                    <ul className="flex flex-col">
+                      {shownEligibility.map((paper) => (
+                        <EligibilityItem key={paper.id} paper={paper} />
+                      ))}
+                    </ul>
+                    {data.eligibility.length > REJECTED_SHOWN && (
+                      <Button variant="ghost" size="xs" className="mt-2" onClick={() => setAllEligibility((v) => !v)}>
+                        {allEligibility ? "Show fewer" : `Show all ${data.eligibility.length}`}
+                      </Button>
+                    )}
+                  </>
+                ) : live ? (
+                  <>
+                    <ol className="-mx-1 flex flex-col px-1">
+                      {Array.from({ length: FRAME_ROWS }, (_, i) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: pending rows have no ids
+                        <PendingPaper key={i} index={i} active={step === "eligibility" || step === "score"} />
+                      ))}
+                    </ol>
+                    <p className="mt-3 text-center text-muted-foreground text-xs">
+                      Evaluating candidate eligibility against the screening protocol
+                    </p>
+                  </>
+                ) : (
+                  <Placeholder>No individual eligibility decisions were reported</Placeholder>
+                )}
+              </Pane>
+            )}
+            {data.kept.length > 0 && (
+              <div ref={listRef} className="relative min-h-60">
+                <Pane
+                  title="Shortlist"
+                  aside="kept for close reading"
+                  className={cn("flex flex-col", editing && "ring-3 ring-amber-500/40")}
+                  action={
+                    <span className="rounded-full bg-background px-2 py-px font-mono font-semibold text-[11px] text-muted-foreground ring-1 ring-foreground/10">
+                      {data.kept.length - (editing ? dropped.length : data.dropped.length)}
+                    </span>
+                  }
+                >
+                  <ol ref={olRef} className="-mx-1 -mb-2 flex min-h-0 flex-col px-1 pb-2">
+                    {data.kept.map((paper, i) => (
+                      <ShortlistItem
+                        key={paper.id}
+                        paper={paper}
+                        index={i}
+                        dropped={data.dropped.includes(paper.id) || (editing && dropped.includes(paper.id))}
+                        editing={editing}
+                        live={live}
+                        onHover={setHover}
+                        onToggle={() => toggleDrop(paper.id)}
+                      />
+                    ))}
+                  </ol>
+                </Pane>
+              </div>
+            )}
+          </div>
+          <HarnessCheckStrip checks={data.checks} live={live} />
+          <HarnessActivityFeed activities={data.activities} live={live} />
+        </>
       ) : (
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,1fr)]">
           <div className="flex min-w-0 flex-col gap-4">

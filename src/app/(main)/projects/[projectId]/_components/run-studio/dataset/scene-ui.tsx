@@ -36,19 +36,6 @@ export function ActorAvatar({ event }: { event: DatasetActivity }) {
   );
 }
 
-export function ActorCursor({ event }: { event: DatasetActivity }) {
-  const actor = datasetActor(event);
-  return (
-    <span
-      aria-hidden
-      className="pointer-events-none absolute -top-2 right-2 z-10 flex items-center gap-1 rounded-md border bg-background px-1.5 py-0.5 font-medium text-[10px] shadow-sm"
-    >
-      <ActorAvatar event={event} />
-      {actor.name}
-    </span>
-  );
-}
-
 export function Pane({
   title,
   description,
@@ -61,8 +48,8 @@ export function Pane({
   children: ReactNode;
 }) {
   return (
-    <section className="min-w-0">
-      <header className="mb-3 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b pb-2">
+    <section className="min-w-0 rounded-xl bg-card p-4 text-card-foreground ring-1 ring-foreground/10">
+      <header className="mb-3 flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <div className="min-w-0">
           <h3 className="font-semibold text-sm">{title}</h3>
           {description && <p className="mt-1 text-muted-foreground text-xs">{description}</p>}

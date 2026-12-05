@@ -22,6 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
+import { CheckpointPrompt } from "../checkpoint-prompt";
 import { Caret, PulseDot } from "../run-bits";
 import { AgentsSheet, openSheet, RecoveryBar, ScreenIncidents } from "./cases-ui";
 import {
@@ -138,6 +139,52 @@ export function setView(key: string) {
   scrollTop();
 }
 const viewKey = () => S.view ?? S.live;
+
+const seenDraftReviewCheckpoints = new Set<string>();
+
+function DraftReviewCheckpoint() {
+  const writingVersion = useWritingRun();
+  const publication = LIVE.draftPublication;
+  const terminal = ["completed", "stopped", "failed", "cancelled"].includes(LIVE.status.toLowerCase());
+  const attemptKey = publication ? `${LIVE.runId}:${publication.stageRunId ?? `publication-${publication.seq}`}` : null;
+  const [visibleKey, setVisibleKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    void writingVersion;
+    if (!attemptKey || !LIVE.on || !LIVE.draft || LIVE.mode !== "light") return;
+    if (LIVE.stop || LIVE.failed || terminal || seenDraftReviewCheckpoints.has(attemptKey)) return;
+    seenDraftReviewCheckpoints.add(attemptKey);
+    S.view = S.live;
+    emit();
+    scrollTop();
+    setVisibleKey(attemptKey);
+  }, [attemptKey, terminal, writingVersion]);
+
+  useEffect(() => {
+    void attemptKey;
+    void writingVersion;
+    if ((LIVE.stop || LIVE.failed || terminal) && visibleKey) setVisibleKey(null);
+  }, [attemptKey, terminal, visibleKey, writingVersion]);
+
+  if (!visibleKey || visibleKey !== attemptKey || LIVE.stop || LIVE.failed || terminal) return null;
+  return (
+    <div className="absolute inset-x-4 bottom-4 z-10 mx-auto max-w-3xl">
+      <CheckpointPrompt
+        title="Review the published draft"
+        description="The draft is published. Inspect it before the writing run closes."
+        continueLabel="Continue the run"
+        onContinue={() => {
+          setVisibleKey(null);
+          setView(S.live);
+        }}
+        onSkip={() => {
+          setVisibleKey(null);
+          setView(S.live);
+        }}
+      />
+    </div>
+  );
+}
 
 /* ---------- the toolbar under the research run's track ---------- */
 function Toolbar() {
@@ -1711,6 +1758,7 @@ function AswBody({ asideOpen }: { asideOpen: boolean }) {
         <Scroller>
           <ScreenSwap k={k} />
         </Scroller>
+        {LIVE.on && <DraftReviewCheckpoint />}
         {viewingOther && !S.gate && !LIVE.stop && (
           <M
             in="pill"

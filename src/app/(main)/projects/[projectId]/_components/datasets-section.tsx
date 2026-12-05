@@ -55,12 +55,13 @@ export function DatasetsSection({ project, canWrite, canManage, userId }: Worksp
   const hasDatasets = (paged.total ?? 0) > 0 || q !== "" || onlyPending;
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
+    <div className="relative flex min-h-96 min-w-0 flex-col gap-6">
       {canWrite && (
         <>
           <DatasetUpload
             projectId={project.id}
             compact={hasDatasets || query.isPending}
+            dragDisabled={picking}
             onImport={() => setPicking(true)}
           />
           <DatasetConnectionImport

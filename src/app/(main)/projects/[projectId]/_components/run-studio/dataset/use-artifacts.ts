@@ -2,7 +2,13 @@ import { useQueries } from "@tanstack/react-query";
 
 import { useApiErrorToast, useApiQuery } from "@/hooks/use-api";
 import { fetchArtifacts } from "@/lib/api/services/fetch-artifacts";
-import { type DatasetArtifact, type DatasetState, record } from "@/lib/run-stream/dataset-model";
+import {
+  type DatasetArtifact,
+  type DatasetState,
+  mergeDatasetLiveViews,
+  record,
+  records,
+} from "@/lib/run-stream/dataset-model";
 import { ApiError } from "@/types/api";
 
 const schemas = {
@@ -23,18 +29,28 @@ const readOptions = {
   refetchOnWindowFocus: false,
 };
 
-export function useDatasetArtifacts(projectId: string, runId: string, state: DatasetState, ready: boolean) {
+export function useDatasetArtifacts(
+  projectId: string,
+  runId: string,
+  state: DatasetState,
+  ready: boolean,
+  asOfSeq?: number,
+) {
   const list = useApiQuery(
     ["dataset-artifacts", projectId, runId, state.stageId],
     (signal) => fetchArtifacts.getList(projectId, runId, signal),
     { ...readOptions, enabled: ready && Boolean(state.stageId), staleTime: 30_000 },
   );
   const stored = (list.data?.data ?? []).flatMap((item): DatasetArtifact[] =>
-    item.stage_run_id === state.stageId && item.schema_id
+    item.stage_run_id === state.stageId &&
+    item.schema_id &&
+    (asOfSeq === undefined || (state.artifacts[item.id]?.deliveredSeq ?? Number.POSITIVE_INFINITY) <= asOfSeq)
       ? [{ id: item.id, schema: item.schema_id, version: item.version ?? undefined, primary: item.primary ?? false }]
       : [],
   );
-  const delivered = Object.values(state.artifacts);
+  const delivered = Object.values(state.artifacts).filter(
+    (artifact) => asOfSeq === undefined || (artifact.deliveredSeq !== undefined && artifact.deliveredSeq <= asOfSeq),
+  );
   const keys = Object.keys(schemas) as (keyof typeof schemas)[];
   const chosen = keys.map((key) => {
     const schema = schemas[key];
@@ -56,9 +72,18 @@ export function useDatasetArtifacts(projectId: string, runId: string, state: Dat
   });
   const error = queries.find((query) => query.error)?.error ?? null;
   useApiErrorToast(["dataset-artifact-content", runId], error);
-  const artifacts = Object.fromEntries(
+  const live = mergeDatasetLiveViews(state.liveViews, asOfSeq);
+  const published = Object.fromEntries(
     keys.map((key, index) => [key, queries[index].data ? record(queries[index].data) : empty]),
   ) as DatasetArtifacts;
+  const publishedFigures = records(published.story.figures);
+  const artifacts: DatasetArtifacts = {
+    card: Object.keys(published.card).length ? { ...live.card, ...published.card } : live.card,
+    snapshot: Object.keys(published.snapshot).length ? { ...live.snapshot, ...published.snapshot } : live.snapshot,
+    findings: Object.keys(published.findings).length ? { ...live.findings, ...published.findings } : live.findings,
+    revision: published.revision,
+    story: publishedFigures.length || Object.keys(published.story).length ? published.story : live.story,
+  };
   const loading = (list.isFetching && !list.data) || queries.some((query) => query.isLoading);
   return { artifacts, loading };
 }

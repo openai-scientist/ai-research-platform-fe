@@ -14,11 +14,11 @@ import type { ProjectDashboard, WarningSeverity } from "./project-dashboard-data
 const MAX_ITEMS = 3;
 
 const stateClassNames: Record<string, string> = {
-  Completed: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-  Validated: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-  Running: "bg-blue-500/10 text-blue-700 dark:text-blue-400",
-  Validating: "bg-blue-500/10 text-blue-700 dark:text-blue-400",
-  "Needs Review": "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  Completed: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+  Validated: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+  Running: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+  Validating: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+  "Needs Review": "bg-amber-500/15 text-amber-800 dark:text-amber-300",
   Failed: "bg-destructive/10 text-destructive",
   Rejected: "bg-destructive/10 text-destructive",
 };
@@ -27,8 +27,8 @@ const severityOrder: WarningSeverity[] = ["Blocking", "Warning", "Info"];
 
 const severityStyles: Record<WarningSeverity, { className: string; icon: typeof Info }> = {
   Blocking: { className: "bg-destructive/10 text-destructive", icon: OctagonAlert },
-  Warning: { className: "bg-amber-500/10 text-amber-700 dark:text-amber-400", icon: CircleAlert },
-  Info: { className: "bg-blue-500/10 text-blue-700 dark:text-blue-400", icon: Info },
+  Warning: { className: "bg-amber-500/15 text-amber-800 dark:text-amber-300", icon: CircleAlert },
+  Info: { className: "bg-sky-500/12 text-sky-700 dark:text-sky-300", icon: Info },
 };
 
 function StateBadge({ label }: { readonly label: string }) {
@@ -140,7 +140,7 @@ export function WarningsCard({
     >
       {sortedWarnings.length === 0 ? (
         <div className="flex items-center gap-3">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
             <CircleCheck className="size-4" aria-hidden="true" />
           </span>
           <div className="min-w-0">

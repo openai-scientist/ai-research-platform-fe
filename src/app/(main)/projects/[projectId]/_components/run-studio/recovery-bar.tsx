@@ -3,7 +3,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "cn";
-import { Coins, Hourglass, type LucideIcon, OctagonAlert, OctagonX, RefreshCw, RotateCcw } from "lucide-react";
+import { Coins, Hourglass, type LucideIcon, OctagonAlert, OctagonX, RefreshCw, RotateCcw, Square } from "lucide-react";
 import { motion } from "motion/react";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -40,6 +40,7 @@ const TONE = {
   sky: { tile: "bg-sky-500/15 text-sky-700 dark:text-sky-300", strip: "bg-sky-500/6" },
   amber: { tile: "bg-amber-500/15 text-amber-700 dark:text-amber-300", strip: "bg-amber-500/7" },
   rose: { tile: "bg-rose-500/12 text-rose-700 dark:text-rose-300", strip: "bg-rose-500/6" },
+  neutral: { tile: "bg-muted text-muted-foreground", strip: "bg-muted/50" },
 };
 
 function Bar({
@@ -228,9 +229,15 @@ export function RecoveryBar({ session }: { session: RunSession }) {
       </Bar>
     );
 
-  if (recovery?.state === "needs_you" && recovery.action === "rerun" && run.current_stage)
+  if (recovery?.state === "needs_you" && recovery.action === "rerun" && run.current_stage) {
+    const stopped = run.status === RunStatus.Stopped && !run.failure_message;
     return (
-      <Bar icon={OctagonAlert} tone="rose" title="The stage stopped" text={recovery.reason}>
+      <Bar
+        icon={stopped ? Square : OctagonAlert}
+        tone={stopped ? "neutral" : "rose"}
+        title="The stage stopped"
+        text={recovery.reason}
+      >
         {abandon}
         {canWrite && (
           <>
@@ -266,6 +273,7 @@ export function RecoveryBar({ session }: { session: RunSession }) {
         )}
       </Bar>
     );
+  }
 
   if (state.stalled !== undefined && state.lifecycle === "running")
     return (

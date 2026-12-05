@@ -240,6 +240,8 @@ function fresh() {
     answers: [] as LiveAnswer[],
     /** The outline is published: the run's work is over. */
     published: null as Record<string, unknown> | null,
+    /** A real draft published by a live event, distinct from a draft in the stored event history. */
+    draftPublication: null as { seq: number; stageRunId: string | null } | null,
     failed: null as string | null,
     stageRunId: null as string | null,
     lastSeq: 0,
@@ -646,6 +648,9 @@ function fold(ev: Ev, live: boolean) {
     case "writing.outline_published":
     case "writing.draft_published":
       LIVE.published = p;
+      if (ev.type === "writing.draft_published" && live) {
+        LIVE.draftPublication = { seq: ev.seq, stageRunId: ev.stage_run_id ?? null };
+      }
       break;
     case "writing.section_brief":
       LIVE.briefs[p.section_id as string] = p as unknown as SectionBrief;

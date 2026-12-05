@@ -1,6 +1,7 @@
 import { type DatasetActivity, type DatasetState, type ScreenKey, words } from "@/lib/run-stream/dataset-model";
 
 import { ActorAvatar, DataTable, Signal } from "./scene-ui";
+import { EvidenceDialog } from "./scenes";
 import { datasetActor } from "./screens";
 
 const CHECK_STATE = {
@@ -39,14 +40,19 @@ export function StepEvidence({ screen, state, result }: { screen: ScreenKey; sta
       )}
       {result && <p className="font-medium text-foreground">{result}</p>}
       {outputs.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-muted-foreground">Recorded</span>
-          {outputs.map((name) => (
-            <Signal key={name} tone="good">
-              {words(name)}
-            </Signal>
-          ))}
-        </div>
+        <EvidenceDialog
+          title="Recorded outputs"
+          description="Artifacts and affected columns recorded for this Dataset step."
+          actionLabel={`Open ${outputs.length} recorded outputs`}
+        >
+          <ul className="flex flex-wrap gap-2">
+            {outputs.map((name) => (
+              <li key={name}>
+                <Signal tone="good">{words(name)}</Signal>
+              </li>
+            ))}
+          </ul>
+        </EvidenceDialog>
       )}
       {progress?.running && <p className="break-words text-sky-700 dark:text-sky-300">{progress.title}</p>}
     </div>

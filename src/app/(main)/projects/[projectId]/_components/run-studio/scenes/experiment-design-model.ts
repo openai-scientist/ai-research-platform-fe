@@ -1,4 +1,5 @@
 import type { RunArtifactItem } from "@/lib/api/services/fetch-artifacts";
+import type { AgentRole, HarnessActivity } from "@/lib/run-stream/contract";
 import type { PipelineEnvelope } from "@/lib/run-stream/pipeline-adapter";
 
 export const EXPERIMENT_DESIGN_SCHEMAS = {
@@ -28,6 +29,46 @@ export function isExperimentDesignArtifact(item: Pick<RunArtifactItem, "schema_i
 export type ExperimentDesignArtifact = {
   item: RunArtifactItem;
   body: Record<string, unknown> | null;
+  text?: string | null;
+  unavailable?: boolean;
+  pending?: boolean;
+};
+
+export type ExperimentDesignViewKey =
+  | "read-inputs"
+  | "define-estimands"
+  | "build-plan"
+  | "validate-design"
+  | "review-plan"
+  | "lock-handoff";
+
+export type ExperimentDesignProgress = {
+  hypothesisId: string;
+  part: string;
+  done?: number;
+  total?: number;
+  seq: number;
+  actor?: string;
+};
+
+export type ExperimentDesignTask = {
+  seq?: number;
+  actor?: string;
+  source: string;
+  title: string;
+  detail?: string;
+  status?: string;
+  statusVariant?: "secondary" | "destructive" | "outline";
+};
+
+export type ExperimentDesignAsideState = {
+  view: ExperimentDesignViewKey;
+  evidenceViews: ExperimentDesignViewKey[];
+  workingView?: ExperimentDesignViewKey | null;
+  status: string | null;
+  tasks: ExperimentDesignTask[];
+  openGate: ExperimentDesignModel["openGate"];
+  gateView: ExperimentDesignViewKey | null;
 };
 
 export type DesignCheck = {
@@ -77,9 +118,16 @@ export type ExperimentDesignModel = {
   phase: string | null;
   stepKey: string | null;
   latestSeq: number | null;
-  openGate: { id: string; header?: string; prompt?: string; options: string[] } | null;
+  openGate: {
+    id: string;
+    header?: string;
+    prompt?: string;
+    options: { id: string; label: string; badge: "Recommended" | "Default" | null }[];
+    stepKey?: string | null;
+  } | null;
   interactionMode: string | null;
   checks: DesignCheck[];
+  progress: ExperimentDesignProgress[];
   decisions: DesignDecision[];
   tests: DesignTest[];
   plan: Record<string, unknown> | null;
@@ -88,6 +136,9 @@ export type ExperimentDesignModel = {
   isLocked: boolean;
   findings: DesignFindingSummary | null;
   documents: ExperimentDesignArtifact[];
+  inputs: ExperimentDesignArtifact[];
+  liveViews: ExperimentDesignViewKey[];
+  latestLiveView: ExperimentDesignViewKey | null;
 };
 
 const asRecord = (value: unknown): Record<string, unknown> =>
@@ -297,13 +348,50 @@ function openGate(events: PipelineEnvelope[]) {
   if (!latest || latest.type !== "run.gate_opened") return null;
   const gateId = asText(latest.payload.gate_id);
   if (!gateId) return null;
-  const options = asRecords(latest.payload.options).flatMap((option) => asText(option.label) ?? []);
+  const defaultOptionId = asText(latest.payload.default_option_id);
+  const options = asRecords(latest.payload.options).flatMap((option) => {
+    const id = asText(option.option_id) ?? asText(option.id);
+    const label = asText(option.label);
+    if (!id || !label) return [];
+    const explicit = typeof option.recommended === "boolean" ? option.recommended : null;
+    const isDefault = id === defaultOptionId;
+    const neutralDefault = ["other", "unknown", "one_by_one"].includes(id);
+    const badge: "Recommended" | "Default" | null =
+      explicit === true
+        ? "Recommended"
+        : explicit === false || !isDefault
+          ? null
+          : neutralDefault
+            ? "Default"
+            : "Recommended";
+    return [{ id, label, badge }];
+  });
   return {
     id: gateId,
     header: asText(latest.payload.header),
     prompt: asText(latest.payload.prompt),
     options,
+    stepKey: latest.step_key ?? null,
   };
+}
+
+function progressEvents(events: PipelineEnvelope[]): ExperimentDesignProgress[] {
+  return events.flatMap((event) => {
+    if (event.type !== "experiment_design.progress" || asText(event.payload.phase) !== "power") return [];
+    const hypothesisId = asText(event.payload.hypothesis_id);
+    const part = asText(event.payload.part);
+    if (!hypothesisId || !part) return [];
+    return [
+      {
+        hypothesisId,
+        part,
+        done: asNumber(event.payload.done),
+        total: asNumber(event.payload.total),
+        seq: event.seq,
+        actor: event.actor ?? undefined,
+      },
+    ];
+  });
 }
 
 function summarizeFindings(
@@ -342,12 +430,169 @@ function inferStageRunId(events: PipelineEnvelope[], artifacts: ExperimentDesign
   return latestArtifact?.item.stage_run_id ?? null;
 }
 
+const LIVE_VIEW_KEYS = new Set<ExperimentDesignViewKey>([
+  "read-inputs",
+  "define-estimands",
+  "build-plan",
+  "validate-design",
+  "review-plan",
+  "lock-handoff",
+]);
+
+function asDesignViewKey(value: unknown): ExperimentDesignViewKey | null {
+  return typeof value === "string" && LIVE_VIEW_KEYS.has(value as ExperimentDesignViewKey)
+    ? (value as ExperimentDesignViewKey)
+    : null;
+}
+
+interface ExperimentDesignLiveOverlay {
+  views: ExperimentDesignViewKey[];
+  latestView: ExperimentDesignViewKey | null;
+  inputs: Record<string, unknown> | null;
+  plan: Record<string, unknown> | null;
+  index: Record<string, unknown> | null;
+  diagnosis: Record<string, unknown> | null;
+  lock: Record<string, unknown> | null;
+  lockExplicitNull: boolean;
+  decisions: Record<string, unknown> | null;
+  story: Record<string, unknown> | null;
+  review: Record<string, unknown> | null;
+}
+
+function mergeLiveDesignEvents(events: PipelineEnvelope[]): ExperimentDesignLiveOverlay {
+  const seenViews = new Set<ExperimentDesignViewKey>();
+  let latestView: ExperimentDesignViewKey | null = null;
+  let inputs: Record<string, unknown> | null = null;
+  let plan: Record<string, unknown> | null = null;
+  let index: Record<string, unknown> | null = null;
+  let diagnosis: Record<string, unknown> | null = null;
+  let lock: Record<string, unknown> | null = null;
+  let lockExplicitNull = false;
+  let decisions: Record<string, unknown> | null = null;
+  let story: Record<string, unknown> | null = null;
+  let review: Record<string, unknown> | null = null;
+
+  for (const event of events) {
+    if (event.type !== "experiment_design.live.view") continue;
+    const view = asDesignViewKey(event.payload.view);
+    if (view) {
+      seenViews.add(view);
+      latestView = view;
+    }
+    const patch = asRecord(event.payload.patch);
+    if (Object.keys(asRecord(patch.inputs)).length) inputs = asRecord(patch.inputs);
+    if (Object.keys(asRecord(patch.plan)).length) plan = asRecord(patch.plan);
+    if (Object.keys(asRecord(patch.index)).length) index = asRecord(patch.index);
+    if (Object.keys(asRecord(patch.diagnosis)).length) diagnosis = asRecord(patch.diagnosis);
+    if ("lock" in patch) {
+      if (patch.lock === null) {
+        lock = null;
+        lockExplicitNull = true;
+      } else if (Object.keys(asRecord(patch.lock)).length) {
+        lock = asRecord(patch.lock);
+        lockExplicitNull = false;
+      }
+    }
+    if (Object.keys(asRecord(patch.decisions)).length) decisions = asRecord(patch.decisions);
+    if (Object.keys(asRecord(patch.story)).length) story = asRecord(patch.story);
+    if (Object.keys(asRecord(patch.review)).length) review = asRecord(patch.review);
+  }
+
+  return {
+    views: [...seenViews],
+    latestView,
+    inputs,
+    plan,
+    index,
+    diagnosis,
+    lock,
+    lockExplicitNull,
+    decisions,
+    story,
+    review,
+  };
+}
+
+function syntheticInputArtifacts(
+  existing: ExperimentDesignArtifact[],
+  liveInputs: Record<string, unknown> | null,
+): ExperimentDesignArtifact[] {
+  if (!liveInputs) return existing;
+  const result = [...existing];
+  const hasHyp = result.some((item) => item.item.schema_id === "hypothesis.set/v1" && item.body);
+  const hasSnap = result.some((item) => item.item.schema_id === "dataset.snapshot/v1" && item.body);
+  const liveHyps = asRecords(liveInputs.hypotheses);
+  const liveSources = asRecords(liveInputs.sources);
+  const liveDict = asRecords(liveInputs.dictionary);
+
+  if (!hasHyp && liveHyps.length) {
+    result.push({
+      item: {
+        id: "live-hypothesis-set",
+        schema_id: "hypothesis.set/v1",
+        filename: "hypothesis_set.json",
+        content_type: "application/json",
+        size_bytes: 0,
+        created_at: new Date().toISOString(),
+      } as RunArtifactItem,
+      body: { hypotheses: liveHyps },
+    });
+  }
+  if (!hasSnap && (liveSources.length || liveDict.length)) {
+    result.push({
+      item: {
+        id: "live-dataset-snapshot",
+        schema_id: "dataset.snapshot/v1",
+        filename: "dataset_snapshot.json",
+        content_type: "application/json",
+        size_bytes: 0,
+        created_at: new Date().toISOString(),
+      } as RunArtifactItem,
+      body: { sources: liveSources, dictionary: liveDict },
+    });
+  }
+  return result;
+}
+
+function decisionsFromLive(live: ExperimentDesignLiveOverlay): DesignDecision[] {
+  const storyRows = asRecords(live.story?.decisions).flatMap((row) => {
+    const action = asText(row.action);
+    if (!action) return [];
+    return [
+      {
+        action,
+        actor: asText(row.actor) ?? "methodologist",
+        level: asText(row.level),
+        outcome: asText(row.outcome),
+        choice: asText(row.chosen) ?? asText(row.typed),
+        at: asText(row.at),
+        confirmed: typeof row.confirmed === "boolean" ? row.confirmed : undefined,
+      },
+    ];
+  });
+  if (storyRows.length) return storyRows;
+  return asRecords(live.decisions?.decisions).flatMap((row) => {
+    const kind = asText(row.kind);
+    if (!kind) return [];
+    return [
+      {
+        action: kind,
+        actor: asText(row.by) ?? "methodologist",
+        outcome: asText(row.status),
+        choice: [asText(row.subject), asText(row.value), asText(row.reason)].filter(Boolean).join(" · "),
+        at: asText(row.at),
+      },
+    ];
+  });
+}
+
 export function parseExperimentDesignModel(input: {
   events: PipelineEnvelope[];
   artifacts: ExperimentDesignArtifact[];
   stageRunId?: string | null;
   status?: string | null;
   interactionMode?: string | null;
+  inputs?: ExperimentDesignArtifact[];
 }): ExperimentDesignModel {
   const allEvents = [...input.events].sort((a, b) => a.seq - b.seq);
   const stageRunId = input.stageRunId ?? inferStageRunId(allEvents, input.artifacts);
@@ -362,6 +607,8 @@ export function parseExperimentDesignModel(input: {
   const status = input.status ?? asText(statusEvent?.payload.status) ?? null;
   const phaseEvent = events.findLast((event) => Boolean(event.phase));
   const stepEvent = events.findLast((event) => Boolean(event.step_key));
+  const live = mergeLiveDesignEvents(events);
+
   const artifactBody = (schema: string) =>
     [...artifacts]
       .filter((artifact) => artifact.item.schema_id === schema)
@@ -371,29 +618,42 @@ export function parseExperimentDesignModel(input: {
           (b.item.version ?? 0) - (a.item.version ?? 0) ||
           Date.parse(b.item.created_at) - Date.parse(a.item.created_at),
       )[0]?.body ?? null;
-  const lock = artifactBody(EXPERIMENT_DESIGN_SCHEMAS.lock);
-  const plan = artifactBody(EXPERIMENT_DESIGN_SCHEMAS.plan);
+
+  const publishedLock = artifactBody(EXPERIMENT_DESIGN_SCHEMAS.lock);
+  const lock = publishedLock ?? (live.lockExplicitNull ? null : live.lock);
+  const publishedPlan = artifactBody(EXPERIMENT_DESIGN_SCHEMAS.plan);
+  const plan = publishedPlan ?? live.plan;
+  const publishedIndex = artifactBody(EXPERIMENT_DESIGN_SCHEMAS.index);
+  const indexBody = publishedIndex ?? live.index;
+  const publishedDiagnosis = artifactBody(EXPERIMENT_DESIGN_SCHEMAS.diagnosis);
+  const diagnosis = publishedDiagnosis ?? live.diagnosis;
   const findings = summarizeFindings(artifactBody(EXPERIMENT_DESIGN_SCHEMAS.findings), events);
   const storyDecisions = decisionsFromArtifacts(artifacts);
-  const decisions = storyDecisions.length ? storyDecisions : decisionsFromEvents(events);
+  const liveDecisions = decisionsFromLive(live);
+  const decisions = storyDecisions.length
+    ? storyDecisions
+    : liveDecisions.length
+      ? liveDecisions
+      : decisionsFromEvents(events);
+  const indexTests = testsFromIndex(indexBody);
 
   return {
     stageRunId,
     status,
     phase: asText(phaseEvent?.phase) ?? null,
-    stepKey: asText(stepEvent?.step_key) ?? null,
+    stepKey: asText(stepEvent?.step_key) ?? live.latestView ?? null,
     latestSeq: latestEvent?.seq ?? null,
     openGate: openGate(events),
     interactionMode: input.interactionMode ?? null,
     checks: checkEvents(events),
+    progress: progressEvents(events),
     decisions: decisions.slice(-10),
-    tests: testsFromIndex(artifactBody(EXPERIMENT_DESIGN_SCHEMAS.index)).length
-      ? testsFromIndex(artifactBody(EXPERIMENT_DESIGN_SCHEMAS.index))
-      : testsFromPlan(plan),
+    tests: indexTests.length ? indexTests : testsFromPlan(plan),
     plan,
-    diagnosis: artifactBody(EXPERIMENT_DESIGN_SCHEMAS.diagnosis),
+    diagnosis,
     lock,
     isLocked:
+      Boolean(lock) ||
       artifacts.some((artifact) => artifact.item.schema_id === EXPERIMENT_DESIGN_SCHEMAS.lock) ||
       events.some(
         (event) =>
@@ -403,6 +663,9 @@ export function parseExperimentDesignModel(input: {
       ),
     findings,
     documents: artifacts.filter(({ item }) => item.schema_id !== EXPERIMENT_DESIGN_SCHEMAS.story),
+    inputs: syntheticInputArtifacts(input.inputs ?? [], live.inputs),
+    liveViews: live.views,
+    latestLiveView: live.latestView,
   };
 }
 
@@ -414,7 +677,8 @@ export function artifactLabel(schema: string | null | undefined) {
     [EXPERIMENT_DESIGN_SCHEMAS.lock]: "Plan lock",
     [EXPERIMENT_DESIGN_SCHEMAS.decisions]: "Researcher decisions",
     [EXPERIMENT_DESIGN_SCHEMAS.findings]: "Independent review",
-    [EXPERIMENT_DESIGN_SCHEMAS.planDocument]: "Experiment plan",
+    [EXPERIMENT_DESIGN_SCHEMAS.story]: "Stage story",
+    [EXPERIMENT_DESIGN_SCHEMAS.planDocument]: "Statistical analysis plan",
     [EXPERIMENT_DESIGN_SCHEMAS.preregistration]: "Pre-registration",
     [EXPERIMENT_DESIGN_SCHEMAS.sap]: "Statistical analysis plan",
     [EXPERIMENT_DESIGN_SCHEMAS.rehearsal]: "Analysis rehearsal",
@@ -426,4 +690,179 @@ export function artifactLabel(schema: string | null | undefined) {
 export function formatDesignLabel(value: string | undefined) {
   if (!value) return "—";
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+const DESIGN_VIEW_ROLE: Record<ExperimentDesignViewKey, AgentRole> = {
+  "read-inputs": "steward",
+  "define-estimands": "theorist",
+  "build-plan": "methodologist",
+  "validate-design": "skeptic",
+  "review-plan": "reviewer",
+  "lock-handoff": "pi",
+};
+
+const KNOWN_ROLES = new Set<AgentRole>([
+  "steward",
+  "strategist",
+  "librarian",
+  "theorist",
+  "methodologist",
+  "skeptic",
+  "pi",
+  "interpreter",
+  "reporter",
+  "reviewer",
+  "code",
+]);
+
+function designFeedActor(event: PipelineEnvelope, view: ExperimentDesignViewKey): AgentRole {
+  const raw = (event.actor ?? asText(event.payload.actor) ?? "").toLowerCase();
+  if (KNOWN_ROLES.has(raw as AgentRole)) return raw as AgentRole;
+  if (event.type === "review.completed") return "reviewer";
+  if (event.type === "experiment_design.progress") return "code";
+  return DESIGN_VIEW_ROLE[view];
+}
+
+function designEventView(event: PipelineEnvelope): ExperimentDesignViewKey | null {
+  if (event.type === "experiment_design.live.view") return asDesignViewKey(event.payload.view);
+  if (event.type === "experiment_design.progress") return "validate-design";
+  if (event.type === "review.completed") return "review-plan";
+  if (event.type === "experiment_design.item") {
+    const key = asText(event.payload.key)?.toLowerCase() ?? "";
+    if (key.includes("estimand")) return "define-estimands";
+    if (key.includes("program") || key.includes("plan") || key.includes("rule")) return "build-plan";
+    if (key.includes("diagnos") || key.includes("power") || key.includes("rehears")) return "validate-design";
+    if (key.includes("review")) return "review-plan";
+    if (key.includes("lock")) return "lock-handoff";
+    return "build-plan";
+  }
+  if (event.type === "artifact.delivered") {
+    const schema = asText(event.payload.schema ?? event.payload.schema_id) ?? "";
+    if (schema === EXPERIMENT_DESIGN_SCHEMAS.lock) return "lock-handoff";
+    if (schema === EXPERIMENT_DESIGN_SCHEMAS.findings) return "review-plan";
+    if (schema === EXPERIMENT_DESIGN_SCHEMAS.diagnosis) return "validate-design";
+    if (schema === EXPERIMENT_DESIGN_SCHEMAS.plan || schema === EXPERIMENT_DESIGN_SCHEMAS.index) return "build-plan";
+  }
+  const step = event.step_key?.toLowerCase() ?? "";
+  if (step.includes("review")) return "review-plan";
+  if (step.includes("lock")) return "lock-handoff";
+  if (step.includes("diagnos") || step.includes("power") || step.includes("valid")) return "validate-design";
+  if (step.includes("estimand")) return "define-estimands";
+  if (step.includes("input")) return "read-inputs";
+  if (step.includes("plan") || step.includes("program")) return "build-plan";
+  return null;
+}
+
+function cleanProse(value: string | undefined): string | undefined {
+  const text = value?.trim();
+  if (!text || /^\s*(?:\{|\[)/.test(text)) return undefined;
+  return text.replace(/\b([a-z0-9]+_[a-z0-9_]+)\b/gi, (token) => token.replaceAll("_", " "));
+}
+
+/** Converts Stage 3 events for the selected view into HarnessActivity entries for the in-scene feed. */
+export function experimentDesignActivitiesForFeed(
+  events: readonly PipelineEnvelope[],
+  view: ExperimentDesignViewKey,
+): HarnessActivity[] {
+  const items: HarnessActivity[] = [];
+  for (const event of events) {
+    if (
+      event.type === "stage.status_changed" ||
+      event.type === "run.status" ||
+      event.type === "run.gate_opened" ||
+      event.type === "run.gate_closed"
+    ) {
+      continue;
+    }
+    const mappedView = designEventView(event);
+    if (mappedView !== null && mappedView !== view) continue;
+    if (mappedView === null && !event.type.startsWith("experiment_design.agent.")) continue;
+
+    let title: string | undefined;
+    let detail: string | undefined;
+    let status: HarnessActivity["status"] = "done";
+
+    if (event.type === "experiment_design.live.view") {
+      title = cleanProse(event.summary ?? undefined) ?? `Updated ${formatDesignLabel(asText(event.payload.key))}`;
+    } else if (event.type === "experiment_design.progress") {
+      const hid = asText(event.payload.hypothesis_id);
+      const part = cleanProse(asText(event.payload.part));
+      const done = asNumber(event.payload.done);
+      const total = asNumber(event.payload.total);
+      title = `Power check${part ? ` · ${part}` : ""}`;
+      detail = [hid, done !== undefined && total !== undefined ? `${done} of ${total} simulations` : undefined]
+        .filter(Boolean)
+        .join(" · ");
+    } else if (event.type === "experiment_design.item") {
+      const key = formatDesignLabel(asText(event.payload.key));
+      const state = asText(event.payload.state)?.toLowerCase();
+      title = `${key} check · ${state === "green" ? "Passed" : state === "red" ? "Open" : formatDesignLabel(state)}`;
+      detail = cleanProse(asText(event.payload.reason));
+      if (state === "red") status = "refused";
+    } else if (event.type === "review.completed") {
+      const passed = event.payload.passed === true;
+      const round = asNumber(event.payload.round);
+      title = passed ? "Independent review passed" : "Independent review requested revisions";
+      detail = round !== undefined ? `Round ${round}` : undefined;
+      if (!passed) status = "refused";
+    } else if (event.type === "artifact.delivered") {
+      title = `Published ${artifactLabel(asText(event.payload.schema ?? event.payload.schema_id))}`;
+    } else if (event.type === "experiment_design.provider_unavailable") {
+      const pauses = asNumber(event.payload.pauses);
+      title =
+        pauses !== undefined ? `Model service busy · retry pause ${pauses}` : "Model service temporarily unavailable";
+      detail = cleanProse(event.summary ?? undefined);
+      status = "refused";
+    } else if (event.type.startsWith("experiment_design.agent.")) {
+      const toolName = asText(event.payload.tool ?? event.payload.name);
+      if (event.type === "experiment_design.agent.tool" && toolName) {
+        let argDetail: string | undefined;
+        const rawArgs = asText(event.payload.args);
+        if (rawArgs) {
+          try {
+            const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
+            const nameVal = asText(parsed.name);
+            const keyVal = asText(parsed.key) ?? asText(parsed.hypothesis_id) ?? asText(parsed.field);
+            argDetail = [nameVal, keyVal].filter(Boolean).join(" · ") || undefined;
+          } catch {
+            argDetail = undefined;
+          }
+        }
+        title = argDetail ? `${formatDesignLabel(toolName)} · ${argDetail}` : formatDesignLabel(toolName);
+        detail = cleanProse(asText(event.payload.reason ?? event.payload.error));
+        if (event.payload.ok === false) status = "refused";
+      } else if (event.type === "experiment_design.agent.turn") {
+        const turnNum = asNumber(event.payload.turn);
+        const tools = Array.isArray(event.payload.tools) ? event.payload.tools.length : 0;
+        const modelMs = asNumber(event.payload.model_ms);
+        title =
+          turnNum !== undefined
+            ? `Completed turn ${turnNum}`
+            : (cleanProse(event.summary ?? undefined) ?? "Turn completed");
+        const parts = [
+          tools > 0 ? `${tools} ${tools === 1 ? "tool call" : "tool calls"}` : null,
+          modelMs !== undefined && modelMs > 0 ? `${(modelMs / 1000).toFixed(1)}s` : null,
+        ].filter(Boolean);
+        detail = parts.length ? parts.join(" · ") : cleanProse(asText(event.payload.note));
+      } else {
+        title =
+          cleanProse(event.summary ?? undefined) ?? (toolName ? formatDesignLabel(toolName) : "Agent step recorded");
+        detail = cleanProse(asText(event.payload.reason ?? event.payload.error));
+      }
+      if (event.type === "experiment_design.agent.tool.failed") status = "refused";
+    } else {
+      continue;
+    }
+
+    items.push({
+      id: `${event.seq}-${event.type}`,
+      actor: designFeedActor(event, view),
+      title,
+      detail,
+      status,
+      turn: asNumber(event.payload.turn),
+      durationMs: asNumber(event.payload.ms ?? event.payload.duration_ms),
+    });
+  }
+  return items;
 }

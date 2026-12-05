@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, ChevronDown, Flag } from "lucide-react";
+import { ArrowRight, ChevronDown, Flag, Lock } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -22,7 +23,9 @@ import {
 import type { RunState } from "@/lib/run-stream/run-state";
 import { liveStageKey } from "@/lib/run-stream/selectors";
 
+import { PulseDot } from "../run-bits";
 import { AGENTS, STAGE_SHORT } from "../run-meta";
+import { type StepTrackTone, StepTrackVisual } from "../step-track-visuals";
 import { Lane } from "./scene-ui";
 import { SCREENS, type Screen, STAGES, screenStatus } from "./screens";
 
@@ -33,6 +36,7 @@ type ViewProps = {
   mode?: DatasetMode;
   evidence: ReadonlySet<ScreenKey>;
   unavailable: boolean;
+  liveWork?: boolean;
 };
 export type PipelineStageKey = "dataset" | "hypothesis" | "experiment_design" | "execution" | "writing";
 export type PipelineStages = Partial<Record<PipelineStageKey, string>>;
@@ -47,13 +51,38 @@ function dependencyLabel(state: DatasetState, screen: ScreenKey, mode?: DatasetM
   return decision.status === "asked" ? `Waits for your answer from ${source}` : `Uses your answer from ${source}`;
 }
 
-function ScreenButton({ screen, state, view, onView, mode, evidence, unavailable }: ViewProps & { screen: Screen }) {
+function ScreenButton({
+  screen,
+  state,
+  view,
+  onView,
+  mode,
+  evidence,
+  unavailable,
+  liveWork = false,
+}: ViewProps & { screen: Screen }) {
   const status = screenStatus(state, screen.key, evidence, unavailable);
   const needsYou = status === "Needs you";
+  const paused = state.phase === "paused";
+  const gateOpen = Boolean(state.gate);
+  const runningAttempt = state.status === "RUNNING" && !paused && !gateOpen;
+  const currentWork = liveWork && status === "Working" && !paused && !gateOpen;
+  const parallelWork =
+    liveWork && runningAttempt && state.progress[screen.key]?.running === true && status !== "Needs you";
+  const working = Boolean(currentWork) || Boolean(parallelWork);
+  const displayStatus =
+    paused && status === "Working" ? "Paused" : working ? "Working" : status === "Working" ? "Started" : status;
   const decision = mode === "light" && state.decisions.findLast((item) => item.screen === screen.key);
   const depends = dependencyLabel(state, screen.key, mode);
-  const label = [screen.label, status, depends, decision ? decision.title : undefined].filter(Boolean).join(" · ");
+  const label = [screen.label, displayStatus, depends, decision ? decision.title : undefined]
+    .filter(Boolean)
+    .join(" · ");
   const selected = view === screen.key;
+  let tone: StepTrackTone = "quiet";
+  if (needsYou) tone = "waiting";
+  else if (working) tone = "working";
+  else if (status === "Working" || status === "Started") tone = "started";
+  else if (status === "Recorded" || status === "Evidence available") tone = "recorded";
   return (
     <button
       type="button"
@@ -68,22 +97,11 @@ function ScreenButton({ screen, state, view, onView, mode, evidence, unavailable
     >
       <span className="flex min-w-0 items-center gap-1">
         {"lane" in screen && <Lane lane={screen.lane} />}
-        <span className="min-w-0 truncate font-medium">{screen.label}</span>
+        <span className={cn("min-w-0 truncate", selected ? "font-semibold" : "font-medium")}>{screen.label}</span>
         {needsYou && <Flag aria-hidden className="ml-auto size-2.5 shrink-0 text-amber-600" />}
         {depends && <ArrowRight aria-hidden className="ml-auto size-3 shrink-0 text-muted-foreground" />}
       </span>
-      <span aria-hidden className="block h-1 w-full overflow-hidden rounded-full bg-muted">
-        <span
-          className={cn(
-            "block h-full rounded-full",
-            (status === "Recorded" || status === "Evidence available") && "w-full bg-foreground",
-            status === "Started" && "w-1 bg-foreground/60",
-            status === "Working" && "w-2 bg-sky-500",
-            needsYou && "w-2 bg-amber-500",
-          )}
-        />
-      </span>
-      {selected && <span aria-hidden className="absolute inset-x-1 bottom-0 h-px bg-foreground" />}
+      <StepTrackVisual tone={tone} selected={selected} animateWorking={liveWork && working} />
     </button>
   );
 }
@@ -98,6 +116,7 @@ function PipelineStagePill({
   status,
   selected,
   disabled,
+  locked,
   needsYou,
   onClick,
   controls,
@@ -107,16 +126,31 @@ function PipelineStagePill({
   status?: string;
   selected: boolean;
   disabled: boolean;
+  locked: boolean;
   needsYou?: boolean;
   onClick?: () => void;
   controls?: string;
 }) {
-  const description = `${String(number).padStart(2, "0")} ${label} · ${needsYou ? "Needs you" : statusText(status)}`;
+  const reducedMotion = useReducedMotion();
+  const normalized = status?.toUpperCase();
+  const running =
+    !locked && !needsYou && (normalized === "RUNNING" || normalized === "IN_PROGRESS" || normalized === "ACTIVE");
+  const collapsedRunning = !selected && running;
+  const collapsedNeedsYou = !selected && Boolean(needsYou);
+  const stageStatus = locked ? "Locked" : needsYou ? "Needs you" : statusText(status);
+  const description = `${String(number).padStart(2, "0")} ${label} · ${stageStatus}`;
   return (
     <Button
       size="xs"
       variant={selected ? "outline" : "ghost"}
-      className={cn("shrink-0 px-0.5 md:px-1.5", selected && needsYou && "border-amber-500/60 bg-amber-500/10")}
+      className={cn(
+        "relative shrink-0 px-1.5",
+        selected && needsYou && "border-amber-500/60 bg-amber-500/10",
+        collapsedNeedsYou &&
+          "bg-amber-500/12 text-amber-900 ring-1 ring-amber-500/40 hover:bg-amber-500/20 dark:text-amber-200",
+        collapsedRunning && "bg-sky-500/10 text-sky-900 ring-1 ring-sky-500/35 hover:bg-sky-500/15 dark:text-sky-200",
+        locked && "px-0.5 text-muted-foreground disabled:opacity-100 md:px-1.5",
+      )}
       aria-label={description}
       aria-current={selected ? "step" : undefined}
       aria-expanded={selected}
@@ -125,9 +159,28 @@ function PipelineStagePill({
       disabled={disabled}
       onClick={onClick}
     >
-      <span className="font-mono text-muted-foreground">{String(number).padStart(2, "0")}</span>
+      <span className={cn("font-mono", collapsedRunning ? "text-sky-700 dark:text-sky-300" : "text-muted-foreground")}>
+        {String(number).padStart(2, "0")}
+      </span>
+      {locked && <Lock aria-hidden />}
+      {collapsedRunning && <PulseDot className="bg-sky-500" />}
       {needsYou && <Flag aria-hidden className="text-amber-600" />}
       <span className="whitespace-nowrap">{label}</span>
+      {locked && <span aria-hidden className="absolute inset-x-1 -bottom-1 border-b border-dashed border-current" />}
+      {collapsedRunning && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-x-1.5 -bottom-[3px] h-0.5 overflow-hidden rounded-full bg-sky-500/25"
+        >
+          {!reducedMotion && (
+            <motion.span
+              className="absolute inset-y-0 left-0 w-1/2 rounded-full bg-gradient-to-r from-transparent via-sky-500 to-transparent"
+              animate={{ x: ["-100%", "240%"] }}
+              transition={{ duration: 1.5, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
+            />
+          )}
+        </span>
+      )}
     </Button>
   );
 }
@@ -139,6 +192,8 @@ function PipelineStageTrack({
   hypothesisAvailable,
   datasetNeedsYou,
   hypothesisNeedsYou,
+  experimentDesignNeedsYou,
+  executionNeedsYou,
   datasetSteps,
   hypothesisSteps,
   platformSteps,
@@ -152,6 +207,8 @@ function PipelineStageTrack({
   hypothesisAvailable: boolean;
   datasetNeedsYou?: boolean;
   hypothesisNeedsYou?: boolean;
+  experimentDesignNeedsYou?: boolean;
+  executionNeedsYou?: boolean;
   datasetSteps?: ReactNode;
   hypothesisSteps?: ReactNode;
   platformSteps?: ReactNode;
@@ -159,6 +216,7 @@ function PipelineStageTrack({
   onHypothesis?: () => void;
   onStage?: (stage: PipelineStageKey) => void;
 }) {
+  const reducedMotion = useReducedMotion();
   const stages: { key: PipelineStageKey; label: string }[] = [
     { key: "dataset", label: STAGES[0] },
     { key: "hypothesis", label: STAGES[1] },
@@ -173,7 +231,7 @@ function PipelineStageTrack({
       aria-label="Pipeline stages"
       className="flex h-12 min-w-0 shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden border-b px-2 md:gap-2 md:px-4"
     >
-      <ol className="flex min-w-0 flex-1 items-center gap-1" aria-label="Available pipeline stages">
+      <ol className="flex h-full min-w-0 flex-1 items-center gap-1" aria-label="Available pipeline stages">
         {stages.map((stage, index) => {
           const selected = selectedStage === stage.key;
           const available =
@@ -189,19 +247,55 @@ function PipelineStageTrack({
           };
           return (
             <li key={stage.key} className="contents">
-              <PipelineStagePill
-                number={index + 1}
-                label={stage.label}
-                status={statuses?.[stage.key]}
-                selected={selected}
-                disabled={!available || (!onStage && (stage.key === "dataset" ? !onDataset : !onHypothesis))}
-                needsYou={
-                  stage.key === "dataset" ? datasetNeedsYou : stage.key === "hypothesis" ? hypothesisNeedsYou : false
-                }
-                controls={selected ? `${stage.key}-steps` : undefined}
-                onClick={onClick}
-              />
-              {selected && steps}
+              <motion.span
+                layout={reducedMotion ? false : "position"}
+                transition={{ type: "spring", stiffness: 420, damping: 36 }}
+                className="inline-flex shrink-0 items-center"
+              >
+                <PipelineStagePill
+                  number={index + 1}
+                  label={stage.label}
+                  status={statuses?.[stage.key]}
+                  selected={selected}
+                  disabled={!available || (!onStage && (stage.key === "dataset" ? !onDataset : !onHypothesis))}
+                  locked={!available && !selected}
+                  needsYou={
+                    stage.key === "dataset"
+                      ? datasetNeedsYou
+                      : stage.key === "hypothesis"
+                        ? hypothesisNeedsYou
+                        : stage.key === "experiment_design"
+                          ? experimentDesignNeedsYou
+                          : stage.key === "execution"
+                            ? executionNeedsYou
+                            : false
+                  }
+                  controls={selected ? `${stage.key}-steps` : undefined}
+                  onClick={onClick}
+                />
+              </motion.span>
+              <AnimatePresence initial={false}>
+                {selected && steps && (
+                  <motion.div
+                    key={`${stage.key}-steps`}
+                    initial={reducedMotion ? false : { flexGrow: 0.001, opacity: 0, x: -8 }}
+                    animate={{ flexGrow: 1, opacity: 1, x: 0 }}
+                    exit={reducedMotion ? { opacity: 0 } : { flexGrow: 0.001, opacity: 0, x: -6 }}
+                    transition={
+                      reducedMotion
+                        ? { duration: 0 }
+                        : {
+                            flexGrow: { duration: 0.34, ease: [0.16, 1, 0.3, 1] },
+                            opacity: { duration: 0.2 },
+                            x: { duration: 0.3, ease: [0.16, 1, 0.3, 1] },
+                          }
+                    }
+                    className="flex h-full min-w-0 basis-0 items-center overflow-hidden"
+                  >
+                    {steps}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </li>
           );
         })}
@@ -244,7 +338,7 @@ export function DatasetTrack({
   );
 }
 
-export function DatasetSteps({ state, view, onView, mode, evidence, unavailable }: ViewProps) {
+export function DatasetSteps({ state, view, onView, mode, evidence, unavailable, liveWork = false }: ViewProps) {
   const index = SCREENS.findIndex((screen) => screen.key === view);
   const screenButton = (screen: Screen) => (
     <ScreenButton
@@ -256,6 +350,7 @@ export function DatasetSteps({ state, view, onView, mode, evidence, unavailable 
       mode={mode}
       evidence={evidence}
       unavailable={unavailable}
+      liveWork={liveWork}
     />
   );
   return (
@@ -341,7 +436,14 @@ function HypothesisSteps({
       waiting,
       gate: Boolean(plan.has_gate),
       selected: plan.key === currentView,
-      fill: past ? 100 : live ? Math.max(4, (doneSteps / (totalSteps || 1)) * 100) : 0,
+      working:
+        live &&
+        state.lifecycle === "running" &&
+        !state.gate &&
+        !state.stopped &&
+        stage?.status === "active" &&
+        Boolean(stage.currentStepId && !stage.doneStepIds.includes(stage.currentStepId)),
+      fill: past ? 100 : totalSteps > 0 ? (doneSteps / totalSteps) * 100 : 0,
     };
   });
   const selected = items.find((item) => item.selected) ?? items.find((item) => item.key === currentKey) ?? items[0];
@@ -358,7 +460,7 @@ function HypothesisSteps({
             aria-current={item.selected ? "step" : undefined}
             title={item.fullLabel}
             className={cn(
-              "flex h-full w-full min-w-0 flex-col justify-center gap-1 rounded-sm px-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
+              "flex h-full w-full min-w-0 cursor-pointer flex-col justify-center gap-1 rounded-sm px-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
               item.past || item.current || item.selected ? "text-foreground" : "text-muted-foreground",
               item.selected && "font-semibold",
             )}
@@ -376,17 +478,23 @@ function HypothesisSteps({
                 />
               )}
             </span>
-            <span className="relative block h-1 w-full overflow-hidden rounded-full bg-muted">
-              <span
-                className={cn(
-                  "absolute inset-y-0 left-0 rounded-full",
-                  item.waiting ? "bg-amber-500" : item.current ? "bg-sky-500" : "bg-foreground",
-                )}
-                style={{ width: `${item.fill}%` }}
-              />
-            </span>
+            <StepTrackVisual
+              tone={
+                item.waiting
+                  ? "waiting"
+                  : item.working
+                    ? "working"
+                    : item.past
+                      ? "recorded"
+                      : item.current
+                        ? "started"
+                        : "quiet"
+              }
+              selected={item.selected}
+              progress={item.current || item.working ? item.fill : undefined}
+              animateWorking={item.working}
+            />
           </button>
-          {item.selected && <span aria-hidden className="absolute inset-x-1 bottom-0 h-px bg-foreground" />}
         </li>
       ))}
     </ol>
@@ -440,6 +548,8 @@ export function HypothesisTrack({
   pipelineStages,
   selectedStage = "hypothesis",
   hypothesisAvailable = true,
+  experimentDesignNeedsYou = false,
+  executionNeedsYou = false,
   datasetSteps,
   platformSteps,
   onStage,
@@ -452,6 +562,8 @@ export function HypothesisTrack({
   pipelineStages?: PipelineStages;
   selectedStage?: PipelineStageKey;
   hypothesisAvailable?: boolean;
+  experimentDesignNeedsYou?: boolean;
+  executionNeedsYou?: boolean;
   datasetSteps?: ReactNode;
   platformSteps?: ReactNode;
   onStage?: (stage: PipelineStageKey) => void;
@@ -464,6 +576,8 @@ export function HypothesisTrack({
       datasetAvailable={datasetAvailable}
       hypothesisAvailable={hypothesisAvailable}
       hypothesisNeedsYou={Boolean(state.gate)}
+      experimentDesignNeedsYou={experimentDesignNeedsYou}
+      executionNeedsYou={executionNeedsYou}
       datasetSteps={datasetSteps}
       hypothesisSteps={steps}
       platformSteps={platformSteps}

@@ -21,7 +21,7 @@ import { ACTIONS, resourceHref } from "./workspace-activity";
 const LIMIT = 6;
 
 const CATEGORY_DOT: Record<string, string> = {
-  research: "bg-blue-500",
+  research: "bg-sky-500",
   data: "bg-violet-500",
   members: "bg-emerald-500",
   settings: "bg-amber-500",

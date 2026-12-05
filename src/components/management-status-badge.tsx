@@ -4,12 +4,12 @@ import { CircleCheck, CircleDashed, CircleSlash, CircleX, Clock3, LoaderCircle, 
 import { Badge } from "@/components/ui/badge";
 
 const tones = {
-  success: { icon: CircleCheck, className: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" },
-  attention: { icon: Clock3, className: "bg-amber-500/10 text-amber-800 dark:text-amber-300" },
-  active: { icon: LoaderCircle, className: "bg-primary/10 text-primary" },
+  success: { icon: CircleCheck, className: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" },
+  attention: { icon: Clock3, className: "bg-amber-500/15 text-amber-800 dark:text-amber-300" },
+  active: { icon: LoaderCircle, className: "bg-sky-500/12 text-sky-700 dark:text-sky-300" },
   error: { icon: CircleX, className: "bg-destructive/10 text-destructive" },
-  warning: { icon: TriangleAlert, className: "bg-amber-500/10 text-amber-800 dark:text-amber-300" },
-  stopped: { icon: CircleSlash, className: "bg-orange-500/10 text-orange-700 dark:text-orange-400" },
+  warning: { icon: TriangleAlert, className: "bg-amber-500/15 text-amber-800 dark:text-amber-300" },
+  stopped: { icon: CircleSlash, className: "bg-muted text-muted-foreground" },
   neutral: { icon: CircleDashed, className: "bg-muted text-muted-foreground" },
 };
 

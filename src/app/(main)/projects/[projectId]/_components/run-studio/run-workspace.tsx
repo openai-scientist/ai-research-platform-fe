@@ -3,9 +3,10 @@
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { ArrowDown, ArrowLeft, ArrowRight, Eye, PanelRight, Pause, Play, Square } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
@@ -22,21 +23,39 @@ import { fetchRuns, type RunItem, runProblem } from "@/lib/api/services/fetch-ru
 import { getProjectAccess } from "@/lib/auth/project-access";
 import { isActiveRun } from "@/lib/research-workspace";
 import type { GateAnswer } from "@/lib/run-stream/contract";
-import type { DatasetState } from "@/lib/run-stream/dataset-model";
+import type { ScreenKey } from "@/lib/run-stream/dataset-model";
 import { SHOW_REVIEW_MODE } from "@/lib/run-stream/features";
-import { type RunSession, useProjectRun, useRunSession, useRunStudio } from "@/lib/run-stream/run-store";
-import { displayStatus, liveStageKey, platformDisplayStatus } from "@/lib/run-stream/selectors";
+import {
+  type RunSession,
+  readOpenWorkspace,
+  useProjectRun,
+  useRunSession,
+  useRunStudio,
+} from "@/lib/run-stream/run-store";
+import { displayStatus, latestPlatformStatus, liveStageKey, platformDisplayStatus } from "@/lib/run-stream/selectors";
 import { RunStatus } from "@/types/enums";
 
 import { perform } from "../workspace-ui";
 import { DatasetRun } from "./dataset/dataset-run";
 import { HypothesisTrack, type PipelineStageKey, type PipelineStages } from "./dataset/run-chrome";
+import { SCREENS } from "./dataset/screens";
+import { LivePacingControls } from "./dataset/slow-playback";
 import { DropBar, GateSheet } from "./gate-sheet";
 import { RecoveryBar } from "./recovery-bar";
 import { NowCard, RunAside } from "./run-aside";
 import { FlightLayer, PulseDot, StatusPill } from "./run-bits";
 import { MODES, STAGE_SHORT } from "./run-meta";
-import { ExperimentDesignScene } from "./scenes/experiment-design-scene";
+import { RunStartingState } from "./run-starting-state";
+import { type ExecutionView, executionViews, useExecutionModel } from "./scenes/execution-model";
+import { ExecutionScene } from "./scenes/execution-scene";
+import { ExecutionTrack } from "./scenes/execution-track";
+import type { ExperimentDesignAsideState, ExperimentDesignViewKey } from "./scenes/experiment-design-model";
+import {
+  ExperimentDesignScene,
+  ExperimentDesignTrack,
+  experimentDesignViewForStepKey,
+} from "./scenes/experiment-design-scene";
+import { StageDecisionOverlay } from "./scenes/stage-decision-overlay";
 import { useStageHold } from "./stage-hold";
 import { StageScreen } from "./stage-screen";
 import { StageTrack } from "./stage-track";
@@ -144,6 +163,9 @@ type ExperimentDesignStageMountProps = {
   stepKey?: string | null;
   interactionMode?: RunSession["interactionMode"];
   isActive: boolean;
+  selectedView: ExperimentDesignViewKey;
+  onViewChange(view: ExperimentDesignViewKey): void;
+  onAsideStateChange(state: ExperimentDesignAsideState): void;
 };
 
 function ExperimentDesignStageMount(props: ExperimentDesignStageMountProps) {
@@ -155,6 +177,9 @@ function ExperimentDesignStageMount(props: ExperimentDesignStageMountProps) {
       status={props.status}
       interactionMode={props.interactionMode}
       isActive={props.isActive}
+      selectedView={props.selectedView}
+      onViewChange={props.onViewChange}
+      onAsideStateChange={props.onAsideStateChange}
     />
   );
 }
@@ -164,7 +189,7 @@ function StopRun({ session }: { session: RunSession }) {
   const { data } = useProjectDetailQuery(session.projectId);
   const stop = useApiMutation(
     () => fetchRuns.stop(session.projectId, session.runId),
-    [projectKeys.run(session.projectId, session.runId)],
+    [projectKeys.run(session.projectId, session.runId), projectKeys.runLists(session.projectId)],
   );
   const project = data?.data;
   if (!project || !getProjectAccess(project.my_role, project.status).canWrite) return null;
@@ -190,8 +215,9 @@ function OpenRunWorkspace({ session }: { session: RunSession }) {
   const openFrom = useRunStudio((store) => store.openFrom);
   const [asideOpen, setAsideOpen] = useState(true);
   const detail = useRunDetailQuery(session.projectId, session.runId, { enabled: session.pipeline });
-  const platformStatus = session.platformStatus ?? detail.data?.data.status;
-  const currentPlatformStage = detail.data?.data.current_stage ?? undefined;
+  const runDetail = detail.data?.data;
+  const platformStatus = latestPlatformStatus(session.platformStatus, session.platformStatusSeq, runDetail);
+  const currentPlatformStage = runDetail?.current_stage ?? undefined;
   const width = typeof window === "undefined" ? 0 : window.innerWidth;
   const height = typeof window === "undefined" ? 0 : window.innerHeight;
   const from = openFrom
@@ -210,6 +236,7 @@ function OpenRunWorkspace({ session }: { session: RunSession }) {
         session={session}
         platformStatus={platformStatus}
         currentPlatformStage={currentPlatformStage}
+        researchQuestion={detail.data?.data.case?.problem?.text ?? null}
         asideOpen={asideOpen}
         onAsideChange={setAsideOpen}
       />
@@ -221,18 +248,31 @@ function RunWorkspace({
   session,
   platformStatus,
   currentPlatformStage,
+  researchQuestion,
   asideOpen,
   onAsideChange,
 }: {
   session: RunSession;
   platformStatus?: RunSession["platformStatus"];
   currentPlatformStage?: RunItem["current_stage"];
+  researchQuestion: string | null;
   asideOpen: boolean;
   onAsideChange: (open: boolean) => void;
 }) {
   const { state, runId } = session;
+  const [experimentDesignView, setExperimentDesignView] = useState<ExperimentDesignViewKey>("read-inputs");
+  const [experimentDesignAside, setExperimentDesignAside] = useState<ExperimentDesignAsideState | null>(null);
+  const [executionView, setExecutionView] = useState<ExecutionView>("verify");
+  const onExperimentDesignViewChange = useCallback(
+    (view: ExperimentDesignViewKey) => setExperimentDesignView(view),
+    [],
+  );
+  const onExperimentDesignAsideStateChange = useCallback((next: ExperimentDesignAsideState) => {
+    setExperimentDesignAside((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+  }, []);
   const closeWorkspace = useRunStudio((s) => s.closeWorkspace);
   const answerGate = useRunStudio((s) => s.answerGate);
+  const followRun = useRunStudio((s) => s.follow);
   // A stage gate is answered by a researcher or a project manager; a Reviewer only reads it.
   const { data: projectData } = useProjectDetailQuery(session.projectId);
   const canAnswer = Boolean(
@@ -240,18 +280,26 @@ function RunWorkspace({
   );
   const pause = useRunStudio((s) => s.pause);
   const resume = useRunStudio((s) => s.resume);
+  const flushRunPacing = useRunStudio((s) => s.flushRunPacing);
+  const setRunPacingPaused = useRunStudio((s) => s.setRunPacingPaused);
+  const setRunPacingSpeed = useRunStudio((s) => s.setRunPacingSpeed);
+  const flushDatasetPacing = useRunStudio((s) => s.flushDatasetPacing);
+  const setDatasetPacingPaused = useRunStudio((s) => s.setDatasetPacingPaused);
+  const setDatasetPacingSpeed = useRunStudio((s) => s.setDatasetPacingSpeed);
   const scroller = useRef<HTMLDivElement>(null);
   const live = liveStageKey(state);
   const [viewKey, setViewKey] = useState<string | null>(null);
   const [manualPipelineStage, setManualPipelineStage] = useState<PipelineStageKey | null>(null);
   const [datasetSteps, setDatasetSteps] = useState<ReactNode | null>(null);
   const [datasetStepStatus, setDatasetStepStatus] = useState<string | null>(null);
-  const [datasetActions, setDatasetActions] = useState<{
-    canPause: boolean;
-    paused: boolean;
-    busy: boolean;
-    togglePause: () => void;
-  } | null>(null);
+  const [selectedDatasetScreen, setSelectedDatasetScreen] = useState<ScreenKey | null>(null);
+  const datasetSelectScreenRef = useRef<((screen: ScreenKey) => void) | null>(null);
+  const registerDatasetSelectScreen = useCallback((fn: ((screen: ScreenKey) => void) | null) => {
+    datasetSelectScreenRef.current = fn;
+  }, []);
+  const handleDatasetScreenSelect = useCallback((screen: ScreenKey) => {
+    datasetSelectScreenRef.current?.(screen);
+  }, []);
   const [follow, setFollow] = useState(true);
   const [dropMode, setDropMode] = useState(false);
   const [dropped, setDropped] = useState<string[]>([]);
@@ -262,21 +310,63 @@ function RunWorkspace({
   const [holding, setHolding] = useState(false);
   const [answering, setAnswering] = useState(false);
   const status = platformStatus === undefined ? displayStatus(state) : platformDisplayStatus(platformStatus);
-  const paused = session.pipeline
-    ? platformStatus === RunStatus.Paused || state.lifecycle === "paused"
-    : state.lifecycle === "paused";
+  const paused =
+    session.pipeline && platformStatus !== undefined
+      ? platformStatus === RunStatus.Paused
+      : state.lifecycle === "paused";
   // A run that failed has ended too: nothing is live and there is nothing to pause.
   const ended =
     session.pipeline && platformStatus !== undefined
       ? !isActiveRun(platformStatus)
       : state.completed || state.lifecycle === "failed";
   const currentPlatformStageKey = pipelineStageKey(session.currentStageKey ?? currentPlatformStage?.stage_key);
+  const platformDatasetPaused =
+    platformStatus !== undefined && (currentPlatformStage?.stage_key ?? currentPlatformStageKey) === "dataset"
+      ? paused
+      : undefined;
+  const canTogglePipelinePause =
+    session.pipeline &&
+    canAnswer &&
+    !ended &&
+    (paused ||
+      (platformStatus === RunStatus.Running &&
+        !state.gate &&
+        !(currentPlatformStageKey === "dataset" && session.dataset?.gate) &&
+        !currentPlatformStage?.open_gate &&
+        (!currentPlatformStage || currentPlatformStage.status === "RUNNING")));
+  const queryClient = useQueryClient();
+  const runDetailKey = projectKeys.run(session.projectId, runId);
+  const pipelinePause = useApiMutation(
+    async (shouldResume: boolean) => {
+      const result = await (shouldResume
+        ? fetchRuns.resume(session.projectId, runId)
+        : fetchRuns.pause(session.projectId, runId));
+      queryClient.setQueryData(runDetailKey, result);
+      return result;
+    },
+    [runDetailKey, projectKeys.runLists(session.projectId)],
+  );
   const selectedPipelineStage = session.pipeline
     ? (manualPipelineStage ??
-      (platformStatus !== undefined && !isActiveRun(platformStatus)
+      (session.datasetPacing?.active && !ended
         ? "dataset"
-        : (currentPlatformStageKey ?? "hypothesis")))
+        : (currentPlatformStageKey ?? (ended ? "dataset" : "hypothesis"))))
     : null;
+  const stageContent = useRef<HTMLDivElement>(null);
+  const previousPipelineStage = useRef(selectedPipelineStage);
+  const reducedStageMotion = useReducedMotion();
+  useEffect(() => {
+    const previous = previousPipelineStage.current;
+    previousPipelineStage.current = selectedPipelineStage;
+    if (!previous || !selectedPipelineStage || previous === selectedPipelineStage || reducedStageMotion !== false) {
+      return;
+    }
+    const animation = stageContent.current?.animate([{ opacity: 0.72 }, { opacity: 1 }], {
+      duration: 200,
+      easing: "ease-out",
+    });
+    return () => animation?.cancel();
+  }, [selectedPipelineStage, reducedStageMotion]);
   const pipelineStages: PipelineStages = {
     ...session.pipelineStages,
     ...(currentPlatformStageKey &&
@@ -286,17 +376,49 @@ function RunWorkspace({
       : {}),
     ...(session.dataset?.status ? { dataset: session.dataset.status } : {}),
   };
+  const selectedPipelineStatus = selectedPipelineStage ? pipelineStages[selectedPipelineStage] : undefined;
+  const executionLive = Boolean(
+    session.pipeline &&
+      selectedPipelineStage === "execution" &&
+      currentPlatformStageKey === "execution" &&
+      !ended &&
+      !paused &&
+      platformStatus !== RunStatus.AwaitingReview &&
+      !currentPlatformStage?.open_gate &&
+      !state.gate,
+  );
+  const executionModel = useExecutionModel({
+    projectId: session.projectId,
+    runId,
+    events: session.pipelineEvents ?? [],
+    stageRunId: currentPlatformStage?.stage_key === "execution" ? currentPlatformStage.stage_run_id : undefined,
+    status: selectedPipelineStatus,
+    active: executionLive,
+    enabled: Boolean(session.pipeline && selectedPipelineStage === "execution"),
+  });
+  const availableExecutionViews = executionViews(executionModel.explore);
+  const visibleExecutionView = availableExecutionViews.includes(executionView)
+    ? executionView
+    : (availableExecutionViews[0] ?? "verify");
   const currentPlatformStep =
     currentPlatformStageKey === selectedPipelineStage && currentPlatformStage?.stage_key === selectedPipelineStage
       ? currentPlatformStage.step_key
       : undefined;
+  const runPacing = session.runPacing;
+  const experimentDesignWorkingView =
+    selectedPipelineStage === "experiment_design" &&
+    currentPlatformStage?.stage_key === "experiment_design" &&
+    currentPlatformStage.status.toUpperCase() === "RUNNING" &&
+    currentPlatformStage.phase?.toLowerCase() !== "paused" &&
+    !currentPlatformStage.open_gate &&
+    !ended &&
+    !paused &&
+    !state.gate &&
+    !experimentDesignAside?.openGate
+      ? (experimentDesignAside?.workingView ?? experimentDesignViewForStepKey(currentPlatformStep))
+      : null;
   const inspectDataset = useCallback(() => setManualPipelineStage("dataset"), []);
-  const selectedPipelineStatus = selectedPipelineStage ? pipelineStages[selectedPipelineStage] : undefined;
-  const asideStageKey = session.pipeline
-    ? ended
-      ? (selectedPipelineStage ?? currentPlatformStageKey)
-      : currentPlatformStageKey
-    : null;
+  const asideStageKey = session.pipeline ? (selectedPipelineStage ?? currentPlatformStageKey) : null;
   const asideDataset = asideStageKey === "dataset" ? session.dataset : undefined;
   const asidePlatformStage = asideStageKey
     ? {
@@ -307,20 +429,138 @@ function RunWorkspace({
         stepKey: currentPlatformStage?.stage_key === asideStageKey ? currentPlatformStage.step_key : undefined,
       }
     : undefined;
-  const platformSteps =
-    selectedPipelineStage && selectedPipelineStage !== "dataset" && selectedPipelineStage !== "hypothesis" ? (
+  const experimentDesignStageRunId =
+    (currentPlatformStage?.stage_key === "experiment_design" ? currentPlatformStage.stage_run_id : null) ??
+    session.pipelineEvents?.findLast((ev) => ev.stage_key === "experiment_design" && ev.stage_run_id)?.stage_run_id ??
+    null;
+  const experimentDesignStageStatus =
+    pipelineStages.experiment_design ??
+    (currentPlatformStage?.stage_key === "experiment_design" ? currentPlatformStage.status : null);
+  const experimentDesignAwaitingAccept = Boolean(
+    currentPlatformStageKey === "experiment_design" &&
+      experimentDesignStageRunId &&
+      experimentDesignStageStatus?.toUpperCase() === "COMPLETED" &&
+      platformStatus === RunStatus.AwaitingReview &&
+      !(currentPlatformStage?.stage_key === "experiment_design" && currentPlatformStage.open_gate) &&
+      !experimentDesignAside?.openGate,
+  );
+  const executionStageRunId =
+    (currentPlatformStage?.stage_key === "execution" ? currentPlatformStage.stage_run_id : null) ??
+    executionModel.stageRunId ??
+    null;
+  const executionStageStatus =
+    pipelineStages.execution ?? (currentPlatformStage?.stage_key === "execution" ? currentPlatformStage.status : null);
+  const executionAwaitingAccept = Boolean(
+    currentPlatformStageKey === "execution" &&
+      executionStageRunId &&
+      executionStageStatus?.toUpperCase() === "COMPLETED" &&
+      platformStatus === RunStatus.AwaitingReview &&
+      !(currentPlatformStage?.stage_key === "execution" && currentPlatformStage.open_gate) &&
+      !executionModel.openGate,
+  );
+  const executionRequestNotice = useMemo(() => {
+    if (executionModel.receipts.length > 0) return null;
+    const ev = executionModel.stageEvents.findLast((item) => item.type === "execution.request_raised");
+    if (!ev) return null;
+    const reasons = Array.isArray(ev.payload?.reasons) ? ev.payload.reasons : [];
+    const first = typeof reasons[0] === "string" ? reasons[0] : ev.summary;
+    return first?.trim() || null;
+  }, [executionModel.receipts.length, executionModel.stageEvents]);
+  const onStageDecisionResolved = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: runDetailKey });
+    void queryClient.invalidateQueries({ queryKey: projectKeys.runLists(session.projectId) });
+    followRun(runId);
+  }, [followRun, queryClient, runDetailKey, runId, session.projectId]);
+  const executionAside =
+    asidePlatformStage?.stageKey === "execution"
+      ? {
+          model: executionModel,
+          view: visibleExecutionView,
+          live: executionLive,
+          awaitingAccept: executionAwaitingAccept,
+          onViewChange: setExecutionView,
+        }
+      : null;
+  // The live view finishes showing a stage before it follows the run to the next one.
+  const hold = useStageHold(live, ended, state.stages, viewKey !== null);
+  const datasetGateReady = Boolean(
+    session.dataset?.gate && !(session.datasetPacing?.active && session.datasetPacing.queued > 0),
+  );
+  const hypothesisGateReady = Boolean(state.gate && !hold.holding && !(runPacing?.active && runPacing.queued > 0));
+  const stageOverlayReady = !session.datasetPacing?.active && !runPacing?.active;
+  const executionOtherGate =
+    asidePlatformStage?.stageKey === "execution" &&
+    hypothesisGateReady &&
+    state.gate &&
+    currentPlatformStageKey &&
+    currentPlatformStageKey !== "execution"
+      ? {
+          stageKey: currentPlatformStageKey,
+          location: PIPELINE_STAGE_LABELS[currentPlatformStageKey],
+          title: state.gate.title,
+        }
+      : undefined;
+  const datasetGateScreen = SCREENS.find((screen) => screen.key === session.dataset?.gate?.screen);
+  const asideGate =
+    currentPlatformStageKey === "dataset" && datasetGateReady && session.dataset?.gate
+      ? {
+          stageKey: "dataset",
+          location: `Dataset · ${datasetGateScreen?.label ?? "Dataset"}`,
+          title: session.dataset.gate.header ?? "Dataset decision",
+        }
+      : hypothesisGateReady && state.gate
+        ? {
+            stageKey: "hypothesis",
+            location: state.stages[state.currentStageKey ?? ""]?.plan.title ?? "Hypothesis",
+            title: state.gate.title,
+          }
+        : datasetGateReady && session.dataset?.gate
+          ? {
+              stageKey: "dataset",
+              location: `Dataset · ${datasetGateScreen?.label ?? "Dataset"}`,
+              title: session.dataset.gate.header ?? "Dataset decision",
+            }
+          : undefined;
+  const limitedPlatformSteps =
+    selectedPipelineStage &&
+    selectedPipelineStage !== "dataset" &&
+    selectedPipelineStage !== "hypothesis" &&
+    selectedPipelineStage !== "experiment_design" &&
+    selectedPipelineStage !== "execution" ? (
       <PlatformStageSteps stage={selectedPipelineStage} status={selectedPipelineStatus} step={currentPlatformStep} />
     ) : null;
+  const platformSteps =
+    selectedPipelineStage === "experiment_design" ? (
+      <ExperimentDesignTrack
+        selectedView={experimentDesignView}
+        onViewChange={onExperimentDesignViewChange}
+        evidenceViews={experimentDesignAside?.evidenceViews}
+        workingView={experimentDesignWorkingView}
+        waitingView={experimentDesignAside?.openGate ? experimentDesignAside.gateView : null}
+      />
+    ) : selectedPipelineStage === "execution" ? (
+      <ExecutionTrack
+        model={executionModel}
+        view={visibleExecutionView}
+        live={executionLive}
+        onView={setExecutionView}
+      />
+    ) : (
+      limitedPlatformSteps
+    );
   const selectPipelineStage = (stage: PipelineStageKey) => {
     setManualPipelineStage(stage);
-    if (stage === "hypothesis" && !viewKey) {
-      const latestHypothesis = state.stageOrder.findLast((key) => state.stages[key]?.content.stage === "hypothesize");
-      if (latestHypothesis) setViewKey(latestHypothesis);
+    if (stage === "hypothesis") {
+      const hypothesisDone = ended || ["COMPLETED", "ACCEPTED"].includes(pipelineStages.hypothesis ?? "");
+      if (hypothesisDone && !viewKey) {
+        const latestHypothesis = state.stageOrder.findLast((key) => state.stages[key]?.content.stage === "hypothesize");
+        if (latestHypothesis) setViewKey(latestHypothesis);
+      } else if (!hypothesisDone) {
+        setViewKey(null);
+      }
     }
     if (stage === "dataset") setViewKey(null);
   };
-  // The live view finishes showing a stage before it follows the run to the next one.
-  const hold = useStageHold(live, ended, state.stages, Boolean(state.gate) || viewKey !== null);
   const followed = hold.shown.key;
   const shown = viewKey ?? followed ?? state.stageOrder[0] ?? null;
   const isLiveView = shown === followed;
@@ -346,8 +586,8 @@ function RunWorkspace({
     onAsideChange(true);
   });
 
-  // A review stop always brings you back to the live stage.
-  const gateId = state.gate?.id;
+  // A review stop always brings you back to the live stage once preceding steps finish settling.
+  const gateId = hypothesisGateReady ? state.gate?.id : undefined;
   useEffect(() => {
     if (!gateId) return;
     setViewKey(null);
@@ -383,6 +623,12 @@ function RunWorkspace({
     lastDone.current = doneSteps;
   }, [doneSteps, stepPause, ended, state.gate, pause, runId]);
   const togglePause = () => {
+    if (session.pipeline) {
+      if (canTogglePipelinePause && !pipelinePause.isPending) {
+        void perform(() => pipelinePause.mutateAsync(paused));
+      }
+      return;
+    }
     if (paused) {
       resume(runId);
       setHolding(false);
@@ -484,14 +730,36 @@ function RunWorkspace({
                 </Button>
               </>
             )}
+            {!ended && selectedPipelineStage === "dataset" && session.datasetPacing?.active && (
+              <LivePacingControls
+                compact
+                paused={session.datasetPacing.paused}
+                queued={session.datasetPacing.queued}
+                speed={session.datasetPacing.speed}
+                onTogglePaused={() => setDatasetPacingPaused(runId, !session.datasetPacing?.paused)}
+                onToggleSpeed={() => setDatasetPacingSpeed(runId, session.datasetPacing?.speed === 1 ? 2 : 1)}
+                onJumpToLive={() => flushDatasetPacing(runId)}
+              />
+            )}
+            {!ended && selectedPipelineStage !== "dataset" && runPacing?.active && (
+              <LivePacingControls
+                compact
+                paused={runPacing.paused}
+                queued={runPacing.queued}
+                speed={runPacing.speed}
+                onTogglePaused={() => setRunPacingPaused(runId, !runPacing.paused)}
+                onToggleSpeed={() => setRunPacingSpeed(runId, runPacing.speed === 1 ? 2 : 1)}
+                onJumpToLive={() => flushRunPacing(runId)}
+              />
+            )}
             {session.pipeline && (
               <div className="flex min-w-20 justify-end">{!ended && <StopRun session={session} />}</div>
             )}
             <div className="flex min-w-20 justify-end">
-              {session.pipeline && selectedPipelineStage === "dataset" && datasetActions?.canPause && (
-                <Button variant="outline" size="sm" disabled={datasetActions.busy} onClick={datasetActions.togglePause}>
-                  {datasetActions.paused ? <Play data-icon="inline-start" /> : <Pause data-icon="inline-start" />}
-                  {datasetActions.paused ? "Resume" : "Pause"}
+              {canTogglePipelinePause && (
+                <Button variant="outline" size="sm" disabled={pipelinePause.isPending} onClick={togglePause}>
+                  {paused ? <Play data-icon="inline-start" /> : <Pause data-icon="inline-start" />}
+                  {paused ? "Resume" : "Pause"}
                 </Button>
               )}
             </div>
@@ -523,6 +791,16 @@ function RunWorkspace({
             onView={onStageView}
             datasetAvailable={Boolean(session.dataset?.stageId || pipelineStages.dataset)}
             hypothesisAvailable={Boolean(pipelineStages.hypothesis)}
+            experimentDesignNeedsYou={Boolean(
+              experimentDesignAside?.openGate ||
+                (currentPlatformStage?.stage_key === "experiment_design" && currentPlatformStage.open_gate) ||
+                experimentDesignAwaitingAccept,
+            )}
+            executionNeedsYou={
+              Boolean(executionModel.openGate) ||
+              Boolean(currentPlatformStage?.stage_key === "execution" && currentPlatformStage.open_gate) ||
+              executionAwaitingAccept
+            }
             pipelineStages={pipelineStages}
             selectedStage={selectedPipelineStage ?? "hypothesis"}
             datasetSteps={datasetSteps}
@@ -540,7 +818,7 @@ function RunWorkspace({
           <WritingStudio asideOpen={asideOpen} />
         ) : (
           <div className={cn("grid min-h-0 flex-1", asideOpen ? "lg:grid-cols-[minmax(0,1fr)_352px]" : "grid-cols-1")}>
-            <div className="relative flex min-h-0 min-w-0 flex-col">
+            <div ref={stageContent} className="relative flex min-h-0 min-w-0 flex-col">
               {session.pipeline && session.dataset && (
                 <div
                   className={cn("absolute inset-0 z-0 flex min-h-0", selectedPipelineStage !== "dataset" && "hidden")}
@@ -548,11 +826,12 @@ function RunWorkspace({
                   <DatasetRun
                     session={session}
                     state={session.dataset}
-                    asideOpen={asideOpen}
-                    onHeaderActionsChange={setDatasetActions}
+                    platformDatasetPaused={platformDatasetPaused}
                     onAsideStatusChange={setDatasetStepStatus}
                     onTrackStepsChange={setDatasetSteps}
                     onStageInspected={inspectDataset}
+                    onScreenChange={setSelectedDatasetScreen}
+                    onRegisterSelectScreen={registerDatasetSelectScreen}
                   />
                 </div>
               )}
@@ -561,19 +840,68 @@ function RunWorkspace({
                   <LimitedPipelineStage stage="dataset" status={pipelineStages.dataset} step={currentPlatformStep} />
                 )
               ) : session.pipeline && selectedPipelineStage === "experiment_design" ? (
-                <ExperimentDesignStageMount
-                  projectId={session.projectId}
-                  runId={runId}
-                  stageRunId={
-                    currentPlatformStage?.stage_key === "experiment_design"
-                      ? currentPlatformStage.stage_run_id
-                      : undefined
-                  }
-                  status={selectedPipelineStatus}
-                  stepKey={currentPlatformStep}
-                  interactionMode={session.interactionMode}
-                  isActive={currentPlatformStageKey === "experiment_design" && !ended}
-                />
+                <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                  <ExperimentDesignStageMount
+                    projectId={session.projectId}
+                    runId={runId}
+                    stageRunId={
+                      currentPlatformStage?.stage_key === "experiment_design"
+                        ? currentPlatformStage.stage_run_id
+                        : undefined
+                    }
+                    status={selectedPipelineStatus}
+                    stepKey={currentPlatformStep}
+                    interactionMode={session.interactionMode}
+                    isActive={currentPlatformStageKey === "experiment_design" && !ended}
+                    selectedView={experimentDesignView}
+                    onViewChange={onExperimentDesignViewChange}
+                    onAsideStateChange={onExperimentDesignAsideStateChange}
+                  />
+                  {currentPlatformStageKey === "experiment_design" && (
+                    <StageDecisionOverlay
+                      stageKey="experiment_design"
+                      projectId={session.projectId}
+                      runId={runId}
+                      stageRunId={experimentDesignStageRunId}
+                      stageStatus={experimentDesignStageStatus}
+                      awaitingReview={platformStatus === RunStatus.AwaitingReview}
+                      openGate={
+                        currentPlatformStage?.stage_key === "experiment_design" ? currentPlatformStage.open_gate : null
+                      }
+                      events={session.pipelineEvents}
+                      ready={stageOverlayReady}
+                      canWrite={canAnswer}
+                      onResolved={onStageDecisionResolved}
+                    />
+                  )}
+                </div>
+              ) : session.pipeline && selectedPipelineStage === "execution" ? (
+                <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                  <ExecutionScene
+                    model={executionModel}
+                    view={visibleExecutionView}
+                    question={researchQuestion}
+                    live={executionLive}
+                    interactionMode={session.interactionMode}
+                    onViewChange={setExecutionView}
+                  />
+                  {currentPlatformStageKey === "execution" && (
+                    <StageDecisionOverlay
+                      stageKey="execution"
+                      projectId={session.projectId}
+                      runId={runId}
+                      stageRunId={executionStageRunId}
+                      stageStatus={executionStageStatus}
+                      awaitingReview={platformStatus === RunStatus.AwaitingReview}
+                      openGate={currentPlatformStage?.stage_key === "execution" ? currentPlatformStage.open_gate : null}
+                      events={session.pipelineEvents}
+                      ready={stageOverlayReady}
+                      canWrite={canAnswer}
+                      notice={executionRequestNotice}
+                      onResolved={onStageDecisionResolved}
+                    />
+                  )}
+                </div>
               ) : session.pipeline && selectedPipelineStage && selectedPipelineStage !== "hypothesis" ? (
                 <LimitedPipelineStage
                   stage={selectedPipelineStage}
@@ -592,23 +920,12 @@ function RunWorkspace({
                     onTouchMove={() => isLiveView && setFollow(false)}
                   >
                     {!shown && (
-                      <div className="grid min-h-[60vh] place-items-center px-4 text-center">
-                        <span className="flex flex-col items-center gap-2">
-                          {state.lifecycle === "failed" ? (
-                            <b className="font-semibold text-sm">The run stopped before its first stage</b>
-                          ) : (
-                            <>
-                              <PulseDot className="bg-sky-500" />
-                              <b className="font-semibold text-sm">Waiting for Popper to start</b>
-                            </>
-                          )}
-                          <span className="max-w-[44ch] text-muted-foreground text-xs">
-                            {state.lifecycle === "failed"
-                              ? (state.failure ?? "Popper could not start this run.")
-                              : "The first stage opens here as soon as it begins. You can leave; the run keeps going."}
-                          </span>
-                        </span>
-                      </div>
+                      <RunStartingState
+                        state={state}
+                        runLabel={session.label}
+                        topic={state.topic || researchQuestion}
+                        datasetReady={["accepted", "completed"].includes((pipelineStages.dataset ?? "").toLowerCase())}
+                      />
                     )}
                     <AnimatePresence mode="popLayout" initial={false} custom={direction}>
                       {shown && (
@@ -696,7 +1013,7 @@ function RunWorkspace({
                   </AnimatePresence>
 
                   <AnimatePresence>
-                    {state.gate && !canAnswer && (
+                    {hypothesisGateReady && state.gate && !canAnswer && (
                       <motion.div
                         key="gate-read-only"
                         initial={{ y: 16, opacity: 0 }}
@@ -714,7 +1031,7 @@ function RunWorkspace({
                         </p>
                       </motion.div>
                     )}
-                    {state.gate && canAnswer && !dropMode && (
+                    {hypothesisGateReady && state.gate && canAnswer && !dropMode && (
                       <GateSheet
                         key={state.gate.id}
                         gate={state.gate}
@@ -734,7 +1051,7 @@ function RunWorkspace({
                         pending={answering}
                       />
                     )}
-                    {state.gate && canAnswer && dropMode && (
+                    {hypothesisGateReady && state.gate && canAnswer && dropMode && (
                       <DropBar
                         kept={droppable.length - dropped.length + kept.length}
                         total={droppable.length}
@@ -772,8 +1089,17 @@ function RunWorkspace({
                   onContinue={togglePause}
                   typing
                   dataset={asideDataset}
+                  datasetScreen={selectedDatasetScreen ?? session.dataset?.current}
                   datasetStepStatus={datasetStepStatus ?? undefined}
+                  datasetMode={session.interactionMode}
+                  onDatasetScreenSelect={handleDatasetScreenSelect}
                   platformStage={asidePlatformStage}
+                  experimentDesignAside={
+                    asidePlatformStage?.stageKey === "experiment_design" ? experimentDesignAside : null
+                  }
+                  onExperimentDesignViewChange={onExperimentDesignViewChange}
+                  executionAside={executionAside}
+                  openGate={executionAside ? executionOtherGate : asideGate}
                 />
               </aside>
             )}
@@ -790,8 +1116,17 @@ function RunWorkspace({
               onContinue={togglePause}
               typing
               dataset={asideDataset}
+              datasetScreen={selectedDatasetScreen ?? session.dataset?.current}
               datasetStepStatus={datasetStepStatus ?? undefined}
+              datasetMode={session.interactionMode}
+              onDatasetScreenSelect={handleDatasetScreenSelect}
               platformStage={asidePlatformStage}
+              experimentDesignAside={
+                asidePlatformStage?.stageKey === "experiment_design" ? experimentDesignAside : null
+              }
+              onExperimentDesignViewChange={onExperimentDesignViewChange}
+              executionAside={executionAside}
+              openGate={executionAside ? executionOtherGate : asideGate}
             />
           </SheetContent>
         </Sheet>
@@ -833,6 +1168,14 @@ function useLatestRun(projectId: string, session: RunSession | undefined) {
   }, [run, shown, shownAt, openRunId, projectId, attachRun]);
 }
 
+function compactToastLine(text: string, max = 120) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= max) return clean;
+  const firstSentence = clean.match(/^.+?[.?!](?=\s|$)/)?.[0]?.trim();
+  if (firstSentence && firstSentence.length <= max) return firstSentence;
+  return `${clean.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
+}
+
 /** Renders the open workspace over the whole app and tells you when a run you left needs you. */
 export function RunWorkspaceHost({ projectId }: { projectId: string }) {
   const openRunId = useRunStudio((s) => s.openRunId);
@@ -841,6 +1184,18 @@ export function RunWorkspaceHost({ projectId }: { projectId: string }) {
   const open = useRunSession(openRunId);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+  const [restoreRunId, setRestoreRunId] = useState<string | null>(null);
+  useEffect(() => setRestoreRunId(readOpenWorkspace(projectId)), [projectId]);
+  const restoreRun = useRunDetailQuery(projectId, restoreRunId ?? "", { enabled: !openRunId && Boolean(restoreRunId) });
+  const restored = restoreRun.data?.data;
+  useEffect(() => {
+    if (!restored || restored.id !== restoreRunId || readOpenWorkspace(projectId) !== restored.id) return;
+    const store = useRunStudio.getState();
+    if (store.openRunId) return;
+    store.attachRun(projectId, restored, isActiveRun(restored.status));
+    store.openWorkspace(restored.id);
+    setRestoreRunId(null);
+  }, [projectId, restoreRunId, restored]);
   useLatestRun(projectId, session);
 
   const previewOpen = useWritingPreviewOpen();
@@ -868,7 +1223,8 @@ export function RunWorkspaceHost({ projectId }: { projectId: string }) {
     if (!gate || !away || !runId || told.current === gate.id) return;
     told.current = gate.id;
     toast.warning(`${label} needs you`, {
-      description: gate.title,
+      description: compactToastLine(gate.title || "A decision is needed to continue."),
+      position: "bottom-right",
       duration: 12_000,
       action: { label: "Review now", onClick: () => openWorkspace(runId) },
     });
@@ -878,7 +1234,8 @@ export function RunWorkspaceHost({ projectId }: { projectId: string }) {
   // replays the history in batches (started, then failed), so only a session following live events counts.
   const completed = Boolean(session?.state.completed);
   const withPaper = Boolean(session?.state.paperTitle);
-  const failed = session?.state.lifecycle === "failed";
+  const failed =
+    session?.state.lifecycle === "failed" && !session.state.stopped && session.platformStatus !== RunStatus.Stopped;
   const failure = session?.state.failure;
   const live = Boolean(session?.followed);
   const seen = useRef({ runId, completed, failed });
@@ -889,10 +1246,12 @@ export function RunWorkspaceHost({ projectId }: { projectId: string }) {
     if (completed && !before.completed && away)
       toast.success(`${label} finished`, {
         description: withPaper ? "The paper is in Findings." : "The hypotheses are ready.",
+        position: "bottom-right",
       });
     if (failed && !before.failed)
       toast.error(`${label} stopped`, {
-        description: failure ?? "Popper could not finish this run.",
+        description: compactToastLine(failure ?? "Popper could not finish this run.", 160),
+        position: "bottom-right",
       });
   }, [runId, completed, failed, away, label, withPaper, failure, live]);
 

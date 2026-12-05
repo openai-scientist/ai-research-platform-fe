@@ -18,8 +18,8 @@ import { usageBarClass } from "./usage-tone";
 const HIGH_USAGE_RATIO = 0.8;
 
 const chartConfig = {
-  spent: { color: "var(--chart-1)", label: "Spent" },
-  projected: { color: "var(--chart-1)", label: "Projected" },
+  spent: { color: "var(--color-sky-500)", label: "Spent" },
+  projected: { color: "var(--color-sky-500)", label: "Projected" },
 } satisfies ChartConfig;
 
 const formatUsd = (value: number) => `$${value}`;
@@ -42,7 +42,7 @@ function UnitMeter({
       <div className="flex items-baseline justify-between gap-3 text-sm">
         <span className="font-medium">{label}</span>
         <span className="text-muted-foreground text-xs tabular-nums">
-          <span className={cn("font-medium text-foreground", isHigh && "text-amber-700 dark:text-amber-400")}>
+          <span className={cn("font-medium text-foreground", isHigh && "text-amber-700 dark:text-amber-300")}>
             {used}
           </span>
           /{limit} {unit} · {limit - used} left
@@ -55,7 +55,7 @@ function UnitMeter({
             key={index}
             className={cn(
               "h-2 flex-1 rounded-[2px] bg-muted",
-              index < used && (isHigh ? "bg-amber-400/80" : "bg-primary"),
+              index < used && (isHigh ? "bg-amber-500" : "bg-primary"),
             )}
           />
         ))}
@@ -163,7 +163,7 @@ export function BudgetUsageCard({
             className={cn(
               isOverProjected
                 ? "bg-destructive/10 text-destructive"
-                : "bg-emerald-500/8 text-emerald-700/80 dark:text-emerald-400/80",
+                : "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
             )}
           >
             {isOverProjected ? "Projected over" : "On track"}

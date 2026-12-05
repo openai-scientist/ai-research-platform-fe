@@ -591,4 +591,231 @@ describe("PipelineAdapter", () => {
       );
     });
   });
+
+  describe("current Logos hypothesis workflow", () => {
+    const base = (
+      nextSeq: number,
+      type: string,
+      payload: Record<string, unknown>,
+      extra: Partial<PipelineEnvelope> = {},
+    ): PipelineEnvelope => ({
+      seq: nextSeq,
+      run_id: "run-logos",
+      ts: "2026-12-05T08:00:00Z",
+      type,
+      stage_key: "hypothesis",
+      stage_run_id: "stage-hyp-1",
+      step_key: null,
+      phase: null,
+      payload,
+      ...extra,
+    });
+
+    it("keeps early question gates on Search and walks Search → Screen → Read → Synthesize → Hypothesize in order", () => {
+      const stream: PipelineEnvelope[] = [
+        // Stage 1 (Dataset) activity must not advance the Hypothesis adapter.
+        base(
+          1,
+          "dataset.progress",
+          { kind: "started", stage: 8 },
+          { stage_key: "dataset", stage_run_id: "stage-ds-1" },
+        ),
+        base(2, "stage.status_changed", { status: "RUNNING" }),
+        base(3, "hypothesis.ask_user", {
+          question: "Which literature scope should we search?",
+          options: [
+            { id: "focused", label: "Focused benchmark papers", recommended: true },
+            { id: "broad", label: "Broad survey" },
+          ],
+        }),
+        base(4, "run.gate_opened", { gate_id: "gate-1", kind: "question" }),
+      ];
+
+      const adapter = new PipelineAdapter(info);
+      const opening = convert(stream, adapter);
+      const atGate = replayRunEvents("run-logos", opening);
+
+      expect(atGate.plan.map((stage) => stage.key)).toEqual([
+        "search",
+        "screen",
+        "read",
+        "synthesize",
+        "r1-hypothesize",
+      ]);
+      expect(atGate.currentStageKey).toBe("search");
+      expect(atGate.stageOrder).toEqual(["search"]);
+      expect(atGate.stages["r1-hypothesize"]).toBeUndefined();
+      expect(atGate.gate).toMatchObject({
+        id: "gate-1",
+        kind: "decision",
+        title: "Which literature scope should we search?",
+      });
+      expect(adapter.route("gate-1")).toEqual({ to: "gate", stageRunId: "stage-hyp-1", kind: "question" });
+
+      const resumed: PipelineEnvelope[] = [
+        base(5, "decision.recorded", { gate_id: "gate-1", option_id: "focused" }),
+        base(6, "run.gate_closed", { gate_id: "gate-1", action: "answer" }),
+        base(7, "run.step_changed", { from: null }, { step_key: "search" }),
+        base(8, "hypothesis.search.strategy", {
+          scope: "stage-03",
+          key: "S1",
+          strategy: { id: "S1", title: "Benchmarks", why: "Compare models", sub_question_ids: [] },
+        }),
+        base(9, "run.step_changed", { from: "search" }, { step_key: "screen" }),
+        base(10, "hypothesis.screen_progress", { done: 1, total: 4, running: 1, looking_up: 0, not_screened: 2 }),
+        base(11, "run.step_changed", { from: "screen" }, { step_key: "extract" }),
+        base(12, "run.step_changed", { from: "extract" }, { step_key: "synthesize" }),
+        base(13, "run.step_changed", { from: "synthesize" }, { step_key: "hypothesize" }),
+      ];
+
+      const full = replayRunEvents("run-logos", [...opening, ...convert(resumed, adapter)]);
+      expect(full.decisions[0]).toMatchObject({
+        stageKey: "search",
+        text: "Selected “Focused benchmark papers” for “Which literature scope should we search?”.",
+      });
+      expect(full.stageOrder).toEqual(["search", "screen", "read", "synthesize", "r1-hypothesize"]);
+      expect(full.stages.search.status).toBe("done");
+      expect(full.stages.screen.status).toBe("done");
+      expect(full.stages.read.status).toBe("done");
+      expect(full.stages.synthesize.status).toBe("done");
+      expect(full.stages["r1-hypothesize"].status).toBe("active");
+      expect(full.stages["r1-hypothesize"].currentStepId).toBe("develop");
+      expect(full.stages["r1-hypothesize"].doneStepIds).toEqual([]);
+    });
+
+    it("drives Search → Screen → Read → Synthesize → Hypothesize from Logos harness work events", () => {
+      const stream: PipelineEnvelope[] = [
+        base(1, "stage.status_changed", { status: "RUNNING" }),
+        base(2, "run.step_changed", { from: null }, { step_key: "work" }),
+        base(3, "hypothesis.agent.call", { call: "draft_claim", ms: 2200 }, { step_key: "work" }),
+        base(
+          4,
+          "hypothesis.item",
+          { key: "protocol", state: "red", reason: "protocol not written" },
+          { step_key: "work" },
+        ),
+        base(
+          5,
+          "hypothesis.item",
+          { key: "screening", state: "red", reason: "not screened yet" },
+          { step_key: "work" },
+        ),
+        base(
+          6,
+          "hypothesis.agent.tool",
+          {
+            turn: 1,
+            tool: "write_protocol",
+            args: JSON.stringify({ question: "Concrete strength comparison" }),
+            ok: true,
+            ms: 420,
+          },
+          { step_key: "work" },
+        ),
+        base(
+          7,
+          "hypothesis.search_progress",
+          { round: 1, queries: 31, sources: ["arxiv", "openalex", "semantic_scholar"] },
+          { step_key: "work", summary: "Searching the literature, round 1: 31 queries sent." },
+        ),
+        base(
+          8,
+          "hypothesis.screen_progress",
+          { done: 120, total: 400, running: 4, looking_up: 12 },
+          { step_key: "work", summary: "Reading 400 papers to keep the ones that fit: 120 done." },
+        ),
+        base(
+          9,
+          "hypothesis.cards_progress",
+          { step: "extract", done: 3, total: 6, record_id: "p-123" },
+          { step_key: "work", summary: "Reading each paper closely: 3 of 6 done." },
+        ),
+        base(
+          10,
+          "hypothesis.appraise_progress",
+          { done: 3, total: 3, failed: 0, pending: 0 },
+          { step_key: "work", summary: "Judging how strong the evidence is: 3 of 3 papers." },
+        ),
+        base(
+          11,
+          "hypothesis.agent.tool",
+          { turn: 8, tool: "build_map", args: "{}", ok: true, ms: 180 },
+          { step_key: "work" },
+        ),
+        base(
+          12,
+          "hypothesis.agent.tool",
+          {
+            turn: 9,
+            tool: "record_gap_choice",
+            args: JSON.stringify({ ids: ["G1"], reason: "Cross-sectional evidence only" }),
+            ok: true,
+            ms: 95,
+          },
+          { step_key: "work" },
+        ),
+        base(
+          13,
+          "hypothesis.agent.tool",
+          {
+            turn: 10,
+            tool: "propose_hypothesis",
+            args: JSON.stringify({
+              statement: "Draft 1",
+              exposure: "cure_age_days",
+              outcome: "compressive_strength_mpa",
+            }),
+            ok: false,
+            ms: 210,
+          },
+          { step_key: "work" },
+        ),
+        base(
+          14,
+          "hypothesis.agent.tool",
+          {
+            turn: 11,
+            tool: "propose_hypothesis",
+            args: JSON.stringify({
+              statement: "Curing age increases concrete compressive strength.",
+              exposure: "cure_age_days",
+              outcome: "compressive_strength_mpa",
+            }),
+            ok: true,
+            ms: 340,
+          },
+          { step_key: "work" },
+        ),
+      ];
+
+      const state = replayRunEvents("run-logos", convert(stream));
+      expect(state.stageOrder).toEqual(["search", "screen", "read", "synthesize", "r1-hypothesize"]);
+      const search = state.stages.search.content;
+      const screen = state.stages.screen.content;
+      const read = state.stages.read.content;
+      const synth = state.stages.synthesize.content;
+      const hyp = state.stages["r1-hypothesize"].content;
+      if (
+        search.stage !== "search" ||
+        screen.stage !== "screen" ||
+        read.stage !== "read" ||
+        synth.stage !== "synthesize" ||
+        hyp.stage !== "hypothesize"
+      )
+        throw new Error("unexpected stage content");
+
+      expect(search.progress).toMatchObject({ round: 1, queries: 31 });
+      expect(search.checks.map((c) => c.key)).toEqual(["protocol"]);
+      expect(screen.progress).toMatchObject({ done: 120, total: 400 });
+      expect(screen.checks.map((c) => c.key)).toEqual(["screening"]);
+      expect(read.progress?.extract).toMatchObject({ done: 3, total: 6, records: ["p-123"] });
+      expect(read.progress?.appraise).toMatchObject({ done: 3, total: 3 });
+      expect(synth.activities.map((a) => a.title)).toEqual(["Built evidence map", "Selected literature gaps"]);
+      expect(hyp.proposals.map((p) => [p.status, p.statement])).toEqual([
+        ["refused", "Draft 1"],
+        ["accepted", "Curing age increases concrete compressive strength."],
+      ]);
+      expect(state.feed.length).toBeGreaterThanOrEqual(5);
+    });
+  });
 });

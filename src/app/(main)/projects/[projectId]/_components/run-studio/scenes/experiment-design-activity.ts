@@ -1,6 +1,8 @@
 import type { AgentRole } from "@/lib/run-stream/contract";
 import type { PipelineEnvelope } from "@/lib/run-stream/pipeline-adapter";
 
+import type { ExperimentDesignModel, ExperimentDesignTask, ExperimentDesignViewKey } from "./experiment-design-model";
+
 export type ExperimentDesignActivityItem = {
   seq: number;
   actor?: AgentRole | "you";
@@ -34,6 +36,206 @@ function actorOf(value: string | null | undefined): ExperimentDesignActivityItem
     "code",
   ];
   return value && roles.includes(value as AgentRole) ? (value as AgentRole) : undefined;
+}
+
+function itemTask(event: PipelineEnvelope): ExperimentDesignTask | null {
+  const key = text(event.payload.key);
+  const state = text(event.payload.state);
+  if (!key || !state) return null;
+  const stateResult = checkStatus(state);
+  const title =
+    key === "estimands" ? "Define the estimands" : key === "programs" ? "Build the test programs" : "Lock readiness";
+  return {
+    seq: event.seq,
+    actor: actorOf(event.actor),
+    source: "Experiment Design",
+    title,
+    detail: text(event.payload.reason),
+    status: stateResult.label,
+    statusVariant: stateResult.variant,
+  };
+}
+
+/** Tasks shown in Now are derived from the selected view and this attempt's ordered evidence. */
+export function buildExperimentDesignTasks(
+  events: readonly PipelineEnvelope[] | undefined,
+  model: ExperimentDesignModel,
+  view: ExperimentDesignViewKey,
+): ExperimentDesignTask[] {
+  const ordered = [...(events ?? [])]
+    .filter((event) => event.stage_run_id === model.stageRunId)
+    .sort((a, b) => a.seq - b.seq);
+  const tasks: ExperimentDesignTask[] = [];
+  const checks = ordered.filter((event) => event.type === "experiment_design.item");
+  const checkFor = (key: string) => checks.filter((event) => text(event.payload.key) === key).at(-1);
+
+  if (view === "read-inputs") {
+    for (const artifact of model.inputs) {
+      tasks.push({
+        source: "Accepted input",
+        title: artifact.item.schema_id === "hypothesis.set/v1" ? "Accepted hypotheses" : "Accepted dataset snapshot",
+        detail: artifact.unavailable
+          ? "The artifact content could not be loaded."
+          : `Accepted for this attempt · v${artifact.item.version ?? 1}`,
+        status: artifact.unavailable ? "Unavailable" : "Available",
+        statusVariant: artifact.unavailable ? "destructive" : "secondary",
+      });
+    }
+  }
+
+  if (view === "define-estimands") {
+    const event = checkFor("estimands");
+    if (event) {
+      const task = itemTask(event);
+      if (task) tasks.push(task);
+    }
+    for (const event of ordered.filter((row) => row.type === "experiment_design.action")) {
+      const action = text(event.payload.action) ?? "";
+      if (!/estimand|contrast|outcome|exposure/i.test(action)) continue;
+      tasks.push({
+        seq: event.seq,
+        actor: actorOf(event.actor),
+        source: "Design work",
+        title: formatActivityLabel(action),
+        detail: text(event.summary) ?? text(event.payload.chosen) ?? text(event.payload.reason),
+      });
+    }
+  }
+
+  if (view === "build-plan" || view === "validate-design") {
+    const relevant = view === "build-plan" ? ["programs"] : ["estimands", "programs"];
+    for (const key of relevant) {
+      const event = checkFor(key);
+      if (!event) continue;
+      const task = itemTask(event);
+      if (task) tasks.push(task);
+    }
+    if (view === "validate-design") {
+      for (const event of ordered.filter(
+        (row) => row.type === "experiment_design.progress" && row.payload.phase === "power",
+      )) {
+        const hypothesis = text(event.payload.hypothesis_id);
+        const part = text(event.payload.part);
+        if (!hypothesis || !part) continue;
+        const done = typeof event.payload.done === "number" ? event.payload.done : undefined;
+        const total = typeof event.payload.total === "number" ? event.payload.total : undefined;
+        tasks.push({
+          seq: event.seq,
+          actor: actorOf(event.actor),
+          source: "Twin rehearsal",
+          title: `${hypothesis} · ${formatActivityLabel(part)}`,
+          detail:
+            done !== undefined && total !== undefined ? `${done} of ${total} rounds recorded` : text(event.summary),
+          ...(done !== undefined && total !== undefined ? { status: `${done} / ${total}` } : {}),
+          statusVariant: "outline",
+        });
+      }
+      if (model.diagnosis) {
+        const diagnosisEvent = ordered.findLast(
+          (event) =>
+            event.type === "artifact.delivered" &&
+            (text(event.payload.schema) ?? text(event.payload.schema_id)) === "experiment_design.design_diagnosis/v1",
+        );
+        tasks.push({
+          ...(diagnosisEvent ? { seq: diagnosisEvent.seq, actor: actorOf(diagnosisEvent.actor) } : {}),
+          source: "Twin rehearsal",
+          title: "Design diagnosis published",
+          detail: "Pre-execution findings from the twin rehearsal are available in this view.",
+          status: "Recorded",
+          statusVariant: "secondary",
+        });
+      }
+    }
+  }
+
+  if (view === "review-plan") {
+    for (const event of ordered.filter(
+      (row) => row.type === "review.completed" && typeof row.payload.passed === "boolean",
+    )) {
+      const round = typeof event.payload.round === "number" ? `Round ${event.payload.round}` : "Review round";
+      const passed = event.payload.passed === true;
+      tasks.push({
+        seq: event.seq,
+        actor: actorOf(event.actor),
+        source: "Independent review",
+        title: round,
+        detail: passed ? "The recorded review passed." : "The recorded review requested changes.",
+        status: passed ? "Passed" : "Needs work",
+        statusVariant: passed ? "secondary" : "destructive",
+      });
+    }
+    if (model.findings?.available) {
+      for (const finding of model.findings.findings) {
+        tasks.push({
+          source: "Review finding",
+          title: finding.severity ? formatActivityLabel(finding.severity) : "Finding",
+          detail: finding.issue,
+          status: finding.status ? formatActivityLabel(finding.status) : undefined,
+          statusVariant: finding.status === "open" ? "destructive" : "outline",
+        });
+      }
+    }
+  }
+
+  if (view === "lock-handoff") {
+    const lockCheck = checkFor("lock");
+    if (lockCheck) {
+      const task = itemTask(lockCheck);
+      if (task) tasks.push(task);
+    }
+    for (const event of ordered) {
+      const schema = text(event.payload.schema) ?? text(event.payload.schema_id);
+      if (event.type === "artifact.delivered" && schema === "experiment_design.plan/v1") {
+        tasks.push({
+          seq: event.seq,
+          actor: actorOf(event.actor),
+          source: "Experiment Design",
+          title: "Statistical plan published",
+          status: "Published",
+          statusVariant: "secondary",
+        });
+      }
+      if (
+        event.type === "experiment_design.action" &&
+        /lock_plan|reopen_lock/i.test(text(event.payload.action) ?? "")
+      ) {
+        tasks.push({
+          seq: event.seq,
+          actor: actorOf(event.actor),
+          source: "Researcher decision",
+          title: formatActivityLabel(text(event.payload.action) ?? "Plan decision"),
+          detail: text(event.summary) ?? text(event.payload.outcome) ?? text(event.payload.reason),
+        });
+      }
+      if (event.type === "decision.recorded" && text(event.payload.action)?.toLowerCase() === "stop") {
+        tasks.push({
+          seq: event.seq,
+          actor: actorOf(event.actor),
+          source: "Researcher decision",
+          title: "Stop decision",
+          detail: text(event.summary) ?? text(event.payload.reason),
+          status: "Stopped",
+          statusVariant: "outline",
+        });
+      }
+      if (event.type === "artifact.delivered" && schema === "experiment_design.lock/v1") {
+        tasks.push({
+          seq: event.seq,
+          actor: actorOf(event.actor),
+          source: "Experiment Design",
+          title: "Plan locked",
+          status: "Locked",
+          statusVariant: "secondary",
+        });
+      }
+    }
+  }
+
+  return tasks.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+}
+
+function formatActivityLabel(value: string) {
+  return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function checkStatus(value: string) {
@@ -98,7 +300,7 @@ export function buildExperimentDesignActivity(events: readonly PipelineEnvelope[
         seq: event.seq,
         actor: actorOf(event.actor),
         source: "Experiment Design",
-        title: label(key),
+        title: `Check: ${label(key)}`,
         status: result.label,
         statusVariant: result.variant,
       });
@@ -153,7 +355,7 @@ export function buildExperimentDesignActivity(events: readonly PipelineEnvelope[
         seq: event.seq,
         actor: actorOf(event.actor),
         source: "Experiment Design",
-        title: schema === LOCK_SCHEMA ? "Plan locked" : "Plan published",
+        title: "Plan",
         status: schema === LOCK_SCHEMA ? "Locked" : "Published",
         statusVariant: "secondary",
       });
@@ -161,14 +363,15 @@ export function buildExperimentDesignActivity(events: readonly PipelineEnvelope[
     }
 
     if (event.type === "review.completed" && typeof event.payload.passed === "boolean") {
-      const round = text(event.payload.round) ?? "latest";
+      const roundValue = event.payload.round;
+      const round = typeof roundValue === "string" || typeof roundValue === "number" ? String(roundValue) : "latest";
       if (reviewOutcomes.get(round) === event.payload.passed) continue;
       reviewOutcomes.set(round, event.payload.passed);
       entries.push({
         seq: event.seq,
         actor: actorOf(event.actor),
         source: "Independent review",
-        title: event.payload.passed ? "Review passed" : "Review needs changes",
+        title: `Review · ${round === "latest" ? "Latest round" : `Round ${round}`}`,
         status: event.payload.passed ? "Passed" : "Needs work",
         statusVariant: event.payload.passed ? "secondary" : "destructive",
       });
@@ -176,19 +379,38 @@ export function buildExperimentDesignActivity(events: readonly PipelineEnvelope[
   }
 
   const terminal = ordered
-    .filter((event) => event.seq >= attemptStart && (!event.stage_run_id || event.stage_run_id === stageRunId))
+    .filter(
+      (event) =>
+        event.seq >= attemptStart &&
+        (["run.status", "run.cancelled"].includes(event.type) ||
+          !event.stage_run_id ||
+          event.stage_run_id === stageRunId),
+    )
     .map((event) => ({ event, title: terminalStatus(event) }))
     .filter((row): row is { event: PipelineEnvelope; title: string } => Boolean(row.title))
     .at(-1);
+  const stopDecision = !terminal
+    ? attempt.findLast(
+        (event) => event.type === "decision.recorded" && text(event.payload.action)?.toLowerCase() === "stop",
+      )
+    : undefined;
 
-  if (terminal) {
+  const terminalEvent = terminal?.event ?? stopDecision;
+  if (terminalEvent) {
+    const result = terminal?.title ?? "Run stopped";
+    const stageStatus = terminalEvent.type === "stage.status_changed";
+    const statusVariant = result.endsWith("failed")
+      ? "destructive"
+      : result.endsWith("completed")
+        ? "secondary"
+        : "outline";
     entries.push({
-      seq: terminal.event.seq,
-      actor: actorOf(terminal.event.actor),
-      source: "Run status",
-      title: terminal.title,
-      status: terminal.title.replace(/^Experiment Design |^Run /, ""),
-      statusVariant: terminal.title.endsWith("failed") ? "destructive" : "outline",
+      seq: terminalEvent.seq,
+      actor: actorOf(terminalEvent.actor),
+      source: stageStatus ? "Experiment Design" : "Run status",
+      title: stageStatus ? "Stage status" : "Run status",
+      status: label(result.replace(/^Experiment Design |^Run /, "")),
+      statusVariant,
     });
   }
 

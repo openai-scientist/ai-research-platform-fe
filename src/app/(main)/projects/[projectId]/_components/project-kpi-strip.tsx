@@ -108,16 +108,16 @@ function KpiCell({
 
 /** Green from 70 %, amber from 30 %, red below: a rate of 0 must not look like good news. */
 function successClassName(rate: number) {
-  if (rate >= 70) return "bg-emerald-500/8 text-emerald-700/80 dark:text-emerald-400/80";
-  if (rate >= 30) return "bg-amber-500/8 text-amber-700/80 dark:text-amber-400/80";
-  return "bg-red-500/8 text-red-600/80 dark:text-red-400/80";
+  if (rate >= 70) return "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300";
+  if (rate >= 30) return "bg-amber-500/15 text-amber-800 dark:text-amber-300";
+  return "bg-destructive/10 text-destructive";
 }
 
 function spendingBadge(spending: SpendingUsage | null | undefined) {
   const status = spending?.budget?.status;
   if (status === "exceeded") return <Badge className="bg-destructive/10 text-destructive">Over limit</Badge>;
   if (status === "warning") {
-    return <Badge className="bg-amber-500/8 text-amber-700/80 dark:text-amber-400/80">Near limit</Badge>;
+    return <Badge className="bg-amber-500/15 text-amber-800 dark:text-amber-300">Near limit</Badge>;
   }
   return undefined;
 }
@@ -161,7 +161,7 @@ export function ProjectKpiStrip({
           href={`${baseUrl}/experiments`}
           icon={FlaskConical}
           label="Experiments"
-          tone="bg-blue-500/8 text-blue-500/80"
+          tone="bg-sky-500/12 text-sky-700 dark:text-sky-300"
           value={String(stats.total)}
           badge={
             finishedRuns > 0 ? (
@@ -176,12 +176,12 @@ export function ProjectKpiStrip({
         >
           <SegmentBar
             segments={[
-              { label: "done", value: stats.completed, className: "bg-emerald-400/75" },
-              { label: "running", value: stats.running, className: "bg-blue-400/75" },
-              { label: "review", value: stats.needsReview, className: "bg-amber-400/75" },
-              { label: "paused", value: stats.paused ?? 0, className: "bg-violet-400/75" },
-              { label: "failed", value: stats.failed, className: "bg-red-400/80" },
-              { label: "stopped", value: stats.stopped ?? 0, className: "bg-slate-400/50" },
+              { label: "done", value: stats.completed, className: "bg-emerald-500" },
+              { label: "running", value: stats.running, className: "bg-sky-500" },
+              { label: "review", value: stats.needsReview, className: "bg-amber-500" },
+              { label: "paused", value: stats.paused ?? 0, className: "bg-violet-500" },
+              { label: "failed", value: stats.failed, className: "bg-red-500" },
+              { label: "stopped", value: stats.stopped ?? 0, className: "bg-slate-400" },
             ].filter((segment) => segment.value > 0 || ["done", "running", "failed"].includes(segment.label))}
           />
         </KpiCell>
@@ -190,14 +190,14 @@ export function ProjectKpiStrip({
           href={`${baseUrl}/datasets`}
           icon={Database}
           label="Datasets"
-          tone="bg-violet-500/8 text-violet-500/80"
+          tone="bg-violet-500/12 text-violet-700 dark:text-violet-300"
           value={datasets ? String(datasets.total) : "—"}
         >
           {datasets ? (
             <SegmentBar
               segments={[
-                { label: "ready", value: datasets.ready, className: "bg-emerald-400/75" },
-                { label: "no version yet", value: datasets.total - datasets.ready, className: "bg-amber-400/75" },
+                { label: "ready", value: datasets.ready, className: "bg-emerald-500" },
+                { label: "no version yet", value: datasets.total - datasets.ready, className: "bg-amber-500" },
               ]}
             />
           ) : (
@@ -211,23 +211,23 @@ export function ProjectKpiStrip({
           label="Needs attention"
           tone={
             warningCount("Blocking") > 0
-              ? "bg-red-500/10 text-red-600 dark:text-red-400"
-              : "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+              ? "bg-destructive/10 text-destructive"
+              : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
           }
           value={String(warnings.length)}
           valueClassName={
             warningCount("Blocking") > 0
-              ? "text-red-600 dark:text-red-400"
+              ? "text-destructive"
               : warnings.length > 0
-                ? "text-amber-600 dark:text-amber-400"
+                ? "text-amber-700 dark:text-amber-300"
                 : undefined
           }
         >
           <SegmentBar
             segments={[
-              { label: "latest failed", value: warningCount("Blocking"), className: "bg-red-400/80", emphasize: true },
-              { label: "paused", value: warningCount("Warning"), className: "bg-amber-400/75" },
-              { label: "to review", value: warningCount("Info"), className: "bg-blue-400/75" },
+              { label: "latest failed", value: warningCount("Blocking"), className: "bg-red-500", emphasize: true },
+              { label: "paused", value: warningCount("Warning"), className: "bg-amber-500" },
+              { label: "to review", value: warningCount("Info"), className: "bg-sky-500" },
             ]}
           />
         </KpiCell>
@@ -237,7 +237,7 @@ export function ProjectKpiStrip({
             href={`${baseUrl}/settings?tab=spending`}
             icon={Zap}
             label="Tokens this month"
-            tone="bg-emerald-500/8 text-emerald-500/80"
+            tone="bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
             value={tokens === null ? "—" : compact.format(tokens)}
             badge={spendingBadge(spending)}
           >

@@ -82,8 +82,8 @@ export function BudgetMeter({
 
 const STATUS_FILL: Partial<Record<RunStatus, string>> = {
   [RunStatus.Completed]: "var(--color-emerald-500)",
-  [RunStatus.Running]: "var(--color-blue-500)",
-  [RunStatus.Queued]: "var(--color-blue-500)",
+  [RunStatus.Running]: "var(--color-sky-500)",
+  [RunStatus.Queued]: "var(--color-sky-500)",
   [RunStatus.Failed]: "var(--color-red-500)",
   [RunStatus.BudgetExceeded]: "var(--color-red-500)",
   [RunStatus.AwaitingReview]: "var(--color-amber-500)",
@@ -97,7 +97,7 @@ function monthOf(timestamp: string, timeZone: string) {
 /** Legend entries as [label, swatch class, the chart fill they stand for]. */
 const LEGEND = [
   ["Completed", "bg-emerald-500", "var(--color-emerald-500)"],
-  ["Running", "bg-blue-500", "var(--color-blue-500)"],
+  ["Running", "bg-sky-500", "var(--color-sky-500)"],
   ["Needs review", "bg-amber-500", "var(--color-amber-500)"],
   ["Paused", "bg-violet-500", "var(--color-violet-500)"],
   ["Failed", "bg-red-500", "var(--color-red-500)"],

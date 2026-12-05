@@ -10,13 +10,19 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { AgentRole } from "@/lib/run-stream/contract";
-import type { DatasetState } from "@/lib/run-stream/dataset-model";
+import type { DatasetMode, DatasetState, ScreenKey } from "@/lib/run-stream/dataset-model";
 import type { RunState } from "@/lib/run-stream/run-state";
 import { GATE_TITLE, inSentence, nextStop } from "@/lib/run-stream/selectors";
 
-import { datasetActor, SCREENS } from "./dataset/screens";
+import { curatedDatasetActivity, DatasetActivity, DatasetNowCard } from "./dataset/dataset-aside";
+import { datasetActor, screenPrimaryRole } from "./dataset/screens";
 import { AgentAvatar, Caret, TypedLine, WorkOrb } from "./run-bits";
 import { AGENTS, RULE_IDS, RULES, TEAM } from "./run-meta";
+import type { ExecutionModel, ExecutionView } from "./scenes/execution-model";
+import { ExecutionActivity, ExecutionNowTasks } from "./scenes/execution-task-list";
+import { ExperimentDesignActivityList, useExperimentDesignActivity } from "./scenes/experiment-design-activity-list";
+import { ExperimentDesignNowCard } from "./scenes/experiment-design-aside";
+import type { ExperimentDesignAsideState, ExperimentDesignViewKey } from "./scenes/experiment-design-model";
 
 const PLATFORM_STAGE_LABELS: Record<string, string> = {
   dataset: "Dataset",
@@ -25,28 +31,6 @@ const PLATFORM_STAGE_LABELS: Record<string, string> = {
   execution: "Execution",
   writing: "Writing",
 };
-
-function DatasetNowCard({ state }: { state: DatasetState }) {
-  const screen = SCREENS.find((item) => item.key === state.current);
-  const latest = state.activity.findLast((item) => item.screen === state.current);
-  const title = state.gate
-    ? (state.gate.header ?? "Waiting for your decision")
-    : (latest?.title ?? screen?.title ?? "Dataset activity");
-  const detail = state.gate?.prompt || latest?.body || latest?.result;
-  return (
-    <div className="flex flex-col gap-2 rounded-xl bg-card p-3.5 shadow-xs ring-1 ring-foreground/10">
-      <div className="flex justify-between gap-2 text-muted-foreground text-xs">
-        <b className="font-medium text-foreground">Dataset · {state.status ?? "No status reported"}</b>
-        {latest && <span className="font-mono">#{String(latest.seq).padStart(4, "0")}</span>}
-      </div>
-      <h3 className="font-semibold text-[15px] tracking-tight">{title}</h3>
-      <p className="text-sm text-muted-foreground">
-        {detail ?? (screen ? `Current Dataset step · ${screen.label}` : "No Dataset step is reported yet.")}
-      </p>
-      {latest?.actor && <span className="text-[11px] text-muted-foreground">{latest.actor}</span>}
-    </div>
-  );
-}
 
 function PlatformNowCard({
   stageKey,
@@ -73,65 +57,26 @@ function PlatformNowCard({
   );
 }
 
-function DatasetActivity({ state }: { state: DatasetState }) {
-  const end = useRef<HTMLDivElement>(null);
-  const count = state.activity.length;
-  useEffect(() => {
-    if (count) end.current?.scrollIntoView({ block: "nearest" });
-  }, [count]);
-  if (!count) return <p className="text-muted-foreground text-xs">No Dataset events have been recorded yet.</p>;
+function OpenGateNotice({ gate }: { gate: { location: string; title: string } }) {
   return (
-    <ol className="flex flex-col gap-3">
-      {state.activity.map((item) => {
-        const actor = datasetActor(item);
-        const you = actor.name === "You";
-        return (
-          <motion.li
-            key={`${item.seq}-${item.type}`}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="grid grid-cols-[auto_1fr] gap-2.5 text-xs"
-          >
-            {actor.role ? (
-              <AgentAvatar agent={actor.role} size="sm" />
-            ) : you ? (
-              <span className="grid size-5 place-items-center rounded-full bg-amber-500/20 font-semibold text-[8.5px] text-amber-800 dark:text-amber-300">
-                You
-              </span>
-            ) : (
-              <span className="grid size-5 place-items-center rounded-full bg-muted font-mono text-[8.5px] text-muted-foreground">
-                {actor.initials}
-              </span>
-            )}
-            <div>
-              <b
-                className={cn(
-                  "font-semibold",
-                  actor.role ? AGENTS[actor.role].text : you && "text-amber-800 dark:text-amber-300",
-                )}
-              >
-                {actor.name}
-              </b>
-              <span className="ml-1.5 font-mono text-[10.5px] text-muted-foreground">
-                #{String(item.seq).padStart(4, "0")}
-              </span>
-              <p className="mt-px leading-relaxed">{item.title}</p>
-              {item.body && <p className="mt-0.5 text-muted-foreground">{item.body}</p>}
-              {item.result && <p className="mt-0.5 text-muted-foreground">{item.result}</p>}
-            </div>
-          </motion.li>
-        );
-      })}
-      <div ref={end} />
-    </ol>
+    <div className="grid grid-cols-[auto_1fr] gap-2.5 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-xs">
+      <span className="grid size-7 place-items-center rounded-lg bg-amber-500/20 text-amber-800 dark:text-amber-300">
+        <Flag className="size-3.5" />
+      </span>
+      <span>
+        <b className="block font-semibold text-[13px]">Waiting for you · {gate.location}</b>
+        <span className="text-muted-foreground">{gate.title}. Nothing runs until you answer.</span>
+      </span>
+    </div>
   );
 }
 
-function Team({ active }: { active: AgentRole | null }) {
+function Team({ active, includeSteward = false }: { active: AgentRole | null; includeSteward?: boolean }) {
+  const members: AgentRole[] = includeSteward && !TEAM.includes("steward") ? ["steward", ...TEAM] : TEAM;
   return (
     // One row: the speaker's name gives way before the row wraps and the card below jumps.
     <div className="flex gap-px overflow-hidden border-b px-3 py-3">
-      {TEAM.map((role) => {
+      {members.map((role) => {
         const on = role === active;
         const agent = AGENTS[role];
         // The avatar already reads "PI"; a name that repeats it is left out.
@@ -557,35 +502,72 @@ export function RunAside({
   onContinue,
   typing,
   dataset,
+  datasetScreen,
+  datasetStepStatus,
+  datasetMode,
+  onDatasetScreenSelect,
   platformStage,
+  openGate,
+  experimentDesignAside,
+  onExperimentDesignViewChange,
+  executionAside,
 }: {
   state: RunState;
   holding: boolean;
   onContinue(): void;
   typing?: boolean;
   dataset?: DatasetState;
+  datasetScreen?: ScreenKey;
+  datasetStepStatus?: string;
+  datasetMode?: DatasetMode;
+  onDatasetScreenSelect?(screen: ScreenKey): void;
   platformStage?: { stageKey: string; status?: string; stepKey?: string | null };
+  openGate?: { stageKey: string; location: string; title: string };
+  experimentDesignAside?: ExperimentDesignAsideState | null;
+  onExperimentDesignViewChange?(view: ExperimentDesignViewKey): void;
+  executionAside?: {
+    model: ExecutionModel;
+    view: ExecutionView;
+    live: boolean;
+    awaitingAccept?: boolean;
+    onViewChange(view: ExecutionView): void;
+  } | null;
 }) {
   const stage = state.currentStageKey ? state.stages[state.currentStageKey] : undefined;
   const step = stage?.plan.steps.find((s) => s.id === stage.currentStepId);
   const ended = state.completed || state.lifecycle === "failed";
+  const experimentDesignActivity = useExperimentDesignActivity(state.runId);
   const currentDatasetActivity = dataset?.progress[dataset.current];
+  const activeDesignRole = (() => {
+    if (platformStage?.stageKey !== "experiment_design" || !experimentDesignAside) return null;
+    if (experimentDesignAside.status?.toUpperCase() !== "RUNNING" || experimentDesignAside.openGate) return null;
+    const actor = [...experimentDesignAside.tasks].reverse().find((task) => task.actor && task.actor !== "you")?.actor;
+    return actor && actor in AGENTS ? (actor as AgentRole) : null;
+  })();
   const active = dataset
-    ? dataset.status === "RUNNING" && !dataset.gate
+    ? dataset.status === "RUNNING" && !dataset.gate && (!datasetScreen || datasetScreen === dataset.current)
       ? currentDatasetActivity
-        ? (datasetActor(currentDatasetActivity).role ?? null)
-        : null
+        ? (datasetActor(currentDatasetActivity).role ?? screenPrimaryRole(dataset.current))
+        : screenPrimaryRole(dataset.current)
       : null
-    : platformStage
-      ? null
+    : platformStage && platformStage.stageKey !== "hypothesis"
+      ? activeDesignRole
       : ended || state.gate
         ? null
         : (state.message?.actor ?? step?.actor ?? null);
   const limitedStage = platformStage && platformStage.stageKey !== "hypothesis" && !dataset;
-  const activityCount = dataset ? dataset.activity.length : limitedStage ? null : state.feed.length;
+  const activityCount = dataset
+    ? curatedDatasetActivity(dataset).length
+    : limitedStage && platformStage?.stageKey === "experiment_design"
+      ? experimentDesignActivity.items.length
+      : limitedStage && platformStage?.stageKey === "execution"
+        ? (executionAside?.model.stageEvents.length ?? 0)
+        : limitedStage
+          ? null
+          : state.feed.length;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Team active={active === "code" ? null : active} />
+      <Team active={active === "code" ? null : active} includeSteward={Boolean(dataset)} />
       <Tabs defaultValue="now" className="min-h-0 flex-1 gap-0">
         <TabsList variant="line" className="w-full justify-start border-b px-3">
           <TabsTrigger value="now" className="flex-none">
@@ -595,8 +577,9 @@ export function RunAside({
             Activity
             <motion.span
               key={activityCount ?? "unavailable"}
-              initial={{ scale: 1.3 }}
+              initial={platformStage?.stageKey === "execution" ? false : { scale: 1.3 }}
               animate={{ scale: 1 }}
+              transition={{ duration: platformStage?.stageKey === "execution" ? 0 : 0.2 }}
               className="rounded-full bg-muted px-1.5 font-mono font-semibold text-[10.5px] text-muted-foreground"
             >
               {activityCount ?? "—"}
@@ -606,7 +589,20 @@ export function RunAside({
         <TabsContent value="now" className="min-h-0 overflow-y-auto">
           <div className="flex flex-col gap-3.5 p-3.5">
             {dataset ? (
-              <DatasetNowCard state={dataset} />
+              <DatasetNowCard
+                state={dataset}
+                screenKey={datasetScreen}
+                stepStatus={datasetStepStatus}
+                mode={datasetMode}
+                onSelectScreen={onDatasetScreenSelect}
+              />
+            ) : platformStage?.stageKey === "experiment_design" && experimentDesignAside ? (
+              <ExperimentDesignNowCard
+                state={experimentDesignAside}
+                onViewChange={onExperimentDesignViewChange ?? (() => undefined)}
+              />
+            ) : platformStage?.stageKey === "execution" && executionAside ? (
+              <ExecutionNowTasks {...executionAside} />
             ) : limitedStage && platformStage ? (
               <PlatformNowCard
                 stageKey={platformStage.stageKey}
@@ -621,11 +617,18 @@ export function RunAside({
                 <Rules state={state} />
               </>
             )}
+            {platformStage && openGate && openGate.stageKey !== platformStage.stageKey && (
+              <OpenGateNotice gate={openGate} />
+            )}
           </div>
         </TabsContent>
         <TabsContent value="activity" className="min-h-0 overflow-y-auto p-3.5">
           {dataset ? (
             <DatasetActivity state={dataset} />
+          ) : limitedStage && platformStage?.stageKey === "experiment_design" ? (
+            <ExperimentDesignActivityList {...experimentDesignActivity} />
+          ) : limitedStage && platformStage?.stageKey === "execution" && executionAside ? (
+            <ExecutionActivity model={executionAside.model} live={executionAside.live} />
           ) : limitedStage && platformStage ? (
             <p className="text-muted-foreground text-xs">
               Detailed activity for {PLATFORM_STAGE_LABELS[platformStage.stageKey] ?? platformStage.stageKey} is not

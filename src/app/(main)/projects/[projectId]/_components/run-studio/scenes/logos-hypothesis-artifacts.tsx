@@ -66,14 +66,23 @@ export function useLogosHypothesisArtifacts(projectId: string, runId: string, re
       staleTime: Infinity,
     })),
   });
-  const error = list.error ?? queries.find((query) => query.error)?.error ?? null;
-  useApiErrorToast(["logos-hypothesis-artifact-content", runId], error);
+  const contentError = queries.find((query) => query.error)?.error ?? null;
+  useApiErrorToast(["logos-hypothesis-artifact-content", runId], contentError);
   const artifacts = Object.fromEntries(
     keys.map((key, index) => [key, record(queries[index]?.data) ?? null]),
   ) as HypothesisArtifacts;
   return {
     artifacts,
     hasHypothesisArtifact: Boolean(chosen[0]),
+    available: Object.fromEntries(keys.map((key, index) => [key, Boolean(chosen[index])])) as Record<
+      keyof typeof schemas,
+      boolean
+    >,
+    failed: Object.fromEntries(keys.map((key, index) => [key, Boolean(queries[index]?.isError)])) as Record<
+      keyof typeof schemas,
+      boolean
+    >,
+    listFailed: Boolean(list.isError),
     loading: (list.isFetching && !list.data) || queries.some((query) => query.isLoading),
   };
 }
@@ -205,13 +214,22 @@ function HypothesisCard({
 export function LogosEvidenceCards({
   artifacts,
   hasHypothesisArtifact,
+  available,
+  failed,
+  listFailed,
   loading,
 }: {
   artifacts: HypothesisArtifacts;
   hasHypothesisArtifact: boolean;
+  available?: Record<keyof typeof schemas, boolean>;
+  failed?: Record<keyof typeof schemas, boolean>;
+  listFailed?: boolean;
   loading: boolean;
 }) {
   const cards = records(artifacts.evidence?.cards);
+  const evidenceAvailable = available?.evidence ?? Boolean(artifacts.evidence);
+  const evidenceFailed = failed?.evidence ?? false;
+  const artifactListFailed = listFailed ?? false;
   if (loading)
     return (
       <Pane title="Evidence cards" aside="Loading stage artifacts">
@@ -219,7 +237,18 @@ export function LogosEvidenceCards({
       </Pane>
     );
   return (
-    <Pane title="Evidence cards" aside={artifacts.evidence ? `${cards.length} published` : "Artifact unavailable"}>
+    <Pane
+      title="Evidence cards"
+      aside={
+        evidenceFailed || artifactListFailed
+          ? "Load failed"
+          : artifacts.evidence
+            ? `${cards.length} published`
+            : evidenceAvailable
+              ? "Artifact unavailable"
+              : "Not published"
+      }
+    >
       {cards.length > 0 ? (
         <ul className="flex flex-col gap-2">
           {cards.map((card) => (
@@ -239,10 +268,12 @@ export function LogosEvidenceCards({
         </ul>
       ) : artifacts.evidence ? (
         <Placeholder>No evidence cards were published in this stage artifact.</Placeholder>
+      ) : evidenceFailed || artifactListFailed ? (
+        <Placeholder>The evidence artifact is unavailable.</Placeholder>
       ) : hasHypothesisArtifact ? (
-        <Placeholder>The evidence artifact is unavailable for this stage.</Placeholder>
+        <Placeholder>No evidence artifact was published for this stage.</Placeholder>
       ) : (
-        <Placeholder>The stage finished without a readable hypothesis artifact.</Placeholder>
+        <Placeholder>No hypothesis artifact was published for this stage.</Placeholder>
       )}
     </Pane>
   );
@@ -251,11 +282,17 @@ export function LogosEvidenceCards({
 export function LogosHypothesisOutput({
   artifacts,
   hasHypothesisArtifact,
+  available,
+  failed,
+  listFailed,
   loading,
   mode,
 }: {
   artifacts: HypothesisArtifacts;
   hasHypothesisArtifact: boolean;
+  available: Record<keyof typeof schemas, boolean>;
+  failed: Record<keyof typeof schemas, boolean>;
+  listFailed: boolean;
   loading: boolean;
   mode?: "auto" | "light";
 }) {
@@ -270,12 +307,24 @@ export function LogosHypothesisOutput({
     );
   if (!hasHypothesisArtifact)
     return (
-      <Pane title="Published Hypothesis output" aside={mode ? `${mode === "auto" ? "Auto" : "Light"} mode` : undefined}>
-        <Placeholder>The stage finished without a readable hypothesis artifact.</Placeholder>
+      <Pane
+        title="Published Hypothesis output"
+        aside={listFailed ? "Load failed" : mode ? `${mode === "auto" ? "Auto" : "Light"} mode` : "Not published"}
+      >
+        <Placeholder>
+          {listFailed ? "The stage artifacts are unavailable." : "No hypothesis artifact was published for this stage."}
+        </Placeholder>
       </Pane>
     );
 
   const hypotheses = records(artifacts.hypotheses?.hypotheses);
+  const hypothesisFailed = failed.hypotheses || (available.hypotheses && !artifacts.hypotheses);
+  if (hypothesisFailed)
+    return (
+      <Pane title="Published Hypothesis output" aside="Load failed">
+        <Placeholder>The hypothesis artifact is unavailable.</Placeholder>
+      </Pane>
+    );
   const setEntries = records(artifacts.set?.hypotheses);
   const primary = new Set(setEntries.filter((item) => item.primary === true).map((item) => text(item.id)));
   const evidenceCards = records(artifacts.evidence?.cards);
@@ -286,6 +335,7 @@ export function LogosHypothesisOutput({
   const decisions = records(artifacts.story?.decisions);
   const limitations = records(artifacts.story?.limitations);
   const reviewPassed = artifacts.review?.passed;
+  const reviewFailed = failed.review || listFailed;
   return (
     <div className="flex flex-col gap-4">
       <Pane
@@ -304,22 +354,31 @@ export function LogosHypothesisOutput({
             ))}
           </div>
         ) : (
-          <Placeholder>The stage artifact contains no published hypotheses.</Placeholder>
+          <Placeholder>No hypotheses are present in this readable artifact.</Placeholder>
         )}
       </Pane>
 
       <div className="grid gap-4 xl:grid-cols-2">
-        <LogosEvidenceCards artifacts={artifacts} hasHypothesisArtifact={hasHypothesisArtifact} loading={loading} />
+        <LogosEvidenceCards
+          artifacts={artifacts}
+          hasHypothesisArtifact={hasHypothesisArtifact}
+          available={available}
+          failed={failed}
+          listFailed={listFailed}
+          loading={loading}
+        />
         <Pane
           title="Independent review"
           aside={
-            artifacts.review
-              ? typeof reviewPassed === "boolean"
-                ? reviewPassed
-                  ? "Passed"
-                  : "Needs changes"
-                : `${findings.length} findings`
-              : "Artifact unavailable"
+            reviewFailed
+              ? "Load failed"
+              : artifacts.review
+                ? typeof reviewPassed === "boolean"
+                  ? reviewPassed
+                    ? "Passed"
+                    : "Needs changes"
+                  : `${findings.length} findings`
+                : "Artifact unavailable"
           }
         >
           {findings.length > 0 ? (
@@ -349,8 +408,12 @@ export function LogosHypothesisOutput({
                 ? "The published review passed with no findings."
                 : "The review artifact contains no findings."}
             </p>
+          ) : reviewFailed ? (
+            <Placeholder>The review artifact is unavailable.</Placeholder>
+          ) : available.review ? (
+            <Placeholder>The review artifact could not be read.</Placeholder>
           ) : (
-            <Placeholder>The review findings artifact is unavailable for this stage.</Placeholder>
+            <Placeholder>No review findings artifact was published for this stage.</Placeholder>
           )}
         </Pane>
       </div>
