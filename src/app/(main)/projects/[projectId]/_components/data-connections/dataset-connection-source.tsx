@@ -36,7 +36,7 @@ import { ApiError } from "@/types/api";
 
 import { WorkspaceFormDialog } from "../workspace-form-dialog";
 import { LoadMore } from "../workspace-ui";
-import { CONNECTION_PROVIDERS, connectionSourceLabel } from "./connection-display";
+import { CONNECTION_PROVIDERS, ConnectionLogo, connectionSourceLabel } from "./connection-display";
 import { GoogleReconnectButton } from "./google-reconnect-button";
 import { TimeSeriesRefreshDialog } from "./time-series-refresh-dialog";
 import { TIME_SERIES_AGGREGATES, TIME_SERIES_BUCKETS } from "./time-series-source";
@@ -143,12 +143,20 @@ export function DatasetConnectionSource({ dataset }: { dataset: DatasetItem }) {
   const [showSql, setShowSql] = useState(false);
 
   if (!version) return null;
+  // A file or table named like the dataset itself says nothing more than the heading, whose icon and
+  // meta line already name the provider.
+  if (source?.type === "table" && connectionSourceLabel(source) === dataset.name) return null;
 
   return (
     <section aria-label="Dataset source" className="flex min-w-0 flex-col gap-2">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 items-baseline gap-2">
           <span className="shrink-0 text-muted-foreground text-xs">Source</span>
+          {version.source_type === "connection" && (
+            <span className="shrink-0 self-center [&_img]:size-4 [&_svg]:size-4">
+              <ConnectionLogo kind={version.source.connection_kind} />
+            </span>
+          )}
           <DatasetVersionOrigin version={version} compact />
         </div>
         {source?.type === "query" && (

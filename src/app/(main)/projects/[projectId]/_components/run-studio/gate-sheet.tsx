@@ -7,6 +7,7 @@ import { ArrowRight, Check, ChevronDown, ChevronUp, Info } from "lucide-react";
 import { motion } from "motion/react";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -134,7 +135,8 @@ export function GateSheet({
           Your turn
         </span>
         <span className="text-muted-foreground text-xs">
-          Stop {gate.stop_index} of {gate.stop_total} · {MODES[mode].label} mode
+          {gate.stop_index > 0 && gate.stop_total > 0 ? `Stop ${gate.stop_index} of ${gate.stop_total} · ` : ""}
+          {MODES[mode].label} mode
         </span>
         <Button variant="ghost" size="sm" className="ml-auto" onClick={() => onMinimize(true)}>
           <ChevronDown />
@@ -176,7 +178,7 @@ export function GateSheet({
               <div className="grid grid-cols-[auto_1fr] gap-2.5 rounded-xl bg-muted px-3 py-2.5 text-sm">
                 <Info className="mt-0.5 size-4 text-muted-foreground" />
                 <p>
-                  <b className="font-semibold">Why Popper stopped here.</b> {gate.why}
+                  <b className="font-semibold">Why this run stopped here.</b> {gate.why}
                 </p>
               </div>
               {shownDecision ? (
@@ -257,11 +259,7 @@ export function GateSheet({
                       />
                       <span className="flex flex-wrap items-center gap-2 font-semibold text-sm">
                         {o.label}
-                        {o.recommended && (
-                          <span className="rounded-full bg-muted px-1.5 py-px font-medium text-[11px] text-muted-foreground">
-                            PI recommends
-                          </span>
-                        )}
+                        {o.recommended && <Badge variant="secondary">PI recommends</Badge>}
                       </span>
                       <span className="text-muted-foreground text-xs">{o.description}</span>
                       <span className="flex items-center gap-1.5 text-xs">
@@ -292,6 +290,9 @@ export function GateSheet({
                     : revising
                       ? `${option?.confirm_label ?? "Send back"} ${sendCount}`
                       : (option?.confirm_label ?? "Confirm")}
+                {gate.selection && option?.recommended && left.length === 0 && (
+                  <Badge variant="secondary">PI recommends</Badge>
+                )}
               </Button>
             </div>
           </>

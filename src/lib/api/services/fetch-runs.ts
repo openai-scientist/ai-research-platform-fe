@@ -18,6 +18,9 @@ export interface CreateRunRequest {
   references?: CaseReference[];
   domains: string[];
   review_mode: ReviewMode;
+  dataset_version_id?: string;
+  validation_dataset_version_id?: string;
+  documentation_file_ids?: string[];
 }
 
 /** The one source of a run's aim, scope and limits. It is a draft until the PI's charter settles it. */
@@ -69,7 +72,14 @@ export interface RunItem {
   tokens_used?: number;
   token_budget?: number;
   /** A pipeline run's open stage. */
-  current_stage?: { stage_run_id: string; stage_key: string; status: string; phase?: string | null } | null;
+  current_stage?: {
+    stage_run_id: string;
+    stage_key: string;
+    status: string;
+    phase?: string | null;
+    step_key?: string | null;
+    open_gate?: Record<string, unknown> | null;
+  } | null;
   /** Whether the Platform repairs the run by itself, or needs someone to act. */
   recovery?: RunRecovery | null;
 }
@@ -97,19 +107,30 @@ export interface RunRecovery {
     | null;
 }
 
+/** Read-only lineage for one run's stage attempts. */
+export interface StageRunItem {
+  stage_run_id: string;
+  stage_key: string;
+  status: string;
+  iteration: number;
+  prior_stage_run_id?: string | null;
+  previous_artifact_id?: string | null;
+}
+
 /** An answer to a gate a pipeline stage opened. */
 export interface StageGateAnswer {
   action: "answer" | "approve" | "comment";
   option_id?: string;
   text?: string;
   params?: Record<string, unknown>;
+  gate_digest?: string;
   /** For `comment`: what the hypotheses must answer, each anchored to the set under review. */
   findings?: Record<string, unknown>[];
 }
 
 /** Accepts a finished pipeline stage with what goes forward. */
 export interface AcceptStageRequest {
-  selection: { hypothesis_ids: string[] };
+  selection: Record<string, string[]>;
   note?: string;
 }
 
@@ -118,6 +139,7 @@ export type RunDetailResponse = ApiResult<RunItem>;
 /** Stored run events in `seq` order. Each one is checked by the run event reader before use. */
 export type RunEventsResponse = ApiResult<unknown[]>;
 export type GateAnswerResponse = ApiResult<{ gate_id: string; resolved_seq: number }>;
+export type StageRunListResponse = ApiResult<StageRunItem[]>;
 
 /** One question the run put to the PI, with its answer once it has one. */
 export interface PiConsultation {
@@ -138,6 +160,13 @@ export const fetchRuns = {
   },
   getById: async (projectId: string, runId: string, signal?: AbortSignal): Promise<RunDetailResponse> => {
     const response = await apiService.get<RunDetailResponse>(runPath(projectId, runId), undefined, { signal });
+    return response.data;
+  },
+  /** Lists stage lineage so readers can show the exact artifacts accepted by an attempt. */
+  getStages: async (projectId: string, runId: string, signal?: AbortSignal): Promise<StageRunListResponse> => {
+    const response = await apiService.get<StageRunListResponse>(`${runPath(projectId, runId)}/stages`, undefined, {
+      signal,
+    });
     return response.data;
   },
   create: async (projectId: string, data: CreateRunRequest): Promise<RunDetailResponse> => {

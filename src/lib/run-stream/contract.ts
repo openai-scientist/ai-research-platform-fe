@@ -255,6 +255,73 @@ export interface ScreenPoint {
   quality: number;
 }
 
+/** One current Logos screening decision. Its single score is not the legacy relevance × quality pair. */
+export interface ScreenEligibility {
+  id: string;
+  title: string;
+  citation?: string | null;
+  included: boolean;
+  score: number;
+  venue?: string | null;
+  doi?: string | null;
+  year?: number | null;
+  title_only?: boolean;
+  reason?: string | null;
+  review_round?: number;
+  protocol_version?: string;
+}
+
+export interface ScreenProgress {
+  done: number;
+  looking_up: number;
+  not_screened: number;
+  running: number;
+  state: string;
+  total: number;
+  summary?: string;
+}
+
+export interface SearchProgress {
+  round: number;
+  queries: number;
+  sources: string[];
+  summary?: string;
+}
+
+export interface ReadProgress {
+  extract?: { done: number; total: number; records: string[] };
+  support?: { done: number; total: number; records: string[] };
+  appraise?: { done: number; total: number; failed: number; pending: number };
+  summary?: string;
+}
+
+export interface HarnessActivity {
+  id: string;
+  turn?: number;
+  actor: AgentRole;
+  title: string;
+  detail?: string;
+  status: "working" | "done" | "refused";
+  durationMs?: number;
+}
+
+export interface HarnessCheckItem {
+  key: string;
+  label: string;
+  state: "red" | "green" | "not_applicable";
+  reason?: string;
+}
+
+export interface LiveProposal {
+  id: string;
+  turn?: number;
+  statement: string;
+  exposure?: string;
+  outcome?: string;
+  status: "accepted" | "refused";
+  detail?: string;
+}
+
 export interface ShortlistPaper {
   id: string;
   citation: string;
@@ -874,14 +941,38 @@ export type RunEvent =
         per_source?: Record<string, { requests: number; papers: number; errors?: string[] }>;
       }
     >
+  | EventBase<"search.progress", SearchProgress>
+  | EventBase<
+      "read.progress",
+      {
+        kind: "extract" | "support" | "appraise";
+        done: number;
+        total: number;
+        record_id?: string;
+        failed?: number;
+        pending?: number;
+        summary?: string;
+      }
+    >
+  | EventBase<"harness.activity", { item: HarnessActivity }>
+  | EventBase<"harness.check", { item: HarnessCheckItem }>
+  | EventBase<"harness.proposal", { proposal: LiveProposal }>
   // screen: stage 5
   | EventBase<
       "screen.criteria",
-      { rules: string[]; relevance_min: number; quality_min: number /** Papers to screen. */; candidates?: number }
+      {
+        rules: string[];
+        relevance_min?: number;
+        quality_min?: number;
+        /** Papers to screen. */
+        candidates?: number;
+      }
     >
   /** How many candidates the scoring takes on, after those set aside before it. */
   | EventBase<"screen.planned", { to_screen: number; set_aside: number }>
   | EventBase<"screen.scored", { points: ScreenPoint[] }>
+  | EventBase<"screen.eligibility", ScreenEligibility>
+  | EventBase<"screen.progress", ScreenProgress>
   | EventBase<"screen.rejected", { paper: RejectedPaper }>
   | EventBase<"screen.kept", { paper: ShortlistPaper }>
   // read: stage 6
@@ -894,7 +985,7 @@ export type RunEvent =
   | EventBase<"synthesis.gap", { gap: Gap }>
   /** The field at a glance, written once the clusters are set. */
   | EventBase<"synthesis.overview", { text: string }>
-  | EventBase<"synthesis.ranked", { ranking: Opportunity[] }>
+  | EventBase<"synthesis.ranked", { ranking: Opportunity[]; gaps?: Gap[] }>
   // hypothesize: stage 8
   | EventBase<"debate.turn", { turn: DebateTurn }>
   | EventBase<"hypothesis.drafted", { hypothesis: Hypothesis }>
@@ -1013,6 +1104,9 @@ export interface CaseReference {
  */
 export interface RunInput {
   problem: string;
+  datasetVersionId?: string;
+  validationDatasetVersionId?: string;
+  documentationFileIds?: string[];
   intent: { kind: IntentKind; text: string };
   context?: string;
   constraints?: string[];

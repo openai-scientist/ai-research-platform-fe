@@ -4,16 +4,18 @@ import { useMemo, useState } from "react";
 
 import Link from "next/link";
 
-import { History, RefreshCw } from "lucide-react";
+import { Download, History, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageNav, useFitPageSize, useServerPages } from "@/components/page-nav";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useInfinityScroll } from "@/hooks/use-infinity-scroll";
+import { useApiMutation, useApiQuery } from "@/hooks/use-api";
+import { useMembersQuery } from "@/hooks/use-members-query";
 import { workspaceKeys } from "@/lib/api/query-keys";
 import {
   type ActivityCategory,
@@ -27,6 +29,7 @@ import { getInitials } from "@/lib/utils";
 
 import { ActivityDateFilters, type ActivityDates } from "./activity-date-filters";
 import { projectDayBoundary } from "./activity-date-range";
+import { saveProjectFile } from "./project-file-download";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
 
 const CATEGORIES: Record<ActivityCategory, string> = {
@@ -35,7 +38,7 @@ const CATEGORIES: Record<ActivityCategory, string> = {
   members: "Members",
   settings: "Settings",
 };
-const ACTIONS: Record<string, string> = {
+export const ACTIONS: Record<string, string> = {
   "run.created": "created a research run",
   "run.completed": "completed a research run",
   "run.failed": "had a research run fail",
@@ -73,6 +76,7 @@ const ACTIONS: Record<string, string> = {
   "member.joined": "joined the project",
   "member.role_changed": "changed a member's role",
   "member.removed": "removed a member",
+  "member.left": "left the project",
   "project.ownership_transferred": "transferred project ownership",
   "settings.updated": "changed project settings",
   "project.updated": "updated the project",
@@ -86,7 +90,7 @@ const ACTIONS: Record<string, string> = {
   "integration.auto_disabled": "automatically disabled an integration",
 };
 
-function resourceHref(event: ProjectActivity) {
+export function resourceHref(event: ProjectActivity) {
   const { resource, project_id } = event;
   if (!resource.available || !resource.id) return null;
   const base = `/projects/${encodeURIComponent(project_id)}`;
@@ -110,8 +114,19 @@ function changeValue(value: unknown): string {
   return "—";
 }
 
-export function WorkspaceActivity({ projectId, timezone }: { projectId: string; timezone: string }) {
+export function WorkspaceActivity({
+  projectId,
+  timezone,
+  hideTitle = false,
+}: {
+  projectId: string;
+  timezone: string;
+  /** For a page that already has its own heading. */
+  hideTitle?: boolean;
+}) {
   const [category, setCategory] = useState<ActivityCategory | "all">("all");
+  const [actor, setActor] = useState("all");
+  const [action, setAction] = useState("all");
   const [dates, setDates] = useState<ActivityDates>({});
   const dateParams = useMemo(
     () => ({
@@ -121,11 +136,28 @@ export function WorkspaceActivity({ projectId, timezone }: { projectId: string; 
     }),
     [dates.from, dates.to, timezone],
   );
-  const query = useInfinityScroll<ProjectActivity, ActivityParams>({
-    queryKey: workspaceKeys.activity(projectId),
-    filters: { ...dateParams, ...(category === "all" ? {} : { category }) },
-    pageSize: 50,
-    fetchPage: (params, signal) => fetchWorkspaceSettings.activity(projectId, params, signal),
+  const filters = useMemo<Omit<ActivityParams, "limit" | "offset">>(
+    () => ({
+      ...dateParams,
+      ...(category === "all" ? {} : { category }),
+      ...(actor === "all" ? {} : { actor }),
+      ...(action === "all" ? {} : { action }),
+    }),
+    [dateParams, category, actor, action],
+  );
+  const people = useMembersQuery(projectId, { limit: 100 });
+  const actions = useApiQuery([...workspaceKeys.activity(projectId), "actions"], (signal) =>
+    fetchWorkspaceSettings.activityActions(projectId, signal),
+  );
+  const exportCsv = useApiMutation(() => fetchWorkspaceSettings.exportActivity(projectId, filters));
+  const filtered = Object.keys(filters).length > 0;
+  // An event is about two lines of text; the heading, the filters and the page bar come on top of the rows.
+  const fit = useFitPageSize({ rowHeight: 110, chrome: 320 });
+  const { paged, query } = useServerPages<ProjectActivity>({
+    queryKey: [...workspaceKeys.activity(projectId), filters],
+    fetchPage: (page, signal) => fetchWorkspaceSettings.activity(projectId, { ...filters, ...page }, signal),
+    pageSize: fit.size,
+    resetKey: JSON.stringify(filters),
   });
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
@@ -134,28 +166,50 @@ export function WorkspaceActivity({ projectId, timezone }: { projectId: string; 
     day: "numeric",
   });
   const time = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "2-digit", minute: "2-digit" });
+  const failed = !query.isPending && query.isError && !query.data;
+  const settled = !query.isPending && !failed;
   const groups = new Map<string, ProjectActivity[]>();
-  for (const event of query.items) {
+  for (const event of paged.rows) {
     const day = formatter.format(new Date(event.created_at));
     const group = groups.get(day);
     if (group) group.push(event);
     else groups.set(day, [event]);
   }
   return (
-    <section className="flex min-w-0 flex-col gap-6">
+    <section ref={fit.ref} className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-2">
-          <h2 className="font-semibold text-lg">Activity</h2>
+        {hideTitle ? (
           <p className="text-muted-foreground text-sm">Recorded activity in this project · {timezone}</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <h2 className="font-semibold text-lg">Activity</h2>
+            <p className="text-muted-foreground text-sm">Recorded activity in this project · {timezone}</p>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={exportCsv.isPending || paged.rows.length === 0}
+            onClick={async () => {
+              const file = await exportCsv.mutateAsync().catch(() => null);
+              if (!file) return;
+              saveProjectFile(file, "activity.csv");
+              toast.success(filtered ? "Filtered activity exported." : "Activity exported.");
+            }}
+          >
+            <Download data-icon="inline-start" />
+            Export CSV
+          </Button>
+          <Button variant="outline" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
+            <RefreshCw data-icon="inline-start" />
+            Refresh
+          </Button>
         </div>
-        <Button variant="outline" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
-          <RefreshCw data-icon="inline-start" />
-          Refresh
-        </Button>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-muted-foreground text-sm">
-          {query.totalItems === null ? "Project history" : `${query.totalItems} recorded events`}
+          {paged.total === null ? "Project history" : `${paged.total} recorded events`}
         </p>
         <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
           <ActivityDateFilters
@@ -168,6 +222,38 @@ export function WorkspaceActivity({ projectId, timezone }: { projectId: string; 
               setDates(next);
             }}
           />
+          <Select value={actor} onValueChange={setActor}>
+            <SelectTrigger aria-label="Filter by person" className="w-full sm:w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">Everyone</SelectItem>
+                {(people.data?.data ?? [])
+                  .filter((member) => member.status === "active")
+                  .map((member) => (
+                    <SelectItem key={member.user_id} value={member.user_id}>
+                      {member.display_name?.trim() || member.email}
+                    </SelectItem>
+                  ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Select value={action} onValueChange={setAction}>
+            <SelectTrigger aria-label="Filter by action" className="w-full sm:w-48">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">Any action</SelectItem>
+                {(actions.data?.data ?? []).map((item) => (
+                  <SelectItem key={item.action} value={item.action}>
+                    {item.summary.charAt(0).toUpperCase() + item.summary.slice(1)}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
           <Select value={category} onValueChange={(value) => setCategory(value as ActivityCategory | "all")}>
             <SelectTrigger aria-label="Filter activity" className="w-full sm:w-44">
               <SelectValue />
@@ -185,11 +271,9 @@ export function WorkspaceActivity({ projectId, timezone }: { projectId: string; 
           </Select>
         </div>
       </div>
-      {query.isPending ? (
-        <WorkspaceSettingsLoading />
-      ) : query.isError && !query.data ? (
-        <WorkspaceSettingsReload pending={query.isFetching} onReload={() => void query.refetch()} />
-      ) : query.items.length === 0 ? (
+      {query.isPending && <WorkspaceSettingsLoading />}
+      {failed && <WorkspaceSettingsReload pending={query.isFetching} onReload={() => void query.refetch()} />}
+      {settled && paged.rows.length === 0 && (
         <Empty>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -197,15 +281,15 @@ export function WorkspaceActivity({ projectId, timezone }: { projectId: string; 
             </EmptyMedia>
             <EmptyTitle>No recorded activity</EmptyTitle>
             <EmptyDescription>
-              {dates.from || dates.to
-                ? "No recorded events match these date filters. Try another date range or clear the dates."
-                : category === "all"
-                  ? "Activity will appear here as project events are recorded. Older events may not have been captured."
-                  : "No recorded events match this category."}
+              {filtered
+                ? "No recorded events match these filters. Try another person, action or date range."
+                : "Activity will appear here as project events are recorded. Older events may not have been captured."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
-      ) : (
+      )}
+      {settled &&
+        paged.rows.length > 0 &&
         Array.from(groups, ([day, events]) => (
           <Card key={day}>
             <CardHeader>
@@ -262,14 +346,9 @@ export function WorkspaceActivity({ projectId, timezone }: { projectId: string; 
               </ol>
             </CardContent>
           </Card>
-        ))
-      )}
-      {query.hasNextPage && (
-        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.loadMore()}>
-          {query.isFetchingNextPage ? "Loading…" : "Load more activity"}
-        </Button>
-      )}
-      {query.isError && query.data && !query.hasNextPage && (
+        ))}
+      <PageNav paged={paged} noun="events" />
+      {query.isError && query.data && (
         <WorkspaceSettingsReload pending={query.isFetching} onReload={() => void query.refetch()} />
       )}
     </section>

@@ -9,18 +9,28 @@ import { motion } from "motion/react";
 
 import { ManagementStatusBadge } from "@/components/management-status-badge";
 import { Button } from "@/components/ui/button";
-import { Field, FieldTitle } from "@/components/ui/field";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useInfiniteRuns } from "@/hooks/use-runs-query";
+import { useMembersQuery } from "@/hooks/use-members-query";
+import { useProjectDetailQuery } from "@/hooks/use-projects-query";
+import { useInfiniteRuns, useRunDetailQuery } from "@/hooks/use-runs-query";
 import { projectKeys } from "@/lib/api/query-keys";
 import { type RunItem, runTitle } from "@/lib/api/services/fetch-runs";
+import { isActiveRun } from "@/lib/research-workspace";
 import type { GateKind, IntentKind, ReviewMode, RunInput } from "@/lib/run-stream/contract";
-import { SHOW_DATA_STAGE, SHOW_REVIEW_MODE, SHOW_WRITING_PREVIEW } from "@/lib/run-stream/features";
-import { DATASET } from "@/lib/run-stream/mock/scenario";
+import { SHOW_REVIEW_MODE, SHOW_WRITING_PREVIEW } from "@/lib/run-stream/features";
 import { type RunSession, useProjectRun, useRunStudio } from "@/lib/run-stream/run-store";
-import { displayStatus, finalResults, GATE_TITLE, inSentence, nextStop, signed } from "@/lib/run-stream/selectors";
+import {
+  displayStatus,
+  finalResults,
+  GATE_TITLE,
+  inSentence,
+  latestPlatformStatus,
+  nextStop,
+  signed,
+} from "@/lib/run-stream/selectors";
 
 import { ListState, LoadMore } from "../workspace-ui";
+import { PipelineRunOverview } from "./pipeline-run-overview";
 import { AgentAvatar, StatusPill } from "./run-bits";
 import {
   AGENTS,
@@ -33,8 +43,12 @@ import {
   STOP_INFO,
   stopsFor,
 } from "./run-meta";
+import type { Readiness } from "./run-readiness";
+import { focusReadinessPanel, RunReadinessPanel } from "./run-readiness-panel";
 import { compactNumber, RunStats } from "./run-stats";
+import { StartRunData, StartRunDataDetails, useStartRunData } from "./start-run-data";
 import { CaseDetailsInput, IntentInput, StartRunDialog, TopicInput, useTopicDraft } from "./start-run-dialog";
+import { useRunReadiness } from "./use-run-readiness";
 import { WritingRunRow } from "./writing/live/entry";
 import { openWritingRun } from "./writing/live/open";
 import { isDraftRun, isWritingRun } from "./writing/live/run";
@@ -48,43 +62,38 @@ function SectionTitle({ title, aside }: { title: string; aside?: string }) {
   );
 }
 
-/** Your own data, once runs can take it. Until then a run starts from the question alone and nothing is shown. */
-function DataField() {
-  if (!SHOW_DATA_STAGE) return null;
-  return (
-    <Field>
-      <FieldTitle>Data</FieldTitle>
-      <p className="text-sm">
-        {DATASET.name} · v1{" "}
-        <span className="text-muted-foreground text-xs">· 1,240 rows, checked by the Steward first</span>
-      </p>
-    </Field>
-  );
-}
-
 /** The next run, started right here: type the topic, keep its fields, start. */
 function TopicComposer({
+  projectId,
   mode,
   onModeChange,
   canWrite,
+  readiness,
   onStart,
+  defaultFields,
 }: {
+  projectId: string;
   mode: ReviewMode;
   onModeChange(mode: ReviewMode): void;
   canWrite: boolean;
+  /** What a run needs; Start stays disabled while an item blocks it. */
+  readiness: Readiness;
   /** Settles once the run has started or was refused. */
   onStart(mode: ReviewMode, input: RunInput, from: HTMLElement | null): Promise<void>;
+  /** Research fields the project already names. */
+  defaultFields: readonly string[];
 }) {
-  const draft = useTopicDraft("composer");
+  const draft = useTopicDraft("composer", defaultFields);
+  const data = useStartRunData();
   const button = useRef<HTMLButtonElement>(null);
   const [starting, setStarting] = useState(false);
   const stops = stopsFor(mode);
   const start = async () => {
     const input = draft.input();
-    if (!input) return;
+    if (!input || !data.check(draft.kind)) return;
     setStarting(true);
     try {
-      await onStart(mode, input, button.current);
+      await onStart(mode, data.attach(input), button.current);
     } finally {
       setStarting(false);
     }
@@ -118,19 +127,32 @@ function TopicComposer({
     <section className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
       <div className="grid xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="flex min-w-0 flex-col gap-5 p-5 md:p-6">
-          <TopicInput
-            draft={draft}
-            labelClassName="font-(family-name:--font-lora) font-normal text-[22px] leading-snug"
-          />
+          {draft.kind !== "explore_dataset" && (
+            <TopicInput
+              draft={draft}
+              labelClassName="font-(family-name:--font-lora) font-normal text-[22px] leading-snug"
+            />
+          )}
           <IntentInput draft={draft} />
-          <DataField />
-          <CaseDetailsInput draft={draft} />
+          <StartRunData
+            projectId={projectId}
+            selection={data.selection}
+            required={draft.kind === "explore_dataset"}
+            canUpload={canWrite}
+            onChange={data.setSelection}
+          />
+          <CaseDetailsInput draft={draft}>
+            {data.selection.primary && (
+              <StartRunDataDetails projectId={projectId} selection={data.selection} onChange={data.setSelection} />
+            )}
+          </CaseDetailsInput>
         </div>
         <RunPath stops={stops} className="max-xl:hidden">
           {modes}
           <p className="text-muted-foreground text-xs leading-relaxed">{MODES[mode].line}</p>
         </RunPath>
       </div>
+      <RunReadinessPanel readiness={readiness} className="rounded-none border-x-0 border-b-0" />
       <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/40 px-5 py-3.5 md:px-6">
         <span className="flex items-center gap-2 text-muted-foreground text-sm">
           <Flag className="size-3.5 fill-amber-500/30 text-amber-600 dark:text-amber-400" />
@@ -138,7 +160,7 @@ function TopicComposer({
         </span>
         <span className="flex flex-wrap items-center gap-2.5 max-sm:w-full max-sm:justify-between">
           <span className="xl:hidden">{modes}</span>
-          <Button ref={button} disabled={!canWrite || starting} onClick={start}>
+          <Button ref={button} disabled={!canWrite || starting || !readiness.canStart} onClick={start}>
             <Play />
             {starting ? "Starting…" : "Start research run"}
           </Button>
@@ -234,9 +256,13 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
   const h1 = finalResults(state).H1;
   const failed = state.lifecycle === "failed";
   const locked = state.plan.length ? LOCKED_PIPELINE.filter((p) => !state.plan.some((s) => s.stage === p.stage)) : [];
-  const started = state.startedAt
-    ? `started ${new Date(state.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
-    : "starting";
+  const members = useMembersQuery(session.projectId, undefined, { silentErrorCodes: ["ROLE_REQUIRED"] });
+  const starter = members.data?.data.find((member) => member.user_id === session.startedBy);
+  const started = `${
+    state.startedAt
+      ? `started ${new Date(state.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+      : "starting"
+  }${starter ? ` by ${starter.display_name ?? starter.email}` : ""}`;
   return (
     <motion.section
       ref={card}
@@ -468,13 +494,28 @@ function PastRuns({ projectId, hide }: { projectId: string; hide?: string }) {
 /** The research runs tab: the next run or the one in progress, then earlier runs. */
 export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
   const session = useProjectRun(projectId);
+  const runDetail = useRunDetailQuery(projectId, session?.runId ?? "", { enabled: session?.pipeline === true });
+  const platformStatus = latestPlatformStatus(
+    session?.platformStatus,
+    session?.platformStatusSeq,
+    runDetail.data?.data,
+  );
+  const project = useProjectDetailQuery(projectId);
+  const domain = project.data?.data.domain?.trim();
+  const defaultFields = domain ? [domain] : [];
+  const readiness = useRunReadiness(projectId);
   const startRun = useRunStudio((s) => s.startRun);
   const openWorkspace = useRunStudio((s) => s.openWorkspace);
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState(false);
   const [mode, setMode] = useState<ReviewMode>("light");
   const from = useRef<HTMLElement | null>(null);
-  const finished = Boolean(session && (session.state.completed || session.state.lifecycle === "failed"));
+  const finished = Boolean(
+    session &&
+      (platformStatus !== undefined
+        ? !isActiveRun(platformStatus)
+        : session.state.completed || session.state.lifecycle === "failed"),
+  );
   const canStart = canWrite && (!session || finished);
 
   // Links elsewhere in the project use `#start-run`: focus the topic box, or open the dialog after a finished run.
@@ -484,6 +525,15 @@ export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite
     if (hasSession) setDialog(true);
     else document.getElementById("composer-topic")?.focus();
   }, [canStart, hasSession]);
+
+  // From the start dialog: close it, then bring the panel that lists what is missing into view.
+  const focusTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(focusTimer.current), []);
+  const seeMissing = () => {
+    setDialog(false);
+    window.clearTimeout(focusTimer.current);
+    focusTimer.current = window.setTimeout(focusReadinessPanel, 350);
+  };
 
   // The dialog stays open until the run has started, so a refused start can be fixed and tried again.
   const start = async (chosen: ReviewMode, input: RunInput) => {
@@ -508,20 +558,28 @@ export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite
             {finished && canWrite && (
               <Button onClick={() => setDialog(true)}>
                 <Play />
-                Start research run
+                New research question
               </Button>
             )}
           </div>
+          {finished && canWrite && <RunReadinessPanel readiness={readiness} />}
           <div data-live-run>
-            <LiveRunCard session={session} onOpen={(el) => openWorkspace(session.runId, el)} />
+            {session.pipeline ? (
+              <PipelineRunOverview session={session} onOpen={(el) => openWorkspace(session.runId, el)} />
+            ) : (
+              <LiveRunCard session={session} onOpen={(el) => openWorkspace(session.runId, el)} />
+            )}
           </div>
-          <RunStats session={session} />
+          {!session.pipeline && <RunStats session={session} />}
         </>
       ) : (
         <TopicComposer
+          projectId={projectId}
           mode={mode}
           onModeChange={setMode}
           canWrite={canWrite}
+          readiness={readiness}
+          defaultFields={defaultFields}
           onStart={async (chosen, input, el) => {
             from.current = el;
             await start(chosen, input);
@@ -531,7 +589,18 @@ export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite
       {!session && <RunStats />}
       {SHOW_WRITING_PREVIEW && <WritingRunRow projectId={projectId} canWrite={canWrite} />}
       <PastRuns projectId={projectId} hide={session?.runId} />
-      <StartRunDialog open={dialog} onOpenChange={setDialog} defaultMode={mode} onStart={start} />
+      {dialog && (
+        <StartRunDialog
+          projectId={projectId}
+          open={dialog}
+          onOpenChange={setDialog}
+          defaultMode={mode}
+          readiness={readiness}
+          onSeeMissing={seeMissing}
+          onStart={start}
+          defaultFields={defaultFields}
+        />
+      )}
     </div>
   );
 }

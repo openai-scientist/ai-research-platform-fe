@@ -1,4 +1,4 @@
-import { Database, FileText, LayoutDashboard, Plug, Settings, Users, Workflow } from "lucide-react";
+import { Database, FileText, History, LayoutDashboard, Plug, Settings, Users, Workflow } from "lucide-react";
 
 import { ProjectRole } from "@/types/enums";
 
@@ -44,7 +44,7 @@ export function getProjectSidebarItems(projectId: string, role: ProjectRole | nu
           icon: Plug,
           activeMatch: "prefix",
         },
-        { id: "project-files", title: "Documents", url: `${baseUrl}/files`, icon: FileText },
+        { id: "project-files", title: "Documents", url: `${baseUrl}/files`, icon: FileText, activeMatch: "prefix" },
       ],
     },
     {
@@ -54,6 +54,10 @@ export function getProjectSidebarItems(projectId: string, role: ProjectRole | nu
         ...(role === ProjectRole.ProjectManager
           ? [{ id: "project-settings", title: "Settings", url: `${baseUrl}/settings`, icon: Settings }]
           : [{ id: "project-members", title: "Members", url: `${baseUrl}/members`, icon: Users }]),
+        // A Project Manager reads the log in Settings; a Researcher has it as a page of its own.
+        ...(role === ProjectRole.Researcher
+          ? [{ id: "project-activity", title: "Activity", url: `${baseUrl}/activity`, icon: History }]
+          : []),
       ],
     },
   ];

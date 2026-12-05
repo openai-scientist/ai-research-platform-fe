@@ -1,6 +1,6 @@
 "use client";
 
-import { type UIEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import Link from "next/link";
 
@@ -8,14 +8,16 @@ import { ArrowRight, FolderCheck, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { ListRowsSkeleton } from "@/app/(main)/_components/content-skeletons";
+import { PageNav, useFitPageSize, useServerPages } from "@/components/page-nav";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Spinner } from "@/components/ui/spinner";
-import { useAnswerInvitationMutation, useInfiniteInvitations } from "@/hooks/use-invitations-query";
-import type { InvitationItem } from "@/lib/api/services/fetch-invitations";
+import { useAnswerInvitationMutation } from "@/hooks/use-invitations-query";
+import { invitationKeys } from "@/lib/api/query-keys";
+import { fetchInvitations, type InvitationItem } from "@/lib/api/services/fetch-invitations";
+import { useAppSelector } from "@/lib/redux/hooks";
+import { selectAuth } from "@/lib/redux/slices/auth-slice";
 import { ApiError } from "@/types/api";
 
 import { ProjectInvitationCard } from "./project-invitation-card";
@@ -30,13 +32,20 @@ export function ProjectInvitations({
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
   const [accepted, setAccepted] = useState<{ id: string; name: string } | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const previousQuery = useRef<string | undefined>(undefined);
-  const query = useInfiniteInvitations(q);
+  const auth = useAppSelector(selectAuth);
+  // An invitation is a card of about this height; the heading, search bar and page bar come with the dialog.
+  const fit = useFitPageSize({ rowHeight: 150, chrome: 340, min: 2 });
   const answer = useAnswerInvitationMutation();
   const validSearch = q.length <= 120;
   const changing = search.trim() !== q;
-  const rows = useMemo(() => [...new Map(query.items.map((item) => [item.id, item])).values()], [query.items]);
+  const { paged, query } = useServerPages<InvitationItem>({
+    queryKey: [...invitationKeys.all, { q }],
+    fetchPage: (page, signal) => fetchInvitations.getList({ ...page, ...(q ? { q } : {}) }, signal),
+    pageSize: fit.size,
+    resetKey: q,
+    enabled: validSearch && auth.initialized && auth.isAuthenticated,
+  });
+  const rows = paged.rows;
   useEffect(() => {
     onBusyChange?.(answer.isPending);
   }, [answer.isPending, onBusyChange]);
@@ -48,12 +57,6 @@ export function ProjectInvitations({
     }, 350);
     return () => window.clearTimeout(timer);
   }, [search, q]);
-  useEffect(() => {
-    if (previousQuery.current === q) return;
-    previousQuery.current = q;
-    const viewport = scrollRef.current?.querySelector("[data-slot=scroll-area-viewport]");
-    if (viewport) viewport.scrollTop = 0;
-  }, [q]);
   async function respond(invitation: InvitationItem, action: "accept" | "decline") {
     if (answer.isPending || changing || !validSearch) return;
     try {
@@ -65,21 +68,8 @@ export function ProjectInvitations({
         void query.refetch();
     }
   }
-  function scroll(event: UIEvent<HTMLDivElement>) {
-    const viewport = event.target;
-    if (!(viewport instanceof HTMLElement) || viewport.dataset.slot !== "scroll-area-viewport") return;
-    if (
-      validSearch &&
-      !changing &&
-      query.hasNextPage &&
-      !query.isFetchNextPageError &&
-      !answer.isPending &&
-      viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 80
-    )
-      void query.loadMore();
-  }
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div ref={fit.ref} className="flex min-w-0 flex-col gap-4">
       {!embedded && (
         <div>
           <h2 className="font-medium text-lg">Project invitations</h2>
@@ -130,7 +120,7 @@ export function ProjectInvitations({
           </CardHeader>
         </Card>
       )}
-      {changing || (validSearch && query.isPending) ? (
+      {changing || (validSearch && (query.isPending || fit.size === null)) ? (
         <ListRowsSkeleton rows={4} label="Loading project invitations" />
       ) : !validSearch ? null : query.isError && !query.data ? (
         <Button variant="outline" className="self-start" onClick={() => void query.refetch()}>
@@ -146,12 +136,8 @@ export function ProjectInvitations({
           </EmptyHeader>
         </Empty>
       ) : (
-        <ScrollArea
-          ref={scrollRef}
-          className="max-h-[60dvh] [&_[data-slot=scroll-area-viewport]]:max-h-[60dvh]"
-          onScrollCapture={scroll}
-        >
-          <ul className="flex flex-col gap-3 py-1 pr-3 pl-1" aria-label="Project invitations">
+        <>
+          <ul className="flex flex-col gap-3 py-1" aria-label="Project invitations">
             {rows.map((invitation) => (
               <li key={invitation.id}>
                 <ProjectInvitationCard
@@ -165,23 +151,8 @@ export function ProjectInvitations({
               </li>
             ))}
           </ul>
-          {query.isFetchingNextPage && (
-            <div className="flex justify-center py-3" role="status" aria-label="Loading more invitations">
-              <Spinner />
-            </div>
-          )}
-          {query.hasNextPage && !query.isFetchingNextPage && (
-            <Button
-              type="button"
-              variant={query.isFetchNextPageError ? "outline" : "ghost"}
-              className="my-2 w-full"
-              disabled={query.isFetching || answer.isPending}
-              onClick={() => void query.loadMore()}
-            >
-              {query.isFetchNextPageError ? "Retry loading more invitations" : "Load more invitations"}
-            </Button>
-          )}
-        </ScrollArea>
+          <PageNav paged={paged} noun="invitations" />
+        </>
       )}
     </div>
   );

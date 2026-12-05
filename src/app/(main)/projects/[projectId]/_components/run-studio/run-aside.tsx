@@ -10,17 +10,73 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { AgentRole } from "@/lib/run-stream/contract";
+import type { DatasetMode, DatasetState, ScreenKey } from "@/lib/run-stream/dataset-model";
 import type { RunState } from "@/lib/run-stream/run-state";
 import { GATE_TITLE, inSentence, nextStop } from "@/lib/run-stream/selectors";
 
+import { curatedDatasetActivity, DatasetActivity, DatasetNowCard } from "./dataset/dataset-aside";
+import { datasetActor, screenPrimaryRole } from "./dataset/screens";
 import { AgentAvatar, Caret, TypedLine, WorkOrb } from "./run-bits";
 import { AGENTS, RULE_IDS, RULES, TEAM } from "./run-meta";
+import type { ExecutionModel, ExecutionView } from "./scenes/execution-model";
+import { ExecutionActivity, ExecutionNowTasks } from "./scenes/execution-task-list";
+import { ExperimentDesignActivityList, useExperimentDesignActivity } from "./scenes/experiment-design-activity-list";
+import { ExperimentDesignNowCard } from "./scenes/experiment-design-aside";
+import type { ExperimentDesignAsideState, ExperimentDesignViewKey } from "./scenes/experiment-design-model";
 
-function Team({ active }: { active: AgentRole | null }) {
+const PLATFORM_STAGE_LABELS: Record<string, string> = {
+  dataset: "Dataset",
+  hypothesis: "Hypothesis",
+  experiment_design: "Experiment design",
+  execution: "Execution",
+  writing: "Writing",
+};
+
+function PlatformNowCard({
+  stageKey,
+  status,
+  stepKey,
+}: {
+  stageKey: string;
+  status?: string;
+  stepKey?: string | null;
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-card p-3.5 shadow-xs ring-1 ring-foreground/10">
+      <div className="flex justify-between gap-2 text-muted-foreground text-xs">
+        <b className="font-medium text-foreground">{PLATFORM_STAGE_LABELS[stageKey] ?? stageKey}</b>
+        <span>{status ?? "No status reported"}</span>
+      </div>
+      <h3 className="font-semibold text-[15px] tracking-tight">
+        {stepKey ? `Platform step · ${stepKey}` : "Limited live view"}
+      </h3>
+      <p className="text-sm text-muted-foreground">
+        The Platform stage record is available; detailed stage activity is not exposed in this sidebar yet.
+      </p>
+    </div>
+  );
+}
+
+function OpenGateNotice({ gate }: { gate: { location: string; title: string } }) {
+  return (
+    <div className="grid grid-cols-[auto_1fr] gap-2.5 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-xs">
+      <span className="grid size-7 place-items-center rounded-lg bg-amber-500/20 text-amber-800 dark:text-amber-300">
+        <Flag className="size-3.5" />
+      </span>
+      <span>
+        <b className="block font-semibold text-[13px]">Waiting for you · {gate.location}</b>
+        <span className="text-muted-foreground">{gate.title}. Nothing runs until you answer.</span>
+      </span>
+    </div>
+  );
+}
+
+function Team({ active, includeSteward = false }: { active: AgentRole | null; includeSteward?: boolean }) {
+  const members: AgentRole[] = includeSteward && !TEAM.includes("steward") ? ["steward", ...TEAM] : TEAM;
   return (
     // One row: the speaker's name gives way before the row wraps and the card below jumps.
     <div className="flex gap-px overflow-hidden border-b px-3 py-3">
-      {TEAM.map((role) => {
+      {members.map((role) => {
         const on = role === active;
         const agent = AGENTS[role];
         // The avatar already reads "PI"; a name that repeats it is left out.
@@ -445,19 +501,73 @@ export function RunAside({
   holding,
   onContinue,
   typing,
+  dataset,
+  datasetScreen,
+  datasetStepStatus,
+  datasetMode,
+  onDatasetScreenSelect,
+  platformStage,
+  openGate,
+  experimentDesignAside,
+  onExperimentDesignViewChange,
+  executionAside,
 }: {
   state: RunState;
   holding: boolean;
   onContinue(): void;
   typing?: boolean;
+  dataset?: DatasetState;
+  datasetScreen?: ScreenKey;
+  datasetStepStatus?: string;
+  datasetMode?: DatasetMode;
+  onDatasetScreenSelect?(screen: ScreenKey): void;
+  platformStage?: { stageKey: string; status?: string; stepKey?: string | null };
+  openGate?: { stageKey: string; location: string; title: string };
+  experimentDesignAside?: ExperimentDesignAsideState | null;
+  onExperimentDesignViewChange?(view: ExperimentDesignViewKey): void;
+  executionAside?: {
+    model: ExecutionModel;
+    view: ExecutionView;
+    live: boolean;
+    awaitingAccept?: boolean;
+    onViewChange(view: ExecutionView): void;
+  } | null;
 }) {
   const stage = state.currentStageKey ? state.stages[state.currentStageKey] : undefined;
   const step = stage?.plan.steps.find((s) => s.id === stage.currentStepId);
   const ended = state.completed || state.lifecycle === "failed";
-  const active = ended || state.gate ? null : (state.message?.actor ?? step?.actor ?? null);
+  const experimentDesignActivity = useExperimentDesignActivity(state.runId);
+  const currentDatasetActivity = dataset?.progress[dataset.current];
+  const activeDesignRole = (() => {
+    if (platformStage?.stageKey !== "experiment_design" || !experimentDesignAside) return null;
+    if (experimentDesignAside.status?.toUpperCase() !== "RUNNING" || experimentDesignAside.openGate) return null;
+    const actor = [...experimentDesignAside.tasks].reverse().find((task) => task.actor && task.actor !== "you")?.actor;
+    return actor && actor in AGENTS ? (actor as AgentRole) : null;
+  })();
+  const active = dataset
+    ? dataset.status === "RUNNING" && !dataset.gate && (!datasetScreen || datasetScreen === dataset.current)
+      ? currentDatasetActivity
+        ? (datasetActor(currentDatasetActivity).role ?? screenPrimaryRole(dataset.current))
+        : screenPrimaryRole(dataset.current)
+      : null
+    : platformStage && platformStage.stageKey !== "hypothesis"
+      ? activeDesignRole
+      : ended || state.gate
+        ? null
+        : (state.message?.actor ?? step?.actor ?? null);
+  const limitedStage = platformStage && platformStage.stageKey !== "hypothesis" && !dataset;
+  const activityCount = dataset
+    ? curatedDatasetActivity(dataset).length
+    : limitedStage && platformStage?.stageKey === "experiment_design"
+      ? experimentDesignActivity.items.length
+      : limitedStage && platformStage?.stageKey === "execution"
+        ? (executionAside?.model.stageEvents.length ?? 0)
+        : limitedStage
+          ? null
+          : state.feed.length;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Team active={active === "code" ? null : active} />
+      <Team active={active === "code" ? null : active} includeSteward={Boolean(dataset)} />
       <Tabs defaultValue="now" className="min-h-0 flex-1 gap-0">
         <TabsList variant="line" className="w-full justify-start border-b px-3">
           <TabsTrigger value="now" className="flex-none">
@@ -466,25 +576,67 @@ export function RunAside({
           <TabsTrigger value="activity" className="flex-none">
             Activity
             <motion.span
-              key={state.feed.length}
-              initial={{ scale: 1.3 }}
+              key={activityCount ?? "unavailable"}
+              initial={platformStage?.stageKey === "execution" ? false : { scale: 1.3 }}
               animate={{ scale: 1 }}
+              transition={{ duration: platformStage?.stageKey === "execution" ? 0 : 0.2 }}
               className="rounded-full bg-muted px-1.5 font-mono font-semibold text-[10.5px] text-muted-foreground"
             >
-              {state.feed.length}
+              {activityCount ?? "—"}
             </motion.span>
           </TabsTrigger>
         </TabsList>
         <TabsContent value="now" className="min-h-0 overflow-y-auto">
           <div className="flex flex-col gap-3.5 p-3.5">
-            <NowCard state={state} holding={holding} onContinue={onContinue} typing={typing} />
-            <Steps state={state} />
-            <NextStop state={state} />
-            <Rules state={state} />
+            {dataset ? (
+              <DatasetNowCard
+                state={dataset}
+                screenKey={datasetScreen}
+                stepStatus={datasetStepStatus}
+                mode={datasetMode}
+                onSelectScreen={onDatasetScreenSelect}
+              />
+            ) : platformStage?.stageKey === "experiment_design" && experimentDesignAside ? (
+              <ExperimentDesignNowCard
+                state={experimentDesignAside}
+                onViewChange={onExperimentDesignViewChange ?? (() => undefined)}
+              />
+            ) : platformStage?.stageKey === "execution" && executionAside ? (
+              <ExecutionNowTasks {...executionAside} />
+            ) : limitedStage && platformStage ? (
+              <PlatformNowCard
+                stageKey={platformStage.stageKey}
+                status={platformStage.status}
+                stepKey={platformStage.stepKey}
+              />
+            ) : (
+              <>
+                <NowCard state={state} holding={holding} onContinue={onContinue} typing={typing} />
+                <Steps state={state} />
+                <NextStop state={state} />
+                <Rules state={state} />
+              </>
+            )}
+            {platformStage && openGate && openGate.stageKey !== platformStage.stageKey && (
+              <OpenGateNotice gate={openGate} />
+            )}
           </div>
         </TabsContent>
         <TabsContent value="activity" className="min-h-0 overflow-y-auto p-3.5">
-          <Activity state={state} />
+          {dataset ? (
+            <DatasetActivity state={dataset} />
+          ) : limitedStage && platformStage?.stageKey === "experiment_design" ? (
+            <ExperimentDesignActivityList {...experimentDesignActivity} />
+          ) : limitedStage && platformStage?.stageKey === "execution" && executionAside ? (
+            <ExecutionActivity model={executionAside.model} live={executionAside.live} />
+          ) : limitedStage && platformStage ? (
+            <p className="text-muted-foreground text-xs">
+              Detailed activity for {PLATFORM_STAGE_LABELS[platformStage.stageKey] ?? platformStage.stageKey} is not
+              exposed in this frontend yet.
+            </p>
+          ) : (
+            <Activity state={state} />
+          )}
         </TabsContent>
       </Tabs>
     </div>

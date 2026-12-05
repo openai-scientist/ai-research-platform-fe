@@ -4,14 +4,15 @@ import { cn } from "cn";
 import { Download } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
+import { useDatasetVersionUsageQuery, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { formatSize, timeAgo } from "./dataset-format";
+import { VersionHash, VersionRuns, VersionUploader } from "./dataset-version-integrity";
 import { LoadMore } from "./workspace-ui";
 
 /** What changed from the version before: rows gained or lost, columns added or dropped. */
@@ -56,19 +57,21 @@ export function DatasetHistory({
 }) {
   const query = useInfiniteDatasetVersions(projectId, dataset.id, { enabled: open });
   const versions = query.versions;
+  const usage = useDatasetVersionUsageQuery(projectId, dataset.id, { enabled: open });
+  const usageOf = (id: string) => usage.data?.data.find((item) => item.version_id === id);
   const latestId = dataset.latest_version?.id;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full gap-0 p-0 sm:max-w-md">
-        <SheetHeader className="border-b px-5 py-4">
-          <SheetTitle>Version history</SheetTitle>
-          <SheetDescription>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[85dvh] min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+        <DialogHeader className="border-b px-5 py-4 pr-12">
+          <DialogTitle>Version history</DialogTitle>
+          <DialogDescription>
             {dataset.latest_version
               ? `${dataset.latest_version.version_number} ${dataset.latest_version.version_number === 1 ? "version" : "versions"} of ${dataset.name}. Older versions are kept, so past research runs stay traceable.`
               : dataset.name}
-          </SheetDescription>
-        </SheetHeader>
+          </DialogDescription>
+        </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
           {query.isPending && (
             <div className="flex flex-col gap-2 p-2">
@@ -138,6 +141,13 @@ export function DatasetHistory({
                         {version.row_count.toLocaleString("en-US")} rows · {version.column_names.length} columns ·{" "}
                         {formatSize(version.size_bytes)}
                       </p>
+                      <VersionUploader
+                        projectId={projectId}
+                        userId={version.created_by_user_id}
+                        createdAt={version.created_at}
+                      />
+                      <VersionHash hash={version.sha256} />
+                      <VersionRuns projectId={projectId} usage={usageOf(version.id)} />
                       {delta.length > 0 && (
                         <ul className="mt-0.5 flex flex-wrap gap-1" aria-label="Changes from the version before">
                           {delta.map((item) => (
@@ -181,7 +191,7 @@ export function DatasetHistory({
           </ol>
           <LoadMore visible={Boolean(query.hasNextPage)} pending={query.isFetching} onClick={query.loadMore} />
         </div>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }

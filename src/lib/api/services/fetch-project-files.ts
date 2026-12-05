@@ -4,7 +4,7 @@ import apiService from "../core";
 import { projectPath, requestDownload } from "../request";
 import type { FileDownload, ListParams } from "../types";
 
-export type ProjectFileKind = "pdf" | "csv" | "excel";
+export type ProjectFileKind = "pdf" | "docx" | "text" | "csv" | "excel";
 
 export interface ProjectFileItem {
   id: string;
@@ -21,6 +21,7 @@ export interface ProjectFileItem {
 export interface ProjectFileListParams extends ListParams {
   q?: string;
   kind?: ProjectFileKind;
+  documentation_only?: boolean;
 }
 
 export type ProjectFileListResponse = ApiResult<ProjectFileItem[]>;

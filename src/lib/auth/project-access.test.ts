@@ -5,6 +5,7 @@ import { ProjectRole, ProjectStatus } from "@/types/enums";
 import {
   ASSIGNABLE_PROJECT_ROLES,
   canManageProjectMember,
+  getLeaveProjectBlock,
   getProjectAccess,
   isAssignableProjectRole,
 } from "./project-access";
@@ -22,6 +23,7 @@ describe("project access follows the project's membership", () => {
       canWrite,
       canManage,
       canAccessSettings: role === ProjectRole.ProjectManager,
+      canViewActivity: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     });
   });
 
@@ -31,6 +33,7 @@ describe("project access follows the project's membership", () => {
       canWrite: false,
       canManage: false,
       canAccessSettings: role === ProjectRole.ProjectManager,
+      canViewActivity: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     });
   });
 
@@ -38,6 +41,7 @@ describe("project access follows the project's membership", () => {
     expect(getProjectAccess("platform_admin" as ProjectRole, ProjectStatus.Draft)).toEqual({
       canRead: false,
       canAccessSettings: false,
+      canViewActivity: false,
       canWrite: false,
       canManage: false,
     });
@@ -79,5 +83,34 @@ describe("only Researcher and Reviewer can be assigned", () => {
         { user_id: "member", role: ProjectRole.Researcher },
       ),
     ).toBe(false);
+  });
+});
+
+describe("the activity log is for people who do the work", () => {
+  it.each([
+    [ProjectRole.ProjectManager, true],
+    [ProjectRole.Researcher, true],
+    [ProjectRole.Reviewer, false],
+    [null, false],
+  ] as const)("%s may view it: %s", (role, allowed) => {
+    expect(getProjectAccess(role, ProjectStatus.Researching).canViewActivity).toBe(allowed);
+    expect(getProjectAccess(role, ProjectStatus.Archived).canViewActivity).toBe(allowed);
+  });
+});
+
+describe("who may leave a project", () => {
+  const project = { owner_user_id: "owner" };
+
+  it("blocks the owner", () => {
+    expect(getLeaveProjectBlock(project, { user_id: "owner", role: ProjectRole.ProjectManager }, 2)).toMatch(/own/);
+  });
+
+  it("blocks the only Project Manager but not one of two", () => {
+    expect(getLeaveProjectBlock(project, { user_id: "pm", role: ProjectRole.ProjectManager }, 1)).toMatch(/only/);
+    expect(getLeaveProjectBlock(project, { user_id: "pm", role: ProjectRole.ProjectManager }, 2)).toBeNull();
+  });
+
+  it.each([ProjectRole.Researcher, ProjectRole.Reviewer])("lets a %s leave", (role) => {
+    expect(getLeaveProjectBlock(project, { user_id: "someone", role }, 1)).toBeNull();
   });
 });

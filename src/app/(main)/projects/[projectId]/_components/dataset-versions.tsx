@@ -1,14 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { cn } from "cn";
+import { Eye, EyeOff } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useCreateDatasetVersionMutation } from "@/hooks/use-datasets-query";
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
+import { describeDatasetFileTypes } from "@/lib/dataset-file";
 
 import { CsvFileInput } from "./csv-file-input";
 import { DatasetCsvPreview } from "./dataset-csv-preview";
@@ -58,7 +60,8 @@ export function UploadVersionButton({ dataset, projectId }: { dataset: DatasetIt
             types={fileTypes.types}
           />
           <FieldDescription>
-            {fileTypes.types.join(" or ")} with a header row, up to 50 MiB. Excel uses the first sheet.
+            {describeDatasetFileTypes(fileTypes.types)} files with a header row, up to 50 MiB. Excel uses the first
+            sheet.
           </FieldDescription>
         </Field>
       </FieldGroup>
@@ -78,6 +81,12 @@ export function DatasetPreview({
   version: DatasetVersionItem | null;
   onShowLatest: () => void;
 }) {
+  // Personal data stays hidden until asked for, and again for each version.
+  const [revealed, setRevealed] = useState(false);
+  const [maskingAvailable, setMaskingAvailable] = useState(false);
+  const versionId = version?.id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: switching to another version hides personal data again.
+  useEffect(() => setRevealed(false), [versionId]);
   if (!version)
     return <ListState pending={false} failed={false} empty title="Dataset versions" retry={() => undefined} />;
   const older = version.id !== dataset.latest_version?.id;
@@ -97,11 +106,30 @@ export function DatasetPreview({
               : ` · first 100 rows and 50 columns of v${version.version_number}`}
           </span>
         </span>
-        {older && (
-          <Button variant="outline" size="sm" className="ml-auto h-7" onClick={onShowLatest}>
-            Back to latest (v{dataset.latest_version?.version_number})
-          </Button>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {maskingAvailable && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7"
+              aria-pressed={revealed}
+              title={
+                revealed
+                  ? "Showing the original values. This view is recorded."
+                  : "Personal data is hidden here; downloads hold the original."
+              }
+              onClick={() => setRevealed((value) => !value)}
+            >
+              {revealed ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
+              {revealed ? "Hide personal data" : "Show personal data"}
+            </Button>
+          )}
+          {older && (
+            <Button variant="outline" size="sm" className="h-7" onClick={onShowLatest}>
+              Back to latest (v{dataset.latest_version?.version_number})
+            </Button>
+          )}
+        </div>
       </div>
       <DatasetCsvPreview
         key={version.id}
@@ -110,6 +138,8 @@ export function DatasetPreview({
         version={version}
         inline
         note={false}
+        revealed={revealed}
+        onMaskingAvailable={setMaskingAvailable}
       />
     </section>
   );

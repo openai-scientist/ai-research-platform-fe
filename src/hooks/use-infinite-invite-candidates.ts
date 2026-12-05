@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo } from "react";
 
-import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, keepPreviousData, useQueryClient } from "@tanstack/react-query";
 
 import { type InfinitePageResult, toInfinitePage } from "@/lib/api/infinite-pagination";
 import { fetchMembers, type InviteCandidate, type InviteCandidateParams } from "@/lib/api/services/fetch-members";
@@ -25,6 +25,8 @@ export function useInfiniteInviteCandidates(projectId: string, q: string, onAcce
     enabled: valid && !live.ended,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
+    // A new search keeps the last list on screen until its own arrives, instead of blanking it.
+    placeholderData: keepPreviousData,
   });
   const refetch = query.refetch;
   useEffect(() => {

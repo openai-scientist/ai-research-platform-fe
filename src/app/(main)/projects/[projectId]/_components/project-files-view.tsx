@@ -2,13 +2,19 @@
 
 import { cn } from "cn";
 import { format } from "date-fns";
-import { FileSpreadsheet, FileText } from "lucide-react";
+import { FileCode2, FileSpreadsheet, FileText } from "lucide-react";
 
-import { FileCardsSkeleton, ListRowsSkeleton } from "@/app/(main)/_components/content-skeletons";
+import { FileCardsSkeleton } from "@/app/(main)/_components/content-skeletons";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useMembersQuery } from "@/hooks/use-members-query";
 import type { ProjectFileItem, ProjectFileKind } from "@/lib/api/services/fetch-project-files";
+import { resolveAvatarUrl } from "@/lib/auth/avatar";
+import { getInitials } from "@/lib/utils";
 
+import { RoleBadge } from "./member-badges";
 import { ProjectFileActions } from "./project-file-actions";
 
 const FILE_TYPES = {
@@ -16,23 +22,35 @@ const FILE_TYPES = {
     label: "PDF",
     icon: FileText,
     iconClassName: "text-red-600 dark:text-red-400",
-    previewClassName: "bg-red-500/5",
+    chipClassName: "bg-red-500/10",
+  },
+  docx: {
+    label: "Word",
+    icon: FileText,
+    iconClassName: "text-indigo-600 dark:text-indigo-400",
+    chipClassName: "bg-indigo-500/10",
+  },
+  text: {
+    label: "Text",
+    icon: FileCode2,
+    iconClassName: "text-amber-600 dark:text-amber-400",
+    chipClassName: "bg-amber-500/10",
   },
   csv: {
     label: "CSV",
     icon: FileSpreadsheet,
     iconClassName: "text-blue-600 dark:text-blue-400",
-    previewClassName: "bg-blue-500/5",
+    chipClassName: "bg-blue-500/10",
   },
   excel: {
     label: "Excel",
     icon: FileSpreadsheet,
     iconClassName: "text-green-600 dark:text-green-400",
-    previewClassName: "bg-green-500/5",
+    chipClassName: "bg-green-500/10",
   },
 } satisfies Record<
   ProjectFileKind,
-  { label: string; icon: typeof FileText; iconClassName: string; previewClassName: string }
+  { label: string; icon: typeof FileText; iconClassName: string; chipClassName: string }
 >;
 
 function formatFileSize(bytes: number): string {
@@ -42,6 +60,7 @@ function formatFileSize(bytes: number): string {
   return `${value.toLocaleString("en-US", { maximumFractionDigits: 1 })} ${megabytes ? "MiB" : "KiB"}`;
 }
 
+/** The project's documents as a table, the same shape as the dataset library. */
 export function ProjectFilesView({
   projectId,
   files,
@@ -57,22 +76,25 @@ export function ProjectFilesView({
   pending: boolean;
   onPreview: (file: ProjectFileItem, trigger: HTMLElement | null) => void;
 }) {
-  const gridClassName = "grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4";
-
-  if (pending) {
-    return view === "grid" ? (
-      <FileCardsSkeleton label="Loading documents" />
-    ) : (
-      <ListRowsSkeleton rows={4} label="Loading documents" />
-    );
-  }
+  const members = useMembersQuery(projectId);
+  const uploaderOf = (file: ProjectFileItem) =>
+    members.data?.data.find((item) => item.user_id === file.created_by_user_id);
 
   if (view === "grid") {
+    if (pending) {
+      return (
+        <div>
+          <FileCardsSkeleton label="Loading documents" />
+        </div>
+      );
+    }
     return (
-      <div className={gridClassName}>
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {files.map((file) => {
-          const fileType = FILE_TYPES[file.kind];
+          const fileType = FILE_TYPES[file.kind] ?? FILE_TYPES.text;
           const FileIcon = fileType.icon;
+          const member = uploaderOf(file);
+          const name = member ? (member.display_name ?? member.email) : null;
           return (
             <Card key={file.id} size="sm" className="min-w-0">
               <CardContent>
@@ -81,7 +103,7 @@ export function ProjectFilesView({
                   className={cn(
                     "relative flex h-36 w-full cursor-pointer items-center justify-center rounded-lg outline-none",
                     "transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring",
-                    fileType.previewClassName,
+                    fileType.chipClassName,
                   )}
                   aria-label={`Preview ${file.filename}`}
                   title={`Preview ${file.filename}`}
@@ -105,8 +127,22 @@ export function ProjectFilesView({
                     {file.filename}
                   </button>
                 </CardTitle>
-                <CardDescription className="truncate">
-                  Uploaded <time dateTime={file.created_at}>{format(new Date(file.created_at), "MMM d, yyyy")}</time>
+                <CardDescription className="flex min-w-0 items-center gap-2">
+                  {member && name && (
+                    <Avatar className="size-6 shrink-0" title={`${name} · ${member.email}`}>
+                      <AvatarImage src={resolveAvatarUrl(member.avatar_url)} alt="" crossOrigin="use-credentials" />
+                      <AvatarFallback className="text-[9px]">{getInitials(name)}</AvatarFallback>
+                    </Avatar>
+                  )}
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate">{name ?? "Unknown member"}</span>
+                    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+                      {member && <RoleBadge role={member.role} className="h-4 px-1.5 text-[10px]" />}
+                      <time dateTime={file.created_at} className="whitespace-nowrap">
+                        {format(new Date(file.created_at), "MMM d, yyyy")}
+                      </time>
+                    </span>
+                  </span>
                 </CardDescription>
                 <CardAction>
                   <ProjectFileActions
@@ -125,61 +161,102 @@ export function ProjectFilesView({
   }
 
   return (
-    <Table className="table-fixed">
+    <Table className="[&_td]:px-3 [&_th]:px-3">
       <TableHeader>
-        <TableRow>
-          <TableHead className="pl-0">Filename</TableHead>
+        <TableRow className="hover:bg-transparent">
+          <TableHead className="pl-4">Name</TableHead>
+          <TableHead className="hidden w-56 xl:table-cell">Uploaded by</TableHead>
           <TableHead className="hidden w-20 sm:table-cell">Type</TableHead>
-          <TableHead className="hidden w-36 md:table-cell">Uploaded</TableHead>
-          <TableHead className="hidden w-24 sm:table-cell">Size</TableHead>
-          <TableHead className="w-12">
+          <TableHead className="hidden w-24 md:table-cell">Size</TableHead>
+          <TableHead className="hidden w-32 md:table-cell">Uploaded</TableHead>
+          <TableHead className="w-14 pr-4 text-right">
             <span className="sr-only">Actions</span>
           </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
-        {files.map((file) => {
-          const fileType = FILE_TYPES[file.kind];
-          const FileIcon = fileType.icon;
-          return (
-            <TableRow key={file.id}>
-              <TableCell className="pl-0">
-                <div className="flex min-w-0 items-center gap-3">
-                  <FileIcon className={cn("size-5 shrink-0", fileType.iconClassName)} aria-hidden="true" />
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <button
-                      type="button"
-                      className="cursor-pointer truncate text-left font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                      title={file.filename}
-                      aria-label={`Preview ${file.filename}`}
-                      onClick={(event) => onPreview(file, event.currentTarget)}
-                    >
-                      {file.filename}
-                    </button>
-                    <span className="text-muted-foreground text-xs sm:hidden">
-                      {fileType.label} · {formatFileSize(file.size_bytes)}
-                    </span>
-                  </div>
-                </div>
-              </TableCell>
-              <TableCell className={cn("hidden sm:table-cell", fileType.iconClassName)}>{fileType.label}</TableCell>
-              <TableCell className="hidden text-muted-foreground md:table-cell">
-                <time dateTime={file.created_at}>{format(new Date(file.created_at), "MMM d, yyyy")}</time>
-              </TableCell>
-              <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">
-                {formatFileSize(file.size_bytes)}
-              </TableCell>
-              <TableCell>
-                <ProjectFileActions
-                  projectId={projectId}
-                  file={file}
-                  canWrite={canWrite}
-                  onPreview={(trigger) => onPreview(file, trigger)}
-                />
+        {pending &&
+          [0, 1, 2, 3].map((i) => (
+            <TableRow key={i} className="hover:bg-transparent">
+              <TableCell colSpan={6}>
+                <Skeleton className="h-8 w-full" />
               </TableCell>
             </TableRow>
-          );
-        })}
+          ))}
+        {!pending &&
+          files.map((file) => {
+            const fileType = FILE_TYPES[file.kind] ?? FILE_TYPES.text;
+            const FileIcon = fileType.icon;
+            const member = uploaderOf(file);
+            const name = member ? (member.display_name ?? member.email) : null;
+            return (
+              <TableRow key={file.id}>
+                <TableCell className="max-w-0 pl-4">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className={cn("grid size-8 shrink-0 place-items-center rounded-md", fileType.chipClassName)}>
+                      <FileIcon className={cn("size-4", fileType.iconClassName)} aria-hidden="true" />
+                    </span>
+                    <div className="flex min-w-0 flex-col">
+                      <button
+                        type="button"
+                        className="cursor-pointer truncate text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                        title={file.filename}
+                        aria-label={`Preview ${file.filename}`}
+                        onClick={(event) => onPreview(file, event.currentTarget)}
+                      >
+                        {file.filename}
+                      </button>
+                      <span className="truncate text-muted-foreground text-xs md:hidden">
+                        {fileType.label} · {formatFileSize(file.size_bytes)}
+                        {name ? ` · by ${name}` : ""}
+                      </span>
+                      {name && (
+                        <span className="hidden truncate text-muted-foreground text-xs md:block xl:hidden">
+                          by {name}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </TableCell>
+                <TableCell className="hidden xl:table-cell">
+                  {member && name ? (
+                    <div className="flex min-w-0 items-center gap-2.5" title={`${name} · ${member.email}`}>
+                      <Avatar className="size-8 shrink-0">
+                        <AvatarImage src={resolveAvatarUrl(member.avatar_url)} alt="" crossOrigin="use-credentials" />
+                        <AvatarFallback className="text-[10px]">{getInitials(name)}</AvatarFallback>
+                      </Avatar>
+                      <div className="flex min-w-0 flex-col items-start gap-0.5">
+                        <span className="max-w-full truncate text-sm">{name}</span>
+                        <RoleBadge role={member.role} className="h-4 px-1.5 text-[10px]" />
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
+                </TableCell>
+                <TableCell className={cn("hidden sm:table-cell", fileType.iconClassName)}>{fileType.label}</TableCell>
+                <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">
+                  {formatFileSize(file.size_bytes)}
+                </TableCell>
+                <TableCell
+                  className="hidden text-muted-foreground md:table-cell"
+                  title={new Date(file.created_at).toLocaleString("en-US")}
+                >
+                  <time dateTime={file.created_at}>{format(new Date(file.created_at), "MMM d, yyyy")}</time>
+                </TableCell>
+                <TableCell className="pr-4">
+                  <div className="flex justify-end">
+                    <ProjectFileActions
+                      projectId={projectId}
+                      file={file}
+                      canWrite={canWrite}
+                      onPreview={(trigger) => onPreview(file, trigger)}
+                    />
+                  </div>
+                </TableCell>
+              </TableRow>
+            );
+          })}
       </TableBody>
     </Table>
   );

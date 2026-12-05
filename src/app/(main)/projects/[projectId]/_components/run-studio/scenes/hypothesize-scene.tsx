@@ -39,8 +39,16 @@ import { useReveal, useWorkspace } from "../workspace-context";
 import { DebateBoard, FLAW, SEVERITY, STANCE, STANCE_ORDER } from "./debate-board";
 import { threadsOf, VERDICT_THREAD } from "./debate-positions";
 import { bySeverity, FINDING_SEVERITY, findingTarget } from "./findings";
+import {
+  HarnessActivityFeed,
+  HarnessCheckStrip,
+  LiveProposalsPane,
+  parseHarnessCheckReason,
+} from "./harness-live-panel";
+import { LogosHypothesisOutput, useLogosHypothesisArtifacts } from "./logos-hypothesis-artifacts";
 import { RevisionPanel } from "./revision-panel";
 import { Bone, Pane, Placeholder, SceneNote, Strike } from "./scene-ui";
+import { RunningBar, ScanSweep } from "./stage-live-ui";
 
 const LANES: { agent: AgentRole; asks: string }[] = [
   { agent: "theorist", asks: "Proposes claims from the gaps" },
@@ -954,6 +962,80 @@ function HypothesisCard({
   );
 }
 
+function DraftingHypothesisSlot({
+  nextIndex,
+  check,
+  actor,
+  statusLine,
+}: {
+  nextIndex: number;
+  check: HypothesizeContent["checks"][number];
+  actor: AgentRole;
+  statusLine?: string;
+}) {
+  const parsed = parseHarnessCheckReason(check.key, check.reason);
+  const agentMeta = AGENTS[actor] ?? AGENTS.theorist;
+  const parts = ["The claim", "Why it's new", "Why it should hold", "Wrong if"] as const;
+  return (
+    <motion.article
+      data-cursor="drafting-slot"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+      className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-dashed border-sky-500/40 bg-card/70 p-4"
+    >
+      <ScanSweep active accent="indigo" />
+      <header className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex h-5 items-center rounded-md bg-sky-500/15 px-1.5 font-mono font-semibold text-[11px] text-sky-800 dark:text-sky-300">
+          H{nextIndex}
+        </span>
+        <span className="font-medium text-sm">{check.label}</span>
+        <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-sky-500/12 px-2 py-0.5 font-medium text-[11px] text-sky-700 dark:text-sky-300">
+          <PulseDot className="bg-sky-500" />
+          Drafting
+        </span>
+      </header>
+      <div className="flex items-start gap-2 text-xs">
+        <AgentAvatar agent={actor} size="sm" className="mt-0.5 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="leading-relaxed text-muted-foreground">
+            <b className={cn("font-medium", agentMeta.text)}>{agentMeta.name}</b>{" "}
+            {(parsed.summary?.trim() ? parsed.summary : null) ??
+              (statusLine?.trim() ? statusLine : null) ??
+              "Synthesizing evidence into the next testable hypothesis."}
+          </p>
+          {parsed.metrics.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {parsed.metrics.map((metric) => (
+                <span
+                  key={metric}
+                  className="rounded-md bg-muted/70 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/85"
+                >
+                  {metric}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      <RunningBar active accent="indigo" />
+      <ol className="flex flex-col gap-2.5 pt-1" aria-label="Hypothesis fields being drafted">
+        {parts.map((label, idx) => (
+          <li key={label} className="grid grid-cols-[18px_minmax(0,1fr)] items-start gap-2.5">
+            <span className="grid size-[18px] place-items-center rounded-full bg-muted font-mono text-[10px] text-muted-foreground">
+              {idx + 1}
+            </span>
+            <div className="flex min-w-0 flex-col gap-1 pt-0.5">
+              <span className="text-[11px] text-muted-foreground">{label}</span>
+              <Bone active={idx === 0} className={idx === 0 ? "w-5/6" : idx === 3 ? "w-2/3" : "w-3/4"} />
+            </div>
+          </li>
+        ))}
+      </ol>
+    </motion.article>
+  );
+}
+
 export function HypothesizeScene({
   data,
   tensions,
@@ -976,9 +1058,16 @@ export function HypothesizeScene({
   const scene = useRef<HTMLDivElement>(null);
   const draftsRef = useRef<HTMLDivElement>(null);
   const debateEnd = useRef<HTMLDivElement>(null);
-  const { dropMode, dropped, toggleDrop, state } = useWorkspace();
+  const { dropMode, dropped, toggleDrop, state, session } = useWorkspace();
   // The set is edited on the latest round, also while the run waits on the map.
   const latest = state.stageOrder.findLast((k) => state.stages[k]?.content.stage === "hypothesize");
+  const currentWorkflow = session.pipeline && !state.plan.some((stage) => stage.stage === "map");
+  const hypothesisStatus = session.pipelineStages?.hypothesis;
+  const artifacts = useLogosHypothesisArtifacts(
+    session.projectId,
+    session.runId,
+    currentWorkflow && ["COMPLETED", "ACCEPTED"].includes(hypothesisStatus ?? ""),
+  );
   const editing = dropMode && (live || (state.gate?.kind === "hypotheses" && stageKey === latest));
   const keepable = editing && state.gate?.kind === "hypotheses" ? (state.gate.keepable ?? []) : [];
   const notes = decisions.filter((d) => d.stageKey === stageKey);
@@ -986,7 +1075,7 @@ export function HypothesizeScene({
   const set = drafts.filter((d) => d.selected);
   const settled = new Set(drafts.flatMap((d) => d.hypothesis.tension_ids ?? []));
   // Open only once every hypothesis is written: a tension is not open while the next one may still settle it.
-  const writing = live && (step === "debate" || step === "write");
+  const writing = live && (step === "debate" || step === "write" || step === "develop");
   const openTensions = writing || !drafts.length ? [] : tensions.filter((t) => t.id && !settled.has(t.id));
   const seenDrafts = useRef(drafts.length);
   const firstFresh = live ? seenDrafts.current : drafts.length;
@@ -1022,7 +1111,7 @@ export function HypothesizeScene({
     target = `h:${set[set.length - 1].hypothesis.id}`;
   }
   const findings = data.findings;
-  const reviewing = live && step === "review";
+  const reviewing = live && (step === "review" || step === "independent_review");
   if (reviewing) {
     agent = "reviewer";
     const last = findings[findings.length - 1];
@@ -1042,6 +1131,89 @@ export function HypothesizeScene({
       el?.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
     });
   };
+
+  const currentPublishedStage = currentWorkflow && stageKey === latest;
+  const hasHarness = data.proposals.length > 0 || data.activities.length > 0 || data.checks.length > 0;
+  const publishedReady = ["COMPLETED", "ACCEPTED"].includes(hypothesisStatus ?? "");
+  const openDraftCheck =
+    live && !reviewing
+      ? (data.checks.find(
+          (item) =>
+            item.state !== "green" &&
+            item.state !== "not_applicable" &&
+            (item.key === "literature_hypotheses" || item.key.includes("data") || item.key === "hypotheses"),
+        ) ?? data.checks.find((item) => item.state !== "green" && item.state !== "not_applicable"))
+      : undefined;
+  const latestActivity = data.activities.at(-1);
+  const activeThinkingActor: AgentRole =
+    state.message?.actor ?? latestActivity?.actor ?? (openDraftCheck?.key.includes("data") ? "methodologist" : agent);
+  const activeThinkingLine =
+    state.message?.text ||
+    (openDraftCheck ? parseHarnessCheckReason(openDraftCheck.key, openDraftCheck.reason).summary : "") ||
+    latestActivity?.detail ||
+    latestActivity?.title ||
+    "Developing and checking candidate hypotheses…";
+  const showLiveDraftSlot = Boolean(live && !reviewing && openDraftCheck && !publishedReady);
+  if (showLiveDraftSlot) {
+    agent = activeThinkingActor;
+    target = "drafting-slot";
+  }
+
+  if (currentPublishedStage && !data.order.length && !data.turns.length && (publishedReady || hasHarness)) {
+    return (
+      <div ref={scene} className="relative flex flex-col gap-4">
+        {publishedReady && (
+          <LogosHypothesisOutput
+            artifacts={artifacts.artifacts}
+            hasHypothesisArtifact={artifacts.hasHypothesisArtifact}
+            available={artifacts.available}
+            failed={artifacts.failed}
+            listFailed={artifacts.listFailed}
+            loading={artifacts.loading}
+            mode={session.interactionMode}
+          />
+        )}
+        {reviewing && !findings.length && (
+          <p
+            className={cn(
+              "flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm ring-1 ring-inset",
+              AGENTS.reviewer.soft,
+            )}
+            role="status"
+          >
+            <AgentAvatar agent="reviewer" />
+            <span className="min-w-0 flex-1">
+              <b className={cn("font-semibold", AGENTS.reviewer.text)}>Reviewer</b>{" "}
+              <span className="text-muted-foreground">
+                is checking each hypothesis: its conditions, statistics and the evidence behind it.
+              </span>
+            </span>
+            <WorkOrb step="review" />
+          </p>
+        )}
+        {showLiveDraftSlot && openDraftCheck && (
+          <DraftingHypothesisSlot
+            nextIndex={data.proposals.length + 1}
+            check={openDraftCheck}
+            actor={activeThinkingActor}
+            statusLine={activeThinkingLine}
+          />
+        )}
+        <LiveProposalsPane proposals={data.proposals} live={live} />
+        <HarnessCheckStrip checks={data.checks} live={live} />
+        <HarnessActivityFeed activities={data.activities} live={live} />
+        {notes.map((n) => (
+          <SceneNote
+            key={n.seq}
+            actor={n.actor}
+            title={n.actor === "you" ? "Your decision" : "PI decision"}
+            text={n.text}
+            note={n.note}
+          />
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div ref={scene} className="relative flex flex-col gap-4">
@@ -1137,7 +1309,7 @@ export function HypothesizeScene({
                   {!data.turns.length &&
                     Array.from({ length: FRAME_TURNS }, (_, i) => (
                       // biome-ignore lint/suspicious/noArrayIndexKey: turns not yet said have no ids
-                      <PendingTurn key={i} active={step === "debate"} />
+                      <PendingTurn key={i} active={step === "debate" || step === "develop"} />
                     ))}
                   {threads.map((thread) => (
                     <Thread
@@ -1168,7 +1340,7 @@ export function HypothesizeScene({
                     turns={data.turns}
                     live={live}
                     activeId={debating ? lastTurn?.about : undefined}
-                    pending={step === "debate"}
+                    pending={step === "debate" || step === "develop"}
                     outcome={(id) => <Outcome id={id} data={data} threadIds={threadIds} debating={false} quiet />}
                     onFocus={focusThread}
                   />
@@ -1183,9 +1355,9 @@ export function HypothesizeScene({
             </div>
           </MotionConfig>
         </Pane>
-      ) : (
+      ) : !currentWorkflow ? (
         <Placeholder>Three perspectives debate the gaps first</Placeholder>
-      )}
+      ) : null}
 
       <div ref={draftsRef} className="flex flex-col gap-3">
         {drafts.length > 0 && (
@@ -1291,6 +1463,14 @@ export function HypothesizeScene({
               onToggle={() => toggleDrop(draft.hypothesis.id)}
             />
           ))}
+          {showLiveDraftSlot && openDraftCheck && (
+            <DraftingHypothesisSlot
+              nextIndex={drafts.length + 1}
+              check={openDraftCheck}
+              actor={activeThinkingActor}
+              statusLine={activeThinkingLine}
+            />
+          )}
         </div>
         {!drafts.length && data.turns.length > 0 && (
           <Placeholder>What survives the debate is written as a hypothesis</Placeholder>
@@ -1313,12 +1493,25 @@ export function HypothesizeScene({
           note={n.note}
         />
       ))}
+      <HarnessCheckStrip checks={data.checks} live={live} />
+      <HarnessActivityFeed activities={data.activities} live={live} />
       <AgentCursor
         agent={live ? agent : null}
         container={scene}
         target={target}
         version={`${data.turns.length}-${drafts.length}-${checkedDrafts.length}-${set.length}-${findings.length}`}
       />
+      {currentPublishedStage && (artifacts.hasHypothesisArtifact || artifacts.loading || artifacts.listFailed) && (
+        <LogosHypothesisOutput
+          artifacts={artifacts.artifacts}
+          hasHypothesisArtifact={artifacts.hasHypothesisArtifact}
+          available={artifacts.available}
+          failed={artifacts.failed}
+          listFailed={artifacts.listFailed}
+          loading={artifacts.loading}
+          mode={session.interactionMode}
+        />
+      )}
     </div>
   );
 }

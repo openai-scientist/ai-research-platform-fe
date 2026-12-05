@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 
 import { LayoutGrid, Search, Table2, UserPlus, Users } from "lucide-react";
 
+import { PageNav, useFitPageSize, useServerPages } from "@/components/page-nav";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,16 +13,16 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useInfinityScroll } from "@/hooks/use-infinity-scroll";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { projectKeys } from "@/lib/api/query-keys";
-import { fetchMembers, type MemberListParams, type ProjectMemberItem } from "@/lib/api/services/fetch-members";
+import { fetchMembers, type ProjectMemberItem } from "@/lib/api/services/fetch-members";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { getInitials } from "@/lib/utils";
 import { ProjectStatus } from "@/types/enums";
 
 import { InviteMemberDialog } from "./invite-member-dialog";
+import { LeaveProjectButton } from "./leave-project";
 import { MemberDirectoryTable } from "./member-directory-table";
 import type { WorkspaceProps } from "./workspace-ui";
 
@@ -84,32 +85,37 @@ export function MemberDirectory({ project, userId, header }: WorkspaceProps & { 
     const timer = window.setTimeout(() => setQ(search.trim().slice(0, 120)), 300);
     return () => window.clearTimeout(timer);
   }, [search]);
-  const members = useInfinityScroll<ProjectMemberItem, MemberListParams>({
-    queryKey: projectKeys.memberLists(project.id),
-    fetchPage: (params, signal) => fetchMembers.getList(project.id, params, signal),
-    filters: { status: "active", q: q || undefined },
-    pageSize: 50,
+  const fit = useFitPageSize({ rowHeight: 64, chrome: 280 });
+  const filters = { status: "active" as const, q: q || undefined };
+  const { paged, query: members } = useServerPages<ProjectMemberItem>({
+    queryKey: [...projectKeys.memberLists(project.id), filters],
+    fetchPage: (page, signal) => fetchMembers.getList(project.id, { ...filters, ...page }, signal),
+    pageSize: fit.size,
+    resetKey: q,
   });
   const rank = (member: ProjectMemberItem) => {
     if (member.user_id === project.owner_user_id) return 0;
     return member.user_id === userId ? 1 : 2;
   };
-  const ordered = [...members.items].sort((left, right) => rank(left) - rank(right));
-  const total = members.totalItems;
+  const ordered = [...paged.rows].sort((left, right) => rank(left) - rank(right));
+  const total = paged.total;
   const countLabel = total === 1 ? "member" : "members";
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         {header}
-        {canInvite && (
-          <Button className="self-start" onClick={() => setInviteOpen(true)}>
-            <UserPlus data-icon="inline-start" />
-            Invite member
-          </Button>
-        )}
+        <div className="flex flex-wrap items-start gap-2">
+          {canInvite && (
+            <Button className="self-start" onClick={() => setInviteOpen(true)}>
+              <UserPlus data-icon="inline-start" />
+              Invite member
+            </Button>
+          )}
+          <LeaveProjectButton project={project} userId={userId} />
+        </div>
       </div>
-      <section aria-label="Project team" className="flex min-w-0 flex-col gap-4">
+      <section ref={fit.ref} aria-label="Project team" className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="font-medium text-muted-foreground text-sm" aria-live="polite">
             {total === null ? "Project team" : `${total} ${countLabel}`}
@@ -171,12 +177,12 @@ export function MemberDirectory({ project, userId, header }: WorkspaceProps & { 
             ))}
           </div>
         )}
-        {members.isError && !members.items.length && (
+        {members.isError && !paged.rows.length && (
           <Button variant="outline" className="self-start" onClick={() => void members.refetch()}>
             Reload members
           </Button>
         )}
-        {!members.isPending && !members.isError && !members.items.length && (
+        {!members.isPending && !members.isError && !paged.rows.length && (
           <Empty className="border">
             <EmptyHeader>
               <EmptyMedia variant="icon">
@@ -217,16 +223,7 @@ export function MemberDirectory({ project, userId, header }: WorkspaceProps & { 
             ))}
           </ul>
         )}
-        {members.hasNextPage && (
-          <Button
-            variant="outline"
-            className="self-center"
-            disabled={members.isFetchingNextPage}
-            onClick={() => void members.loadMore()}
-          >
-            {members.isFetchingNextPage ? "Loading…" : "Load more members"}
-          </Button>
-        )}
+        <PageNav paged={paged} noun="members" />
       </section>
       {inviteOpen && canInvite && invitationDefaults && (
         <InviteMemberDialog projectId={project.id} defaults={invitationDefaults} onClose={closeInvite} />

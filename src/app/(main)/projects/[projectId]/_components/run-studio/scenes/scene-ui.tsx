@@ -107,27 +107,55 @@ function decisionMark(text: string): { Icon: LucideIcon; tone: string } {
   return { Icon: CornerDownRight, tone: "text-muted-foreground" };
 }
 
+/** Remember texts already typed in this tab so revisiting a step shows them whole instead of retyping. */
+const completedTypedTexts = new Set<string>();
+
+function markTypedText(text: string) {
+  if (!text) return;
+  if (completedTypedTexts.size >= 1500) {
+    const oldest = completedTypedTexts.values().next().value;
+    if (oldest !== undefined) completedTypedTexts.delete(oldest);
+  }
+  completedTypedTexts.add(text);
+}
+
 /**
  * How many of `length` characters of `text` are shown: all of them at once, or counting up at `speed` a second while
  * live. The live view does not move to the next stage while text is still being typed.
  */
 export function useTyping(text: string, length: number, live: boolean, speed: number) {
-  const [shown, setShown] = useState(live ? 0 : length);
+  const alreadySeen = !live || length === 0 || completedTypedTexts.has(text);
+  const [shown, setShown] = useState(alreadySeen ? length : 0);
   useEffect(() => {
-    void text;
-    if (!live || typeof window === "undefined" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (
+      !live ||
+      length === 0 ||
+      completedTypedTexts.has(text) ||
+      typeof window === "undefined" ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      markTypedText(text);
       setShown(length);
       return;
     }
     const t0 = performance.now();
     let raf = 0;
+    let progressed = false;
     const step = (now: number) => {
       const next = Math.min(length, Math.round(((now - t0) / 1000) * speed));
+      if (next > 0) progressed = true;
       setShown(next);
-      if (next < length) raf = requestAnimationFrame(step);
+      if (next < length) {
+        raf = requestAnimationFrame(step);
+      } else {
+        markTypedText(text);
+      }
     };
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (progressed) markTypedText(text);
+    };
   }, [text, length, live, speed]);
   useBusy(live && shown < length);
   return shown;

@@ -4,19 +4,18 @@ import { useState } from "react";
 
 import { RefreshCw } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useApiQuery } from "@/hooks/use-api";
 import { workspaceKeys } from "@/lib/api/query-keys";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 
 import { SettingsSpending } from "./settings-system";
+import { BudgetMeter, RunTokens } from "./spending-charts";
 import { WorkspaceMonthPicker } from "./workspace-month-picker";
-import { formatWorkspaceMoney as money, workspaceMonth } from "./workspace-settings-format";
+import { workspaceMonth } from "./workspace-settings-format";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
 
 const BUDGET_LABELS = {
@@ -26,7 +25,8 @@ const BUDGET_LABELS = {
   uncapped: "No monthly limit",
   unknown: "Budget usage incomplete",
 };
-const tokens = (value: number | null) => (value === null ? "—" : value.toLocaleString("en-US"));
+const tokens = (value: number | null | undefined) =>
+  value === null || value === undefined ? "—" : value.toLocaleString("en-US");
 
 export function WorkspaceSpending({
   projectId,
@@ -53,7 +53,7 @@ export function WorkspaceSpending({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
             <h2 className="font-semibold text-lg">Usage overview</h2>
-            <p className="text-muted-foreground text-sm">Model costs in USD · {usage?.timezone ?? timezone}</p>
+            <p className="text-muted-foreground text-sm">Model usage in tokens · {usage?.timezone ?? timezone}</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <WorkspaceMonthPicker
@@ -79,22 +79,17 @@ export function WorkspaceSpending({
         ) : (
           <>
             {usage.coverage.status !== "complete" && (
-              <div className="flex flex-col items-start gap-2">
-                <Badge variant="outline">
-                  {usage.coverage.status === "partial" ? "Incomplete usage" : "Usage unavailable"}
-                </Badge>
-                <p className="max-w-prose text-muted-foreground text-sm">
-                  {usage.coverage.status === "partial"
-                    ? "Some costs are not recorded or priced yet. Reported spending is a minimum, and remaining budget cannot be determined."
-                    : "No usage records are available for this month. Costs before the ledger was enabled are not reconstructed."}
-                </p>
-              </div>
+              <p className="max-w-prose text-muted-foreground text-sm">
+                {usage.coverage.status === "partial"
+                  ? "Some usage is not recorded yet, so totals are a minimum."
+                  : "No usage records are available for this month."}
+              </p>
             )}
             <div className="grid gap-4 sm:grid-cols-3">
               {[
                 {
-                  label: usage.coverage.status === "partial" ? "Recorded spending (minimum)" : "Spent this month",
-                  value: money(usage.totals.spent),
+                  label: usage.coverage.status === "partial" ? "Recorded tokens (minimum)" : "Tokens used this month",
+                  value: tokens(usage.totals.tokens),
                   hint:
                     usage.totals.run_count === null
                       ? "Run count unavailable"
@@ -102,20 +97,13 @@ export function WorkspaceSpending({
                 },
                 {
                   label: "Budget remaining",
-                  value: money(budget?.remaining ?? null),
-                  hint: !budget
-                    ? "No historical budget snapshot"
-                    : !budget.capped
-                      ? "No monthly limit set"
-                      : `Limit: ${money(budget.limit)}`,
+                  value: tokens(budget?.remaining ?? null),
+                  hint: budget?.capped ? "" : "No monthly limit set",
                 },
                 {
-                  label: "Average per run",
-                  value: money(usage.totals.average_cost_per_run),
-                  hint:
-                    usage.coverage.status === "partial"
-                      ? "Based on recorded costs only"
-                      : "Runs with recorded model usage",
+                  label: "Average tokens per run",
+                  value: tokens(usage.totals.average_tokens_per_run),
+                  hint: "",
                 },
               ].map((metric) => (
                 <Card key={metric.label}>
@@ -126,57 +114,23 @@ export function WorkspaceSpending({
                     </CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <p className="text-muted-foreground text-xs">{metric.hint}</p>
+                    {metric.hint && <p className="text-muted-foreground text-xs">{metric.hint}</p>}
                   </CardContent>
                 </Card>
               ))}
             </div>
             {budget && (
-              <Card>
-                <CardHeader>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <CardTitle>Monthly budget</CardTitle>
-                    <Badge variant={budget.status === "exceeded" ? "destructive" : "secondary"}>
-                      {BUDGET_LABELS[budget.status]}
-                    </Badge>
-                  </div>
-                  <CardDescription>
-                    {budget.capped
-                      ? `${money(usage.totals.spent)} recorded · ${money(budget.limit)} limit`
-                      : "Research runs have no project monthly spending limit."}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-3">
-                  {budget.used_percent !== null && (
-                    <>
-                      <Progress
-                        value={Math.min(100, Math.max(0, budget.used_percent))}
-                        aria-label="Monthly budget used"
-                      />
-                      <p className="text-muted-foreground text-xs">
-                        {budget.used_percent.toFixed(1)}% used · Warning at {budget.warning_percent}%
-                      </p>
-                    </>
-                  )}
-                  {budget.capped && (
-                    <p className="text-muted-foreground text-sm">
-                      {budget.reason_code === "PAUSE_TREATED_AS_STOP"
-                        ? "The saved pause policy is treated as stop. Choose a supported policy below."
-                        : budget.at_limit === "notify"
-                          ? "Notify only: reaching the limit does not stop research runs."
-                          : budget.enforced
-                            ? "Soft cap: new runs and supported continuation actions are blocked at the limit. Work already sent to the engine may still incur costs."
-                            : "This budget policy is not currently enforced."}
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
+              <BudgetMeter
+                usage={usage}
+                statusLabel={budget.status === "unknown" ? null : BUDGET_LABELS[budget.status]}
+              />
             )}
+            <RunTokens projectId={projectId} usage={usage} />
             <Card>
               <CardHeader>
                 <CardTitle>Usage by model</CardTitle>
                 <CardDescription>
-                  Costs recorded for {usage.month}. Missing token counts or prices are shown as unavailable.
+                  Tokens recorded for {usage.month}. Missing counts are shown as unavailable.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -199,7 +153,7 @@ export function WorkspaceSpending({
                         <TableHead className="text-right">Runs</TableHead>
                         <TableHead className="hidden text-right md:table-cell">Input tokens</TableHead>
                         <TableHead className="hidden text-right md:table-cell">Output tokens</TableHead>
-                        <TableHead className="text-right">Cost</TableHead>
+                        <TableHead className="text-right">Tokens</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -216,9 +170,7 @@ export function WorkspaceSpending({
                           <TableCell className="hidden text-right tabular-nums md:table-cell">
                             {tokens(model.output_tokens)}
                           </TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {model.cost === null ? "Unpriced" : money(model.cost)}
-                          </TableCell>
+                          <TableCell className="text-right tabular-nums">{tokens(model.tokens)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>

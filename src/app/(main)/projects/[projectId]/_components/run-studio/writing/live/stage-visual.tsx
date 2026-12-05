@@ -352,6 +352,7 @@ export function SegmentBar({
   label,
   height = "h-3",
   scale,
+  proportional = false,
 }: {
   parts: Part[];
   /** the whole: what is missing from it shows as the track */
@@ -360,6 +361,8 @@ export function SegmentBar({
   height?: string;
   /** the bar's own length, as a share of the longest bar beside it (0–1) */
   scale?: number;
+  /** Keep very small segments proportional instead of enforcing a minimum visible width. */
+  proportional?: boolean;
 }) {
   const a = useAccent();
   const shown = parts.filter((p) => p.value > 0);
@@ -368,7 +371,7 @@ export function SegmentBar({
   return (
     <figure
       aria-label={`${label}: ${parts.map((p) => `${p.value} ${p.label.toLowerCase()}`).join(", ")}${rest ? `, ${rest} still to come` : ""}.`}
-      className={cn("flex min-w-0 gap-0.5", height, GROW)}
+      className={cn("flex min-w-0", proportional ? "gap-0" : "gap-0.5", height, GROW)}
       style={{ width: scale != null ? `${Math.max(scale * 100, 4)}%` : "100%" }}
     >
       {shown.map((p) => (
@@ -377,7 +380,8 @@ export function SegmentBar({
             // biome-ignore lint/a11y/noNoninteractiveTabindex: the part's words open on focus, as on hover
             tabIndex={0}
             className={cn(
-              "min-w-1 rounded-[3px] outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              proportional ? "min-w-0" : "min-w-1",
+              "rounded-[3px] outline-none focus-visible:ring-2 focus-visible:ring-ring",
               swatchBg(p.swatch, a),
               GROW,
             )}

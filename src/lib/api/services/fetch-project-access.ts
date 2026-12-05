@@ -19,6 +19,8 @@ export interface ProjectAccessContext {
     allowed_domains: string[];
     configured_expiry_days: string;
     effective_ttl_hours: number;
+    /** The Platform's ceiling on a lifetime; older servers do not send it. */
+    maximum_ttl_hours?: number;
   } | null;
 }
 

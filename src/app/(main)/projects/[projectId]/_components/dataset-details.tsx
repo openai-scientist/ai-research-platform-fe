@@ -6,8 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { cn } from "cn";
-import { Download, History, Pencil, Trash2 } from "lucide-react";
+import { ChevronDown, Download, History, Pencil, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -21,10 +20,17 @@ import {
 } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { showConnectionError, useAllDataConnections, useDatasetsByConnection } from "@/hooks/use-data-connections";
 import { useDatasetDetailQuery, useUpdateDatasetMutation } from "@/hooks/use-datasets-query";
 import { adminKeys, connectionKeys, projectKeys } from "@/lib/api/query-keys";
@@ -35,11 +41,17 @@ import {
   type DatasetVersionItem,
   fetchDatasets,
 } from "@/lib/api/services/fetch-datasets";
+import { ProjectRole } from "@/types/enums";
 
+import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connections/dataset-connection-source";
+import { useDatasetApproval } from "./dataset-approval";
 import { timeAgo } from "./dataset-format";
 import { DatasetHistory } from "./dataset-history";
+import { PersonalColumnsButton } from "./dataset-personal-columns";
+import { DatasetSourceIcon } from "./dataset-source-icon";
 import { DatasetPreview, UploadVersionButton } from "./dataset-versions";
+import { MemberByline } from "./member-byline";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { DatasetBodySkeleton } from "./workspace-skeletons";
 import { ListState, perform, type WorkspaceProps } from "./workspace-ui";
@@ -101,32 +113,18 @@ function DatasetEditDialog({
   );
 }
 
-function HeaderIcon({
-  label,
-  destructive,
-  onClick,
-  children,
-}: {
-  label: string;
-  destructive?: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
+/** Where a version came from, in a word or two. */
+function sourceLabel(version: DatasetVersionItem) {
+  if (version.source_type === "connection") return CONNECTION_PROVIDERS[version.source.connection_kind].label;
+  return version.source_type === "upload" ? "CSV upload" : "Public data";
+}
+
+/** The separator between facts in the heading. */
+function Dot() {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={label}
-          onClick={onClick}
-          className={cn("text-muted-foreground", destructive ? "hover:text-destructive" : "hover:text-foreground")}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
+    <span aria-hidden="true" className="text-muted-foreground/50">
+      ·
+    </span>
   );
 }
 
@@ -139,11 +137,18 @@ export function DatasetDetails({
 }: WorkspaceProps & { datasetId: string }) {
   const query = useDatasetDetailQuery(project.id, datasetId);
   const dataset = query.data?.data;
+  const approval = useDatasetApproval({
+    dataset,
+    projectId: project.id,
+    isManager: project.my_role === ProjectRole.ProjectManager,
+    canWrite,
+  });
   const latest = dataset?.latest_version;
   const router = useRouter();
   const queryClient = useQueryClient();
   const [viewing, setViewing] = useState<DatasetVersionItem | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [personalOpen, setPersonalOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [removing, setRemoving] = useState(false);
   // An older version picked in the history, or else the latest.
@@ -230,64 +235,118 @@ export function DatasetDetails({
       />
       {dataset && (
         <>
-          <header className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <h1 className="min-w-0 break-words font-heading font-semibold text-xl">{dataset.name}</h1>
-              <p className="text-muted-foreground text-sm tabular-nums">
-                {latest ? (
+          <header className="flex min-w-0 flex-col gap-3">
+            <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-3">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <DatasetSourceIcon dataset={dataset} large />
+                <h1 className="min-w-0 break-words font-heading font-semibold text-xl">{dataset.name}</h1>
+              </div>
+              <div className="flex max-w-full flex-wrap items-center gap-2">
+                <DatasetConnectionActions dataset={dataset} projectId={project.id} canWrite={canWrite} />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline">
+                      Actions
+                      <ChevronDown data-icon="inline-end" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-56">
+                    <DropdownMenuGroup>
+                      {shown && (
+                        <DropdownMenuItem asChild>
+                          <a href={fetchDatasets.getVersionDownloadUrl(project.id, dataset.id, shown.id)}>
+                            <Download />
+                            {shown.id === latest?.id ? "Download CSV" : `Download v${shown.version_number}`}
+                          </a>
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
+                        <History />
+                        Version history
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setPersonalOpen(true)}>
+                        <ShieldAlert />
+                        Personal data
+                      </DropdownMenuItem>
+                      {canWrite && (
+                        <DropdownMenuItem onSelect={() => setEditing(true)}>
+                          <Pencil />
+                          Edit name and description
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuGroup>
+                    {canWrite && (canManage || dataset.created_by_user_id === userId) && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onSelect={() => {
+                            // A Google file is listed only while the project has data from it; a database
+                            // keeps its sign-in unless asked.
+                            setRemoveSource(Boolean(lastFromSource && isGoogleConnection(lastFromSource.kind)));
+                            setRemoving(true);
+                          }}
+                        >
+                          <Trash2 />
+                          Delete dataset
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {canWrite && <UploadVersionButton dataset={dataset} projectId={project.id} />}
+              </div>
+            </div>
+            {latest ? (
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-sm tabular-nums">
+                <span>v{latest.version_number}</span>
+                <Dot />
+                <span>{latest.row_count.toLocaleString("en-US")} rows</span>
+                <Dot />
+                <span>{latest.column_names.length} columns</span>
+                <Dot />
+                <span>{sourceLabel(latest)}</span>
+                <Dot />
+                <span className="inline-flex flex-wrap items-center gap-x-1.5">
+                  <time
+                    dateTime={dataset.updated_at}
+                    title={
+                      latest.source_type === "connection"
+                        ? `Fetched ${new Date(latest.source.fetched_at).toLocaleString("en-US")} from ${latest.source.connection_name}`
+                        : new Date(dataset.updated_at).toLocaleString("en-US")
+                    }
+                  >
+                    Updated {timeAgo(dataset.updated_at)}
+                  </time>
+                  <span>by</span>
+                  <MemberByline projectId={project.id} userId={latest.created_by_user_id} quiet />
+                </span>
+                {latest.created_by_user_id !== dataset.created_by_user_id && (
                   <>
-                    v{latest.version_number} · {latest.row_count.toLocaleString("en-US")} rows ·{" "}
-                    {latest.column_names.length} columns
-                    {latest.source_type === "upload" && " · CSV upload"} · updated{" "}
-                    <time dateTime={dataset.updated_at} title={new Date(dataset.updated_at).toLocaleString("en-US")}>
-                      {timeAgo(dataset.updated_at)}
-                    </time>
+                    <Dot />
+                    <span className="inline-flex flex-wrap items-center gap-x-1.5">
+                      <span>added by</span>
+                      <MemberByline projectId={project.id} userId={dataset.created_by_user_id} quiet />
+                    </span>
                   </>
-                ) : (
-                  "No versions yet"
                 )}
               </p>
-              {dataset.description?.trim() && (
-                <p className="mt-1 max-w-prose whitespace-pre-wrap break-words text-sm">{dataset.description.trim()}</p>
-              )}
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {canWrite && (
-                <>
-                  <HeaderIcon label="Edit name and description" onClick={() => setEditing(true)}>
-                    <Pencil />
-                  </HeaderIcon>
-                  <HeaderIcon
-                    label="Delete dataset"
-                    destructive
-                    onClick={() => {
-                      // A Google file is listed only while the project has data from it; a database
-                      // keeps its sign-in unless asked.
-                      setRemoveSource(Boolean(lastFromSource && isGoogleConnection(lastFromSource.kind)));
-                      setRemoving(true);
-                    }}
-                  >
-                    <Trash2 />
-                  </HeaderIcon>
-                </>
-              )}
-              <Button variant="outline" onClick={() => setHistoryOpen(true)}>
-                <History data-icon="inline-start" />
-                History
-              </Button>
-              {shown && (
-                <Button asChild variant="outline">
-                  <a href={fetchDatasets.getVersionDownloadUrl(project.id, dataset.id, shown.id)}>
-                    <Download data-icon="inline-start" />
-                    {shown.id === latest?.id ? "Download CSV" : `Download v${shown.version_number}`}
-                  </a>
-                </Button>
-              )}
-              <DatasetConnectionActions dataset={dataset} projectId={project.id} canWrite={canWrite} />
-              {canWrite && <UploadVersionButton dataset={dataset} projectId={project.id} />}
-            </div>
+            ) : (
+              <p className="text-muted-foreground text-sm">No versions yet</p>
+            )}
+            {dataset.description?.trim() && (
+              <p className="max-w-prose whitespace-pre-wrap break-words text-sm">{dataset.description.trim()}</p>
+            )}
           </header>
+          <PersonalColumnsButton
+            dataset={dataset}
+            projectId={project.id}
+            open={personalOpen}
+            onOpenChange={setPersonalOpen}
+          />
           {latest?.source_type === "connection" && <DatasetConnectionSource dataset={dataset} />}
+          {approval.banner}
+          {approval.dialogs}
           <DatasetPreview
             dataset={dataset}
             projectId={project.id}

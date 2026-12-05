@@ -1,3 +1,5 @@
+import { RunStatus } from "@/types/enums";
+
 import type { GateKind, PlannedStage, RecordedResult, RunStage } from "./contract";
 import type { RunState } from "./run-state";
 
@@ -39,6 +41,31 @@ export function plannedIndex(state: RunState, key: string | null) {
 }
 
 export type RunDisplayStatus = "running" | "waiting" | "paused" | "completed" | "stopped" | "failed";
+
+export function latestPlatformStatus(
+  streamStatus: RunStatus | undefined,
+  streamSeq: number | undefined,
+  detail: { status: RunStatus; last_seq?: number } | undefined,
+) {
+  if (detail && (!streamStatus || (detail.last_seq ?? 0) >= (streamSeq ?? 0))) return detail.status;
+  return streamStatus;
+}
+
+export function platformDisplayStatus(status: RunStatus): RunDisplayStatus {
+  switch (status) {
+    case RunStatus.AwaitingReview:
+      return "waiting";
+    case RunStatus.Paused:
+    case RunStatus.Completed:
+    case RunStatus.Stopped:
+      return status;
+    case RunStatus.Failed:
+    case RunStatus.BudgetExceeded:
+      return "failed";
+    default:
+      return "running";
+  }
+}
 
 export function displayStatus(state: RunState): RunDisplayStatus {
   if (state.completed) return "completed";

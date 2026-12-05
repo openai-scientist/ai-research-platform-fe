@@ -74,6 +74,61 @@ function currentStage(flow: ConnectionFlowState) {
     : stage;
 }
 
+/** The steps as numbered labels joined by short rules, small enough to sit on the title's line. */
+function CompactStageTrack({ flow }: { flow: ConnectionFlowState }) {
+  const stages = flowStages(flow);
+  if (stages.length < 2) return null;
+  return (
+    <nav aria-label="Import progress" className="min-w-0">
+      <ol className="flex items-center gap-1.5">
+        {stages.map((stage, index) => {
+          const done = stage.step < flow.step;
+          const current = stage.step === flow.step;
+          return (
+            <li key={stage.label} className="flex min-w-0 items-center gap-1.5">
+              {index > 0 && (
+                <span aria-hidden="true" className={cn("h-px w-4 shrink-0 bg-border", done && "bg-foreground/35")} />
+              )}
+              <button
+                type="button"
+                disabled={
+                  flow.busy ||
+                  flow.reconcileRequired ||
+                  stage.step >= flow.step ||
+                  (Boolean(flow.connection) && stage.step < 2)
+                }
+                onClick={() => flow.setStep(stage.step)}
+                aria-current={current ? "step" : undefined}
+                className="flex min-w-0 items-center gap-1.5 rounded-full text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50 enabled:hover:text-foreground disabled:cursor-default"
+              >
+                <span
+                  className={cn(
+                    "flex size-5 shrink-0 items-center justify-center rounded-full border font-medium text-[11px] tabular-nums",
+                    done && "border-foreground/30 bg-foreground/10 text-foreground",
+                    current && "border-foreground bg-foreground text-background",
+                    !done && !current && "text-muted-foreground",
+                  )}
+                >
+                  {done ? <Check className="size-3" aria-label="Done" /> : index + 1}
+                </span>
+                {/* Phones keep only the open step's name. */}
+                <span
+                  className={cn(
+                    "truncate whitespace-nowrap",
+                    current ? "font-semibold text-foreground" : "hidden text-muted-foreground sm:inline",
+                  )}
+                >
+                  {stage.label}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
 function StageTrack({ flow }: { flow: ConnectionFlowState }) {
   if (flowStages(flow).length < 2) return null;
   return (
@@ -316,7 +371,7 @@ export function ConnectionFlow({
             </span>
             <ThemeSwitcher />
           </header>
-          <StageTrack flow={flow} />
+          {flow.isTimeSeries && flow.step === 2 && <StageTrack flow={flow} />}
           {!flow.configured && (
             <Alert className="mx-4 mt-4 w-auto md:mx-8">
               <PlugZap />
@@ -349,7 +404,7 @@ export function ConnectionFlow({
                   )}
                 >
                   <div className="min-w-0">
-                    <div className="flex min-w-0 flex-wrap items-center gap-3">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
                       <h1 className="min-w-0 break-words font-semibold text-lg">
                         {flow.step === 2 ? (flow.connection?.name ?? stage.title) : stage.title}
                       </h1>
@@ -364,6 +419,7 @@ export function ConnectionFlow({
                           <span>{CONNECTION_PROVIDERS[flow.kind].label}</span>
                         </span>
                       )}
+                      <CompactStageTrack flow={flow} />
                     </div>
                     {flow.step !== 2 && (
                       <p className="mt-1 max-w-[68ch] text-pretty text-muted-foreground text-sm">{stage.purpose}</p>

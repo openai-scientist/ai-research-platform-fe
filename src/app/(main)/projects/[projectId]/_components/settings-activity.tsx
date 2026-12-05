@@ -1,9 +1,9 @@
 "use client";
 
+import { PageNav, useFitPageSize, useServerPages } from "@/components/page-nav";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useInfinityScroll } from "@/hooks/use-infinity-scroll";
 import { useMembersQuery } from "@/hooks/use-members-query";
 import { projectKeys } from "@/lib/api/query-keys";
 import { type AuditItem, type AuditListParams, fetchAdmin } from "@/lib/api/services/fetch-admin";
@@ -14,7 +14,6 @@ import { ProjectRole } from "@/types/enums";
 
 import { timeAgo } from "./dataset-format";
 import { SettingsGroup, SettingsHeading } from "./settings-panel";
-import { LoadMore } from "./workspace-ui";
 
 const list = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
@@ -60,6 +59,8 @@ function describe(item: AuditItem, person: People): { verb: string; object?: str
         : { verb: "added", object: person(details.user_id), tail: role && `as ${role}` };
     case "project.member_role_changed":
       return { verb: "changed the role of", object: person(details.user_id), tail: role && `to ${role}` };
+    case "project.member_left":
+      return { verb: "left the project" };
     case "project.member_revoked":
       return { verb: "removed", object: person(details.user_id), tail: "from the project" };
     case "dataset.created":
@@ -210,15 +211,16 @@ function ActivitySkeleton({ rows }: { rows: number }) {
 /** Everything recorded in the project, newest first and grouped by day. */
 export function SettingsActivity({ project, userId }: { project: ProjectItem; userId: string }) {
   const people = usePeople(project, userId);
-  const query = useInfinityScroll<AuditItem, AuditListParams>({
+  const fit = useFitPageSize({ rowHeight: 76, chrome: 200 });
+  const { paged, query } = useServerPages<AuditItem>({
     queryKey: [...projectKeys.detail(project.id), "audit-log"],
-    fetchPage: (params, signal) => fetchAdmin.getAudit({ ...params, project_id: project.id }, signal),
-    pageSize: 30,
+    fetchPage: (page, signal) => fetchAdmin.getAudit({ ...page, project_id: project.id }, signal),
+    pageSize: fit.size,
   });
-  const items = query.items;
+  const items = paged.rows;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div ref={fit.ref} className="flex flex-col gap-6">
       <SettingsHeading title="Activity" />
       {query.isPending && <ActivitySkeleton rows={6} />}
       {query.isError && (
@@ -226,7 +228,7 @@ export function SettingsActivity({ project, userId }: { project: ProjectItem; us
           Reload activity
         </Button>
       )}
-      {query.isSuccess && !items.length && (
+      {query.isSuccess && !paged.rows.length && (
         <p className="text-muted-foreground text-sm">Nothing has happened in this project yet.</p>
       )}
       {days(items).map(([day, rows]) => (
@@ -238,7 +240,7 @@ export function SettingsActivity({ project, userId }: { project: ProjectItem; us
           </ul>
         </SettingsGroup>
       ))}
-      <LoadMore visible={Boolean(query.hasNextPage)} pending={query.isFetching} onClick={query.loadMore} />
+      <PageNav paged={paged} noun="events" />
     </div>
   );
 }

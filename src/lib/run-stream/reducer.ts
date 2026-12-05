@@ -286,6 +286,54 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
         if (c) c.collected = { ...event.payload };
         break;
       }
+      case "search.progress": {
+        const c = content(state, event, "search");
+        if (c) c.progress = { ...event.payload };
+        break;
+      }
+      case "read.progress": {
+        const c = content(state, event, "read");
+        if (!c) break;
+        const p = event.payload;
+        const next = c.progress ?? {};
+        if (p.kind === "extract" || p.kind === "support") {
+          const prev = next[p.kind];
+          const records = prev ? [...prev.records] : [];
+          if (p.record_id && !records.includes(p.record_id)) records.push(p.record_id);
+          next[p.kind] = { done: p.done, total: p.total, records };
+        } else {
+          next.appraise = {
+            done: p.done,
+            total: p.total,
+            failed: p.failed ?? 0,
+            pending: p.pending ?? 0,
+          };
+        }
+        if (p.summary) next.summary = p.summary;
+        c.progress = next;
+        break;
+      }
+      case "harness.activity": {
+        const key = event.stage_key ?? state.currentStageKey;
+        const target = key ? state.stages[key]?.content : undefined;
+        if (target && "activities" in target) upsert(target.activities, event.payload.item);
+        break;
+      }
+      case "harness.check": {
+        const key = event.stage_key ?? state.currentStageKey;
+        const target = key ? state.stages[key]?.content : undefined;
+        if (target && "checks" in target) {
+          const at = target.checks.findIndex((item) => item.key === event.payload.item.key);
+          if (at === -1) target.checks.push(event.payload.item);
+          else target.checks[at] = event.payload.item;
+        }
+        break;
+      }
+      case "harness.proposal": {
+        const c = content(state, event, "hypothesize");
+        if (c) upsert(c.proposals, event.payload.proposal);
+        break;
+      }
 
       // ---------- screen ----------
       case "screen.planned": {
@@ -298,10 +346,20 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
         if (!c) break;
         c.criteria = {
           rules: event.payload.rules,
-          relevanceMin: event.payload.relevance_min,
-          qualityMin: event.payload.quality_min,
-          candidates: event.payload.candidates,
+          ...(typeof event.payload.relevance_min === "number" ? { relevanceMin: event.payload.relevance_min } : {}),
+          ...(typeof event.payload.quality_min === "number" ? { qualityMin: event.payload.quality_min } : {}),
+          ...(typeof event.payload.candidates === "number" ? { candidates: event.payload.candidates } : {}),
         };
+        break;
+      }
+      case "screen.eligibility": {
+        const c = content(state, event, "screen");
+        if (c) upsert(c.eligibility, event.payload);
+        break;
+      }
+      case "screen.progress": {
+        const c = content(state, event, "screen");
+        if (c) c.progress = { ...event.payload };
         break;
       }
       case "screen.scored": {
@@ -380,7 +438,9 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
       }
       case "synthesis.ranked": {
         const c = content(state, event, "synthesize");
-        if (c) c.ranking = event.payload.ranking;
+        if (!c) break;
+        c.ranking = event.payload.ranking;
+        for (const gap of event.payload.gaps ?? []) upsert(c.gaps, gap);
         break;
       }
 

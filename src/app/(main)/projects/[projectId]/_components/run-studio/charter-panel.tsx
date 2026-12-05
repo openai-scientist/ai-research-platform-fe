@@ -19,6 +19,7 @@ import {
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -562,6 +563,7 @@ export function CharterReview({
   onAnswer(answer: GateAnswer): void;
 }) {
   const failed = gate.options.some((o) => o.id === "retry");
+  const recommendedAction = gate.options.find((option) => option.recommended)?.id;
   const draft = useDraft(gate.id);
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState<Charter | null>(null);
@@ -637,6 +639,7 @@ export function CharterReview({
             <Button onClick={() => onAnswer({ option_id: "retry" })} disabled={pending}>
               <RotateCw />
               {pending ? "Asking…" : "Ask the PI again"}
+              {recommendedAction === "retry" && <Badge variant="secondary">PI recommends</Badge>}
             </Button>
           </>
         ) : (
@@ -648,6 +651,7 @@ export function CharterReview({
             <Button onClick={() => onAnswer({ option_id: "endorse", ...extra })} disabled={pending || !draft.charter}>
               <Check />
               {pending ? "Endorsing…" : "Endorse the plan"}
+              {recommendedAction === "endorse" && <Badge variant="secondary">PI recommends</Badge>}
             </Button>
           </>
         )}

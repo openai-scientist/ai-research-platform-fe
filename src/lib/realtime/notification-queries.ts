@@ -46,6 +46,10 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
         { queryKey: adminKeys.usageLists() },
         ...audit,
       ];
+    case NotificationKind.DatasetPendingApproval:
+    case NotificationKind.DatasetApproved:
+    case NotificationKind.DatasetRejected:
+      return [{ queryKey: projectKeys.detail(projectId) }, lists, ...audit];
     case NotificationKind.RunCommented:
       return [research, review, ...(runId ? [{ queryKey: projectKeys.run(projectId, runId) }] : []), ...audit];
   }

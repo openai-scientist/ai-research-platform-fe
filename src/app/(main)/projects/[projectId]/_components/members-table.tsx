@@ -23,6 +23,7 @@ export function MembersTable({
   onRemove,
   onResend,
   toolbar,
+  footer,
 }: {
   rows: ProjectMemberItem[];
   ownerId: string;
@@ -34,6 +35,8 @@ export function MembersTable({
   onRemove: (member: ProjectMemberItem) => Promise<unknown>;
   onResend: (member: ProjectMemberItem) => Promise<unknown>;
   toolbar: ReactNode;
+  /** Inside the frame, under the rows: the page bar. */
+  footer?: ReactNode;
 }) {
   const columns: DataTableColumn<ProjectMemberItem>[] = [
     {
@@ -93,31 +96,35 @@ export function MembersTable({
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {toolbar}
-      <Table aria-label={invitations ? "Project invitations" : "Project members"}>
-        <TableHeader>
-          <TableRow>
-            {columns.map((column) => (
-              <TableHead key={column.id} scope="col" className={column.align === "right" ? "text-right" : undefined}>
-                {column.label}
-              </TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((member) => (
-            <TableRow key={member.id}>
+      {/* Framed like the member list a reviewer or researcher sees: a rounded border with the rows inside. */}
+      <div className="min-w-0 overflow-hidden rounded-xl border bg-card [&_td]:px-4 [&_td]:py-3 [&_th]:px-4">
+        <Table aria-label={invitations ? "Project invitations" : "Project members"}>
+          <TableHeader>
+            <TableRow>
               {columns.map((column) => (
-                <TableCell
-                  key={column.id}
-                  className={column.cellClassName ?? (column.align === "right" ? "text-right" : undefined)}
-                >
-                  {column.cell(member)}
-                </TableCell>
+                <TableHead key={column.id} scope="col" className={column.align === "right" ? "text-right" : undefined}>
+                  {column.label}
+                </TableHead>
               ))}
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {rows.map((member) => (
+              <TableRow key={member.id}>
+                {columns.map((column) => (
+                  <TableCell
+                    key={column.id}
+                    className={column.cellClassName ?? (column.align === "right" ? "text-right" : undefined)}
+                  >
+                    {column.cell(member)}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        {footer}
+      </div>
     </div>
   );
 }

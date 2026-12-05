@@ -14,11 +14,14 @@ type FilePreview =
   | { kind: "loading" }
   | { kind: "failed" }
   | { kind: "too-large" }
+  | { kind: "unsupported-preview" }
   | { kind: "pdf"; url: string }
+  | { kind: "text"; content: string; truncated: boolean }
   | { kind: "table"; table: FilePreviewTable }
   | { kind: "excel"; sheets: string[]; index: number; table: FilePreviewTable };
 
 const CSV_PREVIEW_BYTES = 1024 * 1024;
+const TEXT_PREVIEW_BYTES = 512 * 1024;
 const EXCEL_PREVIEW_BYTES = 10 * 1024 * 1024;
 
 function rateLimitRetryAt(error: unknown): number | null {
@@ -69,10 +72,17 @@ export function useProjectFilePreview(projectId: string, file: ProjectFileItem) 
       if (file.kind === "pdf") {
         objectUrl = URL.createObjectURL(new Blob([result.blob], { type: "application/pdf" }));
         setPreview({ kind: "pdf", url: objectUrl });
+      } else if (file.kind === "text") {
+        const content = await result.blob.slice(0, TEXT_PREVIEW_BYTES).text();
+        if (isCancelled()) return;
+        setPreview({ kind: "text", content, truncated: result.blob.size > TEXT_PREVIEW_BYTES });
+      } else if (file.kind === "docx") {
+        setPreview({ kind: "unsupported-preview" });
       } else if (file.kind === "csv") {
         const text = await result.blob.slice(0, CSV_PREVIEW_BYTES).text();
         if (isCancelled()) return;
-        const rows = text.trim() ? previewRows(text, ",", result.blob.size <= CSV_PREVIEW_BYTES) : [];
+        const delimiter = file.filename.toLowerCase().endsWith(".tsv") ? "\t" : ",";
+        const rows = text.trim() ? previewRows(text, delimiter, result.blob.size <= CSV_PREVIEW_BYTES) : [];
         const columns = Math.max(0, ...rows.map((row) => row.length));
         setPreview({
           kind: "table",
@@ -127,7 +137,7 @@ export function useProjectFilePreview(projectId: string, file: ProjectFileItem) 
       if (timeout !== undefined) window.clearTimeout(timeout);
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [projectId, file.id, file.kind, file.size_bytes, attempt]);
+  }, [projectId, file.id, file.filename, file.kind, file.size_bytes, attempt]);
 
   useEffect(() => {
     if (retryAt === null) return;
