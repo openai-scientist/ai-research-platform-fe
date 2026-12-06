@@ -313,14 +313,15 @@ function TopProjects({
   readonly failed: boolean;
   readonly perUserLimit: number | null;
 }) {
-  const peak = Math.max(1, perUserLimit ?? 0, ...rows.map((row) => row.tokens));
+  const peak = Math.max(1, perUserLimit !== null ? perUserLimit * 1.05 : 0, ...rows.map((row) => row.tokens));
   return (
     <Card className="h-full">
       <CardHeader className="border-b">
         <CardTitle>Top projects this month</CardTitle>
         <CardDescription>
           Tokens used by runs started this month.
-          {perUserLimit !== null && " The line marks the per-user monthly limit."}
+          {perUserLimit !== null &&
+            ` The dashed line marks the ${compact.format(perUserLimit)} per-user monthly limit.`}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col pt-4">
@@ -346,29 +347,36 @@ function TopProjects({
               const over = perUserLimit !== null && row.tokens > perUserLimit;
               return (
                 <li key={row.id} className="flex flex-col gap-1.5">
-                  <div className="flex min-w-0 items-baseline justify-between gap-3 text-sm">
-                    <span className="min-w-0 truncate">
-                      <span className="font-medium">{row.name}</span>
-                      {row.manager && <span className="text-muted-foreground"> · {row.manager}</span>}
-                    </span>
-                    <span className="shrink-0 tabular-nums">
-                      {compact.format(row.tokens)}
-                      <span className="ml-1.5 text-muted-foreground text-xs">
+                  <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                    <span className="min-w-0 wrap-break-word font-medium text-sm leading-snug">{row.name}</span>
+                    <span className="text-muted-foreground text-xs">
+                      {row.manager && <>{row.manager} · </>}
+                      <span className="whitespace-nowrap tabular-nums">
                         {row.runs} {row.runs === 1 ? "run" : "runs"}
                       </span>
                     </span>
                   </div>
-                  <div className="relative h-2 rounded-full bg-muted" aria-hidden="true">
-                    <div
-                      className={cn("h-full rounded-full", over ? "bg-amber-500" : "bg-primary")}
-                      style={{ width: `${(row.tokens / peak) * 100}%` }}
-                    />
-                    {perUserLimit !== null && (
+                  <div className="flex items-center gap-2.5">
+                    <div className="relative h-2 flex-1 rounded-full bg-muted" aria-hidden="true">
                       <div
-                        className="absolute -top-1 -bottom-1 w-px bg-foreground/40"
-                        style={{ left: `${(perUserLimit / peak) * 100}%` }}
+                        className={cn("h-full rounded-full", over ? "bg-amber-500" : "bg-sky-500")}
+                        style={{ width: `${(row.tokens / peak) * 100}%` }}
                       />
-                    )}
+                      {perUserLimit !== null && (
+                        <div
+                          className="pointer-events-none absolute -top-1.5 -bottom-1.5 border-foreground/50 border-l border-dashed"
+                          style={{ left: `${(perUserLimit / peak) * 100}%` }}
+                        />
+                      )}
+                    </div>
+                    <span
+                      className={cn(
+                        "w-12 shrink-0 text-right font-medium text-xs tabular-nums",
+                        over ? "text-amber-700 dark:text-amber-400" : "text-foreground",
+                      )}
+                    >
+                      {compact.format(row.tokens)}
+                    </span>
                   </div>
                 </li>
               );

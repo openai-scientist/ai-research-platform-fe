@@ -1,8 +1,12 @@
 "use client";
 
+import { useId } from "react";
+
 import { cn } from "cn";
+import { Pie, PieChart } from "recharts";
 
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ModelProfiles, ProviderMetrics } from "@/lib/api/services/fetch-admin";
@@ -10,6 +14,7 @@ import type { ModelProfiles, ProviderMetrics } from "@/lib/api/services/fetch-ad
 import { RUN_MODEL_DETAILS, RUN_MODEL_ROLES, useRunModelProfiles } from "../../_components/run-models";
 import { TrafficChart } from "./provider-charts";
 import {
+  compactFormatter,
   countFormatter,
   DAY_MS,
   dayFormatter,
@@ -108,7 +113,7 @@ function DailyLog({
                   <span className="text-xs">{row.day === today ? "Today" : dayFormatter.format(row.day)}</span>
                   <span className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
                     <span
-                      className="block h-full rounded-full bg-primary"
+                      className="block h-full rounded-full bg-sky-500"
                       style={{ width: `${(row.requests / peak) * 100}%` }}
                     />
                   </span>
@@ -133,6 +138,15 @@ function DailyLog({
   );
 }
 
+const SHARE_RAMP: { light: string; dark: string }[] = [
+  { light: "var(--color-sky-600)", dark: "var(--color-sky-600)" },
+  { light: "var(--color-sky-500)", dark: "var(--color-sky-500)" },
+  { light: "var(--color-sky-400)", dark: "var(--color-sky-400)" },
+  { light: "var(--color-sky-300)", dark: "var(--color-sky-300)" },
+  { light: "var(--color-sky-200)", dark: "var(--color-sky-200)" },
+];
+const OTHER_SHADE = { light: "var(--color-zinc-300)", dark: "var(--color-zinc-300)" };
+
 function ProviderCard({
   profiles,
   metrics,
@@ -142,25 +156,85 @@ function ProviderCard({
   readonly metrics: ProviderMetrics | null | undefined;
   readonly loading: boolean;
 }) {
+  const chartId = useId().replaceAll(":", "");
   const urls = [
     ...new Set(RUN_MODEL_ROLES.map((role) => profiles?.[role]?.base_url).filter((url): url is string => Boolean(url))),
   ];
   const serving = (metrics?.requests_today ?? 0) > 0;
   const calls = new Map((metrics?.by_model ?? []).map((item) => [item.label, item.requests]));
   const total = [...calls.values()].reduce((sum, value) => sum + value, 0);
-  const roleModels = new Set(RUN_MODEL_ROLES.map((role) => profiles?.[role]?.model));
-  // One row per role, then any other model the gateway called today.
-  const rows = [
-    ...RUN_MODEL_ROLES.map((role) => ({
+
+  const countedModels = new Set<string>();
+  const roleRows = RUN_MODEL_ROLES.map((role) => {
+    const model = profiles?.[role]?.model ?? null;
+    const duplicate = model !== null && countedModels.has(model);
+    if (model !== null) countedModels.add(model);
+    return {
       key: role,
       label: RUN_MODEL_DETAILS[role].title.replace(" model", ""),
-      model: profiles?.[role]?.model ?? null,
+      model,
       missingKey: Boolean(profiles?.[role]) && !profiles?.[role]?.has_api_key,
+      requests: model && !duplicate ? (calls.get(model) ?? 0) : 0,
+      folded: false,
+    };
+  });
+  const extraModels = [...calls.entries()]
+    .filter(([model, requests]) => !countedModels.has(model) && requests > 0)
+    .sort((a, b) => b[1] - a[1]);
+
+  // At most 5 slices across the 2 roles and any other models called today.
+  const foldExtras = extraModels.length > 3;
+  const headExtras = foldExtras ? extraModels.slice(0, 2) : extraModels;
+  const foldedExtras = foldExtras ? extraModels.slice(2) : [];
+  const foldedRequests = foldedExtras.reduce((sum, [, requests]) => sum + requests, 0);
+
+  const baseRows = [
+    ...roleRows,
+    ...headExtras.map(([model, requests]) => ({
+      key: `model-${model}`,
+      label: "Other",
+      model,
+      missingKey: false,
+      requests,
+      folded: false,
     })),
-    ...[...calls.keys()]
-      .filter((model) => !roleModels.has(model))
-      .map((model) => ({ key: model, label: "Other", model, missingKey: false })),
+    ...(foldedRequests > 0
+      ? [
+          {
+            key: "other",
+            label: "Other",
+            model: `${foldedExtras.length} models`,
+            missingKey: false,
+            requests: foldedRequests,
+            folded: true,
+          },
+        ]
+      : []),
   ];
+
+  // Assign the blue ramp in descending request order so the busiest model gets the primary shade.
+  const rankedActive = baseRows
+    .filter((row) => row.requests > 0)
+    .slice()
+    .sort((a, b) => {
+      if (a.folded !== b.folded) return a.folded ? 1 : -1;
+      return b.requests - a.requests;
+    });
+  const sliceByRowKey = new Map(
+    rankedActive.map((row, index) => [
+      row.key,
+      {
+        sliceKey: row.folded ? "other" : `slice-${index}`,
+        label: row.folded ? "Other" : (row.model ?? row.label),
+        value: row.requests,
+        theme: row.folded ? OTHER_SHADE : (SHARE_RAMP[index] ?? OTHER_SHADE),
+      },
+    ]),
+  );
+  const slices = [...sliceByRowKey.values()];
+  const config = Object.fromEntries(
+    slices.map((slice) => [slice.sliceKey, { label: slice.label, theme: slice.theme }]),
+  ) satisfies ChartConfig;
 
   return (
     <Card className="h-full">
@@ -198,7 +272,7 @@ function ProviderCard({
             </EmptyHeader>
           </Empty>
         )}
-        {!loading && urls.length > 0 && (
+        {!loading && urls.length > 0 && total === 0 && (
           <div className="-mx-4">
             <div className="flex items-center gap-3 border-y bg-muted/40 px-4 py-1.5 font-medium text-muted-foreground text-xs">
               <span className="w-14 shrink-0">Role</span>
@@ -206,21 +280,100 @@ function ProviderCard({
               <span>Requests today</span>
             </div>
             <ul>
-              {rows.map((row) => {
-                const requests = row.model ? (calls.get(row.model) ?? 0) : 0;
+              {baseRows.map((row) => (
+                <li key={row.key} className="flex items-center gap-3 border-b px-4 py-2.5 text-sm last:border-b-0">
+                  <span className="w-14 shrink-0 text-muted-foreground text-xs">{row.label}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono" title={row.model ?? undefined}>
+                    {row.model ?? <span className="font-sans text-muted-foreground">Not configured</span>}
+                  </span>
+                  {row.missingKey && (
+                    <span className="shrink-0 text-amber-700 text-xs dark:text-amber-400">No key</span>
+                  )}
+                  <span className="shrink-0 text-right tabular-nums">
+                    {countFormatter.format(row.requests)}
+                    <span className="ml-1 text-muted-foreground text-xs">today</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {!loading && urls.length > 0 && total > 0 && (
+          <div className="flex flex-1 flex-col items-center gap-5 sm:flex-row" data-chart={`chart-${chartId}`}>
+            <div className="relative aspect-square w-full max-w-40 shrink-0">
+              <ChartContainer id={chartId} config={config} className="aspect-square size-full">
+                <PieChart>
+                  <ChartTooltip
+                    cursor={false}
+                    content={
+                      <ChartTooltipContent
+                        nameKey="sliceKey"
+                        hideLabel
+                        formatter={(value, _name, item) => (
+                          <>
+                            <span
+                              className="size-2.5 shrink-0 rounded-[2px]"
+                              style={{ background: String(item.payload?.fill ?? "") }}
+                              aria-hidden="true"
+                            />
+                            <span className="flex flex-1 items-center justify-between gap-4 leading-none">
+                              <span className="text-muted-foreground">{String(item.payload?.label ?? "")}</span>
+                              <span className="font-medium font-mono text-foreground tabular-nums">
+                                {countFormatter.format(Number(value))}
+                              </span>
+                            </span>
+                          </>
+                        )}
+                      />
+                    }
+                  />
+                  <Pie
+                    data={slices.map((slice) => ({ ...slice, fill: `var(--color-${slice.sliceKey})` }))}
+                    dataKey="value"
+                    nameKey="sliceKey"
+                    innerRadius="62%"
+                    outerRadius="100%"
+                    paddingAngle={slices.length > 1 ? 2 : 0}
+                    cornerRadius={3}
+                    strokeWidth={0}
+                  />
+                </PieChart>
+              </ChartContainer>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                <span className="font-heading font-semibold text-xl tabular-nums leading-none">
+                  {compactFormatter.format(total)}
+                </span>
+                <span className="mt-1 text-muted-foreground text-xs">{total === 1 ? "request" : "requests"}</span>
+              </div>
+            </div>
+            <ul className="w-full min-w-0 flex-1 divide-y">
+              {baseRows.map((row) => {
+                const slice = sliceByRowKey.get(row.key);
                 return (
-                  <li key={row.key} className="flex items-center gap-3 border-b px-4 py-2.5 text-sm last:border-b-0">
-                    <span className="w-14 shrink-0 text-muted-foreground text-xs">{row.label}</span>
-                    <span className="min-w-0 flex-1 truncate font-mono" title={row.model ?? undefined}>
-                      {row.model ?? <span className="font-sans text-muted-foreground">Not configured</span>}
+                  <li key={row.key} className="flex items-center gap-2.5 py-2.5 text-sm first:pt-0 last:pb-0">
+                    <span
+                      className={cn("size-2.5 shrink-0 rounded-full", !slice && "bg-muted-foreground/30")}
+                      style={slice ? { background: `var(--color-${slice.sliceKey})` } : undefined}
+                      aria-hidden="true"
+                    />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span
+                        className={cn("truncate", row.folded || !row.model ? "font-sans" : "font-mono")}
+                        title={row.model ?? undefined}
+                      >
+                        {row.folded
+                          ? "Other"
+                          : (row.model ?? <span className="text-muted-foreground">Not configured</span>)}
+                      </span>
+                      <span className="flex items-center gap-1.5 text-muted-foreground text-xs">
+                        <span>{row.folded ? row.model : row.label}</span>
+                        {row.missingKey && <span className="text-amber-700 dark:text-amber-400">· No key</span>}
+                      </span>
                     </span>
-                    {row.missingKey && (
-                      <span className="shrink-0 text-amber-700 text-xs dark:text-amber-400">No key</span>
-                    )}
                     <span className="shrink-0 text-right tabular-nums">
-                      {countFormatter.format(requests)}
-                      <span className="ml-1 text-muted-foreground text-xs">
-                        {total ? `${Math.round((requests / total) * 100)}%` : "today"}
+                      <span className="font-medium">{countFormatter.format(row.requests)}</span>
+                      <span className="ml-1.5 inline-block w-9 text-right text-muted-foreground text-xs">
+                        {Math.round((row.requests / total) * 100)}%
                       </span>
                     </span>
                   </li>

@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { cn } from "cn";
 import { endOfDay, format, startOfDay } from "date-fns";
 import { Search } from "lucide-react";
 import type { DateRange } from "react-day-picker";
+import { Pie, PieChart } from "recharts";
 
 import { DataTableFooter } from "@/components/data-table";
 import { DateRangePicker } from "@/components/date-range-picker";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -109,7 +111,7 @@ function UsageBar({ used, budget }: { readonly used: number; readonly budget: nu
 
 function Tile({ label, value, caption, loading }: { label: string; value: string; caption: string; loading: boolean }) {
   return (
-    <Card size="sm">
+    <Card size="sm" className="h-full justify-center">
       <CardContent className="flex flex-col gap-1">
         <span className="font-medium text-muted-foreground text-xs uppercase tracking-wide">{label}</span>
         {loading ? (
@@ -118,6 +120,160 @@ function Tile({ label, value, caption, loading }: { label: string; value: string
           <span className="font-heading font-semibold text-2xl tabular-nums leading-tight">{value}</span>
         )}
         <span className="truncate text-muted-foreground text-xs">{caption}</span>
+      </CardContent>
+    </Card>
+  );
+}
+
+const SHARE_RAMP: { light: string; dark: string }[] = [
+  { light: "var(--color-sky-600)", dark: "var(--color-sky-600)" },
+  { light: "var(--color-sky-500)", dark: "var(--color-sky-500)" },
+  { light: "var(--color-sky-400)", dark: "var(--color-sky-400)" },
+  { light: "var(--color-sky-300)", dark: "var(--color-sky-300)" },
+  { light: "var(--color-sky-200)", dark: "var(--color-sky-200)" },
+];
+const OTHER_SHADE = { light: "var(--color-zinc-300)", dark: "var(--color-zinc-300)" };
+
+function TokensByProject({
+  items,
+  total,
+  rate,
+  partial,
+  rangeLabel,
+  loading,
+  failed,
+}: {
+  readonly items: readonly ProjectUsageItem[];
+  readonly total: number;
+  readonly rate: number | undefined;
+  readonly partial: boolean;
+  readonly rangeLabel: string;
+  readonly loading: boolean;
+  readonly failed: boolean;
+}) {
+  const chartId = useId().replaceAll(":", "");
+  const active = items
+    .filter((item) => item.tokens_used > 0)
+    .slice()
+    .sort((a, b) => b.tokens_used - a.tokens_used);
+  const needsOther = active.length > 5;
+  const head = needsOther ? active.slice(0, 4) : active;
+  const otherValue = needsOther ? active.slice(4).reduce((sum, item) => sum + item.tokens_used, 0) : 0;
+  const slices = [
+    ...head.map((item, index) => ({
+      sliceKey: `slice-${index}`,
+      label: item.project_name,
+      value: item.tokens_used,
+      theme: SHARE_RAMP[index] ?? OTHER_SHADE,
+    })),
+    ...(otherValue > 0 ? [{ sliceKey: "other", label: "Other", value: otherValue, theme: OTHER_SHADE }] : []),
+  ];
+  const config = Object.fromEntries(
+    slices.map((slice) => [slice.sliceKey, { label: slice.label, theme: slice.theme }]),
+  ) satisfies ChartConfig;
+
+  return (
+    <Card className="h-full">
+      <CardHeader>
+        <CardTitle>Tokens by project</CardTitle>
+        <CardDescription>
+          Share of tokens used · {rangeLabel}
+          {partial ? " · top 100 projects" : ""}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col">
+        {loading && (
+          <div className="flex flex-1 flex-col items-center gap-5 sm:flex-row">
+            <Skeleton className="size-40 shrink-0 rounded-full" />
+            <div className="flex w-full flex-1 flex-col gap-2.5">
+              {["a", "b", "c", "d"].map((key) => (
+                <Skeleton key={key} className="h-5 w-full" />
+              ))}
+            </div>
+          </div>
+        )}
+        {!loading && total === 0 && (
+          <Empty className="flex-1 border border-dashed">
+            <EmptyHeader>
+              <EmptyDescription>
+                {failed ? "Usage is unavailable right now." : "No tokens used in this window."}
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
+        {!loading && total > 0 && (
+          <div className="flex flex-1 flex-col items-center gap-6 sm:flex-row" data-chart={`chart-${chartId}`}>
+            <div className="relative aspect-square w-full max-w-40 shrink-0">
+              <ChartContainer id={chartId} config={config} className="aspect-square size-full">
+                <PieChart>
+                  <ChartTooltip
+                    cursor={false}
+                    content={
+                      <ChartTooltipContent
+                        nameKey="sliceKey"
+                        hideLabel
+                        formatter={(value, _name, item) => {
+                          const tokensValue = Number(value);
+                          const creditsValue = typeof rate === "number" ? (tokensValue / 1_000_000) * rate : null;
+                          return (
+                            <>
+                              <span
+                                className="size-2.5 shrink-0 rounded-[2px]"
+                                style={{ background: String(item.payload?.fill ?? "") }}
+                                aria-hidden="true"
+                              />
+                              <span className="flex flex-1 items-center justify-between gap-4 leading-none">
+                                <span className="text-muted-foreground">{String(item.payload?.label ?? "")}</span>
+                                <span className="font-medium font-mono text-foreground tabular-nums">
+                                  {compact.format(tokensValue)}
+                                  {creditsValue !== null && ` · ${compact.format(creditsValue)} cr`}
+                                </span>
+                              </span>
+                            </>
+                          );
+                        }}
+                      />
+                    }
+                  />
+                  <Pie
+                    data={slices.map((slice) => ({ ...slice, fill: `var(--color-${slice.sliceKey})` }))}
+                    dataKey="value"
+                    nameKey="sliceKey"
+                    innerRadius="62%"
+                    outerRadius="100%"
+                    paddingAngle={slices.length > 1 ? 2 : 0}
+                    cornerRadius={3}
+                    strokeWidth={0}
+                  />
+                </PieChart>
+              </ChartContainer>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                <span className="font-heading font-semibold text-xl tabular-nums leading-none">
+                  {compact.format(total)}
+                </span>
+                <span className="mt-1 text-muted-foreground text-xs">{total === 1 ? "token" : "tokens"}</span>
+              </div>
+            </div>
+            <ul className="flex w-full min-w-0 flex-1 flex-col gap-2.5">
+              {slices.map((item) => (
+                <li key={item.sliceKey} className="flex min-w-0 items-center gap-2.5 text-sm">
+                  <span
+                    className="size-2.5 shrink-0 rounded-full"
+                    style={{ background: `var(--color-${item.sliceKey})` }}
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1 truncate" title={item.label}>
+                    {item.label}
+                  </span>
+                  <span className="shrink-0 font-medium tabular-nums">{compact.format(item.value)}</span>
+                  <span className="w-10 shrink-0 text-right text-muted-foreground text-xs tabular-nums">
+                    {Math.round((item.value / total) * 100)}%
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </CardContent>
     </Card>
   );
@@ -248,14 +404,27 @@ export function AdminUsageScreen() {
         </InputGroup>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {tiles.map((tile) => (
-          <Tile
-            key={tile.label}
-            {...tile}
-            loading={loadingTotals || (tile.label === "Credits" && settings.isPending)}
+      <div className="grid grid-cols-1 items-stretch gap-4 xl:grid-cols-12">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:col-span-5 xl:grid-cols-2">
+          {tiles.map((tile) => (
+            <Tile
+              key={tile.label}
+              {...tile}
+              loading={loadingTotals || (tile.label === "Credits" && settings.isPending)}
+            />
+          ))}
+        </div>
+        <div className="min-w-0 xl:col-span-7">
+          <TokensByProject
+            items={all}
+            total={tokens}
+            rate={rate}
+            partial={partial}
+            rangeLabel={rangeLabel}
+            loading={loadingTotals}
+            failed={totals.isError}
           />
-        ))}
+        </div>
       </div>
 
       <Card className="py-0">

@@ -22,7 +22,7 @@ import {
 } from "./provider-data";
 
 const trafficConfig = {
-  requests: { label: "Requests", color: "var(--primary)" },
+  requests: { label: "Requests", color: "var(--color-sky-500)" },
   successRate: { label: "Success rate", color: "var(--color-emerald-500)" },
 } satisfies ChartConfig;
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import Link from "next/link";
 
@@ -431,18 +431,50 @@ function RecentRuns({ data, loading }: { data?: AdminOverviewData; loading: bool
 }
 
 const USAGE_VIEWS = {
-  models: { label: "Tokens by model", key: "token_usage_by_model", bar: "bg-primary", unit: "tokens" },
-  projects: { label: "Runs by project", key: "runs_by_project", bar: "bg-primary", unit: "runs" },
+  models: { label: "Tokens by model", key: "token_usage_by_model", unit: "tokens", singular: "token" },
+  projects: { label: "Runs by project", key: "runs_by_project", unit: "runs", singular: "run" },
 } as const;
 
 type UsageView = keyof typeof USAGE_VIEWS;
 
+const SHARE_RAMP: { light: string; dark: string }[] = [
+  { light: "var(--color-sky-600)", dark: "var(--color-sky-600)" },
+  { light: "var(--color-sky-500)", dark: "var(--color-sky-500)" },
+  { light: "var(--color-sky-400)", dark: "var(--color-sky-400)" },
+  { light: "var(--color-sky-300)", dark: "var(--color-sky-300)" },
+  { light: "var(--color-sky-200)", dark: "var(--color-sky-200)" },
+];
+const OTHER_SHADE = { light: "var(--color-zinc-300)", dark: "var(--color-zinc-300)" };
+
 function TopUsage({ data, loading }: { data?: AdminOverviewData; loading: boolean }) {
   const [view, setView] = useState<UsageView>("models");
+  const chartId = useId().replaceAll(":", "");
   const spec = USAGE_VIEWS[view];
-  const items = (breakdown(data, spec.key)?.items ?? []).filter((item) => item.value > 0).slice(0, 6);
-  const total = items.reduce((sum, item) => sum + item.value, 0);
-  const peak = Math.max(1, ...items.map((item) => item.value));
+  const found = breakdown(data, spec.key);
+  const listed = (found?.items ?? [])
+    .filter((item) => item.value > 0)
+    .slice()
+    .sort((a, b) => b.value - a.value);
+  const listedTotal = listed.reduce((sum, item) => sum + item.value, 0);
+  const unlisted = listed.length > 0 ? Math.max(0, (found?.total ?? listedTotal) - listedTotal) : 0;
+  const total = listedTotal + unlisted;
+
+  const needsOther = listed.length > 5 || unlisted > 0;
+  const head = needsOther ? listed.slice(0, 4) : listed;
+  const otherValue = needsOther ? listed.slice(4).reduce((sum, item) => sum + item.value, 0) + unlisted : 0;
+  const slices = [
+    ...head.map((item, index) => ({
+      sliceKey: `slice-${index}`,
+      label: item.label,
+      value: item.value,
+      theme: SHARE_RAMP[index] ?? OTHER_SHADE,
+    })),
+    ...(otherValue > 0 ? [{ sliceKey: "other", label: "Other", value: otherValue, theme: OTHER_SHADE }] : []),
+  ];
+  const config = Object.fromEntries(
+    slices.map((slice) => [slice.sliceKey, { label: slice.label, theme: slice.theme }]),
+  ) satisfies ChartConfig;
+
   return (
     <Card className="h-full">
       <CardHeader>
@@ -463,37 +495,78 @@ function TopUsage({ data, loading }: { data?: AdminOverviewData; loading: boolea
           </Tabs>
         </CardAction>
       </CardHeader>
-      <CardContent>
-        {loading && <Skeleton className="h-48 w-full" />}
-        {!loading && items.length === 0 && (
-          <p className="text-muted-foreground text-sm">Nothing recorded in this window.</p>
-        )}
-        {!loading && items.length > 0 && (
-          <ul className="flex flex-col gap-3.5">
-            {items.map((item) => (
-              <li key={item.id || item.label} className="flex flex-col gap-1.5">
-                <div className="flex min-w-0 items-baseline justify-between gap-3 text-sm">
-                  <span className="truncate" title={item.label}>
+      <CardContent className="flex flex-1 flex-col gap-4" data-chart={`chart-${chartId}`}>
+        {loading && <Skeleton className="mx-auto size-44 rounded-full" />}
+        {!loading && total === 0 && <p className="text-muted-foreground text-sm">Nothing recorded in this window.</p>}
+        {!loading && total > 0 && (
+          <>
+            <div className="relative mx-auto aspect-square w-full max-w-48">
+              <ChartContainer id={chartId} config={config} className="aspect-square size-full">
+                <PieChart>
+                  <ChartTooltip
+                    cursor={false}
+                    content={
+                      <ChartTooltipContent
+                        nameKey="sliceKey"
+                        hideLabel
+                        formatter={(value, _name, item) => (
+                          <>
+                            <span
+                              className="size-2.5 shrink-0 rounded-[2px]"
+                              style={{ background: String(item.payload?.fill ?? "") }}
+                              aria-hidden="true"
+                            />
+                            <span className="flex flex-1 items-center justify-between gap-4 leading-none">
+                              <span className="text-muted-foreground">{String(item.payload?.label ?? "")}</span>
+                              <span className="font-medium font-mono text-foreground tabular-nums">
+                                {view === "models" ? compact.format(Number(value)) : count.format(Number(value))}
+                              </span>
+                            </span>
+                          </>
+                        )}
+                      />
+                    }
+                  />
+                  <Pie
+                    data={slices.map((slice) => ({ ...slice, fill: `var(--color-${slice.sliceKey})` }))}
+                    dataKey="value"
+                    nameKey="sliceKey"
+                    innerRadius="62%"
+                    outerRadius="100%"
+                    paddingAngle={slices.length > 1 ? 2 : 0}
+                    cornerRadius={3}
+                    strokeWidth={0}
+                  />
+                </PieChart>
+              </ChartContainer>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                <span className="font-heading font-semibold text-2xl tabular-nums leading-none">
+                  {compact.format(total)}
+                </span>
+                <span className="mt-1 text-muted-foreground text-xs">{total === 1 ? spec.singular : spec.unit}</span>
+              </div>
+            </div>
+            <ul className="flex flex-col gap-2.5">
+              {slices.map((item) => (
+                <li key={item.sliceKey} className="flex min-w-0 items-center gap-2.5 text-sm">
+                  <span
+                    className="size-2.5 shrink-0 rounded-full"
+                    style={{ background: `var(--color-${item.sliceKey})` }}
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1 truncate" title={item.label}>
                     {item.label}
                   </span>
-                  <span className="shrink-0 tabular-nums">
-                    <span className="font-medium">
-                      {view === "models" ? compact.format(item.value) : count.format(item.value)}
-                    </span>
-                    <span className="ml-1.5 text-muted-foreground text-xs">
-                      {Math.round((item.value / total) * 100)}%
-                    </span>
+                  <span className="shrink-0 font-medium tabular-nums">
+                    {view === "models" ? compact.format(item.value) : count.format(item.value)}
                   </span>
-                </div>
-                <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                  <div
-                    className={cn("h-full rounded-full", spec.bar)}
-                    style={{ width: `${(item.value / peak) * 100}%` }}
-                  />
-                </div>
-              </li>
-            ))}
-          </ul>
+                  <span className="w-10 shrink-0 text-right text-muted-foreground text-xs tabular-nums">
+                    {Math.round((item.value / total) * 100)}%
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </CardContent>
     </Card>
