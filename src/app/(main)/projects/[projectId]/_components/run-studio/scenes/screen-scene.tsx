@@ -3,8 +3,8 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { Check, ChevronDown, Search, X } from "lucide-react";
-import { motion } from "motion/react";
+import { Check, ChevronDown, ChevronRight, Search, TriangleAlert, X } from "lucide-react";
+import { motion, useReducedMotion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,7 @@ import type { ScreenContent } from "@/lib/run-stream/run-state";
 import { AgentCursor, launchFlight } from "../run-bits";
 import { useReveal, useWorkspace } from "../workspace-context";
 import { ProgressBarRow } from "./harness-live-panel";
-import { Bone, Pane, Placeholder } from "./scene-ui";
+import { Bone, Bones, Pane, Placeholder } from "./scene-ui";
 import { fmt, plural, StepSummary, type SummaryTile, scrollTo, type TileState, useStep } from "./step-summary";
 
 const W = 420;
@@ -46,6 +46,28 @@ const eligibilityReasons: Record<string, string> = {
 
 /** The screening's confidence in its own decision, 0 to 1, as "97% sure". */
 export const sure = (score: number) => `${Math.round(score * 100)}% sure`;
+
+/** Below this the screening was unsure of its own decision: the rows your check is most likely to change. */
+const UNSURE_BELOW = 0.5;
+
+/** How sure the screening was; an unsure decision stands out in amber, the rest stay quiet. */
+function Certainty({ score }: { score: number }) {
+  const unsure = score < UNSURE_BELOW;
+  return (
+    <span
+      title="How sure the screening was of this decision"
+      className={cn(
+        "whitespace-nowrap tabular-nums",
+        unsure
+          ? "rounded-full bg-amber-500/15 px-2 py-px font-medium text-amber-800 dark:text-amber-300"
+          : "text-muted-foreground",
+      )}
+    >
+      {sure(score)}
+      {unsure && " · unsure"}
+    </span>
+  );
+}
 
 export function humanReason(reason: string) {
   return eligibilityReasons[reason] ?? reason.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -123,7 +145,7 @@ function EligibilityItem({ paper }: { paper: ScreenEligibility }) {
           {paper.included ? "Kept" : "Left out"}
         </span>
       </div>
-      <div className="ml-5.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
+      <div className="ml-5.5 flex max-w-[80ch] flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
         {paper.reason && (
           <span className={paper.included ? "text-foreground" : "text-muted-foreground"}>
             {humanReason(paper.reason)}
@@ -132,9 +154,7 @@ function EligibilityItem({ paper }: { paper: ScreenEligibility }) {
         {paper.by === "researcher" ? (
           <span className="font-medium text-amber-700 dark:text-amber-300">Your decision, against the screener</span>
         ) : (
-          <span className="text-muted-foreground tabular-nums" title="How sure the screening was of this decision">
-            {sure(paper.score)}
-          </span>
+          <Certainty score={paper.score} />
         )}
       </div>
     </li>
@@ -320,7 +340,6 @@ function Score({ label, value }: { label: string; value: number }) {
 
 function ShortlistItem({
   paper,
-  index,
   dropped,
   editing,
   live,
@@ -329,7 +348,6 @@ function ShortlistItem({
   onToggle,
 }: {
   paper: ShortlistPaper;
-  index: number;
   dropped: boolean;
   editing: boolean;
   live: boolean;
@@ -353,72 +371,72 @@ function ShortlistItem({
       tabIndex={editing ? 0 : undefined}
       aria-pressed={editing ? dropped : undefined}
       className={cn(
-        "grid grid-cols-[20px_minmax(0,1fr)] gap-x-2.5 gap-y-1 border-b py-2.5 last:border-0",
-        editing && "-mx-2 cursor-pointer rounded-lg px-2 hover:bg-muted/70",
+        "grid grid-cols-[16px_minmax(0,1fr)] gap-x-2.5 gap-y-1 border-b py-3 last:border-0",
+        editing && "cursor-pointer rounded-lg px-2 hover:bg-muted/70",
       )}
     >
-      <span className="pt-px font-mono text-[11px] text-muted-foreground tabular-nums">
-        {String(index + 1).padStart(2, "0")}
-      </span>
-      <span className="flex min-w-0 flex-col gap-1">
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
-          <b className={cn("font-semibold", dropped && "line-through")}>{paper.citation}</b>
+      {dropped ? (
+        <X aria-hidden className="mt-0.5 size-4 text-amber-700 dark:text-amber-300" />
+      ) : (
+        <Check aria-hidden className="mt-0.5 size-4 text-emerald-700 dark:text-emerald-400" />
+      )}
+      <span className="flex min-w-0 max-w-[80ch] flex-col gap-1">
+        <b
+          className={cn("line-clamp-2 font-medium text-sm leading-snug", dropped && "line-through")}
+          title={paper.title}
+        >
+          {paper.title || paper.citation}
+        </b>
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-muted-foreground text-xs">
+          <span className="min-w-0 truncate">
+            {paper.citation}
+            {paper.venue?.trim() ? (
+              <>
+                {" · "}
+                <i>{paper.venue.trim()}</i>
+              </>
+            ) : null}
+            {paper.year && !paper.citation?.includes(String(paper.year)) ? ` · ${paper.year}` : ""}
+          </span>
           {paper.seminal && (
             <span
               title="Kept despite its age, because the field is built on it"
-              className="inline-flex h-5 items-center rounded-full bg-amber-500/15 px-2 font-medium text-[10.5px] text-amber-800 dark:text-amber-300"
+              className="rounded-full bg-amber-500/15 px-2 py-px font-medium text-[10.5px] text-amber-800 dark:text-amber-300"
             >
               Seminal
             </span>
           )}
-          {dropped && <span className="font-semibold text-amber-800 text-xs dark:text-amber-300">Removed by you</span>}
-          {paper.doi && !editing && (
-            <a
-              href={`https://doi.org/${paper.doi}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ml-auto inline-flex h-5 items-center rounded-md px-1.5 text-[11px] text-cyan-700 ring-1 ring-cyan-500/30 hover:bg-cyan-500/10 dark:text-cyan-300"
-            >
-              DOI
-            </a>
-          )}
+          {dropped && <span className="font-semibold text-amber-800 dark:text-amber-300">Removed by you</span>}
         </span>
-        <span className="truncate text-muted-foreground text-xs" title={paper.title}>
-          {paper.title}
-          {paper.venue?.trim() ? (
-            <>
-              {" · "}
-              <i>{paper.venue.trim()}</i>
-            </>
-          ) : null}
-          {paper.year ? `${paper.venue?.trim() ? ", " : " · "}${paper.year}` : ""}
+        <span className="text-[13px] leading-relaxed">
+          <span className="text-muted-foreground">Kept because </span>
+          {paper.reason.charAt(0).toLowerCase() + paper.reason.slice(1)}
         </span>
-        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground tabular-nums">
           {singleScore && paper.relevance === paper.quality ? (
-            <span
-              className="text-[11px] text-muted-foreground tabular-nums"
-              title="How sure the screening was of this decision"
-            >
-              {sure(paper.relevance)}
-            </span>
+            <Certainty score={paper.relevance} />
           ) : (
             <>
               <Score label="Relevance" value={paper.relevance} />
               <Score label="Quality" value={paper.quality} />
             </>
           )}
-          <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
-            {[
-              paper.source?.trim() ? `via ${paper.source.trim()}` : null,
-              paper.citations > 0 ? `${paper.citations.toLocaleString("en-US")} citations` : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-        </span>
-        <span className="text-xs">
-          <span className="text-muted-foreground">Kept because </span>
-          {paper.reason.charAt(0).toLowerCase() + paper.reason.slice(1)}
+          {paper.citations > 0 && <span>· {paper.citations.toLocaleString("en-US")} citations</span>}
+          {paper.source?.trim() && <span>· via {paper.source.trim()}</span>}
+          {paper.doi && !editing && (
+            <>
+              <span aria-hidden>·</span>
+              <a
+                href={`https://doi.org/${paper.doi}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="font-medium text-cyan-700 underline-offset-2 hover:underline dark:text-cyan-300"
+              >
+                Open DOI
+              </a>
+            </>
+          )}
         </span>
       </span>
     </motion.li>
@@ -494,81 +512,189 @@ function RejectedItem({
   );
 }
 
-/** The takeaway of the screening: how many papers were checked, how many were kept for reading, and why the others
- * were left out, as one bar. A reason opens the papers it left out. */
-/** The PRISMA 2020 flow of the screening so far, each count from the stored records. */
-function PrismaFlow({ flow }: { flow: ScreenFlow }) {
-  const unique = Math.max(flow.identified - flow.duplicates_removed, 0);
-  const reasons = Object.entries(flow.excluded_by_reason).sort((a, b) => b[1] - a[1]);
-  const rows: { label: string; value: number; out?: boolean; detail?: string }[] = [
-    { label: "Found in the databases", value: flow.identified },
-    { label: "The same paper found again", value: flow.duplicates_removed, out: true },
-    { label: "Different papers", value: unique },
-    ...(flow.not_screened
-      ? [{ label: "Not checked: over the round's limit", value: flow.not_screened, out: true }]
-      : []),
-    { label: "Checked against the rules", value: flow.screened },
+/** A part of a whole that grows into place once; still for a reader who asks for less motion. */
+function Grow({ share, className, delay = 0 }: { share: number; className: string; delay?: number }) {
+  const still = useReducedMotion();
+  const width = `${share > 0 ? Math.max(share * 100, 0.8) : 0}%`;
+  return (
+    <motion.span
+      className={cn("block h-full", className)}
+      initial={still ? false : { width: 0 }}
+      animate={{ width }}
+      transition={{ duration: 0.8, delay: still ? 0 : delay, ease: [0.16, 1, 0.3, 1] }}
+    />
+  );
+}
+
+/** Where every paper the search found ended up: one colour per fate, the same in the bar and its legend. */
+const FATES = {
+  kept: { label: "Kept", dot: "bg-emerald-600 dark:bg-emerald-500" },
+  out: { label: "Left out", dot: "bg-rose-300 dark:bg-rose-400/70" },
+  unchecked: { label: "Never checked", dot: "bg-amber-300 dark:bg-amber-400/70" },
+  duplicate: { label: "Duplicates", dot: "bg-foreground/15" },
+} as const;
+
+type Stage = { key: string; label: string; value?: number; drop?: string; warn?: boolean };
+
+/** One step of the narrowing: what is left, big; what the step took away, small, under it. */
+function StageTile({ stage, first, kept, live }: { stage: Stage; first: boolean; kept: boolean; live: boolean }) {
+  return (
+    <li
+      className={cn(
+        "relative flex min-w-0 flex-col gap-0.5 rounded-lg px-3 py-2.5 ring-1",
+        kept ? "bg-emerald-500/10 ring-emerald-600/25 dark:ring-emerald-400/25" : "bg-muted/40 ring-foreground/8",
+      )}
+    >
+      {!first && (
+        <ChevronRight
+          aria-hidden
+          className="absolute top-1/2 -left-[15px] hidden size-4 -translate-y-1/2 text-muted-foreground/60 sm:block"
+        />
+      )}
+      <span
+        className={cn(
+          "font-semibold text-2xl tabular-nums leading-tight tracking-tight",
+          kept && "text-emerald-700 dark:text-emerald-400",
+        )}
+      >
+        {stage.value === undefined ? <Bone active={live} className="my-2 h-4 w-14" /> : fmt.format(stage.value)}
+      </span>
+      <span
+        className={cn("text-xs", kept ? "font-medium text-emerald-800 dark:text-emerald-300" : "text-foreground/80")}
+      >
+        {stage.label}
+      </span>
+      {stage.drop && (
+        <span
+          className={cn(
+            "mt-1 text-[11px] tabular-nums",
+            stage.warn ? "font-medium text-amber-700 dark:text-amber-300" : "text-muted-foreground",
+          )}
+        >
+          {stage.drop}
+        </span>
+      )}
+    </li>
+  );
+}
+
+/** The PRISMA flow: the stages stand from the start, each count filled in once the screening records it. */
+function PrismaFlow({ flow, live = false }: { flow?: ScreenFlow; live?: boolean }) {
+  const unique = flow ? Math.max(flow.identified - flow.duplicates_removed, 0) : undefined;
+  const reasons = flow ? Object.entries(flow.excluded_by_reason).sort((a, b) => b[1] - a[1]) : [];
+  const most = reasons[0]?.[1] ?? 0;
+  const whole = flow?.identified ?? 0;
+  const byYou = (n?: number) => (n ? ` · ${fmt.format(n)} by you` : "");
+  const stages: Stage[] = [
+    { key: "found", label: "Found in the databases", value: flow?.identified },
     {
-      label: "Left out",
-      value: flow.excluded,
-      out: true,
-      detail: flow.excluded_by_researcher ? `${fmt.format(flow.excluded_by_researcher)} by you` : undefined,
+      key: "unique",
+      label: "Different papers",
+      value: unique,
+      drop: flow ? `−${fmt.format(flow.duplicates_removed)} duplicates` : undefined,
     },
     {
+      key: "checked",
+      label: "Checked against the rules",
+      value: flow?.screened,
+      drop: flow?.not_screened ? `−${fmt.format(flow.not_screened)} never checked` : undefined,
+      warn: Boolean(flow?.not_screened),
+    },
+    {
+      key: "kept",
       label: "Kept for reading",
-      value: flow.included,
-      detail: flow.included_by_researcher ? `${fmt.format(flow.included_by_researcher)} by you` : undefined,
+      value: flow?.included,
+      drop: flow ? `−${fmt.format(flow.excluded)} left out${byYou(flow.excluded_by_researcher)}` : undefined,
     },
   ];
+  const fates = flow
+    ? ([
+        ["kept", flow.included],
+        ["out", flow.excluded],
+        ["unchecked", flow.not_screened],
+        ["duplicate", flow.duplicates_removed],
+      ] as const)
+    : [];
   return (
     <section
       data-screen-flow=""
       aria-label="How the papers were narrowed"
-      className="scroll-mt-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
+      className="flex scroll-mt-4 flex-col gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
     >
-      <header className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+      <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="font-semibold text-sm">How the papers were narrowed</h3>
         <span className="text-muted-foreground text-xs">PRISMA 2020 flow</span>
       </header>
-      <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <ol className="flex flex-col">
-          {rows.map((row) => (
-            <li
-              key={row.label}
-              className={cn(
-                "grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 border-b py-1.5 text-[13px] last:border-b-0",
-                row.out && "pl-4 text-muted-foreground",
-              )}
-            >
-              <span className="min-w-0">
-                {row.label}
-                {row.detail && <span className="ml-1.5 text-amber-700 text-xs dark:text-amber-300">{row.detail}</span>}
-              </span>
-              <b className={cn("font-semibold tabular-nums", row.out && "font-normal")}>
-                {row.out ? "−" : ""}
-                {fmt.format(row.value)}
-              </b>
-            </li>
-          ))}
-        </ol>
-        {reasons.length > 0 && (
-          <div className="flex flex-col">
-            <h4 className="mb-1 font-medium text-muted-foreground text-xs">Why papers were left out</h4>
-            <ul className="flex flex-col">
-              {reasons.map(([reason, n]) => (
-                <li
-                  key={reason}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 border-b py-1.5 text-[13px] last:border-b-0"
-                >
-                  <span className="min-w-0 text-muted-foreground">{humanReason(reason)}</span>
-                  <span className="tabular-nums">{fmt.format(n)}</span>
+
+      <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-x-[22px]">
+        {stages.map((stage, i) => (
+          <StageTile key={stage.key} stage={stage} first={i === 0} kept={stage.key === "kept"} live={live} />
+        ))}
+      </ol>
+
+      {flow && whole > 0 && (
+        <div className="flex flex-col gap-2">
+          <span className="flex h-2.5 w-full gap-px overflow-hidden rounded-full bg-muted" aria-hidden>
+            {fates.map(([key, n], i) =>
+              n > 0 ? <Grow key={key} share={n / whole} className={FATES[key].dot} delay={i * 0.12} /> : null,
+            )}
+          </span>
+          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground text-xs">
+            {fates.map(([key, n]) =>
+              n > 0 ? (
+                <li key={key} className="inline-flex items-center gap-1.5">
+                  <span aria-hidden className={cn("size-2 rounded-full", FATES[key].dot)} />
+                  {FATES[key].label}
+                  <b className="font-medium text-foreground tabular-nums">{fmt.format(n)}</b>
+                  <span className="tabular-nums">({Math.round((n / whole) * 100)}%)</span>
                 </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-      <p className="mt-3 text-muted-foreground text-xs">{agreementLine(flow)}</p>
+              ) : null,
+            )}
+          </ul>
+        </div>
+      )}
+
+      {flow && flow.not_screened > 0 && (
+        <p className="flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-amber-900 text-xs dark:text-amber-200">
+          <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>
+            <b className="font-semibold">{plural(flow.not_screened, "paper was", "papers were")} never checked</b>{" "}
+            because the round reached its limit, so a study that fits the question may be among them.
+          </span>
+        </p>
+      )}
+
+      {!flow && <Bones n={3} active={live} last="w-1/2" />}
+      {reasons.length > 0 && (
+        <div className="flex flex-col gap-2 border-t pt-3">
+          <h4 className="font-medium text-muted-foreground text-xs">
+            Why {plural(flow?.excluded ?? 0, "paper was", "papers were")} left out
+          </h4>
+          <ul className="grid gap-x-8 gap-y-1.5 lg:grid-cols-2">
+            {reasons.map(([reason, n]) => (
+              <li
+                key={reason}
+                className="grid grid-cols-[minmax(0,13rem)_minmax(0,1fr)_2.5rem] items-center gap-x-3 text-[13px]"
+              >
+                <span className="truncate" title={humanReason(reason)}>
+                  {humanReason(reason)}
+                </span>
+                <span aria-hidden className="block h-2 overflow-hidden rounded-full bg-muted">
+                  <Grow
+                    share={most ? n / most : 0}
+                    className={cn(
+                      "rounded-full",
+                      reason === "researcher" ? "bg-amber-500" : "bg-rose-300 dark:bg-rose-400/70",
+                    )}
+                  />
+                </span>
+                <span className="text-right font-medium tabular-nums">{fmt.format(n)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {flow && <p className="text-muted-foreground text-xs">{agreementLine(flow)}</p>}
     </section>
   );
 }
@@ -599,7 +725,8 @@ function ScreenSummary({ data, live, running }: { data: ScreenContent; live: boo
   const checked = flow?.screened ?? data.eligibility.length;
   const kept = flow?.included ?? data.eligibility.filter((d) => d.included).length;
   const out = flow?.excluded ?? checked - kept;
-  const unique = search?.collected?.unique;
+  // the PRISMA flow counts every search round; the search step's own count is its first round only
+  const unique = flow ? Math.max(flow.identified - flow.duplicates_removed, 0) : search?.collected?.unique;
   const asking = step.gate?.check?.check === "screening";
   const byYou = (flow?.included_by_researcher ?? 0) + (flow?.excluded_by_researcher ?? 0);
   const yours = flow?.checked_by_researcher ?? 0;
@@ -620,11 +747,12 @@ function ScreenSummary({ data, live, running }: { data: ScreenContent; live: boo
       key: "rules",
       name: "Check the rules",
       state: running ? "now" : checked ? "ok" : "wait",
-      label: data.progress?.total
-        ? `${fmt.format(data.progress.done)} of ${fmt.format(data.progress.total)} papers`
-        : checked
-          ? `${plural(checked, "paper", "papers")}`
-          : "Not started",
+      label:
+        running && data.progress?.total
+          ? `${fmt.format(data.progress.done)} of ${fmt.format(data.progress.total)} papers`
+          : checked
+            ? `${plural(checked, "paper", "papers")}`
+            : "Not started",
       onClick: scrollTo("[data-screen-list]"),
     },
     ...(flow && flow.screeners > 1
@@ -807,7 +935,8 @@ export function ScreenScene({
   const legacyPlot = Boolean(thresholds && (data.points.length || data.criteria));
   const eligibilityView =
     !legacyPlot &&
-    (data.eligibility.length > 0 ||
+    ((live && !data.points.length) ||
+      data.eligibility.length > 0 ||
       Boolean(data.progress) ||
       Boolean(data.criteria) ||
       data.activities.length > 0 ||
@@ -837,7 +966,7 @@ export function ScreenScene({
       {eligibilityView ? (
         <>
           <ScreenSummary data={data} live={live} running={live && progressRunning} />
-          {data.flow && data.flow.screened > 0 && <PrismaFlow flow={data.flow} />}
+          {data.flow && data.flow.screened > 0 ? <PrismaFlow flow={data.flow} /> : live && <PrismaFlow live={live} />}
           <div ref={listRef} data-screen-list="" className="scroll-mt-4">
             <Pane
               title="Every paper checked"
@@ -961,15 +1090,14 @@ export function ScreenScene({
                 </div>
               )}
 
-              <div ref={scrollListRef} className="max-h-[34rem] overflow-y-auto">
+              <div ref={scrollListRef} className="max-h-[34rem] overflow-y-auto overflow-x-hidden">
                 {activeTab === "shortlist" ? (
                   filteredShortlist.length > 0 ? (
-                    <ol ref={olRef} className="-mx-1 flex flex-col px-1">
-                      {filteredShortlist.slice(0, visibleLimit).map((paper, i) => (
+                    <ol ref={olRef} className="flex flex-col">
+                      {filteredShortlist.slice(0, visibleLimit).map((paper) => (
                         <ShortlistItem
                           key={paper.id}
                           paper={paper}
-                          index={i}
                           dropped={data.dropped.includes(paper.id) || (editing && dropped.includes(paper.id))}
                           editing={editing}
                           live={live}
@@ -1000,7 +1128,7 @@ export function ScreenScene({
                   </ul>
                 ) : live ? (
                   <>
-                    <ol className="-mx-1 flex flex-col px-1">
+                    <ol className="flex flex-col">
                       {Array.from({ length: FRAME_ROWS }, (_, i) => (
                         // biome-ignore lint/suspicious/noArrayIndexKey: pending rows have no ids
                         <PendingPaper key={i} index={i} active={step === "eligibility" || step === "score"} />
@@ -1191,11 +1319,10 @@ export function ScreenScene({
                   }
                 >
                   <ol ref={olRef} className="-mx-1 -mb-2 flex min-h-0 flex-col overflow-y-auto px-1 pb-2">
-                    {data.kept.map((paper, i) => (
+                    {data.kept.map((paper) => (
                       <ShortlistItem
                         key={paper.id}
                         paper={paper}
-                        index={i}
                         dropped={data.dropped.includes(paper.id) || (editing && dropped.includes(paper.id))}
                         editing={editing}
                         live={live}

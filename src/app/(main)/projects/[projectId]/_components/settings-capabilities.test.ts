@@ -22,7 +22,7 @@ const today: Capabilities = {
   "spending.token_limit": on,
 };
 
-const TABS = ["general", "access", "runs", "models", "literature", "review", "data", "integrations", "spending"];
+const TABS = ["general", "access", "runs", "models", "literature", "review", "data", "spending"];
 
 describe("project settings capabilities", () => {
   it("shows a field only when the Platform applies it", () => {
@@ -46,13 +46,13 @@ describe("project settings capabilities", () => {
   it("never hides a tab with more than settings in it", () => {
     expect(tabVisible({}, "general")).toBe(true);
     expect(tabVisible({}, "access")).toBe(true);
-    expect(tabVisible({}, "integrations")).toBe(true);
     expect(tabVisible({}, "spending")).toBe(true);
   });
 
   it("opens General for a tab that is hidden or unknown, and a shown tab as asked", () => {
     expect(openTab(today, "models", TABS)).toBe("general");
     expect(openTab(today, "literature", TABS)).toBe("general");
+    expect(openTab(today, "integrations", TABS)).toBe("general");
     expect(openTab(today, "nope", TABS)).toBe("general");
     expect(openTab(today, null, TABS)).toBe("general");
     expect(openTab(today, "runs", TABS)).toBe("runs");

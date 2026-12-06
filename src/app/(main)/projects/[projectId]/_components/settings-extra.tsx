@@ -626,11 +626,3 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
     </DraftTab>
   );
 }
-
-const _WEBHOOK_EVENTS = [
-  "Run started",
-  "Run needs a decision",
-  "Run finished",
-  "Paper approved",
-  "Dataset uploaded",
-] as const;

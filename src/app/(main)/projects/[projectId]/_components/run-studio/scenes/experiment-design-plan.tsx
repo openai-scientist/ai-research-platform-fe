@@ -147,7 +147,13 @@ export function PlanOverview({ model }: { model: ExperimentDesignModel }) {
         <Fact
           label="Confirmation rows"
           value={confirmation !== null ? confirmation.toLocaleString("en-US") : "Not known"}
-          note="sealed until Execution"
+          note={
+            model.rows?.confirmation === "spent"
+              ? "opened by an earlier run"
+              : model.rows?.kind === "exploratory_all"
+                ? "read as exploratory"
+                : "sealed until Execution"
+          }
         />
         <Fact label="Extra analyses" value={String(extra)} note="re-test each result another way" />
         <Fact label="Figures" value={String(figures.length)} note="chosen before any result" />

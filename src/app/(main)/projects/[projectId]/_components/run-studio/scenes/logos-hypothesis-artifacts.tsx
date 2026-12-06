@@ -57,9 +57,10 @@ export function useLogosHypothesisArtifacts(projectId: string, runId: string, re
         .sort((a, b) => Number(b.primary) - Number(a.primary) || byLatest(a, b))[0],
   );
   const queries = useQueries({
-    queries: chosen.map((artifact) => ({
+    queries: chosen.map((artifact, index) => ({
       ...readOptions,
-      queryKey: ["logos-hypothesis-artifact", projectId, runId, artifact?.id],
+      // a schema with no artifact yet keys its idle query by the schema, so two never share a key
+      queryKey: ["logos-hypothesis-artifact", projectId, runId, artifact?.id ?? `none:${keys[index]}`],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         artifact ? fetchArtifacts.readJson(projectId, runId, artifact.id, signal) : Promise.resolve(null),
       enabled: Boolean(artifact),

@@ -212,7 +212,11 @@ export function ExperimentReport({
       <header className="min-w-0 overflow-hidden rounded-2xl bg-foreground text-background">
         <div className="px-5 pt-5 pb-4 sm:px-7 sm:pt-6">
           <p className="font-semibold text-background/70 text-xs uppercase tracking-wider">
-            {model.explore ? "Exploratory run · report" : "Confirmatory experiment · report"}
+            {model.explore
+              ? "Exploratory run · report"
+              : model.exploratoryLock
+                ? "Exploratory lock · report"
+                : "Confirmatory experiment · report"}
           </p>
           <h2 className="mt-2 text-pretty font-semibold text-xl leading-snug sm:text-2xl">
             {question ?? "Results of the locked plan"}

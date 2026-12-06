@@ -18,8 +18,8 @@ import { usageBarClass } from "./usage-tone";
 const HIGH_USAGE_RATIO = 0.8;
 
 const chartConfig = {
-  spent: { color: "var(--color-sky-500)", label: "Spent" },
-  projected: { color: "var(--color-sky-500)", label: "Projected" },
+  spent: { color: "var(--primary)", label: "Spent" },
+  projected: { color: "var(--primary)", label: "Projected" },
 } satisfies ChartConfig;
 
 const formatUsd = (value: number) => `$${value}`;

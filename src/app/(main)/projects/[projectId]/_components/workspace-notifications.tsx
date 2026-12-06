@@ -72,6 +72,7 @@ export function WorkspaceNotifications({
     ) : (
       <WorkspaceSettingsReload pending={query.isFetching} onReload={() => void query.refetch()} />
     );
+  const events = values.events.filter((event) => event.key !== "integrations" && event.key !== "comments");
   return (
     <section className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-col gap-2">
@@ -97,7 +98,7 @@ export function WorkspaceNotifications({
                 </span>
               </div>
               <div className="divide-y">
-                {values.events.map((event) => (
+                {events.map((event) => (
                   <div
                     key={event.key}
                     className="grid grid-cols-[minmax(0,1fr)_3rem_4rem] items-center gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_5rem_6rem]"

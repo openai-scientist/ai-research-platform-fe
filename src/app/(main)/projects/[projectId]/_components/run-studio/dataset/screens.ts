@@ -204,9 +204,25 @@ export function publishedScreens({ card, snapshot, story, findings }: DatasetArt
   return screens;
 }
 
-/** Review points left open at hand-off: the review ended with no point that blocks the hand-off, yet
- * the stage reports points nobody resolved (they go on as recorded limits). Undefined otherwise. */
-export function reviewOpenPoints(state: DatasetState): number | undefined {
+/** The points of the published review (`review.findings/v1`) still open at hand-off, and how many of them block.
+ * The review's round events count only what the reviewers found; the published review also holds the
+ * researcher's requests the stage did not do, so it is the count a reader is told. Undefined before it is
+ * published. */
+export function publishedPoints(findings: readonly Record<string, unknown>[] | undefined) {
+  if (!findings?.length) return undefined;
+  const open = findings.filter((finding) => finding.open !== false);
+  return { open: open.length, blocking: open.filter((finding) => finding.severity === "blocking").length };
+}
+
+/** Review points left open at hand-off: from the published review when it is loaded, else the review ended with no
+ * point that blocks the hand-off, yet the stage reports points nobody resolved (they go on as recorded limits).
+ * Undefined otherwise. */
+export function reviewOpenPoints(
+  state: DatasetState,
+  findings?: readonly Record<string, unknown>[],
+): number | undefined {
+  const published = publishedPoints(findings);
+  if (published) return published.open || state.review?.passed === false ? published.open : undefined;
   const review = state.review;
   return review?.passed === false && review.blocking === 0 ? (review.findings ?? 0) : undefined;
 }

@@ -390,6 +390,28 @@ describe("PipelineAdapter", () => {
     });
   });
 
+  it("keeps the search and the screening when an agent's call names the search after it", () => {
+    const end = until("run.gate_opened");
+    const base = envelopes[end - 1];
+    const shown = (list: PipelineEnvelope[]) => {
+      const state = replayRunEvents("run-1", convert(list));
+      const search = state.stages.search.content;
+      const screen = state.stages.screen.content;
+      if (search.stage !== "search" || screen.stage !== "screen") throw new Error("stage");
+      return { queries: search.queries.length, kept: screen.kept.length };
+    };
+    const before = shown(envelopes.slice(0, end));
+    expect(before.kept).toBeGreaterThan(0);
+    // the call is reported when it ends and searches nothing new: no queries, no papers
+    const call = appended(
+      base,
+      "hypothesis.agent.tool",
+      { agent: "repair-evidence_review", turn: 5, tool: "review_round", args: '{"queries": []}', ok: true },
+      { step_key: "work" },
+    );
+    expect(shown([...envelopes.slice(0, end), call])).toEqual(before);
+  });
+
   it("records the papers dropped at the shortlist", () => {
     const at = envelopes.findIndex((e) => e.type === "run.gate_closed");
     const gate = envelopes[at];

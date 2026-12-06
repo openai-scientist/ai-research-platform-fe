@@ -99,8 +99,6 @@ export function resourceHref(event: ProjectActivity) {
       return researchRunUrl(project_id, resource.id);
     case "dataset":
       return `${base}/datasets/${encodeURIComponent(resource.id)}`;
-    case "project_integration":
-      return `${base}/settings?tab=integrations`;
     case "project":
       return base;
     default:

@@ -634,12 +634,19 @@ function planned(screen: Screen): PlannedStage {
  * numbers it in the review it publishes: `F<round>-<n>`, anchored to one field of one hypothesis or to the whole set.
  */
 function reviewFinding(raw: Record<string, unknown>, n: number, artifactId?: string): Record<string, unknown> {
-  const hypothesis = raw.hypothesis_id ? String(raw.hypothesis_id) : null;
+  // the harness review names the record a finding bears on (`subject`, "H2") and its path in the object
+  // ("candidates.1.falsify.text"); the part of the hypothesis is the first named step of that path
+  const hypothesis = raw.hypothesis_id ? String(raw.hypothesis_id) : raw.subject ? String(raw.subject) : null;
+  const field = raw.hypothesis_id
+    ? String(raw.field ?? "")
+    : (String(raw.field ?? "")
+        .split(".")
+        .find((part) => part && part !== "candidates" && !/^\d+$/.test(part)) ?? "");
   return {
     finding_id: `F${Number(raw.round ?? 1)}-${n}`,
     anchor: {
       artifact_id: artifactId ?? null,
-      locator: hypothesis ? `item:${hypothesis}/${String(raw.field ?? "")}` : "document:hypotheses",
+      locator: hypothesis ? `item:${hypothesis}/${field}` : "document:hypotheses",
     },
     severity: raw.severity ?? "minor",
     kind: raw.kind ?? "fix",
@@ -1009,6 +1016,8 @@ export class PipelineAdapter {
   private reviewed: Record<number, number> = {};
   /** What each content scope holds now, by item key: what the summaries count and a redraw shows again. */
   private shown = new Map<string, Map<string, Shown>>();
+  /** Every card written in any reading pass: a new pass withdraws what the screen showed, not the cards. */
+  private cardsEver = new Set<string>();
   /** The live narration line of the current step, if any. */
   private message: { id: string; step: string | null; actor?: AgentRole } | null = null;
   /** The card a progress event announced; the line names it once the card arrives. */
@@ -1255,11 +1264,16 @@ export class PipelineAdapter {
     } as RunEvent);
   }
 
-  /** Moves to a screen when the run reaches it; a screen the run has passed is never entered again from here. */
-  private goTo(key: string) {
+  /**
+   * Moves to a screen when the run reaches it; a screen the run has passed is never entered again from here, except
+   * when its work starts over (`again`). `forwardOnly` is for a sign that names a screen without doing its work (an
+   * agent's tool call): it may move the run on, never back, since going back withdraws what the screen showed.
+   */
+  private goTo(key: string, forwardOnly = false) {
     if (key === this.screen?.key) return;
     const order = this.screens().map((s) => s.key);
-    if (this.screen && order.indexOf(key) < order.indexOf(this.screen.key) && !this.again(key)) return;
+    const back = this.screen && order.indexOf(key) < order.indexOf(this.screen.key);
+    if (back && (forwardOnly || !this.again(key))) return;
     this.enter(key);
   }
 
@@ -1422,6 +1436,7 @@ export class PipelineAdapter {
     const items = this.shown.get(scope) ?? new Map<string, Shown>();
     items.set(String(payload.key ?? payload.id ?? items.size), { kind, payload, actor });
     this.shown.set(scope, items);
+    if (kind === "card.extracted" && payload.key) this.cardsEver.add(String(payload.key));
     if (target !== this.screen?.key) {
       // Content of a screen the run has moved past (a label added later): it updates that screen in place.
       this.emit(kind as RunEvent["type"], payload, actor, target);
@@ -1717,7 +1732,8 @@ export class PipelineAdapter {
 
     if (meta.stage && !this.beforeItsTime(meta.stage)) {
       const destination = this.keyOf(meta.stage);
-      this.goTo(destination);
+      // the call is reported when it ends; a new search sends its own queries, which open the search again
+      this.goTo(destination, true);
       if (meta.step && this.screen?.key === destination) this.openStep(meta.step);
     } else if (!this.screen) {
       const initialKey = this.screens()[0]?.key ?? "search";
@@ -1822,6 +1838,14 @@ export class PipelineAdapter {
   }
 
   /** The payloads of one content kind that the run shows now, across its scopes. */
+  /** The newest PRISMA flow of the screening, when the stage streamed one with every count. */
+  private prismaFlow() {
+    const flow = this.items<Record<string, unknown>>("screen.flow").at(-1);
+    const keys = ["identified", "duplicates_removed", "screened", "included", "excluded"] as const;
+    if (!flow || !keys.every((key) => typeof flow[key] === "number")) return null;
+    return flow as Record<(typeof keys)[number], number>;
+  }
+
   private items<T = Record<string, unknown>>(kind: string): T[] {
     const out: T[] = [];
     for (const items of this.shown.values())
@@ -2580,7 +2604,9 @@ export class PipelineAdapter {
           ];
           return parts.length ? `${parts.join(", ")}.` : null;
         }
-        return count("card.extracted") ? `${plural(count("card.extracted"), "knowledge card")} written.` : null;
+        return count("card.extracted")
+          ? `${plural(Math.max(count("card.extracted"), this.cardsEver.size), "knowledge card")} written.`
+          : null;
       case "cluster":
         return count("synthesis.cluster") ? `${plural(count("synthesis.cluster"), "school")} of thought.` : null;
       case "tension":
@@ -2631,6 +2657,10 @@ export class PipelineAdapter {
         ].join(" • ");
       }
       case "search": {
+        // the PRISMA flow counts every search round; the first collection counts the first round only
+        const flow = this.prismaFlow();
+        if (flow)
+          return `${flow.identified} hits • ${flow.identified - flow.duplicates_removed} unique papers • ${flow.duplicates_removed} duplicates merged`;
         const c = this.items<{ raw: number; unique: number; duplicates: number }>("literature.collected")[0];
         if (c) return `${c.raw} hits • ${c.unique} unique papers • ${c.duplicates} duplicates merged`;
         if (this.searchRounds.size > 1) {
@@ -2646,6 +2676,8 @@ export class PipelineAdapter {
         return "Search finished";
       }
       case "screen": {
+        const flow = this.prismaFlow();
+        if (flow) return `${flow.screened} candidates • ${flow.included} included • ${flow.excluded} excluded`;
         if (this.currentWorkflow) {
           const decisions = this.items<{ included: boolean }>("screen.eligibility");
           if (decisions.length)
@@ -2669,7 +2701,7 @@ export class PipelineAdapter {
           ];
           return parts.length ? parts.join(" • ") : "Literature reading finished";
         }
-        return plural(count("card.extracted"), "knowledge card");
+        return plural(Math.max(count("card.extracted"), this.cardsEver.size), "knowledge card");
       case "synthesize":
         if (this.currentWorkflow) {
           const ranking = this.items<{ ranking?: unknown[] }>("synthesis.ranked").flatMap((item) => item.ranking ?? []);

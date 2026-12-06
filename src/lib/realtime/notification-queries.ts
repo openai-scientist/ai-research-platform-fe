@@ -1,6 +1,6 @@
 import type { QueryFilters } from "@tanstack/react-query";
 
-import { adminKeys, authKeys, integrationKeys, invitationKeys, projectKeys, workspaceKeys } from "@/lib/api/query-keys";
+import { adminKeys, authKeys, invitationKeys, projectKeys, workspaceKeys } from "@/lib/api/query-keys";
 import type { NotificationItem } from "@/lib/api/services/fetch-notifications";
 import { NotificationKind } from "@/types/enums";
 
@@ -23,7 +23,7 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
     case NotificationKind.BudgetExceeded:
       return [{ queryKey: workspaceKeys.spending(projectId) }, { queryKey: projectKeys.runLists(projectId) }, ...audit];
     case NotificationKind.IntegrationFailed:
-      return [{ queryKey: integrationKeys.project(projectId) }, ...audit];
+      return audit;
     case NotificationKind.ProjectInvited:
       return [{ queryKey: invitationKeys.all }, ...audit];
     case NotificationKind.InviteAccepted:

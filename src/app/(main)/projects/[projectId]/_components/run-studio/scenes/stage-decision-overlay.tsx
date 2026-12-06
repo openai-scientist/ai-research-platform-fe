@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { TriangleAlert } from "lucide-react";
+
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -59,7 +61,53 @@ type ParsedOpenGate = {
   options: { id: string; label: string; description: string | null; recommended: boolean }[];
   selection: { key: string; ids: string[] } | null;
   planReview: Record<string, unknown> | null;
+  findingChoice: FindingChoice | null;
 };
+
+/** What the question of the findings carries beside its words: the reader's risks and the agent's reasons in full. */
+type FindingChoice = { risks: { category: string; text: string }[]; reasons: string };
+
+function readFindingChoice(raw: unknown): FindingChoice | null {
+  const row = asRecord(raw);
+  if (!row) return null;
+  const risks = (Array.isArray(row.risks) ? row.risks : []).flatMap((item) => {
+    const risk = asRecord(item);
+    const text = asString(risk?.text);
+    return text ? [{ category: asString(risk?.category) ?? "", text }] : [];
+  });
+  const reasons = asString(row.reasons) ?? "";
+  return risks.length || reasons ? { risks, reasons } : null;
+}
+
+/** The reader's risks and the agent's whole reasons, shown under the question that names them. */
+function FindingChoiceDetails({ choice }: { choice: FindingChoice }) {
+  return (
+    <div className="flex flex-col gap-3">
+      {choice.risks.length > 0 && (
+        <section className="flex flex-col gap-1.5 rounded-lg bg-amber-500/10 px-3.5 py-2.5">
+          <h4 className="flex items-center gap-1.5 font-medium text-amber-900 text-xs dark:text-amber-200">
+            <TriangleAlert aria-hidden className="size-3.5 text-amber-600 dark:text-amber-400" />
+            What a reader of the exploration flagged
+            <span className="font-normal text-amber-800/80 dark:text-amber-200/70">· a reading, not a result</span>
+          </h4>
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-amber-950 text-xs leading-relaxed dark:text-amber-100">
+            {choice.risks.map((risk) => (
+              <li key={risk.text} className="break-words">
+                {risk.text}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {choice.reasons && (
+        <section className="flex flex-col gap-1 border-l-2 pl-3">
+          <h4 className="font-medium text-muted-foreground text-xs">Why the agent proposes these, in full</h4>
+          <p className="break-words text-xs leading-relaxed">{choice.reasons}</p>
+        </section>
+      )}
+    </div>
+  );
+}
 
 function parseOpenGate(raw: Record<string, unknown>): ParsedOpenGate | null {
   const id = asString(raw.gate_id) ?? asString(raw.id);
@@ -96,6 +144,7 @@ function parseOpenGate(raw: Record<string, unknown>): ParsedOpenGate | null {
     options,
     selection: selKey && selIds.length > 0 ? { key: selKey, ids: selIds } : null,
     planReview: asRecord(asRecord(raw.data)?.plan_review),
+    findingChoice: readFindingChoice(asRecord(raw.data)?.finding_choice),
   };
 }
 
@@ -218,6 +267,8 @@ function StageGateDialog({
                 })}
               </ul>
             )}
+
+            {gate.findingChoice && <FindingChoiceDetails choice={gate.findingChoice} />}
 
             {gate.planReview && plan && <PlanReview review={gate.planReview} agentReading={plan.reading} />}
 

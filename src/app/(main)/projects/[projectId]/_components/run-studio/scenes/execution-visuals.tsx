@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 
 import { cn } from "cn";
 import {
@@ -338,12 +338,32 @@ function adjustmentWords(covariates: readonly string[], main: readonly string[])
   return null;
 }
 
-const DOUBT_KIND_WORDS: Record<string, (column: string, request: Row) => string> = {
+/** Whether the main program already leaves out the rows holding a code: it reads the code as missing,
+ * or drops its rows. The engine's doubt fork then reads with those rows (``_read_as_missing`` in
+ * logos_execution), not without them. */
+function mainLeavesOut(program: Row, column: string, code: number) {
+  const missing = rowsOf(program.missing_codes).some(
+    (rule) => textOf(rule.variable) === column && rowsOfNumbers(rule.codes).includes(code),
+  );
+  const dropped = rowsOf(program.drop_rows).some(
+    (rule) => textOf(rule.variable) === column && numberOf(rule.value) === code,
+  );
+  return missing || dropped;
+}
+
+function rowsOfNumbers(value: unknown) {
+  return Array.isArray(value) ? value.filter((item): item is number => typeof item === "number") : [];
+}
+
+const DOUBT_KIND_WORDS: Record<string, (column: string, request: Row, program: Row) => string> = {
   missing_not_at_random: () => "Treats missing cells as missing for a reason",
-  suspect_code: (column, request) =>
-    textOf(request.value)
-      ? `Without rows where ${column} is ${textOf(request.value)}`
-      : `Without the suspect code of ${column}`,
+  suspect_code: (column, request, program) => {
+    const code = textOf(request.value);
+    if (!code) return `Without the suspect code of ${column}`;
+    return mainLeavesOut(program, column, Number(code))
+      ? `Keeps rows where ${column} is ${code}, which the main test reads as missing`
+      : `Without rows where ${column} is ${code}`;
+  },
   extreme_values: (column) => `Without the far values of ${column}`,
   unconfirmed_rule: (column) => `Without rows that break the unconfirmed rule on ${column}`,
 };
@@ -410,7 +430,7 @@ export function analysisVariants(plan: Row | null): Map<string, AnalysisVariant>
       const words = DOUBT_KIND_WORDS[textOf(first?.kind) ?? ""];
       variants.set(`${hid}-doubt-${index + 1}`, {
         label: groups.length > 1 ? `Data doubt ${index + 1}` : "Data doubt",
-        change: words ? words(column, first) : `Answers a data doubt about ${column}`,
+        change: words ? words(column, first, program) : `Answers a data doubt about ${column}`,
       });
     });
   }
@@ -624,9 +644,12 @@ export function SealedBoard({
           .sort((a, b) => kindRank(a.kind) - kindRank(b.kind) || a.kind.localeCompare(b.kind));
         const hypothesis = model.hypotheses.find((item) => item.id === hid);
         const sealed = own.filter((cell) => cell.state === "sealed").length;
+        // an analysis counts as computed when it has a computed record, or, with no record, an estimate
         const computed = own.filter((cell) => {
           const record = recordOf(cell.entryId);
-          return record !== null && (record.state === null || record.state === "computed");
+          if (record) return record.state === null || record.state === "computed";
+          const fork = robustness.find((entry) => textOf(entry.experiment_id) === cell.entryId);
+          return numberOf(objectOf(fork?.estimate)?.value) !== null;
         }).length;
         return (
           <section key={hid} aria-label={`Analyses of ${hid}`} className="min-w-0">
@@ -830,6 +853,22 @@ const BAR_TONE: Record<VerdictTone, string> = {
   neutral: "bg-foreground/60",
 };
 
+/** The props that make a forest row a button a reader can pick with the mouse or the keyboard. */
+function selectable(key: string, selected: boolean, onSelect: (key: string) => void) {
+  return {
+    id: `forest-${key}`,
+    role: "button" as const,
+    tabIndex: 0,
+    "aria-pressed": selected,
+    onClick: () => onSelect(key),
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      onSelect(key);
+    },
+  };
+}
+
 /** Each analysis of one hypothesis on a shared axis: the dot is the estimate, the bar its 95% interval, the dashed
  * line is no effect and the grey band the effects too small to matter (the plan's SESOI). */
 export function ForestPlot({
@@ -838,12 +877,17 @@ export function ForestPlot({
   metric,
   live,
   domain,
+  selectedKey,
+  onSelect,
 }: {
   rows: readonly ForestRow[];
   sesoi: number | null;
   metric: string | null;
   live: boolean;
   domain?: [number, number];
+  /** The row shown as selected; with ``onSelect`` every row can be picked by click or keyboard. */
+  selectedKey?: string | null;
+  onSelect?(key: string): void;
 }) {
   const reducedMotion = useReducedMotion();
   const values = rows.flatMap((row) => (computed(row.record) ? [row.record.low, row.record.high] : []));
@@ -868,14 +912,21 @@ export function ForestPlot({
             <div
               key={row.key}
               data-cursor={record ? `rec:${record.analysisId}` : undefined}
+              {...(onSelect ? selectable(row.key, selectedKey === row.key, onSelect) : {})}
               className={cn(
-                "grid min-w-0 grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] items-stretch gap-x-3 sm:grid-cols-[minmax(0,9.5rem)_minmax(0,1fr)_minmax(0,9rem)]",
+                "grid min-w-0 grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] items-stretch gap-x-3 rounded-md sm:grid-cols-[minmax(0,9.5rem)_minmax(0,1fr)_minmax(0,9rem)]",
                 row.main && "bg-muted/70",
+                onSelect &&
+                  "cursor-pointer outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
+                onSelect && selectedKey === row.key && "bg-sky-500/12 ring-2 ring-sky-500/50 hover:bg-sky-500/15",
               )}
             >
               <div className="min-w-0 self-center py-2 pl-2">
                 <p
-                  className={cn("truncate text-sm", row.main ? "font-semibold text-foreground" : "text-foreground/85")}
+                  className={cn(
+                    "line-clamp-2 text-sm leading-snug",
+                    row.main ? "font-semibold text-foreground" : "text-foreground/85",
+                  )}
                 >
                   {row.label}
                 </p>

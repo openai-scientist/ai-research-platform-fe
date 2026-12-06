@@ -114,13 +114,13 @@ export function StageViewTrack({
                 <ChevronDown data-icon="inline-end" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
+            <DropdownMenuContent align="start" className="w-auto min-w-52">
               <DropdownMenuGroup>
                 <DropdownMenuRadioGroup value={selected} onValueChange={onSelect}>
                   {steps.map((step, index) => (
                     <DropdownMenuRadioItem value={step.key} key={step.key}>
                       <span className="font-mono text-muted-foreground text-xs">{numberOf(index)}</span>
-                      <span className="min-w-0 flex-1 truncate">{step.label}</span>
+                      <span className="min-w-0 flex-1 whitespace-nowrap">{step.label}</span>
                       {step.waiting && <Flag className="size-3 text-amber-700" aria-label="Waiting for you" />}
                     </DropdownMenuRadioItem>
                   ))}

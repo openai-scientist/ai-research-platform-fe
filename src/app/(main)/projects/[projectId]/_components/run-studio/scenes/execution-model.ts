@@ -34,6 +34,9 @@ export type ExecutionModel = {
   plan: Record<string, unknown> | null;
   lock: Record<string, unknown> | null;
   explore: boolean;
+  /** The researcher locked every hypothesis as exploratory (no part of the rows can confirm), so a
+   * planned run reports exploratory results only. */
+  exploratoryLock: boolean;
   hypotheses: ExecutionHypothesis[];
   programs: ExecutionProgram[];
   progressEvents: ExecutionProgress[];
@@ -117,6 +120,19 @@ export type ExecutionTreeNode = {
   kind: string;
   status: string;
   line: string;
+  /** What the try estimates, in words: the agent's own statement, or the analysis it ran. */
+  title: string;
+  /** Why the try produced no estimate, when it failed. */
+  failure: string | null;
+  /** "code" when the agent wrote the computation, "registry" when a planned family ran it. */
+  computedBy: string | null;
+  measure: string | null;
+  /** The columns the try held fixed; `null` when the try recorded none (it failed before a model ran). */
+  adjustedFor: string[] | null;
+  /** The expression the agent's code returned, kept for a reader who checks it. */
+  code: string | null;
+  /** The plan's program the try ran ("H1-main", "H1-fork-no_adjustment"), when it ran one. */
+  program: string | null;
   estimate: Record<string, unknown> | null;
   pRaw: number | null;
   pAdjusted: number | null;
@@ -229,6 +245,9 @@ function comparedWith(program: Record<string, unknown>) {
   const coded = rows(program.transforms).find(
     (transform) => text(transform.kind) === "binarize" && text(transform.into) === outcome,
   );
+  // a coded outcome names the levels it is compared with; only without them is it every other level
+  const codedAgainst = coded ? strings(coded.against) : [];
+  if (codedAgainst.length) return codedAgainst.join(" or ");
   const source = coded ? strings(coded.variables)[0] : undefined;
   return source ? `every other ${source} value` : null;
 }
@@ -326,41 +345,53 @@ function treeNodesFromEvents(events: PipelineEnvelope[]): ExecutionTreeNode[] {
     if (!payload) return [];
     const id = text(payload.node_id);
     if (!id) return [];
-    return [
-      {
-        id,
-        parentId: text(payload.parent_id),
-        hypothesisId: text(payload.hypothesis_id),
-        kind: text(payload.kind) ?? "analysis",
-        status: text(payload.status) ?? "recorded",
-        line: text(payload.line) ?? "An exploratory analysis was recorded.",
-        estimate: asRecord(payload.estimate),
-        pRaw: number(payload.p_raw),
-        pAdjusted: number(payload.p_bh),
-        seq: event.seq,
-      },
-    ];
+    return [treeNode(id, payload, event.seq)];
   });
+}
+
+function columnsOf(value: unknown) {
+  return Array.isArray(value) ? value.filter((column): column is string => typeof column === "string") : null;
+}
+
+/** The part of a node's line before its numbers: "H1 · sensitivity check no_adjustment: estimate …" → "sensitivity check no adjustment". */
+function lineHead(line: string) {
+  const head = line.replace(/^[A-Za-z]\d+\s*·\s*/, "").split(/:\s/)[0] ?? line;
+  return head.replaceAll("_", " ").trim();
+}
+
+function treeNode(id: string, row: Record<string, unknown>, seq: number): ExecutionTreeNode {
+  const line = text(row.line) ?? "An exploratory analysis was recorded.";
+  const quantity = asRecord(row.quantity);
+  const stated = text(quantity?.stated);
+  const head = lineHead(line);
+  const computedBy = text(quantity?.kind);
+  const failed = line.split(/:\s*failed:\s*/)[1]?.trim() || null;
+  return {
+    id,
+    parentId: text(row.parent_id),
+    hypothesisId: text(row.hypothesis_id),
+    kind: text(row.kind) ?? "analysis",
+    status: text(row.status) ?? "recorded",
+    line,
+    title: (stated ?? head).replace(/\.$/, "") || "Exploratory analysis",
+    failure: text(row.error) ?? failed,
+    computedBy,
+    measure: computedBy === "code" ? null : text(quantity?.metric),
+    adjustedFor: columnsOf(quantity?.adjusted_for) ?? columnsOf(quantity?.frame_columns),
+    code: computedBy === "code" ? text(quantity?.returned_expression) : null,
+    program: text(quantity?.program),
+    estimate: asRecord(row.estimate),
+    pRaw: number(row.p_raw),
+    pAdjusted: number(row.p_bh),
+    seq,
+  };
 }
 
 function treeNodesFromArtifact(body: Record<string, unknown> | null): ExecutionTreeNode[] {
   return rows(body?.nodes).flatMap((row, index) => {
     const id = text(row.node_id);
     if (!id) return [];
-    return [
-      {
-        id,
-        parentId: text(row.parent_id),
-        hypothesisId: text(row.hypothesis_id),
-        kind: text(row.kind) ?? "analysis",
-        status: text(row.status) ?? "recorded",
-        line: text(row.line) ?? "An exploratory analysis was recorded.",
-        estimate: asRecord(row.estimate),
-        pRaw: number(row.p_raw),
-        pAdjusted: number(row.p_bh),
-        seq: index,
-      },
-    ];
+    return [treeNode(id, row, index)];
   });
 }
 
@@ -610,6 +641,11 @@ export function useExecutionModel({
   const released = releaseFromEvents(stageEvents, lock);
   const explore =
     plan?.row_mode === "explore" || stageEvents.some((event) => event.type === "execution.exploration.node_added");
+  const planned = rows(plan?.hypotheses);
+  const exploratoryLock =
+    !explore &&
+    planned.length > 0 &&
+    planned.every((row) => text(asRecord(row.split_choice)?.kind) === "exploratory_all");
   const releaseAllowed = Boolean(released || explore);
   const bundleItem = releaseAllowed
     ? latestArtifact(artifacts, EXECUTION_SCHEMAS.bundle, undefined, stageRunId)
@@ -715,6 +751,7 @@ export function useExecutionModel({
     plan,
     lock,
     explore,
+    exploratoryLock,
     hypotheses,
     programs,
     progressEvents,
@@ -743,7 +780,7 @@ export function executionViewLabel(view: ExecutionView) {
     evidence: "Check evidence",
     interpret: "Interpret and decide",
     report: "Read report",
-    explore: "Explore tree",
+    explore: "Try analyses",
   };
   return labels[view];
 }
@@ -844,7 +881,7 @@ export function executionActivitiesForFeed(
       detail = place !== null && total !== null ? `Program ${place} of ${total}` : undefined;
     } else if (event.type === "execution.unsealed") {
       const sealed = number(event.payload.sealed_results);
-      title = "Confirmatory results unsealed";
+      title = "Sealed results opened";
       detail = sealed !== null ? `${sealed} sealed ${sealed === 1 ? "result" : "results"} released` : undefined;
     } else if (event.type === "execution.exploration.node_added") {
       title = cleanExecutionText(text(event.payload.line)) ?? "Exploratory branch recorded";

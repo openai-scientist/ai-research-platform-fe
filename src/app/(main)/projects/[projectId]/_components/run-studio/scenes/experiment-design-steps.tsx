@@ -112,7 +112,9 @@ export function planLine(model: ExperimentDesignModel) {
       ? `All are judged together with the Holm correction at ${percent(alpha)}${order.length ? `, in the order ${order.join(", ")}` : ""}, so testing several does not inflate false findings.`
       : "",
     confirmation !== null
-      ? `The verdicts come from ${count(confirmation)} confirmation rows that stay sealed until Execution.`
+      ? model.rows?.kind === "exploratory_all"
+        ? `The tests read ${count(confirmation)} confirmation rows${model.rows.confirmation === "spent" ? " that an earlier run already opened" : ""}; you locked every result as exploratory.`
+        : `The verdicts come from ${count(confirmation)} confirmation rows that stay sealed until Execution.`
       : "",
   ]
     .filter(Boolean)
@@ -308,11 +310,19 @@ function DesignHistory({ model, h }: { model: ExperimentDesignModel; h: PlanHypo
     return list.length ? [{ kind, list }] : [];
   });
   if (!kinds.length) return null;
+  // a margin of a test on the share of an event is recorded in percentage points of that share, while the
+  // test reads it as a log odds ratio: say both, so 2.8 and 0.1175 are not read as two different sizes
+  const main = model.tests.find((t) => t.hypotheses.includes(h.id) && (t.role === "primary" || t.role === "secondary"));
+  const onShare = /logistic/.test(main?.method ?? "");
+  const shown = (kind: string, value: unknown) => {
+    const text = historyValue(value);
+    return kind === "margin" && onShare && typeof value === "number" ? `${text} percentage points` : text;
+  };
   return (
     <ul className="flex flex-col divide-y rounded-xl border bg-card text-sm">
       {kinds.map(({ kind, list }) => {
         const last = list.at(-1) as Rec;
-        const values = list.map((d) => historyValue(d.value));
+        const values = list.map((d) => shown(kind, d.value));
         // a rebuild that kept the same value is one step of the story, not two
         const chain = values.every((v) => v !== null)
           ? (values as string[]).filter((v, i, all) => i === 0 || v !== all[i - 1])
@@ -323,6 +333,9 @@ function DesignHistory({ model, h }: { model: ExperimentDesignModel; h: PlanHypo
             <span className="shrink-0 text-muted-foreground text-xs sm:w-40">{KIND_WORDS[kind]}</span>
             <span className="min-w-0 flex-1 break-words leading-relaxed">
               {chain ? chain.join(" → ") : "recorded"}
+              {kind === "margin" && onShare && typeof last.value === "number" && main?.sesoi !== undefined && (
+                <Muted> (the test reads it as {main.sesoi} log odds ratio)</Muted>
+              )}
               <Muted>
                 {" "}
                 · {changed ? `${plural(list.length, "version")}, ` : ""}last by{" "}
@@ -370,6 +383,23 @@ export function planHypothesisIds(model: ExperimentDesignModel) {
 
 /* ---------- 5 · Review the plan ---------- */
 
+/** Why the review stopped short, as the engine records it: "reviewer: reason" for a reviewer that
+ * gave no answer, or a plain reason (the changed version was not reviewed again), joined by "; ". */
+function reviewGaps(incomplete: string) {
+  let silent = false;
+  const sentences = incomplete
+    .split("; ")
+    .map((part) => part.replace(/:\s*ProviderUnavailable:.*$/i, "").trim())
+    .filter(Boolean)
+    .map((part) => {
+      const [name, ...why] = part.split(": ");
+      if (!why.length) return `${capital(part)}.`;
+      silent = true;
+      return `${capital(name)} gave no answer in time (${why.join(": ")}).`;
+    });
+  return { silent, sentences };
+}
+
 export function PlainReview({ model }: { model: ExperimentDesignModel }) {
   const findings = model.findings?.findings ?? [];
   const incomplete = model.findings?.incomplete ?? "";
@@ -379,10 +409,11 @@ export function PlainReview({ model }: { model: ExperimentDesignModel }) {
     <div className="flex flex-col gap-4">
       {incomplete ? (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3">
-          <p className="font-medium text-amber-900 dark:text-amber-200">The review did not finish.</p>
+          <p className="font-medium text-amber-900 dark:text-amber-200">
+            {reviewGaps(incomplete).silent ? "The review did not finish." : "The last version was not reviewed."}
+          </p>
           <p className="mt-0.5 text-sm leading-relaxed">
-            {capital(incomplete.replace(/:\s*ProviderUnavailable:.*$/i, ""))} gave no answer in time, so the plan was
-            locked without that check.
+            {reviewGaps(incomplete).sentences.join(" ")} The plan was locked without that check.
             {findings.length === 0 ? " The reviewers who answered raised no issues." : ""}
           </p>
         </div>

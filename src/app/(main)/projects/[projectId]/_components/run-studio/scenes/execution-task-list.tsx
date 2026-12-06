@@ -21,7 +21,17 @@ const STEP_SUMMARY: Record<ExecutionView, string> = {
   evidence: "Open the sealed results, then compare estimates, verdicts, reruns, and checks.",
   interpret: "Review recorded interpretations, claim decisions, and limitations.",
   report: "Read the published Results and Findings documents linked to evidence.",
-  explore: "Follow exploratory analysis nodes, parent links, and aggregate estimates.",
+  explore: "Every analysis tried on the exploration rows, next to the planned one.",
+};
+
+/** An exploratory run's steps: what the team tries, which tries go on, and the report on them. */
+const EXPLORE_SUMMARY: Partial<Record<ExecutionView, string>> = {
+  interpret: "Which tries are carried forward to be tested again.",
+  report: "What the exploration found, with links back to each try.",
+};
+
+const EXPLORE_META: Partial<Record<ExecutionView, { actor: string; artifact: string }>> = {
+  interpret: { actor: "Interpreter", artifact: "Chosen findings" },
 };
 
 const STEP_META: Record<ExecutionView, { actor: string; artifact: string }> = {
@@ -30,7 +40,7 @@ const STEP_META: Record<ExecutionView, { actor: string; artifact: string }> = {
   evidence: { actor: "Interpreter", artifact: "Evidence records" },
   interpret: { actor: "Interpreter", artifact: "Claim decisions" },
   report: { actor: "Reporter", artifact: "Results & findings" },
-  explore: { actor: "Platform", artifact: "Research tree" },
+  explore: { actor: "Engineer", artifact: "Tries & estimates" },
 };
 
 const ORB_STEP: Record<ExecutionView, string> = {
@@ -96,7 +106,7 @@ export function ExecutionNowTasks({
   const description =
     view === "analyze" && model.progress
       ? `${model.progress.hypothesisId} · ${model.progress.kind.replaceAll("_", " ")} (${model.progress.place} of ${model.progress.total})`
-      : STEP_SUMMARY[view];
+      : ((model.explore && EXPLORE_SUMMARY[view]) ?? STEP_SUMMARY[view]);
 
   const completedTasks = tasks.filter((task) => task.tone === "complete" || task.tone === "recorded").length;
   const releaseIndex = views.indexOf("evidence");
@@ -121,7 +131,7 @@ export function ExecutionNowTasks({
             <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground">
               <span className="size-1.5 rounded-full bg-foreground/70" />
               <span className="font-medium text-foreground">
-                {model.explore ? "Exploratory run" : "Confirmatory run"}
+                {model.explore ? "Exploratory run" : model.exploratoryLock ? "Exploratory lock" : "Confirmatory run"}
               </span>
             </p>
           </div>
@@ -141,7 +151,7 @@ export function ExecutionNowTasks({
             const itemActive = stepState.active;
             const done = stepState.done;
             const gateStep = waiting || stepState.gate;
-            const meta = STEP_META[itemView];
+            const meta = (model.explore && EXPLORE_META[itemView]) || STEP_META[itemView];
             const selected = view === itemView;
             return (
               <li
@@ -334,7 +344,7 @@ function activityEntry(event: ExecutionModel["stageEvents"][number]): {
     return {
       actor: "platform",
       source: "Platform",
-      description: "Confirmatory results released for inspection.",
+      description: "Sealed results released for inspection.",
     };
   }
   if (event.type === "execution.exploration.node_added") {

@@ -90,7 +90,8 @@ function FieldQuotes({ quotes, order }: { quotes: string[]; order: number }) {
       transition={{ duration: 0.28, delay: still ? 0 : order * QUOTE_STEP, ease: [0.16, 1, 0.3, 1] }}
       className="block overflow-hidden"
     >
-      {quotes.map((quote) => (
+      {/* a card can cite the same sentence for a field twice; it is shown once */}
+      {[...new Set(quotes)].map((quote) => (
         <q
           key={quote}
           className="mt-1 block border-foreground/20 border-l-2 pl-2 font-normal text-[11px] text-muted-foreground italic leading-snug"
@@ -167,7 +168,8 @@ function CardView({ card, fresh, wide }: { card: KnowledgeCard; fresh: boolean; 
         {card.check === "set_aside" ? (
           <span className="mt-1 rounded-md bg-amber-500/10 px-2 py-1 text-amber-800 text-xs leading-snug dark:text-amber-300">
             <b className="font-medium">Set aside by you</b>
-            {card.check_note ? `: ${card.check_note}` : ""}. Its findings go into no cell and no hypothesis.
+            {card.check_note ? `: ${card.check_note.trim().replace(/[.\s]+$/, "")}` : ""}. Its findings go into no cell
+            and no hypothesis.
           </span>
         ) : (
           card.check === "confirmed" && (
@@ -309,6 +311,9 @@ function ReadSummary({ data, waiting, live }: { data: ReadContent; waiting: numb
   );
 }
 
+/** How many kept papers stand as card frames while a harness run reads them. */
+const HARNESS_FRAMES = 6;
+
 /** A shortlisted paper whose card is still being read, in the place its card will take. */
 function PendingCard({
   paper,
@@ -316,7 +321,7 @@ function PendingCard({
   active,
   wide,
 }: {
-  paper: ShortlistPaper;
+  paper: Pick<ShortlistPaper, "citation">;
   index: number;
   active: boolean;
   wide: boolean;
@@ -437,6 +442,32 @@ export function ReadScene({
               )}
             </div>
           </Pane>
+        )}
+        {/* the card each kept paper becomes, in the place it will take, while the papers are read */}
+        {live && !artifactsReady && (
+          <div className="flex flex-col gap-2">
+            <div className="grid min-w-0 gap-3 md:grid-cols-2 2xl:grid-cols-3">
+              {(shortlist.length ? shortlist.slice(0, HARNESS_FRAMES) : []).map((paper, i) => (
+                <PendingCard key={paper.id} paper={paper} index={i} active={i < 2} wide={false} />
+              ))}
+              {!shortlist.length &&
+                Array.from({ length: 2 }, (_, i) => (
+                  <PendingCard
+                    // biome-ignore lint/suspicious/noArrayIndexKey: placeholder cards have no ids
+                    key={i}
+                    paper={{ citation: "A kept paper" }}
+                    index={i}
+                    active={i === 0}
+                    wide={false}
+                  />
+                ))}
+            </div>
+            {shortlist.length > HARNESS_FRAMES && (
+              <p className="text-center text-muted-foreground text-xs">
+                and {shortlist.length - HARNESS_FRAMES} more kept papers, each read into a card the same way
+              </p>
+            )}
+          </div>
         )}
         {artifactsReady && (
           <LogosEvidenceCards

@@ -8,12 +8,11 @@ import { AnimatePresence, motion } from "motion/react";
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { Figure } from "@/lib/run-stream/contract";
-import type { FeedItem, StageState, WriteContent } from "@/lib/run-stream/run-state";
+import type { StageState, WriteContent } from "@/lib/run-stream/run-state";
 
 import { PaperPage } from "../paper-page";
 import { AgentCursor, launchFlight } from "../run-bits";
 import { useReveal } from "../workspace-context";
-import { SceneNote } from "./scene-ui";
 
 function RailSection({
   title,
@@ -48,13 +47,11 @@ export function WriteScene({
   stage,
   figures,
   runLabel,
-  decisions,
   live,
 }: {
   stage: StageState;
   figures: Figure[];
   runLabel: string;
-  decisions: FeedItem[];
   live: boolean;
 }) {
   const paper = stage.content as WriteContent;
@@ -148,7 +145,6 @@ export function WriteScene({
     }
   }
   if (paper.typeset) target = null;
-  const notes = decisions.filter((d) => d.stageKey === "write");
   const sections = paper.sections.length;
 
   return (
@@ -361,15 +357,6 @@ export function WriteScene({
           </RailSection>
         </aside>
       </div>
-      {notes.map((n) => (
-        <SceneNote
-          key={n.seq}
-          actor={n.actor}
-          title={n.actor === "you" ? "Your decision" : "PI decision"}
-          text={n.text}
-          note={n.note}
-        />
-      ))}
       <AgentCursor
         agent={live ? role : null}
         container={scene}
