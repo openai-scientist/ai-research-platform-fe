@@ -703,44 +703,6 @@ export function ReviewScene({
     return [...counts.entries()];
   }, [rows]);
 
-  // what the researcher decided, and what was taken for them, in the order it happened
-  const decisions = useMemo(
-    () =>
-      state.decisions
-        .filter((decision) => decision.status !== "asked")
-        .map((decision) => {
-          const gate = record(decision.source?.gate?.payload);
-          const option = records(gate.options).find(
-            (candidate) => string(candidate.option_id ?? candidate.id) === decision.optionId,
-          );
-          const answer = record(decision.source?.answer?.payload);
-          const typed = string(answer.text ?? answer.note ?? answer.typed)?.trim();
-          const choice =
-            typed ||
-            string(option?.label) ||
-            (decision.option && !["answer", "approve", "comment"].includes(decision.option.toLowerCase())
-              ? decision.option
-              : words(decision.optionId ?? "answered"));
-          // a value the answer applies to, as the question listed it: "column = value | n rows"
-          const applies = (string(gate.prompt) ?? "")
-            .split("\n")
-            .filter((line) => /\|\s*[\d,]+\s+rows?\s*$/i.test(line.trim()))
-            .map((line) => line.trim());
-          const sequence =
-            decision.source?.closure?.seq ?? decision.source?.answer?.seq ?? decision.source?.assumption?.seq ?? 0;
-          return {
-            id: decision.id,
-            title: decision.title,
-            choice: sentenceStart(choice.replace(/\s*\(recommended\)\s*$/i, "")),
-            applies,
-            assumed: decision.status === "default",
-            sequence,
-          };
-        })
-        .sort((left, right) => left.sequence - right.sequence),
-    [state.decisions],
-  );
-
   // the researcher's reading of each doubted value, from the missing-code questions they answered: the question
   // lists each value as "column = value | n rows"; the last answer about a value wins
   const codeReadings = useMemo(() => {
@@ -1044,47 +1006,6 @@ export function ReviewScene({
           </Section>
         </motion.div>
       )}
-
-      {/* What was decided: one even tile per decision */}
-      <motion.div variants={reveal}>
-        <Section title="Your decisions" meta={decisions.length ? `${decisions.length} recorded` : undefined}>
-          {decisions.length ? (
-            <ol className="grid min-w-0 gap-3 sm:auto-rows-fr sm:grid-cols-2 xl:grid-cols-3">
-              {decisions.map((decision) => (
-                <li
-                  key={decision.id}
-                  className="flex min-w-0 flex-col gap-2 rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10"
-                >
-                  <div className="flex min-w-0 items-start justify-between gap-2">
-                    <span className="line-clamp-2 text-muted-foreground text-xs leading-snug">{decision.title}</span>
-                    <span
-                      className={cn(
-                        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-medium text-[11px]",
-                        decision.assumed
-                          ? "bg-sky-500/15 text-sky-800 dark:text-sky-200"
-                          : "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200",
-                      )}
-                    >
-                      <Check className="size-3" strokeWidth={3} />
-                      {decision.assumed ? "Assumed" : "You"}
-                    </span>
-                  </div>
-                  <span className="break-words font-semibold text-base text-foreground leading-snug">
-                    {decision.choice}
-                  </span>
-                  {decision.applies.length > 0 && (
-                    <span className="mt-auto break-words font-mono text-muted-foreground text-xs">
-                      {decision.applies.join(" · ")}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="text-muted-foreground text-sm">No question was put to you in this stage.</p>
-          )}
-        </Section>
-      </motion.div>
 
       {/* What goes on with the card */}
       <motion.div variants={reveal}>
