@@ -1264,11 +1264,16 @@ export class PipelineAdapter {
     } as RunEvent);
   }
 
-  /** Moves to a screen when the run reaches it; a screen the run has passed is never entered again from here. */
-  private goTo(key: string) {
+  /**
+   * Moves to a screen when the run reaches it; a screen the run has passed is never entered again from here, except
+   * when its work starts over (`again`). `forwardOnly` is for a sign that names a screen without doing its work (an
+   * agent's tool call): it may move the run on, never back, since going back withdraws what the screen showed.
+   */
+  private goTo(key: string, forwardOnly = false) {
     if (key === this.screen?.key) return;
     const order = this.screens().map((s) => s.key);
-    if (this.screen && order.indexOf(key) < order.indexOf(this.screen.key) && !this.again(key)) return;
+    const back = this.screen && order.indexOf(key) < order.indexOf(this.screen.key);
+    if (back && (forwardOnly || !this.again(key))) return;
     this.enter(key);
   }
 
@@ -1727,7 +1732,8 @@ export class PipelineAdapter {
 
     if (meta.stage && !this.beforeItsTime(meta.stage)) {
       const destination = this.keyOf(meta.stage);
-      this.goTo(destination);
+      // the call is reported when it ends; a new search sends its own queries, which open the search again
+      this.goTo(destination, true);
       if (meta.step && this.screen?.key === destination) this.openStep(meta.step);
     } else if (!this.screen) {
       const initialKey = this.screens()[0]?.key ?? "search";

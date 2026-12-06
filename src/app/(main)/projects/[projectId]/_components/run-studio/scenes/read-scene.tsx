@@ -90,7 +90,8 @@ function FieldQuotes({ quotes, order }: { quotes: string[]; order: number }) {
       transition={{ duration: 0.28, delay: still ? 0 : order * QUOTE_STEP, ease: [0.16, 1, 0.3, 1] }}
       className="block overflow-hidden"
     >
-      {quotes.map((quote) => (
+      {/* a card can cite the same sentence for a field twice; it is shown once */}
+      {[...new Set(quotes)].map((quote) => (
         <q
           key={quote}
           className="mt-1 block border-foreground/20 border-l-2 pl-2 font-normal text-[11px] text-muted-foreground italic leading-snug"
