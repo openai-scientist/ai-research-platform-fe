@@ -356,6 +356,25 @@ function executionActivityEvent(event: PipelineEnvelope): PipelineEnvelope {
         n_used: safeNumber(estimate.n_used),
         metric: safeString(estimate.metric),
       });
+      const rawQuantity = payload.quantity;
+      const quantity =
+        rawQuantity && typeof rawQuantity === "object" && !Array.isArray(rawQuantity)
+          ? (rawQuantity as Record<string, unknown>)
+          : {};
+      // What the try estimates and how: the agent's words, the computing kind, the adjusted columns and the code.
+      const safeQuantity = compactPayload({
+        stated: safeString(quantity.stated),
+        kind: safeString(quantity.kind),
+        metric: safeString(quantity.metric),
+        returned_expression: safeString(quantity.returned_expression),
+        program: safeString(quantity.program),
+        frame_columns: Array.isArray(quantity.frame_columns)
+          ? quantity.frame_columns.filter((column): column is string => typeof column === "string")
+          : undefined,
+        adjusted_for: Array.isArray(quantity.adjusted_for)
+          ? quantity.adjusted_for.filter((column): column is string => typeof column === "string")
+          : undefined,
+      });
       safePayload = compactPayload({
         node_id: safeString(payload.node_id),
         parent_id: safeString(payload.parent_id),
@@ -367,6 +386,8 @@ function executionActivityEvent(event: PipelineEnvelope): PipelineEnvelope {
         estimate: Object.keys(safeEstimate).length ? safeEstimate : undefined,
         p_raw: safeNumber(payload.p_raw),
         p_bh: safeNumber(payload.p_bh),
+        error: safeString(payload.error),
+        quantity: Object.keys(safeQuantity).length ? safeQuantity : undefined,
       });
       break;
     }

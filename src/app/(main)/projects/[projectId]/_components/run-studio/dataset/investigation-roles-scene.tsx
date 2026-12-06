@@ -19,7 +19,7 @@ import {
   words,
 } from "@/lib/run-stream/dataset-model";
 
-import { AgentAvatar, PulseDot } from "../run-bits";
+import { AgentAvatar, PulseDot, WorkOrb } from "../run-bits";
 import { AGENTS } from "../run-meta";
 import { Strike, TypeText } from "../scenes/scene-ui";
 import { useSceneAutoPlay } from "../use-scene-auto-play";
@@ -267,6 +267,100 @@ function toolText(tool: string, rawArgs: unknown) {
   }
   if (tool.startsWith("confirm_")) return "Preparing a question for you";
   return TOOL_WORDS[tool] ?? sentenceCase(words(tool));
+}
+
+const BAR_WIDTHS = ["w-11/12", "w-4/5"];
+
+/** Words with a light sweeping across them while the agent works; still under reduced motion. */
+function ShimmerText({ children, still, className }: { children: string; still: boolean; className?: string }) {
+  if (still) return <span className={className}>{children}</span>;
+  return (
+    <motion.span
+      animate={{ backgroundPositionX: ["200%", "0%"] }}
+      transition={{ duration: 2.2, ease: "linear", repeat: Number.POSITIVE_INFINITY }}
+      className={cn(
+        "bg-[length:200%_100%] bg-linear-to-r from-foreground/45 via-foreground to-foreground/45 bg-clip-text text-transparent",
+        className,
+      )}
+    >
+      {children}
+    </motion.span>
+  );
+}
+
+/** The agent's next turn while it is being worked out: its mark with a ring breathing round it, and bars where its
+ * words will go. Nothing is written for it until it records something. */
+/** Three dots rising in turn, the way a chat shows someone typing. */
+function TypingDots({ className }: { className?: string }) {
+  return (
+    <span aria-hidden className={cn("inline-flex items-end gap-0.5", className)}>
+      {[0, 1, 2].map((dot) => (
+        <motion.span
+          key={dot}
+          className="size-1 rounded-full bg-current"
+          animate={{ y: [0, -3, 0], opacity: [0.35, 1, 0.35] }}
+          transition={{ duration: 0.9, ease: "easeInOut", repeat: Number.POSITIVE_INFINITY, delay: dot * 0.15 }}
+        />
+      ))}
+    </span>
+  );
+}
+
+function WorkingTurn({ speaker, still, lines = 2 }: { speaker: Speaker; still: boolean; lines?: number }) {
+  return (
+    <motion.div
+      initial={still ? false : { opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={still ? undefined : { opacity: 0 }}
+      transition={{ duration: 0.25 }}
+      aria-hidden
+      className="flex items-start gap-2.5 py-3"
+    >
+      <span className="relative inline-flex shrink-0">
+        {!still && (
+          <motion.span
+            className={cn(
+              "absolute -inset-1 rounded-full ring-2",
+              speaker.kind === "agent" ? "ring-current" : "ring-sky-500",
+              speakerClass(speaker),
+            )}
+            animate={{ opacity: [0.15, 0.6, 0.15], scale: [0.92, 1.08, 0.92] }}
+            transition={{ duration: 1.6, ease: "easeInOut", repeat: Number.POSITIVE_INFINITY }}
+          />
+        )}
+        <SpeakerMark speaker={speaker} />
+      </span>
+      <div className="min-w-0 flex-1 space-y-2 pt-0.5">
+        <span className="flex items-center gap-1.5">
+          <span className={cn("font-semibold text-xs", speakerClass(speaker))}>{speaker.name}</span>
+          {!still && <TypingDots className={speakerClass(speaker)} />}
+        </span>
+        {Array.from({ length: lines }, (_, index) => (
+          <span
+            // biome-ignore lint/suspicious/noArrayIndexKey: placeholder bars have no identity
+            key={index}
+            className={cn(
+              "relative block h-2.5 overflow-hidden rounded-full bg-foreground/10 dark:bg-foreground/15",
+              index === lines - 1 ? "w-2/5" : BAR_WIDTHS[index % BAR_WIDTHS.length],
+            )}
+          >
+            {!still && (
+              <motion.span
+                className="absolute inset-y-0 left-0 w-1/2 bg-linear-to-r from-transparent via-foreground/15 to-transparent"
+                animate={{ x: ["-100%", "220%"] }}
+                transition={{
+                  duration: 1.4,
+                  ease: "linear",
+                  repeat: Number.POSITIVE_INFINITY,
+                  delay: index * 0.15,
+                }}
+              />
+            )}
+          </span>
+        ))}
+      </div>
+    </motion.div>
+  );
 }
 
 function SpeakerMark({ speaker }: { speaker: Speaker }) {
@@ -580,6 +674,7 @@ export function InvestigationAndRolesScene({
       turn: latest.type === "dataset.agent.done" ? undefined : turn,
       since: Number.isFinite(since) && latest.type !== "dataset.agent.done" ? since : undefined,
       retrying: call?.result === "Failed" && call.seq === latest.seq,
+      starting: latest.type === "dataset.agent.call",
     };
   }, [paused, state.activity, state.gate, state.phase, state.status]);
   const waited = useElapsed(liveNow?.since);
@@ -663,6 +758,18 @@ export function InvestigationAndRolesScene({
       window.clearTimeout(followUp);
     };
   }, [isRevealing, reducedMotion, revealStep]);
+
+  // keep the turn being worked out in view as the agent moves on, unless the reader scrolled up to read
+  const liveSeq = liveNow?.seq;
+  useEffect(() => {
+    if (liveSeq === undefined || isRevealing || userPausedDebateScrollRef.current) return;
+    const feed = feedRef.current;
+    if (!feed) return;
+    const raf = window.requestAnimationFrame(() =>
+      feed.scrollTo({ top: feed.scrollHeight, behavior: reducedMotion ? "auto" : "smooth" }),
+    );
+    return () => window.cancelAnimationFrame(raf);
+  }, [isRevealing, liveSeq, reducedMotion]);
 
   const effectiveRevealStep = reducedMotion || !canPlay ? totalRevealSteps : Math.min(revealStep, totalRevealSteps);
   const shownTurns = turns.slice(0, effectiveRevealStep);
@@ -754,7 +861,8 @@ export function InvestigationAndRolesScene({
           <div className="relative flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2 text-xs">
             <div className="flex flex-wrap items-center gap-3">
               {participants.map((speaker) => {
-                const speaking = speakingName === speaker.name;
+                const speaking =
+                  speakingName === speaker.name || (!isRevealing && liveNow?.speaker.name === speaker.name);
                 return (
                   <span
                     key={speaker.name}
@@ -903,6 +1011,11 @@ export function InvestigationAndRolesScene({
                 </motion.article>
               );
             })
+          ) : liveNow?.since !== undefined ? (
+            <div className="divide-y divide-border/60">
+              <WorkingTurn speaker={liveNow.speaker} still={reducedMotion} lines={3} />
+              <WorkingTurn speaker={liveNow.speaker} still lines={2} />
+            </div>
           ) : (
             <div className="flex min-h-[340px] flex-col items-center justify-center gap-2 text-center text-muted-foreground text-xs">
               {active ? (
@@ -915,13 +1028,19 @@ export function InvestigationAndRolesScene({
               )}
             </div>
           )}
+          {/* the turn being worked out now, after the ones already recorded */}
+          <AnimatePresence initial={false}>
+            {liveNow?.since !== undefined && visibleThreads.length > 0 && !isRevealing && (
+              <WorkingTurn key={liveNow.speaker.name} speaker={liveNow.speaker} still={reducedMotion} />
+            )}
+          </AnimatePresence>
         </div>
 
         {/* The agent at work now: what it is doing and for how long, then the last action it recorded */}
         {liveNow && (
           <div aria-live="polite" className="shrink-0 space-y-0.5 border-t bg-muted/20 px-4 py-2 text-xs">
             <div className="flex items-center gap-2.5">
-              <SpeakerMark speaker={liveNow.speaker} />
+              <WorkOrb step={liveNow.starting ? "boot" : "debate"} size={20} />
               <span className={cn("shrink-0 font-medium", speakerClass(liveNow.speaker))}>{liveNow.speaker.name}</span>
               <AnimatePresence mode="wait" initial={false}>
                 <motion.span
@@ -932,13 +1051,14 @@ export function InvestigationAndRolesScene({
                   transition={{ duration: 0.2 }}
                   className="min-w-0 flex-1 truncate text-foreground/85"
                 >
-                  {liveNow.retrying ? "A check refused its last action, trying another way" : liveNow.text}
+                  <ShimmerText still={reducedMotion}>
+                    {liveNow.retrying ? "A check refused its last action, trying another way" : liveNow.text}
+                  </ShimmerText>
                 </motion.span>
               </AnimatePresence>
               <span className="shrink-0 text-muted-foreground tabular-nums">
                 {[liveNow.turn !== undefined ? `turn ${liveNow.turn}` : "", waited].filter(Boolean).join(" · ")}
               </span>
-              <PulseDot className="bg-sky-500" />
             </div>
             {liveNow.last && (
               <p className="truncate pl-[1.875rem] text-muted-foreground" title={liveNow.last}>

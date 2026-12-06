@@ -13,7 +13,7 @@ import { AnimatedNumber } from "../animated-number";
 import { AgentCursor, PulseDot } from "../run-bits";
 import { useReveal, WorkspaceContext } from "../workspace-context";
 import { sourceDisplayName } from "./harness-live-panel";
-import { Pane, Placeholder, TypeText } from "./scene-ui";
+import { BoneRows, Bones, FrameSlot, Pane, Placeholder, TypeText } from "./scene-ui";
 import { SearchPlan, useProtocol } from "./search-plan";
 import { fmt, plural, StepSummary, type SummaryTile, scrollTo, type TileState, useStep } from "./step-summary";
 
@@ -203,6 +203,37 @@ function SearchSummary({
   );
 }
 
+/** The parts the search writes after its plan, before any of them has data: the table of papers each string
+ * returned from each database, and the list it saves for screening. */
+function SearchFrames({ live, sending }: { live: boolean; sending: boolean }) {
+  return (
+    <div className="grid gap-4">
+      <FrameSlot
+        title="Papers returned per search string"
+        purpose="Code sends every string of the locked plan to each database and counts what comes back."
+        now={live && sending}
+        wait="After you approve the plan"
+      >
+        <div className="mb-1 flex h-2.5 items-center gap-1" aria-hidden>
+          {Array.from({ length: 24 }, (_, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: placeholder ticks never reorder
+            <i key={i} className="h-1 w-full rounded-full bg-muted" />
+          ))}
+        </div>
+        <BoneRows rows={5} columns={5} active={live && sending} />
+      </FrameSlot>
+      <FrameSlot
+        title="Saved for the next stages"
+        purpose="Each different paper once, with its source, ID and citation count, after repeats are merged."
+        now={false}
+        wait="After the search"
+      >
+        <Bones n={2} active={false} last="w-1/3" />
+      </FrameSlot>
+    </div>
+  );
+}
+
 export function SearchScene({ data, live }: { data: SearchContent; live: boolean }) {
   const scene = useRef<HTMLDivElement>(null);
   const collectRef = useRef<HTMLDivElement>(null);
@@ -258,6 +289,12 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
       ? `query:${data.queries[data.queries.length - 1].id}`
       : null;
 
+  const emptyGrid = live ? (
+    <SearchFrames live={live} sending={Boolean(data.protocol?.locked)} />
+  ) : (
+    <Placeholder>Each query then goes to every source</Placeholder>
+  );
+
   const harnessOnly =
     !data.strategies.length &&
     !data.sources.length &&
@@ -270,6 +307,7 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
     return (
       <div ref={scene} className="relative flex flex-col gap-4">
         {!hasLegacyScope && <SearchPlan data={data} live={live} />}
+        {!rounds.length && live && <SearchFrames live={live} sending={false} />}
         {rounds.length > 0 && (
           <Pane
             title="Literature search"
@@ -554,7 +592,7 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
               ))}
             </Pane>
           ) : (
-            <Placeholder>Each query then goes to every source</Placeholder>
+            emptyGrid
           )}
           {data.collected && (
             <Pane title="Saved for the next stages" className="flex-1">

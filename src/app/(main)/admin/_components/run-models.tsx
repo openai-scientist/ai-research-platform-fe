@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { adminKeys } from "@/lib/api/query-keys";
@@ -63,6 +64,20 @@ export function KeyState({ saved, required }: { readonly saved: boolean; readonl
   );
 }
 
+const EFFORTS = [
+  { value: "default", label: "Provider default" },
+  { value: "minimal", label: "Minimal" },
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+] as const;
+
+/** The effort a profile saves in `extra`, or "default" when it names none the form knows. */
+function savedEffort(profile: ModelProfile | null): string {
+  const value = profile?.extra.reasoning_effort;
+  return EFFORTS.some((e) => e.value === value) ? String(value) : "default";
+}
+
 /** Edits one role's connection, in the model dialog of Models & Providers. */
 export function ModelForm({
   role,
@@ -79,13 +94,17 @@ export function ModelForm({
   const [baseUrl, setBaseUrl] = useState(profile?.base_url ?? "");
   const [model, setModel] = useState(profile?.model ?? "");
   const [apiKey, setApiKey] = useState("");
+  const [effort, setEffort] = useState(savedEffort(profile));
   const save = useApiMutation((body: SaveModelRequest) => fetchAdmin.saveModel(role, body), [adminKeys.models()]);
   const test = useApiMutation((body: TestModelRequest) => fetchAdmin.testModel(role, body));
   /** The last test that reached the model, for the values it was run with. */
   const [passed, setPassed] = useState<{ result: ModelTestResult; values: string } | null>(null);
   const values = `${baseUrl.trim()}\n${model.trim()}\n${apiKey.trim()}`;
   const changed =
-    baseUrl.trim() !== (profile?.base_url ?? "") || model.trim() !== (profile?.model ?? "") || apiKey.trim() !== "";
+    baseUrl.trim() !== (profile?.base_url ?? "") ||
+    model.trim() !== (profile?.model ?? "") ||
+    apiKey.trim() !== "" ||
+    effort !== savedEffort(profile);
 
   /** The form's values, or null after saying in a toast what is missing. */
   const filled = () => {
@@ -125,12 +144,15 @@ export function ModelForm({
     event.preventDefault();
     const body = filled();
     if (!body) return;
+    // The saved settings go back with the form, so saving keeps the timeout and other settings.
+    const { reasoning_effort: _, ...kept } = profile?.extra ?? {};
     save.mutate(
       {
         provider: "openai_compatible",
         base_url: body.base_url,
         model: body.model,
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+        extra: effort === "default" ? kept : { ...kept, reasoning_effort: effort },
       },
       {
         onSuccess: () => {
@@ -166,6 +188,24 @@ export function ModelForm({
             placeholder="gpt-5"
             autoComplete="off"
           />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor={`${id}-effort`}>Reasoning effort</FieldLabel>
+          <Select value={effort} onValueChange={setEffort}>
+            <SelectTrigger id={`${id}-effort`} className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {EFFORTS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <FieldDescription>How long a reasoning model thinks before it answers. Lower is faster.</FieldDescription>
         </Field>
         <Field>
           <FieldLabel htmlFor={`${id}-key`}>API key</FieldLabel>

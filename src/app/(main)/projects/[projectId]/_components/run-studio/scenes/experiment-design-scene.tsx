@@ -73,7 +73,7 @@ import {
   RoundBanner,
 } from "./experiment-design-phases";
 import { JsonArtifactViewer } from "./json-viewer";
-import { Bone, PendingLines, Placeholder, Strike, TypeText } from "./scene-ui";
+import { Bone, BoneRows, Bones, PendingLines, Placeholder, Strike, TypeText } from "./scene-ui";
 import {
   FlatSection,
   FlowStepper,
@@ -796,7 +796,7 @@ function ReadInputs({
       )}
 
       {lineageLoading || (loading && !model.inputs.length) ? (
-        <PendingStream label="Reading accepted hypotheses and dataset snapshot…" active />
+        <InputsFrame />
       ) : lineageUnavailable ? (
         <Placeholder icon={<Database className="size-4" />}>
           Accepted input lineage could not be loaded for this attempt.
@@ -1064,7 +1064,7 @@ function DefineEstimands({
             })}
           </div>
         ) : working ? (
-          <PendingStream label="Defining target estimands for accepted hypotheses…" active />
+          <EstimandsFrame />
         ) : (
           <Placeholder icon={<FlaskConical className="size-4" />}>
             Estimand details have not been published for this attempt.
@@ -1330,7 +1330,7 @@ function BuildPlan({
           </div>
         </FlatSection>
       ) : working ? (
-        <PendingStream label="Mapping accepted hypotheses to statistical test programs…" active />
+        <TestProgramsFrame />
       ) : (
         <Placeholder icon={<FlaskConical className="size-4" />}>
           No test mapping has been published for this attempt yet.
@@ -1426,7 +1426,7 @@ function ValidateDesign({
   return (
     <div className="flex min-w-0 flex-col gap-6">
       {!workStarted && (loading || working) ? (
-        <PendingStream label="Running synthetic twin rehearsals and readiness checks…" active />
+        <RehearsalFrame targets={fallbackTargets} />
       ) : !workStarted ? (
         <Placeholder icon={<ShieldCheck className="size-4" />}>
           {stopped
@@ -3383,16 +3383,132 @@ function FlatField({
   );
 }
 
-function PendingStream({ label, active }: { label: string; active: boolean }) {
+/** Hypotheses a frame holds before the accepted set is read: the set is usually small. */
+const FRAME_HYPOTHESES = 2;
+
+/** A hypothesis's id pill before its id is known. */
+function PendingId({ index, active }: { index: number; active: boolean }) {
   return (
-    <div role="status" aria-label={label} className="flex min-w-0 flex-col gap-3 rounded-xl bg-muted/35 p-4">
-      <div className="flex items-center gap-2 text-muted-foreground text-xs">
-        <span aria-hidden className="size-2 shrink-0 rounded-full bg-indigo-500 motion-safe:animate-pulse" />
-        <span>{label}</span>
+    <span className="mt-0.5 inline-flex h-5 shrink-0 items-center rounded-md bg-muted px-1.5 font-mono font-semibold text-[11px] text-muted-foreground">
+      {active ? `H${index + 1}` : "H·"}
+    </span>
+  );
+}
+
+/** What this step reads, before it is read: the accepted hypotheses and the dataset snapshot. */
+function InputsFrame() {
+  return (
+    <div className={wideColumns}>
+      <div className="flex min-w-0 flex-col gap-6">
+        <FlatSection
+          title="Accepted hypotheses"
+          subtitle="Claims handed off from Hypothesis to be specified as statistical tests."
+        >
+          <div className="flex flex-col divide-y divide-border/60">
+            {Array.from({ length: FRAME_HYPOTHESES }, (_, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: placeholder rows never reorder
+              <div key={i} className="flex items-start gap-2.5 py-3 first:pt-0">
+                <PendingId index={i} active />
+                <Bones n={2} active last="w-3/5" className="flex-1" />
+              </div>
+            ))}
+          </div>
+        </FlatSection>
+        <FlatSection
+          title="Accepted dataset snapshot"
+          subtitle="The reviewed data card: its sources and column meanings."
+        >
+          <BoneRows rows={3} columns={3} active />
+        </FlatSection>
       </div>
-      <RunningBar active={active} accent="indigo" />
-      <PendingLines lines={3} />
     </div>
+  );
+}
+
+/** The estimand each accepted hypothesis gets, before the hypotheses are read: the claim and its three parts. */
+function EstimandsFrame() {
+  return (
+    <div className="divide-y divide-border/60">
+      {Array.from({ length: FRAME_HYPOTHESES }, (_, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: placeholder rows never reorder
+        <div key={i} className="py-4 first:pt-1 last:pb-0">
+          <div className="flex items-start gap-2.5">
+            <PendingId index={i} active />
+            <Bones n={2} active last="w-2/3" className="flex-1" />
+          </div>
+          <div className="mt-3 grid gap-x-6 gap-y-2.5 sm:grid-cols-3 sm:pl-9">
+            <FlatField label="Exposure" value="" pending />
+            <FlatField label="Contrast / reference" value="" pending />
+            <FlatField label="Outcome" value="" pending />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The test program table, before any program is written: its columns, with a row per hypothesis to come. */
+function TestProgramsFrame() {
+  const columns = ["ID", "How it’s tested", "Exposure → outcome", "Rows & adjustment", "Decision rule"];
+  return (
+    <FlatSection
+      title="Building test programs"
+      subtitle="Each accepted hypothesis receives its test specification as this attempt publishes it."
+      aside={
+        <SoftPill tone="live" pulse>
+          Writing
+        </SoftPill>
+      }
+    >
+      <div className="hidden grid-cols-5 gap-3 border-border/70 border-b pb-2 text-muted-foreground text-xs md:grid">
+        {columns.map((column) => (
+          <span key={column} className="font-medium">
+            {column}
+          </span>
+        ))}
+      </div>
+      <BoneRows rows={FRAME_HYPOTHESES} columns={5} active />
+    </FlatSection>
+  );
+}
+
+/** The rehearsal each hypothesis goes through, before it starts: the four phases, none run yet. */
+function RehearsalFrame({ targets }: { targets: { id: string; label: string }[] }) {
+  const rows = targets.length
+    ? targets
+    : Array.from({ length: FRAME_HYPOTHESES }, (_, i) => ({ id: `H${i + 1}`, label: "Twin rehearsal & power check" }));
+  return (
+    <FlatSection
+      title="Twin rehearsal pipeline"
+      subtitle="Four pre-execution synthetic checks run before touching confirmatory data."
+      aside={
+        <SoftPill tone="live" pulse>
+          Starting
+        </SoftPill>
+      }
+    >
+      <div className="flex flex-col divide-y divide-border/60">
+        {rows.map((row, i) => (
+          <div key={row.id} className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-5 items-center rounded-md bg-primary px-1.5 font-mono font-semibold text-[11px] text-primary-foreground">
+                {row.id}
+              </span>
+              <span className="text-muted-foreground text-xs">{row.label}</span>
+            </div>
+            <ol className="grid gap-2 sm:grid-cols-4">
+              {REHEARSAL_PHASES.map((phase, k) => (
+                <li key={phase.key} className="flex min-w-0 flex-col gap-1.5 rounded-lg bg-muted/35 px-2.5 py-2">
+                  <span className="font-medium text-xs">{phase.label}</span>
+                  <span className="text-[11px] text-muted-foreground leading-snug">{phase.detail}</span>
+                  <Bone active={i === 0 && k === 0} className="h-1.5 w-full" />
+                </li>
+              ))}
+            </ol>
+          </div>
+        ))}
+      </div>
+    </FlatSection>
   );
 }
 

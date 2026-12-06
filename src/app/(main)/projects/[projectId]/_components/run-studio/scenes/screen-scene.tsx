@@ -14,7 +14,7 @@ import type { ScreenContent } from "@/lib/run-stream/run-state";
 import { AgentCursor, launchFlight } from "../run-bits";
 import { useReveal, useWorkspace } from "../workspace-context";
 import { ProgressBarRow } from "./harness-live-panel";
-import { Bone, Pane, Placeholder } from "./scene-ui";
+import { Bone, Bones, Pane, Placeholder } from "./scene-ui";
 import { fmt, plural, StepSummary, type SummaryTile, scrollTo, type TileState, useStep } from "./step-summary";
 
 const W = 420;
@@ -497,27 +497,28 @@ function RejectedItem({
 /** The takeaway of the screening: how many papers were checked, how many were kept for reading, and why the others
  * were left out, as one bar. A reason opens the papers it left out. */
 /** The PRISMA 2020 flow of the screening so far, each count from the stored records. */
-function PrismaFlow({ flow }: { flow: ScreenFlow }) {
-  const unique = Math.max(flow.identified - flow.duplicates_removed, 0);
-  const reasons = Object.entries(flow.excluded_by_reason).sort((a, b) => b[1] - a[1]);
-  const rows: { label: string; value: number; out?: boolean; detail?: string }[] = [
-    { label: "Found in the databases", value: flow.identified },
-    { label: "The same paper found again", value: flow.duplicates_removed, out: true },
+/** The PRISMA flow: its rows stand from the start, each count filled in once the screening records it. */
+function PrismaFlow({ flow, live = false }: { flow?: ScreenFlow; live?: boolean }) {
+  const unique = flow ? Math.max(flow.identified - flow.duplicates_removed, 0) : undefined;
+  const reasons = flow ? Object.entries(flow.excluded_by_reason).sort((a, b) => b[1] - a[1]) : [];
+  const rows: { label: string; value?: number; out?: boolean; detail?: string }[] = [
+    { label: "Found in the databases", value: flow?.identified },
+    { label: "The same paper found again", value: flow?.duplicates_removed, out: true },
     { label: "Different papers", value: unique },
-    ...(flow.not_screened
+    ...(flow?.not_screened
       ? [{ label: "Not checked: over the round's limit", value: flow.not_screened, out: true }]
       : []),
-    { label: "Checked against the rules", value: flow.screened },
+    { label: "Checked against the rules", value: flow?.screened },
     {
       label: "Left out",
-      value: flow.excluded,
+      value: flow?.excluded,
       out: true,
-      detail: flow.excluded_by_researcher ? `${fmt.format(flow.excluded_by_researcher)} by you` : undefined,
+      detail: flow?.excluded_by_researcher ? `${fmt.format(flow.excluded_by_researcher)} by you` : undefined,
     },
     {
       label: "Kept for reading",
-      value: flow.included,
-      detail: flow.included_by_researcher ? `${fmt.format(flow.included_by_researcher)} by you` : undefined,
+      value: flow?.included,
+      detail: flow?.included_by_researcher ? `${fmt.format(flow.included_by_researcher)} by you` : undefined,
     },
   ];
   return (
@@ -544,13 +545,23 @@ function PrismaFlow({ flow }: { flow: ScreenFlow }) {
                 {row.label}
                 {row.detail && <span className="ml-1.5 text-amber-700 text-xs dark:text-amber-300">{row.detail}</span>}
               </span>
-              <b className={cn("font-semibold tabular-nums", row.out && "font-normal")}>
-                {row.out ? "−" : ""}
-                {fmt.format(row.value)}
-              </b>
+              {row.value === undefined ? (
+                <Bone active={live} className="h-2.5 w-12" />
+              ) : (
+                <b className={cn("font-semibold tabular-nums", row.out && "font-normal")}>
+                  {row.out ? "−" : ""}
+                  {fmt.format(row.value)}
+                </b>
+              )}
             </li>
           ))}
         </ol>
+        {!flow && (
+          <div className="flex flex-col">
+            <h4 className="mb-1 font-medium text-muted-foreground text-xs">Why papers were left out</h4>
+            <Bones n={4} active={live} last="w-1/2" />
+          </div>
+        )}
         {reasons.length > 0 && (
           <div className="flex flex-col">
             <h4 className="mb-1 font-medium text-muted-foreground text-xs">Why papers were left out</h4>
@@ -568,7 +579,7 @@ function PrismaFlow({ flow }: { flow: ScreenFlow }) {
           </div>
         )}
       </div>
-      <p className="mt-3 text-muted-foreground text-xs">{agreementLine(flow)}</p>
+      {flow && <p className="mt-3 text-muted-foreground text-xs">{agreementLine(flow)}</p>}
     </section>
   );
 }
@@ -807,7 +818,8 @@ export function ScreenScene({
   const legacyPlot = Boolean(thresholds && (data.points.length || data.criteria));
   const eligibilityView =
     !legacyPlot &&
-    (data.eligibility.length > 0 ||
+    ((live && !data.points.length) ||
+      data.eligibility.length > 0 ||
       Boolean(data.progress) ||
       Boolean(data.criteria) ||
       data.activities.length > 0 ||
@@ -837,7 +849,7 @@ export function ScreenScene({
       {eligibilityView ? (
         <>
           <ScreenSummary data={data} live={live} running={live && progressRunning} />
-          {data.flow && data.flow.screened > 0 && <PrismaFlow flow={data.flow} />}
+          {data.flow && data.flow.screened > 0 ? <PrismaFlow flow={data.flow} /> : live && <PrismaFlow live={live} />}
           <div ref={listRef} data-screen-list="" className="scroll-mt-4">
             <Pane
               title="Every paper checked"

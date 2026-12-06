@@ -29,7 +29,7 @@ import type {
   StandingObjection,
   Tension,
 } from "@/lib/run-stream/contract";
-import type { DraftState, FeedItem, HypothesizeContent } from "@/lib/run-stream/run-state";
+import type { DraftState, HypothesizeContent } from "@/lib/run-stream/run-state";
 
 import { CitedText } from "../cite";
 import { FalsifyLine } from "../falsify-line";
@@ -42,7 +42,7 @@ import { bySeverity, FINDING_SEVERITY, findingTarget } from "./findings";
 import { LiveProposalsPane, parseHarnessCheckReason } from "./harness-live-panel";
 import { LogosHypothesisOutput, useLogosHypothesisArtifacts } from "./logos-hypothesis-artifacts";
 import { RevisionPanel } from "./revision-panel";
-import { Bone, DecisionLedger, Pane, Placeholder, Strike } from "./scene-ui";
+import { Bone, BoneRows, FrameSlot, Pane, Placeholder, Strike } from "./scene-ui";
 import { RunningBar, ScanSweep } from "./stage-live-ui";
 import { fmt, plural, StepSummary, type SummaryTile, scrollTo, type TileState, useStep } from "./step-summary";
 
@@ -1046,14 +1046,15 @@ function DraftingHypothesisSlot({
 }) {
   const parsed = parseHarnessCheckReason(check.key, check.reason);
   const agentMeta = AGENTS[actor] ?? AGENTS.theorist;
-  const parts = ["The claim", "Why it's new", "Why it should hold", "Wrong if"] as const;
+  const parts = HYPOTHESIS_PARTS;
   return (
     <motion.article
       data-cursor="drafting-slot"
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-      className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-dashed border-sky-500/40 bg-card/70 p-4"
+      // beside a written card it takes the eight rows that card spans, so the card's header row keeps its own height
+      className="relative row-span-8 flex min-w-0 flex-col gap-3 self-start overflow-hidden rounded-xl border border-dashed border-sky-500/40 bg-card/70 p-4"
     >
       <ScanSweep active accent="indigo" />
       <header className="flex flex-wrap items-center gap-2">
@@ -1110,6 +1111,54 @@ function DraftingHypothesisSlot({
         ))}
       </ol>
     </motion.article>
+  );
+}
+
+const HYPOTHESIS_PARTS = ["The claim", "Why it's new", "Why it should hold", "Wrong if"] as const;
+
+/** The hypotheses still to write, one frame per gap the synthesis left, after the one being written now: each holds the
+ * gap it starts from and the four parts it will fill. A hypothesis may answer more than one gap, so a frame is a
+ * place to start from, not a promise of one hypothesis each. */
+function PlannedHypotheses({ from }: { from: number }) {
+  const step = useStep();
+  const gaps = step.content("synthesize")?.gaps ?? [];
+  const rest = gaps.slice(from);
+  if (!rest.length) return null;
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      {rest.map((gap, i) => (
+        <article
+          key={gap.id}
+          aria-hidden
+          className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
+        >
+          <header className="flex items-center gap-2">
+            <span className="inline-flex h-5 items-center rounded-md bg-muted px-1.5 font-mono font-semibold text-[11px] text-muted-foreground">
+              H{from + i + 1}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs" title={gap.text}>
+              From the gap: <span className="text-foreground">{gap.text}</span>
+            </span>
+            <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-muted px-2 font-medium text-[11px] text-muted-foreground">
+              Next
+            </span>
+          </header>
+          <ol className="flex flex-col gap-2">
+            {HYPOTHESIS_PARTS.map((label, k) => (
+              <li key={label} className="grid grid-cols-[18px_minmax(0,1fr)] items-start gap-2.5">
+                <span className="grid size-[18px] place-items-center rounded-full bg-muted font-mono text-[10px] text-muted-foreground">
+                  {k + 1}
+                </span>
+                <span className="flex min-w-0 flex-col gap-1 pt-0.5">
+                  <span className="text-[11px] text-muted-foreground">{label}</span>
+                  <Bone active={false} className={k === 3 ? "w-2/3" : "w-5/6"} />
+                </span>
+              </li>
+            ))}
+          </ol>
+        </article>
+      ))}
+    </div>
   );
 }
 
@@ -1183,7 +1232,7 @@ function HypothesisSummary({
   const title = asking
     ? "Choose the hypotheses that go on to experiment design"
     : drafts.length
-      ? `${plural(kept.length, "hypothesis", "hypotheses")} from ${plural(gaps, "gap", "gaps")}`
+      ? `${plural(kept.length, "hypothesis", "hypotheses")} ${gaps ? `from ${plural(gaps, "gap", "gaps")}` : "written"}`
       : "Turning the gaps into testable hypotheses";
   const line = asking
     ? "Each card below says what it claims, why it is new, why it should hold and what would prove it wrong."
@@ -1212,7 +1261,6 @@ export function HypothesizeScene({
   tensions,
   round,
   stageKey,
-  decisions,
   live,
   step,
 }: {
@@ -1221,7 +1269,6 @@ export function HypothesizeScene({
   tensions: Tension[];
   round: number;
   stageKey: string;
-  decisions: FeedItem[];
   live: boolean;
   /** The step running now, while the run is followed live. */
   step: string | null;
@@ -1241,7 +1288,6 @@ export function HypothesizeScene({
   );
   const editing = dropMode && (live || (state.gate?.kind === "hypotheses" && stageKey === latest));
   const keepable = editing && state.gate?.kind === "hypotheses" ? (state.gate.keepable ?? []) : [];
-  const notes = decisions.filter((d) => d.stageKey === stageKey);
   const drafts = data.order.map((id) => data.drafts[id]);
   const set = drafts.filter((d) => d.selected);
   const settled = new Set(drafts.flatMap((d) => d.hypothesis.tension_ids ?? []));
@@ -1375,8 +1421,20 @@ export function HypothesizeScene({
             statusLine={activeThinkingLine}
           />
         )}
+        {showLiveDraftSlot && (
+          <PlannedHypotheses from={data.proposals.filter((p) => p.status === "accepted").length + 1} />
+        )}
+        {live && !publishedReady && !findings.length && !reviewing && (
+          <FrameSlot
+            title="Independent review"
+            purpose="A reviewer who did not write them checks each hypothesis against its data and evidence."
+            now={false}
+            wait="After they are written"
+          >
+            <BoneRows rows={2} columns={2} active={false} />
+          </FrameSlot>
+        )}
         {live && <LiveProposalsPane proposals={data.proposals} live={live} />}
-        <DecisionLedger items={notes} />
       </div>
     );
   }
@@ -1651,7 +1709,6 @@ export function HypothesizeScene({
           </div>
         )}
       </div>
-      <DecisionLedger items={notes} />
       <AgentCursor
         agent={live ? agent : null}
         container={scene}

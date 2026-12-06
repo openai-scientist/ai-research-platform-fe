@@ -17,7 +17,7 @@ import {
   words,
 } from "@/lib/run-stream/dataset-model";
 
-import { Bone } from "../scenes/scene-ui";
+import { BoneRows } from "../scenes/scene-ui";
 import { IntakeSummary } from "./intake-summary";
 import { LiveProfileTable, type TableProgress } from "./live-data-table";
 import { type ScreeningProgress, ScreeningScene } from "./screening-scene";
@@ -220,10 +220,13 @@ export function DatasetIntake({
         </div>
 
         {preview?.loading ? (
-          <div className="space-y-2 rounded-lg border bg-background p-3">
-            <Bone active className="h-5 w-full" />
-            <Bone active className="h-4 w-5/6" />
-            <Bone active className="h-4 w-4/6" />
+          <div className="overflow-hidden rounded-lg border bg-background">
+            <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] gap-3 border-b bg-muted/35 px-3 py-2 font-medium text-[11px] text-muted-foreground">
+              <span>Column</span>
+              <span>Type</span>
+              <span>Meaning</span>
+            </div>
+            <BoneRows rows={5} columns={3} active className="px-3" />
           </div>
         ) : (
           fallbackColumns.length > 0 && (

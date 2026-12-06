@@ -20,7 +20,6 @@ import { MapScene } from "./scenes/map-scene";
 import { PaperScene } from "./scenes/paper-scene";
 import { ReadScene } from "./scenes/read-scene";
 import { ReportScene } from "./scenes/report-scene";
-import { DecisionLedger } from "./scenes/scene-ui";
 import { ScopeScene } from "./scenes/scope-scene";
 import { ScreenScene } from "./scenes/screen-scene";
 import { SearchScene } from "./scenes/search-scene";
@@ -326,29 +325,16 @@ export function StageScreen({
   if (!stage) return null;
   const index = state.plan.findIndex((s) => s.key === stageKey);
   const { content } = stage;
-  const notes = state.decisions.filter((d) => d.stageKey === stageKey);
   // The step running now; frames waiting on it pulse, the others stay still.
   const step = live ? stage.currentStepId : null;
 
   let scene: React.ReactNode = null;
-  const decisionNotes = <DecisionLedger items={notes} />;
   if (content.stage === "data") scene = <DataScene data={content} live={live} />;
   if (content.stage === "scope") {
-    scene = (
-      <>
-        <ScopeScene data={content} topic={state.topic} domains={state.domains} live={live} step={step} />
-        {decisionNotes}
-      </>
-    );
+    scene = <ScopeScene data={content} topic={state.topic} domains={state.domains} live={live} step={step} />;
   }
   if (content.stage === "search") scene = <SearchScene data={content} live={live} />;
-  if (content.stage === "screen")
-    scene = (
-      <>
-        <ScreenScene data={content} live={live} step={step} />
-        {decisionNotes}
-      </>
-    );
+  if (content.stage === "screen") scene = <ScreenScene data={content} live={live} step={step} />;
   if (content.stage === "read") {
     const screen = state.stages.screen?.content;
     const shortlist = screen?.stage === "screen" ? screen.kept.filter((p) => !screen.dropped.includes(p.id)) : [];
@@ -367,44 +353,26 @@ export function StageScreen({
         tensions={synthesis?.stage === "synthesize" ? synthesis.tensions : []}
         round={stage.plan.round ?? 1}
         stageKey={stageKey}
-        decisions={state.decisions}
         live={live}
         step={step}
       />
     );
   }
   if (content.stage === "map")
-    scene = (
-      <>
-        <MapScene data={content} topic={state.topic} runLabel={runLabel} date={state.startedAt} live={live} />
-        {decisionNotes}
-      </>
-    );
+    scene = <MapScene data={content} topic={state.topic} runLabel={runLabel} date={state.startedAt} live={live} />;
   if (content.stage === "experiment") scene = <ExperimentScene data={content} live={live} />;
   if (content.stage === "interpret")
+    scene = <InterpretScene data={content} round={stage.plan.round ?? 1} live={live} />;
+  if (content.stage === "report")
     scene = (
-      <InterpretScene
+      <ReportScene
         data={content}
-        round={stage.plan.round ?? 1}
-        stageKey={stageKey}
-        decisions={state.decisions}
+        runLabel={runLabel}
+        rounds={state.plan.filter((s) => s.stage === "interpret").length}
         live={live}
       />
     );
-  if (content.stage === "report")
-    scene = (
-      <>
-        <ReportScene
-          data={content}
-          runLabel={runLabel}
-          rounds={state.plan.filter((s) => s.stage === "interpret").length}
-          live={live}
-        />
-        {decisionNotes}
-      </>
-    );
-  if (content.stage === "write")
-    scene = <WriteScene stage={stage} figures={figures} runLabel={runLabel} decisions={state.decisions} live={live} />;
+  if (content.stage === "write") scene = <WriteScene stage={stage} figures={figures} runLabel={runLabel} live={live} />;
 
   const endsHere = state.completed && !state.paperTitle && stageKey === liveStageKey(state);
   return (
