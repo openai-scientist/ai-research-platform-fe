@@ -226,7 +226,7 @@ export function executionTasks(model: ExecutionModel, view: ExecutionView, live:
 
 export function executionStepTitle(model: ExecutionModel, view: ExecutionView) {
   if (model.explore)
-    return view === "explore" ? "Explore tree" : view === "interpret" ? "Recorded choice" : "Read report";
+    return view === "explore" ? "Try analyses" : view === "interpret" ? "Choose findings" : "Read report";
   return executionViewLabel(view);
 }
 

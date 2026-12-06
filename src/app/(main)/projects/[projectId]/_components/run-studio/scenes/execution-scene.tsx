@@ -38,6 +38,7 @@ import {
   executionTasks,
   resolveExecutionStepStates,
 } from "./execution-activity";
+import { ChosenFindings, ExploreTries } from "./execution-explore";
 import { type FigureSlot, figureSection, ReportFigure, type ReportFigureSet, reportFigures } from "./execution-figures";
 import {
   type ExecutionModel,
@@ -113,47 +114,8 @@ function human(value: string) {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function finite(value: number | null): value is number {
-  return value !== null && Number.isFinite(value);
-}
-
 function displayNumber(value: number) {
   return new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 }).format(value);
-}
-
-/** A p value as a reader compares it: small ones in scientific notation, the rest to three significant digits. */
-function pText(value: number) {
-  return value < 0.001 ? value.toExponential(2) : formatNumber(value);
-}
-
-function statText(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) ? formatNumber(value) : valueText(value);
-}
-
-/** The recorded facts of one exploratory try, rounded for reading; the agent's code last, for a reader who checks it. */
-function exploreNodeRows(node: ExecutionTreeNode) {
-  const estimate = node.estimate ?? {};
-  const rows: { label: string; value: string; mono?: boolean }[] = [
-    { label: "Estimate", value: statText(estimate.value), mono: true },
-  ];
-  if (estimate.ci_low !== undefined && estimate.ci_high !== undefined)
-    rows.push({
-      label: "95% interval",
-      value: `${statText(estimate.ci_low)} to ${statText(estimate.ci_high)}`,
-      mono: true,
-    });
-  if (typeof estimate.n_used === "number")
-    rows.push({ label: "Rows used", value: estimate.n_used.toLocaleString("en-US"), mono: true });
-  if (finite(node.pAdjusted)) rows.push({ label: "Adjusted p (BH)", value: pText(node.pAdjusted), mono: true });
-  if (node.measure) rows.push({ label: "Measure", value: human(node.measure) });
-  rows.push({ label: "Adjusted for", value: node.adjustedFor.length ? node.adjustedFor.join(", ") : "Nothing" });
-  if (node.computedBy)
-    rows.push({
-      label: "Computed by",
-      value: node.computedBy === "code" ? "The engineer's own code" : "A planned analysis family",
-    });
-  if (node.code) rows.push({ label: "Code returns", value: node.code, mono: true });
-  return rows;
 }
 
 function formatTimestamp(value: string) {
@@ -215,23 +177,29 @@ const STEP_META: Record<
   },
   explore: {
     reads: "Exploratory analysis plan",
-    writes: "Exploration tree & estimates",
+    writes: "Tries & estimates",
     orbStep: "searching",
     cast: ["methodologist", "skeptic"],
-    workingAction: "Exploring branches and testing candidate specifications",
-    workingDetail: "Recording each exploratory branch, parent link, and aggregate estimate as it finishes.",
+    workingAction: "Trying analyses on the exploration rows",
+    workingDetail: "Each try appears with its estimate and interval as soon as it finishes.",
   },
+};
+
+/** What the steps of an exploratory run read and write, where they differ from a confirmatory run's. */
+const EXPLORE_STEP_META: Partial<Record<ExecutionView, { reads: string; writes: string }>> = {
+  interpret: { reads: "Tries & estimates", writes: "Chosen findings" },
+  report: { reads: "Tries & chosen findings", writes: "Results & Findings" },
 };
 
 function executionStepDescription(model: ExecutionModel, view: ExecutionView) {
   if (model.explore) {
     if (view === "explore") {
-      return "Follow recorded exploratory branches, parent links, and aggregate estimates.";
+      return "Every analysis the team tried on the exploration rows, side by side with the planned one.";
     }
     if (view === "interpret") {
-      return "Review the exploratory findings choice or researcher gate recorded for this attempt.";
+      return "Which tries go on to be tested again, and which stay exploratory.";
     }
-    return "Read the published exploratory Results and Findings documents.";
+    return "What the exploration found and what is still missing, with links back to each try.";
   }
   const descriptions: Record<ExecutionView, string> = {
     verify: "Confirm the locked specification and hypotheses before interpreting any confirmatory value.",
@@ -1407,10 +1375,12 @@ function InterpretAndDecide({
   model,
   live,
   onOpenRelease,
+  onOpenTry,
 }: {
   model: ExecutionModel;
   live: boolean;
   onOpenRelease(): void;
+  onOpenTry(nodeId: string): void;
 }) {
   if (!model.explore && !model.releasedAt) {
     return (
@@ -1434,37 +1404,7 @@ function InterpretAndDecide({
   const stageActive = Boolean(live && !sessionFinished);
 
   if (model.explore) {
-    return (
-      <div className="flex min-w-0 flex-col gap-5">
-        <StepTakeaway
-          tone={model.chosenFindings.length ? "ok" : gateOpen ? "warn" : "neutral"}
-          title={
-            model.chosenFindings.length
-              ? `${model.chosenFindings.length} exploratory ${model.chosenFindings.length === 1 ? "finding" : "findings"} carried forward`
-              : gateOpen
-                ? "Your decision: which findings to carry forward"
-                : "No finding has been chosen yet"
-          }
-          detail={
-            gateOpen
-              ? "Answer in the decision panel at the bottom of the screen."
-              : "Exploratory findings suggest what to test next; they are not confirmed results."
-          }
-        />
-        {model.chosenFindings.length > 0 && (
-          <FlatSection title="Chosen findings" aside={<span>{model.chosenFindings.length}</span>}>
-            <ol className="divide-y divide-border">
-              {model.chosenFindings.map((finding) => (
-                <li key={finding.nodeId} className="flex items-start gap-3 py-3.5 first:pt-1 last:pb-0">
-                  <HypothesisTag id={finding.hypothesisId} />
-                  <p className="font-serif text-[15px] text-foreground leading-relaxed">{finding.line}</p>
-                </li>
-              ))}
-            </ol>
-          </FlatSection>
-        )}
-      </div>
-    );
+    return <ChosenFindings model={model} live={stageActive} gateOpen={gateOpen} onOpenTry={onOpenTry} />;
   }
 
   const ids = model.hypotheses.map((hypothesis) => hypothesis.id);
@@ -1622,239 +1562,14 @@ function InterpretAndDecide({
 }
 
 /* ---------- Exploratory Search Tree (horizontal SVG Bezier curves matching Popper .tree & experiment-scene.tsx) ---------- */
-const NODE_W = 196;
-const NODE_H = 74;
-const GAP_X = 48;
-const GAP_Y = 12;
-
-function layoutExploreTree(nodes: ExecutionTreeNode[]) {
-  const pos = new Map<string, { depth: number; row: number }>();
-  const kids = new Map<string, number>();
-  let maxRow = -1;
-  const placed: { node: ExecutionTreeNode; x: number; y: number; index: number }[] = [];
-
-  nodes.forEach((node, index) => {
-    const parent = node.parentId ? pos.get(node.parentId) : undefined;
-    let depth = 0;
-    let row: number;
-    if (!parent || !node.parentId) {
-      row = ++maxRow;
-    } else {
-      const k = kids.get(node.parentId) ?? 0;
-      depth = parent.depth + 1;
-      row = k === 0 ? parent.row : ++maxRow;
-      kids.set(node.parentId, k + 1);
-    }
-    pos.set(node.id, { depth, row });
-    placed.push({ node, x: depth * (NODE_W + GAP_X), y: row * (NODE_H + GAP_Y), index });
-  });
-
-  const width = Math.max(NODE_W, ...placed.map((item) => item.x + NODE_W));
-  const height = Math.max(NODE_H, (maxRow + 1) * (NODE_H + GAP_Y) - GAP_Y);
-  return { placed, pos, width, height };
-}
-
-function ExploreTree({
-  model,
-  live,
-  linkedNodeId,
-}: {
-  model: ExecutionModel;
-  live: boolean;
-  linkedNodeId: string | null;
-}) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [pinned, setPinned] = useState(false);
-  const newestRef = useRef<HTMLButtonElement | null>(null);
-  const treeScrollRef = useRef<HTMLDivElement | null>(null);
-  const reducedMotion = useReducedMotion();
-  const { treeNodes } = model;
-
-  useEffect(() => {
-    if (!linkedNodeId) return;
-    setSelectedId(linkedNodeId);
-    setPinned(true);
-    window.requestAnimationFrame(() => {
-      document.getElementById(`exploration-${linkedNodeId}`)?.scrollIntoView({
-        block: "center",
-        inline: "center",
-        behavior: reducedMotion ? "auto" : "smooth",
-      });
-    });
-  }, [linkedNodeId, reducedMotion]);
-
-  const { placed, pos, width, height } = useMemo(() => layoutExploreTree(treeNodes), [treeNodes]);
-  // Unpinned, the newest node is the selected one; deriving it here keeps an effect from setting state on every event.
-  const selected = (pinned ? treeNodes.find((node) => node.id === selectedId) : undefined) ?? treeNodes.at(-1) ?? null;
-  const positions = useMemo(() => new Map(treeNodes.map((node, index) => [node.id, index + 1])), [treeNodes]);
-  useReveal(newestRef, treeNodes.at(-1)?.seq, live && !pinned);
-
-  useEffect(() => {
-    if (!pinned && live && treeScrollRef.current) {
-      treeScrollRef.current.scrollTo({ left: width, behavior: reducedMotion ? "auto" : "smooth" });
-    }
-  }, [live, pinned, reducedMotion, width]);
-
-  if (!treeNodes.length) {
-    return model.loading || live ? (
-      <PendingStream
-        label="Exploring analysis branches…"
-        hypotheses={model.hypotheses}
-        fields={["Branch", "Estimate", "Kept"]}
-      />
-    ) : (
-      <Placeholder icon={<GitBranch className="size-4" />}>
-        No exploration nodes or saved research tree are available for this attempt.
-      </Placeholder>
+function markdownWithEvidence(text: string, availableEvidence: Set<string>, tries: ReadonlyMap<string, number>) {
+  return text
+    .replace(/\s*\{\{ref:([A-Za-z]+\d+)\}\}/g, (_match, nodeId: string) =>
+      tries.has(nodeId) ? ` [Try ${tries.get(nodeId)}](#evidence-try-${nodeId})` : "",
+    )
+    .replace(/\{\{ref:([A-Za-z]\d+)\.([a-zA-Z0-9_-]+)\}\}/g, (_match, hypothesis: string) =>
+      availableEvidence.has(hypothesis) ? `[${hypothesis} evidence](#evidence-${hypothesis})` : hypothesis,
     );
-  }
-
-  return (
-    <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,1.25fr)_minmax(20rem,0.75fr)]">
-      <FlatSection
-        title="Exploration search tree"
-        subtitle="Each node branches from its parent. Click any node to inspect its recorded estimate."
-        aside={`${treeNodes.length} ${treeNodes.length === 1 ? "branch" : "branches"}`}
-      >
-        <div ref={treeScrollRef} className="overflow-x-auto pb-3">
-          <div className="relative" style={{ width, height }}>
-            <svg
-              className="pointer-events-none absolute top-0 left-0 overflow-visible"
-              width={width}
-              height={height}
-              aria-hidden
-            >
-              {placed.map(({ node, x, y }) => {
-                const parent = node.parentId ? pos.get(node.parentId) : undefined;
-                if (!parent) return null;
-                const x1 = parent.depth * (NODE_W + GAP_X) + NODE_W;
-                const y1 = parent.row * (NODE_H + GAP_Y) + NODE_H / 2;
-                const y2 = y + NODE_H / 2;
-                return (
-                  <motion.path
-                    key={`edge-${node.id}`}
-                    d={`M${x1} ${y1} C ${x1 + 24} ${y1}, ${x - 24} ${y2}, ${x} ${y2}`}
-                    className="fill-none stroke-foreground/25"
-                    strokeWidth={1.5}
-                    initial={live && !reducedMotion ? { pathLength: 0 } : false}
-                    animate={{ pathLength: 1 }}
-                    transition={{ duration: 0.45 }}
-                  />
-                );
-              })}
-            </svg>
-
-            {placed.map(({ node, x, y, index }) => {
-              const isNewest = index === treeNodes.length - 1;
-              const isSelected = node.id === selected?.id;
-              const isOpen = node.status === "open" && live;
-              return (
-                <motion.button
-                  key={node.id}
-                  ref={isNewest ? newestRef : undefined}
-                  id={`exploration-${node.id}`}
-                  data-cursor={`node:${node.id}`}
-                  type="button"
-                  initial={isNewest && live && !reducedMotion ? { opacity: 0, x: -8, scale: 0.96 } : false}
-                  animate={{ opacity: 1, x: 0, scale: 1 }}
-                  transition={{ duration: reducedMotion ? 0 : 0.3 }}
-                  onClick={() => {
-                    setSelectedId(node.id);
-                    setPinned(true);
-                  }}
-                  aria-pressed={isSelected}
-                  style={{ left: x, top: y, width: NODE_W, height: NODE_H }}
-                  className={cn(
-                    "absolute flex flex-col justify-between rounded-lg bg-muted/45 px-2.5 py-2 text-left transition-colors hover:bg-muted/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    isSelected && "bg-sky-500/12 ring-2 ring-sky-500/50",
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-1 text-[10.5px]">
-                    <span className="font-mono font-semibold text-foreground/85">
-                      Try {index + 1}
-                      {node.hypothesisId ? ` · ${node.hypothesisId}` : ""}
-                    </span>
-                    <span
-                      className={cn(
-                        "font-medium",
-                        node.status === "good" || node.status === "chosen"
-                          ? "text-emerald-700 dark:text-emerald-300"
-                          : isOpen
-                            ? "text-sky-700 dark:text-sky-300"
-                            : "text-muted-foreground",
-                      )}
-                    >
-                      {human(node.status)}
-                    </span>
-                  </div>
-                  <p className="line-clamp-1 text-foreground text-xs" title={node.title}>
-                    {node.title}
-                  </p>
-                  {isOpen ? (
-                    <RunningBar active accent="sky" />
-                  ) : (
-                    <span className="font-mono text-[10px] text-muted-foreground">{human(node.kind)}</span>
-                  )}
-                </motion.button>
-              );
-            })}
-          </div>
-        </div>
-      </FlatSection>
-
-      <aside aria-label="Selected exploration node" className="min-w-0 xl:sticky xl:top-4">
-        {selected && (
-          <div className="rounded-xl bg-muted/35 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-5 items-center rounded-md bg-primary px-1.5 font-mono font-semibold text-[11px] text-primary-foreground">
-                  Try {positions.get(selected.id) ?? 1}
-                </span>
-                {selected.hypothesisId && (
-                  <span className="font-mono text-muted-foreground text-xs">{selected.hypothesisId}</span>
-                )}
-              </div>
-              {pinned ? (
-                <Button type="button" variant="ghost" size="xs" onClick={() => setPinned(false)}>
-                  Follow live
-                </Button>
-              ) : live ? (
-                <SoftPill tone="live" pulse>
-                  Following
-                </SoftPill>
-              ) : null}
-            </div>
-            <p className="mt-3 font-medium text-sm leading-relaxed">
-              <TypeText key={selected.id} text={selected.title} live={!reducedMotion} speed={120} />
-            </p>
-            {selected.parentId && (
-              <p className="mt-1.5 text-muted-foreground text-xs">
-                Parent · Try {positions.get(selected.parentId) ?? "earlier node"}
-              </p>
-            )}
-            <div className="mt-4">
-              <p className="mb-1 font-medium text-muted-foreground text-xs">Recorded exploratory evidence</p>
-              {selected.estimate ? (
-                <KeyValueList rows={exploreNodeRows(selected)} />
-              ) : (
-                <p className="mt-1 text-muted-foreground text-xs">
-                  {selected.failure
-                    ? `Not computed: ${selected.failure}.`
-                    : "This recorded node has no released estimate."}
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-      </aside>
-    </div>
-  );
-}
-
-function markdownWithEvidence(text: string, availableEvidence: Set<string>) {
-  return text.replace(/\{\{ref:([A-Za-z]\d+)\.([a-zA-Z0-9_-]+)\}\}/g, (_match, hypothesis: string) =>
-    availableEvidence.has(hypothesis) ? `[${hypothesis} evidence](#evidence-${hypothesis})` : hypothesis,
-  );
 }
 
 const REPORT_PROSE =
@@ -1897,7 +1612,7 @@ function ReportBody({
       href={href}
       className="rounded bg-sky-500/10 px-1 py-0.5 font-sans font-medium text-sky-700 text-xs no-underline hover:bg-sky-500/20 dark:text-sky-300"
       onClick={(event) => {
-        const match = /^#evidence-([A-Za-z]\d+)$/.exec(href ?? "");
+        const match = /^#evidence-((?:try-)?[A-Za-z]+\d+)$/.exec(href ?? "");
         if (!match) return;
         event.preventDefault();
         onEvidence(match[1]);
@@ -1958,6 +1673,7 @@ function ReadReports({
   const [showFullDoc, setShowFullDoc] = useState(false);
   const [expandedDoc, setExpandedDoc] = useState(false);
   const evidenceAllowed = model.explore || Boolean(model.releasedAt);
+  const tryPositions = new Map(model.treeNodes.map((node, index) => [node.id, index + 1]));
   const availableEvidence = new Set(
     model.explore
       ? model.treeNodes.flatMap((node) => (node.hypothesisId ? [node.hypothesisId] : []))
@@ -1975,7 +1691,7 @@ function ReadReports({
           : activeDoc;
   const content = shownDoc === "report" ? null : shownDoc === "results" ? model.resultsMarkdown : model.findingMarkdown;
   const figures = useMemo(() => reportFigures(model), [model]);
-  const markdown = evidenceAllowed && content ? markdownWithEvidence(content, availableEvidence) : "";
+  const markdown = evidenceAllowed && content ? markdownWithEvidence(content, availableEvidence, tryPositions) : "";
   const typedLen = useTyping(markdown, markdown.length, !reducedMotion && !showFullDoc && Boolean(markdown), 420);
   const typingReport = !reducedMotion && !showFullDoc && Boolean(markdown) && typedLen < markdown.length;
   const visibleMarkdown = typingReport ? `${markdown.slice(0, typedLen).replace(/\s+\S*$/, "")} ▍` : markdown;
@@ -2146,6 +1862,12 @@ export function ExecutionScene({
   const reducedMotion = useReducedMotion();
 
   const onMarkdownEvidence = (id: string) => {
+    const tryId = id.startsWith("try-") ? id.slice(4) : null;
+    if (tryId) {
+      setLinkedTreeNodeId(tryId);
+      onViewChange("explore");
+      return;
+    }
     if (model.explore) {
       const node = model.treeNodes.findLast((item) => item.hypothesisId === id);
       if (!node) return;
@@ -2165,8 +1887,12 @@ export function ExecutionScene({
   const views = executionViews(model.explore);
   const stepNumber = Math.max(0, views.indexOf(view)) + 1;
   const stepStatus = executionStepStatus(model, view, live);
-  const meta = STEP_META[view];
+  const meta = { ...STEP_META[view], ...(model.explore ? EXPLORE_STEP_META[view] : undefined) };
   const openRelease = () => onViewChange("evidence");
+  const openTry = (nodeId: string) => {
+    setLinkedTreeNodeId(nodeId);
+    onViewChange("explore");
+  };
   const viewActivities = useMemo(() => executionActivitiesForFeed(model.stageEvents, view), [model.stageEvents, view]);
   const latestViewLive = useMemo(
     () => model.stageEvents.findLast((event) => event.type === "execution.live.view" && event.payload.view === view),
@@ -2290,8 +2016,12 @@ export function ExecutionScene({
             {view === "verify" && <VerifyPlan model={model} question={question} working={stepStatus.working} />}
             {view === "analyze" && <AnalysisPrograms model={model} live={live} />}
             {view === "evidence" && <CheckEvidence model={model} live={live} />}
-            {view === "interpret" && <InterpretAndDecide model={model} live={live} onOpenRelease={openRelease} />}
-            {view === "explore" && <ExploreTree model={model} live={live} linkedNodeId={linkedTreeNodeId} />}
+            {view === "interpret" && (
+              <InterpretAndDecide model={model} live={live} onOpenRelease={openRelease} onOpenTry={openTry} />
+            )}
+            {view === "explore" && (
+              <ExploreTries model={model} live={live} working={stepStatus.working} linkedNodeId={linkedTreeNodeId} />
+            )}
             {view === "report" && (
               <ReadReports
                 model={model}

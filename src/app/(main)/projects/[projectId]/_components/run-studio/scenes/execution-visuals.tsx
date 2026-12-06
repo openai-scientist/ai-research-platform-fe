@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 
 import { cn } from "cn";
 import {
@@ -830,6 +830,22 @@ const BAR_TONE: Record<VerdictTone, string> = {
   neutral: "bg-foreground/60",
 };
 
+/** The props that make a forest row a button a reader can pick with the mouse or the keyboard. */
+function selectable(key: string, selected: boolean, onSelect: (key: string) => void) {
+  return {
+    id: `forest-${key}`,
+    role: "button" as const,
+    tabIndex: 0,
+    "aria-pressed": selected,
+    onClick: () => onSelect(key),
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      onSelect(key);
+    },
+  };
+}
+
 /** Each analysis of one hypothesis on a shared axis: the dot is the estimate, the bar its 95% interval, the dashed
  * line is no effect and the grey band the effects too small to matter (the plan's SESOI). */
 export function ForestPlot({
@@ -838,12 +854,17 @@ export function ForestPlot({
   metric,
   live,
   domain,
+  selectedKey,
+  onSelect,
 }: {
   rows: readonly ForestRow[];
   sesoi: number | null;
   metric: string | null;
   live: boolean;
   domain?: [number, number];
+  /** The row shown as selected; with ``onSelect`` every row can be picked by click or keyboard. */
+  selectedKey?: string | null;
+  onSelect?(key: string): void;
 }) {
   const reducedMotion = useReducedMotion();
   const values = rows.flatMap((row) => (computed(row.record) ? [row.record.low, row.record.high] : []));
@@ -868,14 +889,21 @@ export function ForestPlot({
             <div
               key={row.key}
               data-cursor={record ? `rec:${record.analysisId}` : undefined}
+              {...(onSelect ? selectable(row.key, selectedKey === row.key, onSelect) : {})}
               className={cn(
-                "grid min-w-0 grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] items-stretch gap-x-3 sm:grid-cols-[minmax(0,9.5rem)_minmax(0,1fr)_minmax(0,9rem)]",
+                "grid min-w-0 grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)] items-stretch gap-x-3 rounded-md sm:grid-cols-[minmax(0,9.5rem)_minmax(0,1fr)_minmax(0,9rem)]",
                 row.main && "bg-muted/70",
+                onSelect &&
+                  "cursor-pointer outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
+                onSelect && selectedKey === row.key && "bg-sky-500/12 ring-2 ring-sky-500/50 hover:bg-sky-500/15",
               )}
             >
               <div className="min-w-0 self-center py-2 pl-2">
                 <p
-                  className={cn("truncate text-sm", row.main ? "font-semibold text-foreground" : "text-foreground/85")}
+                  className={cn(
+                    "line-clamp-2 text-sm leading-snug",
+                    row.main ? "font-semibold text-foreground" : "text-foreground/85",
+                  )}
                 >
                   {row.label}
                 </p>

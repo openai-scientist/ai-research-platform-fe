@@ -367,8 +367,12 @@ function executionActivityEvent(event: PipelineEnvelope): PipelineEnvelope {
         kind: safeString(quantity.kind),
         metric: safeString(quantity.metric),
         returned_expression: safeString(quantity.returned_expression),
+        program: safeString(quantity.program),
         frame_columns: Array.isArray(quantity.frame_columns)
           ? quantity.frame_columns.filter((column): column is string => typeof column === "string")
+          : undefined,
+        adjusted_for: Array.isArray(quantity.adjusted_for)
+          ? quantity.adjusted_for.filter((column): column is string => typeof column === "string")
           : undefined,
       });
       safePayload = compactPayload({

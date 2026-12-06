@@ -124,9 +124,12 @@ export type ExecutionTreeNode = {
   /** "code" when the agent wrote the computation, "registry" when a planned family ran it. */
   computedBy: string | null;
   measure: string | null;
-  adjustedFor: string[];
+  /** The columns the try held fixed; `null` when the try recorded none (it failed before a model ran). */
+  adjustedFor: string[] | null;
   /** The expression the agent's code returned, kept for a reader who checks it. */
   code: string | null;
+  /** The plan's program the try ran ("H1-main", "H1-fork-no_adjustment"), when it ran one. */
+  program: string | null;
   estimate: Record<string, unknown> | null;
   pRaw: number | null;
   pAdjusted: number | null;
@@ -340,6 +343,10 @@ function treeNodesFromEvents(events: PipelineEnvelope[]): ExecutionTreeNode[] {
   });
 }
 
+function columnsOf(value: unknown) {
+  return Array.isArray(value) ? value.filter((column): column is string => typeof column === "string") : null;
+}
+
 /** The part of a node's line before its numbers: "H1 · sensitivity check no_adjustment: estimate …" → "sensitivity check no adjustment". */
 function lineHead(line: string) {
   const head = line.replace(/^[A-Za-z]\d+\s*·\s*/, "").split(/:\s/)[0] ?? line;
@@ -364,10 +371,9 @@ function treeNode(id: string, row: Record<string, unknown>, seq: number): Execut
     failure: text(row.error) ?? failed,
     computedBy,
     measure: computedBy === "code" ? null : text(quantity?.metric),
-    adjustedFor: Array.isArray(quantity?.frame_columns)
-      ? quantity.frame_columns.filter((column): column is string => typeof column === "string")
-      : [],
+    adjustedFor: columnsOf(quantity?.adjusted_for) ?? columnsOf(quantity?.frame_columns),
     code: computedBy === "code" ? text(quantity?.returned_expression) : null,
+    program: text(quantity?.program),
     estimate: asRecord(row.estimate),
     pRaw: number(row.p_raw),
     pAdjusted: number(row.p_bh),
@@ -762,7 +768,7 @@ export function executionViewLabel(view: ExecutionView) {
     evidence: "Check evidence",
     interpret: "Interpret and decide",
     report: "Read report",
-    explore: "Explore tree",
+    explore: "Try analyses",
   };
   return labels[view];
 }
