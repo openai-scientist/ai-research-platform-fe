@@ -32,7 +32,7 @@ import { AGENTS } from "../run-meta";
 import { PendingLines } from "../scenes/scene-ui";
 import { useSceneAutoPlay } from "../use-scene-auto-play";
 import { DataTable, Signal } from "./scene-ui";
-import { reviewOpenPoints } from "./screens";
+import { publishedPoints, reviewOpenPoints } from "./screens";
 import { fitnessVerdictTone } from "./semantics";
 import type { DatasetArtifacts } from "./use-artifacts";
 
@@ -390,10 +390,21 @@ function TrackStep({
 }
 
 /** Where the independent review of the card stands. */
-function reviewStep(state: DatasetState, accepted: boolean, assembled: boolean): { state: TrackState; detail: string } {
+function reviewStep(
+  state: DatasetState,
+  accepted: boolean,
+  assembled: boolean,
+  findings: readonly Record<string, unknown>[],
+): { state: TrackState; detail: string } {
   const review = state.review;
-  const openPoints = reviewOpenPoints(state);
-  if (review?.passed === true) {
+  const openPoints = reviewOpenPoints(state, findings);
+  const blocking = publishedPoints(findings)?.blocking ?? 0;
+  if (blocking && openPoints !== undefined)
+    return {
+      state: "warn",
+      detail: `${blocking} blocking ${blocking === 1 ? "point" : "points"} · ${openPoints} left open`,
+    };
+  if (review?.passed === true && !openPoints) {
     const raised = review.findings ? ` · ${review.findings} ${review.findings === 1 ? "point" : "points"} raised` : "";
     return { state: "done", detail: `Passed${raised}` };
   }
@@ -773,7 +784,7 @@ export function ReviewScene({
   const yourTurn = state.gate?.screen === "review" || state.status === "COMPLETED";
   // the card is put together in the last step: before the stage reaches it, what shows is the card so far
   const assembled = state.current === "review" || state.review !== undefined || accepted || yourTurn;
-  const reviewState = reviewStep(state, accepted, assembled);
+  const reviewState = reviewStep(state, accepted, assembled, findings);
   const acceptState: { state: TrackState; detail: string } = accepted
     ? { state: "done", detail: "Accepted" }
     : { state: yourTurn ? "you" : "waiting", detail: yourTurn ? "Your turn" : "After the review" };

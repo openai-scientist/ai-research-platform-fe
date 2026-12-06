@@ -426,6 +426,8 @@ function PowerFigure({ slot, set }: { slot: FigureSlot; set: ReportFigureSet }) 
     const power = numberOf(row?.power);
     return power !== null ? [{ hid, power, n: numberOf(row?.n) }] : [];
   });
+  // a hypothesis whose power was never measured says so, instead of leaving an empty figure
+  const unmeasured = Object.keys(data).filter((hid) => !rows.some((row) => row.hid === hid));
   return (
     <FigureFrame
       slot={slot}
@@ -446,6 +448,12 @@ function PowerFigure({ slot, set }: { slot: FigureSlot; set: ReportFigureSet }) 
               {(row.power * 100).toFixed(1)}%
               {row.n !== null && <span className="text-foreground/65 text-xs"> · {count(row.n)} rows</span>}
             </span>
+          </li>
+        ))}
+        {unmeasured.map((hid) => (
+          <li key={hid} className="flex items-center gap-3">
+            <HypothesisTag id={hid} />
+            <span className="text-foreground/75 text-sm">Not measured: the twin runs gave no power for this test.</span>
           </li>
         ))}
       </ul>

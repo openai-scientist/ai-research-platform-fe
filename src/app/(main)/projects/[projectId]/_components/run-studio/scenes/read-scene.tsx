@@ -167,7 +167,8 @@ function CardView({ card, fresh, wide }: { card: KnowledgeCard; fresh: boolean; 
         {card.check === "set_aside" ? (
           <span className="mt-1 rounded-md bg-amber-500/10 px-2 py-1 text-amber-800 text-xs leading-snug dark:text-amber-300">
             <b className="font-medium">Set aside by you</b>
-            {card.check_note ? `: ${card.check_note}` : ""}. Its findings go into no cell and no hypothesis.
+            {card.check_note ? `: ${card.check_note.trim().replace(/[.\s]+$/, "")}` : ""}. Its findings go into no cell
+            and no hypothesis.
           </span>
         ) : (
           card.check === "confirmed" && (

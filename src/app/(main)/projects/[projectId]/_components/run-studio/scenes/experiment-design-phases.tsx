@@ -82,25 +82,34 @@ export const PHASES: { key: ExperimentDesignViewKey; label: string; purpose: str
   },
 ];
 
+/** The agent's steps that changed the plan, and the ones refused; ending its turn changes nothing. */
+function improveCounts(entries: DesignFlow["improve"]["entries"]) {
+  const tools = entries.filter((e) => e.kind === "tool");
+  return {
+    changes: tools.filter((e) => e.ok && e.tool !== "finish").length,
+    refused: tools.filter((e) => !e.ok).length,
+  };
+}
+
 export type PhaseState = { state: TileState; asks: boolean; label: string };
 
 /** What each phase came to, for the strip and the step list. */
 export function phaseStates(model: ExperimentDesignModel, working: ExperimentDesignViewKey | null) {
   const flow = model.flow;
   const gatePhase = model.openGate ? gatePhaseOf(model.openGate.action ?? model.openGate.stepKey) : null;
-  const tools = flow.improve.entries.filter((e) => e.kind === "tool");
-  const refused = tools.filter((e) => e.kind === "tool" && !e.ok).length;
+  const { changes, refused } = improveCounts(flow.improve.entries);
   const states: Record<ExperimentDesignViewKey, PhaseState> = {
     draft: flow.draft.steps.length
       ? { state: "ok", asks: false, label: `${plural(planHypothesisIds(model).length || 0, "plan")} drafted` }
       : { state: "wait", asks: false, label: "Not started" },
-    improve: tools.length
-      ? {
-          state: "ok",
-          asks: false,
-          label: `${plural(tools.length - refused, "change")}${refused ? ` · ${refused} refused` : ""}`,
-        }
-      : { state: "wait", asks: false, label: "Not started" },
+    improve:
+      changes + refused
+        ? {
+            state: "ok",
+            asks: false,
+            label: `${plural(changes, "change")}${refused ? ` · ${refused} refused` : ""}`,
+          }
+        : { state: "wait", asks: false, label: "Not started" },
     "review-plan": flow.review.length
       ? flow.review.some((r) => !r.complete)
         ? { state: "warn", asks: false, label: "Did not finish" }
@@ -429,8 +438,7 @@ export function ImprovePhase(props: PhaseProps & { fallback?: ReactNode }) {
   const ids = planHypothesisIds(model);
   const [picked, setPicked] = useState<string | null>(null);
   const hid = picked ?? ids.find((h) => h.role === "primary")?.id ?? ids[0]?.id ?? null;
-  const tools = flow.improve.entries.filter((e) => e.kind === "tool");
-  const refused = tools.filter((e) => e.kind === "tool" && !e.ok).length;
+  const { changes, refused } = improveCounts(flow.improve.entries);
   const asks = flow.improve.entries.filter((e): e is AskEntry => e.kind === "ask");
   const minutes = minutesBetween(flow.improve.started, flow.improve.ended);
   const live = working === "improve";
@@ -441,12 +449,12 @@ export function ImprovePhase(props: PhaseProps & { fallback?: ReactNode }) {
         {...props}
         title="The agent improves the plan"
         line={
-          tools.length
-            ? `Over ${minutes ?? "a few"} minutes the agent made ${plural(tools.length - refused, "change")} (${refused} refused by a check), rehearsed the tests ${plural(flow.improve.rounds.length, "time")} and asked you ${plural(asks.length, "question")}.`
+          changes + refused
+            ? `Over ${minutes ?? "a few"} minutes the agent made ${plural(changes, "change")}${refused ? ` (${refused} refused)` : ""}, rehearsed the tests ${plural(flow.improve.rounds.length, "time")} and asked you ${plural(asks.length, "question")}.`
             : PHASES[1].purpose
         }
         counts={[
-          { label: "Changes", value: tools.length - refused },
+          { label: "Changes", value: changes },
           { label: "Refused", value: refused, tone: refused ? "text-red-600 dark:text-red-400" : undefined },
           { label: "Rehearsals", value: flow.improve.rounds.length },
           { label: "Asked you", value: asks.length, tone: "text-amber-700 dark:text-amber-400" },

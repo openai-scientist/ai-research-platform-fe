@@ -158,6 +158,18 @@ export type DesignRound = { mode: "explore" | "confirm"; chosen: ChosenFinding[]
 
 /** The split as the stage streamed it, else the confirmation count its plan records; null when neither is known. */
 function designRows(inputs: Record<string, unknown> | null, plan: Record<string, unknown> | null): DesignRows | null {
+  const rows = splitOf(inputs, plan);
+  // the researcher's choice at the lock outranks the split the stage streamed before it
+  return rows && lockedExploratory(plan) ? { ...rows, kind: "exploratory_all" } : rows;
+}
+
+/** Whether the plan locks every hypothesis as exploratory: no part of the rows can confirm. */
+function lockedExploratory(plan: Record<string, unknown> | null) {
+  const hypotheses = asRecords(plan?.hypotheses);
+  return hypotheses.length > 0 && hypotheses.every((h) => asText(asRecord(h.split_choice).kind) === "exploratory_all");
+}
+
+function splitOf(inputs: Record<string, unknown> | null, plan: Record<string, unknown> | null): DesignRows | null {
   const streamed = asRecord(inputs?.rows);
   const parts = asRecords(streamed.parts).flatMap((part) => {
     const name = asText(part.name);

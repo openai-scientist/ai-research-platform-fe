@@ -171,9 +171,11 @@ function SearchSummary({
       onClick: step.open("screen"),
     },
   ];
+  // a later search round adds papers this step did not collect; the screening's PRISMA flow counts them all
+  const later = screen?.flow && screen.flow.identified > raw ? screen.flow : null;
   const title =
     unique !== undefined
-      ? `${plural(unique, "different paper", "different papers")} found with ${plural(data.queries.length, "search string", "search strings")}`
+      ? `${plural(unique, "different paper", "different papers")} found with ${plural(data.queries.length, "search string", "search strings")}${later ? " in the first round" : ""}`
       : sent
         ? "Searching the databases with the locked plan"
         : waiting
@@ -185,9 +187,18 @@ function SearchSummary({
       : waiting
         ? "Check the words and the rules below, then approve the plan. Nothing is searched before."
         : "The Librarian turns your question into search words and rules for keeping a paper."
-    : trouble.length
-      ? `${trouble[0]}${trouble.length > 1 ? ` · ${trouble.length - 1} more` : ""}`
-      : "Every database answered. Each different paper is checked against the rules next.";
+    : [
+        later
+          ? `A later round searched again: ${fmt.format(later.identified)} papers returned in all, ${fmt.format(Math.max(later.identified - later.duplicates_removed, 0))} different. Screening counts them all.`
+          : "",
+        trouble.length
+          ? `${trouble[0]}${trouble.length > 1 ? ` · ${trouble.length - 1} more` : ""}`
+          : later
+            ? ""
+            : "Every database answered. Each different paper is checked against the rules next.",
+      ]
+        .filter(Boolean)
+        .join(" ");
   return (
     <StepSummary
       label="Search in numbers"

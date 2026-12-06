@@ -610,7 +610,8 @@ function ScreenSummary({ data, live, running }: { data: ScreenContent; live: boo
   const checked = flow?.screened ?? data.eligibility.length;
   const kept = flow?.included ?? data.eligibility.filter((d) => d.included).length;
   const out = flow?.excluded ?? checked - kept;
-  const unique = search?.collected?.unique;
+  // the PRISMA flow counts every search round; the search step's own count is its first round only
+  const unique = flow ? Math.max(flow.identified - flow.duplicates_removed, 0) : search?.collected?.unique;
   const asking = step.gate?.check?.check === "screening";
   const byYou = (flow?.included_by_researcher ?? 0) + (flow?.excluded_by_researcher ?? 0);
   const yours = flow?.checked_by_researcher ?? 0;
@@ -631,11 +632,12 @@ function ScreenSummary({ data, live, running }: { data: ScreenContent; live: boo
       key: "rules",
       name: "Check the rules",
       state: running ? "now" : checked ? "ok" : "wait",
-      label: data.progress?.total
-        ? `${fmt.format(data.progress.done)} of ${fmt.format(data.progress.total)} papers`
-        : checked
-          ? `${plural(checked, "paper", "papers")}`
-          : "Not started",
+      label:
+        running && data.progress?.total
+          ? `${fmt.format(data.progress.done)} of ${fmt.format(data.progress.total)} papers`
+          : checked
+            ? `${plural(checked, "paper", "papers")}`
+            : "Not started",
       onClick: scrollTo("[data-screen-list]"),
     },
     ...(flow && flow.screeners > 1

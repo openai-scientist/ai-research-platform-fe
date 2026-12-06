@@ -163,7 +163,10 @@ const PART_STYLE: Record<string, { bar: string; dot: string; name: string }> = {
 const PART_ORDER = ["exploration", "confirmation", "reserve"];
 
 function rowsCaption(rows: DesignRows, confirming: boolean) {
-  if (rows.kind === "exploratory_all") return "Every row is exploration: no result of this plan can be confirmed.";
+  if (rows.kind === "exploratory_all")
+    return rows.confirmation === "spent"
+      ? "You locked every result as exploratory: an earlier run opened the confirmation rows."
+      : "You locked every result as exploratory: no result of this plan can be confirmed.";
   if (!confirming) return "This round reads the exploration rows only. The confirmation rows stay sealed.";
   if (rows.confirmation === "spent") return "Earlier runs opened the results of the confirmation rows.";
   return "The tests run once on the confirmation rows, after you lock. No result on them has been opened.";

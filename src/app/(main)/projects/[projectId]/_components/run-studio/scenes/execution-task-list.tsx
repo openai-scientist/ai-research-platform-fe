@@ -131,7 +131,7 @@ export function ExecutionNowTasks({
             <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground">
               <span className="size-1.5 rounded-full bg-foreground/70" />
               <span className="font-medium text-foreground">
-                {model.explore ? "Exploratory run" : "Confirmatory run"}
+                {model.explore ? "Exploratory run" : model.exploratoryLock ? "Exploratory lock" : "Confirmatory run"}
               </span>
             </p>
           </div>
@@ -344,7 +344,7 @@ function activityEntry(event: ExecutionModel["stageEvents"][number]): {
     return {
       actor: "platform",
       source: "Platform",
-      description: "Confirmatory results released for inspection.",
+      description: "Sealed results released for inspection.",
     };
   }
   if (event.type === "execution.exploration.node_added") {

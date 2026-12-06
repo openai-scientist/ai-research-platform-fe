@@ -338,12 +338,32 @@ function adjustmentWords(covariates: readonly string[], main: readonly string[])
   return null;
 }
 
-const DOUBT_KIND_WORDS: Record<string, (column: string, request: Row) => string> = {
+/** Whether the main program already leaves out the rows holding a code: it reads the code as missing,
+ * or drops its rows. The engine's doubt fork then reads with those rows (``_read_as_missing`` in
+ * logos_execution), not without them. */
+function mainLeavesOut(program: Row, column: string, code: number) {
+  const missing = rowsOf(program.missing_codes).some(
+    (rule) => textOf(rule.variable) === column && rowsOfNumbers(rule.codes).includes(code),
+  );
+  const dropped = rowsOf(program.drop_rows).some(
+    (rule) => textOf(rule.variable) === column && numberOf(rule.value) === code,
+  );
+  return missing || dropped;
+}
+
+function rowsOfNumbers(value: unknown) {
+  return Array.isArray(value) ? value.filter((item): item is number => typeof item === "number") : [];
+}
+
+const DOUBT_KIND_WORDS: Record<string, (column: string, request: Row, program: Row) => string> = {
   missing_not_at_random: () => "Treats missing cells as missing for a reason",
-  suspect_code: (column, request) =>
-    textOf(request.value)
-      ? `Without rows where ${column} is ${textOf(request.value)}`
-      : `Without the suspect code of ${column}`,
+  suspect_code: (column, request, program) => {
+    const code = textOf(request.value);
+    if (!code) return `Without the suspect code of ${column}`;
+    return mainLeavesOut(program, column, Number(code))
+      ? `Keeps rows where ${column} is ${code}, which the main test reads as missing`
+      : `Without rows where ${column} is ${code}`;
+  },
   extreme_values: (column) => `Without the far values of ${column}`,
   unconfirmed_rule: (column) => `Without rows that break the unconfirmed rule on ${column}`,
 };
@@ -410,7 +430,7 @@ export function analysisVariants(plan: Row | null): Map<string, AnalysisVariant>
       const words = DOUBT_KIND_WORDS[textOf(first?.kind) ?? ""];
       variants.set(`${hid}-doubt-${index + 1}`, {
         label: groups.length > 1 ? `Data doubt ${index + 1}` : "Data doubt",
-        change: words ? words(column, first) : `Answers a data doubt about ${column}`,
+        change: words ? words(column, first, program) : `Answers a data doubt about ${column}`,
       });
     });
   }
@@ -624,9 +644,12 @@ export function SealedBoard({
           .sort((a, b) => kindRank(a.kind) - kindRank(b.kind) || a.kind.localeCompare(b.kind));
         const hypothesis = model.hypotheses.find((item) => item.id === hid);
         const sealed = own.filter((cell) => cell.state === "sealed").length;
+        // an analysis counts as computed when it has a computed record, or, with no record, an estimate
         const computed = own.filter((cell) => {
           const record = recordOf(cell.entryId);
-          return record !== null && (record.state === null || record.state === "computed");
+          if (record) return record.state === null || record.state === "computed";
+          const fork = robustness.find((entry) => textOf(entry.experiment_id) === cell.entryId);
+          return numberOf(objectOf(fork?.estimate)?.value) !== null;
         }).length;
         return (
           <section key={hid} aria-label={`Analyses of ${hid}`} className="min-w-0">

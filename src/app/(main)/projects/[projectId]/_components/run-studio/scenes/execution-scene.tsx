@@ -202,7 +202,9 @@ function executionStepDescription(model: ExecutionModel, view: ExecutionView) {
     return "What the exploration found and what is still missing, with links back to each try.";
   }
   const descriptions: Record<ExecutionView, string> = {
-    verify: "Confirm the locked specification and hypotheses before interpreting any confirmatory value.",
+    verify: model.exploratoryLock
+      ? "Confirm the locked specification and hypotheses before reading any result. You locked every result as exploratory."
+      : "Confirm the locked specification and hypotheses before interpreting any confirmatory value.",
     analyze: "Follow each planned statistical program from its start in the sandbox to its Platform receipt.",
     evidence: "Open the sealed results, then compare estimates, intervals, verdicts and checks.",
     interpret: "Review each recorded interpretation, claim acceptance, and documented limitation.",
@@ -986,8 +988,8 @@ function CheckEvidence({ model, live }: { model: ExecutionModel; live: boolean }
   const takeaway: { tone: TakeawayTone; title: string; detail: string } = mains.length
     ? {
         tone: supported === mains.length ? "ok" : supported === 0 ? "bad" : "warn",
-        title: `${supported} of ${mains.length} ${mains.length === 1 ? "hypothesis" : "hypotheses"} supported`,
-        detail: `${opened ? `You opened the results on ${opened}. ` : ""}Each verdict comes from the main test. The other rows run it again with one choice changed; when they agree, the answer does not hinge on that choice.`,
+        title: `${supported} of ${mains.length} ${mains.length === 1 ? "hypothesis" : "hypotheses"} supported${model.exploratoryLock ? ", as exploration only" : ""}`,
+        detail: `${opened ? `You opened the results on ${opened}. ` : ""}${model.exploratoryLock ? "You locked every result as exploratory, so a supported verdict here is not a confirmation. " : ""}Each verdict comes from the main test. The other rows run it again with one choice changed; when they agree, the answer does not hinge on that choice.`,
       }
     : {
         tone: "live",
@@ -1174,12 +1176,22 @@ function decisionValue(value: unknown) {
   return "";
 }
 
-/** The researcher's own decisions in full; the many the agent and code made, as counts by kind. */
+/** A record the researcher settled in an earlier run on the same file, which the platform carried in. */
+function carriedIn(decision: Record<string, unknown>) {
+  const refs = Array.isArray(decision.evidence_refs) ? decision.evidence_refs : [];
+  return refs.some((ref) => typeof ref === "string" && ref.startsWith("carried:"));
+}
+
+/** The researcher's own decisions of this run in full; those carried in from earlier runs and the
+ * many the agent and code made, as counts. */
 function DecisionSummary({ decisions }: { decisions: readonly Record<string, unknown>[] }) {
   // a decision carried through several stages comes back once per stage: show each choice once
   const seen = new Set<string>();
+  const carried = new Set(
+    decisions.filter((decision) => decision.by === "researcher" && carriedIn(decision)).map((d) => valueText(d.id)),
+  );
   const yours = decisions.filter((decision) => {
-    if (decision.by !== "researcher") return false;
+    if (decision.by !== "researcher" || carriedIn(decision)) return false;
     const key = [decision.kind, decision.subject, decisionValue(decision.value)].map(valueText).join("|");
     if (seen.has(key)) return false;
     seen.add(key);
@@ -1202,7 +1214,9 @@ function DecisionSummary({ decisions }: { decisions: readonly Record<string, unk
       <div className="flex min-w-0 flex-col gap-4">
         {yours.length > 0 && (
           <section className="min-w-0">
-            <h4 className="mb-1.5 font-semibold text-foreground text-sm">Your decisions ({yours.length})</h4>
+            <h4 className="mb-1.5 font-semibold text-foreground text-sm">
+              Your decisions in this run ({yours.length})
+            </h4>
             <ul className="divide-y divide-border">
               {yours.map((decision, index) => {
                 const value = decisionValue(decision.value);
@@ -1218,6 +1232,12 @@ function DecisionSummary({ decisions }: { decisions: readonly Record<string, unk
               })}
             </ul>
           </section>
+        )}
+        {carried.size > 0 && (
+          <p className="text-foreground/80 text-sm">
+            {carried.size === 1 ? "1 answer" : `${carried.size} answers`} you gave in earlier runs on this file
+            {carried.size === 1 ? " was" : " were"} carried in and kept in the run record.
+          </p>
         )}
         {others.length > 0 && (
           <section className="min-w-0">
@@ -1354,6 +1374,8 @@ function recordLimits(
   variants: ReadonlyMap<string, AnalysisVariant>,
 ) {
   const counts = new Map<string, number>();
+  const sources = new Map<string, { name: string; main: boolean }[]>();
+  const mainId = mainRecord(records, hypothesisId)?.analysisId ?? null;
   for (const record of records) {
     const missed = record.state !== null && record.state !== "computed";
     const name = variantOf(variants, record.analysisId, hypothesisId).label;
@@ -1366,9 +1388,19 @@ function recordLimits(
           ...record.gradeReasons.map(readerLimit),
           ...record.deviations.map(readerLimit),
         ];
-    for (const text of new Set(texts)) if (text) counts.set(text, (counts.get(text) ?? 0) + 1);
+    for (const text of new Set(texts)) {
+      if (!text) continue;
+      counts.set(text, (counts.get(text) ?? 0) + 1);
+      sources.set(text, [...(sources.get(text) ?? []), { name, main: record.analysisId === mainId }]);
+    }
   }
-  return [...counts.entries()].map(([text, count]) => ({ text, count }));
+  // a limit that only a check carries names that check, so it does not read as a limit of the main test
+  return [...counts.entries()].map(([text, count]) => {
+    const from = sources.get(text) ?? [];
+    if (from.some((source) => source.main) || !from.length) return { text, count };
+    const names = [...new Set(from.map((source) => source.name))].join(", ");
+    return { text: `${names}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`, count: 1 };
+  });
 }
 
 function InterpretAndDecide({
@@ -1958,7 +1990,7 @@ export function ExecutionScene({
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <h2 className="font-semibold text-lg tracking-tight">{executionStepTitle(model, view)}</h2>
                 <span className="rounded-md bg-muted px-1.5 py-0.5 font-medium font-mono text-[11px] text-muted-foreground">
-                  {model.explore ? "Exploratory" : "Confirmatory"}
+                  {model.explore || model.exploratoryLock ? "Exploratory" : "Confirmatory"}
                 </span>
               </div>
               <p className="mt-1 max-w-[68ch] text-muted-foreground text-sm">{executionStepDescription(model, view)}</p>

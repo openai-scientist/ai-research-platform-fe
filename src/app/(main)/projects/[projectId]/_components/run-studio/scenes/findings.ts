@@ -18,6 +18,7 @@ export const FINDING_FIELD: Record<string, string> = {
   rationale: "Why it should hold",
   falsification_criteria: "Wrong if",
   falsify: "Wrong if",
+  rivals: "Rival explanation",
 };
 
 /** `hypothesis:H1/falsification_criteria` → H1 and its field. */

@@ -31,7 +31,15 @@ import { DatasetSteps, type PipelineStageKey } from "./run-chrome";
 import { RunGate } from "./run-gate";
 import { Pane } from "./scene-ui";
 import { DatasetScene } from "./scenes";
-import { publishedScreens, reviewOpenPoints, SCREEN_FLOW, SCREEN_PURPOSE, SCREENS, screenStatus } from "./screens";
+import {
+  publishedPoints,
+  publishedScreens,
+  reviewOpenPoints,
+  SCREEN_FLOW,
+  SCREEN_PURPOSE,
+  SCREENS,
+  screenStatus,
+} from "./screens";
 import type { DatasetArtifacts } from "./use-artifacts";
 import { useDatasetArtifacts } from "./use-artifacts";
 import { useDatasetPreview } from "./use-dataset-preview";
@@ -143,10 +151,12 @@ function stepResult(screen: ScreenKey, state: DatasetState, artifacts: DatasetAr
     );
   }
   if (screen === "review") {
-    const open = reviewOpenPoints(state);
+    const findings = records(artifacts.findings.findings);
+    const open = reviewOpenPoints(state, findings);
+    const blocking = publishedPoints(findings)?.blocking ?? 0;
     const status =
       open !== undefined
-        ? `${open} review ${open === 1 ? "point" : "points"} left open`
+        ? `${open} review ${open === 1 ? "point" : "points"} left open${blocking ? `, ${blocking} blocking` : ""}`
         : state.review?.passed === true
           ? "Review passed"
           : state.review?.passed === false
@@ -399,7 +409,9 @@ export function DatasetRun({
   const flowOutput = view === "review" && state.status !== "ACCEPTED" ? "Data Card review" : plannedOutput;
   const takeaway = stepResult(view, state, artifacts);
   // a review that left points open or returned findings is a result to read, not a plain pass
-  const takeawayWarns = view === "review" && (Boolean(reviewOpenPoints(state)) || state.review?.passed === false);
+  const takeawayWarns =
+    view === "review" &&
+    (Boolean(reviewOpenPoints(state, records(artifacts.findings.findings))) || state.review?.passed === false);
 
   useEffect(() => {
     if (lastAttempt.current === attemptKey) return;

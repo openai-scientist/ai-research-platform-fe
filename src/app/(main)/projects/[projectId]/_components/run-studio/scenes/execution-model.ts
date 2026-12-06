@@ -34,6 +34,9 @@ export type ExecutionModel = {
   plan: Record<string, unknown> | null;
   lock: Record<string, unknown> | null;
   explore: boolean;
+  /** The researcher locked every hypothesis as exploratory (no part of the rows can confirm), so a
+   * planned run reports exploratory results only. */
+  exploratoryLock: boolean;
   hypotheses: ExecutionHypothesis[];
   programs: ExecutionProgram[];
   progressEvents: ExecutionProgress[];
@@ -242,6 +245,9 @@ function comparedWith(program: Record<string, unknown>) {
   const coded = rows(program.transforms).find(
     (transform) => text(transform.kind) === "binarize" && text(transform.into) === outcome,
   );
+  // a coded outcome names the levels it is compared with; only without them is it every other level
+  const codedAgainst = coded ? strings(coded.against) : [];
+  if (codedAgainst.length) return codedAgainst.join(" or ");
   const source = coded ? strings(coded.variables)[0] : undefined;
   return source ? `every other ${source} value` : null;
 }
@@ -635,6 +641,11 @@ export function useExecutionModel({
   const released = releaseFromEvents(stageEvents, lock);
   const explore =
     plan?.row_mode === "explore" || stageEvents.some((event) => event.type === "execution.exploration.node_added");
+  const planned = rows(plan?.hypotheses);
+  const exploratoryLock =
+    !explore &&
+    planned.length > 0 &&
+    planned.every((row) => text(asRecord(row.split_choice)?.kind) === "exploratory_all");
   const releaseAllowed = Boolean(released || explore);
   const bundleItem = releaseAllowed
     ? latestArtifact(artifacts, EXECUTION_SCHEMAS.bundle, undefined, stageRunId)
@@ -740,6 +751,7 @@ export function useExecutionModel({
     plan,
     lock,
     explore,
+    exploratoryLock,
     hypotheses,
     programs,
     progressEvents,
@@ -869,7 +881,7 @@ export function executionActivitiesForFeed(
       detail = place !== null && total !== null ? `Program ${place} of ${total}` : undefined;
     } else if (event.type === "execution.unsealed") {
       const sealed = number(event.payload.sealed_results);
-      title = "Confirmatory results unsealed";
+      title = "Sealed results opened";
       detail = sealed !== null ? `${sealed} sealed ${sealed === 1 ? "result" : "results"} released` : undefined;
     } else if (event.type === "execution.exploration.node_added") {
       title = cleanExecutionText(text(event.payload.line)) ?? "Exploratory branch recorded";
