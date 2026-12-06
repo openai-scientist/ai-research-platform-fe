@@ -113,6 +113,13 @@ function successClassName(rate: number) {
   return "bg-destructive/10 text-destructive";
 }
 
+/** Red when the latest run failed, amber while something waits on someone, grey when nothing does. */
+function attentionTone(total: number, blocking: number) {
+  if (blocking > 0) return "bg-destructive/10 text-destructive";
+  if (total > 0) return "bg-amber-500/15 text-amber-800 dark:text-amber-300";
+  return "bg-muted text-muted-foreground";
+}
+
 function spendingBadge(spending: SpendingUsage | null | undefined) {
   const status = spending?.budget?.status;
   if (status === "exceeded") return <Badge className="bg-destructive/10 text-destructive">Over limit</Badge>;
@@ -161,7 +168,7 @@ export function ProjectKpiStrip({
           href={`${baseUrl}/experiments`}
           icon={FlaskConical}
           label="Experiments"
-          tone="bg-sky-500/12 text-sky-700 dark:text-sky-300"
+          tone="bg-muted text-muted-foreground"
           value={String(stats.total)}
           badge={
             finishedRuns > 0 ? (
@@ -179,7 +186,7 @@ export function ProjectKpiStrip({
               { label: "done", value: stats.completed, className: "bg-emerald-500" },
               { label: "running", value: stats.running, className: "bg-sky-500" },
               { label: "review", value: stats.needsReview, className: "bg-amber-500" },
-              { label: "paused", value: stats.paused ?? 0, className: "bg-violet-500" },
+              { label: "paused", value: stats.paused ?? 0, className: "bg-amber-300" },
               { label: "failed", value: stats.failed, className: "bg-red-500" },
               { label: "stopped", value: stats.stopped ?? 0, className: "bg-slate-400" },
             ].filter((segment) => segment.value > 0 || ["done", "running", "failed"].includes(segment.label))}
@@ -190,7 +197,7 @@ export function ProjectKpiStrip({
           href={`${baseUrl}/datasets`}
           icon={Database}
           label="Datasets"
-          tone="bg-violet-500/12 text-violet-700 dark:text-violet-300"
+          tone="bg-muted text-muted-foreground"
           value={datasets ? String(datasets.total) : "—"}
         >
           {datasets ? (
@@ -209,11 +216,7 @@ export function ProjectKpiStrip({
           href={warnings[0]?.href ?? `${baseUrl}/experiments`}
           icon={TriangleAlert}
           label="Needs attention"
-          tone={
-            warningCount("Blocking") > 0
-              ? "bg-destructive/10 text-destructive"
-              : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
-          }
+          tone={attentionTone(warnings.length, warningCount("Blocking"))}
           value={String(warnings.length)}
           valueClassName={
             warningCount("Blocking") > 0
@@ -227,7 +230,7 @@ export function ProjectKpiStrip({
             segments={[
               { label: "latest failed", value: warningCount("Blocking"), className: "bg-red-500", emphasize: true },
               { label: "paused", value: warningCount("Warning"), className: "bg-amber-500" },
-              { label: "to review", value: warningCount("Info"), className: "bg-sky-500" },
+              { label: "to review", value: warningCount("Info"), className: "bg-amber-300" },
             ]}
           />
         </KpiCell>
@@ -237,7 +240,7 @@ export function ProjectKpiStrip({
             href={`${baseUrl}/settings?tab=spending`}
             icon={Zap}
             label="Tokens this month"
-            tone="bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+            tone="bg-muted text-muted-foreground"
             value={tokens === null ? "—" : compact.format(tokens)}
             badge={spendingBadge(spending)}
           >

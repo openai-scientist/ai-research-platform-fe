@@ -18,7 +18,6 @@ import { ProjectRole, ProjectStatus } from "@/types/enums";
 
 import { MembersSection } from "./members-section";
 import { ProjectEmailSettings } from "./project-email-settings";
-import { SettingsIntegrations } from "./project-integrations/settings-integrations";
 import { SettingsApiProvider, useProjectSettings, wireField } from "./settings-api";
 import { fieldSupported, openTab, tabVisible } from "./settings-capabilities";
 import { SettingsAccess, SettingsData, SettingsLiterature, SettingsModels, SettingsReview } from "./settings-extra";
@@ -58,10 +57,7 @@ const GROUPS: { label: string; tabs: { id: string; label: string }[] }[] = [
   },
   {
     label: "Data",
-    tabs: [
-      { id: "data", label: "Data & storage" },
-      { id: "integrations", label: "Integrations" },
-    ],
+    tabs: [{ id: "data", label: "Data & storage" }],
   },
   {
     label: "Workspace",
@@ -105,17 +101,6 @@ function CopyValue({ value, label }: { value: string; label: string }) {
   );
 }
 
-const TIME_ZONES = [
-  { value: "Asia/Ho_Chi_Minh", label: "Ho Chi Minh City (GMT+7)" },
-  { value: "Asia/Singapore", label: "Singapore (GMT+8)" },
-  { value: "Asia/Tokyo", label: "Tokyo (GMT+9)" },
-  { value: "Europe/London", label: "London (GMT+0)" },
-  { value: "Europe/Berlin", label: "Berlin (GMT+1)" },
-  { value: "America/New_York", label: "New York (GMT−5)" },
-  { value: "America/Los_Angeles", label: "Los Angeles (GMT−8)" },
-  { value: "UTC", label: "UTC" },
-];
-
 const sameTags = (a: string[], b: string[]) => a.length === b.length && a.every((tag, index) => tag === b[index]);
 
 /** Everything that describes the project, edited and saved together. */
@@ -139,7 +124,7 @@ function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boo
     objective.trim() !== initial.objective.trim() ||
     domain.trim() !== initial.domain.trim() ||
     !sameTags(tags, initial.tags);
-  const prefs = useDraft("general", { visibility: "members", timezone: "Asia/Ho_Chi_Minh", language: "en" });
+  const prefs = useDraft("general", { visibility: "members" });
   useUnsavedWarning(dirty);
 
   const discard = () => {
@@ -247,30 +232,6 @@ function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boo
           options={[
             { value: "members", label: "Members only" },
             { value: "organization", label: "Organization visibility (unavailable)", disabled: true },
-          ]}
-        />
-        <ChoiceRow
-          id="settings-timezone"
-          field="timezone"
-          label="Time zone"
-          hint="For schedules, digests and dates in exports."
-          value={prefs.values.timezone}
-          onChange={prefs.set("timezone")}
-          disabled={readOnly}
-          wide
-          options={TIME_ZONES}
-        />
-        <ChoiceRow
-          id="settings-language"
-          field="language"
-          label="Language"
-          hint="For dates and numbers in reports."
-          value={prefs.values.language}
-          onChange={prefs.set("language")}
-          disabled={readOnly}
-          options={[
-            { value: "en", label: "English" },
-            { value: "vi", label: "Vietnamese" },
           ]}
         />
       </SettingsGroup>
@@ -427,14 +388,6 @@ function SettingsContent({ workspace }: { workspace: WorkspaceProps }) {
           {tab === "literature" && <SettingsLiterature readOnly={archived} />}
           {tab === "review" && <SettingsReview readOnly={archived} />}
           {tab === "data" && <SettingsData readOnly={archived} />}
-          {tab === "integrations" && (
-            <SettingsIntegrations
-              key={project.id}
-              projectId={project.id}
-              readOnly={archived}
-              canManage={project.my_role === ProjectRole.ProjectManager}
-            />
-          )}
           {tab === "spending" && (
             <WorkspaceSpending
               key={project.id}
