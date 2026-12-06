@@ -15,12 +15,6 @@ export const invitationKeys = {
   all: ["invitations"] as const,
   list: (params?: ListParams) => ["invitations", params] as const,
 };
-export const integrationKeys = {
-  catalog: ["integrations", "catalog"] as const,
-  project: (id: string) => ["projects", "detail", id, "integrations"] as const,
-  deliveries: (projectId: string, id: string) =>
-    ["projects", "detail", projectId, "integrations", id, "deliveries"] as const,
-};
 export const workspaceKeys = {
   preferenceLists: (id: string) => ["projects", "detail", id, "notification-preferences"] as const,
   activity: (id: string) => ["projects", "detail", id, "activity"] as const,

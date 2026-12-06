@@ -33,8 +33,8 @@ export function getNotificationContent(notification: NotificationItem) {
     case NotificationKind.IntegrationFailed:
       return {
         icon: PlugZap,
-        text: `An integration in ${project} stopped posting. Check its settings.`,
-        href: `${projectHref}/settings?tab=integrations`,
+        text: `An integration in ${project} stopped posting.`,
+        href: projectHref,
       };
     case NotificationKind.ProjectInvited:
       return {
