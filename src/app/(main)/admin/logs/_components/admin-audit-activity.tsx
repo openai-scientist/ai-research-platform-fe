@@ -1,185 +1,219 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { Fragment, useState } from "react";
 
-import { ArrowRight } from "lucide-react";
+import { cn } from "cn";
+import { ChevronRight, History } from "lucide-react";
 
-import { DataTable, type DataTablePagination } from "@/components/data-table";
+import { type PagedList, PageNav } from "@/components/page-nav";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { useUsersQuery } from "@/hooks/use-admin-query";
-import { useProjectsQuery } from "@/hooks/use-projects-query";
+import { Card, CardContent } from "@/components/ui/card";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { AuditItem } from "@/lib/api/services/fetch-admin";
-import { useAppSelector } from "@/lib/redux/hooks";
-import { selectUser } from "@/lib/redux/slices/auth-slice";
-import { UserStatus } from "@/types/enums";
+import { getInitials } from "@/lib/utils";
 
-import { formatTimestamp } from "../../_components/admin-api-utils";
-import { AuditDetails } from "./audit-details";
-import { auditActivityTone, auditTitle, auditTransition, readableValue } from "./audit-presentation";
+import { AuditDetailsSheet, type AuditEventView } from "./audit-details";
+import { actionPhrase, auditCategory } from "./audit-directory";
+import { auditActivityTone, auditTransition, readableValue } from "./audit-presentation";
 
-const activityBadgeClasses = {
-  success: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-  info: "bg-blue-500/10 text-blue-700 dark:text-blue-400",
-  warning: "bg-amber-500/10 text-amber-800 dark:text-amber-300",
-  destructive: undefined,
-  neutral: "text-muted-foreground",
-} satisfies Record<ReturnType<typeof auditActivityTone>, string | undefined>;
+const dayFormatter = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  year: "numeric",
+  month: "long",
+  day: "numeric",
+});
+const timeFormatter = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit" });
 
-export function AuditChange({ item }: { item: AuditItem }) {
-  const change = auditTransition(item);
-  if (!change) return null;
-  return (
-    <div className="flex flex-col gap-1.5 text-xs xl:flex-row xl:items-center xl:gap-2">
-      <span className="text-muted-foreground">{change.label}</span>
-      <span className="inline-flex w-fit items-center gap-2">
-        <Badge variant="outline">{readableValue(change.before)}</Badge>
-        <ArrowRight className="size-3 text-muted-foreground" aria-label="changed to" />
-        <Badge
-          variant={change.after === UserStatus.Suspended || change.after === "Removed" ? "destructive" : "secondary"}
-          className={
-            change.after === UserStatus.Suspended || change.after === "Removed"
-              ? "text-red-700 dark:text-red-300"
-              : undefined
-          }
-        >
-          {readableValue(change.after)}
-        </Badge>
-      </span>
-    </div>
-  );
+const toneDot = {
+  success: "bg-emerald-500",
+  info: "bg-sky-500",
+  warning: "bg-amber-500",
+  destructive: "bg-destructive",
+  neutral: "bg-muted-foreground/60",
+} satisfies Record<ReturnType<typeof auditActivityTone>, string>;
+
+/** "Today", "Yesterday", or the date. */
+function dayHeading(date: Date) {
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const label = dayFormatter.format(date);
+  if (label === dayFormatter.format(today)) return "Today";
+  if (label === dayFormatter.format(yesterday)) return "Yesterday";
+  return label;
 }
 
+/** The audit events of a page as a table, a thin row per day; a row opens its details on the right. */
 export function AdminAuditActivity({
-  rows,
+  paged,
+  view,
   pending,
   failed,
   enabled,
-  toolbar,
-  pagination,
+  filtered,
 }: {
-  rows: AuditItem[];
+  paged: PagedList<AuditItem>;
+  view: (item: AuditItem) => AuditEventView;
   pending: boolean;
   failed: boolean;
   enabled: boolean;
-  toolbar: ReactNode;
-  pagination: DataTablePagination;
+  filtered: boolean;
 }) {
-  const currentUser = useAppSelector(selectUser);
-  const users = useUsersQuery(
-    { limit: 100, offset: 0 },
-    {
-      enabled: enabled && rows.some((item) => item.actor_user_id || item.resource_type === "user"),
-    },
-  );
-  const projects = useProjectsQuery(
-    { limit: 100, offset: 0, include_archived: true },
-    {
-      enabled: enabled && rows.some((item) => item.project_id || item.resource_type === "project"),
-    },
-  );
-  const userDirectory = new Map(users.data?.data.map((user) => [user.id, user]));
-  const userNames = new Map(users.data?.data.map((user) => [user.id, user.display_name?.trim() || user.email]));
-  if (currentUser) userNames.set(currentUser.id, currentUser.display_name?.trim() || currentUser.email);
-  const projectNames = new Map(projects.data?.data.map((project) => [project.id, project.name]));
-  const userName = (id: string) => userNames.get(id) ?? `User ${id.slice(0, 8)}`;
-  const projectName = (id: string) => projectNames.get(id) ?? `Project ${id.slice(0, 8)}`;
-  const actorName = (item: AuditItem) => (item.actor_user_id ? userName(item.actor_user_id) : "System");
-  const subjectName = (item: AuditItem) => {
-    if (item.resource_type === "user") return userName(item.resource_id);
-    if (item.resource_type === "project") return projectName(item.resource_id);
-    return `${readableValue(item.resource_type)} ${item.resource_id.slice(0, 8)}`;
-  };
+  const rows = paged.rows;
+  const [openId, setOpenId] = useState<string | null>(null);
+  const openIndex = rows.findIndex((item) => item.id === openId);
+  const opened = openIndex >= 0 ? view(rows[openIndex]) : null;
+
+  if (!enabled || pending) {
+    return <Skeleton role="status" aria-label="Loading activity" className="h-96 w-full rounded-xl" />;
+  }
+
+  if (rows.length === 0) {
+    let title = "No recorded activity";
+    let text = "Platform actions appear here as they are recorded.";
+    if (failed) {
+      title = "Activity is unavailable";
+      text = "Refresh to try again.";
+    } else if (filtered) {
+      text = "No recorded events match these filters. Try another activity, project or date range.";
+    }
+    return (
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <History />
+          </EmptyMedia>
+          <EmptyTitle>{title}</EmptyTitle>
+          <EmptyDescription>{text}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  }
+
+  let lastDay = "";
 
   return (
-    <DataTable
-      rows={rows}
-      getRowId={(item) => item.id}
-      framed
-      selectable={false}
-      pending={pending}
-      failed={failed}
-      toolbar={toolbar}
-      pagination={pagination}
-      columns={[
-        {
-          id: "activity",
-          label: "Activity",
-          hideable: false,
-          cell: (item) => {
-            const tone = auditActivityTone(item);
-            return (
-              <div className="flex flex-col items-start gap-2">
-                <Badge
-                  variant={tone === "destructive" ? "destructive" : "secondary"}
-                  className={activityBadgeClasses[tone]}
-                >
-                  {auditTitle(item)}
-                </Badge>
-                <AuditChange item={item} />
-              </div>
-            );
-          },
-        },
-        {
-          id: "actor",
-          label: "Performed by",
-          cell: (item) => (
-            <div className="flex flex-col gap-1">
-              <span>{actorName(item)}</span>
-              {item.actor_user_id && (
-                <span className="text-muted-foreground text-xs">
-                  {userDirectory.get(item.actor_user_id)?.email ??
-                    (currentUser?.id === item.actor_user_id ? currentUser.email : undefined)}
-                </span>
-              )}
-            </div>
-          ),
-        },
-        {
-          id: "subject",
-          label: "Affected resource",
-          cell: (item) => (
-            <div className="flex flex-col gap-1">
-              <span className="font-medium">{subjectName(item)}</span>
-              <span className="text-muted-foreground text-xs">
-                {item.resource_type === "user"
-                  ? userDirectory.get(item.resource_id)?.email
-                  : readableValue(item.resource_type)}
-              </span>
-              {item.project_id && item.resource_type !== "project" && (
-                <span className="text-muted-foreground text-xs">{projectName(item.project_id)}</span>
-              )}
-            </div>
-          ),
-        },
-        {
-          id: "created",
-          label: "Created",
-          cell: (item) => <time dateTime={item.created_at}>{formatTimestamp(item.created_at)}</time>,
-        },
-        {
-          id: "actions",
-          label: "Actions",
-          align: "right",
-          cell: (item) => (
-            <div className="flex justify-end">
-              <AuditDetails
-                item={item}
-                actor={actorName(item)}
-                subject={subjectName(item)}
-                actorEmail={
-                  item.actor_user_id
-                    ? (userDirectory.get(item.actor_user_id)?.email ??
-                      (currentUser?.id === item.actor_user_id ? currentUser.email : undefined))
-                    : undefined
-                }
-                subjectEmail={item.resource_type === "user" ? userDirectory.get(item.resource_id)?.email : undefined}
-                project={item.project_id ? projectName(item.project_id) : undefined}
-              />
-            </div>
-          ),
-        },
-      ]}
-    />
+    <>
+      <Card className="py-0">
+        <CardContent className="px-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-24 pl-4">Time</TableHead>
+                <TableHead className="w-48">Performed by</TableHead>
+                <TableHead>Activity</TableHead>
+                <TableHead className="hidden lg:table-cell">Affected</TableHead>
+                <TableHead className="hidden w-28 md:table-cell">Category</TableHead>
+                <TableHead className="w-10 pr-4">
+                  <span className="sr-only">Details</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((item) => {
+                const event = view(item);
+                const date = new Date(item.created_at);
+                const day = dayHeading(date);
+                const newDay = day !== lastDay;
+                lastDay = day;
+                const change = auditTransition(item);
+                const label = `${event.actor} ${actionPhrase(item)}`;
+                return (
+                  <Fragment key={item.id}>
+                    {newDay && (
+                      <TableRow className="hover:bg-transparent">
+                        <TableCell
+                          colSpan={6}
+                          className="bg-muted/40 py-1.5 pl-4 font-medium text-muted-foreground text-xs"
+                        >
+                          {day}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    <TableRow
+                      data-state={item.id === openId ? "selected" : undefined}
+                      className="cursor-pointer"
+                      onClick={() => setOpenId(item.id)}
+                    >
+                      <TableCell className="pl-4 align-top">
+                        <span className="flex items-center gap-2 text-muted-foreground text-xs tabular-nums">
+                          <span
+                            className={cn("size-1.5 shrink-0 rounded-full", toneDot[auditActivityTone(item)])}
+                            aria-hidden="true"
+                          />
+                          <time dateTime={item.created_at}>{timeFormatter.format(date)}</time>
+                        </span>
+                      </TableCell>
+                      <TableCell className="align-top">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Avatar className="size-6 shrink-0">
+                            <AvatarFallback className="text-[0.625rem]">
+                              {item.actor_user_id ? getInitials(event.actor) : "SY"}
+                            </AvatarFallback>
+                          </Avatar>
+                          <span className="truncate font-medium" title={event.actorEmail}>
+                            {event.actor}
+                          </span>
+                        </span>
+                      </TableCell>
+                      <TableCell className="whitespace-normal align-top">
+                        <span className="flex flex-col gap-0.5">
+                          <span className="first-letter:uppercase">{actionPhrase(item)}</span>
+                          {change && (
+                            <span className="text-muted-foreground text-xs">
+                              {readableValue(change.before)} → {readableValue(change.after)}
+                            </span>
+                          )}
+                          {/* Narrow screens have no Affected column: the target reads under the activity. */}
+                          <span className="text-muted-foreground text-xs lg:hidden">
+                            {event.subject}
+                            {event.project && ` · ${event.project}`}
+                          </span>
+                        </span>
+                      </TableCell>
+                      <TableCell className="hidden max-w-72 align-top lg:table-cell">
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          <span className="truncate">{event.subject}</span>
+                          {event.project && (
+                            <span className="truncate text-muted-foreground text-xs">{event.project}</span>
+                          )}
+                        </span>
+                      </TableCell>
+                      <TableCell className="hidden align-top md:table-cell">
+                        <Badge variant="secondary">{auditCategory(item)}</Badge>
+                      </TableCell>
+                      <TableCell className="pr-4 text-right align-top">
+                        <button
+                          type="button"
+                          aria-label={`Details: ${label}`}
+                          className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                          onClick={(clickEvent) => {
+                            clickEvent.stopPropagation();
+                            setOpenId(item.id);
+                          }}
+                        >
+                          <ChevronRight className="size-4" />
+                        </button>
+                      </TableCell>
+                    </TableRow>
+                  </Fragment>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+      <PageNav paged={paged} noun="events" />
+      <AuditDetailsSheet
+        event={opened}
+        position={openIndex >= 0 ? `${openIndex + 1} of ${rows.length} on this page` : undefined}
+        onOpenChange={(open) => !open && setOpenId(null)}
+        onPrevious={openIndex > 0 ? () => setOpenId(rows[openIndex - 1].id) : undefined}
+        onNext={openIndex >= 0 && openIndex < rows.length - 1 ? () => setOpenId(rows[openIndex + 1].id) : undefined}
+      />
+    </>
   );
 }
