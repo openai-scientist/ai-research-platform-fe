@@ -3,19 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
-import {
-  ArrowDown,
-  ArrowLeftRight,
-  ArrowRight,
-  Check,
-  ChevronDown,
-  CircleCheck,
-  Lightbulb,
-  Target,
-} from "lucide-react";
+import { ArrowDown, ArrowLeftRight, ArrowRight, Check, CircleCheck, Lightbulb, Target } from "lucide-react";
 import { LayoutGroup, motion } from "motion/react";
 
-import { Button } from "@/components/ui/button";
 import type { KnowledgeCard, Tension } from "@/lib/run-stream/contract";
 import type { SynthesizeContent } from "@/lib/run-stream/run-state";
 
@@ -331,6 +321,7 @@ function SynthesisSummary({ data, cards, live }: { data: SynthesizeContent; card
   const ranked = data.ranking.length > 0;
   const drafted = hypotheses ? hypotheses.order.filter((id) => !hypotheses.dropped.includes(id)).length : 0;
   const mapping = live && pairs > 0 && !gaps && !asking;
+  const noGaps = pairs ? "None chosen yet" : "Not started";
   const tiles: SummaryTile[] = [
     {
       key: "from",
@@ -369,7 +360,7 @@ function SynthesisSummary({ data, cards, live }: { data: SynthesizeContent; card
       key: "gaps",
       name: "Gaps",
       state: live && gaps > 0 && !ranked ? "now" : gaps ? "ok" : "wait",
-      label: gaps ? `${plural(gaps, "gap", "gaps")}${ranked ? ", ranked" : ""}` : "Not started",
+      label: gaps ? `${plural(gaps, "gap", "gaps")}${ranked ? ", ranked" : ""}` : noGaps,
       onClick: scrollTo("[data-synth-gaps]"),
     },
     {
@@ -409,6 +400,53 @@ function SynthesisSummary({ data, cards, live }: { data: SynthesizeContent; card
       ]}
       tiles={tiles}
     />
+  );
+}
+
+/** The read cards that sit in no pair of the map, open: each with its finding, a card the person set aside saying so,
+ * and a limit every card shares said once. */
+function OtherCards({ cards, label }: { cards: KnowledgeCard[]; label: (id: string) => string }) {
+  const limits = new Set(cards.map((c) => c.limitations.trim()));
+  const shared = limits.size === 1 ? [...limits][0] : "";
+  return (
+    <Pane
+      title={`${plural(cards.length, "more card", "more cards")} read`}
+      aside={shared ? `In no pair above · all: ${shared}` : "In no pair above"}
+    >
+      <ul className="grid gap-2 md:grid-cols-2">
+        {cards.map((c) => {
+          const aside = c.check === "set_aside";
+          const findings = [...new Set(c.findings.split("; ").filter(Boolean))].join("; ");
+          return (
+            <li key={c.id} className="flex min-w-0 flex-col gap-1 rounded-lg bg-muted/40 p-2.5 text-xs">
+              <div className="flex items-baseline justify-between gap-2">
+                <b className="shrink-0 font-medium">{label(c.id)}</b>
+                {aside ? (
+                  <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-[11px] text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                    Set aside by you
+                  </span>
+                ) : (
+                  c.method && <span className="truncate text-[11px] text-muted-foreground">{c.method}</span>
+                )}
+              </div>
+              {aside && c.check_note && (
+                <p className="line-clamp-2 text-muted-foreground leading-snug">{c.check_note}</p>
+              )}
+              {!aside && (
+                <p
+                  className={cn("line-clamp-2 leading-snug", findings ? "text-foreground/85" : "text-muted-foreground")}
+                >
+                  {findings || c.problem || "No finding on the pairs of your question"}
+                </p>
+              )}
+              {!shared && c.limitations && (
+                <p className="line-clamp-1 text-[11px] text-amber-800 dark:text-amber-300">Limit: {c.limitations}</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Pane>
   );
 }
 
@@ -458,7 +496,6 @@ export function SynthesizeScene({
   useReveal(gapsRef, data.gaps.length + data.tensions.length + data.ranking.length, live);
   const [hoverGap, setHoverGap] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
-  const [showUnmapped, setShowUnmapped] = useState(false);
   const { session, state } = useWorkspace();
   const step = useStep();
   const hypotheses = step.content("hypothesize");
@@ -603,7 +640,10 @@ export function SynthesizeScene({
           </FrameSlot>
         )}
         {data.clusters.length > 0 && (
-          <div data-synth-clusters="" className="grid scroll-mt-4 gap-3 md:grid-cols-2">
+          <div
+            data-synth-clusters=""
+            className={cn("grid scroll-mt-4 gap-3", data.clusters.length > 1 && "md:grid-cols-2")}
+          >
             {data.clusters.map((cluster) => {
               const tone = toneOf(cluster.id);
               const pulled = Boolean(betweenList.includes(cluster.id));
@@ -661,49 +701,7 @@ export function SynthesizeScene({
             })}
           </div>
         )}
-        {!live && pool.length > 0 && (
-          <div className="rounded-xl border border-dashed px-3.5 py-2.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-muted-foreground">
-                <b className="font-medium text-foreground">{pool.length}</b> other read{" "}
-                {pool.length === 1 ? "card" : "cards"} not mapped directly to the primary clusters above (background or
-                indirect context)
-              </span>
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                onClick={() => setShowUnmapped((open) => !open)}
-                className="-my-1"
-              >
-                {showUnmapped ? "Hide cards" : "Inspect cards"}
-                <ChevronDown className={cn("size-3.5 transition-transform", showUnmapped && "rotate-180")} />
-              </Button>
-            </div>
-            {showUnmapped && (
-              <ul className="mt-2.5 grid gap-2 border-t pt-2.5 md:grid-cols-2">
-                {pool.map((c) => (
-                  <li key={c.id} className="flex flex-col gap-1 rounded-lg bg-muted/40 p-2.5">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <b className="font-medium text-foreground">{label(c.id)}</b>
-                      {c.method && <span className="truncate text-[10.5px] text-muted-foreground">{c.method}</span>}
-                    </div>
-                    {c.findings ? (
-                      <p className="line-clamp-2 text-foreground/85 leading-snug">{c.findings}</p>
-                    ) : c.problem ? (
-                      <p className="line-clamp-2 text-muted-foreground leading-snug">{c.problem}</p>
-                    ) : null}
-                    {c.limitations && (
-                      <p className="line-clamp-1 text-[11px] text-amber-800 dark:text-amber-300">
-                        Limit: {c.limitations}
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+        {!live && pool.length > 0 && <OtherCards cards={pool} label={label} />}
         {data.setAside.length > 0 && (
           <Pane title="Set aside" aside={`${asideCount} card${asideCount === 1 ? "" : "s"} in no school of thought`}>
             <ul className="flex flex-col gap-2">
