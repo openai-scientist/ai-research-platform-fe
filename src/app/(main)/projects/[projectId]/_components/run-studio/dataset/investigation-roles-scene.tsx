@@ -198,6 +198,39 @@ const TOOL_WORDS: Record<string, string> = {
   finish: "Writing up its part",
 };
 
+const AGENT_EVENTS = new Set([
+  "dataset.agent.call",
+  "dataset.agent.turn",
+  "dataset.agent.tool",
+  "dataset.agent.tool.failed",
+  "dataset.agent.done",
+]);
+
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/** The agent's state in words: done with its part, starting it, or waiting on the model for its next step. */
+function nowText(latest: DatasetActivity, turn: number | undefined) {
+  if (latest.type === "dataset.agent.call") return "Starting its part";
+  if (latest.type !== "dataset.agent.done") return "Choosing its next step";
+  const turns = latest.turns ?? turn;
+  return turns ? `Finished its part after ${turns} turns` : "Finished its part";
+}
+
+/** How long ago `since` was, in words that tick every second; nothing without a time. */
+function useElapsed(since: number | undefined) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (since === undefined) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [since]);
+  if (since === undefined) return "";
+  const seconds = Math.max(0, Math.floor((now - since) / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  return `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`;
+}
+
 function argsOf(value: unknown): Record<string, unknown> {
   if (typeof value !== "string") return record(value);
   try {
@@ -516,23 +549,40 @@ export function InvestigationAndRolesScene({
     return { threads: list, counts: { done, refused, asked } };
   }, [artifacts, knownColumns, state.activity]);
 
-  // What an agent is doing now: its latest tool call of this step, as it recorded it
+  // What an agent is doing now, from its latest recorded event of this step. A tool call is recorded when it
+  // finishes, so after one the agent is waiting on the model for its next step: that wait is shown with its length.
   const liveNow = useMemo(() => {
     // the work step runs while the stage runs and asks nothing: the step the view calls current can lag behind it
     const working = state.status === "RUNNING" && !state.gate && state.phase?.toLowerCase() !== "paused" && !paused;
     if (!working) return undefined;
-    const call = state.activity.findLast(
-      (event) => event.type === "dataset.agent.tool" && (event.screen === "roles" || event.step === "work"),
+    const latest = state.activity.findLast(
+      (event) => AGENT_EVENTS.has(event.type) && (event.screen === "roles" || event.step === "work"),
     );
-    if (!call) return undefined;
-    const speaker = speakerOf({ ...call, actor: "agent" }, [call]);
+    if (!latest) return undefined;
+    const call = state.activity.findLast(
+      (event) =>
+        (event.type === "dataset.agent.tool" || event.type === "dataset.agent.tool.failed") &&
+        event.seq <= latest.seq &&
+        (event.screen === "roles" || event.step === "work"),
+    );
+    const turn = state.activity.findLast(
+      (event) => event.seq <= latest.seq && event.turn !== undefined && event.agent === latest.agent,
+    )?.turn;
+    const speaker = speakerOf({ ...(call ?? latest), actor: "agent" }, call ? [call] : []);
+    const since = Date.parse(latest.timestamp);
+    const last =
+      call && call.agent === latest.agent ? toolText(call.action ?? "", record(call.source?.payload).args) : "";
     return {
-      seq: call.seq,
+      seq: latest.seq,
       speaker: speaker.kind === "agent" ? speaker : ({ kind: "agent", role: "steward", name: "Steward" } as Speaker),
-      text: toolText(call.action ?? "", record(call.source?.payload).args),
-      retrying: call.result === "Failed",
+      text: nowText(latest, turn),
+      last: latest.type === "dataset.agent.done" ? "" : last,
+      turn: latest.type === "dataset.agent.done" ? undefined : turn,
+      since: Number.isFinite(since) && latest.type !== "dataset.agent.done" ? since : undefined,
+      retrying: call?.result === "Failed" && call.seq === latest.seq,
     };
   }, [paused, state.activity, state.gate, state.phase, state.status]);
+  const waited = useElapsed(liveNow?.since);
 
   const turns = useMemo(
     () => threads.flatMap((thread, threadIndex) => thread.turns.map((turn) => ({ thread, threadIndex, turn }))),
@@ -867,25 +917,34 @@ export function InvestigationAndRolesScene({
           )}
         </div>
 
-        {/* The agent at work now: one line that changes with each tool call it records */}
+        {/* The agent at work now: what it is doing and for how long, then the last action it recorded */}
         {liveNow && (
-          <div aria-live="polite" className="flex shrink-0 items-center gap-2.5 border-t bg-muted/20 px-4 py-2 text-xs">
-            <SpeakerMark speaker={liveNow.speaker} />
-            <span className={cn("shrink-0 font-medium", speakerClass(liveNow.speaker))}>{liveNow.speaker.name}</span>
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.span
-                key={liveNow.seq}
-                initial={reducedMotion ? false : { opacity: 0, y: 3 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={reducedMotion ? undefined : { opacity: 0, y: -3 }}
-                transition={{ duration: 0.2 }}
-                className="min-w-0 flex-1 truncate text-muted-foreground"
-              >
-                {liveNow.text}
-                {liveNow.retrying && " · a check refused it, trying another way"}
-              </motion.span>
-            </AnimatePresence>
-            <PulseDot className="bg-sky-500" />
+          <div aria-live="polite" className="shrink-0 space-y-0.5 border-t bg-muted/20 px-4 py-2 text-xs">
+            <div className="flex items-center gap-2.5">
+              <SpeakerMark speaker={liveNow.speaker} />
+              <span className={cn("shrink-0 font-medium", speakerClass(liveNow.speaker))}>{liveNow.speaker.name}</span>
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={liveNow.seq}
+                  initial={reducedMotion ? false : { opacity: 0, y: 3 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reducedMotion ? undefined : { opacity: 0, y: -3 }}
+                  transition={{ duration: 0.2 }}
+                  className="min-w-0 flex-1 truncate text-foreground/85"
+                >
+                  {liveNow.retrying ? "A check refused its last action, trying another way" : liveNow.text}
+                </motion.span>
+              </AnimatePresence>
+              <span className="shrink-0 text-muted-foreground tabular-nums">
+                {[liveNow.turn !== undefined ? `turn ${liveNow.turn}` : "", waited].filter(Boolean).join(" · ")}
+              </span>
+              <PulseDot className="bg-sky-500" />
+            </div>
+            {liveNow.last && (
+              <p className="truncate pl-[1.875rem] text-muted-foreground" title={liveNow.last}>
+                Last action: {lowerFirst(liveNow.last)}
+              </p>
+            )}
           </div>
         )}
       </section>

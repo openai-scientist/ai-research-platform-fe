@@ -224,12 +224,10 @@ export function DatasetRun({
   const artifactsLoadingRef = useRef(loading);
   artifactsLoadingRef.current = loading;
 
+  // The steps are walked from the first only while events are being paced in; a run opened partway shows
+  // the step it is at, because its history was read at once and walking it again only replays the past.
   const [presentedScreen, setPresentedScreen] = useState<ScreenKey>(() =>
-    terminal ||
-    (state.status === "COMPLETED" && !pacingLive) ||
-    (state.lastSeq > 0 && !pacingLive && state.status !== "RUNNING")
-      ? state.current
-      : "intake",
+    terminal || (state.lastSeq > 0 && !pacingLive) ? state.current : "intake",
   );
   const presentedAtRef = useRef<number>(Date.now());
   const [settledGateKey, setSettledGateKey] = useState<string | null>(null);
@@ -413,7 +411,7 @@ export function DatasetRun({
     setArrival(null);
     setSettledGateKey(null);
     presentedAtRef.current = Date.now();
-    setPresentedScreen(terminal || (state.status === "COMPLETED" && !liveAttempt) ? state.current : "intake");
+    setPresentedScreen(terminal || (state.lastSeq > 0 && !pacingLive) ? state.current : "intake");
     lastSeenEvent.current = state.activity.at(-1)?.seq ?? state.lastSeq;
   }, [attemptKey, pacingLive, state.activity, state.current, state.lastSeq, state.status, terminal]);
 
