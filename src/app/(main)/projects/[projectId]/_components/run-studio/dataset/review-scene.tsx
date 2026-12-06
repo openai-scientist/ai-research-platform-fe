@@ -302,6 +302,9 @@ function StudyColumnTile({ column, play }: { column: StudyColumn; play: boolean 
   );
 }
 
+/** Text as it starts a sentence: its first letter upper case. */
+const sentenceStart = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 type TrackState = "done" | "warn" | "active" | "you" | "waiting";
 
 function TrackStep({
@@ -689,7 +692,7 @@ export function ReviewScene({
           return {
             id: decision.id,
             title: decision.title,
-            choice,
+            choice: sentenceStart(choice.replace(/\s*\(recommended\)\s*$/i, "")),
             applies,
             assumed: decision.status === "default",
             sequence,
@@ -971,35 +974,38 @@ export function ReviewScene({
         </motion.div>
       )}
 
-      {/* What was decided, and what goes on with the card */}
-      <motion.div variants={reveal} className="grid min-w-0 gap-6 lg:grid-cols-2">
+      {/* What was decided: one even tile per decision */}
+      <motion.div variants={reveal}>
         <Section title="Your decisions" meta={decisions.length ? `${decisions.length} recorded` : undefined}>
           {decisions.length ? (
-            <ol className="flex flex-col divide-y divide-border/60 rounded-xl bg-card ring-1 ring-foreground/10">
+            <ol className="grid min-w-0 gap-3 sm:auto-rows-fr sm:grid-cols-2 xl:grid-cols-3">
               {decisions.map((decision) => (
-                <li key={decision.id} className="flex min-w-0 gap-3 px-4 py-3">
-                  <span
-                    className={cn(
-                      "mt-0.5 grid size-5 shrink-0 place-items-center rounded-full",
-                      decision.assumed
-                        ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
-                        : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-                    )}
-                  >
-                    <Check className="size-3" strokeWidth={3} />
-                  </span>
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-muted-foreground text-xs">
-                      {decision.title}
-                      {decision.assumed && " · taken for you while the run went on"}
+                <li
+                  key={decision.id}
+                  className="flex min-w-0 flex-col gap-2 rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10"
+                >
+                  <div className="flex min-w-0 items-start justify-between gap-2">
+                    <span className="line-clamp-2 text-muted-foreground text-xs leading-snug">{decision.title}</span>
+                    <span
+                      className={cn(
+                        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-medium text-[11px]",
+                        decision.assumed
+                          ? "bg-sky-500/15 text-sky-800 dark:text-sky-200"
+                          : "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200",
+                      )}
+                    >
+                      <Check className="size-3" strokeWidth={3} />
+                      {decision.assumed ? "Assumed" : "You"}
                     </span>
-                    <span className="break-words font-medium text-foreground text-sm">{decision.choice}</span>
-                    {decision.applies.map((line) => (
-                      <span key={line} className="break-words font-mono text-muted-foreground text-xs">
-                        {line}
-                      </span>
-                    ))}
                   </div>
+                  <span className="break-words font-semibold text-base text-foreground leading-snug">
+                    {decision.choice}
+                  </span>
+                  {decision.applies.length > 0 && (
+                    <span className="mt-auto break-words font-mono text-muted-foreground text-xs">
+                      {decision.applies.join(" · ")}
+                    </span>
+                  )}
                 </li>
               ))}
             </ol>
@@ -1007,24 +1013,27 @@ export function ReviewScene({
             <p className="text-muted-foreground text-sm">No question was put to you in this stage.</p>
           )}
         </Section>
+      </motion.div>
 
+      {/* What goes on with the card */}
+      <motion.div variants={reveal}>
         <Section title="Limits that go on to Hypothesis" meta={limits.length ? `${limits.length}` : undefined}>
           {limits.length ? (
             <ol className="flex flex-col divide-y divide-border/60 rounded-xl bg-card ring-1 ring-foreground/10">
               {limits.map((limit, index) => (
-                <li key={limit.text} className="flex min-w-0 gap-3 px-4 py-3">
+                <li key={limit.text} className="flex min-w-0 items-baseline gap-3 px-4 py-3">
                   <span
                     className={cn(
-                      "mt-0.5 grid size-5 shrink-0 place-items-center rounded-full font-semibold text-[11px]",
+                      "grid size-5 shrink-0 translate-y-0.5 place-items-center self-start rounded-full font-semibold text-[11px]",
                       limit.warn ? "bg-amber-500/20 text-amber-900 dark:text-amber-200" : "bg-muted text-foreground",
                     )}
                   >
                     {index + 1}
                   </span>
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-muted-foreground text-xs">{limit.label}</span>
-                    <p className="break-words text-foreground text-sm leading-relaxed">{limit.text}</p>
-                  </div>
+                  <p className="min-w-0 flex-1 break-words text-foreground text-sm leading-relaxed">
+                    {sentenceStart(limit.text)}
+                  </p>
+                  <span className="hidden shrink-0 text-muted-foreground text-xs sm:inline">{limit.label}</span>
                 </li>
               ))}
             </ol>
