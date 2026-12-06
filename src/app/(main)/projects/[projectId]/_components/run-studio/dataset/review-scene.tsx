@@ -255,13 +255,34 @@ function ColumnShape({ column, play }: { column: StudyColumn; play: boolean }) {
   );
 }
 
-function StudyColumnTile({ column, play }: { column: StudyColumn; play: boolean }) {
+/** What the researcher said about a value of a column the screening doubted: read as missing, kept, or not known. */
+type CodeReading = { value: string; status: string };
+
+const READING_TEXT: Record<string, (value: string) => string> = {
+  missing: (value) => `You read ${value} as missing: the main analysis leaves those rows out`,
+  keep: (value) => `You kept ${value} as a real value`,
+  unknown: (value) => `${value} is not known: the analyses run with and without those rows`,
+};
+
+function StudyColumnTile({
+  column,
+  readings,
+  play,
+}: {
+  column: StudyColumn;
+  readings: readonly CodeReading[];
+  play: boolean;
+}) {
   const style = ROLE_STYLE[column.kind];
-  const missing = records(column.variable.missing_values).flatMap((value) => {
-    const shown = string(value.value) ?? (number(value.value) !== undefined ? displayValue(value.value) : undefined);
-    return shown ? [shown] : [];
-  });
-  const missingAsked = strings(column.variable.flags).includes("possible_missing_code") && missing.length === 0;
+  const missing = (Array.isArray(column.variable.missing_values) ? column.variable.missing_values : []).flatMap(
+    (value: unknown) => {
+      const shown =
+        string(value) ?? string(record(value).value) ?? (number(value) !== undefined ? displayValue(value) : undefined);
+      return shown ? [shown] : [];
+    },
+  );
+  const missingAsked =
+    strings(column.variable.flags).includes("possible_missing_code") && missing.length === 0 && readings.length === 0;
   const gap = column.coverage === "gap" || !column.column;
   return (
     <article
@@ -285,6 +306,19 @@ function StudyColumnTile({ column, play }: { column: StudyColumn; play: boolean 
         </p>
       </header>
       {!gap && <ColumnShape column={column} play={play} />}
+      {readings.map((reading) => (
+        <p
+          key={`${reading.value}:${reading.status}`}
+          className={cn(
+            "w-fit rounded-md px-2 py-1 font-medium text-xs",
+            reading.status === "unknown"
+              ? "bg-amber-500/15 text-amber-900 dark:text-amber-200"
+              : "bg-muted text-foreground",
+          )}
+        >
+          {READING_TEXT[reading.status]?.(reading.value) ?? `${reading.value}: ${words(reading.status)}`}
+        </p>
+      ))}
       {(missing.length > 0 || missingAsked) && (
         <p
           className={cn(
@@ -304,6 +338,9 @@ function StudyColumnTile({ column, play }: { column: StudyColumn; play: boolean 
 
 /** Text as it starts a sentence: its first letter upper case. */
 const sentenceStart = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The action of the question that asks whether a value stands for a missing answer. */
+const CODES_ACTION = "dataset.confirm_codes";
 
 type TrackState = "done" | "warn" | "active" | "you" | "waiting";
 
@@ -378,6 +415,8 @@ function cardHeadline(state: DatasetState, accepted: boolean, yourTurn: boolean,
   if (state.status === "RUNNING" && !assembled) return "The data card so far · it fills in as the agents work";
   if (state.review?.passed === undefined && state.status === "RUNNING")
     return "Data card assembled · the independent review is reading it";
+  if (state.review !== undefined && state.status === "RUNNING")
+    return "Data card reviewed · the stage is still working on it";
   return "Data card";
 }
 
@@ -702,6 +741,37 @@ export function ReviewScene({
     [state.decisions],
   );
 
+  // the researcher's reading of each doubted value, from the missing-code questions they answered: the question
+  // lists each value as "column = value | n rows"; the last answer about a value wins
+  const codeReadings = useMemo(() => {
+    const byColumn = new Map<string, CodeReading[]>();
+    const ordered = [...state.decisions].sort(
+      (left, right) => (left.source?.answer?.seq ?? 0) - (right.source?.answer?.seq ?? 0),
+    );
+    for (const decision of ordered) {
+      const gate = record(decision.source?.gate?.payload);
+      const status = decision.optionId;
+      if (
+        string(gate.action) !== CODES_ACTION ||
+        decision.status !== "answered" ||
+        !status ||
+        !(status in READING_TEXT)
+      )
+        continue;
+      for (const line of (string(gate.prompt) ?? "").split("\n")) {
+        const fact = line.trim();
+        const at = fact.indexOf(" = ");
+        const end = fact.indexOf(" | ", at);
+        if (at <= 0 || end <= at) continue;
+        const column = fact.slice(0, at);
+        const value = fact.slice(at + 3, end);
+        const kept = (byColumn.get(column) ?? []).filter((reading) => reading.value !== value);
+        byColumn.set(column, [...kept, { value, status }]);
+      }
+    }
+    return byColumn;
+  }, [state.decisions]);
+
   // the limits that go on with the card, each once
   const limits = useMemo(() => {
     const verdict = record(snapshot.fitness_verdict);
@@ -866,7 +936,7 @@ export function ReviewScene({
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {suitability && <Signal tone={fitnessVerdictTone(suitability)}>{words(suitability)}</Signal>}
+            {suitability && <Signal tone={fitnessVerdictTone(suitability)}>{sentenceStart(words(suitability))}</Signal>}
             {!reducedMotion && (
               <Button type="button" variant="ghost" size="xs" onClick={() => setReplay((count) => count + 1)}>
                 <RotateCcw className="size-3" aria-hidden />
@@ -903,6 +973,7 @@ export function ReviewScene({
                 <StudyColumnTile
                   key={`${column.kind}:${column.column ?? column.requirement}`}
                   column={column}
+                  readings={(column.column && codeReadings.get(column.column)) || []}
                   play={play}
                 />
               ))}
