@@ -1053,7 +1053,8 @@ function DraftingHypothesisSlot({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-      className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-dashed border-sky-500/40 bg-card/70 p-4"
+      // beside a written card it takes the eight rows that card spans, so the card's header row keeps its own height
+      className="relative row-span-8 flex min-w-0 flex-col gap-3 self-start overflow-hidden rounded-xl border border-dashed border-sky-500/40 bg-card/70 p-4"
     >
       <ScanSweep active accent="indigo" />
       <header className="flex flex-wrap items-center gap-2">
@@ -1231,7 +1232,7 @@ function HypothesisSummary({
   const title = asking
     ? "Choose the hypotheses that go on to experiment design"
     : drafts.length
-      ? `${plural(kept.length, "hypothesis", "hypotheses")} from ${plural(gaps, "gap", "gaps")}`
+      ? `${plural(kept.length, "hypothesis", "hypotheses")} ${gaps ? `from ${plural(gaps, "gap", "gaps")}` : "written"}`
       : "Turning the gaps into testable hypotheses";
   const line = asking
     ? "Each card below says what it claims, why it is new, why it should hold and what would prove it wrong."
