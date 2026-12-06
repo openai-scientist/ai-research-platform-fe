@@ -361,9 +361,9 @@ export function LogosHypothesisOutput({
               <li key={text(finding.finding_id)} className="rounded-lg bg-muted/50 p-2.5 text-xs">
                 <div className="flex items-center gap-2">
                   {finding.open === false ? (
-                    <CircleCheck className="size-3.5 text-emerald-600" />
+                    <CircleCheck className="size-3.5 text-emerald-700" />
                   ) : (
-                    <CircleSlash className="size-3.5 text-amber-600" />
+                    <CircleSlash className="size-3.5 text-amber-700" />
                   )}
                   <b>{text(finding.severity) || "Finding"}</b>
                   {text(finding.finding_id) && (

@@ -141,7 +141,7 @@ export function HypothesisNowCard({ state, viewKey }: { state: RunState; viewKey
                             "shrink-0 text-[10.5px]",
                             active
                               ? isCode
-                                ? "text-sky-600 dark:text-sky-400"
+                                ? "text-sky-700 dark:text-sky-400"
                                 : AGENTS[step.actor].text
                               : "text-muted-foreground",
                           )}

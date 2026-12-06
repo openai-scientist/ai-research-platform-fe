@@ -12,9 +12,10 @@ import type { SearchContent } from "@/lib/run-stream/run-state";
 import { AnimatedNumber } from "../animated-number";
 import { AgentCursor, PulseDot } from "../run-bits";
 import { useReveal, WorkspaceContext } from "../workspace-context";
-import { HarnessActivityFeed, HarnessCheckStrip, sourceDisplayName } from "./harness-live-panel";
+import { sourceDisplayName } from "./harness-live-panel";
 import { Pane, Placeholder, TypeText } from "./scene-ui";
-import { DataCardToProtocolBridge } from "./search-protocol-bridge";
+import { SearchPlan, useProtocol } from "./search-plan";
+import { fmt, plural, StepSummary, type SummaryTile, scrollTo, type TileState, useStep } from "./step-summary";
 
 const SOURCE_TONE: Record<string, string> = {
   openalex: "bg-cyan-600",
@@ -62,6 +63,7 @@ const titleOf = (title: string) =>
 function sourceTrouble(name: string, stats?: { requests: number; errors?: string[] }) {
   const failed = stats?.errors?.length ?? 0;
   if (!stats || !failed) return null;
+  if (!stats.requests) return `${name} did not answer: its column stays empty.`;
   const limited = stats.errors?.some((e) => /429|rate.?limit/i.test(e));
   const of = failed >= stats.requests ? `all ${stats.requests}` : `${failed} of ${stats.requests}`;
   return limited
@@ -89,11 +91,124 @@ function keptWhy(m: Merged) {
   return tied ? "tied on citations, so the longer abstract" : "the most citations";
 }
 
+/** Rows of the search grid shown before "Show all". */
+const ROWS_SHOWN = 10;
+
+/** The takeaway of the search, read left to right: the strings sent, the databases asked, what came back and how
+ * many different papers that is once duplicates are merged. */
+function SearchSummary({
+  data,
+  raw,
+  live,
+  finished,
+  trouble,
+}: {
+  data: SearchContent;
+  raw: number;
+  live: boolean;
+  finished: boolean;
+  trouble: string[];
+}) {
+  const step = useStep();
+  const protocol = useProtocol(data);
+  const screen = step.content("screen");
+  const total = data.queries.length * data.sources.length;
+  const sent = Object.keys(data.cells).length;
+  const answered = Object.values(data.cells).filter((v) => v !== null).length;
+  const unique = data.collected?.unique;
+  const waiting = Boolean(step.gate) && Boolean(protocol) && !protocol?.locked;
+
+  const plan: SummaryTile = protocol?.locked
+    ? { key: "plan", name: "Search plan", state: "ok", label: `Locked · version ${protocol.version}` }
+    : waiting
+      ? { key: "plan", name: "Search plan", state: "warn", label: "Waiting for your approval", asks: true }
+      : protocol
+        ? { key: "plan", name: "Search plan", state: live ? "now" : "wait", label: `Draft ${protocol.version}` }
+        : data.queries.length && (sent || finished)
+          ? // a run from before the plan was sent: the strings it searched are the plan that ran
+            { key: "plan", name: "Search plan", state: "ok", label: plural(data.queries.length, "string", "strings") }
+          : { key: "plan", name: "Search plan", state: live ? "now" : "wait", label: "Being written" };
+  const sending: TileState = finished ? (trouble.length ? "warn" : "ok") : sent ? "now" : "wait";
+  const merged: TileState = unique !== undefined ? "ok" : sending === "now" ? "now" : "wait";
+  const tiles: SummaryTile[] = [
+    {
+      key: "from",
+      name: "Your question",
+      link: "from",
+      state: protocol?.question || plan.state === "ok" ? "ok" : "wait",
+      label: protocol?.question ? protocol.question : plan.state === "ok" ? "Set before the search" : "Not set yet",
+      onClick: scrollTo("[data-search-plan]"),
+    },
+    { ...plan, onClick: scrollTo("[data-search-plan]") },
+    {
+      key: "send",
+      name: "Ask the databases",
+      state: sending,
+      label: sent ? `${fmt.format(answered)} of ${fmt.format(total)} answered` : "Not sent yet",
+      onClick: scrollTo("[data-search-grid]"),
+    },
+    {
+      key: "merge",
+      name: "Remove repeats",
+      state: merged,
+      label:
+        unique !== undefined
+          ? `${plural(unique, "paper", "papers")} left of ${fmt.format(raw)}`
+          : `${fmt.format(raw)} returned so far`,
+      onClick: scrollTo("[data-search-merge]"),
+    },
+    {
+      key: "to",
+      name: "Screening",
+      link: "to",
+      state: screen?.eligibility.length ? "ok" : unique !== undefined ? "now" : "wait",
+      label:
+        screen?.flow?.screened || screen?.eligibility.length
+          ? `${plural(screen.flow?.screened ?? screen.eligibility.length, "paper", "papers")} checked`
+          : unique !== undefined
+            ? `${plural(unique, "paper", "papers")} to check`
+            : "Waits for the search",
+      onClick: step.open("screen"),
+    },
+  ];
+  const title =
+    unique !== undefined
+      ? `${plural(unique, "different paper", "different papers")} found with ${plural(data.queries.length, "search string", "search strings")}`
+      : sent
+        ? "Searching the databases with the locked plan"
+        : waiting
+          ? "The search plan waits for your approval"
+          : "Writing the search plan";
+  const line = !finished
+    ? sent
+      ? `${fmt.format(answered)} of ${fmt.format(total)} requests answered · ${fmt.format(raw)} papers returned so far.`
+      : waiting
+        ? "Check the words and the rules below, then approve the plan. Nothing is searched before."
+        : "The Librarian turns your question into search words and rules for keeping a paper."
+    : trouble.length
+      ? `${trouble[0]}${trouble.length > 1 ? ` · ${trouble.length - 1} more` : ""}`
+      : "Every database answered. Each different paper is checked against the rules next.";
+  return (
+    <StepSummary
+      label="Search in numbers"
+      title={title}
+      line={line}
+      counts={[
+        { label: "Strings", value: data.queries.length },
+        { label: "Returned", value: raw },
+        { label: "Different", value: unique, tone: "text-sky-700 dark:text-sky-300" },
+      ]}
+      tiles={tiles}
+    />
+  );
+}
+
 export function SearchScene({ data, live }: { data: SearchContent; live: boolean }) {
   const scene = useRef<HTMLDivElement>(null);
   const collectRef = useRef<HTMLDivElement>(null);
   const mergeRef = useRef<HTMLDivElement>(null);
   const [allMerged, setAllMerged] = useState(false);
+  const [allRows, setAllRows] = useState(false);
   const sent = Object.keys(data.cells);
   useReveal(collectRef, sent.length > 0, live);
   useReveal(mergeRef, data.merged.length + (data.collected ? 1 : 0), live);
@@ -115,11 +230,25 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
   const trouble = data.sources
     .map((s) => sourceTrouble(s.name, data.collected?.per_source?.[s.id]))
     .filter((t): t is string => Boolean(t));
-  const merging = data.merged.length > 0 || Boolean(data.collected);
+  // The merge list shows only the papers the engine reported; a total without any of them has nothing to list.
+  const merging = data.merged.length > 0;
+  // The search is over once the engine saved what it collected, or when the run is no longer live: a request still
+  // out by then got no answer.
+  const finished = Boolean(data.collected) || !live;
+  // While it runs, the rows show the strings being sent now; after, the first rows, all on request.
+  const lastSent = data.queries.reduce(
+    (at, q, i) => (data.sources.some((s) => `${q.id}:${s.id}` in data.cells) ? i : at),
+    -1,
+  );
+  const windowEnd = Math.max(ROWS_SHOWN, lastSent + 1);
+  const rows =
+    allRows || data.queries.length <= ROWS_SHOWN + 2
+      ? data.queries
+      : finished
+        ? data.queries.slice(0, ROWS_SHOWN)
+        : data.queries.slice(windowEnd - ROWS_SHOWN, windowEnd);
   const workspace = useContext(WorkspaceContext);
   const hasLegacyScope = Boolean(workspace?.state.stages.scope);
-  const screenStageContent = workspace?.state.stages.screen?.content;
-  const criteriaRules = screenStageContent?.stage === "screen" ? (screenStageContent.criteria?.rules ?? []) : [];
   // A shortlist you rejected sends the run back here; the new search replaces the old one on this screen.
   const again = (workspace?.state.decisions ?? []).filter((d) => d.gateKind === "screen" && d.option === "reject");
   const lastAgain = again.at(-1);
@@ -140,7 +269,7 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
     const allSources = [...new Set(rounds.flatMap((item) => item.sources))];
     return (
       <div ref={scene} className="relative flex flex-col gap-4">
-        {!hasLegacyScope && <DataCardToProtocolBridge data={data} criteriaRules={criteriaRules} live={live} />}
+        {!hasLegacyScope && <SearchPlan data={data} live={live} />}
         {rounds.length > 0 && (
           <Pane
             title="Literature search"
@@ -195,8 +324,6 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
             </div>
           </Pane>
         )}
-        <HarnessCheckStrip checks={data.checks} live={live} />
-        <HarnessActivityFeed activities={data.activities} live={live} />
       </div>
     );
   }
@@ -219,8 +346,11 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
           </span>
         </p>
       )}
+      {!hasLegacyScope && <SearchSummary data={data} raw={raw} live={live} finished={finished} trouble={trouble} />}
       {!hasLegacyScope ? (
-        <DataCardToProtocolBridge data={data} criteriaRules={criteriaRules} live={live} />
+        <div data-search-plan="" className="scroll-mt-4">
+          <SearchPlan data={data} live={live} />
+        </div>
       ) : (
         <div className={cn("grid gap-4", angles === 4 ? "lg:grid-cols-2" : "lg:grid-cols-3")}>
           {data.strategies.map((strategy, si) => {
@@ -288,18 +418,20 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
       )}
 
       <div className={cn("grid gap-4", merging && "xl:grid-cols-[minmax(0,1.5fr)_minmax(300px,1fr)]")}>
-        <div ref={collectRef} className="flex min-w-0 flex-col gap-4">
+        <div ref={collectRef} data-search-grid="" className="flex min-w-0 scroll-mt-4 flex-col gap-4">
           {data.sources.length ? (
             <Pane
               title={
                 <span className="inline-flex items-center gap-2">
-                  <span>Collecting across databases</span>
+                  <span>Papers returned per search string</span>
                   <span className="rounded bg-muted px-1.5 py-px font-mono font-normal text-[10.5px] text-muted-foreground">
                     Code
                   </span>
                 </span>
               }
-              aside={`${(data.delayMs / 1000).toFixed(1)} s between requests · ${sent.length} of ${total} sent`}
+              aside={
+                finished ? `${sent.length} of ${total} requests sent` : `Sending ${sent.length} of ${total} requests`
+              }
               className={data.collected ? undefined : "flex-1"}
             >
               <div className="mb-3 flex h-2.5 items-center gap-1" aria-hidden>
@@ -327,7 +459,7 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
                 <table className="w-full text-sm">
                   <thead className="text-muted-foreground text-xs">
                     <tr className="border-b">
-                      <th className="pr-3 pb-2 text-left font-medium">Query</th>
+                      <th className="pr-3 pb-2 text-left font-medium">Search string</th>
                       {data.sources.map((s) => (
                         <th key={s.id} className="whitespace-nowrap px-2.5 pb-2 text-right font-medium">
                           <span className="inline-flex items-center gap-1.5">
@@ -340,12 +472,12 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
                     </tr>
                   </thead>
                   <tbody>
-                    {data.queries.map((q) => {
+                    {rows.map((q) => {
                       const row = data.sources.map((s) => data.cells[`${q.id}:${s.id}`]);
                       const sum = row.reduce<number>((a, v) => a + (v ?? 0), 0);
                       return (
                         <tr key={q.id} className="border-b last:border-0">
-                          <td className="w-full min-w-32 max-w-0 py-1.5 pr-3 font-mono text-xs">
+                          <td className="w-full min-w-32 max-w-0 py-1.5 pr-3 text-[13px]">
                             <span className="block truncate" title={q.text}>
                               {q.text}
                             </span>
@@ -356,7 +488,14 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
                             return (
                               <td key={s.id} data-cursor={`cell:${key}`} className="px-0.5 py-0.5 text-right">
                                 {v === undefined ? (
-                                  <span className="block px-2 py-1 text-muted-foreground/40">·</span>
+                                  <span className="block px-2 py-1 text-muted-foreground">·</span>
+                                ) : v === null && finished ? (
+                                  <span
+                                    className="block px-2 py-1 text-muted-foreground"
+                                    title={`No answer from ${s.name}`}
+                                  >
+                                    –
+                                  </span>
                                 ) : v === null ? (
                                   <span className="flex justify-end px-2 py-1.5">
                                     <PulseDot className={SOURCE_TONE[s.id]} />
@@ -386,7 +525,9 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
                   </tbody>
                   <tfoot>
                     <tr className="border-t-2 font-mono font-semibold text-xs">
-                      <td className="pt-2 pr-3 font-medium font-sans text-muted-foreground">All queries</td>
+                      <td className="pt-2 pr-3 font-medium font-sans text-muted-foreground">
+                        All {data.queries.length} strings
+                      </td>
                       {data.sources.map((s) => (
                         <td key={s.id} className="px-2.5 pt-2 text-right tabular-nums">
                           <AnimatedNumber value={bySource(s.id)} duration={400} />
@@ -399,6 +540,13 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
                   </tfoot>
                 </table>
               </div>
+              {data.queries.length > rows.length || allRows
+                ? data.queries.length > ROWS_SHOWN + 2 && (
+                    <Button variant="ghost" size="xs" className="mt-2" onClick={() => setAllRows((v) => !v)}>
+                      {allRows ? "Show fewer" : `Show all ${data.queries.length} search strings`}
+                    </Button>
+                  )
+                : null}
               {trouble.map((t) => (
                 <p key={t} className="mt-3 text-muted-foreground text-xs">
                   {t}
@@ -435,31 +583,37 @@ export function SearchScene({ data, live }: { data: SearchContent; live: boolean
 
         {/* Side by side, the collecting column sets the height and the merge list scrolls inside it, so the
             cards on the left keep their own height. */}
-        <div ref={mergeRef} className={cn("relative min-w-0 flex-col", merging ? "flex" : "hidden")}>
+        <div
+          ref={mergeRef}
+          data-search-merge=""
+          className={cn("relative min-w-0 scroll-mt-4 flex-col", merging ? "flex" : "hidden")}
+        >
           {merging && (
-            <Pane title="Merging duplicates" className="flex flex-1 flex-col xl:absolute xl:inset-0">
+            <Pane title="The same paper from several databases" className="flex flex-1 flex-col xl:absolute xl:inset-0">
               <p className="-mt-2 mb-3 text-muted-foreground text-xs">
                 Same DOI, arXiv ID or title. Keeps the record with the most citations, then the longer abstract; the
                 others fill its gaps, such as a missing DOI.
               </p>
-              <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-center">
-                <span className="rounded-lg bg-muted/70 px-2 py-2">
-                  <AnimatedNumber value={raw} className="block font-mono font-semibold text-xl tabular-nums" />
-                  <span className="text-muted-foreground text-xs">hits</span>
-                </span>
-                <ArrowRight className="size-4 text-muted-foreground" />
-                <span className="rounded-lg bg-cyan-500/12 px-2 py-2">
-                  {data.collected ? (
-                    <AnimatedNumber
-                      value={data.collected.unique}
-                      className="block font-mono font-semibold text-cyan-700 text-xl tabular-nums dark:text-cyan-300"
-                    />
-                  ) : (
-                    <span className="block font-mono font-semibold text-muted-foreground text-xl">…</span>
-                  )}
-                  <span className="text-muted-foreground text-xs">unique papers</span>
-                </span>
-              </div>
+              {hasLegacyScope && (
+                <div className="mb-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-center">
+                  <span className="rounded-lg bg-muted/70 px-2 py-2">
+                    <AnimatedNumber value={raw} className="block font-mono font-semibold text-xl tabular-nums" />
+                    <span className="text-muted-foreground text-xs">hits</span>
+                  </span>
+                  <ArrowRight className="size-4 text-muted-foreground" />
+                  <span className="rounded-lg bg-cyan-500/12 px-2 py-2">
+                    {data.collected ? (
+                      <AnimatedNumber
+                        value={data.collected.unique}
+                        className="block font-mono font-semibold text-cyan-700 text-xl tabular-nums dark:text-cyan-300"
+                      />
+                    ) : (
+                      <span className="block font-mono font-semibold text-muted-foreground text-xl">…</span>
+                    )}
+                    <span className="text-muted-foreground text-xs">unique papers</span>
+                  </span>
+                </div>
+              )}
               <div className="-mr-2 flex min-h-0 flex-1 flex-col overflow-y-auto pr-2">
                 {extra && extra.queries > 0 && (
                   <p className="mb-3 text-muted-foreground text-xs">

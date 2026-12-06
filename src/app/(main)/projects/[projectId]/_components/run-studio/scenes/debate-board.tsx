@@ -433,7 +433,7 @@ function Tally({ turns }: { turns: DebateTurn[] }) {
           return (
             <span
               key={stance}
-              className={cn("inline-flex items-center gap-1", !tally[stance] && "text-muted-foreground/60")}
+              className={cn("inline-flex items-center gap-1", !tally[stance] && "text-muted-foreground")}
             >
               <span className={cn("size-1.5 rounded-full", STANCE[stance].bar)} />
               <Icon className="size-3 text-muted-foreground" />

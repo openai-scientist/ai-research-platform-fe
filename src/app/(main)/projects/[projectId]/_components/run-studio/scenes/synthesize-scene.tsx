@@ -3,7 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowLeftRight, ArrowRight, Check, ChevronDown, CircleCheck, Lightbulb, Target } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  CircleCheck,
+  Lightbulb,
+  Target,
+} from "lucide-react";
 import { LayoutGroup, motion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
@@ -13,9 +22,9 @@ import type { SynthesizeContent } from "@/lib/run-stream/run-state";
 import { AgentAvatar, AgentCursor } from "../run-bits";
 import { AGENTS, shortCite } from "../run-meta";
 import { useReveal, useWorkspace } from "../workspace-context";
-import { HarnessActivityFeed, HarnessCheckStrip } from "./harness-live-panel";
 import { useLogosHypothesisArtifacts } from "./logos-hypothesis-artifacts";
 import { Pane, Placeholder, TypeText } from "./scene-ui";
+import { fmt, plural, StepSummary, type SummaryTile, scrollTo, useStep } from "./step-summary";
 
 const CERTAINTY_META: Record<string, { label: string; className: string }> = {
   very_low: { label: "Very low certainty", className: "bg-amber-500/12 text-amber-800 dark:text-amber-300" },
@@ -64,21 +73,29 @@ function overviewRepeatsClusters(overview: string, clusters: SynthesizeContent["
   });
 }
 
+/** Why a gap stays open, in the researcher's words: the four reasons of Robinson, Saldanha and McKoy (2011), and the
+    older one-word statuses. */
+const GAP_REASONS: Record<string, string> = {
+  insufficient: "Too little evidence",
+  biased: "Risk of bias",
+  inconsistent: "Results disagree",
+  "not right": "Not this population",
+  unsupported: "Unsupported",
+  mixed: "Mixed evidence",
+  conflicting: "Conflicting evidence",
+  "no direct evidence": "No direct evidence",
+};
+
+/** A gap's text and its reasons, from `exposure → outcome: reason, reason`. */
 function splitGapStatus(raw: string): { text: string; badge?: string } {
-  const match = /:\s*(insufficient|unsupported|mixed|conflicting|no direct evidence)\s*$/i.exec(raw);
-  if (!match) return { text: raw };
-  const suffix = match[1].toLowerCase();
-  const label =
-    suffix === "insufficient"
-      ? "Insufficient evidence"
-      : suffix === "unsupported"
-        ? "Unsupported"
-        : suffix === "mixed"
-          ? "Mixed evidence"
-          : suffix === "conflicting"
-            ? "Conflicting evidence"
-            : "No direct evidence";
-  return { text: raw.slice(0, match.index).trim(), badge: label };
+  const at = raw.lastIndexOf(":");
+  if (at < 0) return { text: raw };
+  const reasons = raw
+    .slice(at + 1)
+    .split(",")
+    .map((r) => r.trim().toLowerCase().replaceAll("_", " "));
+  if (!reasons.length || !reasons.every((r) => r in GAP_REASONS)) return { text: raw };
+  return { text: raw.slice(0, at).trim(), badge: reasons.map((r) => GAP_REASONS[r]).join(" · ") };
 }
 
 function splitRelationPair(raw: string): { exposure: string; outcome: string } | null {
@@ -233,7 +250,7 @@ function TensionView({
           {left}
         </b>
         {line(1)}
-        <ArrowLeftRight className="size-3.5 text-orange-600" />
+        <ArrowLeftRight className="size-3.5 text-orange-700" />
         {line(-1)}
         <b
           className={cn(
@@ -287,6 +304,146 @@ function TensionView({
   );
 }
 
+/** The exposure and outcome keys of an evidence map cell (`exposure x outcome`). */
+function cellOf(cell?: string): { exposure: string; outcome: string } | null {
+  const [exposure, outcome] = cell?.split(" x ") ?? [];
+  return exposure && outcome ? { exposure, outcome } : null;
+}
+
+/** A downgrade reason as its domain and what was found, from `domain: detail`. */
+function splitReason(reason: string): { domain: string; detail: string } {
+  const at = reason.indexOf(":");
+  return at > 0
+    ? { domain: reason.slice(0, at).trim(), detail: reason.slice(at + 1).trim() }
+    : { domain: reason, detail: "" };
+}
+
+function SynthesisSummary({ data, cards, live }: { data: SynthesizeContent; cards: KnowledgeCard[]; live: boolean }) {
+  const step = useStep();
+  const hypotheses = step.content("hypothesize");
+  const asking = step.gate?.check?.check === "certainty";
+  const pairs = data.clusters.length;
+  // a run from before the reasons were sent says nothing about them, which is not the same as none
+  const told = data.clusters.some((c) => c.certainty_reasons !== undefined);
+  const reasons = data.clusters.reduce((n, c) => n + (c.certainty_reasons?.length ?? 0), 0);
+  const lifted = data.clusters.reduce((n, c) => n + (c.lifted?.length ?? 0), 0);
+  const gaps = data.gaps.length;
+  const ranked = data.ranking.length > 0;
+  const drafted = hypotheses ? hypotheses.order.filter((id) => !hypotheses.dropped.includes(id)).length : 0;
+  const mapping = live && pairs > 0 && !gaps && !asking;
+  const tiles: SummaryTile[] = [
+    {
+      key: "from",
+      name: "Reading",
+      link: "from",
+      state: cards.length ? "ok" : "wait",
+      label: cards.length ? `${plural(cards.length, "card", "cards")} read` : "Still reading",
+      onClick: step.open("read"),
+    },
+    {
+      key: "map",
+      name: "Evidence map",
+      state: mapping ? "now" : pairs ? "ok" : "wait",
+      label: pairs ? `${plural(pairs, "pair", "pairs")} with studies` : "Not started",
+      onClick: scrollTo("[data-synth-clusters]"),
+    },
+    {
+      key: "you",
+      name: "Your check",
+      asks: asking,
+      state: asking ? "warn" : pairs && told ? "ok" : "wait",
+      label: asking
+        ? "Waiting for you"
+        : lifted
+          ? `${plural(lifted, "reason", "reasons")} lifted by you`
+          : !pairs
+            ? "After the map is built"
+            : !told
+              ? "Not asked in this run"
+              : reasons
+                ? `${plural(reasons, "downgrade", "downgrades")} stand`
+                : "No downgrades to check",
+      onClick: scrollTo("[data-synth-clusters]"),
+    },
+    {
+      key: "gaps",
+      name: "Gaps",
+      state: live && gaps > 0 && !ranked ? "now" : gaps ? "ok" : "wait",
+      label: gaps ? `${plural(gaps, "gap", "gaps")}${ranked ? ", ranked" : ""}` : "Not started",
+      onClick: scrollTo("[data-synth-gaps]"),
+    },
+    {
+      key: "to",
+      name: "Hypotheses",
+      link: "to",
+      state: drafted ? "ok" : "wait",
+      label: drafted
+        ? `${plural(drafted, "hypothesis", "hypotheses")} drafted`
+        : `${plural(gaps, "gap", "gaps")} to test`,
+      onClick: step.open("hypothesize"),
+    },
+  ];
+  const title = asking
+    ? "Check why the certainty of each pair was lowered"
+    : pairs
+      ? `${plural(pairs, "pair", "pairs")} with studies${gaps ? `, ${plural(gaps, "gap", "gaps")} to fill` : ""}`
+      : "Placing the read papers on the evidence map";
+  const line = asking
+    ? "Mark a reason that is not serious for that pair and say why in the note. Only the marked reasons are lifted."
+    : mapping
+      ? "Grouping the papers by what they expose and what they measure."
+      : ranked
+        ? "A gap is a pair with too few studies to say much; the first one is pursued first."
+        : pairs
+          ? "Each pair shows how sure the field is and what lowered it."
+          : "The papers are grouped by exposure and outcome once they are read.";
+  return (
+    <StepSummary
+      label="Synthesis in numbers"
+      title={title}
+      line={line}
+      counts={[
+        { label: "Pairs", value: pairs },
+        ...(told ? [{ label: "Downgrades", value: reasons, tone: "text-amber-700 dark:text-amber-300" }] : []),
+        { label: "Gaps", value: gaps },
+      ]}
+      tiles={tiles}
+    />
+  );
+}
+
+/** Why the certainty of a pair is what it is: each reason that lowered it, and each the person lifted with a note. */
+function CertaintyReasons({ cluster }: { cluster: SynthesizeContent["clusters"][number] }) {
+  const reasons = cluster.certainty_reasons ?? [];
+  const lifted = cluster.lifted ?? [];
+  if (!reasons.length && !lifted.length) return null;
+  return (
+    <ul className="flex flex-col gap-1 border-t pt-2 text-[13px] leading-snug">
+      {reasons.map((reason) => {
+        const { domain, detail } = splitReason(reason);
+        return (
+          <li key={reason} className="grid grid-cols-[auto_minmax(0,1fr)] gap-1.5">
+            <ArrowDown className="mt-0.5 size-3.5 text-amber-700 dark:text-amber-400" aria-label="Lowered by" />
+            <span>
+              <span className="inline-block font-medium first-letter:uppercase">{domain}</span>
+              {detail && <span className="text-muted-foreground"> — {detail}</span>}
+            </span>
+          </li>
+        );
+      })}
+      {lifted.map((item) => (
+        <li key={item.reason} className="grid grid-cols-[auto_minmax(0,1fr)] gap-1.5">
+          <Check className="mt-0.5 size-3.5 text-emerald-700 dark:text-emerald-400" aria-label="Lifted" />
+          <span>
+            <span className="inline-block font-medium first-letter:uppercase">{splitReason(item.reason).domain}</span>
+            <span className="text-muted-foreground"> not serious here, you said: {item.note}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function SynthesizeScene({
   data,
   cards,
@@ -303,6 +460,9 @@ export function SynthesizeScene({
   const [flash, setFlash] = useState<string | null>(null);
   const [showUnmapped, setShowUnmapped] = useState(false);
   const { session, state } = useWorkspace();
+  const step = useStep();
+  const hypotheses = step.content("hypothesize");
+  const openHypotheses = step.open("hypothesize");
   const currentWorkflow = session.pipeline && !state.plan.some((stage) => stage.stage === "map");
   const hypothesisStatus = session.pipelineStages?.hypothesis;
   const artifactsReady = currentWorkflow && ["COMPLETED", "ACCEPTED"].includes(hypothesisStatus ?? "");
@@ -396,6 +556,7 @@ export function SynthesizeScene({
 
   return (
     <div ref={scene} className="relative flex flex-col gap-4">
+      <SynthesisSummary data={data} cards={cards} live={live} />
       <LayoutGroup id="synthesis">
         {live && pool.length > 0 ? (
           <Pane title="Knowledge cards to sort" aside={`${pool.length} of ${cards.length} left`}>
@@ -418,11 +579,14 @@ export function SynthesizeScene({
           </motion.p>
         ) : null}
         {data.clusters.length > 0 && (
-          <div className="grid gap-3 md:grid-cols-2">
+          <div data-synth-clusters="" className="grid scroll-mt-4 gap-3 md:grid-cols-2">
             {data.clusters.map((cluster) => {
               const tone = toneOf(cluster.id);
               const pulled = Boolean(betweenList.includes(cluster.id));
               const parsedClaim = parseClusterClaim(cluster.claim);
+              const certainty = cluster.certainty
+                ? (CERTAINTY_META[cluster.certainty] ?? parsedClaim.certainty)
+                : parsedClaim.certainty;
               return (
                 <motion.section
                   key={cluster.id}
@@ -451,17 +615,18 @@ export function SynthesizeScene({
                   </header>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     {parsedClaim.summary && <p className="text-muted-foreground leading-snug">{parsedClaim.summary}</p>}
-                    {parsedClaim.certainty && (
+                    {certainty && (
                       <span
                         className={cn(
-                          "inline-flex h-5 items-center rounded-full px-2 font-medium text-[10.5px]",
-                          parsedClaim.certainty.className,
+                          "inline-flex h-5 items-center rounded-full px-2 font-medium text-[11px]",
+                          certainty.className,
                         )}
                       >
-                        {parsedClaim.certainty.label}
+                        {certainty.label}
                       </span>
                     )}
                   </div>
+                  <CertaintyReasons cluster={cluster} />
                   <div className="mt-auto flex flex-wrap gap-1.5">
                     {(cluster.card_ids ?? []).map((id) => (
                       <Chip key={id} id={id} label={label(id)} tone={tone.chip} lit={lit.has(id)} />
@@ -558,6 +723,7 @@ export function SynthesizeScene({
 
       <div
         ref={gapsRef}
+        data-synth-gaps=""
         className={cn("grid gap-4", Boolean(tension) && "xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]")}
       >
         {tension && (
@@ -692,7 +858,7 @@ export function SynthesizeScene({
                               );
                             }
                             return (
-                              <td key={outcome} className="px-3 py-2.5 align-top text-[11px] text-muted-foreground/60">
+                              <td key={outcome} className="px-3 py-2.5 align-top text-[11px] text-muted-foreground">
                                 Not mapped
                               </td>
                             );
@@ -716,12 +882,31 @@ export function SynthesizeScene({
                   const showOpportunity = Boolean(
                     opportunity?.text && normalizeForCompare(opportunity.text) !== normalizeForCompare(gap.text),
                   );
-                  const adjacent = pair
-                    ? clusterPairs.filter(
-                        (c) =>
-                          (c.pair.exposure === pair.exposure && c.pair.outcome !== pair.outcome) ||
-                          (c.pair.outcome === pair.outcome && c.pair.exposure !== pair.exposure),
-                      )
+                  const gapCell = cellOf(gap.cell);
+                  const adjacent = gapCell
+                    ? data.clusters.flatMap((cluster) => {
+                        const cell = cellOf(cluster.cell);
+                        const shown = splitRelationPair(cluster.title);
+                        if (!cell || !shown) return [];
+                        const sameExposure = cell.exposure === gapCell.exposure;
+                        return sameExposure !== (cell.outcome === gapCell.outcome)
+                          ? [{ cluster, pair: shown, sameExposure }]
+                          : [];
+                      })
+                    : pair
+                      ? clusterPairs
+                          .filter((c) => (c.pair.exposure === pair.exposure) !== (c.pair.outcome === pair.outcome))
+                          .map((c) => ({ ...c, sameExposure: c.pair.exposure === pair.exposure }))
+                      : [];
+                  const testedBy = hypotheses
+                    ? hypotheses.order.filter((id) => {
+                        const h = hypotheses.drafts[id]?.hypothesis;
+                        return (
+                          h &&
+                          !hypotheses.dropped.includes(id) &&
+                          (gap.cell ? h.cell === gap.cell : h.gap.startsWith(gap.id))
+                        );
+                      })
                     : [];
 
                   return (
@@ -783,7 +968,7 @@ export function SynthesizeScene({
                             <span className="block text-[10.5px] text-muted-foreground">Exposure</span>
                             <b className="font-semibold text-foreground text-sm leading-snug">{pair.exposure}</b>
                           </div>
-                          <ArrowRight className="hidden size-4 shrink-0 text-amber-600 sm:block" />
+                          <ArrowRight className="hidden size-4 shrink-0 text-amber-700 sm:block" />
                           <div className="min-w-0">
                             <span className="block text-[10.5px] text-muted-foreground">Outcome</span>
                             <b className="font-semibold text-foreground text-sm leading-snug">{pair.outcome}</b>
@@ -809,8 +994,7 @@ export function SynthesizeScene({
                             Adjacent evidence in the map
                           </span>
                           <ul className="grid gap-1.5 sm:grid-cols-2">
-                            {adjacent.map(({ cluster, pair: adjPair }) => {
-                              const sameExposure = pair && adjPair.exposure === pair.exposure;
+                            {adjacent.map(({ cluster, pair: adjPair, sameExposure }) => {
                               const tone = toneOf(cluster.id);
                               return (
                                 <li
@@ -856,6 +1040,23 @@ export function SynthesizeScene({
                         </span>
                       )}
 
+                      {testedBy.length > 0 && (
+                        <span className="flex flex-wrap items-center gap-1 text-muted-foreground text-xs">
+                          tested by
+                          {testedBy.map((id) => (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={openHypotheses}
+                              disabled={!openHypotheses}
+                              className="inline-flex h-5 items-center rounded-md bg-emerald-500/12 px-1.5 font-mono font-semibold text-[11px] text-emerald-700 outline-none hover:bg-emerald-500/20 focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-300"
+                            >
+                              {id}
+                            </button>
+                          ))}
+                        </span>
+                      )}
+
                       {showOpportunity && opportunity && (
                         <motion.span
                           initial={live ? { opacity: 0, height: 0 } : false}
@@ -864,7 +1065,7 @@ export function SynthesizeScene({
                           className="overflow-hidden"
                         >
                           <span className="flex items-start gap-1.5 rounded-md bg-emerald-500/8 px-2.5 py-2 text-xs">
-                            <Target className="mt-px size-3.5 shrink-0 text-emerald-600" />
+                            <Target className="mt-px size-3.5 shrink-0 text-emerald-700" />
                             <span>
                               <b className="font-semibold text-emerald-800 dark:text-emerald-300">Opportunity: </b>
                               {opportunity.text}
@@ -890,8 +1091,6 @@ export function SynthesizeScene({
           </p>
         ) : null}
       </div>
-      <HarnessCheckStrip checks={data.checks} live={live} />
-      <HarnessActivityFeed activities={data.activities} live={live} />
       <AgentCursor
         agent={live ? "theorist" : null}
         container={scene}

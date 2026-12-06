@@ -8,13 +8,14 @@ import { motion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { RejectedPaper, ScreenEligibility, ShortlistPaper } from "@/lib/run-stream/contract";
+import type { RejectedPaper, ScreenEligibility, ScreenFlow, ShortlistPaper } from "@/lib/run-stream/contract";
 import type { ScreenContent } from "@/lib/run-stream/run-state";
 
 import { AgentCursor, launchFlight } from "../run-bits";
 import { useReveal, useWorkspace } from "../workspace-context";
-import { HarnessActivityFeed, HarnessCheckStrip, ProgressBarRow } from "./harness-live-panel";
+import { ProgressBarRow } from "./harness-live-panel";
 import { Bone, Pane, Placeholder } from "./scene-ui";
+import { fmt, plural, StepSummary, type SummaryTile, scrollTo, type TileState, useStep } from "./step-summary";
 
 const W = 420;
 const H = 290;
@@ -28,17 +29,25 @@ const REJECTED_SHOWN = 6;
 const SCREEN_PAGE_SIZE = 12;
 
 const eligibilityReasons: Record<string, string> = {
-  wrong_population: "Outside the target population or domain",
-  wrong_exposure: "Does not study the target exposure or intervention",
-  wrong_outcome: "Does not report the target outcome",
-  wrong_comparator: "Does not include the target comparison",
-  wrong_design: "Study design does not meet the screening rules",
-  duplicate: "Duplicate record",
+  wrong_population: "Studies a different group of people",
+  wrong_exposure: "Not about the exposure",
+  wrong_outcome: "Not about the outcome",
+  wrong_comparator: "No matching comparison",
+  wrong_design: "Study design breaks a rule",
+  duplicate: "Same paper as another",
   not_empirical: "Not an empirical study",
-  no_quantitative_evidence: "No quantitative empirical evidence",
+  no_quantitative_evidence: "No numbers to compare",
+  no_abstract: "No abstract to read",
+  out_of_date_range: "Outside the publication years",
+  language: "Not in a language the review reads",
+  retracted: "Retracted",
+  researcher: "Left out by you",
 };
 
-function humanReason(reason: string) {
+/** The screening's confidence in its own decision, 0 to 1, as "97% sure". */
+export const sure = (score: number) => `${Math.round(score * 100)}% sure`;
+
+export function humanReason(reason: string) {
   return eligibilityReasons[reason] ?? reason.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
@@ -93,9 +102,9 @@ function EligibilityItem({ paper }: { paper: ScreenEligibility }) {
     <li className="flex min-w-0 flex-col gap-1.5 border-b py-2.5 last:border-b-0">
       <div className="flex min-w-0 items-start gap-2">
         {paper.included ? (
-          <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
+          <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-700" />
         ) : (
-          <X className="mt-0.5 size-3.5 shrink-0 text-rose-600" />
+          <X className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
         )}
         <div className="min-w-0 flex-1">
           <b className="block truncate text-sm font-medium">{paper.title || paper.id}</b>
@@ -111,12 +120,22 @@ function EligibilityItem({ paper }: { paper: ScreenEligibility }) {
               : "bg-muted text-muted-foreground",
           )}
         >
-          {paper.included ? "Included" : "Excluded"}
+          {paper.included ? "Kept" : "Left out"}
         </span>
       </div>
       <div className="ml-5.5 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
-        <span className="font-mono text-muted-foreground">Screen score · {paper.score}</span>
-        {paper.reason && <span className="text-muted-foreground">{humanReason(paper.reason)}</span>}
+        {paper.reason && (
+          <span className={paper.included ? "text-foreground" : "text-muted-foreground"}>
+            {humanReason(paper.reason)}
+          </span>
+        )}
+        {paper.by === "researcher" ? (
+          <span className="font-medium text-amber-700 dark:text-amber-300">Your decision, against the screener</span>
+        ) : (
+          <span className="text-muted-foreground tabular-nums" title="How sure the screening was of this decision">
+            {sure(paper.score)}
+          </span>
+        )}
       </div>
     </li>
   );
@@ -376,7 +395,12 @@ function ShortlistItem({
         </span>
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {singleScore && paper.relevance === paper.quality ? (
-            <Score label="Screen score" value={paper.relevance} />
+            <span
+              className="text-[11px] text-muted-foreground tabular-nums"
+              title="How sure the screening was of this decision"
+            >
+              {sure(paper.relevance)}
+            </span>
           ) : (
             <>
               <Score label="Relevance" value={paper.relevance} />
@@ -407,7 +431,7 @@ const FRAME_ROWS = 3;
 function PendingPaper({ index, active }: { index: number; active: boolean }) {
   return (
     <li aria-hidden className="grid grid-cols-[20px_minmax(0,1fr)] gap-x-2.5 border-b py-2.5 last:border-0">
-      <span className="pt-px font-mono text-[11px] text-muted-foreground/60 tabular-nums">
+      <span className="pt-px font-mono text-[11px] text-muted-foreground tabular-nums">
         {String(index + 1).padStart(2, "0")}
       </span>
       <span className="flex min-w-0 flex-col gap-2 pt-1">
@@ -467,6 +491,211 @@ function RejectedItem({
         </span>
       </span>
     </motion.li>
+  );
+}
+
+/** The takeaway of the screening: how many papers were checked, how many were kept for reading, and why the others
+ * were left out, as one bar. A reason opens the papers it left out. */
+/** The PRISMA 2020 flow of the screening so far, each count from the stored records. */
+function PrismaFlow({ flow }: { flow: ScreenFlow }) {
+  const unique = Math.max(flow.identified - flow.duplicates_removed, 0);
+  const reasons = Object.entries(flow.excluded_by_reason).sort((a, b) => b[1] - a[1]);
+  const rows: { label: string; value: number; out?: boolean; detail?: string }[] = [
+    { label: "Found in the databases", value: flow.identified },
+    { label: "The same paper found again", value: flow.duplicates_removed, out: true },
+    { label: "Different papers", value: unique },
+    ...(flow.not_screened
+      ? [{ label: "Not checked: over the round's limit", value: flow.not_screened, out: true }]
+      : []),
+    { label: "Checked against the rules", value: flow.screened },
+    {
+      label: "Left out",
+      value: flow.excluded,
+      out: true,
+      detail: flow.excluded_by_researcher ? `${fmt.format(flow.excluded_by_researcher)} by you` : undefined,
+    },
+    {
+      label: "Kept for reading",
+      value: flow.included,
+      detail: flow.included_by_researcher ? `${fmt.format(flow.included_by_researcher)} by you` : undefined,
+    },
+  ];
+  return (
+    <section
+      data-screen-flow=""
+      aria-label="How the papers were narrowed"
+      className="scroll-mt-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10"
+    >
+      <header className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-semibold text-sm">How the papers were narrowed</h3>
+        <span className="text-muted-foreground text-xs">PRISMA 2020 flow</span>
+      </header>
+      <div className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <ol className="flex flex-col">
+          {rows.map((row) => (
+            <li
+              key={row.label}
+              className={cn(
+                "grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 border-b py-1.5 text-[13px] last:border-b-0",
+                row.out && "pl-4 text-muted-foreground",
+              )}
+            >
+              <span className="min-w-0">
+                {row.label}
+                {row.detail && <span className="ml-1.5 text-amber-700 text-xs dark:text-amber-300">{row.detail}</span>}
+              </span>
+              <b className={cn("font-semibold tabular-nums", row.out && "font-normal")}>
+                {row.out ? "−" : ""}
+                {fmt.format(row.value)}
+              </b>
+            </li>
+          ))}
+        </ol>
+        {reasons.length > 0 && (
+          <div className="flex flex-col">
+            <h4 className="mb-1 font-medium text-muted-foreground text-xs">Why papers were left out</h4>
+            <ul className="flex flex-col">
+              {reasons.map(([reason, n]) => (
+                <li
+                  key={reason}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 border-b py-1.5 text-[13px] last:border-b-0"
+                >
+                  <span className="min-w-0 text-muted-foreground">{humanReason(reason)}</span>
+                  <span className="tabular-nums">{fmt.format(n)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      <p className="mt-3 text-muted-foreground text-xs">{agreementLine(flow)}</p>
+    </section>
+  );
+}
+
+/** How independently the papers were screened, in one sentence from the counts. */
+function agreementLine(flow: ScreenFlow) {
+  if (flow.screeners < 2)
+    return "One screener read each paper (a brief review), so no second reading checks it. Your check below is the second look.";
+  const kappa = typeof flow.kappa === "number" ? flow.kappa.toFixed(2) : null;
+  const target = typeof flow.kappa_target === "number" ? flow.kappa_target.toFixed(2) : null;
+  return [
+    `Two screeners read ${fmt.format(flow.dual_screened)} papers on their own`,
+    kappa
+      ? `they agreed with Cohen's kappa ${kappa}${target ? ` (target ${target}${Number(kappa) < Number(target) ? ", below it" : ""})` : ""}`
+      : "too few papers to compute their agreement",
+    flow.disagreements ? `a third screener settled ${plural(flow.disagreements, "disagreement", "disagreements")}` : "",
+  ]
+    .filter(Boolean)
+    .join("; ")
+    .concat(".");
+}
+
+function ScreenSummary({ data, live, running }: { data: ScreenContent; live: boolean; running: boolean }) {
+  const step = useStep();
+  const search = step.content("search");
+  const read = step.content("read");
+  const flow = data.flow;
+  const checked = flow?.screened ?? data.eligibility.length;
+  const kept = flow?.included ?? data.eligibility.filter((d) => d.included).length;
+  const out = flow?.excluded ?? checked - kept;
+  const unique = search?.collected?.unique;
+  const asking = step.gate?.check?.check === "screening";
+  const byYou = (flow?.included_by_researcher ?? 0) + (flow?.excluded_by_researcher ?? 0);
+  const yours = flow?.checked_by_researcher ?? 0;
+  const kappa = typeof flow?.kappa === "number" ? flow.kappa : undefined;
+  const low = kappa !== undefined && typeof flow?.kappa_target === "number" && kappa < flow.kappa_target;
+  const done = !running && checked > 0;
+
+  const tiles: SummaryTile[] = [
+    {
+      key: "from",
+      name: "Search",
+      link: "from",
+      state: unique !== undefined ? "ok" : "wait",
+      label: unique !== undefined ? `${plural(unique, "different paper", "different papers")}` : "Still searching",
+      onClick: step.open("search"),
+    },
+    {
+      key: "rules",
+      name: "Check the rules",
+      state: running ? "now" : checked ? "ok" : "wait",
+      label: data.progress?.total
+        ? `${fmt.format(data.progress.done)} of ${fmt.format(data.progress.total)} papers`
+        : checked
+          ? `${plural(checked, "paper", "papers")}`
+          : "Not started",
+      onClick: scrollTo("[data-screen-list]"),
+    },
+    ...(flow && flow.screeners > 1
+      ? [
+          {
+            key: "agree",
+            name: "Second screener",
+            state: (kappa === undefined ? (running ? "now" : "wait") : low ? "warn" : "ok") as TileState,
+            label:
+              kappa === undefined
+                ? `${fmt.format(flow.dual_screened)} read twice`
+                : `Agreement ${kappa.toFixed(2)}${low ? " · below target" : ""}`,
+            onClick: scrollTo("[data-screen-flow]"),
+          },
+        ]
+      : []),
+    {
+      key: "you",
+      name: "Your check",
+      asks: asking,
+      state: asking ? "warn" : yours ? "ok" : "wait",
+      label: asking
+        ? "Waiting for you"
+        : yours
+          ? `${fmt.format(yours)} checked · ${fmt.format(byYou)} reversed`
+          : done
+            ? "Not asked"
+            : "After the first papers",
+    },
+    {
+      key: "to",
+      name: "Reading",
+      link: "to",
+      state: read?.cards.length ? "ok" : done ? "now" : "wait",
+      label: read?.cards.length
+        ? `${plural(read.cards.length, "paper", "papers")} read`
+        : kept
+          ? `${plural(kept, "paper", "papers")} to read`
+          : "Waits for kept papers",
+      onClick: step.open("read"),
+    },
+  ];
+  const title = asking
+    ? "Check the screening decisions the screeners found hardest"
+    : done
+      ? `${plural(kept, "paper", "papers")} of ${fmt.format(checked)} kept for reading`
+      : "Checking each paper against the rules of the plan";
+  const line = asking
+    ? "Mark any decision you would reverse; the rest stand. The papers are read only after your answer."
+    : running
+      ? (data.progress?.summary ?? `${fmt.format(checked)} papers checked so far.`)
+      : flow
+        ? agreementLine(flow)
+        : live
+          ? "The screening starts once the search has its papers."
+          : "Each paper's decision and reason are listed below.";
+  return (
+    <StepSummary
+      label="Screening in numbers"
+      title={title}
+      line={line}
+      counts={[
+        { label: "Checked", value: checked },
+        { label: "Kept", value: kept, tone: "text-emerald-700 dark:text-emerald-300" },
+        { label: "Left out", value: out },
+        ...(kappa !== undefined
+          ? [{ label: "Agreement", text: kappa.toFixed(2), tone: low ? "text-amber-700 dark:text-amber-300" : "" }]
+          : []),
+      ]}
+      tiles={tiles}
+    />
   );
 }
 
@@ -551,14 +780,14 @@ export function ScreenScene({
     : data.kept;
   const filteredDecisions = normalizedQuery
     ? data.eligibility.filter((paper) =>
-        `${paper.title} ${paper.citation ?? ""} ${paper.venue ?? ""} ${paper.reason ?? ""}`
+        `${paper.title} ${paper.citation ?? ""} ${paper.venue ?? ""} ${humanReason(paper.reason ?? "")}`
           .toLowerCase()
           .includes(normalizedQuery),
       )
     : data.eligibility;
   const filteredExcluded = normalizedQuery
     ? excludedEligibility.filter((paper) =>
-        `${paper.title} ${paper.citation ?? ""} ${paper.venue ?? ""} ${paper.reason ?? ""}`
+        `${paper.title} ${paper.citation ?? ""} ${paper.venue ?? ""} ${humanReason(paper.reason ?? "")}`
           .toLowerCase()
           .includes(normalizedQuery),
       )
@@ -607,12 +836,14 @@ export function ScreenScene({
     <div ref={scene} className="relative flex flex-col gap-4">
       {eligibilityView ? (
         <>
-          <div ref={listRef}>
+          <ScreenSummary data={data} live={live} running={live && progressRunning} />
+          {data.flow && data.flow.screened > 0 && <PrismaFlow flow={data.flow} />}
+          <div ref={listRef} data-screen-list="" className="scroll-mt-4">
             <Pane
-              title="Screened papers"
+              title="Every paper checked"
               aside={
                 data.eligibility.length > 0
-                  ? `${data.eligibility.length} candidates · ${included} included · ${excludedEligibility.length} excluded`
+                  ? `${data.eligibility.length} checked · ${included} kept · ${excludedEligibility.length} left out`
                   : data.kept.length > 0
                     ? `${data.kept.length - (editing ? dropped.length : data.dropped.length)} kept for close reading`
                     : data.progress && data.progress.total > 0
@@ -627,7 +858,7 @@ export function ScreenScene({
                     label={
                       data.progress.looking_up > 0 && data.progress.done === 0
                         ? `Looking up abstracts for ${data.progress.looking_up} papers`
-                        : "Evaluating candidate papers"
+                        : "Checking the papers"
                     }
                     done={data.progress.done}
                     total={data.progress.total}
@@ -665,7 +896,7 @@ export function ScreenScene({
                           activeTab === "shortlist" && "bg-card shadow-xs ring-1 ring-foreground/10 hover:bg-card",
                         )}
                       >
-                        Shortlist
+                        Kept
                         <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                           {data.kept.length}
                         </span>
@@ -684,7 +915,7 @@ export function ScreenScene({
                           activeTab === "decisions" && "bg-card shadow-xs ring-1 ring-foreground/10 hover:bg-card",
                         )}
                       >
-                        All decisions
+                        All
                         <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                           {data.eligibility.length}
                         </span>
@@ -703,7 +934,7 @@ export function ScreenScene({
                           activeTab === "excluded" && "bg-card shadow-xs ring-1 ring-foreground/10 hover:bg-card",
                         )}
                       >
-                        Excluded
+                        Left out
                         <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                           {excludedEligibility.length}
                         </span>
@@ -749,7 +980,7 @@ export function ScreenScene({
                       ))}
                     </ol>
                   ) : (
-                    <Placeholder>No shortlisted papers match “{screenQuery}”.</Placeholder>
+                    <Placeholder>No kept papers match “{screenQuery}”.</Placeholder>
                   )
                 ) : activeTab === "excluded" ? (
                   filteredExcluded.length > 0 ? (
@@ -759,7 +990,7 @@ export function ScreenScene({
                       ))}
                     </ul>
                   ) : (
-                    <Placeholder>No excluded papers match “{screenQuery}”.</Placeholder>
+                    <Placeholder>No left-out papers match “{screenQuery}”.</Placeholder>
                   )
                 ) : filteredDecisions.length > 0 ? (
                   <ul className="flex flex-col">
@@ -776,14 +1007,12 @@ export function ScreenScene({
                       ))}
                     </ol>
                     <p className="mt-3 text-center text-muted-foreground text-xs">
-                      Evaluating candidate eligibility against the screening protocol
+                      Checking each paper against the search plan's rules
                     </p>
                   </>
                 ) : (
                   <Placeholder>
-                    {normalizedQuery
-                      ? `No decisions match “${screenQuery}”.`
-                      : "No individual eligibility decisions were reported"}
+                    {normalizedQuery ? `No decisions match “${screenQuery}”.` : "No screening decisions were recorded"}
                   </Placeholder>
                 )}
               </div>
@@ -834,7 +1063,7 @@ export function ScreenScene({
                 <ul className="mt-2.5 flex flex-col gap-1.5 border-t pt-2.5">
                   {data.criteria.rules.map((rule) => (
                     <li key={rule} className="flex items-start gap-2 text-muted-foreground leading-snug">
-                      <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
+                      <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-700" />
                       <span>{cleanRuleText(rule)}</span>
                     </li>
                   ))}
@@ -842,9 +1071,6 @@ export function ScreenScene({
               )}
             </div>
           )}
-
-          <HarnessCheckStrip checks={data.checks} live={live} />
-          <HarnessActivityFeed activities={data.activities} live={live} />
         </>
       ) : (
         <>
@@ -863,7 +1089,7 @@ export function ScreenScene({
                   transition={{ delay: i * 0.08 }}
                   className="inline-flex items-center gap-1 rounded-md bg-card px-2 py-0.5 ring-1 ring-foreground/10"
                 >
-                  <Check className="size-3 text-emerald-600" />
+                  <Check className="size-3 text-emerald-700" />
                   {cleanRuleText(rule)}
                 </motion.span>
               ))}
