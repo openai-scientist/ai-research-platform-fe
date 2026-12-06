@@ -183,6 +183,8 @@ export interface SaveModelRequest {
   model: string;
   /** Left out to keep the saved key. */
   api_key?: string;
+  /** Replaces the saved settings (timeout, reasoning effort); send the saved ones back to keep them. */
+  extra?: Record<string, unknown>;
 }
 
 /** What a connection test sends: the form's values; a field left out is taken from the saved profile. */
