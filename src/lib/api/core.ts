@@ -16,6 +16,7 @@ export class ApiService {
   private csrfVersion = 0;
   private authRetryAt = 0;
   private authRateLimit: ApiError | null = null;
+  private reauthHandler: (() => Promise<boolean>) | null = null;
 
   constructor(baseURL: string, timeout = 30000) {
     this.client = axios.create({ baseURL, timeout, withCredentials: true });
@@ -133,7 +134,29 @@ export class ApiService {
     return request;
   }
 
+  /**
+   * Who asks the person to confirm it is them when a sensitive action needs a recent sign-in: resolves `true` once
+   * they have, `false` when they cancel. Set by the confirmation dialog the app mounts; none means the error stands.
+   */
+  setReauthHandler(handler: (() => Promise<boolean>) | null): void {
+    this.reauthHandler = handler;
+  }
+
   async request<T>(config: AxiosRequestConfig): Promise<AxiosResponse<T>> {
+    try {
+      return await this.send<T>(config);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== "REAUTH_REQUIRED" || config.signal?.aborted) throw error;
+      if (!this.reauthHandler) throw error;
+      // The server refuses a sensitive action before doing any of it, so it is sent again once the person has
+      // confirmed it is them; a cancelled confirmation leaves the action unsent.
+      if (!(await this.reauthHandler()))
+        throw new ApiError(error.status, error.code, "Not sent: confirm it is you to continue.", [], error.requestId);
+      return this.send<T>(config);
+    }
+  }
+
+  private async send<T>(config: AxiosRequestConfig): Promise<AxiosResponse<T>> {
     try {
       return await this.client.request<T>(config);
     } catch (error) {

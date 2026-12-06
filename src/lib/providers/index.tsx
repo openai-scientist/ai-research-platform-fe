@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 
+import { ReauthDialog } from "@/components/auth/reauth-dialog";
 import { useAuthSyncAcrossTabs } from "@/hooks/use-auth-sync-across-tabs";
 
 import { QueryProvider } from "./query-provider";
@@ -18,7 +19,10 @@ export function Providers({ children }: { children: ReactNode }) {
     <ReduxProvider>
       <QueryProvider>
         <AuthSyncProvider>
-          <SignalRProvider>{children}</SignalRProvider>
+          <SignalRProvider>
+            {children}
+            <ReauthDialog />
+          </SignalRProvider>
         </AuthSyncProvider>
       </QueryProvider>
     </ReduxProvider>

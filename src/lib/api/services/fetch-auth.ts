@@ -61,6 +61,15 @@ export const fetchAuth = {
   verifyLink: async (token: string): Promise<SessionResult> => {
     return authenticate("/auth/email/verify-link", { token });
   },
+  /** Emails a code to the signed-in person, to confirm it is them before a sensitive action. */
+  startReauth: async (): Promise<VerificationPending> => {
+    const response = await apiService.post<ApiResult<VerificationPending>>("/auth/reauth/start");
+    return response.data.data;
+  },
+  verifyReauth: async (code: string): Promise<{ valid_until: string }> => {
+    const response = await apiService.post<ApiResult<{ valid_until: string }>>("/auth/reauth/verify", { code });
+    return response.data.data;
+  },
   me: async (signal?: AbortSignal): Promise<CurrentUser> => {
     const response = await apiService.get<CurrentUserResponse>("/auth/me", undefined, { signal });
     return response.data.data;
