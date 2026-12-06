@@ -72,8 +72,13 @@ describe("run event subscription", () => {
     expect(source.options.withCredentials).toBe(true);
     source.emit("run-event", event(2));
     source.emit("run-event", event(3));
-    expect(seqs(listener.onEvents.mock.calls)).toEqual([1, 2, 3]);
+    // Streamed events arrive together in one batch, in order and without the one already read.
+    await vi.waitFor(() => expect(seqs(listener.onEvents.mock.calls)).toEqual([1, 2, 3]));
+    expect(listener.onEvents).toHaveBeenCalledTimes(2);
+    // An event still held when the run ends is delivered before the end.
+    source.emit("run-event", event(4));
     source.emit("run-ended", { status: "completed" });
+    expect(seqs(listener.onEvents.mock.calls)).toEqual([1, 2, 3, 4]);
     expect(listener.onEnded).toHaveBeenCalledOnce();
     expect(source.close).toHaveBeenCalled();
   });

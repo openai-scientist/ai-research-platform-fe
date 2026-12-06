@@ -8,6 +8,11 @@ import type { RunEvent } from "@/lib/run-stream/contract";
 import { ApiError } from "@/types/api";
 
 const PAGE = 500;
+/**
+ * Live events that arrive within this many milliseconds are delivered together. One store update per batch keeps a
+ * burst of events from becoming one synchronous render each, which starves the renders their effects schedule.
+ */
+const BATCH_MS = 50;
 
 // Only the envelope is checked here. The backend validates every payload against the contract before storing it.
 const envelopeSchema = z.object({
@@ -76,11 +81,16 @@ export function subscribeRunEvents(
   // Until the stream has been open once, what the backend returns is the run's history.
   let followed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let batch: RunEvent[] = [];
+  let batchOrigin: RunEventOrigin = "history";
+  let batchTimer: ReturnType<typeof setTimeout> | undefined;
   const controller = new AbortController();
   const stop = () => {
     disposed = true;
     controller.abort();
     clearTimeout(timer);
+    clearTimeout(batchTimer);
+    batch = [];
     source?.close();
     source = null;
   };
@@ -89,6 +99,21 @@ export function subscribeRunEvents(
     if (!fresh.length) return;
     lastSeq = fresh[fresh.length - 1].seq;
     handlers.onEvents(fresh, origin);
+  };
+  // Hands over the streamed events held so far; anything that ends or restarts the stream calls it first.
+  const flush = () => {
+    clearTimeout(batchTimer);
+    batchTimer = undefined;
+    if (!batch.length) return;
+    const held = batch;
+    batch = [];
+    deliver(held, batchOrigin);
+  };
+  const hold = (event: RunEvent, origin: RunEventOrigin) => {
+    if (batch.length && origin !== batchOrigin) flush();
+    batch.push(event);
+    batchOrigin = origin;
+    batchTimer ??= setTimeout(flush, BATCH_MS);
   };
   const catchUp = async () => {
     for (;;) {
@@ -101,6 +126,7 @@ export function subscribeRunEvents(
     }
   };
   const retry = (seconds?: number) => {
+    flush();
     source?.close();
     source = null;
     clearTimeout(timer);
@@ -156,7 +182,7 @@ export function subscribeRunEvents(
         event = null;
       }
       // Events the stream replays before it opened are still the history.
-      if (event) deliver([event], followed ? "live" : "history");
+      if (event) hold(event, followed ? "live" : "history");
       else {
         handlers.onError(new Error("Unable to read the run's progress. Reconnecting."));
         retry();
@@ -164,6 +190,7 @@ export function subscribeRunEvents(
     });
     current.addEventListener("run-ended", () => {
       if (disposed || source !== current) return;
+      flush();
       stop();
       handlers.onEnded();
     });
@@ -175,6 +202,7 @@ export function subscribeRunEvents(
       } catch {
         /* Closing is still right when the reason can't be read. */
       }
+      flush();
       stop();
       handlers.onSessionEnded(code);
     });

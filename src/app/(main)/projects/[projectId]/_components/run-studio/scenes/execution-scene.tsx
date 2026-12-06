@@ -1636,10 +1636,6 @@ function ExploreTree({
   const { treeNodes } = model;
 
   useEffect(() => {
-    if (!pinned) setSelectedId(treeNodes.at(-1)?.id ?? null);
-  }, [pinned, treeNodes]);
-
-  useEffect(() => {
     if (!linkedNodeId) return;
     setSelectedId(linkedNodeId);
     setPinned(true);
@@ -1653,7 +1649,8 @@ function ExploreTree({
   }, [linkedNodeId, reducedMotion]);
 
   const { placed, pos, width, height } = useMemo(() => layoutExploreTree(treeNodes), [treeNodes]);
-  const selected = treeNodes.find((node) => node.id === selectedId) ?? treeNodes.at(-1) ?? null;
+  // Unpinned, the newest node is the selected one; deriving it here keeps an effect from setting state on every event.
+  const selected = (pinned ? treeNodes.find((node) => node.id === selectedId) : undefined) ?? treeNodes.at(-1) ?? null;
   const positions = useMemo(() => new Map(treeNodes.map((node, index) => [node.id, index + 1])), [treeNodes]);
   useReveal(newestRef, treeNodes.at(-1)?.seq, live && !pinned);
 
