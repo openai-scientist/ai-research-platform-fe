@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { AlertTriangle, Check, Info, Play, RotateCcw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Check, Play, RotateCcw, ShieldCheck, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,6 +16,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
 import { type DatasetActivity, number, record, records, string, strings, words } from "@/lib/run-stream/dataset-model";
 
 import { PendingLines } from "../scenes/scene-ui";
@@ -47,6 +49,39 @@ interface ScreeningCheckItem {
   reason?: string;
 }
 
+/** The number a researcher reads first for a finding: its leading share, else what the text measures. */
+function keyNumber(issue: ScreeningIssue) {
+  return issue.detail.match(/^(\d+(?:\.\d+)?%)/)?.[1] ?? issue.metrics[0];
+}
+
+/** The part of a finding's sentence after its last colon: what it means, without the column's numbers. */
+function tail(text: string) {
+  const at = text.lastIndexOf(": ");
+  const rest = at >= 0 ? text.slice(at + 2) : text;
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+
+/** The findings of one check together: one row per check and level, in the order they came. */
+/** The checks whose findings the table marks cell by cell (live-data-table.tsx recordedIssues); the others concern a
+ * whole column. */
+const MARKS_CELLS = new Set(["suspect_code", "code", "zero_inflation", "floor_ceiling", "rare_event", "cross"]);
+
+function groupIssues(issues: ScreeningIssue[]) {
+  const groups = new Map<string, { key: string; label: string; isMajor: boolean; items: ScreeningIssue[] }>();
+  for (const issue of issues) {
+    const key = `${issue.isMajor ? "major" : "minor"}:${issue.checkBase}`;
+    const group = groups.get(key) ?? { key, label: issue.label, isMajor: issue.isMajor, items: [] };
+    group.items.push(issue);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map((group) => {
+    const tails = new Set(group.items.map((item) => tail(item.detail)));
+    const meaning =
+      group.items.length === 1 ? group.items[0].detail : tails.size === 1 ? [...tails][0] : tail(group.items[0].detail);
+    return { ...group, meaning, marked: MARKS_CELLS.has(group.items[0].checkBase) };
+  });
+}
+
 const completedScreeningRuns = new Set<string>();
 const formatNum = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 
@@ -72,6 +107,8 @@ function checkLabel(value: unknown): string {
   if (kind === "range") return "Range check";
   if (kind === "not_missing") return "Required values";
   if (kind === "kind_misfit") return "Unit or type mismatch";
+  // a rule between two columns: its kind is the second part, the columns are the third
+  if (kind === "cross") return `${words(id?.split(":")[1] ?? "rule")} (cross-column)`;
   return id ? words(id.replaceAll(":", " ")) : "Screening check";
 }
 
@@ -101,19 +138,21 @@ function extractMetrics(text: string): string[] {
   return metrics.slice(0, 2);
 }
 
-function stripBarColor(tone: CheckStripTone, active: boolean) {
-  if (tone === "major") return active ? "bg-rose-500" : "bg-amber-500";
-  if (tone === "minor") return "bg-sky-500/85";
-  if (tone === "clear") return "bg-emerald-500/80";
-  return "bg-muted-foreground/30";
-}
-
 function stripToneLabel(tone: CheckStripTone) {
   if (tone === "major") return "Major finding";
   if (tone === "minor") return "Minor note";
   if (tone === "clear") return "Passed";
   return "N/A";
 }
+
+export type ScreeningProgress = {
+  checked: number;
+  total: number;
+  major: number;
+  minor: number;
+  running: boolean;
+  current: string | null;
+};
 
 export function ScreeningScene({
   artifacts,
@@ -128,6 +167,8 @@ export function ScreeningScene({
   follow = true,
   onSelectColumn,
   onScreeningComplete,
+  onProgress,
+  onClose,
 }: {
   artifacts: DatasetArtifacts;
   events: DatasetActivity[];
@@ -141,6 +182,10 @@ export function ScreeningScene({
   follow?: boolean;
   onSelectColumn?: (column: string) => void;
   onScreeningComplete?: () => void;
+  /** Where the replay of the screening checks is, for the intake summary. */
+  onProgress?: (progress: ScreeningProgress) => void;
+  /** Closes the drawer the list sits in. */
+  onClose?: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const summary = record(artifacts.snapshot.ida_summary);
@@ -294,7 +339,6 @@ export function ScreeningScene({
     initialDone ? majorIssues.map((item) => item.id) : [],
   );
   const [justRevealedMajorId, setJustRevealedMajorId] = useState<string | null>(null);
-  const [hoveredCheckIdx, setHoveredCheckIdx] = useState<number | null>(null);
 
   const checksRef = useRef(checks);
   checksRef.current = checks;
@@ -468,7 +512,11 @@ export function ScreeningScene({
   useEffect(() => {
     if (animating || !readyToRun) return;
     setScannedCount(checks.length);
-    setRevealedMajorIds(majorIssues.map((item) => item.id));
+    const ids = majorIssues.map((item) => item.id);
+    // the issues come back as a new array on each refresh: set the ids only when they change, or this loops
+    setRevealedMajorIds((current) =>
+      current.length === ids.length && current.every((id, i) => id === ids[i]) ? current : ids,
+    );
   }, [animating, checks.length, majorIssues, readyToRun]);
 
   const revealedMajorSet = useMemo(() => new Set(revealedMajorIds), [revealedMajorIds]);
@@ -478,7 +526,19 @@ export function ScreeningScene({
   );
 
   const activeCheck = activeCheckIdx !== null ? checks[activeCheckIdx] : undefined;
-  const hoveredCheck = hoveredCheckIdx !== null ? checks[hoveredCheckIdx] : undefined;
+  const progressRef = useRef(onProgress);
+  progressRef.current = onProgress;
+  const activeLabel = animating ? activeCheck?.label : undefined;
+  useEffect(() => {
+    progressRef.current?.({
+      checked: scannedCount,
+      total: checks.length,
+      major: majorIssues.length,
+      minor: minorIssues.length,
+      running: animating,
+      current: activeLabel ?? null,
+    });
+  }, [scannedCount, checks.length, majorIssues.length, minorIssues.length, animating, activeLabel]);
 
   if (active && readyToRun && waitingForScan) {
     return (
@@ -489,7 +549,7 @@ export function ScreeningScene({
         data-intake-animating="true"
         className={cn("flex min-w-0 flex-col gap-3 p-4", embedded && "border-t bg-card")}
       >
-        <p className="text-muted-foreground text-sm">Code · Screening exploration rows…</p>
+        <p className="text-muted-foreground text-sm">Screening the exploration rows…</p>
         <PendingLines lines={2} />
       </div>
     );
@@ -513,12 +573,12 @@ export function ScreeningScene({
           : "overflow-hidden rounded-xl bg-card text-card-foreground ring-1 ring-foreground/10",
       )}
     >
-      {/* Unified Screening Sub-toolbar + 24-Check Health Strip (matches CSV toolbar rhythm) */}
-      <div className="space-y-2 border-b bg-muted/20 px-3.5 py-2.5 sm:px-4">
+      {/* The screening's header: what it is for, then where it is */}
+      <div className="space-y-1 border-b bg-muted/20 px-3.5 py-2.5 sm:px-4">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <ShieldCheck className="size-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden />
-            <span className="font-semibold text-foreground">Exploration screening</span>
+            <ShieldCheck className="size-3.5 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
+            <span className="font-semibold text-foreground">Statistical risks in the table</span>
             {animating && activeCheck ? (
               <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px]">
                 <span
@@ -532,15 +592,8 @@ export function ScreeningScene({
                   {activeCheck.label}
                 </span>
               </span>
-            ) : hoveredCheck ? (
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11.5px]">
-                <span aria-hidden className={cn("size-1.5 rounded-full", stripBarColor(hoveredCheck.tone, false))} />
-                <span className="font-medium text-foreground">{hoveredCheck.label}</span>
-                <span className="text-muted-foreground">· {stripToneLabel(hoveredCheck.tone)}</span>
-              </span>
             ) : (
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
-                {explorationRows !== undefined && <span>{explorationRows.toLocaleString("en-US")} rows</span>}
                 <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
                   <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden />
                   {clearChecks.length} passed
@@ -563,46 +616,6 @@ export function ScreeningScene({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {!animating && minorIssues.length > 0 && (
-              <Dialog>
-                <DialogTrigger asChild>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    className="h-6 gap-1 px-2 text-sky-700 text-[11px] hover:bg-sky-500/10 dark:text-sky-300"
-                  >
-                    <Info className="size-3" aria-hidden />
-                    Minor notes · {minorIssues.length}
-                  </Button>
-                </DialogTrigger>
-                <DialogContent className="max-w-2xl">
-                  <DialogHeader>
-                    <DialogTitle>Minor screening notes ({minorIssues.length})</DialogTitle>
-                    <DialogDescription>
-                      Informational findings computed on the exploration split
-                      {explorationRows !== undefined ? ` (${explorationRows.toLocaleString("en-US")} rows)` : ""}.
-                    </DialogDescription>
-                  </DialogHeader>
-                  <ul className="max-h-[60vh] divide-y divide-border/60 overflow-y-auto pr-1">
-                    {minorIssues.map((issue) => (
-                      <li key={issue.id} className="space-y-1 py-2.5 first:pt-0 last:pb-0 text-xs">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-semibold capitalize">{issue.label}</span>
-                          {issue.columns.map((col) => (
-                            <span key={col} className="rounded bg-muted px-1.5 py-px font-mono text-[10.5px]">
-                              {col}
-                            </span>
-                          ))}
-                        </div>
-                        <p className="text-muted-foreground leading-relaxed">{issue.detail}</p>
-                      </li>
-                    ))}
-                  </ul>
-                </DialogContent>
-              </Dialog>
-            )}
-
             {!animating && checks.length > 0 && (
               <Dialog>
                 <DialogTrigger asChild>
@@ -612,11 +625,11 @@ export function ScreeningScene({
                     variant="ghost"
                     className="h-6 gap-1 px-2 text-muted-foreground text-[11px]"
                   >
-                    <Check className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                    <Check className="size-3 text-emerald-700 dark:text-emerald-400" aria-hidden />
                     All rules · {clearChecks.length}/{checks.length}
                   </Button>
                 </DialogTrigger>
-                <DialogContent className="max-w-2xl">
+                <DialogContent className="sm:max-w-2xl">
                   <DialogHeader>
                     <DialogTitle>All screening rules ({checks.length})</DialogTitle>
                     <DialogDescription>
@@ -667,119 +680,92 @@ export function ScreeningScene({
                 {animating ? "Scanning…" : "Replay"}
               </Button>
             )}
+            {onClose && (
+              <Button type="button" size="icon-xs" variant="ghost" aria-label="Close the risks" onClick={onClose}>
+                <X />
+              </Button>
+            )}
           </div>
         </div>
-
-        {/* Interactive 24-check horizontal barcode */}
-        {checks.length > 0 && (
-          <ol className="flex h-2.5 items-center gap-1" aria-label="Screening checks progress">
-            {checks.map((check, idx) => {
-              const checked = idx < scannedCount;
-              const isCurrent = activeCheckIdx === idx;
-              return (
-                <li key={check.id} className="flex h-full min-w-1 flex-1">
-                  <button
-                    type="button"
-                    title={`${check.label} · ${stripToneLabel(check.tone)}`}
-                    aria-label={`${check.label}: ${stripToneLabel(check.tone)}`}
-                    onMouseEnter={() => setHoveredCheckIdx(idx)}
-                    onMouseLeave={() => setHoveredCheckIdx((cur) => (cur === idx ? null : cur))}
-                    onFocus={() => setHoveredCheckIdx(idx)}
-                    onBlur={() => setHoveredCheckIdx((cur) => (cur === idx ? null : cur))}
-                    className={cn(
-                      "h-full w-full rounded-[2px] outline-none transition-all duration-200 focus-visible:ring-2 focus-visible:ring-ring",
-                      checked ? stripBarColor(check.tone, isCurrent) : "bg-muted",
-                      isCurrent && "scale-y-125 ring-1 ring-foreground/30",
-                      hoveredCheckIdx === idx && "scale-y-125 brightness-110",
-                    )}
-                  />
-                </li>
-              );
-            })}
-          </ol>
-        )}
+        <p className="text-pretty text-muted-foreground text-xs">
+          The platform runs {checks.length} statistical checks. The first pass, before the question names an outcome,
+          reads every row; each later pass reads only the
+          {explorationRows !== undefined ? ` ${explorationRows.toLocaleString("en-US")}` : ""} exploration rows, so the
+          confirmation rows shape none of its findings. The agents settle the open checks in Debate &amp; roles, the
+          next step.
+        </p>
       </div>
 
-      {/* Primary Researcher Area: Major Findings */}
-      <div className="space-y-2.5 px-3.5 py-3 sm:px-4">
-        {visibleMajors.length > 0 ? (
-          <div className="grid gap-2.5 lg:grid-cols-2">
-            <AnimatePresence initial={false}>
-              {visibleMajors.map((issue) => {
-                const fresh = justRevealedMajorId === issue.id;
-                return (
-                  <motion.article
-                    key={issue.id}
-                    layout={!reducedMotion}
-                    initial={reducedMotion ? false : { opacity: 0, y: 10, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{ type: "spring", stiffness: 360, damping: 26 }}
-                    className={cn(
-                      "rounded-lg border px-3.5 py-2.5 transition-colors duration-500",
-                      fresh ? "border-amber-500/45 bg-amber-500/[0.07]" : "border-border/70 bg-muted/20",
-                    )}
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-[10px] text-amber-800 dark:text-amber-300">
-                        <AlertTriangle className="size-2.5" aria-hidden />
-                        Major
-                      </span>
-                      <h4 className="font-semibold text-xs capitalize">{issue.label}</h4>
-                      {issue.metrics.map((metric) => (
-                        <span
-                          key={metric}
-                          className="rounded bg-rose-500/12 px-1.5 py-px font-mono font-semibold text-[10.5px] text-rose-700 tabular-nums dark:text-rose-300"
-                        >
-                          {metric}
-                        </span>
-                      ))}
-                    </div>
-                    <p className="mt-1.5 text-muted-foreground text-xs leading-relaxed">{issue.detail}</p>
-                    {issue.columns.length > 0 && (
-                      <div className="mt-2 flex flex-wrap items-center gap-1">
-                        {issue.columns.map((col) =>
-                          onSelectColumn ? (
-                            <button
-                              key={col}
-                              type="button"
-                              onClick={() => onSelectColumn(col)}
-                              title={`Inspect ${col} in CSV table above`}
-                              className={cn(
-                                "rounded px-1.5 py-0.5 font-mono text-[10.5px] transition-colors hover:bg-teal-500/15 hover:text-teal-700 dark:hover:text-teal-300",
-                                fresh
-                                  ? "bg-amber-500/20 text-amber-900 dark:text-amber-200"
-                                  : "bg-background text-foreground/90 ring-1 ring-border/60",
-                              )}
-                            >
-                              {col}
-                            </button>
-                          ) : (
-                            <span
-                              key={col}
-                              className="rounded bg-background px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/90 ring-1 ring-border/60"
-                            >
-                              {col}
-                            </span>
-                          ),
+      {/* The findings, one row per check: the columns it touches as chips (click one to see it in the table) */}
+      {visibleMajors.length > 0 || (!animating && minorIssues.length > 0) ? (
+        <ItemGroup className="gap-0 divide-y">
+          <AnimatePresence initial={false}>
+            {groupIssues([...visibleMajors, ...(animating ? [] : minorIssues)]).map((group) => (
+              <motion.div
+                key={group.key}
+                role="listitem"
+                initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.35, ease: "easeOut" }}
+              >
+                <Item
+                  size="sm"
+                  className={cn(
+                    "rounded-none",
+                    group.items.some((item) => item.id === justRevealedMajorId) && "bg-amber-500/[0.06]",
+                  )}
+                >
+                  <ItemContent className="min-w-0 basis-full gap-1.5">
+                    <ItemTitle className="w-full">
+                      <Badge
+                        variant={group.isMajor ? "outline" : "secondary"}
+                        className={cn(
+                          group.isMajor && "border-transparent bg-amber-500/15 text-amber-800 dark:text-amber-300",
                         )}
-                      </div>
-                    )}
-                  </motion.article>
-                );
-              })}
-            </AnimatePresence>
-          </div>
-        ) : !animating ? (
-          <div className="inline-flex items-center gap-2 text-emerald-700 text-xs dark:text-emerald-300">
-            <Check className="size-3.5 shrink-0" strokeWidth={2.5} aria-hidden />
-            <span>No major statistical risks detected on the exploration split.</span>
-          </div>
-        ) : (
-          <p className="text-muted-foreground text-xs">
-            Scanning exploration rows… Major statistical risks will appear here as checks complete.
-          </p>
-        )}
-      </div>
+                      >
+                        {group.isMajor && <AlertTriangle aria-hidden />}
+                        {group.isMajor ? "Major" : "Minor"}
+                      </Badge>
+                      <span className="capitalize">{group.label}</span>
+                      <span className="ml-auto font-normal text-muted-foreground text-xs">
+                        {group.marked ? "Cells marked" : "Whole column"}
+                      </span>
+                    </ItemTitle>
+                    <ItemDescription className="line-clamp-3 text-xs" title={group.meaning}>
+                      {group.meaning}
+                    </ItemDescription>
+                    <span className="flex flex-wrap gap-1.5">
+                      {group.items.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          title={item.detail}
+                          onClick={() => item.columns[0] && onSelectColumn?.(item.columns[0])}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <span className="truncate">{item.columns.join(" + ") || "Whole table"}</span>
+                          {keyNumber(item) && (
+                            <span className="shrink-0 font-medium text-muted-foreground tabular-nums">
+                              {keyNumber(item)}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </span>
+                  </ItemContent>
+                </Item>
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </ItemGroup>
+      ) : !animating ? (
+        <div className="inline-flex items-center gap-2 px-4 py-3 text-emerald-700 text-xs dark:text-emerald-300">
+          <Check className="size-3.5 shrink-0" strokeWidth={2.5} aria-hidden />
+          <span>No statistical risks found.</span>
+        </div>
+      ) : (
+        <p className="px-4 py-3 text-muted-foreground text-xs">Each check adds its row here when it finishes.</p>
+      )}
     </motion.div>
   );
 }

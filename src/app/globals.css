@@ -304,6 +304,18 @@ html:has([data-landing-page]) {
   view-transition-name: none;
 }
 
+/* While a research run is open, secondary text is drawn a fifth of the way towards the main text
+   colour, so it reads at WCAG AA on the muted surfaces the run uses (side panel, chips, cards) in
+   every preset and in dark mode. The theme's own value is read on html and mixed on body, so the
+   run's dialogs and sheets, which render into body, read the same. */
+html:has([data-run-studio]) {
+  --run-muted-base: var(--muted-foreground);
+}
+
+html:has([data-run-studio]) body {
+  --muted-foreground: color-mix(in oklab, var(--run-muted-base) 80%, var(--foreground));
+}
+
 [data-landing-dashboard-preview] {
   view-transition-name: landing-dashboard-preview;
 }

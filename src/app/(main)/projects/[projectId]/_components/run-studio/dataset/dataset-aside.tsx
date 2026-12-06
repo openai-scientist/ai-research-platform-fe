@@ -332,6 +332,18 @@ function activityMatches(state: DatasetState, tokens: readonly string[]) {
   });
 }
 
+/** The roles task a waiting question belongs to, read from the action that asks it. */
+function rolesGateTask(state: DatasetState) {
+  if (state.gate?.screen !== "roles") return undefined;
+  const action = state.gate.action?.replace(/^dataset\./, "") ?? "";
+  if (
+    /^(confirm_codes|confirm_provenance|record_no_rule|set_source_attributes|propose_check|replace_check)/.test(action)
+  )
+    return "roles-resolve";
+  if (/^(map_question|define_outcome|confirm_roles|confirm_timing|ask_population)/.test(action)) return "roles-map";
+  return "roles-fitness";
+}
+
 const STEP_TASKS: Record<ScreenKey, readonly StepTaskDef[]> = {
   intake: [
     {
@@ -374,8 +386,8 @@ const STEP_TASKS: Record<ScreenKey, readonly StepTaskDef[]> = {
     },
     {
       id: "intake-screen",
-      title: "Screen exploration rows",
-      artifact: "Exploration checks",
+      title: "Screen for statistical risks",
+      artifact: "Screening findings",
       actor: "code",
       isDone: (state, stepDone) =>
         stepDone ||
@@ -396,6 +408,7 @@ const STEP_TASKS: Record<ScreenKey, readonly StepTaskDef[]> = {
     },
     {
       id: "roles-resolve",
+      isWaiting: (state) => rolesGateTask(state) === "roles-resolve",
       title: "Resolve rules, waivers & metadata",
       artifact: "Resolutions & waivers",
       actor: "steward",
@@ -412,6 +425,7 @@ const STEP_TASKS: Record<ScreenKey, readonly StepTaskDef[]> = {
     },
     {
       id: "roles-map",
+      isWaiting: (state) => rolesGateTask(state) === "roles-map",
       title: "Map research question to columns",
       artifact: "Question-to-data map",
       actor: "methodologist",
@@ -426,7 +440,7 @@ const STEP_TASKS: Record<ScreenKey, readonly StepTaskDef[]> = {
       title: "Assess role fitness & coverage gaps",
       artifact: "Fitness & power limits",
       actor: "methodologist",
-      isWaiting: (state) => state.gate?.screen === "roles",
+      isWaiting: (state) => rolesGateTask(state) === "roles-fitness",
       isDone: (state, stepDone) =>
         stepDone ||
         itemPassed(state, ["fitness", "pair_fitness", "gap_readings", "method_notes"]) ||
@@ -494,7 +508,9 @@ function DatasetStepTasks({
   const aheadOfCurrent = !ended && currentIndex >= 0 && selectedIndex > currentIndex;
 
   const stepItems = Object.values(state.items).filter((entry) => entry.screen === selectedScreen);
+  // the agents of the current step keep working after its items turn green
   const stepItemsPassed =
+    (ended || currentIndex > selectedIndex) &&
     stepItems.some((entry) => entry.state === "green") &&
     stepItems.every(({ state: checkState }) => checkState === "green" || checkState === "not_applicable");
   const stepDone =
@@ -537,12 +553,15 @@ function DatasetStepTasks({
       </p>
       <ol className="flex flex-col">
         {resolved.map(({ task, waiting, done, explicitlyActive }, i) => {
+          // the researcher's own task waits for them; it is never shown as the platform working on it
+          const yours = task.actor === "you" && mode !== "auto";
           const now =
-            explicitlyActive || (!hasExplicitActive && stepRunning && !aheadOfCurrent && i === firstPendingIndex);
+            !yours &&
+            (explicitlyActive || (!hasExplicitActive && stepRunning && !aheadOfCurrent && i === firstPendingIndex));
           const gateTask = waiting || Boolean(task.gate && mode !== "auto");
           const actorLabel =
             task.actor === "code"
-              ? "Code"
+              ? "Computed"
               : task.actor === "you"
                 ? mode === "auto"
                   ? "Platform"
@@ -574,7 +593,7 @@ function DatasetStepTasks({
                   "mt-0.5 grid size-[18px] place-items-center rounded-full border bg-card transition-colors",
                   done && "border-foreground bg-foreground text-background",
                   now && "border-2 border-sky-500",
-                  gateTask && !done && !now && !waiting && "border-amber-500 text-amber-600",
+                  gateTask && !done && !now && !waiting && "border-amber-500 text-amber-700",
                   waiting && "border-amber-500 bg-amber-500 text-white",
                 )}
               >
@@ -607,11 +626,14 @@ function DatasetStepTasks({
                     <span>You decide · Dataset waits</span>
                   ) : (
                     <>
-                      <span className={cn("font-medium", done || now ? actorClass : "text-muted-foreground")}>
+                      <span
+                        className={cn("font-medium", done || now ? actorClass : "text-muted-foreground")}
+                        title={task.actor === "code" ? "Run by the platform's code, no AI" : undefined}
+                      >
                         {actorLabel}
                       </span>
-                      {now && <span className="text-sky-600 dark:text-sky-400">· working</span>}
-                      <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/80">
+                      {now && <span className="text-sky-700 dark:text-sky-400">· working</span>}
+                      <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                         <FileText className="size-3" />
                         {task.artifact}
                       </span>
@@ -680,9 +702,9 @@ function DatasetChecksSummary({ state }: { state: DatasetState }) {
     <Collapsible className="rounded-xl bg-card ring-1 ring-foreground/10">
       <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2.5 text-left font-medium text-xs outline-none">
         <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-        Dataset quality checks
+        Stage checklist
         <span className="ml-auto font-mono text-[11px] text-muted-foreground">
-          {passed} of {items.length} checked
+          {passed} of {items.length} passed
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent>
@@ -742,7 +764,7 @@ export function DatasetNowCard({
   const resolvedEventActor = eventActor && (eventActor.role || eventActor.name === "You") ? eventActor : undefined;
   const waitingForAcceptance = selectedScreen === "review" && state.status === "COMPLETED" && mode !== "auto";
   const actor: DatasetActor = isCodeStep
-    ? { role: "code", name: "Code", initials: "{}" }
+    ? { role: "code", name: "Computed", initials: "{}" }
     : waitingForAcceptance
       ? { name: "You", initials: "You" }
       : (resolvedEventActor ?? fallbackActor);
@@ -791,7 +813,7 @@ export function DatasetNowCard({
             <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground">
               {isCodeStep ? (
                 <span className="rounded bg-muted px-1.5 py-px font-mono text-[10.5px] text-muted-foreground">
-                  Code · deterministic
+                  Computed · no AI
                 </span>
               ) : (
                 <>

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowDown, ArrowRight, Check, CircleCheck, FileText } from "lucide-react";
+import { ArrowDown, ArrowRight, Check, CircleAlert, CircleCheck, FileText } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
@@ -21,7 +21,6 @@ import {
   records,
   type ScreenKey,
   string,
-  words,
 } from "@/lib/run-stream/dataset-model";
 import type { RunSession } from "@/lib/run-stream/run-store";
 import { ApiError } from "@/types/api";
@@ -30,10 +29,9 @@ import { AgentAvatar, PulseDot } from "../run-bits";
 import { DatasetHandoff, WhyStopped } from "./decisions";
 import { DatasetSteps, type PipelineStageKey } from "./run-chrome";
 import { RunGate } from "./run-gate";
-import { Pane, Signal } from "./scene-ui";
-import { DatasetScene, EvidenceDialog } from "./scenes";
-import { publishedScreens, SCREEN_FLOW, SCREEN_PURPOSE, SCREENS, screenStatus } from "./screens";
-import { StepChecks } from "./step-evidence";
+import { Pane } from "./scene-ui";
+import { DatasetScene } from "./scenes";
+import { publishedScreens, reviewOpenPoints, SCREEN_FLOW, SCREEN_PURPOSE, SCREENS, screenStatus } from "./screens";
 import type { DatasetArtifacts } from "./use-artifacts";
 import { useDatasetArtifacts } from "./use-artifacts";
 import { useDatasetPreview } from "./use-dataset-preview";
@@ -118,24 +116,13 @@ function stepResult(screen: ScreenKey, state: DatasetState, artifacts: DatasetAr
     const rows = count(card.n_rows);
     const columns =
       count(card.n_columns) ?? (records(card.variables).length ? String(records(card.variables).length) : undefined);
-    const split = { ...record(card.split), ...record(snapshot.split) };
-    const exp = number(split.n_exploration) ?? number(record(split.parts).exploration);
-    const conf = number(split.n_confirmation) ?? number(record(split.parts).confirmation);
-    const res = number(split.n_reserve) ?? number(record(split.parts).reserve);
-    const splitSummary =
-      exp !== undefined && conf !== undefined
-        ? `split ${count(exp)}/${count(conf)}${res ? `/${count(res)}` : ""}`
-        : undefined;
+    // the split's parts are named in the summary below the header; bare numbers here would not say which is which
     const checks = records(record(snapshot.ida_summary).checks);
     const recordedChecks = checks.length ? checks : records(snapshot.data_checks);
-    const foundChecks = recordedChecks.filter((item) => item.result === "found").length;
-    const screeningSummary = recordedChecks.length
-      ? `${recordedChecks.length} checks${foundChecks ? ` · ${foundChecks} flagged` : ""}`
-      : undefined;
+    const screeningSummary = recordedChecks.length ? `${recordedChecks.length} checks run` : undefined;
     return (
-      [filename, rows && `${rows} rows`, columns && `${columns} cols`, splitSummary, screeningSummary]
-        .filter(Boolean)
-        .join(" · ") || undefined
+      [filename, rows && `${rows} rows`, columns && `${columns} cols`, screeningSummary].filter(Boolean).join(" · ") ||
+      undefined
     );
   }
   if (screen === "roles") {
@@ -156,12 +143,15 @@ function stepResult(screen: ScreenKey, state: DatasetState, artifacts: DatasetAr
     );
   }
   if (screen === "review") {
+    const open = reviewOpenPoints(state);
     const status =
-      state.review?.passed === true
-        ? "Review passed"
-        : state.review?.passed === false
-          ? "Findings returned"
-          : undefined;
+      open !== undefined
+        ? `${open} review ${open === 1 ? "point" : "points"} left open`
+        : state.review?.passed === true
+          ? "Review passed"
+          : state.review?.passed === false
+            ? "Findings returned"
+            : undefined;
     return (
       [status, state.status === "ACCEPTED" ? "accepted for handoff" : undefined].filter(Boolean).join(" · ") ||
       undefined
@@ -361,7 +351,8 @@ export function DatasetRun({
   );
   const trackState = walkingSteps ? presentedState : state;
   const view = selection ?? presentedScreen;
-  const status = screenStatus(presentedState, view, evidence, unavailable);
+  // a step the researcher picked shows where the run really is, not where the walk through it has reached
+  const status = screenStatus(selection !== null ? state : presentedState, view, evidence, unavailable);
   const index = SCREENS.findIndex((screen) => screen.key === view);
   const screen = SCREENS[index];
   const activeAsideStatus = state.gate?.screen === view ? "Needs you" : paused ? "Paused" : status;
@@ -401,11 +392,6 @@ export function DatasetRun({
     canAcceptDataset(state)
       ? `accept:${state.stageId}`
       : null;
-  const stepCheckCount = Object.values(state.items).filter((item) => item.screen === view).length;
-  const recordedOutputs = useMemo(
-    () => [...new Set(state.activity.filter((event) => event.screen === view).flatMap((event) => event.outputs ?? []))],
-    [state.activity, view],
-  );
   const workingStep = liveWork && status === "Working" && view === presentedScreen;
   const stepDone =
     view === "review"
@@ -414,6 +400,8 @@ export function DatasetRun({
   const [flowInput, plannedOutput] = SCREEN_FLOW[view];
   const flowOutput = view === "review" && state.status !== "ACCEPTED" ? "Data Card review" : plannedOutput;
   const takeaway = stepResult(view, state, artifacts);
+  // a review that left points open or returned findings is a result to read, not a plain pass
+  const takeawayWarns = view === "review" && (Boolean(reviewOpenPoints(state)) || state.review?.passed === false);
 
   useEffect(() => {
     if (lastAttempt.current === attemptKey) return;
@@ -658,7 +646,11 @@ export function DatasetRun({
                       animate={{ opacity: 1, y: 0 }}
                       className="mt-2 flex items-center gap-2 font-medium text-sm"
                     >
-                      <CircleCheck className="size-3.5 shrink-0 text-emerald-600" />
+                      {takeawayWarns ? (
+                        <CircleAlert className="size-3.5 shrink-0 text-amber-700" />
+                      ) : (
+                        <CircleCheck className="size-3.5 shrink-0 text-emerald-700" />
+                      )}
                       <span className="min-w-0 break-words">{takeaway}</span>
                     </motion.p>
                   )}
@@ -666,7 +658,7 @@ export function DatasetRun({
                 <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-3 sm:col-start-3 sm:justify-end sm:pt-0.5">
                   {screen.kind === "code" ? (
                     <span className="inline-flex h-6 items-center rounded-md bg-muted px-2 font-mono text-[11px] text-muted-foreground">
-                      Code
+                      Computed · no AI
                     </span>
                   ) : (
                     <ul className="flex pl-2" aria-label="Agents assigned to this step">
@@ -719,7 +711,7 @@ export function DatasetRun({
                   </AnimatePresence>
                 </div>
               </header>
-              {ready && <WhyStopped state={state} />}
+              {ready && <WhyStopped state={state} onOpen={gate ? openGate : undefined} />}
               {alongside.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-muted-foreground text-xs">Running alongside</span>
@@ -757,36 +749,7 @@ export function DatasetRun({
                   playScene={Boolean(enteredLiveRef.current && !failed && selection === null)}
                   playbackPaused={paused || Boolean(datasetPacing?.paused)}
                   onNavigate={onView}
-                  onOpenGate={gate ? openGate : undefined}
                 />
-              )}
-              {(stepCheckCount > 0 || recordedOutputs.length > 0) && (
-                <div className="mt-1 flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
-                  {stepCheckCount > 0 && (
-                    <EvidenceDialog
-                      title="Step checks"
-                      description="Recorded check outcomes and reasons for the selected Dataset step."
-                      actionLabel={`Open step checks · ${stepCheckCount}`}
-                    >
-                      <StepChecks screen={view} state={state} />
-                    </EvidenceDialog>
-                  )}
-                  {recordedOutputs.length > 0 && (
-                    <EvidenceDialog
-                      title="Recorded outputs"
-                      description="Artifacts and affected columns recorded for this Dataset step."
-                      actionLabel={`Recorded outputs · ${recordedOutputs.length}`}
-                    >
-                      <ul className="flex flex-wrap gap-2">
-                        {recordedOutputs.map((name) => (
-                          <li key={name}>
-                            <Signal tone="good">{words(name)}</Signal>
-                          </li>
-                        ))}
-                      </ul>
-                    </EvidenceDialog>
-                  )}
-                </div>
               )}
             </motion.div>
           </AnimatePresence>

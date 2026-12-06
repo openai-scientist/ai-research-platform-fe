@@ -2,8 +2,11 @@
 
 import { useCallback, useState } from "react";
 
+import { cn } from "cn";
 import { FileSpreadsheet } from "lucide-react";
+import { motion } from "motion/react";
 
+import { useIsLg } from "@/hooks/use-lg";
 import {
   type DatasetActivity,
   type DatasetState,
@@ -15,8 +18,9 @@ import {
 } from "@/lib/run-stream/dataset-model";
 
 import { Bone } from "../scenes/scene-ui";
-import { LiveProfileTable } from "./live-data-table";
-import { ScreeningScene } from "./screening-scene";
+import { IntakeSummary } from "./intake-summary";
+import { LiveProfileTable, type TableProgress } from "./live-data-table";
+import { type ScreeningProgress, ScreeningScene } from "./screening-scene";
 import type { DatasetArtifacts } from "./use-artifacts";
 import type { DatasetTablePreview } from "./use-dataset-preview";
 
@@ -45,6 +49,11 @@ export function DatasetIntake({
   const [screeningDone, setScreeningDone] = useState(() => !active || reducedMotion);
   const [replayEpoch, setReplayEpoch] = useState(0);
   const [selectedColumn, setSelectedColumn] = useState<{ name: string; at: number } | null>(null);
+  const [tableProgress, setTableProgress] = useState<TableProgress | null>(null);
+  const [screeningProgress, setScreeningProgress] = useState<ScreeningProgress | null>(null);
+  const [risksOpen, setRisksOpen] = useState(false);
+  const toggleRisks = useCallback(() => setRisksOpen((open) => !open), []);
+  const isLg = useIsLg();
 
   const handleInspectionStart = useCallback(() => {
     setTableDone(false);
@@ -74,34 +83,83 @@ export function DatasetIntake({
 
   if (hasPreview && preview?.data) {
     return (
-      <div className="min-w-0" data-intake-animating={intakeBusy ? "true" : undefined}>
-        <LiveProfileTable
-          preview={preview.data}
-          versionNumber={preview.versionNumber}
+      <div className="flex min-w-0 flex-col gap-4" data-intake-animating={intakeBusy ? "true" : undefined}>
+        <IntakeSummary
           artifacts={artifacts}
-          active={active}
-          paused={paused}
-          reducedMotion={reducedMotion}
-          stageId={state.stageId}
-          externalSelectColumn={selectedColumn}
-          onInspectionStart={handleInspectionStart}
-          onInspectionComplete={handleInspectionComplete}
-        >
-          <ScreeningScene
-            artifacts={artifacts}
-            events={events}
-            active={active}
-            paused={paused}
-            reducedMotion={reducedMotion}
-            stageId={state.stageId}
-            embedded
-            readyToRun={tableDone}
-            replayEpoch={replayEpoch}
-            follow={follow}
-            onSelectColumn={handleSelectColumnFromScreening}
-            onScreeningComplete={handleScreeningComplete}
-          />
-        </LiveProfileTable>
+          events={events}
+          table={tableProgress}
+          screening={screeningProgress}
+          tableDone={tableDone}
+          screeningDone={screeningDone}
+          onOpenRisks={() => setRisksOpen(true)}
+        />
+        <div className="flex min-w-0 max-lg:flex-col">
+          <div data-intake-table className="min-w-0 flex-1 scroll-mt-4 max-lg:w-full">
+            <LiveProfileTable
+              preview={preview.data}
+              versionNumber={preview.versionNumber}
+              artifacts={artifacts}
+              active={active}
+              paused={paused}
+              reducedMotion={reducedMotion}
+              stageId={state.stageId}
+              externalSelectColumn={selectedColumn}
+              onInspectionStart={handleInspectionStart}
+              onInspectionComplete={handleInspectionComplete}
+              onProgress={setTableProgress}
+              onOpenRisks={toggleRisks}
+              risksOpen={risksOpen}
+            />
+          </div>
+          {/* The risks open beside the table like a drawer; the list stays mounted so its checks keep streaming */}
+          <motion.div
+            data-intake-screening
+            aria-hidden={!risksOpen}
+            initial={false}
+            animate={
+              isLg
+                ? {
+                    width: risksOpen ? 380 : 0,
+                    height: "auto",
+                    marginLeft: risksOpen ? 16 : 0,
+                    marginTop: 0,
+                    opacity: risksOpen ? 1 : 0,
+                  }
+                : {
+                    width: "100%",
+                    height: risksOpen ? "auto" : 0,
+                    marginLeft: 0,
+                    marginTop: risksOpen ? 16 : 0,
+                    opacity: risksOpen ? 1 : 0,
+                  }
+            }
+            transition={{ duration: reducedMotion ? 0 : 0.3, ease: [0.16, 1, 0.3, 1] }}
+            className={cn(
+              "relative shrink-0 scroll-mt-4 overflow-hidden",
+              !isLg && "w-full",
+              !risksOpen && "pointer-events-none",
+            )}
+          >
+            {/* On wide screens the drawer takes the table's height and scrolls inside, so both columns end together */}
+            <div className={cn("p-px", isLg && "absolute inset-y-0 left-0 w-[380px] overflow-y-auto")}>
+              <ScreeningScene
+                artifacts={artifacts}
+                events={events}
+                active={active}
+                paused={paused}
+                reducedMotion={reducedMotion}
+                stageId={state.stageId}
+                readyToRun={tableDone}
+                replayEpoch={replayEpoch}
+                follow={follow && risksOpen}
+                onSelectColumn={handleSelectColumnFromScreening}
+                onScreeningComplete={handleScreeningComplete}
+                onProgress={setScreeningProgress}
+                onClose={() => setRisksOpen(false)}
+              />
+            </div>
+          </motion.div>
+        </div>
       </div>
     );
   }

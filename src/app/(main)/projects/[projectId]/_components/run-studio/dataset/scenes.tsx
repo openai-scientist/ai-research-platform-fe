@@ -425,7 +425,6 @@ export function DatasetScene({
   follow,
   playScene = false,
   playbackPaused = false,
-  onOpenGate,
 }: {
   screen: ScreenKey;
   state: DatasetState;
@@ -436,7 +435,6 @@ export function DatasetScene({
   playScene?: boolean;
   playbackPaused?: boolean;
   onNavigate?: (screen: ScreenKey) => void;
-  onOpenGate?: () => void;
 }) {
   const reveal = useRef<HTMLDivElement>(null);
   const reducedMotion = useReducedMotion();
@@ -705,37 +703,6 @@ export function DatasetScene({
         version={cursorVersion}
         clickKey={cursorClickKey}
       />
-      {waiting &&
-        state.gate &&
-        (() => {
-          const parsedGate = parseGatePrompt(state.gate.prompt);
-          return (
-            <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/8 px-4 py-3 text-sm">
-              <div className="min-w-0 flex-1">
-                <p className="font-medium text-amber-800 dark:text-amber-200">
-                  Waiting for your response
-                  {state.gate.header ? ` · ${state.gate.header}` : ""}
-                </p>
-                {parsedGate.preview && (
-                  <p className="mt-0.5 line-clamp-2 break-words text-muted-foreground text-xs leading-relaxed">
-                    {parsedGate.preview}
-                  </p>
-                )}
-                {parsedGate.bullets.length > 0 && (
-                  <p className="mt-1 text-muted-foreground text-xs">
-                    {parsedGate.bullets.length} review {parsedGate.bullets.length === 1 ? "note" : "notes"} in the
-                    decision panel
-                  </p>
-                )}
-              </div>
-              {onOpenGate && (
-                <Button size="sm" variant="outline" className="shrink-0" onClick={onOpenGate}>
-                  Review decision
-                </Button>
-              )}
-            </div>
-          );
-        })()}
       <div data-cursor="scene-primary" className="flex min-w-0 flex-col gap-4">
         {showScene ? (
           components[screen]
@@ -763,7 +730,9 @@ export function DatasetScene({
           </div>
         )}
       </div>
-      {decisionRows.length > 0 && (
+      {/* the decisions are in Activity as they happen; before the card is accepted, the run's assumptions are
+          read here with them */}
+      {screen === "review" && decisionRows.length > 0 && (
         <EvidenceDialog
           title="Decisions and assumptions"
           description="Researcher choices and recorded assumptions for this Dataset step."

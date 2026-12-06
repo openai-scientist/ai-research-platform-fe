@@ -94,7 +94,7 @@ function ScreenButton({
     >
       <span className="flex min-w-0 items-center gap-1">
         <span className={cn("min-w-0 truncate", selected ? "font-semibold" : "font-medium")}>{screen.label}</span>
-        {needsYou && <Flag aria-hidden className="ml-auto size-2.5 shrink-0 text-amber-600" />}
+        {needsYou && <Flag aria-hidden className="ml-auto size-2.5 shrink-0 text-amber-700" />}
         {depends && <ArrowRight aria-hidden className="ml-auto size-3 shrink-0 text-muted-foreground" />}
       </span>
       <StepTrackVisual tone={tone} selected={selected} animateWorking={liveWork && working} />
@@ -160,7 +160,7 @@ function PipelineStagePill({
       </span>
       {locked && <Lock aria-hidden />}
       {collapsedRunning && <PulseDot className="bg-sky-500" />}
-      {needsYou && <Flag aria-hidden className="text-amber-600" />}
+      {needsYou && <Flag aria-hidden className="text-amber-700" />}
       <span className="whitespace-nowrap">{label}</span>
       {locked && <span aria-hidden className="absolute inset-x-1 -bottom-1 border-b border-dashed border-current" />}
       {collapsedRunning && (
@@ -286,7 +286,7 @@ function PipelineStageTrack({
                             x: { duration: 0.3, ease: [0.16, 1, 0.3, 1] },
                           }
                     }
-                    className="flex h-full min-w-0 basis-0 items-center overflow-hidden"
+                    className="flex h-full min-w-0 basis-0 items-center overflow-hidden max-sm:min-w-max"
                   >
                     {steps}
                   </motion.div>
@@ -367,7 +367,7 @@ export function DatasetSteps({ state, view, onView, mode, evidence, unavailable,
               <ChevronDown data-icon="inline-end" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
+          <DropdownMenuContent align="start" className="w-max min-w-48">
             <DropdownMenuGroup>
               <DropdownMenuRadioGroup
                 value={view}
@@ -377,10 +377,10 @@ export function DatasetSteps({ state, view, onView, mode, evidence, unavailable,
                 }}
               >
                 {SCREENS.map((screen) => (
-                  <DropdownMenuRadioItem value={screen.key} key={screen.key}>
+                  <DropdownMenuRadioItem value={screen.key} key={screen.key} className="whitespace-nowrap">
                     {screen.label}
                     {screenStatus(state, screen.key, evidence, unavailable) === "Needs you" && (
-                      <Flag className="size-3 text-amber-600" aria-label="Needs you" />
+                      <Flag className="size-3 text-amber-700" aria-label="Needs you" />
                     )}
                   </DropdownMenuRadioItem>
                 ))}
@@ -454,6 +454,8 @@ function HypothesisSteps({
       key: plan.key,
       label: STAGE_SHORT[plan.stage],
       roundBadge,
+      // numbered under the Hypothesis stage, as 3.1 is under Experiment design
+      number: `2.${index + 1}`,
       fullLabel: `${STAGE_SHORT[plan.stage]}${roundBadge ? ` · ${roundBadge}` : ""}`,
       available: Boolean(stage),
       current: live,
@@ -477,7 +479,7 @@ function HypothesisSteps({
             disabled={!item.available}
             onClick={() => onView(item.key)}
             aria-current={item.selected ? "step" : undefined}
-            title={item.fullLabel}
+            title={`${item.number} ${item.fullLabel}`}
             className={cn(
               "flex h-full w-full min-w-0 cursor-pointer flex-col justify-center gap-1 rounded-sm px-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
               item.past || item.current || item.selected ? "text-foreground" : "text-muted-foreground",
@@ -485,6 +487,7 @@ function HypothesisSteps({
             )}
           >
             <span className="flex min-w-0 items-center gap-1">
+              <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{item.number}</span>
               {item.roundBadge && (
                 <span className="shrink-0 rounded bg-muted px-1 font-mono text-[9px] text-muted-foreground">
                   {item.roundBadge}
@@ -493,7 +496,7 @@ function HypothesisSteps({
               <span className="min-w-0 truncate">{item.label}</span>
               {item.gate && (
                 <Flag
-                  className={cn("ml-auto size-2.5 shrink-0", item.waiting ? "text-amber-600" : "text-muted-foreground")}
+                  className={cn("ml-auto size-2.5 shrink-0", item.waiting ? "text-amber-700" : "text-muted-foreground")}
                 />
               )}
             </span>
@@ -530,12 +533,10 @@ function HypothesisSteps({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="xs" variant="ghost" className="max-w-full">
-              <span className="shrink-0 font-mono">
-                {items.findIndex((item) => item.key === selected?.key) + 1}/{items.length} ·
-              </span>
+              <span className="shrink-0 font-mono">{selected?.number}</span>
               <span className="min-w-0 truncate">{selected?.fullLabel}</span>
               {selected?.gate && (
-                <Flag className={cn("size-3", selected.waiting ? "text-amber-600" : "text-muted-foreground")} />
+                <Flag className={cn("size-3", selected.waiting ? "text-amber-700" : "text-muted-foreground")} />
               )}
               <ChevronDown data-icon="inline-end" />
             </Button>
@@ -544,9 +545,10 @@ function HypothesisSteps({
             <DropdownMenuRadioGroup value={selected?.key ?? ""} onValueChange={onView}>
               {items.map((item) => (
                 <DropdownMenuRadioItem value={item.key} key={item.key} disabled={!item.available}>
+                  <span className="shrink-0 font-mono text-muted-foreground text-xs">{item.number}</span>
                   <span className="min-w-0 flex-1 truncate">{item.fullLabel}</span>
                   {item.gate && (
-                    <Flag className={cn("size-3", item.waiting ? "text-amber-600" : "text-muted-foreground")} />
+                    <Flag className={cn("size-3", item.waiting ? "text-amber-700" : "text-muted-foreground")} />
                   )}
                 </DropdownMenuRadioItem>
               ))}

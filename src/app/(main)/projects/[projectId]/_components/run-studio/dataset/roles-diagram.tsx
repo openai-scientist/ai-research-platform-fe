@@ -22,6 +22,8 @@ import { DataTable, Pane, Signal } from "./scene-ui";
 import { fitnessVerdictTone } from "./semantics";
 import type { DatasetArtifacts } from "./use-artifacts";
 
+/** How far right of the column of fields a fitness pair runs. */
+const PAIR_LANE = 44;
 const requirementWidth = 252;
 const fieldWidth = 300;
 const nodeHeight = 76;
@@ -102,10 +104,11 @@ function RelationshipLegend({ nodes, edges }: { nodes: { label: string; tone: st
 
 function roleTone(kind: string) {
   const value = kind.toLowerCase();
-  if (value.includes("exposure")) return "border-sky-500/40 bg-sky-500/10";
-  if (value.includes("outcome")) return "border-violet-500/40 bg-violet-500/10";
-  if (value.includes("covariate") || value.includes("adjust")) return "border-teal-500/40 bg-teal-500/10";
-  if (value.includes("population")) return "border-amber-500/40 bg-amber-500/10";
+  if (value.includes("exposure")) return "border-sky-600 bg-sky-50 dark:border-sky-400 dark:bg-sky-400/15";
+  if (value.includes("outcome")) return "border-violet-600 bg-violet-50 dark:border-violet-400 dark:bg-violet-400/15";
+  if (value.includes("covariate") || value.includes("adjust"))
+    return "border-teal-600 bg-teal-50 dark:border-teal-400 dark:bg-teal-400/15";
+  if (value.includes("population")) return "border-amber-600 bg-amber-50 dark:border-amber-400 dark:bg-amber-400/15";
   return "border-border bg-card";
 }
 
@@ -145,9 +148,9 @@ function RelationshipNode({
     >
       <div className="flex min-w-0 items-center justify-between gap-2">
         <span className="truncate font-semibold text-sm">{title}</span>
-        {tag && <span className="shrink-0 text-[10px] text-muted-foreground">{tag}</span>}
+        {tag && <span className="shrink-0 font-medium text-[10px] text-foreground/65">{tag}</span>}
       </div>
-      {detail && <span className="line-clamp-2 break-words text-muted-foreground text-xs">{detail}</span>}
+      {detail && <span className="line-clamp-2 break-words text-foreground/75 text-xs">{detail}</span>}
     </motion.div>
   );
 }
@@ -367,10 +370,11 @@ export function RolesDiagram({
   );
   const focusedRow = useMemo(
     () =>
-      compact && rows.length > 0
+      // the frame follows the row being drawn; once the map is drawn it shows the whole map
+      compact && isDrawing && rows.length > 0
         ? { x: reqX, y: startY + focusRowIndex * stepY, w: fldX + fldW - reqX, h: nodeH }
         : undefined,
-    [compact, fldW, fldX, focusRowIndex, nodeH, reqX, rows.length, startY, stepY],
+    [compact, fldW, fldX, focusRowIndex, isDrawing, nodeH, reqX, rows.length, startY, stepY],
   );
 
   const requirements = new Map(rows.map((row, index) => [row.id, { ...row, y: startY + index * stepY }]));
@@ -413,7 +417,8 @@ export function RolesDiagram({
     }
   }
 
-  const maxX = gaps.size > 0 ? gapX + fldW : fldX + fldW;
+  // a fitness pair runs around the right of the column of fields, so the frame keeps room for it and its label
+  const maxX = (gaps.size > 0 ? gapX + fldW : fldX + fldW) + (pairs.length > 0 ? PAIR_LANE + 48 : 0);
   const maxY = startY + Math.max(0, Math.max(rows.length, fields.size + gaps.size) - 1) * stepY + nodeH;
 
   // Invisible corner bounds anchors keep ReactFlow's fitView locked steady while nodes draw in one by one.
@@ -589,9 +594,13 @@ export function RolesDiagram({
         source: `field:${exposure}`,
         target: `field:${outcome}`,
         type: "link",
-        ...sides(source, target),
+        // both cards sit in the column of fields: the line leaves and enters by their right side and runs in the lane
+        // beside the column, so neither it nor its label crosses a card between them
+        ...(source.x === target.x ? { sourceHandle: "rs", targetHandle: "rt" } : sides(source, target)),
         data: {
-          label: "fitness pair · no causal claim",
+          label: "fitness pair",
+          step: source.x === target.x,
+          offset: PAIR_LANE,
           stroke: "stroke-sky-700",
           fill: "fill-sky-700",
           plain: true,
@@ -822,7 +831,7 @@ export function RolesDiagram({
               <PulseDot className="bg-sky-500" />
               Waiting for question-to-column relationships…
             </span>
-            <p className="max-w-sm text-muted-foreground/80 text-xs">
+            <p className="max-w-sm text-muted-foreground text-xs">
               Nodes and links will draw live here as the Methodologist maps your research question to dataset columns.
             </p>
           </div>

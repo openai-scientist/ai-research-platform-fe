@@ -33,6 +33,7 @@ import { AGENTS } from "../run-meta";
 import { Bone, PendingLines } from "../scenes/scene-ui";
 import { useSceneAutoPlay } from "../use-scene-auto-play";
 import { DataTable, Signal } from "./scene-ui";
+import { reviewOpenPoints } from "./screens";
 import { fitnessVerdictTone } from "./semantics";
 import type { DatasetArtifacts } from "./use-artifacts";
 
@@ -166,14 +167,19 @@ export function ReviewSummary({
     return true;
   });
   const priority = issues[0];
+  const openPoints = reviewOpenPoints(state);
   const reviewLabel =
-    state.review?.passed === true
-      ? "Approved"
-      : state.review?.passed === false
-        ? "Changes requested"
-        : state.status === "RUNNING"
-          ? "In progress"
-          : "Awaiting review";
+    openPoints !== undefined
+      ? `No blocking point · ${openPoints} left open`
+      : state.review?.passed === true
+        ? state.review.findings
+          ? `Passed · ${state.review.findings} ${state.review.findings === 1 ? "point" : "points"} raised`
+          : "Approved"
+        : state.review?.passed === false
+          ? "Changes requested"
+          : state.status === "RUNNING"
+            ? "In progress"
+            : "Awaiting review";
   const normalizedVerdict = suitability?.toLowerCase().replace(/[ -]+/g, "_");
   const handoffLabel =
     state.status === "ACCEPTED"
@@ -200,9 +206,13 @@ export function ReviewSummary({
   if (pendingReview) {
     nextAction = "Reviewer audits the assembled Data Card before unlocking handoff.";
   } else if (state.gate?.screen === "review") {
-    nextAction = "Answer the recorded review request using the existing gate control.";
+    nextAction = "Answer the stage review: accept the data card, or send it back with a note.";
   } else if (state.status === "ACCEPTED") {
     nextAction = "The reviewed Data Card handoff was accepted.";
+  } else if (openPoints !== undefined && state.status === "COMPLETED") {
+    nextAction = `Accept the stage to pass the Data Card to Hypothesis; the ${openPoints} open review ${
+      openPoints === 1 ? "point goes" : "points go"
+    } with it as recorded limits.`;
   } else if (state.review?.passed === false) {
     nextAction = "Address or respond to the returned review findings before handoff.";
   } else if (state.status === "RUNNING" && state.review?.passed === undefined) {
@@ -262,7 +272,15 @@ export function ReviewSummary({
           {pendingReview ? (
             <span className="font-mono text-[11px] text-muted-foreground">Awaiting audit…</span>
           ) : (
-            <Signal tone={state.review?.passed === true ? "good" : state.review?.passed === false ? "warn" : "normal"}>
+            <Signal
+              tone={
+                openPoints || state.review?.passed === false
+                  ? "warn"
+                  : state.review?.passed === true || openPoints === 0
+                    ? "good"
+                    : "normal"
+              }
+            >
               {reviewLabel}
             </Signal>
           )}
@@ -497,9 +515,11 @@ export function ReviewScene({
   const findings = records(artifacts.findings.findings);
   const answers = records(artifacts.revision.items);
   const review = state.review;
-  const vars = records(card.variables);
-  const dictionary = records(snapshot.dictionary);
-  const mapEntries = records(snapshot.question_map);
+  // records() builds new arrays: keep them as long as the artifact holds the same lists, so the rows and steps built
+  // from them stay the same objects and the playback below is not restarted by every render
+  const vars = useMemo(() => records(card.variables), [card.variables]);
+  const dictionary = useMemo(() => records(snapshot.dictionary), [snapshot.dictionary]);
+  const mapEntries = useMemo(() => records(snapshot.question_map), [snapshot.question_map]);
   const hasDataCard = hasRecordKeys(card) || dictionary.length > 0 || mapEntries.length > 0;
 
   const source = record(card.source);
@@ -512,9 +532,21 @@ export function ReviewScene({
   const splitRecord = { ...record(card.split), ...record(snapshot.split) };
   const expRows = number(splitRecord.n_exploration) ?? number(record(splitRecord.parts).exploration);
   const confRows = number(splitRecord.n_confirmation) ?? number(record(splitRecord.parts).confirmation);
-  const totalSplit = (expRows ?? 0) + (confRows ?? 0);
-  const expPct = totalSplit > 0 && expRows !== undefined ? Math.round((expRows / totalSplit) * 100) : null;
-  const confPct = totalSplit > 0 && confRows !== undefined ? 100 - (expPct ?? 0) : null;
+  const reserveRows = number(splitRecord.n_reserve) ?? number(record(splitRecord.parts).reserve) ?? 0;
+  // the reserve is part of the table too: shares are of every row the split drew, not of two parts
+  const totalSplit = (expRows ?? 0) + (confRows ?? 0) + reserveRows;
+  const share = (rows: number) => (totalSplit > 0 ? (rows / totalSplit) * 100 : 0);
+  const expPct = totalSplit > 0 && expRows !== undefined ? share(expRows) : null;
+  const confPct = totalSplit > 0 && confRows !== undefined ? share(confRows) : null;
+  const reservePct = share(reserveRows);
+  const splitText =
+    expRows !== undefined && confRows !== undefined
+      ? [
+          `${displayValue(expRows)} explore`,
+          `${displayValue(confRows)} confirm`,
+          ...(reserveRows > 0 ? [`${displayValue(reserveRows)} reserve`] : []),
+        ].join(" · ")
+      : null;
 
   // Question role groupings + column -> role lookup
   const roleGroups = useMemo(() => {
@@ -537,9 +569,10 @@ export function ReviewScene({
         exposures.push({ col, gap, note, req });
       } else if (kind.includes("outcome")) {
         outcomes.push({ col, gap, coverage, req });
-      } else {
+      } else if (/covariate|confounder|control/.test(kind)) {
         covariates.push({ col, gap, req });
       }
+      // a population row says who the question is about: it names no column the analysis adjusts for
     }
     return { columnRoles, exposures, outcomes, covariates };
   }, [mapEntries]);
@@ -551,13 +584,11 @@ export function ReviewScene({
       ["Columns", number(card.n_columns) === undefined ? undefined : displayValue(card.n_columns)],
       [
         expPct !== null && confPct !== null ? "Holdout split" : "Unit of observation",
-        expPct !== null && confPct !== null
-          ? `${expPct}% Explore · ${confPct}% Confirm`
-          : string(card.unit_of_observation),
+        expPct !== null && confPct !== null ? splitText : string(card.unit_of_observation),
       ],
     ] as const;
     return raw.flatMap(([label, value]) => (value ? [[label, value] as const] : []));
-  }, [card.n_columns, card.n_rows, card.unit_of_observation, confPct, expPct, source.filename]);
+  }, [card.n_columns, card.n_rows, card.unit_of_observation, confPct, expPct, source.filename, splitText]);
 
   const rows: DictionaryEntry[] = useMemo(() => {
     const base = dictionary.length
@@ -636,12 +667,13 @@ export function ReviewScene({
       const previewCols =
         mappedCols.length > 2
           ? `${mappedCols.slice(0, 2).join(", ")} +${mappedCols.length - 2} more`
-          : mappedCols.join(", ") || `${roleGroups.covariates.length} covariates`;
+          : mappedCols.join(", ") ||
+            `${roleGroups.covariates.length} ${roleGroups.covariates.length === 1 ? "covariate" : "covariates"}`;
       list.push({
         id: "covariates",
         category: "Covariates",
         summary: previewCols,
-        detail: `${mappedCols.length || roleGroups.covariates.length} candidate predictors`,
+        detail: `${mappedCols.length || roleGroups.covariates.length} candidate ${(mappedCols.length || roleGroups.covariates.length) === 1 ? "predictor" : "predictors"}`,
         slot: "slot-covariates",
         sectionAnchor: "dc-sec-question",
         flightLabel: `${mappedCols.length || roleGroups.covariates.length} covariates`,
@@ -653,10 +685,7 @@ export function ReviewScene({
       id: "profile",
       category: "Profile & split",
       summary: `${number(card.n_rows) !== undefined ? `${displayValue(card.n_rows)} rows` : title}${number(card.n_columns) !== undefined ? ` · ${displayValue(card.n_columns)} cols` : ""}`,
-      detail:
-        expPct !== null && confPct !== null
-          ? `Sealed ${expPct}% Explore / ${confPct}% Confirm`
-          : string(card.unit_of_observation),
+      detail: expPct !== null && confPct !== null ? `Sealed rows: ${splitText}` : string(card.unit_of_observation),
       slot: "slot-profile",
       sectionAnchor: "dc-sec-profile",
       flightLabel: number(card.n_rows) !== undefined ? `${displayValue(card.n_rows)} rows · sealed` : "Profile & split",
@@ -704,6 +733,7 @@ export function ReviewScene({
     roleGroups.outcomes,
     rows.length,
     title,
+    splitText,
   ]);
 
   // Build Reviewer's section-by-section audit steps immediately following assembly
@@ -790,6 +820,11 @@ export function ReviewScene({
   const activeAuditIdx = isAuditPhase ? stepIdx - componentRows.length : -1;
   const activeAuditStep = activeAuditIdx >= 0 ? auditSteps[activeAuditIdx] : undefined;
   const activeCompRow = isAssemblePhase ? componentRows[stepIdx] : undefined;
+  // The playback moves on step by step: it restarts when the step changes, not when a render rebuilds the same step.
+  const activeCompKey = activeCompRow?.id;
+  const activeAuditKey = activeAuditStep?.id;
+  const activeRef = useRef({ activeCompRow, activeAuditStep });
+  activeRef.current = { activeCompRow, activeAuditStep };
 
   const cursorAgent: AgentRole | null = isSettled ? null : isAuditPhase ? "reviewer" : "steward";
 
@@ -849,7 +884,8 @@ export function ReviewScene({
 
     const timers: number[] = [];
 
-    if (isAssemblePhase && activeCompRow) {
+    const { activeCompRow, activeAuditStep } = activeRef.current;
+    if (isAssemblePhase && activeCompKey && activeCompRow) {
       const rowCursorId = `comp-row-${activeCompRow.id}`;
       setCursorTarget(rowCursorId);
       scrollCardToAnchor(activeCompRow.sectionAnchor);
@@ -886,7 +922,7 @@ export function ReviewScene({
           setStepIdx((idx) => idx + 1);
         }, 1060),
       );
-    } else if (isAuditPhase && activeAuditStep) {
+    } else if (isAuditPhase && activeAuditKey && activeAuditStep) {
       setSendingId(null);
       scrollCardToAnchor(activeAuditStep.target);
       setCursorTarget(activeAuditStep.target);
@@ -908,8 +944,8 @@ export function ReviewScene({
       for (const t of timers) window.clearTimeout(t);
     };
   }, [
-    activeAuditStep,
-    activeCompRow,
+    activeAuditKey,
+    activeCompKey,
     hasDataCard,
     isAssemblePhase,
     isAuditPhase,
@@ -968,14 +1004,16 @@ export function ReviewScene({
   );
 
   // Section audit stamp flags
+  // the review audited every section when it ended with no blocking point, even with points left open
+  const cleared = review?.passed === true || reviewOpenPoints(state) !== undefined;
   const auditFlags = useMemo(() => {
     if (isSettled) {
       return {
-        questionAudited: review?.passed === true,
-        profileAudited: review?.passed === true,
-        dictAudited: review?.passed === true,
-        caveatsAudited: review?.passed === true,
-        signedOff: review?.passed === true,
+        questionAudited: cleared,
+        profileAudited: cleared,
+        dictAudited: cleared,
+        caveatsAudited: cleared,
+        signedOff: cleared,
       };
     }
     const passedIds = new Set<string>();
@@ -983,13 +1021,13 @@ export function ReviewScene({
       passedIds.add(auditSteps[i].id);
     }
     return {
-      questionAudited: review?.passed === true && passedIds.has("audit-question"),
-      profileAudited: review?.passed === true && passedIds.has("audit-profile"),
-      dictAudited: review?.passed === true && passedIds.has("audit-dict"),
-      caveatsAudited: review?.passed === true && passedIds.has("audit-caveats"),
-      signedOff: review?.passed === true && passedIds.has("audit-signoff"),
+      questionAudited: cleared && passedIds.has("audit-question"),
+      profileAudited: cleared && passedIds.has("audit-profile"),
+      dictAudited: cleared && passedIds.has("audit-dict"),
+      caveatsAudited: cleared && passedIds.has("audit-caveats"),
+      signedOff: cleared && passedIds.has("audit-signoff"),
     };
-  }, [activeAuditIdx, auditSteps, isSettled, review?.passed]);
+  }, [activeAuditIdx, auditSteps, cleared, isSettled]);
 
   const responseFor = (id: string) => answers.find((entry) => entry.finding_id === id);
   const hasResponses = findings.some((finding) => {
@@ -1230,15 +1268,17 @@ export function ReviewScene({
               <div className="flex min-w-0 items-center gap-2">
                 <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <h3 className="truncate font-semibold text-sm">
-                  {review?.passed === false
-                    ? "Data Card · Changes requested"
-                    : auditFlags.signedOff
-                      ? "Reviewed Data Card"
-                      : isSettled
-                        ? "Data Card · Review pending"
-                        : isAuditPhase
-                          ? "Auditing Data Card"
-                          : "Assembling Data Card"}
+                  {reviewOpenPoints(state) !== undefined
+                    ? `Data Card · ${reviewOpenPoints(state)} review ${reviewOpenPoints(state) === 1 ? "point" : "points"} open`
+                    : review?.passed === false
+                      ? "Data Card · Changes requested"
+                      : auditFlags.signedOff
+                        ? "Reviewed Data Card"
+                        : isSettled
+                          ? "Data Card · Review pending"
+                          : isAuditPhase
+                            ? "Auditing Data Card"
+                            : "Assembling Data Card"}
                 </h3>
               </div>
 
@@ -1403,13 +1443,32 @@ export function ReviewScene({
                               >
                                 {roleGroups.exposures[0]?.gap ? "Exposure · Gap" : "Exposure"}
                               </span>
-                              <b className="truncate font-mono text-[11.5px] text-foreground">
-                                {roleGroups.exposures.flatMap((e) => (e.col ? [e.col] : [])).join(", ") ||
-                                  (roleGroups.exposures[0]?.req ?? "Procedural")}
-                              </b>
-                              <span className="line-clamp-1 text-[10.5px] text-muted-foreground">
-                                {roleGroups.exposures[0]?.gap ? "Analysis procedure" : "Mapped column"}
-                              </span>
+                              {/* one line per mapped column, so a second exposure is not cut off */}
+                              {(() => {
+                                const cols = roleGroups.exposures.flatMap((e) => (e.col ? [e.col] : []));
+                                return (
+                                  <>
+                                    {(cols.length ? cols : [roleGroups.exposures[0]?.req ?? "Procedural"]).map(
+                                      (col) => (
+                                        <b
+                                          key={col}
+                                          title={col}
+                                          className="line-clamp-2 break-words font-mono text-[11.5px] text-foreground"
+                                        >
+                                          {col}
+                                        </b>
+                                      ),
+                                    )}
+                                    <span className="line-clamp-1 text-[10.5px] text-muted-foreground">
+                                      {roleGroups.exposures[0]?.gap
+                                        ? "Analysis procedure"
+                                        : cols.length > 1
+                                          ? "Mapped columns"
+                                          : "Mapped column"}
+                                    </span>
+                                  </>
+                                );
+                              })()}
                             </motion.div>
                           ) : (
                             <Bone active={false} className="h-8 w-full" />
@@ -1441,7 +1500,7 @@ export function ReviewScene({
                               >
                                 Outcome
                               </span>
-                              <b className="truncate font-mono text-[11.5px] text-foreground">
+                              <b className="line-clamp-2 break-words font-mono text-[11.5px] text-foreground">
                                 {roleGroups.outcomes.flatMap((o) => (o.col ? [o.col] : [])).join(", ") || "Outcome"}
                               </b>
                               <span className="line-clamp-1 text-[10.5px] text-muted-foreground">
@@ -1483,7 +1542,10 @@ export function ReviewScene({
                               <b className="truncate font-semibold text-[11.5px] text-foreground">
                                 {roleGroups.covariates.flatMap((c) => (c.col ? [c.col] : [])).length ||
                                   roleGroups.covariates.length}{" "}
-                                columns
+                                {(roleGroups.covariates.flatMap((c) => (c.col ? [c.col] : [])).length ||
+                                  roleGroups.covariates.length) === 1
+                                  ? "column"
+                                  : "columns"}
                               </b>
                               <span className="line-clamp-1 text-[10.5px] text-muted-foreground">
                                 Candidate predictors
@@ -1549,6 +1611,9 @@ export function ReviewScene({
                       <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
                         <span className="bg-teal-500" style={{ width: `${expPct}%` }} />
                         <span className="bg-violet-500" style={{ width: `${confPct}%` }} />
+                        {reservePct > 0 && (
+                          <span className="bg-muted-foreground/40" style={{ width: `${reservePct}%` }} />
+                        )}
                       </div>
                     )}
                   </motion.div>

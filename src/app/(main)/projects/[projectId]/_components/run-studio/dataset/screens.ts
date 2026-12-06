@@ -17,7 +17,7 @@ export const SCREENS = [
   {
     key: "intake",
     label: "Dataset intake",
-    title: "Inspect dataset & screen exploration rows",
+    title: "Inspect dataset & screen for risks",
     kind: "code",
     primaryRole: "code",
     cast: ["code"],
@@ -68,7 +68,7 @@ export function screenCast(screen: ScreenKey): readonly AgentRole[] {
 
 export const SCREEN_PURPOSE: Record<ScreenKey, string> = {
   intake:
-    "Code profiles the CSV, marks missing cells, seals the row split, and screens the exploration rows for statistical risks.",
+    "The platform's code, with no AI, profiles the CSV, marks missing cells, seals the row split, and screens the table for statistical risks.",
   roles:
     "Agents debate open quality checks and cleaning decisions on the left while mapping question roles to dataset columns on the right.",
   review:
@@ -98,6 +98,15 @@ const agentRole = (value?: string): AgentRole | undefined => {
   );
 };
 
+const MEANING_PARTS = new Set([
+  "meaning",
+  "table_model",
+  "profile_quality",
+  "dictionary",
+  "question_map",
+  "research_leads",
+]);
+
 export function datasetActor(event: DatasetActivity): DatasetActor {
   const rawActor = event.actor?.trim().toLowerCase();
   const rawAgent = event.agent?.trim().toLowerCase();
@@ -114,6 +123,12 @@ export function datasetActor(event: DatasetActivity): DatasetActor {
     rawAgent?.includes("review")
   ) {
     return { role: "reviewer", name: AGENTS.reviewer.name, initials: AGENTS.reviewer.initials };
+  }
+  // The stage names a work agent "repair-<part>": the part it works on, not a repair of values. The parts
+  // about what the columns mean belong to the Methodologist; the checks and the cleaning to the Steward.
+  const part = rawAgent?.startsWith("repair-") ? rawAgent.slice("repair-".length) : undefined;
+  if (part && MEANING_PARTS.has(part)) {
+    return { role: "methodologist", name: AGENTS.methodologist.name, initials: AGENTS.methodologist.initials };
   }
   if (rawAgent?.includes("repair") || rawAgent?.includes("clean")) {
     return { role: "steward", name: AGENTS.steward.name, initials: AGENTS.steward.initials };
@@ -189,6 +204,13 @@ export function publishedScreens({ card, snapshot, story, findings }: DatasetArt
   return screens;
 }
 
+/** Review points left open at hand-off: the review ended with no point that blocks the hand-off, yet
+ * the stage reports points nobody resolved (they go on as recorded limits). Undefined otherwise. */
+export function reviewOpenPoints(state: DatasetState): number | undefined {
+  const review = state.review;
+  return review?.passed === false && review.blocking === 0 ? (review.findings ?? 0) : undefined;
+}
+
 export function screenStatus(
   state: DatasetState,
   screen: ScreenKey,
@@ -214,7 +236,10 @@ export function screenStatus(
     return "Working";
   }
 
+  // Passed items close a screen only once the run has moved past it: the agents of the current screen keep
+  // working after its items turn green.
   const itemsPassed =
+    (ended || currentIndex > screenIndex) &&
     items.some((item) => item.state === "green") &&
     items.every(({ state: itemState }) => itemState === "green" || itemState === "not_applicable");
   if (state.completedScreens[screen] || (ended && (items.length > 0 || state.startedScreens[screen])) || itemsPassed)

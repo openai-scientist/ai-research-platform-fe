@@ -1,35 +1,39 @@
 import { useState } from "react";
 
-import { ArrowRight, Flag } from "lucide-react";
+import { Flag } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FieldLabel } from "@/components/ui/field";
-import { type DatasetState, words } from "@/lib/run-stream/dataset-model";
+import type { DatasetState } from "@/lib/run-stream/dataset-model";
 
 import { GateFrame } from "../gate-frame";
 import { SCREENS } from "./screens";
 
-export function WhyStopped({ state }: { state: DatasetState }) {
+/** The decision the run waits on, in one line under the step header; the answer panel holds the rest. */
+export function WhyStopped({ state, onOpen }: { state: DatasetState; onOpen?: () => void }) {
   const gate = state.gate;
   if (!gate) return null;
-  const decision = state.decisions.find((item) => item.id === gate?.id);
-  const title = gate?.header ?? SCREENS.find((step) => step.key === (gate?.screen ?? "review"))?.label;
+  const title = gate.header ?? SCREENS.find((step) => step.key === gate.screen)?.label ?? "Decision";
+  const ask =
+    gate.prompt
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean)
+      ?.replace(/^Decision:\s*/i, "")
+      .replace(/\s*The data shows:.*$/i, "") ?? "";
   return (
-    <div className="flex min-w-0 items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">
-      <Flag className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
-      <div className="min-w-0 break-words">
-        <b>Why we stopped</b> · {title}
-        {gate?.action && <p className="text-muted-foreground">{words(gate.action)}</p>}
-        {gate && decision?.reason && decision.reason !== gate.prompt && (
-          <p className="text-muted-foreground">{decision.reason}</p>
-        )}
-        {gate && decision?.blocked && (
-          <p className="flex items-start gap-1">
-            <ArrowRight className="mt-0.5 size-3.5 shrink-0" /> Waiting for this answer · {decision.blocked}
-          </p>
-        )}
-      </div>
+    <div className="flex min-w-0 items-center gap-2 border-amber-500 border-l-2 py-0.5 pl-2.5 text-sm">
+      <Flag className="size-3.5 shrink-0 text-amber-700" aria-hidden />
+      <p className="min-w-0 flex-1 truncate">
+        <span className="font-medium">Waiting for you · {title}</span>
+        {ask && <span className="text-muted-foreground"> — {ask}</span>}
+      </p>
+      {onOpen && (
+        <Button size="xs" variant="outline" className="shrink-0" onClick={onOpen}>
+          Answer
+        </Button>
+      )}
     </div>
   );
 }
