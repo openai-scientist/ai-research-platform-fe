@@ -23,7 +23,7 @@ import { AgentAvatar, AgentCursor } from "../run-bits";
 import { AGENTS, shortCite } from "../run-meta";
 import { useReveal, useWorkspace } from "../workspace-context";
 import { useLogosHypothesisArtifacts } from "./logos-hypothesis-artifacts";
-import { Pane, Placeholder, TypeText } from "./scene-ui";
+import { Bone, BoneRows, Bones, FrameSlot, Pane, TypeText } from "./scene-ui";
 import { fmt, plural, StepSummary, type SummaryTile, scrollTo, useStep } from "./step-summary";
 
 const CERTAINTY_META: Record<string, { label: string; className: string }> = {
@@ -548,6 +548,9 @@ export function SynthesizeScene({
   const showOverview = Boolean(data.overview && !overviewRepeatsClusters(data.overview, data.clusters));
   const showBrief = Boolean(!showOverview && resolvedBrief && !overviewRepeatsClusters(resolvedBrief, data.clusters));
 
+  // the gaps are found once the cards are grouped and the field is summed up
+  const gapsNow = !step.gate && data.clusters.length > 0 && (Boolean(data.overview) || resolvedBrief !== "");
+
   let target: string | null = data.clusters.length ? `cluster:${data.clusters[data.clusters.length - 1].id}` : null;
   if (showOverview) target = "overview";
   if (tension) target = "tension";
@@ -578,6 +581,27 @@ export function SynthesizeScene({
               : `All ${cards.length} cards sorted into ${data.clusters.length} schools of thought. Grouped by approach, not listed paper by paper.`}
           </motion.p>
         ) : null}
+        {live && !data.clusters.length && (
+          <FrameSlot
+            title="Schools of thought"
+            purpose="The cards grouped by what they claim and how they show it, each group with how sure the field is."
+            now={!step.gate}
+          >
+            <div className="grid gap-3 md:grid-cols-2">
+              {[0, 1].map((i) => (
+                <div key={i} className="flex flex-col gap-2.5 rounded-lg bg-muted/30 p-3 ring-1 ring-foreground/5">
+                  <Bone active={!step.gate} delay={i * 0.2} className="h-3 w-1/2" />
+                  <Bones n={2} active={!step.gate} last="w-3/4" />
+                  <span className="flex gap-1.5">
+                    {["w-16", "w-20", "w-14"].map((w, k) => (
+                      <Bone key={w} active={!step.gate} delay={k * 0.1} className={cn("h-5", w)} />
+                    ))}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </FrameSlot>
+        )}
         {data.clusters.length > 0 && (
           <div data-synth-clusters="" className="grid scroll-mt-4 gap-3 md:grid-cols-2">
             {data.clusters.map((cluster) => {
@@ -717,8 +741,16 @@ export function SynthesizeScene({
         </Pane>
       ) : (
         !data.overview &&
-        data.clusters.length > 0 &&
-        live && <Placeholder>Then the field is summed up in one paragraph</Placeholder>
+        live && (
+          <FrameSlot
+            title="The field at a glance"
+            purpose="One paragraph on what the cards agree on, written once they are grouped."
+            now={!step.gate && data.clusters.length > 0}
+            wait="After the grouping"
+          >
+            <Bones n={4} active={!step.gate && data.clusters.length > 0} last="w-1/2" />
+          </FrameSlot>
+        )
       )}
 
       <div
@@ -1085,10 +1117,15 @@ export function SynthesizeScene({
               </p>
             )}
           </Pane>
-        ) : live && !data.activities.length && !data.checks.length ? (
-          <p className="text-xs text-muted-foreground">
-            Gap ranking will appear when the available evidence is assessed.
-          </p>
+        ) : live ? (
+          <FrameSlot
+            title="Research gaps"
+            purpose="What the cards leave open, each traced to the limitations behind it and ranked for your question."
+            now={gapsNow}
+            wait="After the overview"
+          >
+            <BoneRows rows={3} columns={2} active={gapsNow} />
+          </FrameSlot>
         ) : null}
       </div>
       <AgentCursor

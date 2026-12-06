@@ -309,6 +309,9 @@ function ReadSummary({ data, waiting, live }: { data: ReadContent; waiting: numb
   );
 }
 
+/** How many kept papers stand as card frames while a harness run reads them. */
+const HARNESS_FRAMES = 6;
+
 /** A shortlisted paper whose card is still being read, in the place its card will take. */
 function PendingCard({
   paper,
@@ -316,7 +319,7 @@ function PendingCard({
   active,
   wide,
 }: {
-  paper: ShortlistPaper;
+  paper: Pick<ShortlistPaper, "citation">;
   index: number;
   active: boolean;
   wide: boolean;
@@ -437,6 +440,32 @@ export function ReadScene({
               )}
             </div>
           </Pane>
+        )}
+        {/* the card each kept paper becomes, in the place it will take, while the papers are read */}
+        {live && !artifactsReady && (
+          <div className="flex flex-col gap-2">
+            <div className="grid min-w-0 gap-3 md:grid-cols-2 2xl:grid-cols-3">
+              {(shortlist.length ? shortlist.slice(0, HARNESS_FRAMES) : []).map((paper, i) => (
+                <PendingCard key={paper.id} paper={paper} index={i} active={i < 2} wide={false} />
+              ))}
+              {!shortlist.length &&
+                Array.from({ length: 2 }, (_, i) => (
+                  <PendingCard
+                    // biome-ignore lint/suspicious/noArrayIndexKey: placeholder cards have no ids
+                    key={i}
+                    paper={{ citation: "A kept paper" }}
+                    index={i}
+                    active={i === 0}
+                    wide={false}
+                  />
+                ))}
+            </div>
+            {shortlist.length > HARNESS_FRAMES && (
+              <p className="text-center text-muted-foreground text-xs">
+                and {shortlist.length - HARNESS_FRAMES} more kept papers, each read into a card the same way
+              </p>
+            )}
+          </div>
         )}
         {artifactsReady && (
           <LogosEvidenceCards

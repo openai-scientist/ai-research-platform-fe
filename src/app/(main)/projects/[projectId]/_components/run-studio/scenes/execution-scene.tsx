@@ -74,7 +74,7 @@ import {
   VerdictBadge,
   variantOf,
 } from "./execution-visuals";
-import { PendingLines, Placeholder, TypeText, useTyping } from "./scene-ui";
+import { Bone, Bones, PendingLines, Placeholder, TypeText, useTyping } from "./scene-ui";
 import {
   FlatSection,
   FlowStepper,
@@ -320,15 +320,61 @@ function executionStepStatus(
   };
 }
 
-function PendingStream({ label }: { label: string }) {
+/** A part of the step before its data comes: what it is doing now, then one row per hypothesis with the fields the
+ * part will fill, so its shape is there from the start. */
+function PendingStream({
+  label,
+  hypotheses = [],
+  fields,
+}: {
+  label: string;
+  hypotheses?: { id: string; statement?: string | null }[];
+  fields: string[];
+}) {
+  const rows = hypotheses.length
+    ? hypotheses
+    : Array.from({ length: 2 }, (_, i) => ({ id: `H${i + 1}`, statement: null }));
   return (
-    <div role="status" aria-label={label} className="flex min-w-0 flex-col gap-3 rounded-xl bg-muted/35 p-4">
+    <div role="status" aria-label={label} className="flex min-w-0 flex-col gap-3">
       <div className="flex items-center gap-2 text-muted-foreground text-xs">
         <span aria-hidden className="size-2 shrink-0 rounded-full bg-sky-500 motion-safe:animate-pulse" />
         <span>{label}</span>
       </div>
       <RunningBar active accent="sky" />
-      <PendingLines lines={3} />
+      <ol className="grid min-w-0 gap-3">
+        {rows.map((row, i) => (
+          <li
+            key={row.id}
+            className="flex min-w-0 flex-col gap-3 rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-xs"
+          >
+            <div className="flex items-start gap-2.5">
+              <span className="mt-0.5 inline-flex h-5 shrink-0 items-center rounded-md bg-primary px-1.5 font-mono font-semibold text-[11px] text-primary-foreground">
+                {row.id}
+              </span>
+              {row.statement ? (
+                <p className="max-w-[80ch] text-pretty font-serif text-foreground/80 text-sm leading-relaxed">
+                  {row.statement}
+                </p>
+              ) : (
+                <Bones n={2} active={i === 0} last="w-3/5" className="flex-1" />
+              )}
+            </div>
+            <dl
+              className="grid gap-x-6 gap-y-2.5 border-border border-t pt-3 sm:pl-9"
+              style={{ gridTemplateColumns: `repeat(${fields.length}, minmax(0, 1fr))` }}
+            >
+              {fields.map((field, k) => (
+                <div key={field} className="min-w-0">
+                  <dt className="text-[11px] text-muted-foreground">{field}</dt>
+                  <dd>
+                    <Bone active={i === 0} delay={k * 0.12} className="mt-1.5 w-4/5" />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -588,7 +634,10 @@ function VerifyPlan({
             })}
           </ol>
         ) : model.loading ? (
-          <PendingStream label="Loading the locked plan…" />
+          <PendingStream
+            label="Loading the locked plan…"
+            fields={["Main test", "Checks of the answer", "Decision rule"]}
+          />
         ) : (
           <Placeholder icon={<FlaskConical className="size-4" />}>
             The plan has not been shared with this run yet.
@@ -691,7 +740,11 @@ function AnalysisPrograms({ model, live }: { model: ExecutionModel; live: boolea
           <SealedBoard model={model} cells={cells} variants={variants} />
         </section>
       ) : model.loading || live ? (
-        <PendingStream label="Starting the locked analyses…" />
+        <PendingStream
+          label="Starting the locked analyses…"
+          hypotheses={model.hypotheses}
+          fields={["Main test", "Checks of the answer", "Sealed"]}
+        />
       ) : (
         <Placeholder icon={<FlaskConical className="size-4" />}>The plan lists no analysis to run.</Placeholder>
       )}
@@ -994,7 +1047,11 @@ function CheckEvidence({ model, live }: { model: ExecutionModel; live: boolean }
           )}
         </div>
       ) : model.loading || live ? (
-        <PendingStream label="Loading the released evidence…" />
+        <PendingStream
+          label="Loading the released evidence…"
+          hypotheses={model.hypotheses}
+          fields={["Estimate", "95% interval", "Verdict"]}
+        />
       ) : (
         <Placeholder icon={<ShieldCheck className="size-4" />}>
           The results are open, but no evidence record has been published yet.
@@ -1608,7 +1665,11 @@ function ExploreTree({
 
   if (!treeNodes.length) {
     return model.loading || live ? (
-      <PendingStream label="Exploring analysis branches…" />
+      <PendingStream
+        label="Exploring analysis branches…"
+        hypotheses={model.hypotheses}
+        fields={["Branch", "Estimate", "Kept"]}
+      />
     ) : (
       <Placeholder icon={<GitBranch className="size-4" />}>
         No exploration nodes or saved research tree are available for this attempt.

@@ -268,22 +268,149 @@ export function PendingLines({ lines = 2, className }: { lines?: number; classNa
   return (
     <span aria-hidden className={cn("flex flex-col gap-1.5 py-1", className)}>
       {Array.from({ length: lines }, (_, i) => (
-        <span
+        <Bone
+          // biome-ignore lint/suspicious/noArrayIndexKey: placeholder bars never reorder
           key={i}
-          className={cn("h-2.5 animate-pulse rounded-full bg-muted", i === lines - 1 ? "w-2/5" : "w-full")}
+          active
+          className={i === lines - 1 ? "w-2/5" : "w-full"}
+          delay={i * 0.12}
         />
       ))}
     </span>
   );
 }
 
-/** A bar holding the place of a value still to come; it pulses only while that part is being worked on. */
-export function Bone({ active, className }: { active: boolean; className?: string }) {
+/** A bar holding the place of a value still to come; a light sweeps across it only while that part is being worked
+ * on, and it stays still under reduced motion. */
+export function Bone({ active, className, delay = 0 }: { active: boolean; className?: string; delay?: number }) {
   return (
     <span
       aria-hidden
-      className={cn("block h-2.5 rounded-full bg-muted", active && "motion-safe:animate-pulse", className)}
-    />
+      className={cn(
+        "relative block h-2.5 overflow-hidden rounded-full bg-foreground/[0.07] dark:bg-foreground/10",
+        className,
+      )}
+    >
+      {active && (
+        <motion.span
+          className="absolute inset-y-0 left-0 w-1/2 bg-linear-to-r from-transparent via-foreground/12 to-transparent motion-reduce:hidden"
+          animate={{ x: ["-100%", "220%"] }}
+          transition={{ duration: 1.5, ease: "linear", repeat: Number.POSITIVE_INFINITY, delay }}
+        />
+      )}
+    </span>
+  );
+}
+
+const BONE_WIDTHS = ["w-full", "w-11/12", "w-4/5", "w-5/6"];
+
+/** Bars of about the height of the text to come, the last one short. */
+export function Bones({
+  n,
+  active,
+  last = "w-2/5",
+  className,
+}: {
+  n: number;
+  active: boolean;
+  last?: string;
+  className?: string;
+}) {
+  return (
+    <span aria-hidden className={cn("flex flex-col gap-2 py-1", className)}>
+      {Array.from({ length: n }, (_, i) => (
+        <Bone
+          // biome-ignore lint/suspicious/noArrayIndexKey: placeholder bars never reorder
+          key={i}
+          active={active}
+          delay={i * 0.12}
+          className={i === n - 1 && n > 1 ? last : BONE_WIDTHS[i % BONE_WIDTHS.length]}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** Rows of a table still to come: one bar per column, so the table's shape is there before its values. */
+export function BoneRows({
+  rows,
+  columns,
+  active,
+  className,
+}: {
+  rows: number;
+  columns: number;
+  active: boolean;
+  className?: string;
+}) {
+  return (
+    <span aria-hidden className={cn("flex flex-col divide-y divide-border/60", className)}>
+      {Array.from({ length: rows }, (_, r) => (
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: placeholder rows never reorder
+          key={r}
+          className="grid items-center gap-3 py-2.5"
+          style={{ gridTemplateColumns: `minmax(0,2fr) repeat(${Math.max(0, columns - 1)}, minmax(0,1fr))` }}
+        >
+          {Array.from({ length: columns }, (_, c) => (
+            <Bone
+              // biome-ignore lint/suspicious/noArrayIndexKey: placeholder cells never reorder
+              key={c}
+              active={active}
+              delay={(r + c) * 0.08}
+              className={c === 0 ? BONE_WIDTHS[r % BONE_WIDTHS.length] : "ml-auto w-3/5"}
+            />
+          ))}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** Where one part of a step's output will stand, before it is written: its title and what it holds, whether it is
+ * being worked on now or waits its turn, and bars of its shape. The part's own view replaces it once its data comes. */
+export function FrameSlot({
+  title,
+  purpose,
+  now,
+  wait = "Next",
+  children,
+  className,
+}: {
+  title: ReactNode;
+  purpose?: ReactNode;
+  /** The part is being worked on now: its bars sweep and its state says so. */
+  now: boolean;
+  /** What the state says while the part waits its turn. */
+  wait?: string;
+  /** Bars in the part's shape; three plain bars by default. */
+  children?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section
+      className={cn(
+        "flex min-w-0 flex-col gap-2.5 rounded-xl bg-card p-4 text-card-foreground ring-1 ring-foreground/10",
+        className,
+      )}
+    >
+      <header className="flex flex-wrap items-start gap-x-2 gap-y-1">
+        <div className="min-w-0 flex-1 basis-48">
+          <b className="font-semibold text-sm">{title}</b>
+          {purpose && <p className="text-pretty text-muted-foreground text-xs leading-snug">{purpose}</p>}
+        </div>
+        <span
+          className={cn(
+            "ml-auto inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full px-2 font-medium text-[11px]",
+            now ? "bg-sky-500/12 text-sky-700 dark:text-sky-300" : "bg-muted text-muted-foreground",
+          )}
+        >
+          {now && <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />}
+          {now ? "Working on it" : wait}
+        </span>
+      </header>
+      {children ?? <Bones n={3} active={now} />}
+    </section>
   );
 }
 
