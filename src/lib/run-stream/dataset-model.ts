@@ -27,7 +27,19 @@ export type DatasetGate = {
   selection?: { key: string; ids: string[] };
   researcherDecision?: boolean;
   blocks?: string[];
+  /** The times a timing question asks about, carried whole beside its (cut) words. */
+  times?: ColumnTimes;
 };
+export type ColumnTime = {
+  column: string;
+  tier: "before" | "concurrent" | "after" | "unknown";
+  /** "the outcome" when the column is the outcome of the question. */
+  end?: string;
+  quote?: string;
+  locator?: string;
+  agrees: boolean;
+};
+export type ColumnTimes = { reference?: string; rows: ColumnTime[] };
 export type DatasetDecision = {
   id: string;
   title: string;
@@ -254,7 +266,31 @@ export function readDatasetGate(value: unknown, screen: ScreenKey, step?: string
       return id ? [{ id, label: string(option.label) ?? id, description: string(option.description) }] : [];
     }),
     selection: readSelection(row.selection),
+    times: readTimes(row.data),
   };
+}
+
+const TIERS = new Set(["before", "concurrent", "after", "unknown"]);
+
+function readTimes(value: unknown): ColumnTimes | undefined {
+  const data = record(value);
+  if (data.kind !== "column_time") return undefined;
+  const rows = records(data.rows).flatMap((row): ColumnTime[] => {
+    const column = string(row.column);
+    const tier = string(row.tier);
+    if (!column || !tier || !TIERS.has(tier)) return [];
+    return [
+      {
+        column,
+        tier: tier as ColumnTime["tier"],
+        end: string(row.end),
+        quote: string(row.quote),
+        locator: string(row.locator),
+        agrees: row.agrees === true,
+      },
+    ];
+  });
+  return rows.length ? { reference: string(data.reference), rows } : undefined;
 }
 
 function readSelection(value: unknown): DatasetGate["selection"] {

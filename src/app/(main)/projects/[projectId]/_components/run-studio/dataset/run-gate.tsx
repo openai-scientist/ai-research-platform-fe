@@ -19,7 +19,7 @@ import {
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import type { StageGateAnswer } from "@/lib/api/services/fetch-runs";
-import type { DatasetGate } from "@/lib/run-stream/dataset-model";
+import type { ColumnTime, ColumnTimes, DatasetGate } from "@/lib/run-stream/dataset-model";
 
 import { GateFrame } from "../gate-frame";
 import { type ParsedGatePrompt, parseGatePrompt, splitBulletLead } from "../gate-prompt";
@@ -78,7 +78,7 @@ function GatePromptBody({
       {parsed.bullets.length > 0 && (
         <section className="flex min-w-0 flex-col gap-2">
           <div className="flex items-center gap-2">
-            <h4 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">Notes & limits</h4>
+            <h4 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">Details</h4>
             <Badge variant="secondary">{parsed.bullets.length}</Badge>
           </div>
           <ul className="flex flex-col gap-2">
@@ -102,8 +102,8 @@ function GatePromptBody({
                     className={cn("transition-transform", notesOpen && "rotate-180")}
                   />
                   {notesOpen
-                    ? "Show fewer notes"
-                    : `Show ${extraBullets.length} more ${extraBullets.length === 1 ? "note" : "notes"}`}
+                    ? "Show fewer lines"
+                    : `Show ${extraBullets.length} more ${extraBullets.length === 1 ? "line" : "lines"}`}
                 </Button>
               </CollapsibleTrigger>
             </Collapsible>
@@ -111,6 +111,51 @@ function GatePromptBody({
         </section>
       )}
     </div>
+  );
+}
+
+const TIME_GROUPS: { tier: ColumnTime["tier"]; label: (reference: string) => string }[] = [
+  { tier: "before", label: (reference) => `Recorded before ${reference}` },
+  { tier: "concurrent", label: (reference) => `Recorded at the same time as ${reference}` },
+  { tier: "after", label: (reference) => `Recorded after ${reference}, so it could have changed them` },
+  { tier: "unknown", label: () => "Not known from the documentation" },
+];
+
+/** Every column a timing question asks about, grouped by the time the stage proposes. */
+function ColumnTimesList({ times }: { times: ColumnTimes }) {
+  const reference = times.reference ?? "the exposure";
+  return (
+    <section aria-label="Times you are asked to confirm" className="flex flex-col gap-4">
+      {TIME_GROUPS.map(({ tier, label }) => {
+        const rows = times.rows.filter((row) => row.tier === tier);
+        if (!rows.length) return null;
+        return (
+          <div key={tier} className="flex flex-col gap-1.5">
+            <h4 className="font-medium text-foreground text-sm">
+              {label(reference)} <span className="font-normal text-muted-foreground tabular-nums">· {rows.length}</span>
+            </h4>
+            <ul className="flex flex-col gap-1.5">
+              {rows.map((row) => (
+                <li key={row.column} className="min-w-0 border-l-2 pl-3">
+                  <span className="break-words font-medium">{row.column}</span>
+                  {row.end && <span className="text-muted-foreground"> · {row.end}</span>}
+                  {row.quote ? (
+                    <p className="break-words text-muted-foreground text-xs">
+                      “{row.quote}”{row.locator && ` (${row.locator})`}
+                      {row.agrees && " · a second reading agrees"}
+                    </p>
+                  ) : (
+                    tier !== "unknown" && (
+                      <p className="text-muted-foreground text-xs">The assistant's reading; no passage dates it.</p>
+                    )
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
@@ -142,7 +187,7 @@ export function RunGate({
   const title = gate.header ?? (question ? "Dataset decision" : "Review Dataset output");
   const parsed = useMemo(() => parseGatePrompt(gate.prompt), [gate.prompt]);
   const hasControls = (question && gate.options.length > 0) || Boolean(gate.selection?.ids.length);
-  const twoColumns = parsed.isLong && hasControls;
+  const twoColumns = (parsed.isLong || Boolean(gate.times)) && hasControls;
   const onMinimize = (minimized: boolean) => (minimized ? onLater() : onOpen());
 
   function submit() {
@@ -260,6 +305,7 @@ export function RunGate({
             <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto text-sm md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden">
               <div className="flex min-h-0 flex-col gap-3.5 px-5 py-4 md:overflow-y-auto md:border-r">
                 <GatePromptBody parsed={parsed} raw={gate.prompt} showSectionLabels />
+                {gate.times && <ColumnTimesList times={gate.times} />}
               </div>
               <div className="flex min-h-0 flex-col gap-3.5 border-t bg-muted/20 px-5 py-4 md:overflow-y-auto md:border-t-0">
                 <h4 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">Your decision</h4>
@@ -269,6 +315,7 @@ export function RunGate({
           ) : (
             <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4 text-sm">
               <GatePromptBody parsed={parsed} raw={gate.prompt} showSectionLabels={false} />
+              {gate.times && <ColumnTimesList times={gate.times} />}
               {decisionControls}
             </div>
           )}
