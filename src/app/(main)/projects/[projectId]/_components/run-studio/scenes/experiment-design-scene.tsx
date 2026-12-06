@@ -45,7 +45,7 @@ import ArtifactMarkdown from "../../artifact-markdown";
 import { AnimatedNumber } from "../animated-number";
 import { wideColumns } from "../dataset/scene-ui";
 import { parseGatePrompt } from "../gate-prompt";
-import { AgentAvatar, AgentCursor, WorkOrb } from "../run-bits";
+import { AgentAvatar, WorkOrb } from "../run-bits";
 import { useReveal, useWorkspace } from "../workspace-context";
 import { Meter } from "../writing/live/stage-visual";
 import { buildExperimentDesignTasks } from "./experiment-design-activity";
@@ -63,7 +63,15 @@ import {
   parsePipelineEnvelope,
   pipelineEnvelopeStageKey,
 } from "./experiment-design-model";
-import { HarnessActivityFeed } from "./harness-live-panel";
+import {
+  DraftPhase,
+  gatePhaseOf,
+  ImprovePhase,
+  LockPhase,
+  PHASES,
+  ReviewPhase,
+  RoundBanner,
+} from "./experiment-design-phases";
 import { JsonArtifactViewer } from "./json-viewer";
 import { Bone, PendingLines, Placeholder, Strike, TypeText } from "./scene-ui";
 import {
@@ -355,14 +363,14 @@ export function ExperimentDesignScene({
     () => eventRows.filter((event) => event.stage_run_id === model.stageRunId),
     [eventRows, model.stageRunId],
   );
-  const mappedGateView = experimentDesignViewForStepKey(model.openGate?.stepKey);
+  const mappedGateView = experimentDesignGateView(model.openGate);
   const evidenceViews = useMemo(() => experimentDesignEvidenceViews(model), [model]);
   const workingView = useMemo(
     () =>
       isActive && model.status?.toUpperCase() === "RUNNING" && !model.openGate
-        ? resolveExperimentDesignWorkingView(evidenceViews, model.stepKey)
+        ? resolveExperimentDesignWorkingView(evidenceViews, model.stepKey, model)
         : null,
-    [evidenceViews, isActive, model.openGate, model.status, model.stepKey],
+    [evidenceViews, isActive, model],
   );
   useEffect(() => {
     onAsideStateChange({
@@ -393,16 +401,19 @@ export function ExperimentDesignScene({
   );
 }
 
+/** The phase a question belongs to: named by what it decides, else by the step it opened in. */
+export function experimentDesignGateView(gate: ExperimentDesignModel["openGate"]): ExperimentDesignViewKey | null {
+  if (!gate) return null;
+  return gatePhaseOf(gate.action) ?? gatePhaseOf(gate.stepKey);
+}
+
 export function experimentDesignViewForStepKey(value?: string | null): ExperimentDesignViewKey | null {
   const step = value?.toLowerCase() ?? "";
   if (!step) return null;
-  if (/review/.test(step)) return "review-plan";
   if (/lock|handoff/.test(step)) return "lock-handoff";
-  if (/power|diagnos|valid/.test(step)) return "validate-design";
-  if (/program|test|analysis/.test(step)) return "build-plan";
-  if (/estimand|contrast|exposure|outcome/.test(step)) return "define-estimands";
-  if (/input|snapshot|hypothes/.test(step)) return "read-inputs";
-  return null;
+  if (/review/.test(step)) return "review-plan";
+  if (/prelude|draft|input/.test(step)) return "draft";
+  return "improve";
 }
 
 const VIEWS: {
@@ -413,87 +424,58 @@ const VIEWS: {
   writes: string;
   orbStep: string;
   cast: readonly AgentRole[];
-  workingAction: string;
-  workingDetail: string;
 }[] = [
   {
-    key: "read-inputs",
-    label: "Read inputs",
-    purpose: "Verify the accepted hypotheses and dataset snapshot this experiment design builds on.",
-    reads: "Accepted hypotheses & dataset snapshot",
-    writes: "Verified design inputs",
+    ...PHASES[0],
+    reads: "Accepted hypotheses & dataset",
+    writes: "First plan",
     orbStep: "extract",
-    cast: ["steward", "methodologist"],
-    workingAction: "Cross-checking accepted hypotheses against snapshot columns",
-    workingDetail: "Confirming every variable referenced by the accepted claims exists in the locked dataset snapshot.",
+    cast: ["code"],
   },
   {
-    key: "define-estimands",
-    label: "Define what to estimate",
-    purpose: "Translate each accepted claim into an exact exposure, contrast, and outcome quantity.",
-    reads: "Accepted hypotheses",
-    writes: "Estimand definitions",
-    orbStep: "decompose",
-    cast: ["methodologist", "theorist"],
-    workingAction: "Mapping exposures, contrasts, and outcomes",
-    workingDetail:
-      "Turning each hypothesis statement into a precise target estimand before selecting statistical tests.",
-  },
-  {
-    key: "build-plan",
-    label: "Build the test plan",
-    purpose: "Specify the statistical method, row partition, adjustment set, and decision rule for each test.",
-    reads: "Estimands & dataset columns",
-    writes: "Test program map & analysis plan",
+    ...PHASES[1],
+    reads: "First plan",
+    writes: "Improved plan",
     orbStep: "write",
-    cast: ["methodologist"],
-    workingAction: "Writing test programs and decision rules",
-    workingDetail:
-      "Selecting estimation families, covariates, significance thresholds, and row splits for every hypothesis.",
-  },
-  {
-    key: "validate-design",
-    label: "Validate the design",
-    purpose: "Run pre-execution readiness checks and synthetic twin rehearsals before touching confirmatory data.",
-    reads: "Draft test programs",
-    writes: "Readiness checks & twin diagnosis",
-    orbStep: "check",
     cast: ["methodologist", "skeptic"],
-    workingAction: "Running synthetic twin rehearsals and power checks",
-    workingDetail:
-      "Simulating the analysis programs on twin data to measure statistical power and detect design flaws.",
   },
   {
-    key: "review-plan",
-    label: "Review the plan",
-    purpose: "Inspect independent review rounds and address methodological findings before locking.",
-    reads: "Validated analysis plan",
-    writes: "Independent review verdict",
+    ...PHASES[2],
+    reads: "Improved plan",
+    writes: "Review",
     orbStep: "review",
-    cast: ["reviewer", "skeptic"],
-    workingAction: "Auditing the analysis plan independently",
-    workingDetail: "Checking identification assumptions, adjustment sets, and potential failure modes.",
+    cast: ["reviewer"],
   },
   {
-    key: "lock-handoff",
-    label: "Lock & hand off",
-    purpose: "Freeze the specification cryptographically and hand off the locked analysis plan to Execution.",
-    reads: "Reviewed analysis plan",
-    writes: "Locked plan for Execution",
+    ...PHASES[3],
+    reads: "Reviewed plan",
+    writes: "Locked plan",
     orbStep: "select",
-    cast: ["pi", "methodologist"],
-    workingAction: "Sealing the analysis specification for Execution",
-    workingDetail: "Recording hashes and freezing test definitions so no specification changes after data is touched.",
+    cast: ["pi"],
   },
 ];
 
 export function resolveExperimentDesignWorkingView(
   evidenceViews: readonly ExperimentDesignViewKey[],
   stepKey?: string | null,
+  model?: ExperimentDesignModel,
 ): ExperimentDesignViewKey | null {
+  if (model) {
+    if (model.isLocked) return "lock-handoff";
+    const last = model.flow.review.at(-1);
+    const lastTool = model.flow.improve.entries.at(-1);
+    // the reviewer works before it reports a round: its newest action makes the review the step
+    const reviewSeq = Math.max(last?.seq ?? -1, model.flow.reviewerSeq ?? -1);
+    // a lock question put after the review and the agent's last step: the stage works on the lock
+    const lockSeq = model.flow.lock.asks.at(-1)?.seq ?? -1;
+    if (lockSeq > reviewSeq && (!lastTool || lockSeq > lastTool.seq)) return "lock-handoff";
+    if (reviewSeq >= 0 && (!lastTool || reviewSeq > lastTool.seq)) return "review-plan";
+    if (model.flow.improve.entries.length) return "improve";
+    return "draft";
+  }
   const mapped = experimentDesignViewForStepKey(stepKey);
-  if (mapped && !evidenceViews.includes(mapped)) return mapped;
-  return VIEWS.find((view) => !evidenceViews.includes(view.key))?.key ?? mapped;
+  if (mapped) return mapped;
+  return VIEWS.find((view) => !evidenceViews.includes(view.key))?.key ?? null;
 }
 
 export function ExperimentDesignTrack({
@@ -515,11 +497,13 @@ export function ExperimentDesignTrack({
       label="Steps of the Experiment Design stage"
       contentId="experiment-design-step-content"
       selected={selectedView}
+      stageNumber={3}
       steps={VIEWS.map((view) => ({
         key: view.key,
         label: view.label,
-        recorded: evidenceViews.includes(view.key),
-        active: view.key === workingView && !evidenceViews.includes(view.key),
+        // the step the stage works in now is not done, whatever it already wrote
+        recorded: evidenceViews.includes(view.key) && view.key !== workingView,
+        active: view.key === workingView,
         waiting: view.key === waitingView,
         gate: view.key === "lock-handoff",
       }))}
@@ -534,22 +518,25 @@ function stepStatusInfo(
   isActive: boolean,
   hasEvidence: boolean,
 ): { label: string; tone: SoftTone; working: boolean; waiting: boolean } {
-  const gateView = experimentDesignViewForStepKey(model.openGate?.stepKey);
+  const gateView = experimentDesignGateView(model.openGate);
   if (model.openGate && (!gateView || gateView === view)) {
     return { label: "Needs you", tone: "warn", working: false, waiting: true };
+  }
+  const activeView =
+    isActive && model.status?.toUpperCase() === "RUNNING" && !model.openGate
+      ? resolveExperimentDesignWorkingView(experimentDesignEvidenceViews(model), model.stepKey, model)
+      : null;
+  if (activeView === view && !(view === "lock-handoff" && model.isLocked)) {
+    return { label: "In progress", tone: "live", working: true, waiting: false };
+  }
+  if (view === "review-plan" && model.flow.review.some((round) => !round.complete)) {
+    return { label: "Incomplete", tone: "warn", working: false, waiting: false };
   }
   if (view === "lock-handoff" && model.isLocked) {
     return { label: "Locked", tone: "ok", working: false, waiting: false };
   }
   if (hasEvidence) {
     return { label: "Done", tone: "ok", working: false, waiting: false };
-  }
-  const activeView =
-    isActive && model.status?.toUpperCase() === "RUNNING" && !model.openGate
-      ? resolveExperimentDesignWorkingView(experimentDesignEvidenceViews(model), model.stepKey)
-      : null;
-  if (activeView === view) {
-    return { label: "In progress", tone: "live", working: true, waiting: false };
   }
   const ended = ["COMPLETED", "ACCEPTED", "STOPPED", "CANCELLED", "CANCELED", "FAILED"].includes(
     model.status?.toUpperCase() ?? "",
@@ -558,74 +545,6 @@ function stepStatusInfo(
     return { label: "Not recorded", tone: "neutral", working: false, waiting: false };
   }
   return { label: isActive ? "Pending" : "Not started", tone: "neutral", working: false, waiting: false };
-}
-
-function stepSummaryLine(model: ExperimentDesignModel, view: ExperimentDesignViewKey): string | null {
-  const hypothesisArtifact = model.inputs.find((item) => item.item.schema_id === "hypothesis.set/v1");
-  const snapshotArtifact = model.inputs.find((item) => item.item.schema_id === "dataset.snapshot/v1");
-  const hypotheses = asRecords(hypothesisArtifact?.body?.hypotheses);
-  const sources = asRecords(snapshotArtifact?.body?.sources);
-  const dictionary = asRecords(snapshotArtifact?.body?.dictionary);
-
-  if (view === "read-inputs") {
-    const parts = [
-      hypotheses.length
-        ? `${hypotheses.length} accepted ${hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`
-        : null,
-      sources.length ? `${sources.length} dataset ${sources.length === 1 ? "source" : "sources"}` : null,
-      dictionary.length ? `${dictionary.length} columns` : null,
-    ].filter(Boolean);
-    return parts.length ? parts.join(" · ") : null;
-  }
-  if (view === "define-estimands") {
-    return model.tests.length
-      ? `${model.tests.length} ${model.tests.length === 1 ? "estimand" : "estimands"} linked to planned tests`
-      : null;
-  }
-  if (view === "build-plan") {
-    return model.tests.length
-      ? `${model.tests.length} statistical test ${model.tests.length === 1 ? "program" : "programs"} specified`
-      : model.plan
-        ? "Structured analysis plan recorded"
-        : null;
-  }
-  if (view === "validate-design") {
-    const checks = model.checks.filter((check) => ["estimands", "programs"].includes(check.key));
-    const passed = checks.filter((check) => check.state.toLowerCase() === "green").length;
-    if (checks.length) {
-      return `${passed} of ${checks.length} readiness ${checks.length === 1 ? "check" : "checks"} passed${model.diagnosis ? " · twin diagnosis recorded" : ""}`;
-    }
-    return model.diagnosis ? "Pre-execution twin diagnosis recorded" : null;
-  }
-  if (view === "review-plan" && model.findings) {
-    return model.findings.passed === true
-      ? `Independent review passed${model.findings.round !== undefined ? ` · Round ${model.findings.round}` : ""}`
-      : model.findings.passed === false
-        ? `Review requested revisions · ${model.findings.findings.length} ${model.findings.findings.length === 1 ? "finding" : "findings"}`
-        : "Independent review recorded";
-  }
-  if (view === "lock-handoff") {
-    return model.isLocked ? "Analysis plan cryptographically locked for Execution" : null;
-  }
-  return null;
-}
-
-function resolveAgentRole(actor?: string | null, fallback?: AgentRole): AgentRole | null {
-  const roles: AgentRole[] = [
-    "steward",
-    "strategist",
-    "librarian",
-    "theorist",
-    "methodologist",
-    "skeptic",
-    "pi",
-    "interpreter",
-    "reporter",
-    "reviewer",
-    "code",
-  ];
-  if (actor && roles.includes(actor as AgentRole)) return actor as AgentRole;
-  return fallback ?? null;
 }
 
 function ExperimentDesignViews({
@@ -653,7 +572,6 @@ function ExperimentDesignViews({
   isActive: boolean;
   designEvents: PipelineEnvelope[];
 }) {
-  const [focusTestId, setFocusTestId] = useState<string | null>(null);
   const reducedMotion = useReducedMotion();
   const sceneRef = useRef<HTMLDivElement | null>(null);
   const affectedRef = useRef<HTMLElement | null>(null);
@@ -668,60 +586,15 @@ function ExperimentDesignViews({
   const meta = VIEWS[viewIndex] ?? VIEWS[0];
   const hasEvidence = viewEvidence(model, selectedView);
   const status = stepStatusInfo(model, selectedView, isActive, hasEvidence);
-  const summaryLine = stepSummaryLine(model, selectedView);
+  const workingPhase =
+    isActive && model.status?.toUpperCase() === "RUNNING" && !model.openGate
+      ? resolveExperimentDesignWorkingView(experimentDesignEvidenceViews(model), model.stepKey, model)
+      : null;
   const affectedEvent = latestAffectedEvent(designEvents, selectedView);
   const affectedHypothesisId = affectedEvent ? hypothesisIdFromEvent(affectedEvent, model) : null;
-  const liveActor = resolveAgentRole(affectedEvent?.actor, meta.cast[0]);
-  const viewActivities = useMemo(
-    () => experimentDesignActivitiesForFeed(designEvents, selectedView),
-    [designEvents, selectedView],
-  );
-  const firstHypId =
-    model.tests[0]?.hypotheses[0] ??
-    model.tests[0]?.id ??
-    getText(
-      asRecords(model.inputs.find((item) => item.item.schema_id === "hypothesis.set/v1")?.body?.hypotheses)[0]?.id,
-    ) ??
-    null;
-  const preferredCursor =
-    status.working && affectedHypothesisId
-      ? `hyp:${affectedHypothesisId}`
-      : status.working && selectedView === "validate-design" && model.progress.at(-1)
-        ? `prog:${model.progress.at(-1)?.hypothesisId}:${model.progress.at(-1)?.part}`
-        : status.working && firstHypId
-          ? `hyp:${firstHypId}`
-          : null;
-  const [cursorTarget, setCursorTarget] = useState<string | null>(null);
-  const cursorClickKey = affectedEvent?.seq ?? viewActivities.at(-1)?.id ?? model.latestSeq ?? 0;
-  const cursorVersion = `${selectedView}:${cursorClickKey}:${preferredCursor ?? ""}`;
-
-  useLayoutEffect(() => {
-    void cursorVersion;
-    if (!status.working || reducedMotion) {
-      setCursorTarget(null);
-      return;
-    }
-    const host = sceneRef.current;
-    if (!host) {
-      setCursorTarget(null);
-      return;
-    }
-    if (preferredCursor && host.querySelector(`[data-cursor="${CSS.escape(preferredCursor)}"]`)) {
-      setCursorTarget(preferredCursor);
-      return;
-    }
-    setCursorTarget("scene-primary");
-  }, [cursorVersion, preferredCursor, reducedMotion, status.working]);
+  const phaseProps = { model, view: selectedView, working: workingPhase, onViewChange };
 
   useReveal(affectedRef, affectedEvent?.seq, isActive && !reducedMotion);
-
-  useEffect(() => {
-    if (selectedView !== "build-plan" || !focusTestId) return;
-    const target = document.getElementById(focusTestId);
-    if (!target) return;
-    target.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
-    setFocusTestId(null);
-  }, [focusTestId, reducedMotion, selectedView]);
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -730,18 +603,8 @@ function ExperimentDesignViews({
           ref={sceneRef}
           className="relative mx-auto flex w-full min-w-0 max-w-[1600px] flex-col gap-5 px-4 pt-5 pb-24 md:px-8"
         >
-          <AgentCursor
-            agent={status.working && !reducedMotion ? liveActor : null}
-            container={sceneRef}
-            target={cursorTarget}
-            version={cursorVersion}
-            clickKey={cursorClickKey}
-          />
-
           <header className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3.5 gap-y-2 border-border/70 border-b pb-4 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
-            <span className="pt-1 font-mono text-muted-foreground text-xs">
-              {String(viewIndex + 1).padStart(2, "0")}/{String(VIEWS.length).padStart(2, "0")}
-            </span>
+            <span className="pt-1 font-mono text-muted-foreground text-xs">3.{viewIndex + 1}</span>
             <div className="min-w-0">
               <h2 id="selected-view-heading" className="font-semibold text-lg tracking-tight">
                 {meta.label}
@@ -754,18 +617,8 @@ function ExperimentDesignViews({
                 </span>
                 <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden />
                 <span className="text-muted-foreground">Writes</span>
-                <LiveWritesPill label={meta.writes} done={hasEvidence} working={status.working} />
+                <LiveWritesPill label={meta.writes} done={hasEvidence && !status.working} working={status.working} />
               </div>
-              {hasEvidence && summaryLine && (
-                <motion.p
-                  initial={isActive && !reducedMotion ? { opacity: 0, y: 4 } : false}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="mt-2 flex items-center gap-2 font-medium text-sm"
-                >
-                  <CircleCheck className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
-                  {summaryLine}
-                </motion.p>
-              )}
             </div>
             <div className="col-start-2 flex items-center gap-2.5 sm:col-start-3 sm:pt-0.5">
               <div className="flex pl-2">
@@ -804,9 +657,10 @@ function ExperimentDesignViews({
             </div>
           )}
 
+          {model.round && <RoundBanner round={model.round} />}
+
           <motion.section
             id="experiment-design-step-content"
-            data-cursor="scene-primary"
             key={selectedView}
             aria-labelledby="selected-view-heading"
             initial={isActive && !reducedMotion ? { opacity: 0, y: 6 } : false}
@@ -814,78 +668,86 @@ function ExperimentDesignViews({
             transition={{ duration: isActive && !reducedMotion ? 0.22 : 0 }}
             className="min-w-0"
           >
-            {selectedView === "read-inputs" && (
-              <ReadInputs
-                model={model}
-                questionText={questionText}
-                loading={loading}
-                lineageLoading={inputLineageLoading}
-                lineageUnavailable={inputLineageUnavailable}
-                working={status.working}
+            {selectedView === "draft" && (
+              <DraftPhase
+                {...phaseProps}
+                inputs={
+                  model.plan ? null : (
+                    <ReadInputs
+                      model={model}
+                      questionText={questionText}
+                      loading={loading}
+                      lineageLoading={inputLineageLoading}
+                      lineageUnavailable={inputLineageUnavailable}
+                      working={status.working}
+                    />
+                  )
+                }
               />
             )}
-            {selectedView === "define-estimands" && (
-              <DefineEstimands
-                model={model}
-                affectedHypothesisId={affectedHypothesisId}
-                affectedRef={affectedRef}
-                eventSeq={affectedEvent?.seq}
-                isActive={isActive}
-                working={status.working}
-                reducedMotion={Boolean(reducedMotion)}
-                onViewTest={(id) => {
-                  setFocusTestId(`experiment-design-test-${toSlug(id)}`);
-                  onViewChange?.("build-plan");
-                }}
-              />
-            )}
-            {selectedView === "build-plan" && (
-              <BuildPlan
-                model={model}
-                projectId={projectId}
-                runId={runId}
-                affectedHypothesisId={affectedHypothesisId}
-                affectedRef={affectedRef}
-                eventSeq={affectedEvent?.seq}
-                isActive={isActive}
-                working={status.working}
-                reducedMotion={Boolean(reducedMotion)}
-              />
-            )}
-            {selectedView === "validate-design" && (
-              <ValidateDesign
-                model={model}
-                isActive={isActive}
-                working={status.working}
-                loading={loading}
-                projectId={projectId}
-                runId={runId}
+            {selectedView === "improve" && (
+              <ImprovePhase
+                {...phaseProps}
+                fallback={
+                  <div className="flex flex-col gap-6">
+                    <DefineEstimands
+                      model={model}
+                      affectedHypothesisId={affectedHypothesisId}
+                      affectedRef={affectedRef}
+                      eventSeq={affectedEvent?.seq}
+                      isActive={isActive}
+                      working={status.working}
+                      reducedMotion={Boolean(reducedMotion)}
+                      onViewTest={() => undefined}
+                    />
+                    <BuildPlan
+                      model={model}
+                      projectId={projectId}
+                      runId={runId}
+                      affectedHypothesisId={affectedHypothesisId}
+                      affectedRef={affectedRef}
+                      eventSeq={affectedEvent?.seq}
+                      isActive={isActive}
+                      working={status.working}
+                      reducedMotion={Boolean(reducedMotion)}
+                    />
+                  </div>
+                }
               />
             )}
             {selectedView === "review-plan" && (
-              <ReviewPlan
-                model={model}
-                events={designEvents}
-                projectId={projectId}
-                runId={runId}
-                isActive={isActive}
-                working={status.working}
+              <ReviewPhase
+                {...phaseProps}
+                fallback={
+                  <ReviewPlan
+                    model={model}
+                    events={designEvents}
+                    projectId={projectId}
+                    runId={runId}
+                    isActive={isActive}
+                    working={status.working}
+                  />
+                }
               />
             )}
             {selectedView === "lock-handoff" && (
-              <LockAndHandoff
-                model={model}
+              <LockPhase
+                {...phaseProps}
                 projectId={projectId}
                 runId={runId}
-                loading={loading}
-                isActive={isActive}
-                working={status.working}
+                fallback={
+                  <LockAndHandoff
+                    model={model}
+                    projectId={projectId}
+                    runId={runId}
+                    loading={loading}
+                    isActive={isActive}
+                    working={status.working}
+                  />
+                }
               />
             )}
           </motion.section>
-          {viewActivities.length > 0 && (
-            <HarnessActivityFeed activities={viewActivities} live={status.working} title="Agent work" />
-          )}
         </div>
       </div>
     </div>
@@ -912,7 +774,8 @@ function ReadInputs({
   working: boolean;
 }) {
   const reducedMotion = useReducedMotion();
-  const typeLive = !reducedMotion;
+  // text types in only while the step is being done; a finished step shows its words at once
+  const typeLive = working && !reducedMotion;
   const hypothesisArtifact = model.inputs.find((item) => item.item.schema_id === "hypothesis.set/v1");
   const snapshotArtifact = model.inputs.find((item) => item.item.schema_id === "dataset.snapshot/v1");
   const hypotheses = asRecords(hypothesisArtifact?.body?.hypotheses);
@@ -1971,7 +1834,7 @@ function ReviewPlan({
           )}
           {findings.available && findings.findings.length === 0 && (
             <p className="flex items-center gap-2 text-sm">
-              <CircleCheck className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden />
+              <CircleCheck className="size-4 text-emerald-700 dark:text-emerald-400" aria-hidden />
               No issues were raised in this review round.
             </p>
           )}
@@ -2127,7 +1990,7 @@ function ReviewPlan({
                             />
                           ) : (
                             <CircleCheck
-                              className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                              className="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400"
                               aria-hidden
                             />
                           )}
@@ -2189,7 +2052,7 @@ function ReviewPlan({
                             isNewest && (retryNotice ? "bg-amber-500/[0.08]" : "bg-indigo-500/[0.08]"),
                           )}
                         >
-                          <span className="select-none text-right text-muted-foreground/60">
+                          <span className="select-none text-right text-muted-foreground">
                             {String(index + 1).padStart(2, "0")}
                           </span>
                           <span
@@ -2208,7 +2071,7 @@ function ReviewPlan({
                       );
                     })}
                     <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2 px-1 pt-0.5 text-indigo-600 dark:text-indigo-400">
-                      <span className="select-none text-right text-muted-foreground/40">›</span>
+                      <span className="select-none text-right text-muted-foreground">›</span>
                       <span className="inline-flex items-center gap-1.5 text-[11px]">
                         <span
                           className={cn(
@@ -2408,7 +2271,7 @@ function MiniJsonPage({ title, body }: { title: string; body: JsonRecord }) {
           const kv = /^(\s*)"([^"]+)"(\s*:\s*)(.*)$/.exec(line);
           if (!kv) {
             return (
-              <span key={idx} className="truncate whitespace-pre text-muted-foreground/80">
+              <span key={idx} className="truncate whitespace-pre text-muted-foreground">
                 {line}
               </span>
             );
@@ -2505,7 +2368,7 @@ function CopyHashChip({ label, value }: { label: string; value: string }) {
       >
         <span className="truncate">{short}</span>
         {copied ? (
-          <Check className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+          <Check className="size-3 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden />
         ) : (
           <Copy className="size-3 shrink-0 text-muted-foreground" aria-hidden />
         )}
@@ -3542,24 +3405,13 @@ function ArtifactUnavailable() {
 }
 
 function viewEvidence(model: ExperimentDesignModel, view: ExperimentDesignViewKey) {
-  const checkPassed = (key: string) =>
-    model.checks.some((check) => check.key === key && check.state.toLowerCase() === "green");
-
   switch (view) {
-    case "read-inputs":
-      return model.inputs.length > 0 || model.liveViews.includes(view);
-    case "define-estimands":
-      return model.tests.length > 0 || checkPassed("estimands");
-    case "build-plan":
-      return (
-        model.tests.length > 0 ||
-        model.documents.some((item) => item.item.schema_id === EXPERIMENT_DESIGN_SCHEMAS.planDocument) ||
-        checkPassed("programs")
-      );
-    case "validate-design":
-      return model.progress.length > 0 || Boolean(model.diagnosis);
+    case "draft":
+      return model.flow.draft.steps.length > 0 || model.inputs.length > 0;
+    case "improve":
+      return model.flow.improve.entries.length > 0;
     case "review-plan":
-      return Boolean(model.findings);
+      return model.flow.review.length > 0 || Boolean(model.findings);
     case "lock-handoff":
       return model.isLocked || model.documents.some((item) => item.item.schema_id === EXPERIMENT_DESIGN_SCHEMAS.lock);
   }
@@ -3567,36 +3419,15 @@ function viewEvidence(model: ExperimentDesignModel, view: ExperimentDesignViewKe
 
 function latestAffectedEvent(events: PipelineEnvelope[], view: ExperimentDesignViewKey) {
   const relevant = events.filter((event) => {
-    if (event.type === "experiment_design.live.view") {
-      return getText(event.payload.view) === view;
-    }
-    const key = getText(event.payload.key);
-    const action = getText(event.payload.action) ?? "";
-    if (view === "define-estimands") {
+    if (view === "improve") {
       return (
-        (event.type === "experiment_design.item" && key === "estimands") ||
-        (event.type === "experiment_design.action" && /estimand|contrast|outcome|exposure/i.test(action))
+        event.type === "experiment_design.progress" ||
+        (event.type === "experiment_design.agent.tool" && !getText(event.payload.agent)?.startsWith("review"))
       );
     }
-    if (view === "build-plan") {
-      return (
-        (event.type === "experiment_design.item" && key === "programs") ||
-        (event.type === "experiment_design.action" && /program|design_choice|family|comparison/i.test(action))
-      );
-    }
-    if (view === "validate-design") {
-      return (
-        (event.type === "experiment_design.progress" && event.payload.phase === "power") ||
-        (event.type === "experiment_design.item" && ["estimands", "programs"].includes(key ?? ""))
-      );
-    }
-    if (view === "review-plan") {
-      return event.type === "review.completed";
-    }
-    if (view === "lock-handoff") {
-      return event.type === "experiment_design.item" && key === "lock";
-    }
-    return false;
+    if (view === "review-plan") return event.type === "review.completed" || event.type === "experiment_design.review";
+    if (view === "lock-handoff") return event.type === "experiment_design.locked";
+    return event.type === "experiment_design.span";
   });
   return relevant.at(-1) ?? null;
 }

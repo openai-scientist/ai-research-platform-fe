@@ -6,6 +6,7 @@ export type ParsedGatePrompt = {
 };
 
 const BULLET_PREFIX = /^\s*[-•*]\s+/;
+const LABELLED_LINE = /^[A-Z][A-Za-z ]{2,40}:\s/;
 const PREVIEW_MAX_LENGTH = 210;
 
 function trimPreview(text: string): string {
@@ -58,6 +59,12 @@ export function parseGatePrompt(raw?: string | null): ParsedGatePrompt {
         bullets.push(item);
         inBullet = true;
       }
+      continue;
+    }
+
+    // a line that opens with its own label ("Why this reading: …") is a note of its own, not the tail of the bullet above
+    if (inBullet && bullets.length > 0 && LABELLED_LINE.test(trimmed)) {
+      bullets.push(trimmed);
       continue;
     }
 

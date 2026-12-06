@@ -69,7 +69,7 @@ export function buildExperimentDesignTasks(
   const checks = ordered.filter((event) => event.type === "experiment_design.item");
   const checkFor = (key: string) => checks.filter((event) => text(event.payload.key) === key).at(-1);
 
-  if (view === "read-inputs") {
+  if (view === "draft") {
     for (const artifact of model.inputs) {
       tasks.push({
         source: "Accepted input",
@@ -83,37 +83,61 @@ export function buildExperimentDesignTasks(
     }
   }
 
-  if (view === "define-estimands") {
-    const event = checkFor("estimands");
-    if (event) {
-      const task = itemTask(event);
-      if (task) tasks.push(task);
-    }
-    for (const event of ordered.filter((row) => row.type === "experiment_design.action")) {
-      const action = text(event.payload.action) ?? "";
-      if (!/estimand|contrast|outcome|exposure/i.test(action)) continue;
+  if (view === "draft") {
+    for (const step of model.flow.draft.steps) {
       tasks.push({
-        seq: event.seq,
-        actor: actorOf(event.actor),
-        source: "Design work",
-        title: formatActivityLabel(action),
-        detail: text(event.summary) ?? text(event.payload.chosen) ?? text(event.payload.reason),
+        seq: step.seq,
+        actor: "code",
+        source: "Code",
+        title: step.words,
+        status: "Done",
+        statusVariant: "secondary",
       });
     }
   }
 
-  if (view === "build-plan" || view === "validate-design") {
-    const relevant = view === "build-plan" ? ["programs"] : ["estimands", "programs"];
+  if (view === "improve") {
+    for (const entry of model.flow.improve.entries.slice(-12)) {
+      if (entry.kind === "tool") {
+        tasks.push({
+          seq: entry.seq,
+          actor: "methodologist",
+          source: entry.hypotheses.length ? entry.hypotheses.join(", ") : "Design work",
+          title: entry.ok ? entry.words : `Refused: ${entry.words}`,
+          detail: entry.ok ? (entry.detail ?? undefined) : (entry.why ?? undefined),
+          status: entry.ok ? "Done" : "Refused",
+          statusVariant: entry.ok ? "secondary" : "destructive",
+        });
+      } else if (entry.kind === "ask") {
+        tasks.push({
+          seq: entry.seq,
+          actor: "you",
+          source: "Your decision",
+          title: entry.question,
+          detail: entry.answer ? `You chose: ${entry.answer}` : undefined,
+          status: entry.answer ? "Answered" : "Waiting",
+          statusVariant: entry.answer ? "secondary" : "outline",
+        });
+      }
+    }
+  }
+
+  if (view === "improve") {
+    const relevant: string[] = [];
     for (const key of relevant) {
       const event = checkFor(key);
       if (!event) continue;
       const task = itemTask(event);
       if (task) tasks.push(task);
     }
-    if (view === "validate-design") {
-      for (const event of ordered.filter(
-        (row) => row.type === "experiment_design.progress" && row.payload.phase === "power",
-      )) {
+    {
+      // one line per hypothesis and part, at its latest count: the first event of a part says 0 of n
+      const latestProgress = new Map<string, PipelineEnvelope>();
+      for (const row of ordered) {
+        if (row.type !== "experiment_design.progress" || row.payload.phase !== "power") continue;
+        latestProgress.set(`${text(row.payload.hypothesis_id)}:${text(row.payload.part)}`, row);
+      }
+      for (const event of latestProgress.values()) {
         const hypothesis = text(event.payload.hypothesis_id);
         const part = text(event.payload.part);
         if (!hypothesis || !part) continue;
@@ -122,10 +146,10 @@ export function buildExperimentDesignTasks(
         tasks.push({
           seq: event.seq,
           actor: actorOf(event.actor),
-          source: "Twin rehearsal",
+          source: "Rehearsal on simulated data",
           title: `${hypothesis} · ${formatActivityLabel(part)}`,
           detail:
-            done !== undefined && total !== undefined ? `${done} of ${total} rounds recorded` : text(event.summary),
+            done !== undefined && total !== undefined ? `${done} of ${total} simulated runs` : text(event.summary),
           ...(done !== undefined && total !== undefined ? { status: `${done} / ${total}` } : {}),
           statusVariant: "outline",
         });
@@ -138,9 +162,9 @@ export function buildExperimentDesignTasks(
         );
         tasks.push({
           ...(diagnosisEvent ? { seq: diagnosisEvent.seq, actor: actorOf(diagnosisEvent.actor) } : {}),
-          source: "Twin rehearsal",
-          title: "Design diagnosis published",
-          detail: "Pre-execution findings from the twin rehearsal are available in this view.",
+          source: "Rehearsal on simulated data",
+          title: "Rehearsal results recorded",
+          detail: "How each test did on simulated data is shown in this step.",
           status: "Recorded",
           statusVariant: "secondary",
         });
@@ -159,9 +183,21 @@ export function buildExperimentDesignTasks(
         actor: actorOf(event.actor),
         source: "Independent review",
         title: round,
-        detail: passed ? "The recorded review passed." : "The recorded review requested changes.",
+        detail: passed ? "No issues were raised." : "The reviewer asked for changes.",
         status: passed ? "Passed" : "Needs work",
         statusVariant: passed ? "secondary" : "destructive",
+      });
+    }
+    if (model.findings?.incomplete) {
+      // the recorded verdict of the last round; a reviewer that gave no answer leaves the review unfinished
+      const lastSeq = tasks.findLast((task) => task.seq !== undefined)?.seq ?? 0;
+      tasks.push({
+        seq: lastSeq + 0.5,
+        source: "Independent review",
+        title: model.findings.round !== undefined ? `Round ${model.findings.round}` : "Review",
+        detail: "The review did not finish: a reviewer gave no answer in time.",
+        status: "Incomplete",
+        statusVariant: "destructive",
       });
     }
     if (model.findings?.available) {

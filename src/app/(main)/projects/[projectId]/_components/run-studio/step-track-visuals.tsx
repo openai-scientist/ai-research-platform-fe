@@ -66,10 +66,12 @@ export function StepTrackVisual({
           </>
         )}
       </span>
+      {/* The chosen tab is a lit box, not a second line: a finished step's bar is already a dark
+          line, and a dark underline under it read as a double rule. */}
       {selected && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-1 bottom-0.5 h-0.5 rounded-full bg-foreground"
+          className="pointer-events-none absolute inset-x-0 inset-y-1 rounded-md bg-foreground/5 ring-1 ring-foreground/25"
         />
       )}
     </>

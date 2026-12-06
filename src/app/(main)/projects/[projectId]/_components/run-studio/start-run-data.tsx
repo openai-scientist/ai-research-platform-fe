@@ -639,7 +639,7 @@ function DocumentPickerDropdown({
                 className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/70 bg-muted/40 py-1 pr-1 pl-2 text-xs"
               >
                 {summary.kind === "text" ? (
-                  <FileCode2 className="size-3 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+                  <FileCode2 className="size-3 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
                 ) : (
                   <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden />
                 )}

@@ -14,60 +14,39 @@ import { WorkOrb } from "../run-bits";
 import { AGENTS } from "../run-meta";
 import type { ExperimentDesignAsideState, ExperimentDesignViewKey } from "./experiment-design-model";
 
-const VIEW_ORDER: readonly ExperimentDesignViewKey[] = [
-  "read-inputs",
-  "define-estimands",
-  "build-plan",
-  "validate-design",
-  "review-plan",
-  "lock-handoff",
-];
+const VIEW_ORDER: readonly ExperimentDesignViewKey[] = ["draft", "improve", "review-plan", "lock-handoff"];
 
 const VIEW_META: Record<
   ExperimentDesignViewKey,
   { label: string; purpose: string; orbStep: string; actor: string; artifact: string }
 > = {
-  "read-inputs": {
-    label: "Read inputs",
-    purpose: "Review the accepted hypotheses and dataset snapshot this design builds on.",
+  draft: {
+    label: "Code drafts a plan",
+    purpose: "A complete first plan for every hypothesis, built by code.",
     orbStep: "extract",
-    actor: "Methodologist",
-    artifact: "Inputs",
+    actor: "Code",
+    artifact: "First plan",
   },
-  "define-estimands": {
-    label: "Define what to estimate",
-    purpose: "Link each accepted hypothesis to its exposure, contrast, and outcome.",
-    orbStep: "decompose",
-    actor: "Methodologist",
-    artifact: "Estimands",
-  },
-  "build-plan": {
-    label: "Build the test plan",
-    purpose: "Map each hypothesis to its statistical test, row partition, and decision rule.",
+  improve: {
+    label: "Agent improves it",
+    purpose: "The agent changes what it can defend, rehearses the tests and asks you.",
     orbStep: "write",
     actor: "Methodologist",
-    artifact: "Test plan",
-  },
-  "validate-design": {
-    label: "Validate the design",
-    purpose: "Check program readiness and twin rehearsals before running the real analysis.",
-    orbStep: "check",
-    actor: "Code check",
-    artifact: "Rehearsal",
+    artifact: "Improved plan",
   },
   "review-plan": {
-    label: "Review the plan",
-    purpose: "Inspect independent review rounds and any findings before locking.",
+    label: "Independent review",
+    purpose: "A reviewer reads the plan before the lock.",
     orbStep: "review",
     actor: "Reviewer",
     artifact: "Review findings",
   },
   "lock-handoff": {
     label: "Lock & hand off",
-    purpose: "Confirm the locked specification and supporting documents for Execution.",
+    purpose: "The locked plan and the documents Execution receives.",
     orbStep: "select",
     actor: "PI",
-    artifact: "Locked spec",
+    artifact: "Locked plan",
   },
 };
 
@@ -180,8 +159,9 @@ export function ExperimentDesignNowCard({
           {VIEW_ORDER.map((viewKey, i) => {
             const viewMeta = VIEW_META[viewKey];
             const waiting = Boolean(state.openGate && state.gateView === viewKey);
-            const done = !waiting && (state.evidenceViews.includes(viewKey) || normalizedStatus === "ACCEPTED");
-            const now = !done && !waiting && currentWorkingView === viewKey;
+            // the step the stage works in now is not done, whatever it already wrote
+            const now = !waiting && normalizedStatus !== "ACCEPTED" && currentWorkingView === viewKey;
+            const done = !waiting && !now && (state.evidenceViews.includes(viewKey) || normalizedStatus === "ACCEPTED");
             const gateStep = waiting || viewKey === "lock-handoff";
             const selected = state.view === viewKey;
             return (
@@ -201,7 +181,7 @@ export function ExperimentDesignNowCard({
                     "mt-0.5 grid size-[18px] place-items-center rounded-full border bg-card transition-colors",
                     done && "border-foreground bg-foreground text-background",
                     now && "border-2 border-sky-500",
-                    gateStep && !done && !now && !waiting && "border-amber-500 text-amber-600",
+                    gateStep && !done && !now && !waiting && "border-amber-500 text-amber-700",
                     waiting && "border-amber-500 bg-amber-500 text-white",
                   )}
                 >
@@ -238,7 +218,7 @@ export function ExperimentDesignNowCard({
                   >
                     {gateStep && !done ? "You decide · Design waits" : viewMeta.actor}
                     {(!gateStep || done) && (
-                      <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground/80">
+                      <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                         <FileText className="size-3" />
                         {viewMeta.artifact}
                       </span>

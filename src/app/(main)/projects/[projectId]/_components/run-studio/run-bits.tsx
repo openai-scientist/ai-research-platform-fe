@@ -268,6 +268,11 @@ export function launchFlight(
 ) {
   if (!from || !to || listeners.size === 0) return;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  // the flight layer sits above every dialog: a chip from the work under an open dialog would cross it
+  const dialog = [...document.querySelectorAll('[role="dialog"]')].find(
+    (element) => element.getBoundingClientRect().width > 0,
+  );
+  if (dialog && !dialog.contains(from)) return;
   const a = from.getBoundingClientRect();
   const b = to.getBoundingClientRect();
   if (!a.width || !b.width) return;

@@ -8,7 +8,7 @@ import { motion } from "motion/react";
 
 import type { Figure, KnowledgeCard, PlannedStage } from "@/lib/run-stream/contract";
 import type { RunState, StageState } from "@/lib/run-stream/run-state";
-import { liveStageKey, pipelineLabel } from "@/lib/run-stream/selectors";
+import { liveStageKey } from "@/lib/run-stream/selectors";
 
 import { AnimatedNumber } from "./animated-number";
 import { AgentAvatar, PulseDot } from "./run-bits";
@@ -20,7 +20,7 @@ import { MapScene } from "./scenes/map-scene";
 import { PaperScene } from "./scenes/paper-scene";
 import { ReadScene } from "./scenes/read-scene";
 import { ReportScene } from "./scenes/report-scene";
-import { SceneNote } from "./scenes/scene-ui";
+import { DecisionLedger } from "./scenes/scene-ui";
 import { ScopeScene } from "./scenes/scope-scene";
 import { ScreenScene } from "./scenes/screen-scene";
 import { SearchScene } from "./scenes/search-scene";
@@ -78,7 +78,7 @@ function RunEnd({ state, count }: { state: RunState; count: number }) {
       className="flex flex-col gap-4 rounded-xl bg-emerald-500/6 px-4 py-4 ring-1 ring-emerald-500/30"
     >
       <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3">
-        <CircleCheck className="mt-0.5 size-5 text-emerald-600" />
+        <CircleCheck className="mt-0.5 size-5 text-emerald-700" />
         <div>
           <b className="block font-semibold">Run finished · {count} hypotheses ready to test</b>
           <p className="text-muted-foreground text-sm">
@@ -104,7 +104,7 @@ function RunEnd({ state, count }: { state: RunState; count: number }) {
             <span className="font-medium text-sm">{step.label}</span>
             <span className="text-muted-foreground text-xs">{step.from}</span>
             {i < trail.length - 1 && (
-              <ArrowRight className="absolute top-3 right-2.5 hidden size-3.5 text-emerald-600/60 xl:block" />
+              <ArrowRight className="absolute top-3 right-2.5 hidden size-3.5 text-emerald-700/60 xl:block" />
             )}
           </motion.li>
         ))}
@@ -178,10 +178,13 @@ function StageHeader({
   showRound,
   planned,
   ended,
+  stageNumber,
 }: {
   stage: StageState;
   index: number;
   total: number;
+  /** The stage of the research pipeline this step belongs to: its steps read 2.1, 2.2, … */
+  stageNumber?: number;
   showRound: boolean;
   /** The run stopped or failed: a stage it did not finish no longer goes on. */
   ended?: boolean;
@@ -197,19 +200,13 @@ function StageHeader({
   return (
     <header className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3.5 gap-y-2 border-b pb-3.5 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
       <span className="pt-1 font-mono text-muted-foreground text-xs">
-        {String(index + 1).padStart(2, "0")}/{String(total).padStart(2, "0")}
+        {stageNumber
+          ? `${stageNumber}.${index + 1}`
+          : `${String(index + 1).padStart(2, "0")}/${String(total).padStart(2, "0")}`}
       </span>
       <div className="min-w-0">
         <h2 className="flex flex-wrap items-center gap-2 font-semibold text-lg tracking-tight">
           {plan.title}
-          {pipelineLabel(plan.pipeline) && (
-            <span
-              title="Popper pipeline stages this screen covers"
-              className="rounded-md px-1.5 py-0.5 font-medium font-mono text-[11.5px] text-muted-foreground ring-1 ring-foreground/10"
-            >
-              {pipelineLabel(plan.pipeline)}
-            </span>
-          )}
           {showRound && plan.round && (
             <span className="rounded-md bg-muted px-1.5 py-0.5 font-medium font-mono text-[11.5px] text-muted-foreground">
               Round {plan.round}
@@ -233,7 +230,7 @@ function StageHeader({
             animate={{ opacity: 1, y: 0 }}
             className="mt-2 flex items-center gap-2 font-medium text-sm"
           >
-            <CircleCheck className="size-3.5 text-emerald-600" />
+            <CircleCheck className="size-3.5 text-emerald-700" />
             {stage.summary}
           </motion.p>
         )}
@@ -280,11 +277,13 @@ export function StageScreen({
   scroller,
   onOpenReport,
   onClose,
+  stageNumber,
 }: {
   state: RunState;
   stageKey: string;
   runLabel: string;
   live: boolean;
+  stageNumber?: number;
   scroller: RefObject<HTMLElement | null>;
   onOpenReport(): void;
   onClose(): void;
@@ -332,9 +331,7 @@ export function StageScreen({
   const step = live ? stage.currentStepId : null;
 
   let scene: React.ReactNode = null;
-  const decisionNotes = notes.map((n) => (
-    <SceneNote key={n.seq} actor={n.actor} title="Your decision" text={n.text} note={n.note} />
-  ));
+  const decisionNotes = <DecisionLedger items={notes} />;
   if (content.stage === "data") scene = <DataScene data={content} live={live} />;
   if (content.stage === "scope") {
     scene = (
@@ -403,9 +400,7 @@ export function StageScreen({
           rounds={state.plan.filter((s) => s.stage === "interpret").length}
           live={live}
         />
-        {notes.map((n) => (
-          <SceneNote key={n.seq} actor={n.actor} title="Your decision" text={n.text} note={n.note} />
-        ))}
+        {decisionNotes}
       </>
     );
   if (content.stage === "write")
@@ -421,6 +416,7 @@ export function StageScreen({
         showRound={state.plan.filter((s) => s.stage === "hypothesize").length > 1}
         planned={state.plan.find((s) => s.key === stageKey)}
         ended={state.lifecycle === "failed"}
+        stageNumber={stageNumber}
       />
       {endsHere && content.stage === "hypothesize" && <RunEnd state={state} count={set(content).length} />}
       {endsHere && content.stage === "map" && (

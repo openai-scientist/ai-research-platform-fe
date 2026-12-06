@@ -42,7 +42,7 @@ import { SCREENS } from "./dataset/screens";
 import { LivePacingControls } from "./dataset/slow-playback";
 import { DropBar, GateSheet } from "./gate-sheet";
 import { RecoveryBar } from "./recovery-bar";
-import { NowCard, RunAside } from "./run-aside";
+import { NowCard, RunAside, StageDoneCard, stageIsDone } from "./run-aside";
 import { FlightLayer, PulseDot, StatusPill } from "./run-bits";
 import { MODES, STAGE_SHORT } from "./run-meta";
 import { RunStartingState } from "./run-starting-state";
@@ -226,6 +226,7 @@ function OpenRunWorkspace({ session }: { session: RunSession }) {
   return (
     <motion.section
       aria-label={`Research run ${session.label}`}
+      data-run-studio=""
       className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background"
       initial={{ clipPath: from, opacity: openFrom ? 1 : 0 }}
       animate={{ clipPath: "inset(0px 0px 0px 0px round 0px)", opacity: 1 }}
@@ -260,11 +261,12 @@ function RunWorkspace({
   onAsideChange: (open: boolean) => void;
 }) {
   const { state, runId } = session;
-  const [experimentDesignView, setExperimentDesignView] = useState<ExperimentDesignViewKey>("read-inputs");
+  // null follows the work (the step waiting for the researcher, else the one running, else the last with evidence)
+  const [experimentDesignPick, setExperimentDesignPick] = useState<ExperimentDesignViewKey | null>(null);
   const [experimentDesignAside, setExperimentDesignAside] = useState<ExperimentDesignAsideState | null>(null);
   const [executionView, setExecutionView] = useState<ExecutionView>("verify");
   const onExperimentDesignViewChange = useCallback(
-    (view: ExperimentDesignViewKey) => setExperimentDesignView(view),
+    (view: ExperimentDesignViewKey) => setExperimentDesignPick(view),
     [],
   );
   const onExperimentDesignAsideStateChange = useCallback((next: ExperimentDesignAsideState) => {
@@ -417,6 +419,17 @@ function RunWorkspace({
     !experimentDesignAside?.openGate
       ? (experimentDesignAside?.workingView ?? experimentDesignViewForStepKey(currentPlatformStep))
       : null;
+  const experimentDesignGateId = experimentDesignAside?.openGate?.id ?? null;
+  const experimentDesignView: ExperimentDesignViewKey =
+    experimentDesignPick ??
+    (experimentDesignAside?.openGate ? experimentDesignAside.gateView : null) ??
+    experimentDesignWorkingView ??
+    experimentDesignAside?.evidenceViews.at(-1) ??
+    "draft";
+  // a new question takes the view to its step again, even after the researcher looked at another one
+  useEffect(() => {
+    if (experimentDesignGateId) setExperimentDesignPick(null);
+  }, [experimentDesignGateId]);
   const inspectDataset = useCallback(() => setManualPipelineStage("dataset"), []);
   const asideStageKey = session.pipeline ? (selectedPipelineStage ?? currentPlatformStageKey) : null;
   const asideDataset = asideStageKey === "dataset" ? session.dataset : undefined;
@@ -676,6 +689,7 @@ function RunWorkspace({
         }),
       kept,
       toggleKeep: (id: string) => setKept((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id])),
+      openStage: (key: string) => setViewKey(key),
     }),
     [session, state, follow, dropMode, dropped, kept, droppable.length, dropsPapers],
   );
@@ -911,7 +925,11 @@ function RunWorkspace({
               ) : (
                 <>
                   <div className="border-b px-4 py-2.5 lg:hidden">
-                    <NowCard state={state} holding={holding} onContinue={togglePause} compact typing />
+                    {session.pipeline && stageIsDone(pipelineStages.hypothesis) ? (
+                      <StageDoneCard stageKey="hypothesis" status={pipelineStages.hypothesis ?? ""} compact />
+                    ) : (
+                      <NowCard state={state} holding={holding} onContinue={togglePause} compact typing />
+                    )}
                   </div>
                   <div
                     ref={scroller}
@@ -947,6 +965,7 @@ function RunWorkspace({
                               scroller={scroller}
                               onOpenReport={() => setViewKey("report")}
                               onClose={closeWorkspace}
+                              stageNumber={session.pipeline ? 2 : undefined}
                             />
                           </BusyContext.Provider>
                         </motion.div>
@@ -955,7 +974,8 @@ function RunWorkspace({
                   </div>
 
                   <AnimatePresence>
-                    {!isLiveView && live && (
+                    {/* An open decision owns the bottom of the screen; its own bar leads back to the live step. */}
+                    {!isLiveView && live && !(hypothesisGateReady && state.gate) && (
                       <motion.div
                         initial={{ y: 16, opacity: 0 }}
                         animate={{ y: 0, opacity: 1 }}

@@ -31,6 +31,7 @@ export function StageViewTrack({
   selected,
   steps,
   onSelect,
+  stageNumber,
 }: {
   id: string;
   label: string;
@@ -38,7 +39,11 @@ export function StageViewTrack({
   selected: string;
   steps: readonly StageViewStep[];
   onSelect(key: string): void;
+  /** The stage's place in the run: steps read as 3.1, 3.2 so they never share a number with a stage. */
+  stageNumber?: number;
 }) {
+  const numberOf = (index: number) =>
+    stageNumber ? `${stageNumber}.${index + 1}` : String(index + 1).padStart(2, "0");
   const selectedIndex = Math.max(
     0,
     steps.findIndex((step) => step.key === selected),
@@ -50,7 +55,7 @@ export function StageViewTrack({
       <ol className="hidden h-full min-w-0 flex-1 items-center gap-0.5 pt-2 sm:flex">
         {steps.map((step, index) => {
           const isSelected = step.key === selected;
-          const stepTitle = `${String(index + 1).padStart(2, "0")} ${step.label}`;
+          const stepTitle = `${numberOf(index)} ${step.label}`;
           return (
             <li key={step.key} className="relative h-full min-w-0 flex-1 basis-0">
               <button
@@ -71,16 +76,14 @@ export function StageViewTrack({
                   {step.active ? (
                     <PulseDot className="bg-sky-500" />
                   ) : (
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
+                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{numberOf(index)}</span>
                   )}
                   <span className="min-w-0 truncate">{step.label}</span>
                   {(step.waiting || (step.gate && !step.recorded)) && (
                     <Flag
                       className={cn(
                         "ml-auto size-2.5 shrink-0",
-                        step.waiting ? "text-amber-600" : "text-muted-foreground",
+                        step.waiting ? "text-amber-700" : "text-muted-foreground",
                       )}
                       aria-label={step.waiting ? "Waiting for you" : "Decision step"}
                     />
@@ -107,7 +110,7 @@ export function StageViewTrack({
                   {selectedIndex + 1}/{steps.length} ·
                 </span>
                 <span className="min-w-0 truncate">{currentStep.label}</span>
-                {currentStep.waiting && <Flag className="size-3 text-amber-600" aria-label="Waiting for you" />}
+                {currentStep.waiting && <Flag className="size-3 text-amber-700" aria-label="Waiting for you" />}
                 <ChevronDown data-icon="inline-end" />
               </Button>
             </DropdownMenuTrigger>
@@ -116,11 +119,9 @@ export function StageViewTrack({
                 <DropdownMenuRadioGroup value={selected} onValueChange={onSelect}>
                   {steps.map((step, index) => (
                     <DropdownMenuRadioItem value={step.key} key={step.key}>
-                      <span className="font-mono text-muted-foreground text-xs">
-                        {String(index + 1).padStart(2, "0")}
-                      </span>
+                      <span className="font-mono text-muted-foreground text-xs">{numberOf(index)}</span>
                       <span className="min-w-0 flex-1 truncate">{step.label}</span>
-                      {step.waiting && <Flag className="size-3 text-amber-600" aria-label="Waiting for you" />}
+                      {step.waiting && <Flag className="size-3 text-amber-700" aria-label="Waiting for you" />}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>

@@ -57,6 +57,47 @@ function PlatformNowCard({
   );
 }
 
+/** A stage the run has left: what it settled, so its card never looks as if it still works. */
+const STAGE_DONE_WORDS: Record<string, { title: string; body: string }> = {
+  ACCEPTED: {
+    title: "Accepted",
+    body: "You accepted this stage, and the next stages work from what it handed on. Use the parts above to look back at how it got there.",
+  },
+  SUPERSEDED: {
+    title: "Replaced by a later round",
+    body: "A later round of the run replaced this result. It stays here so you can look back at it.",
+  },
+};
+
+/** Whether a platform stage status means the stage is finished and the run has moved past it. */
+export function stageIsDone(status: string | null | undefined) {
+  return Boolean(status && STAGE_DONE_WORDS[status.toUpperCase()]);
+}
+
+export function StageDoneCard({
+  stageKey,
+  status,
+  compact = false,
+}: {
+  stageKey: string;
+  status: string;
+  /** One line, for the narrow screen where the aside is folded away. */
+  compact?: boolean;
+}) {
+  const words = STAGE_DONE_WORDS[status.toUpperCase()];
+  if (!words) return null;
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-card p-3.5 shadow-xs ring-1 ring-foreground/10">
+      <div className="flex justify-between gap-2 text-muted-foreground text-xs">
+        <b className="font-medium text-foreground">{PLATFORM_STAGE_LABELS[stageKey] ?? stageKey}</b>
+        <span>Finished</span>
+      </div>
+      <h3 className="font-semibold text-[15px] tracking-tight">{words.title}</h3>
+      {!compact && <p className="text-muted-foreground text-sm leading-relaxed">{words.body}</p>}
+    </div>
+  );
+}
+
 function OpenGateNotice({ gate }: { gate: { location: string; title: string } }) {
   return (
     <div className="grid grid-cols-[auto_1fr] gap-2.5 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-xs">
@@ -65,7 +106,9 @@ function OpenGateNotice({ gate }: { gate: { location: string; title: string } })
       </span>
       <span>
         <b className="block font-semibold text-[13px]">Waiting for you · {gate.location}</b>
-        <span className="text-muted-foreground">{gate.title}. Nothing runs until you answer.</span>
+        <span className="text-muted-foreground">
+          {gate.title.replace(/[.?!]$/, "")}. Nothing runs until you answer.
+        </span>
       </span>
     </div>
   );
@@ -96,7 +139,11 @@ function Team({ active, includeSteward = false }: { active: AgentRole | null; in
               <AgentAvatar
                 agent={role}
                 size="sm"
-                className={cn("size-6 transition-[opacity,filter] duration-300", !on && "opacity-50 saturate-[.3]")}
+                className={cn(
+                  "size-6 transition-colors duration-300",
+                  // a waiting agent is grey, not faded: its initials still read at full contrast
+                  !on && "bg-muted text-muted-foreground ring-border dark:text-muted-foreground",
+                )}
               />
               {on && (
                 <span
@@ -291,9 +338,9 @@ function Steps({ state }: { state: RunState }) {
   return (
     <div className="flex flex-col gap-2">
       <p className="flex justify-between font-medium text-muted-foreground text-xs">
-        <span>Steps in this stage</span>
+        <span>Steps in this part</span>
         <span>
-          Stage {state.plan.findIndex((s) => s.key === stage.plan.key) + 1} of {state.plan.length}
+          Part {state.plan.findIndex((s) => s.key === stage.plan.key) + 1} of {state.plan.length}
         </span>
       </p>
       <ol className="flex flex-col">
@@ -333,7 +380,7 @@ function Steps({ state }: { state: RunState }) {
                   done && "border-foreground bg-foreground text-background",
                   skippedGate && "border-muted-foreground/40 bg-muted text-muted-foreground",
                   now && !asking && "border-2 border-sky-500",
-                  step.gate && !done && !now && !skippedGate && "border-amber-500 text-amber-600",
+                  step.gate && !done && !now && !skippedGate && "border-amber-500 text-amber-700",
                   asking && "border-amber-500 bg-amber-500 text-white",
                 )}
               >
@@ -361,7 +408,7 @@ function Steps({ state }: { state: RunState }) {
                 >
                   {stepSubtitle}
                   {step.artifact && !step.gate && (
-                    <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground/80">
+                    <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                       <FileText className="size-3" />
                       {step.artifact}
                     </span>
@@ -386,7 +433,9 @@ function NextStop({ state }: { state: RunState }) {
         </span>
         <span>
           <b className="block font-semibold text-[13px]">Waiting for you now</b>
-          <span className="text-muted-foreground">{state.gate.title}. Nothing runs until you answer.</span>
+          <span className="text-muted-foreground">
+            {state.gate.title.replace(/[.?!]$/, "")}. Nothing runs until you answer.
+          </span>
         </span>
       </div>
     );
@@ -558,6 +607,8 @@ export function RunAside({
   const step = stage?.plan.steps.find((s) => s.id === stage.currentStepId);
   const ended = state.completed || state.lifecycle === "failed";
   const experimentDesignActivity = useExperimentDesignActivity(state.runId);
+  // the Hypothesis stage the run has left: its last narration is history, not work going on
+  const hypothesisDone = platformStage?.stageKey === "hypothesis" && stageIsDone(platformStage.status);
   const currentDatasetActivity = dataset?.progress[dataset.current];
   const activeDesignRole = (() => {
     if (platformStage?.stageKey !== "experiment_design" || !experimentDesignAside) return null;
@@ -573,7 +624,7 @@ export function RunAside({
       : null
     : platformStage && platformStage.stageKey !== "hypothesis"
       ? activeDesignRole
-      : ended || state.gate
+      : ended || state.gate || hypothesisDone
         ? null
         : (state.message?.actor ?? step?.actor ?? null);
   const limitedStage = platformStage && platformStage.stageKey !== "hypothesis" && !dataset;
@@ -630,6 +681,11 @@ export function RunAside({
                 status={platformStage.status}
                 stepKey={platformStage.stepKey}
               />
+            ) : hypothesisDone && platformStage?.status ? (
+              <>
+                <StageDoneCard stageKey="hypothesis" status={platformStage.status} />
+                <Steps state={state} />
+              </>
             ) : (
               <>
                 <NowCard state={state} holding={holding} onContinue={onContinue} typing={typing} />

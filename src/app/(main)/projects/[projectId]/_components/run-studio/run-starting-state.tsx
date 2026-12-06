@@ -374,7 +374,7 @@ export function RunStartingState({
                     {stageStop && (
                       <Flag
                         aria-label={`Review stop: ${STOP_INFO[stageStop].title}`}
-                        className="ml-auto size-3 shrink-0 text-amber-600 dark:text-amber-400"
+                        className="ml-auto size-3 shrink-0 text-amber-700 dark:text-amber-400"
                       />
                     )}
                   </div>

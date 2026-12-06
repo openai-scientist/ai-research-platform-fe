@@ -71,7 +71,7 @@ export function RunReadinessPanel({
                 aria-hidden
                 className={cn(
                   "size-4",
-                  row.status === "blocked" ? "text-destructive" : "text-amber-600 dark:text-amber-400",
+                  row.status === "blocked" ? "text-destructive" : "text-amber-700 dark:text-amber-400",
                 )}
               />
               <p className="min-w-0 text-sm leading-snug">

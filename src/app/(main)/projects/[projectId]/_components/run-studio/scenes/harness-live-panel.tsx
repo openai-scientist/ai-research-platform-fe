@@ -30,12 +30,6 @@ export function sourceDisplayName(id: string) {
   return cleaned ? `${cleaned[0].toUpperCase()}${cleaned.slice(1)}` : id;
 }
 
-function formatDuration(ms?: number) {
-  if (ms === undefined || !Number.isFinite(ms)) return null;
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  return `${(ms / 1000).toFixed(1)} s`;
-}
-
 export function ProgressBarRow({
   label,
   done,
@@ -59,7 +53,7 @@ export function ProgressBarRow({
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
         <span className="flex items-center gap-1.5 font-medium text-foreground">
           {complete ? (
-            <CircleCheck className="size-3.5 shrink-0 text-emerald-600" />
+            <CircleCheck className="size-3.5 shrink-0 text-emerald-700" />
           ) : active ? (
             <PulseDot className="bg-sky-500" />
           ) : (
@@ -113,6 +107,20 @@ export function parseHarnessCheckReason(key: string, reason?: string): ParsedChe
   if (cells) metrics.push(`${cells[1]} study ${cells[1] === "1" ? "cell" : "cells"}`);
 
   const lower = reason.toLowerCase();
+  // The engine words these for the agent; the person reads what they mean for the set.
+  const count = reason.match(/(\d+)\s+hypothes[ie]s;\s*propose\s+(?:at\s+least\s+(\d+)|one)/i);
+  if (count) {
+    const n = Number(count[1]);
+    return {
+      summary: n
+        ? `${n} ${n === 1 ? "hypothesis" : "hypotheses"} so far; at least ${count[2] ?? "one more"} wanted.`
+        : "No hypothesis yet: drafting one that answers your question.",
+      metrics,
+    };
+  }
+  if (lower.includes("no hypothesis sits on the chosen gaps")) {
+    return { summary: "A chosen gap has no hypothesis yet: drafting one for it.", metrics };
+  }
   if (lower.includes("write_rivals") || lower.includes("rivals missing")) {
     const hypMatch = reason.match(/\b(H\d+)\b/);
     return {
@@ -155,7 +163,7 @@ export function HarnessCheckStrip({ checks, live }: { checks: HarnessCheckItem[]
   const met = checks.filter((item) => item.state === "green").length;
   const applicable = checks.filter((item) => item.state !== "not_applicable").length;
   return (
-    <Pane title="Hypothesis readiness" aside={`${met} of ${applicable} met`}>
+    <Pane title="Checklist for this part" aside={`${met} of ${applicable} done`}>
       <ul className="grid gap-2.5 sm:grid-cols-2">
         {checks.map((item) => {
           const ok = item.state === "green";
@@ -178,7 +186,7 @@ export function HarnessCheckStrip({ checks, live }: { checks: HarnessCheckItem[]
             >
               <div className="flex min-w-0 items-center gap-2">
                 {ok ? (
-                  <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <Check className="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
                 ) : na ? (
                   <MinusCircle className="size-3.5 shrink-0 text-muted-foreground" />
                 ) : live ? (
@@ -197,7 +205,7 @@ export function HarnessCheckStrip({ checks, live }: { checks: HarnessCheckItem[]
                         : "text-muted-foreground",
                   )}
                 >
-                  {ok ? "Met" : na ? "Not needed" : live ? "In progress" : "Open"}
+                  {ok ? "Done" : na ? "Not needed" : live ? "Working on it" : "Not done"}
                 </span>
               </div>
               {parsed.summary && (
@@ -232,7 +240,6 @@ const ROUTINE_ACTIVITY_TITLES = new Set([
 
 interface GroupedActivity extends HarnessActivity {
   count: number;
-  turnRange?: string;
   milestone: boolean;
 }
 
@@ -244,11 +251,6 @@ function groupActivities(activities: HarnessActivity[]): GroupedActivity[] {
     const prev = grouped[grouped.length - 1];
     if (routine && prev && prev.title === item.title && prev.actor === item.actor && prev.status === item.status) {
       prev.count += 1;
-      if (item.turn !== undefined && prev.turn !== undefined) {
-        const minTurn = Math.min(item.turn, prev.turn);
-        const maxTurn = Math.max(item.turn, prev.turn);
-        prev.turnRange = minTurn === maxTurn ? `Turn ${maxTurn}` : `Turns ${minTurn}–${maxTurn}`;
-      }
       if (item.detail && prev.detail && !prev.detail.includes(item.detail) && prev.detail.length < 110) {
         prev.detail = `${prev.detail} · ${item.detail.replace(/^Read\s+/i, "")}`;
       }
@@ -257,7 +259,6 @@ function groupActivities(activities: HarnessActivity[]): GroupedActivity[] {
     grouped.push({
       ...item,
       count: 1,
-      turnRange: item.turn !== undefined ? `Turn ${item.turn}` : undefined,
       milestone: !routine,
     });
   }
@@ -267,7 +268,7 @@ function groupActivities(activities: HarnessActivity[]): GroupedActivity[] {
 export function HarnessActivityFeed({
   activities,
   live,
-  title = "Agent work",
+  title = "What the agents did",
 }: {
   activities: HarnessActivity[];
   live: boolean;
@@ -284,15 +285,14 @@ export function HarnessActivityFeed({
       title={title}
       aside={
         activities.length > shown.length
-          ? `latest ${shown.length} groups · ${activities.length} actions · newest first`
-          : `${activities.length} ${activities.length === 1 ? "action" : "actions"} · newest first`
+          ? `${activities.length} steps · the latest ${shown.length}, newest first`
+          : `${activities.length} ${activities.length === 1 ? "step" : "steps"} · newest first`
       }
     >
       <div ref={topRef} />
       <ol className="-mx-2.5 flex flex-col divide-y">
         <AnimatePresence initial={false}>
           {shown.map((item, index) => {
-            const duration = formatDuration(item.durationMs);
             const refused = item.status === "refused";
             const isLatest = index === 0;
             const isCodeActor = item.actor === "code";
@@ -344,11 +344,6 @@ export function HarnessActivityFeed({
                           ×{item.count}
                         </span>
                       )}
-                      {item.milestone && !refused && !isCodeActor && (
-                        <span className="rounded-full bg-indigo-500/12 px-1.5 py-px font-medium text-[10px] text-indigo-700 dark:text-indigo-300">
-                          Milestone
-                        </span>
-                      )}
                       {isCodeActor ? (
                         <span className="rounded-md bg-muted px-1.5 py-px font-mono text-[10.5px] text-muted-foreground">
                           Code
@@ -366,13 +361,7 @@ export function HarnessActivityFeed({
                           {agent.name}
                         </motion.span>
                       )}
-                      {item.turnRange && (
-                        <span className="font-mono text-[10.5px] text-muted-foreground">{item.turnRange}</span>
-                      )}
                       <span className="ml-auto flex items-center gap-1.5">
-                        {duration && item.count === 1 && (
-                          <span className="font-mono text-[10.5px] text-muted-foreground">{duration}</span>
-                        )}
                         {refused ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/12 px-2 py-0.5 font-medium text-[10.5px] text-amber-800 dark:text-amber-300">
                             <RotateCcw className="size-2.5" />

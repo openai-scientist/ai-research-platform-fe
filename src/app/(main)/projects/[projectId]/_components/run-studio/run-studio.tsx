@@ -168,7 +168,7 @@ function TopicComposer({
       />
       <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/40 px-5 py-3.5 md:px-6">
         <span className="flex items-center gap-2 text-muted-foreground text-sm">
-          <Flag className="size-3.5 fill-amber-500/30 text-amber-600 dark:text-amber-400" />
+          <Flag className="size-3.5 fill-amber-500/30 text-amber-700 dark:text-amber-400" />
           {count ? `Stops ${count === 1 ? "once" : `${count} times`} for your approval` : "Runs without stopping"}
         </span>
         <span className="flex flex-wrap items-center gap-2.5 max-sm:w-full max-sm:justify-between">
@@ -236,7 +236,7 @@ function HypothesesReady({ state }: { state: RunSession["state"] }) {
       : [];
   return (
     <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-lg bg-muted/70 px-3.5 py-3 text-sm">
-      <CircleCheck className="mt-0.5 size-4.5 text-emerald-600" />
+      <CircleCheck className="mt-0.5 size-4.5 text-emerald-700" />
       <span className="flex min-w-0 flex-col gap-2">
         <span>
           <b className="block font-semibold">{picked.length} hypotheses ready to test</b>
@@ -314,7 +314,7 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
                 <Flag
                   className={cn(
                     "absolute -top-4 -right-1.5 size-3.5",
-                    done ? "text-muted-foreground" : "fill-amber-500/25 text-amber-500",
+                    done ? "text-muted-foreground" : "fill-amber-500/25 text-amber-700",
                   )}
                 />
               )}
@@ -349,7 +349,7 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
         {locked.map((p) => (
           <li key={`locked-${p.stage}`} title={LOCKED_HINT} className="flex min-w-0 flex-1 flex-col gap-1.5">
             <i className="mt-px h-0 border-foreground/15 border-t-2 border-dashed" />
-            <span className="flex items-center gap-1 truncate text-[11.5px] text-muted-foreground/70">
+            <span className="flex items-center gap-1 truncate text-[11.5px] text-muted-foreground">
               <Lock className="size-2.5 shrink-0" />
               {STAGE_SHORT[p.stage]}
               <span className="sr-only">, locked</span>
@@ -371,7 +371,7 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
         <HypothesesReady state={state} />
       ) : state.completed ? (
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg bg-muted/70 px-3.5 py-3 text-sm">
-          <CircleCheck className="size-4.5 text-emerald-600" />
+          <CircleCheck className="size-4.5 text-emerald-700" />
           <span>
             <b className="block font-semibold">Paper published</b>
             <span className="text-muted-foreground text-xs">

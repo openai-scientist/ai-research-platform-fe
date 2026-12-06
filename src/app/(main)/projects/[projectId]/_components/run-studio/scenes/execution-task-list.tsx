@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 
 import { cn } from "cn";
 import { ArrowRight, Check, ChevronRight, FileText, Flag, Play } from "lucide-react";
@@ -18,8 +18,7 @@ import { type ExecutionModel, type ExecutionView, executionViews } from "./execu
 const STEP_SUMMARY: Record<ExecutionView, string> = {
   verify: "Confirm the locked specification and hypotheses before reading results.",
   analyze: "Track each planned program from start to Platform receipt.",
-  release: "Check the researcher release gate that unseals confirmatory outputs.",
-  evidence: "Compare released estimates, verdicts, reruns, and diagnostic checks.",
+  evidence: "Open the sealed results, then compare estimates, verdicts, reruns, and checks.",
   interpret: "Review recorded interpretations, claim decisions, and limitations.",
   report: "Read the published Results and Findings documents linked to evidence.",
   explore: "Follow exploratory analysis nodes, parent links, and aggregate estimates.",
@@ -28,7 +27,6 @@ const STEP_SUMMARY: Record<ExecutionView, string> = {
 const STEP_META: Record<ExecutionView, { actor: string; artifact: string }> = {
   verify: { actor: "Code check", artifact: "Locked spec" },
   analyze: { actor: "Platform", artifact: "Programs" },
-  release: { actor: "PI", artifact: "Release receipt" },
   evidence: { actor: "Interpreter", artifact: "Evidence records" },
   interpret: { actor: "Interpreter", artifact: "Claim decisions" },
   report: { actor: "Reporter", artifact: "Results & findings" },
@@ -38,7 +36,6 @@ const STEP_META: Record<ExecutionView, { actor: string; artifact: string }> = {
 const ORB_STEP: Record<ExecutionView, string> = {
   verify: "check",
   analyze: "solving",
-  release: "select",
   evidence: "evaluate",
   interpret: "reasoning",
   report: "write",
@@ -81,6 +78,14 @@ export function ExecutionNowTasks({
   const effectiveLive = live && !sessionFinished;
   const tasks = executionTasks(model, view, effectiveLive);
   const gate = model.openGate;
+  // the platform names the stage that makes what Writing still lacks: the handoff then sends back
+  const sendBackTarget = useMemo(() => {
+    const need = model.stageEvents.findLast(
+      (event) => event.type === "attention.required" && event.payload.reason === "next_stage_input_missing",
+    );
+    const target = need?.payload.target_stage_key;
+    return target === "experiment_design" ? "Experiment design" : typeof target === "string" ? target : null;
+  }, [model.stageEvents]);
   const gateView = waitingView;
   const gateIsHere = gateView === view;
   const normalizedStatus = model.status?.toUpperCase() ?? "";
@@ -94,7 +99,7 @@ export function ExecutionNowTasks({
       : STEP_SUMMARY[view];
 
   const completedTasks = tasks.filter((task) => task.tone === "complete" || task.tone === "recorded").length;
-  const releaseIndex = views.indexOf("release");
+  const releaseIndex = views.indexOf("evidence");
   const stepsToRelease =
     !model.explore && !model.releasedAt && releaseIndex >= 0 && stepIndex >= 0
       ? Math.max(0, releaseIndex - stepIndex)
@@ -155,7 +160,7 @@ export function ExecutionNowTasks({
                     "mt-0.5 grid size-[18px] place-items-center rounded-full border bg-card transition-colors",
                     done && "border-foreground bg-foreground text-background",
                     itemActive && "border-2 border-sky-500",
-                    gateStep && !done && !itemActive && !waiting && "border-amber-500 text-amber-600",
+                    gateStep && !done && !itemActive && !waiting && "border-amber-500 text-amber-700",
                     waiting && "border-amber-500 bg-amber-500 text-white",
                   )}
                 >
@@ -192,7 +197,7 @@ export function ExecutionNowTasks({
                   >
                     {gateStep && !done ? "You decide · Execution waits" : meta.actor}
                     {(!gateStep || done) && (
-                      <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground/80">
+                      <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                         <FileText className="size-3" />
                         {meta.artifact}
                       </span>
@@ -240,7 +245,9 @@ export function ExecutionNowTasks({
           <div className="min-w-0">
             <b className="block font-semibold text-[13px]">Waiting for you now</b>
             <p className="mt-0.5 text-muted-foreground leading-relaxed">
-              Execution is complete. Accept the stage handoff to continue to Writing.
+              {sendBackTarget
+                ? `This round chose findings to confirm. Send the stage back to ${sendBackTarget} to lock them; the next round tests them on the sealed rows.`
+                : "Execution is complete. Accept the stage handoff to continue to Writing."}
             </p>
           </div>
         </div>

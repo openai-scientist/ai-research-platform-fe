@@ -130,7 +130,7 @@ function ScalarValue({ value }: { value: string | number | boolean }) {
       >
         <span>{short}</span>
         {copied ? (
-          <Check className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden />
+          <Check className="size-3 text-emerald-700 dark:text-emerald-400" aria-hidden />
         ) : (
           <Copy className="size-2.5 text-muted-foreground" aria-hidden />
         )}
@@ -462,7 +462,7 @@ export function JsonArtifactViewer({
         </div>
 
         <Button type="button" variant="ghost" size="xs" onClick={handleCopy}>
-          {copied ? <Check className="text-emerald-600 dark:text-emerald-400" aria-hidden /> : <Copy aria-hidden />}
+          {copied ? <Check className="text-emerald-700 dark:text-emerald-400" aria-hidden /> : <Copy aria-hidden />}
           {copied ? "Copied" : "Copy JSON"}
         </Button>
       </div>

@@ -18,16 +18,9 @@ export const EXECUTION_SCHEMAS = {
   finding: "execution.finding_markdown/v1",
 } as const;
 
-export type ExecutionView = "verify" | "analyze" | "release" | "evidence" | "interpret" | "report" | "explore";
+export type ExecutionView = "verify" | "analyze" | "evidence" | "interpret" | "report" | "explore";
 
-const CONFIRMATORY_VIEWS: readonly ExecutionView[] = [
-  "verify",
-  "analyze",
-  "release",
-  "evidence",
-  "interpret",
-  "report",
-];
+const CONFIRMATORY_VIEWS: readonly ExecutionView[] = ["verify", "analyze", "evidence", "interpret", "report"];
 const EXPLORATORY_VIEWS: readonly ExecutionView[] = ["explore", "interpret", "report"];
 
 export function executionViews(explore: boolean) {
@@ -78,6 +71,11 @@ export type ExecutionHypothesis = {
   family: string;
   exposure: string[];
   outcome: string[];
+  /** The columns the main test holds fixed. */
+  covariates: string[];
+  /** What the outcome's coded level is compared with: the plan's `against` levels, or every other
+   * level when the outcome was made by coding one level against the rest. */
+  comparedWith: string | null;
 };
 
 export type ExecutionProgram = {
@@ -145,6 +143,10 @@ export type ExecutionRecord = {
   secondPathReason: string | null;
   deviations: string[];
   gradeReasons: string[];
+  rows: number | null;
+  pAdjusted: number | null;
+  sesoi: number | null;
+  assessment: { value: string; reason: string | null; codes: string[] } | null;
 };
 
 export type ExecutionAttempt = {
@@ -213,9 +215,22 @@ function hypothesesFromPlan(plan: Record<string, unknown> | null): ExecutionHypo
         family: text(program.family ?? program.method) ?? "",
         exposure: strings(program.exposure),
         outcome: strings(program.outcome),
+        covariates: strings(program.covariates),
+        comparedWith: comparedWith(program),
       },
     ];
   });
+}
+
+function comparedWith(program: Record<string, unknown>) {
+  const against = strings(program.against);
+  if (against.length) return against.join(" or ");
+  const outcome = strings(program.outcome)[0];
+  const coded = rows(program.transforms).find(
+    (transform) => text(transform.kind) === "binarize" && text(transform.into) === outcome,
+  );
+  const source = coded ? strings(coded.variables)[0] : undefined;
+  return source ? `every other ${source} value` : null;
 }
 
 function programsFromPlan(plan: Record<string, unknown> | null, hypotheses: ExecutionHypothesis[]): ExecutionProgram[] {
@@ -394,6 +409,14 @@ function recordsFromArtifact(body: Record<string, unknown> | null): ExecutionRec
         secondPathReason: text(row.second_path_reason),
         deviations: strings(row.deviations),
         gradeReasons: strings(row.grade_reasons),
+        rows: number(row.n),
+        pAdjusted: number(row.p_adj),
+        sesoi: number(row.sesoi),
+        assessment: (() => {
+          const assessment = asRecord(row.assessment);
+          const value = text(assessment?.value);
+          return value ? { value, reason: text(assessment?.reason), codes: strings(assessment?.codes) } : null;
+        })(),
       },
     ];
   });
@@ -717,7 +740,6 @@ export function executionViewLabel(view: ExecutionView) {
   const labels: Record<ExecutionView, string> = {
     verify: "Verify locked plan",
     analyze: "Run analyses",
-    release: "Open results",
     evidence: "Check evidence",
     interpret: "Interpret and decide",
     report: "Read report",
@@ -728,7 +750,7 @@ export function executionViewLabel(view: ExecutionView) {
 
 export function executionGateView(action: string): ExecutionView | null {
   const normalized = action.toLowerCase();
-  if (normalized === "execution.unseal") return "release";
+  if (normalized === "execution.unseal") return "evidence";
   if (normalized === "execution.choose_findings" || normalized === "execution.accept_claim") return "interpret";
   return null;
 }
@@ -736,7 +758,6 @@ export function executionGateView(action: string): ExecutionView | null {
 const EXECUTION_VIEW_ROLE: Record<ExecutionView, AgentRole> = {
   verify: "methodologist",
   analyze: "methodologist",
-  release: "pi",
   evidence: "interpreter",
   interpret: "interpreter",
   report: "reporter",
@@ -774,7 +795,7 @@ function executionEventView(event: PipelineEnvelope): ExecutionView | null {
     return text(event.payload.phase) === "rerun" ? "evidence" : "analyze";
   }
   if (event.type === "execution.receipt") return "analyze";
-  if (event.type === "execution.unsealed") return "release";
+  if (event.type === "execution.unsealed") return "evidence";
   if (event.type === "execution.exploration.node_added") return "explore";
   if (event.type === "artifact.delivered") {
     const schema = text(event.payload.schema ?? event.payload.schema_id) ?? "";

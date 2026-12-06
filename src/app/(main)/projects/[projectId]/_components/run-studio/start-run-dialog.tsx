@@ -118,7 +118,7 @@ export function StopsPreview({ mode }: { mode: ReviewMode }) {
               ].map(({ on, side }) => (
                 <motion.span
                   key={side}
-                  className={cn("absolute -top-4 text-amber-500", side)}
+                  className={cn("absolute -top-4 text-amber-700", side)}
                   initial={false}
                   animate={{ scale: on ? 1 : 0, opacity: on ? 1 : 0 }}
                   transition={{ type: "spring", stiffness: 500, damping: 22 }}
@@ -354,7 +354,7 @@ export function TopicInput({
 const INTENT_LOOK: Record<string, { icon: LucideIcon; tile: string; on: string }> = {
   test: {
     icon: FlaskConical,
-    tile: "bg-sky-500/10 text-sky-600 dark:text-sky-400",
+    tile: "bg-sky-500/10 text-sky-700 dark:text-sky-400",
     on: "border-sky-500 bg-sky-500/5 ring-1 ring-sky-500",
   },
   compare: {
@@ -364,7 +364,7 @@ const INTENT_LOOK: Record<string, { icon: LucideIcon; tile: string; on: string }
   },
   explain: {
     icon: Lightbulb,
-    tile: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+    tile: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
     on: "border-emerald-500 bg-emerald-500/5 ring-1 ring-emerald-500",
   },
   explore_dataset: {

@@ -2,6 +2,8 @@ import type { RunArtifactItem } from "@/lib/api/services/fetch-artifacts";
 import type { AgentRole, HarnessActivity } from "@/lib/run-stream/contract";
 import type { PipelineEnvelope } from "@/lib/run-stream/pipeline-adapter";
 
+import { buildDesignFlow, type DesignFlow } from "./experiment-design-flow";
+
 export const EXPERIMENT_DESIGN_SCHEMAS = {
   plan: "experiment_design.plan/v1",
   index: "experiment_design.experiment_index/v2",
@@ -34,13 +36,8 @@ export type ExperimentDesignArtifact = {
   pending?: boolean;
 };
 
-export type ExperimentDesignViewKey =
-  | "read-inputs"
-  | "define-estimands"
-  | "build-plan"
-  | "validate-design"
-  | "review-plan"
-  | "lock-handoff";
+/** The four phases the stage really runs in: code drafts, the agent improves, a reviewer reads, the lock hands off. */
+export type ExperimentDesignViewKey = "draft" | "improve" | "review-plan" | "lock-handoff";
 
 export type ExperimentDesignProgress = {
   hypothesisId: string;
@@ -109,6 +106,8 @@ export type DesignFindingSummary = {
   available: boolean;
   passed?: boolean;
   round?: number;
+  /** Who of the reviewers gave no answer, when the review did not finish; the verdict then rests on the others. */
+  incomplete?: string;
   findings: { id: string; severity?: string; issue?: string; status?: string }[];
 };
 
@@ -124,6 +123,8 @@ export type ExperimentDesignModel = {
     prompt?: string;
     options: { id: string; label: string; badge: "Recommended" | "Default" | null }[];
     stepKey?: string | null;
+    /** What the question decides, when the engine names it (for example `experiment_design.lock_plan`). */
+    action?: string | null;
   } | null;
   interactionMode: string | null;
   checks: DesignCheck[];
@@ -139,7 +140,55 @@ export type ExperimentDesignModel = {
   inputs: ExperimentDesignArtifact[];
   liveViews: ExperimentDesignViewKey[];
   latestLiveView: ExperimentDesignViewKey | null;
+  /** How the stage ran, phase by phase, from its events. */
+  flow: DesignFlow;
+  /** Which round this design is: the first explores a direction, the second confirms findings. */
+  round: DesignRound | null;
+  /** How the rows are split, as the stage streamed it or as its plan records it; counts only. */
+  rows: DesignRows | null;
 };
+
+/** One part of the split: its planned share and the rows drawn into it, when known. */
+export type DesignRowPart = { name: string; share: number | null; rows: number | null };
+export type DesignRows = { kind: string | null; parts: DesignRowPart[]; confirmation: string | null };
+
+/** A finding the researcher chose in Execution, which this round turns into a confirmatory test. */
+export type ChosenFinding = { nodeId: string; hypothesisId: string; line: string };
+export type DesignRound = { mode: "explore" | "confirm"; chosen: ChosenFinding[] };
+
+/** The split as the stage streamed it, else the confirmation count its plan records; null when neither is known. */
+function designRows(inputs: Record<string, unknown> | null, plan: Record<string, unknown> | null): DesignRows | null {
+  const streamed = asRecord(inputs?.rows);
+  const parts = asRecords(streamed.parts).flatMap((part) => {
+    const name = asText(part.name);
+    return name ? [{ name, share: asNumber(part.share) ?? null, rows: asNumber(part.rows) ?? null }] : [];
+  });
+  if (parts.length)
+    return { kind: asText(streamed.kind) ?? null, parts, confirmation: asText(streamed.confirmation) ?? null };
+  const split = asRecord(asRecord(plan?.design_diagnosis).split);
+  const confirmation = asNumber(split.n_confirmation);
+  return confirmation === undefined
+    ? null
+    : {
+        kind: asText(split.kind) ?? null,
+        parts: [{ name: "confirmation", share: null, rows: confirmation }],
+        confirmation: null,
+      };
+}
+
+/** The round the stage fixed at its start, as its engine streamed it; null when it streamed none. */
+function designRound(inputs: Record<string, unknown> | null): DesignRound | null {
+  const round = asRecord(inputs?.round);
+  const mode = asText(round.row_mode);
+  if (mode === "explore" || mode === "confirm") {
+    const chosen = asRecords(round.chosen).flatMap((row) => {
+      const hypothesisId = asText(row.hypothesis_id);
+      return hypothesisId ? [{ nodeId: asText(row.node_id) ?? "", hypothesisId, line: asText(row.line) ?? "" }] : [];
+    });
+    return { mode, chosen };
+  }
+  return null;
+}
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -372,6 +421,7 @@ function openGate(events: PipelineEnvelope[]) {
     prompt: asText(latest.payload.prompt),
     options,
     stepKey: latest.step_key ?? null,
+    action: asText(latest.payload.action) ?? null,
   };
 }
 
@@ -412,6 +462,7 @@ function summarizeFindings(
     available: true,
     passed: typeof artifact.passed === "boolean" ? artifact.passed : undefined,
     round: asNumber(artifact.round),
+    incomplete: asText(artifact.incomplete),
     findings: asRecords(artifact.findings).map((row, index) => ({
       id: asText(row.finding_id) ?? asText(row.id) ?? `Finding ${index + 1}`,
       severity: compact(row.severity),
@@ -430,19 +481,20 @@ function inferStageRunId(events: PipelineEnvelope[], artifacts: ExperimentDesign
   return latestArtifact?.item.stage_run_id ?? null;
 }
 
-const LIVE_VIEW_KEYS = new Set<ExperimentDesignViewKey>([
-  "read-inputs",
-  "define-estimands",
-  "build-plan",
-  "validate-design",
-  "review-plan",
-  "lock-handoff",
-]);
+/** The views the engine names in its live snapshots, as the phase each belongs to. */
+const LIVE_VIEW_PHASE: Record<string, ExperimentDesignViewKey> = {
+  "read-inputs": "draft",
+  "define-estimands": "improve",
+  "build-plan": "improve",
+  "validate-design": "improve",
+  "review-plan": "review-plan",
+  "lock-handoff": "lock-handoff",
+  draft: "draft",
+  improve: "improve",
+};
 
 function asDesignViewKey(value: unknown): ExperimentDesignViewKey | null {
-  return typeof value === "string" && LIVE_VIEW_KEYS.has(value as ExperimentDesignViewKey)
-    ? (value as ExperimentDesignViewKey)
-    : null;
+  return typeof value === "string" ? (LIVE_VIEW_PHASE[value] ?? null) : null;
 }
 
 interface ExperimentDesignLiveOverlay {
@@ -666,6 +718,9 @@ export function parseExperimentDesignModel(input: {
     inputs: syntheticInputArtifacts(input.inputs ?? [], live.inputs),
     liveViews: live.views,
     latestLiveView: live.latestView,
+    flow: buildDesignFlow(events),
+    round: designRound(live.inputs),
+    rows: designRows(live.inputs, plan),
   };
 }
 
@@ -693,10 +748,8 @@ export function formatDesignLabel(value: string | undefined) {
 }
 
 const DESIGN_VIEW_ROLE: Record<ExperimentDesignViewKey, AgentRole> = {
-  "read-inputs": "steward",
-  "define-estimands": "theorist",
-  "build-plan": "methodologist",
-  "validate-design": "skeptic",
+  draft: "code",
+  improve: "methodologist",
   "review-plan": "reviewer",
   "lock-handoff": "pi",
 };
@@ -725,31 +778,26 @@ function designFeedActor(event: PipelineEnvelope, view: ExperimentDesignViewKey)
 
 function designEventView(event: PipelineEnvelope): ExperimentDesignViewKey | null {
   if (event.type === "experiment_design.live.view") return asDesignViewKey(event.payload.view);
-  if (event.type === "experiment_design.progress") return "validate-design";
-  if (event.type === "review.completed") return "review-plan";
+  if (event.type === "experiment_design.progress") return "improve";
+  if (event.type === "review.completed" || event.type === "experiment_design.review") return "review-plan";
+  if (event.type === "experiment_design.locked") return "lock-handoff";
+  if (event.type === "experiment_design.span") return "draft";
   if (event.type === "experiment_design.item") {
     const key = asText(event.payload.key)?.toLowerCase() ?? "";
-    if (key.includes("estimand")) return "define-estimands";
-    if (key.includes("program") || key.includes("plan") || key.includes("rule")) return "build-plan";
-    if (key.includes("diagnos") || key.includes("power") || key.includes("rehears")) return "validate-design";
-    if (key.includes("review")) return "review-plan";
-    if (key.includes("lock")) return "lock-handoff";
-    return "build-plan";
+    return key.includes("lock") ? "lock-handoff" : "draft";
   }
   if (event.type === "artifact.delivered") {
     const schema = asText(event.payload.schema ?? event.payload.schema_id) ?? "";
     if (schema === EXPERIMENT_DESIGN_SCHEMAS.lock) return "lock-handoff";
     if (schema === EXPERIMENT_DESIGN_SCHEMAS.findings) return "review-plan";
-    if (schema === EXPERIMENT_DESIGN_SCHEMAS.diagnosis) return "validate-design";
-    if (schema === EXPERIMENT_DESIGN_SCHEMAS.plan || schema === EXPERIMENT_DESIGN_SCHEMAS.index) return "build-plan";
+    return "lock-handoff";
+  }
+  if (event.type.startsWith("experiment_design.agent")) {
+    return asText(event.payload.agent)?.startsWith("review") ? "review-plan" : "improve";
   }
   const step = event.step_key?.toLowerCase() ?? "";
-  if (step.includes("review")) return "review-plan";
-  if (step.includes("lock")) return "lock-handoff";
-  if (step.includes("diagnos") || step.includes("power") || step.includes("valid")) return "validate-design";
-  if (step.includes("estimand")) return "define-estimands";
-  if (step.includes("input")) return "read-inputs";
-  if (step.includes("plan") || step.includes("program")) return "build-plan";
+  if (step.includes("review")) return "lock-handoff";
+  if (step === "work") return "improve";
   return null;
 }
 

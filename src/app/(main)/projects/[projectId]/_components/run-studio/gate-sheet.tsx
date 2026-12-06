@@ -20,10 +20,55 @@ import { ForkDiagram } from "./fork-diagram";
 import { RevisePicker } from "./revise-picker";
 import { PulseDot } from "./run-bits";
 import { MODES } from "./run-meta";
+import { SELECT_SET } from "./scenes/hypothesize-scene";
+import { MARK, ResearcherCheckList } from "./scenes/researcher-check";
+import { SetReview } from "./scenes/set-review";
 
 const DECISIONS: Decision[] = ["proceed", "refine", "pivot"];
 
 const asDecision = (id: string) => DECISIONS.find((d) => d === id);
+
+/** A question the stage wrote over several lines, kept in its lines: `Label: text` with the label bold, `- item` as a
+    list item, and a line ending in a colon as the heading of the items under it. */
+function PromptLines({ text }: { text: string }) {
+  const lines = text.split("\n").map((line, at) => ({ at, line: line.trimEnd() }));
+  return (
+    <div className="flex flex-col gap-1 text-sm leading-relaxed">
+      {lines.map(({ at, line }) => {
+        const key = `${at}:${line}`;
+        if (!line.trim()) return <span key={key} aria-hidden className="h-1" />;
+        const item = /^\s*[-•]\s+/.exec(line);
+        if (item)
+          return (
+            <p key={key} className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 pl-1">
+              <span aria-hidden className="text-muted-foreground">
+                •
+              </span>
+              <span className="min-w-0 break-words">{line.slice(item[0].length)}</span>
+            </p>
+          );
+        if (line.endsWith(":"))
+          return (
+            <p key={key} className="pt-1.5 font-medium">
+              {line.slice(0, -1)}
+            </p>
+          );
+        const label = /^([A-Z][^:]{1,40}):\s+(.+)$/.exec(line);
+        if (label)
+          return (
+            <p key={key} className="break-words">
+              <b className="font-medium">{label[1]}:</b> {label[2]}
+            </p>
+          );
+        return (
+          <p key={key} className="break-words">
+            {line}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
 
 /** A review stop: why the run stopped, what is ready, what each choice leads to. */
 export function GateSheet({
@@ -57,7 +102,10 @@ export function GateSheet({
     () => gate.review?.findings.filter((f) => f.severity !== "minor").map((f) => f.finding_id) ?? [],
   );
   const [own, setOwn] = useState<OwnFinding[]>([]);
+  // Rows marked at a check of the review; the answer is "change" when any is marked.
+  const [marked, setMarked] = useState<string[]>([]);
   const revising = choice === "revise" && Boolean(gate.review);
+  const check = gate.check;
 
   // Escape hides the sheet like "Hide to look at the work"; a menu or dialog open over it closes first.
   useEffect(() => {
@@ -100,6 +148,19 @@ export function GateSheet({
     );
 
   const confirm = () => {
+    if (check) {
+      const ids = marked.filter((id) => check.rows.some((row) => row.id === id));
+      if (check.check === "certainty" && ids.length && !note.trim()) {
+        toast.error("Say in the note why the marked reasons are not serious here.");
+        return;
+      }
+      onAnswer({
+        option_id: ids.length ? "change" : "agree",
+        checked: { key: check.key, ids },
+        ...(note.trim() ? { note: note.trim() } : {}),
+      });
+      return;
+    }
     if (!option || option.disabled) return;
     if ((gate.kind === "hypotheses" || gate.kind === "screen") && option.id === "drop") {
       onStartDrop();
@@ -178,24 +239,32 @@ export function GateSheet({
               <div className="grid grid-cols-[auto_1fr] gap-2.5 rounded-xl bg-muted px-3 py-2.5 text-sm">
                 <Info className="mt-0.5 size-4 text-muted-foreground" />
                 <p>
-                  <b className="font-semibold">Why this run stopped here.</b> {gate.why}
+                  <b className="font-semibold">Why this run stopped here.</b>{" "}
+                  {gate.why.replace(/^./, (c) => c.toUpperCase())}
                 </p>
               </div>
-              {shownDecision ? (
+              {check ? null : shownDecision ? (
                 <ForkDiagram choice={shownDecision} round={round} className="max-w-[520px]" />
               ) : (
-                gate.summary.length > 0 && (
+                gate.summary.length > 0 &&
+                (gate.action === SELECT_SET ? (
+                  <SetReview prompt={gate.summary.join("\n")} />
+                ) : gate.summary.length === 1 && gate.summary[0].includes("\n") ? (
+                  <PromptLines text={gate.summary[0]} />
+                ) : (
                   <ul className="flex flex-col gap-1.5 text-sm">
                     {gate.summary.map((line) => (
                       <li key={line} className="flex items-start gap-2">
-                        <Check className="mt-1 size-3.5 shrink-0 text-emerald-600" />
+                        <Check className="mt-1 size-3.5 shrink-0 text-emerald-700" />
                         {line}
                       </li>
                     ))}
                   </ul>
-                )
+                ))
               )}
-              {gate.selection ? (
+              {check ? (
+                <ResearcherCheckList check={check} marked={marked} onMark={setMarked} />
+              ) : gate.selection ? (
                 <fieldset className="flex flex-col gap-1.5">
                   <legend className="mb-1.5 flex w-full items-baseline justify-between gap-2 text-xs">
                     <span className="font-medium">Take forward</span>
@@ -262,10 +331,12 @@ export function GateSheet({
                         {o.recommended && <Badge variant="secondary">PI recommends</Badge>}
                       </span>
                       <span className="text-muted-foreground text-xs">{o.description}</span>
-                      <span className="flex items-center gap-1.5 text-xs">
-                        <ArrowRight className="size-3 text-muted-foreground" />
-                        {o.leads_to}
-                      </span>
+                      {o.leads_to && (
+                        <span className="flex items-center gap-1.5 text-xs">
+                          <ArrowRight className="size-3 text-muted-foreground" />
+                          {o.leads_to}
+                        </span>
+                      )}
                     </label>
                   ))}
                 </RadioGroup>
@@ -276,20 +347,32 @@ export function GateSheet({
               <Input
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Optional: a note for the agents, kept with your decision"
+                placeholder={
+                  check?.check === "certainty" && marked.length
+                    ? "Why these reasons are not serious here (needed)"
+                    : check?.check === "findings" && marked.length
+                      ? "What the marked findings get wrong (kept with your decision)"
+                      : "Optional: a note for the agents, kept with your decision"
+                }
                 aria-label="Note for the agents"
               />
             </div>
             <div className="flex items-center gap-3 border-t bg-popover px-5 py-3.5">
-              <span className="flex-1 text-muted-foreground text-xs">Nothing runs until you confirm.</span>
-              <Button onClick={confirm} disabled={!option || option.disabled || pending}>
+              <span className="flex-1 text-muted-foreground text-xs">
+                {check ? "Rows you leave unmarked stand as they are." : "Nothing runs until you confirm."}
+              </span>
+              <Button onClick={confirm} disabled={check ? pending : !option || option.disabled || pending}>
                 {pending
                   ? "Sending…"
-                  : gate.selection
-                    ? `${option?.confirm_label ?? "Confirm"} ${picked.length}`
-                    : revising
-                      ? `${option?.confirm_label ?? "Send back"} ${sendCount}`
-                      : (option?.confirm_label ?? "Confirm")}
+                  : check
+                    ? marked.length
+                      ? `${MARK[check.check].verb} ${marked.length} ${MARK[check.check].noun[marked.length === 1 ? 0 : 1]}`
+                      : (gate.options.find((o) => o.id === "agree")?.label ?? "Confirm")
+                    : gate.selection
+                      ? `${option?.confirm_label ?? "Confirm"} ${picked.length}`
+                      : revising
+                        ? `${option?.confirm_label ?? "Send back"} ${sendCount}`
+                        : (option?.confirm_label ?? "Confirm")}
                 {gate.selection && option?.recommended && left.length === 0 && (
                   <Badge variant="secondary">PI recommends</Badge>
                 )}

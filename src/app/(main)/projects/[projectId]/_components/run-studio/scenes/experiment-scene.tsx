@@ -308,7 +308,7 @@ function Inspector({
           >
             <span
               className={cn(
-                "select-none pr-2.5 text-right text-muted-foreground/80",
+                "select-none pr-2.5 text-right text-muted-foreground",
                 line.added && "text-emerald-700 dark:text-emerald-300",
               )}
             >

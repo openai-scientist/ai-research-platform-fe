@@ -464,16 +464,16 @@ export function FlowStepper({
               {/* Icon + label */}
               <div className="flex min-w-0 items-center gap-1.5">
                 {done ? (
-                  <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
                 ) : active ? (
                   <PulseDot className={isIndigo ? "bg-indigo-500" : "bg-sky-500"} />
                 ) : waiting ? (
                   <Flag
                     aria-hidden="true"
-                    className="size-4 shrink-0 fill-amber-500/25 text-amber-600 dark:text-amber-400"
+                    className="size-4 shrink-0 fill-amber-500/25 text-amber-700 dark:text-amber-400"
                   />
                 ) : (
-                  <span className="shrink-0 font-mono text-muted-foreground/75 text-xs tabular-nums">{code}</span>
+                  <span className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">{code}</span>
                 )}
                 <span
                   className={cn(
@@ -499,7 +499,7 @@ export function FlowStepper({
                       : "font-medium text-sky-700 dark:text-sky-300"
                     : waiting
                       ? "font-medium text-amber-700 dark:text-amber-300"
-                      : "text-muted-foreground/85",
+                      : "text-muted-foreground",
                 )}
               >
                 {step.sub}

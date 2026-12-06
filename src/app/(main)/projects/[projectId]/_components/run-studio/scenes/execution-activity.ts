@@ -81,31 +81,22 @@ function tasksForView(model: ExecutionModel, view: ExecutionView, live: boolean)
     return [...planned, ...observed.values()];
   }
 
-  if (view === "release") {
-    if (model.releasedAt)
-      return [
-        {
-          id: "release",
-          title: "Platform release evidence",
-          detail: new Date(model.releasedAt).toLocaleString(),
-          status: "Results released",
-          tone: "complete",
-        },
-      ];
-    if (model.openGate && executionGateView(model.openGate.action) === "release")
-      return [
-        {
-          id: model.openGate.id,
-          title: model.openGate.header ?? "Researcher release decision",
-          detail: model.openGate.prompt ?? undefined,
-          status: "Waiting for the researcher",
-          tone: "waiting",
-        },
-      ];
-    return [];
-  }
-
   if (view === "evidence") {
+    // The researcher's decision to open the sealed results belongs to this step: nothing below can
+    // be checked until the results are open.
+    if (!model.explore && !model.releasedAt) {
+      if (model.openGate && executionGateView(model.openGate.action) === "evidence")
+        return [
+          {
+            id: model.openGate.id,
+            title: model.openGate.header ?? "Open the sealed results",
+            detail: model.openGate.prompt ?? undefined,
+            status: "Waiting for the researcher",
+            tone: "waiting",
+          },
+        ];
+      return [];
+    }
     const byHypothesis = model.hypotheses.map((hypothesis) => {
       const records = model.records.filter((record) => record.hypothesisIds.includes(hypothesis.id));
       const progress = model.progressEvents.findLast(
@@ -292,10 +283,15 @@ export function resolveExecutionStepStates(
   const normalizedStatus = model.status?.toUpperCase() ?? "";
   const effectiveLive = live && !sessionFinished;
 
+  // Once the results are open, the steps before Check evidence are behind the run: the recomputation
+  // after the unseal belongs to checking the evidence, not to running the analyses again.
+  const released = Boolean(model.releasedAt);
+  const beforeRelease = (key: ExecutionView) => released && (key === "verify" || key === "analyze");
   const raw = views.map((key) => {
     const tasks = executionTasks(model, key, effectiveLive);
     const waiting = key === waitingView;
-    const explicitActive = effectiveLive && !waiting && tasks.some((task) => task.tone === "active");
+    const explicitActive =
+      effectiveLive && !waiting && !beforeRelease(key) && tasks.some((task) => task.tone === "active");
     const recorded =
       tasks.some((task) => task.tone === "complete" || task.tone === "recorded") ||
       (model.explore && key === "explore" && model.treeNodes.length > 0 && !effectiveLive);
@@ -303,8 +299,7 @@ export function resolveExecutionStepStates(
       !waiting &&
       !explicitActive &&
       (normalizedStatus === "ACCEPTED" ||
-        (key === "release" && Boolean(model.releasedAt)) ||
-        (key === "analyze" && Boolean(model.releasedAt)) ||
+        beforeRelease(key) ||
         (tasks.length > 0 && tasks.every((task) => task.tone === "complete" || task.tone === "recorded")));
 
     let progress: number | undefined;
@@ -324,11 +319,16 @@ export function resolveExecutionStepStates(
       explicitActive,
       done,
       recorded,
-      gate: !model.explore && key === "release",
+      gate: !model.explore && key === "evidence",
       progress,
     };
   });
 
+  // Steps run in order: a step before one that is done or working is done too.
+  const furthest = raw.findLastIndex((step) => step.done || step.explicitActive);
+  for (const [i, step] of raw.entries()) {
+    if (i < furthest && !step.waiting && !step.explicitActive) step.done = true;
+  }
   const explicitWorking = raw.find((step) => step.explicitActive)?.key ?? null;
   const fallbackWorking =
     effectiveLive && !waitingView && !explicitWorking

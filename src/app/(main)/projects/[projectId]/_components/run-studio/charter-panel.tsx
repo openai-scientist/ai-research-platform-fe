@@ -60,7 +60,7 @@ const LISTS: {
     title: "Success when",
     hint: "How you judge it worked, whatever the result.",
     icon: CircleCheck,
-    tone: "text-emerald-600 dark:text-emerald-400",
+    tone: "text-emerald-700 dark:text-emerald-400",
     required: true,
   },
   {
@@ -68,7 +68,7 @@ const LISTS: {
     title: "Covers",
     hint: "What the run takes on.",
     icon: Plus,
-    tone: "text-sky-600 dark:text-sky-400",
+    tone: "text-sky-700 dark:text-sky-400",
   },
   {
     key: "scope_out",
@@ -89,7 +89,7 @@ const LISTS: {
     title: "Constraints",
     hint: "Limits every stage keeps to.",
     icon: Scale,
-    tone: "text-amber-600 dark:text-amber-400",
+    tone: "text-amber-700 dark:text-amber-400",
   },
 ];
 

@@ -20,6 +20,7 @@ export function ExecutionTrack({
       label="Steps of the Execution stage"
       contentId="execution-step-content"
       selected={view}
+      stageNumber={4}
       steps={steps}
       onSelect={(key) => onView(key as ExecutionView)}
     />

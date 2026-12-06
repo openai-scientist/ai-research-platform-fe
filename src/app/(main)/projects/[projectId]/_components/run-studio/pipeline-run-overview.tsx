@@ -66,18 +66,15 @@ type KpiItem = {
 };
 
 const DESIGN_CANONICAL_STEPS = [
-  { key: "read-inputs", label: "Read inputs", gateInLight: false },
-  { key: "define-estimands", label: "Define estimands", gateInLight: false },
-  { key: "build-plan", label: "Build test plan", gateInLight: false },
-  { key: "validate-design", label: "Validate design", gateInLight: false },
-  { key: "review-plan", label: "Review plan", gateInLight: true },
+  { key: "draft", label: "Code drafts a plan", gateInLight: false },
+  { key: "improve", label: "Agent improves it", gateInLight: false },
+  { key: "review-plan", label: "Independent review", gateInLight: true },
   { key: "lock-handoff", label: "Lock & hand off", gateInLight: true },
 ] as const;
 
 const EXECUTION_CANONICAL_STEPS = [
   { key: "verify", label: "Verify plan" },
   { key: "analyze", label: "Run analyses" },
-  { key: "release", label: "Release results" },
   { key: "evidence", label: "Evidence" },
   { key: "interpret", label: "Interpret" },
   { key: "report", label: "Report" },
@@ -161,7 +158,7 @@ function stageStatusClass(state: StageState) {
   if (state === "current") return "font-medium text-sky-700 dark:text-sky-300";
   if (state === "waiting") return "font-medium text-amber-700 dark:text-amber-300";
   if (state === "failed") return "font-medium text-destructive";
-  return "text-muted-foreground/85";
+  return "text-muted-foreground";
 }
 
 function resolveHypothesisStepId(
@@ -213,7 +210,7 @@ function executionStepKeyFor(value?: string | null): (typeof EXECUTION_CANONICAL
   if (/report|finding/.test(step)) return "report";
   if (/interpret/.test(step)) return "interpret";
   if (/evidence|record/.test(step)) return "evidence";
-  if (/release|unseal/.test(step)) return "release";
+  if (/release|unseal/.test(step)) return "evidence";
   if (/analy|run|exec|program/.test(step)) return "analyze";
   if (/verify|lock|plan/.test(step)) return "verify";
   return null;
@@ -306,20 +303,20 @@ function StageProgressBar({
 function StageStateIcon({ state, index, animate }: { state: StageState; index: number; animate: boolean }) {
   switch (state) {
     case "complete":
-      return <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />;
+      return <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-emerald-700 dark:text-emerald-400" />;
     case "current":
       return <PulseDot className="bg-sky-500" pulse={animate} />;
     case "waiting":
       return (
-        <Flag aria-hidden="true" className="size-4 shrink-0 fill-amber-500/25 text-amber-600 dark:text-amber-400" />
+        <Flag aria-hidden="true" className="size-4 shrink-0 fill-amber-500/25 text-amber-700 dark:text-amber-400" />
       );
     case "paused":
-      return <PauseCircle aria-hidden="true" className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />;
+      return <PauseCircle aria-hidden="true" className="size-4 shrink-0 text-amber-700 dark:text-amber-400" />;
     case "failed":
       return <CircleX aria-hidden="true" className="size-4 shrink-0 text-destructive" />;
     default:
       return (
-        <span className="shrink-0 font-mono text-muted-foreground/75 text-xs tabular-nums">
+        <span className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">
           {String(index + 1).padStart(2, "0")}
         </span>
       );
@@ -346,12 +343,12 @@ function TrailStepLeading({ state, index, animate }: { state: StageState; index:
   if (state === "current") return <PulseDot className="bg-sky-500" pulse={animate} />;
   if (state === "waiting") return <Flag aria-hidden="true" className="size-3.5 shrink-0 fill-amber-500/25" />;
   if (state === "paused") {
-    return <PauseCircle aria-hidden="true" className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />;
+    return <PauseCircle aria-hidden="true" className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />;
   }
   if (state === "complete" || state === "recorded") {
-    return <CircleCheck aria-hidden="true" className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />;
+    return <CircleCheck aria-hidden="true" className="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />;
   }
-  return <span className="font-mono text-muted-foreground/70 text-xs tabular-nums">{index + 1}.</span>;
+  return <span className="font-mono text-muted-foreground text-xs tabular-nums">{index + 1}.</span>;
 }
 
 function trailActiveTag(state: StageState) {
@@ -420,7 +417,7 @@ function StageStepTrack({
               aria-label={`Step ${index + 1}: ${step.label}${step.status ? ` · ${step.status}` : ""}`}
               className="inline-flex min-w-0 max-w-full items-center gap-1"
             >
-              {index > 0 && <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground/45" />}
+              {index > 0 && <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
               <span
                 title={step.status ? `${step.label} · ${step.status}` : step.label}
                 className={cn(
@@ -430,11 +427,11 @@ function StageStepTrack({
               >
                 <TrailStepLeading state={step.state} index={index} animate={animate} />
                 <span className="truncate">{step.label}</span>
-                {tag && <span className="shrink-0 font-medium text-xs opacity-80">· {tag}</span>}
+                {tag && <span className="shrink-0 font-medium text-xs">· {tag}</span>}
                 {step.hasGate && !isWaiting && !isDone && (
                   <Flag
                     aria-hidden="true"
-                    className="size-3 shrink-0 fill-amber-500/20 text-amber-600/80 dark:text-amber-400/80"
+                    className="size-3 shrink-0 fill-amber-500/20 text-amber-700/80 dark:text-amber-400/80"
                   />
                 )}
               </span>
@@ -492,7 +489,7 @@ function StatusCallout({
   if (status === "completed") {
     return (
       <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg bg-muted/70 px-4 py-3.5 text-sm">
-        <CircleCheck className="size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <CircleCheck className="size-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
         <span className="min-w-0">
           <b className="block font-semibold text-sm">Research run completed</b>
           <span className="mt-0.5 block text-[13px] text-muted-foreground">
@@ -856,10 +853,13 @@ export function PipelineRunOverview({
       if (mapped) observedViews.add(mapped);
       if (event.type === "artifact.delivered") {
         const schema = String(event.payload.schema ?? "");
-        if (schema === "experiment_design.plan/v1") observedViews.add("build-plan");
+        if (schema === "experiment_design.plan/v1") observedViews.add("improve");
         if (schema === "experiment_design.lock/v1") observedViews.add("lock-handoff");
       }
-      if (event.type === "review.completed") observedViews.add("review-plan");
+      if (event.type === "review.completed" || event.type === "experiment_design.review")
+        observedViews.add("review-plan");
+      if (event.type === "experiment_design.span") observedViews.add("draft");
+      if (event.type === "experiment_design.agent.tool") observedViews.add("improve");
     }
     const detailMapped = experimentDesignViewForStepKey(detailStepKey);
     if (detailMapped) observedViews.add(detailMapped);
@@ -901,7 +901,7 @@ export function PipelineRunOverview({
       const mapped = executionStepKeyFor(event.step_key);
       if (mapped) observed.add(mapped);
       if (event.type === "execution.progress") observed.add("analyze");
-      if (event.type === "execution.unsealed") observed.add("release");
+      if (event.type === "execution.unsealed") observed.add("evidence");
       if (event.type === "artifact.delivered") {
         const schema = String(event.payload.schema ?? "");
         if (schema === "evidence.records/v1") observed.add("evidence");

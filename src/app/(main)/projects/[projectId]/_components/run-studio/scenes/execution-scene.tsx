@@ -1,20 +1,17 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
 import {
   ArrowRight,
   Check,
-  CircleCheck,
-  FileText,
-  Flag,
   FlaskConical,
   GitBranch,
   LockKeyhole,
   Maximize2,
   ShieldCheck,
-  Terminal,
+  TriangleAlert,
 } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import ReactMarkdown from "react-markdown";
@@ -31,7 +28,6 @@ import {
 } from "@/components/ui/dialog";
 import type { AgentRole } from "@/lib/run-stream/contract";
 
-import { AnimatedNumber } from "../animated-number";
 import { wideColumns } from "../dataset/scene-ui";
 import { AgentAvatar, AgentCursor, WorkOrb } from "../run-bits";
 import { useReveal } from "../workspace-context";
@@ -42,6 +38,7 @@ import {
   executionTasks,
   resolveExecutionStepStates,
 } from "./execution-activity";
+import { type FigureSlot, figureSection, ReportFigure, type ReportFigureSet, reportFigures } from "./execution-figures";
 import {
   type ExecutionModel,
   type ExecutionRecord,
@@ -51,7 +48,32 @@ import {
   executionGateView,
   executionViews,
 } from "./execution-model";
-import { HarnessActivityFeed } from "./harness-live-panel";
+import { ExperimentReport } from "./execution-report";
+import {
+  type AnalysisVariant,
+  analysisCells,
+  analysisKind,
+  analysisVariants,
+  FingerprintTiles,
+  ForestPlot,
+  type ForestRow,
+  flagWords,
+  formatClock,
+  formatNumber,
+  groupLimits,
+  HypothesisTag,
+  LatestAction,
+  type LimitGroup,
+  readerLimit,
+  SealedBoard,
+  StepTakeaway,
+  sortKinds,
+  type TakeawayStat,
+  type TakeawayTone,
+  TestDiagram,
+  VerdictBadge,
+  variantOf,
+} from "./execution-visuals";
 import { PendingLines, Placeholder, TypeText, useTyping } from "./scene-ui";
 import {
   FlatSection,
@@ -131,16 +153,8 @@ const STEP_META: Record<
     workingAction: "Executing planned statistical programs in the sandbox",
     workingDetail: "Running each locked program against the dataset split and sealing receipts on the Platform.",
   },
-  release: {
-    reads: "Sealed receipts & researcher authorization",
-    writes: "Unsealed confirmatory results",
-    orbStep: "select",
-    cast: ["pi", "code"],
-    workingAction: "Checking release authorization for sealed confirmatory results",
-    workingDetail: "Confirmatory estimates remain hidden until the Platform records a matching release event.",
-  },
   evidence: {
-    reads: "Released confirmatory records",
+    reads: "Sealed results & your decision to open them",
     writes: "Verified estimates & integrity checks",
     orbStep: "evaluate",
     cast: ["interpreter", "skeptic"],
@@ -187,8 +201,7 @@ function executionStepDescription(model: ExecutionModel, view: ExecutionView) {
   const descriptions: Record<ExecutionView, string> = {
     verify: "Confirm the locked specification and hypotheses before interpreting any confirmatory value.",
     analyze: "Follow each planned statistical program from its start in the sandbox to its Platform receipt.",
-    release: "Review the researcher release checkpoint that unseals confirmatory outputs.",
-    evidence: "Compare released estimates, confidence intervals, verdicts, reruns, and diagnostic checks.",
+    evidence: "Open the sealed results, then compare estimates, intervals, verdicts and checks.",
     interpret: "Review each recorded interpretation, claim acceptance, and documented limitation.",
     report: "Read the published Results and Findings documents with direct links back to their evidence.",
     explore: "Follow recorded exploratory nodes and their parent links.",
@@ -209,7 +222,7 @@ function executionStepStatus(
   }
   if (!model.explore && !model.releasedAt && ["evidence", "interpret", "report"].includes(view)) {
     return {
-      label: "Sealed until release",
+      label: "Sealed",
       tone: "neutral",
       working: false,
       waiting: false,
@@ -224,7 +237,7 @@ function executionStepStatus(
   const completed = tasks.find((task) => task.tone === "complete");
   if (completed) {
     return {
-      label: completed.status === "Results released" ? "Released" : "Done",
+      label: "Done",
       tone: "ok",
       working: false,
       waiting: false,
@@ -307,46 +320,6 @@ function executionStepStatus(
   };
 }
 
-function stepSummaryLine(model: ExecutionModel, view: ExecutionView): string | null {
-  if (view === "verify") {
-    if (model.lock && model.hypotheses.length) {
-      return `Plan lock verified · ${model.hypotheses.length} planned ${model.hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`;
-    }
-    return model.hypotheses.length ? `${model.hypotheses.length} planned hypotheses disclosed` : null;
-  }
-  if (view === "analyze" && model.programs.length) {
-    const receipts = model.programs.filter((program) =>
-      model.receipts.some((receipt) => receipt.entryId === program.entryId),
-    ).length;
-    return receipts > 0 ? `${receipts} of ${model.programs.length} program receipts recorded` : null;
-  }
-  if (view === "release" && model.releaseEvent) {
-    return `Confirmatory results released ${formatTimestamp(model.releaseEvent.ts)}`;
-  }
-  if (view === "evidence" && model.releasedAt && model.records.length) {
-    const computed = model.records.filter((record) => record.state === "computed").length;
-    return `${computed} of ${model.records.length} evidence ${model.records.length === 1 ? "record" : "records"} computed`;
-  }
-  if (view === "interpret" && (model.explore || model.releasedAt)) {
-    if (model.explore && model.chosenFindings.length) {
-      return `${model.chosenFindings.length} exploratory ${model.chosenFindings.length === 1 ? "finding" : "findings"} selected`;
-    }
-    const acceptances = rows(model.bundle?.claim_acceptances);
-    if (acceptances.length) {
-      const accepted = acceptances.filter((entry) => entry.accepted === true).length;
-      return `${accepted} of ${acceptances.length} claim ${acceptances.length === 1 ? "decision" : "decisions"} accepted`;
-    }
-  }
-  if (view === "report" && (model.explore || model.releasedAt)) {
-    const docs = [model.resultsMarkdown ? "Results" : null, model.findingMarkdown ? "Findings" : null].filter(Boolean);
-    return docs.length ? `${docs.join(" & ")} published` : null;
-  }
-  if (view === "explore" && model.treeNodes.length) {
-    return `${model.treeNodes.length} exploratory ${model.treeNodes.length === 1 ? "node" : "nodes"} recorded`;
-  }
-  return null;
-}
-
 function PendingStream({ label }: { label: string }) {
   return (
     <div role="status" aria-label={label} className="flex min-w-0 flex-col gap-3 rounded-xl bg-muted/35 p-4">
@@ -374,52 +347,76 @@ function SealedFlowBanner({
   onOpenRelease(): void;
 }) {
   const hasReceipts = model.receipts.length > 0 || model.progressEvents.length > 0;
-  const gateOpen = Boolean(model.openGate && executionGateView(model.openGate.action) === "release");
+  const gateOpen = Boolean(model.openGate && executionGateView(model.openGate.action) === "evidence");
 
   return (
-    <div className="flex min-w-0 flex-col gap-5 rounded-xl bg-muted/35 p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 items-start gap-3">
-          <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-background text-muted-foreground">
-            <LockKeyhole className="size-4" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <h3 className="font-semibold text-sm">{title}</h3>
-            <p className="mt-1 max-w-2xl text-muted-foreground text-sm leading-relaxed">{detail}</p>
-          </div>
-        </div>
-        <Button type="button" variant="outline" size="sm" className="w-fit shrink-0" onClick={onOpenRelease}>
-          Go to Open results
-          <ArrowRight aria-hidden />
-        </Button>
-      </div>
-      <div className="border-border/60 border-t pt-4">
-        <FlowStepper
-          accent="sky"
-          title="Release pipeline"
-          embedded
-          steps={[
-            {
-              key: "sealed",
-              label: "Run under seal",
-              sub: hasReceipts ? "Programs executed & receipts held" : "Running locked analyses",
-              state: hasReceipts && !live ? "done" : live ? "active" : "pending",
-            },
-            {
-              key: "authorize",
-              label: "Researcher release",
-              sub: gateOpen ? "Waiting for your decision" : "Authorizes opening results",
-              state: gateOpen ? "waiting" : "pending",
-            },
-            {
-              key: "unsealed",
-              label: "Results unlocked",
-              sub: "Evidence, verdicts & report appear",
-              state: "pending",
-            },
-          ]}
-        />
-      </div>
+    <div className="flex min-w-0 flex-col gap-5">
+      <StepTakeaway
+        tone={gateOpen ? "warn" : "sealed"}
+        title={title}
+        detail={detail}
+        action={
+          <Button type="button" variant={gateOpen ? "default" : "outline"} size="sm" onClick={onOpenRelease}>
+            {gateOpen ? "Decide in Check evidence" : "Go to Check evidence"}
+            <ArrowRight aria-hidden />
+          </Button>
+        }
+      />
+      <FlowStepper
+        accent="sky"
+        title="How results open"
+        steps={[
+          {
+            key: "sealed",
+            label: "Run under seal",
+            sub: hasReceipts ? "Analyses ran, numbers held back" : "Running the locked analyses",
+            state: hasReceipts && !live ? "done" : live ? "active" : "pending",
+          },
+          {
+            key: "authorize",
+            label: "You open them",
+            sub: gateOpen ? "Waiting for your decision" : "Only you can open the results",
+            state: gateOpen ? "waiting" : "pending",
+          },
+          {
+            key: "unsealed",
+            label: "Results shown",
+            sub: "Evidence, verdicts and report appear",
+            state: "pending",
+          },
+        ]}
+      />
+    </div>
+  );
+}
+
+function LimitList({ items }: { items: readonly { text: string; count: number }[] }) {
+  return (
+    <ul className="flex flex-col gap-2">
+      {items.map((item) => (
+        <li key={item.text} className="border-amber-500 border-l-2 pl-3 text-foreground/85 text-sm leading-relaxed">
+          {item.text}
+          {item.count > 1 && <span className="text-foreground/60"> · {item.count} analyses</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function LimitGroups({ groups }: { groups: readonly LimitGroup[] }) {
+  return (
+    <div className="flex flex-col gap-5">
+      {groups.map((group) => (
+        <section key={group.key} className="min-w-0">
+          <h4 className="mb-2 flex items-center gap-2 font-semibold text-foreground text-sm">
+            {group.key === "plan" ? group.label : <HypothesisTag id={group.key} />}
+            <span className="font-normal text-foreground/60 text-xs">
+              {group.items.length} {group.items.length === 1 ? "limit" : "limits"}
+            </span>
+          </h4>
+          <LimitList items={group.items} />
+        </section>
+      ))}
     </div>
   );
 }
@@ -433,1070 +430,756 @@ function VerifyPlan({
   question: string | null;
   working: boolean;
 }) {
-  const reducedMotion = useReducedMotion();
-  const typeLive = !reducedMotion;
   const lock = model.lock;
-  const plan = model.plan;
-  const openGaps = rows(plan?.open_gaps);
   const lc = model.liveChecks;
-  const hasLiveChecks = lc.lockIssues !== null || lc.rehearsalCount > 0 || lc.dryRunTotal > 0 || lc.driftCount > 0;
+  const lockedAt = formatClock(valueText(lock?.locked_at));
+  const cells = analysisCells(model, null);
+  const variants = useMemo(() => analysisVariants(model.plan), [model.plan]);
+  const differs = lc.lockIssues !== null && lc.lockIssues > 0;
+
+  const takeaway: { tone: TakeawayTone; title: string; detail: string } = !model.plan
+    ? {
+        tone: model.loading ? "live" : "neutral",
+        title: model.loading ? "Reading the locked plan…" : "The locked plan is not available yet",
+        detail: "This step compares the run with the plan you locked before any result existed.",
+      }
+    : !lock
+      ? {
+          tone: "warn",
+          title: "This plan has no lock record",
+          detail: "Without a lock, the results cannot count as a confirmatory test of the plan.",
+        }
+      : differs
+        ? {
+            tone: "bad",
+            title: `The run differs from the locked plan in ${lc.lockIssues} ${lc.lockIssues === 1 ? "place" : "places"}`,
+            detail: "A confirmatory result must come from the plan exactly as it was locked.",
+          }
+        : working
+          ? {
+              tone: "live",
+              title: "Checking the run against the locked plan…",
+              detail: "Every analysis is compared with the fingerprints taken when you locked the plan.",
+            }
+          : {
+              tone: "ok",
+              title: "The plan is exactly as you locked it",
+              detail: "Nothing changed since the lock, so the results will answer the questions you approved.",
+            };
+
+  const stats: TakeawayStat[] = [
+    { label: "Hypotheses", value: model.hypotheses.length },
+    ...(cells.length ? [{ label: "Analyses", value: cells.length }] : []),
+    ...(lc.rehearsalCount > 0
+      ? [{ label: "Practice runs matched", value: `${lc.rehearsalPassed}/${lc.rehearsalCount}` }]
+      : []),
+    ...(lockedAt
+      ? [{ label: "Locked", value: lockedAt, hint: `by ${valueText(lock?.locked_by) || "researcher"}` }]
+      : []),
+  ];
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      {question && !model.explore && (
-        <blockquote className="rounded-xl bg-card p-4 ring-1 ring-foreground/10">
-          <span className="font-medium text-[11px] text-muted-foreground uppercase tracking-wider">
-            Research question
-          </span>
-          <p className="mt-1 max-w-[76ch] text-pretty break-words font-serif text-foreground text-lg leading-relaxed lg:text-xl">
-            <TypeText text={question} live={typeLive} speed={110} />
+      <StepTakeaway tone={takeaway.tone} title={takeaway.title} detail={takeaway.detail} stats={stats} />
+
+      {lock && (
+        <section aria-label="Lock fingerprints" className="min-w-0">
+          <h3 className="mb-1 font-semibold text-base text-foreground">Four fingerprints, checked</h3>
+          <p className="mb-3 max-w-[80ch] text-foreground/75 text-sm">
+            Each code was taken when you locked the plan. If anything it covers changed by even one character, its code
+            would change too.
           </p>
-        </blockquote>
+          <FingerprintTiles
+            state={differs ? "differs" : working ? "checking" : "match"}
+            items={[
+              {
+                label: "Plan",
+                means: "The hypotheses and how each is tested",
+                value: valueText(lock.spec_hash).slice(0, 12),
+              },
+              {
+                label: "Analyses",
+                means: "The code of every analysis",
+                value: valueText(lock.program_hash).slice(0, 12),
+              },
+              {
+                label: "Row split",
+                means: "Which rows are kept for the confirmation",
+                value: valueText(lock.split_digest).slice(0, 12),
+              },
+              {
+                label: "Data version",
+                means: "The exact table the analyses read",
+                value: valueText(lock.snapshot_version),
+              },
+            ]}
+          />
+        </section>
       )}
 
-      {hasLiveChecks && (
-        <FlatSection
-          title="Pre-execution readiness checks"
-          subtitle="Live verification signals recorded before confirmatory programs run."
-        >
-          <dl className="grid divide-y divide-border/60 sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
-            {lc.lockIssues !== null && (
-              <div className="flex items-center justify-between gap-2 py-2 text-xs lg:py-0.5 lg:pr-4">
-                <dt className="text-muted-foreground">Lock specification</dt>
-                <dd>
-                  <SoftPill tone={lc.lockIssues === 0 ? "ok" : "warn"}>
-                    {lc.lockIssues === 0 ? "Matched" : `${lc.lockIssues} ${lc.lockIssues === 1 ? "issue" : "issues"}`}
-                  </SoftPill>
-                </dd>
-              </div>
-            )}
-            {lc.rehearsalCount > 0 && (
-              <div className="flex items-center justify-between gap-2 py-2 text-xs lg:px-4 lg:py-0.5">
-                <dt className="text-muted-foreground">Rehearsal checks</dt>
-                <dd>
-                  <SoftPill tone={lc.rehearsalPassed === lc.rehearsalCount ? "ok" : "live"}>
-                    {lc.rehearsalPassed} / {lc.rehearsalCount} passed
-                  </SoftPill>
-                </dd>
-              </div>
-            )}
-            {lc.dryRunTotal > 0 && (
-              <div className="flex items-center justify-between gap-2 py-2 text-xs lg:px-4 lg:py-0.5">
-                <dt className="text-muted-foreground">Program dry runs</dt>
-                <dd>
-                  <SoftPill tone={lc.dryRunReady === lc.dryRunTotal ? "ok" : "warn"}>
-                    {lc.dryRunReady} / {lc.dryRunTotal} ready
-                  </SoftPill>
-                </dd>
-              </div>
-            )}
-            {lc.driftCount > 0 && (
-              <div className="flex items-center justify-between gap-2 py-2 text-xs lg:py-0.5 lg:pl-4">
-                <dt className="text-muted-foreground">Sample drift check</dt>
-                <dd>
-                  <SoftPill tone="ok">{lc.driftCount} checked</SoftPill>
-                </dd>
-              </div>
-            )}
-          </dl>
-        </FlatSection>
+      {question && !model.explore && (
+        <section className="min-w-0 rounded-xl bg-muted/60 px-5 py-4">
+          <p className="font-semibold text-foreground/70 text-xs uppercase tracking-wider">Research question</p>
+          <p className="mt-1.5 max-w-[80ch] text-pretty font-serif text-foreground text-lg leading-relaxed sm:text-xl">
+            {question}
+          </p>
+        </section>
       )}
 
-      <div className={wideColumns}>
-        <FlatSection
-          title="Locked hypotheses and programs"
-          subtitle="Exact hypotheses and statistical programs frozen prior to execution."
-          aside={model.plan ? <span className="font-mono">{model.hypotheses.length} disclosed</span> : undefined}
-        >
-          {model.hypotheses.length ? (
-            <ol className="relative divide-y divide-border/60">
-              <ScanSweep active={working} accent="sky" />
-              {model.hypotheses.map((hypothesis) => (
-                <li key={hypothesis.id} data-cursor={`hyp:${hypothesis.id}`} className="py-3.5 first:pt-1 last:pb-0">
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <span className="mt-0.5 inline-flex h-5 shrink-0 items-center rounded-md bg-primary px-1.5 font-mono font-semibold text-[11px] text-primary-foreground">
-                        {hypothesis.id}
+      <section aria-label="What will be tested" className="relative min-w-0">
+        <h3 className="mb-3 font-semibold text-base text-foreground">What will be tested</h3>
+        <ScanSweep active={working} accent="sky" />
+        {model.hypotheses.length ? (
+          <ol className="grid min-w-0 gap-4">
+            {model.hypotheses.map((hypothesis) => {
+              const mine = cells.filter((cell) => cell.hypothesisId === hypothesis.id);
+              const order = sortKinds(mine.map((cell) => cell.kind));
+              const own = mine
+                .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
+                .map((cell) => ({ cell, variant: variantOf(variants, cell.entryId, hypothesis.id) }));
+              return (
+                <li
+                  key={hypothesis.id}
+                  data-cursor={`hyp:${hypothesis.id}`}
+                  className="min-w-0 rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-xs sm:p-5"
+                >
+                  <header className="mb-4 flex min-w-0 items-start gap-3">
+                    <HypothesisTag id={hypothesis.id} />
+                    <p className="min-w-0 flex-1 text-pretty font-serif text-[15px] text-foreground leading-relaxed">
+                      {hypothesis.statement || "Hypothesis statement unavailable."}
+                    </p>
+                    {lock && !working && !differs && (
+                      <span className="mt-0.5 hidden shrink-0 items-center gap-1 font-medium text-emerald-700 text-xs sm:inline-flex dark:text-emerald-300">
+                        <Check className="size-3.5" aria-hidden />
+                        Matches lock
                       </span>
-                      <p className="max-w-[74ch] text-pretty font-serif text-base leading-relaxed">
-                        <TypeText
-                          text={hypothesis.statement || "Hypothesis statement unavailable."}
-                          live={typeLive}
-                          speed={120}
-                        />
+                    )}
+                  </header>
+                  <TestDiagram hypothesis={hypothesis} />
+                  {own.length > 1 && (
+                    <div className="mt-4 border-border border-t pt-3">
+                      <p className="font-medium text-foreground text-sm">
+                        Tested {own.length} ways
+                        <span className="font-normal text-foreground/70">
+                          {" "}
+                          · the main test decides, the others check that the answer holds
+                        </span>
                       </p>
+                      <ul className="mt-2 flex flex-wrap gap-1.5">
+                        {own.map(({ cell, variant }) => (
+                          <li
+                            key={cell.entryId}
+                            title={variant.change || undefined}
+                            className={cn(
+                              "rounded-md px-2 py-0.5 font-medium text-xs",
+                              cell.kind === "main"
+                                ? "bg-foreground text-background"
+                                : "bg-muted text-foreground ring-1 ring-border ring-inset",
+                            )}
+                          >
+                            {variant.label}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
-                    <SoftPill tone={working ? "live" : lock ? "ok" : "neutral"} pulse={working}>
-                      {working ? "Verifying" : lock ? "Verified" : "Disclosed"}
-                    </SoftPill>
-                  </div>
-                  {working && <RunningBar active accent="sky" className="mt-2 max-w-xs sm:ml-8" />}
-                  <div className="mt-2.5 grid gap-x-6 gap-y-2 text-xs sm:grid-cols-3 sm:pl-8">
-                    <div>
-                      <span className="text-[11px] text-muted-foreground">Planned comparison</span>
-                      <p className="mt-0.5 font-mono">
-                        {hypothesis.exposure.join(", ") || "Not stated"}{" "}
-                        <span className="text-muted-foreground">→</span> {hypothesis.outcome.join(", ") || "Not stated"}
-                      </p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] text-muted-foreground">Analysis method</span>
-                      <p className="mt-0.5 font-medium">
-                        {hypothesis.family ? human(hypothesis.family) : "Not stated"}
-                      </p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] text-muted-foreground">Program</span>
-                      <p className="mt-0.5 break-all font-mono text-muted-foreground">
-                        {hypothesis.programId ?? "Not recorded"}
-                      </p>
-                    </div>
-                  </div>
+                  )}
                 </li>
-              ))}
-            </ol>
-          ) : model.loading ? (
-            <PendingStream label="Loading disclosed analysis plan…" />
-          ) : (
-            <Placeholder icon={<FlaskConical className="size-4" />}>
-              The analysis plan has not been disclosed for this attempt yet.
-            </Placeholder>
-          )}
-        </FlatSection>
-
-        <aside className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">
-          <FlatSection
-            title="Plan lock"
-            subtitle="Cryptographic identifiers anchoring this run to the locked plan."
-            aside={lock ? <SealStamp label="Locked" /> : <SoftPill>Not recorded</SoftPill>}
-          >
-            {lock ? (
-              <KeyValueList
-                rows={[
-                  { label: "Locked by", value: valueText(lock.locked_by) },
-                  {
-                    label: "Locked at",
-                    value: valueText(lock.locked_at) ? formatTimestamp(valueText(lock.locked_at)) : "",
-                  },
-                  { label: "Snapshot version", value: valueText(lock.snapshot_version), mono: true },
-                  { label: "Specification hash", value: valueText(lock.spec_hash).slice(0, 16), mono: true },
-                  { label: "Program hash", value: valueText(lock.program_hash).slice(0, 16), mono: true },
-                  { label: "Split digest", value: valueText(lock.split_digest).slice(0, 16), mono: true },
-                ]}
-              />
-            ) : (
-              <p className="text-muted-foreground text-xs leading-relaxed">
-                Lock metadata is not available for this attempt. No lock check is inferred from the stage status.
-              </p>
-            )}
-          </FlatSection>
-
-          {openGaps.length > 0 && (
-            <FlatSection title="Plan limitations" aside={<SoftPill tone="warn">{openGaps.length}</SoftPill>}>
-              <ul className="flex flex-col gap-2 text-sm leading-relaxed">
-                {openGaps.map((gap, index) => (
-                  <li
-                    key={String(gap.field ?? gap.kind ?? index)}
-                    className="border-amber-500/60 border-l-2 pl-3 text-xs leading-relaxed"
-                  >
-                    {valueText(gap.text) || valueText(gap.field) || "A plan limitation was recorded."}
-                  </li>
-                ))}
-              </ul>
-            </FlatSection>
-          )}
-        </aside>
-      </div>
+              );
+            })}
+          </ol>
+        ) : model.loading ? (
+          <PendingStream label="Loading the locked plan…" />
+        ) : (
+          <Placeholder icon={<FlaskConical className="size-4" />}>
+            The plan has not been shared with this run yet.
+          </Placeholder>
+        )}
+      </section>
     </div>
   );
-}
-
-function formatToolArgSummary(rawArgs: unknown): string {
-  if (typeof rawArgs !== "string" || !rawArgs.trim()) return "";
-  try {
-    const parsed = JSON.parse(rawArgs) as Record<string, unknown>;
-    const pick = ["name", "entry_id", "hypothesis_id", "fork", "kind", "reason"]
-      .map((key) => {
-        const val = parsed[key];
-        return typeof val === "string" && val.trim() ? `${key}=${val.trim()}` : null;
-      })
-      .filter(Boolean)
-      .slice(0, 2);
-    return pick.join(", ");
-  } catch {
-    return "";
-  }
 }
 
 function AnalysisPrograms({ model, live }: { model: ExecutionModel; live: boolean }) {
   const progress = model.progress;
-  const activeRef = useRef<HTMLLIElement | null>(null);
-  const logScrollRef = useRef<HTMLDivElement | null>(null);
-  const reducedMotion = useReducedMotion();
   const sessionFinished = executionSessionFinished(model);
   const stageActive = Boolean(live && !model.openGate && !sessionFinished);
-  const active = Boolean(stageActive && progress);
-  useReveal(activeRef, progress?.seq, active);
-
+  const runningEntry =
+    stageActive && progress && !model.receipts.some((receipt) => receipt.entryId === progress.entryId)
+      ? progress.entryId
+      : null;
+  const cells = analysisCells(model, runningEntry);
+  const variants = useMemo(() => analysisVariants(model.plan), [model.plan]);
+  const sealedCount = cells.filter((cell) => cell.state === "sealed").length;
+  const total = Math.max(cells.length, progress?.total ?? 0);
+  const lastSealed = formatClock(
+    model.receipts
+      .map((receipt) => receipt.receivedAt)
+      .filter((value): value is string => Boolean(value))
+      .sort()
+      .at(-1),
+  );
   const raisedRequest = useMemo(() => {
-    const ev = model.stageEvents.findLast((item) => item.type === "execution.request_raised");
-    if (!ev) return null;
-    const reasons = Array.isArray(ev.payload?.reasons) ? ev.payload.reasons : [];
-    const first = typeof reasons[0] === "string" ? reasons[0] : ev.summary;
+    const event = model.stageEvents.findLast((item) => item.type === "execution.request_raised");
+    if (!event) return null;
+    const reasons = Array.isArray(event.payload?.reasons) ? event.payload.reasons : [];
+    const first = typeof reasons[0] === "string" ? reasons[0] : event.summary;
     return first?.trim() || null;
   }, [model.stageEvents]);
+  const opened = formatClock(model.releasedAt);
 
-  const receiptCount = model.programs.filter((program) =>
-    model.receipts.some((receipt) => receipt.entryId === program.entryId),
-  ).length;
-
-  const latestTurn = useMemo(() => {
-    for (let i = model.stageEvents.length - 1; i >= 0; i -= 1) {
-      const t = model.stageEvents[i]?.payload?.turn;
-      if (typeof t === "number" && Number.isFinite(t)) return t;
-    }
-    return null;
-  }, [model.stageEvents]);
-
-  const latestToolLabel = useMemo(() => {
-    for (let i = model.stageEvents.length - 1; i >= 0; i -= 1) {
-      const ev = model.stageEvents[i];
-      if (ev?.type === "execution.agent.tool" && typeof ev.payload.tool === "string") {
-        return human(ev.payload.tool);
-      }
-      if (ev?.type === "execution.span" && typeof ev.payload.name === "string") {
-        return human(ev.payload.name);
-      }
-    }
-    return null;
-  }, [model.stageEvents]);
-
-  // Build real-time sandbox log lines from ALL real execution events (spans, tools, progress, receipts, artifacts)
-  const streamLines = useMemo(() => {
-    const lines: { key: string; kind: "cmd" | "ok" | "warn" | "err" | "note"; text: string }[] = [];
-    const seenReceipts = new Set<string>();
-
-    for (const ev of model.stageEvents) {
-      const payload = ev.payload ?? {};
-      if (ev.type === "execution.span") {
-        const name = typeof payload.name === "string" ? payload.name : "span";
-        const ms = typeof payload.ms === "number" ? ` (${Math.round(payload.ms)} ms)` : "";
-        const result = typeof payload.result === "string" ? payload.result : "";
-        const isErr = result === "error" || result === "failed";
-        lines.push({
-          key: `span-${ev.seq}`,
-          kind: isErr ? "err" : "ok",
-          text: `${isErr ? "✗" : "✓"} ${name}${ms}${isErr ? " · error" : ""}`,
-        });
-      } else if (ev.type === "execution.progress") {
-        const kind = typeof payload.kind === "string" ? payload.kind.replaceAll("_", " ") : "program";
-        const hyp = typeof payload.hypothesis_id === "string" ? payload.hypothesis_id : "";
-        const place = typeof payload.place === "number" ? payload.place : null;
-        const total = typeof payload.total === "number" ? payload.total : null;
-        const counter = place !== null && total !== null ? ` [${place}/${total}]` : "";
-        lines.push({
-          key: `p-${ev.seq}`,
-          kind: "cmd",
-          text: `$ run ${kind}${hyp ? ` --hyp ${hyp}` : ""}${counter}`,
-        });
-      } else if (ev.type === "execution.agent.tool") {
-        const tool = typeof payload.tool === "string" ? payload.tool : "tool";
-        const argSummary = formatToolArgSummary(payload.args);
-        const ms = typeof payload.ms === "number" ? ` · ${Math.round(payload.ms)}ms` : "";
-        const ok = payload.ok !== false;
-        lines.push({
-          key: `tool-${ev.seq}`,
-          kind: ok ? "cmd" : "err",
-          text: `${ok ? "$" : "✗"} ${tool}(${argSummary})${ms}`,
-        });
-      } else if (ev.type === "execution.request_raised") {
-        const reasons = Array.isArray(payload.reasons) ? payload.reasons : [];
-        const first = typeof reasons[0] === "string" ? reasons[0] : (ev.summary ?? "Researcher input requested");
-        lines.push({
-          key: `req-${ev.seq}`,
-          kind: "warn",
-          text: `! ${first}`,
-        });
-      } else if (ev.type === "execution.agent.done") {
-        const turns = typeof payload.turns === "number" ? `${payload.turns} turns` : "";
-        const wall = typeof payload.wall_ms === "number" ? `${(payload.wall_ms / 1000).toFixed(1)}s` : "";
-        const meta = [turns, wall].filter(Boolean).join(" · ");
-        lines.push({
-          key: `done-${ev.seq}`,
-          kind: "ok",
-          text: `✓ session finished${meta ? ` (${meta})` : ""}`,
-        });
-      } else if (ev.type === "artifact.delivered") {
-        const schema = typeof payload.schema === "string" ? payload.schema : "artifact";
-        lines.push({
-          key: `art-${ev.seq}`,
-          kind: "ok",
-          text: `✓ published ${schema}`,
-        });
-      }
-    }
-
-    for (const receipt of model.receipts) {
-      if (seenReceipts.has(receipt.entryId)) continue;
-      seenReceipts.add(receipt.entryId);
-      lines.push({
-        key: `r-${receipt.entryId}`,
-        kind: "ok",
-        text: `✓ receipt sealed · ${receipt.entryId}${receipt.receivedAt ? ` (${new Date(receipt.receivedAt).toLocaleTimeString()})` : ""}`,
-      });
-    }
-
-    if (model.releasedAt) {
-      lines.push({
-        key: "released",
-        kind: "ok",
-        text: "✓ confirmatory results unsealed by Platform",
-      });
-    } else if (lines.length > 0 && !model.explore) {
-      lines.push({
-        key: "sealed-note",
-        kind: "note",
-        text: "# estimates stay sealed until researcher authorization",
-      });
-    }
-
-    return lines.slice(-40);
-  }, [model.explore, model.receipts, model.releasedAt, model.stageEvents]);
-
-  useEffect(() => {
-    void streamLines.length;
-    const el = logScrollRef.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: reducedMotion ? "auto" : "smooth" });
-  }, [reducedMotion, streamLines.length]);
-
-  const fallbackActiveProgramId =
-    stageActive && !progress
-      ? (model.programs.find((p) => !model.receipts.some((r) => r.entryId === p.entryId))?.entryId ?? null)
-      : null;
-
-  return (
-    <div className="grid min-w-0 items-stretch gap-6 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-      <FlatSection
-        title="Analysis programs"
-        subtitle="Each locked program runs in isolation and writes a cryptographic Platform receipt."
-        className="flex h-full min-h-[280px] flex-col"
-        aside={
-          model.programs.length > 0 ? (
-            <span className="font-mono tabular-nums">
-              <AnimatedNumber value={receiptCount} duration={500} /> / {model.programs.length} receipts
-            </span>
-          ) : undefined
+  const takeaway: { tone: TakeawayTone; title: string; detail: string } =
+    total > 0 && sealedCount === total
+      ? {
+          tone: "ok",
+          title: `All ${total} analyses ran and were sealed`,
+          detail: opened
+            ? `Nobody saw a number until you opened them on ${opened}. Read them in Check evidence.`
+            : "Their numbers exist but stay locked until you open them, so nobody can tune the plan after seeing a result.",
         }
-      >
-        {model.programs.length > 0 && (
-          <div className="mb-4 flex flex-col gap-2">
-            <Meter
-              value={receiptCount}
-              max={model.programs.length}
-              tone={receiptCount === model.programs.length ? "ok" : "none"}
-              label="Program receipt completion"
-            />
-            {stageActive && receiptCount < model.programs.length && (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-2">
-                  <span aria-hidden className="size-1.5 rounded-full bg-sky-500 motion-safe:animate-ping" />
-                  <span>
-                    {latestToolLabel
-                      ? `Engineer active · ${latestToolLabel}`
-                      : "Running locked analysis pipeline in sandbox…"}
-                  </span>
-                </span>
-                {latestTurn !== null && <span className="font-mono text-[11px]">Turn {latestTurn}</span>}
-              </div>
-            )}
-            {!stageActive && raisedRequest && receiptCount === 0 && (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
-                <span className="font-semibold">Execution halted for researcher input: </span>
-                {raisedRequest}
-              </div>
-            )}
-          </div>
-        )}
-
-        {!model.programs.length ? (
-          <>
-            {model.loading || live ? (
-              <PendingStream label="Executing planned programs in the sandbox…" />
-            ) : (
-              <Placeholder icon={<FlaskConical className="size-4" />}>
-                No programs are available from the disclosed plan.
-              </Placeholder>
-            )}
-            {progress && (
-              <div
-                data-cursor={`prog:${progress.entryId}`}
-                className={cn(
-                  "mt-3 rounded-xl px-4 py-3.5 transition-colors",
-                  active ? "bg-sky-500/[0.06]" : "bg-muted/35",
-                )}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex h-5 items-center rounded-md bg-primary px-1.5 font-mono font-semibold text-[11px] text-primary-foreground">
-                    {progress.hypothesisId}
-                  </span>
-                  <span className="font-medium text-sm">{human(progress.kind)} program</span>
-                  <div className="ml-auto">
-                    <SoftPill tone={active ? "live" : "ok"} pulse={active}>
-                      {active ? "Running" : "Start recorded"}
-                    </SoftPill>
-                  </div>
-                </div>
-                <p className="mt-1.5 break-all font-mono text-muted-foreground text-xs">{progress.entryId}</p>
-                {active && <RunningBar active accent="sky" className="mt-2.5" />}
-                <p className="mt-1.5 text-muted-foreground text-xs">
-                  {human(progress.phase)} · program {progress.place} of {progress.total}
-                </p>
-              </div>
-            )}
-          </>
-        ) : (
-          <ol className="relative divide-y divide-border/60">
-            <ScanSweep active={stageActive && receiptCount < model.programs.length} accent="sky" />
-            {model.programs.map((program, index) => {
-              const receipt = model.receipts.find((item) => item.entryId === program.entryId);
-              const programProgress = model.progressEvents.findLast((item) => item.entryId === program.entryId);
-              const isStarted = Boolean(programProgress);
-              const isExplicitActive = Boolean(programProgress?.seq === progress?.seq && active);
-              const isPreparing = Boolean(!isExplicitActive && !receipt && program.entryId === fallbackActiveProgramId);
-              const isRowLive = isExplicitActive || isPreparing;
-              return (
-                <motion.li
-                  key={program.entryId}
-                  data-cursor={`prog:${program.entryId}`}
-                  ref={isRowLive ? activeRef : undefined}
-                  initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: reducedMotion ? 0 : 0.28, delay: reducedMotion ? 0 : index * 0.06 }}
-                  className={cn(
-                    "py-3.5 transition-colors first:pt-1 last:pb-0",
-                    isRowLive && "rounded-lg bg-sky-500/[0.06] px-3 -mx-3",
-                  )}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex h-5 items-center rounded-md bg-primary px-1.5 font-mono font-semibold text-[11px] text-primary-foreground">
-                          {program.hypothesisId}
-                        </span>
-                        <h4 className="font-semibold text-sm">{program.label}</h4>
-                      </div>
-                      <p className="mt-1 break-all font-mono text-muted-foreground text-xs">{program.entryId}</p>
-                    </div>
-                    <SoftPill
-                      tone={isRowLive ? "live" : receipt ? "ok" : isStarted ? "live" : "neutral"}
-                      pulse={isRowLive}
-                      icon={receipt && !isRowLive ? <Check className="size-3" aria-hidden /> : undefined}
-                    >
-                      {isExplicitActive
-                        ? "Running"
-                        : isPreparing
-                          ? "Preparing"
-                          : receipt
-                            ? "Receipt sealed"
-                            : isStarted
-                              ? "Started"
-                              : "Queued"}
-                    </SoftPill>
-                  </div>
-                  {isRowLive && <RunningBar active accent="sky" className="mt-2.5" />}
-                  {(programProgress || receipt?.receivedAt) && (
-                    <p className="mt-2 text-muted-foreground text-xs">
-                      {programProgress &&
-                        `${human(programProgress.phase)} · program ${programProgress.place} of ${programProgress.total}`}
-                      {programProgress && receipt?.receivedAt && " · "}
-                      {receipt?.receivedAt && `Receipt recorded ${formatTimestamp(receipt.receivedAt)}`}
-                    </p>
-                  )}
-                </motion.li>
-              );
-            })}
-          </ol>
-        )}
-      </FlatSection>
-
-      {/* Live Sandbox Log Panel */}
-      <aside className="relative flex min-w-0 flex-col">
-        <div className="flex flex-1 flex-col overflow-hidden rounded-xl border border-border/60 bg-muted/35 xl:absolute xl:inset-0">
-          <header className="flex shrink-0 items-center gap-2 border-border/60 border-b bg-muted/40 px-3.5 py-2.5 font-mono text-xs">
-            <Terminal className="size-3.5 text-muted-foreground" aria-hidden />
-            <span className="font-semibold">sandbox.log</span>
-            <span className="ml-auto inline-flex items-center gap-1.5 font-sans text-[11px] text-muted-foreground">
-              {stageActive && (
-                <span aria-hidden className="size-1.5 rounded-full bg-sky-500 motion-safe:animate-pulse" />
-              )}
-              {stageActive
-                ? latestTurn !== null
-                  ? `streaming · Turn ${latestTurn}`
-                  : "streaming"
-                : sessionFinished && latestTurn !== null
-                  ? `finished · Turn ${latestTurn}`
-                  : `${streamLines.length} lines`}
-            </span>
-          </header>
-          <div
-            ref={logScrollRef}
-            className="min-h-0 max-h-88 flex-1 overflow-y-auto px-3.5 py-3 font-mono text-[11.5px] leading-relaxed xl:max-h-none"
-          >
-            {streamLines.length > 0 ? (
-              <ol className="flex flex-col gap-1.5">
-                {streamLines.map((line, index) => {
-                  const isNewest = index === streamLines.length - 1;
-                  return (
-                    <motion.li
-                      key={line.key}
-                      initial={reducedMotion ? false : { opacity: 0, x: -6 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ duration: reducedMotion ? 0 : 0.22 }}
-                      className={cn(
-                        "grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2 rounded px-1 py-0.5 transition-colors",
-                        isNewest && stageActive && "bg-sky-500/[0.08]",
-                      )}
-                    >
-                      <span className="select-none text-right text-muted-foreground/60">
-                        {String(index + 1).padStart(2, "0")}
-                      </span>
-                      <span
-                        className={cn(
-                          "break-words",
-                          line.kind === "ok" && "text-emerald-700 dark:text-emerald-300",
-                          line.kind === "warn" && "text-amber-700 dark:text-amber-300",
-                          line.kind === "err" && "text-rose-700 dark:text-rose-300",
-                          line.kind === "note" && "italic text-muted-foreground",
-                          line.kind === "cmd" && "text-foreground/90",
-                        )}
-                      >
-                        <TypeText text={line.text} live={!reducedMotion && isNewest} speed={150} />
-                      </span>
-                    </motion.li>
-                  );
-                })}
-                {stageActive && (
-                  <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2 px-1 pt-0.5 text-sky-600 dark:text-sky-400">
-                    <span className="select-none text-right text-muted-foreground/40">›</span>
-                    <span className="inline-flex items-center gap-1.5 text-[11px]">
-                      <span className="inline-block h-3.5 w-1.5 bg-sky-500 motion-safe:animate-pulse" aria-hidden />
-                      <span className="text-muted-foreground">awaiting next sandbox action…</span>
-                    </span>
-                  </li>
-                )}
-              </ol>
-            ) : (
-              <div className="flex flex-col gap-2 text-muted-foreground">
-                <p>
-                  {live
-                    ? "Connecting to execution sandbox stream…"
-                    : "No sandbox progress or receipt events were recorded for this attempt."}
-                </p>
-                {stageActive && <RunningBar active accent="sky" />}
-              </div>
-            )}
-          </div>
-        </div>
-      </aside>
-    </div>
-  );
-}
-
-function OpenResults({
-  model,
-  live,
-  onInspectEvidence,
-}: {
-  model: ExecutionModel;
-  live: boolean;
-  onInspectEvidence(): void;
-}) {
-  const event = model.releaseEvent;
-  const payload = event?.payload ?? {};
-  const releaseGate = model.openGate && executionGateView(model.openGate.action) === "release" ? model.openGate : null;
-  const hasReceipts = model.receipts.length > 0 || model.progressEvents.length > 0;
+      : raisedRequest && !stageActive
+        ? { tone: "warn", title: "The run stopped and needs your input", detail: raisedRequest }
+        : stageActive
+          ? {
+              tone: "live",
+              title: progress
+                ? `Running analysis ${progress.place} of ${progress.total}`
+                : "Starting the locked analyses…",
+              detail: "Each analysis runs on the confirmation rows and is sealed the moment it finishes.",
+            }
+          : {
+              tone: "neutral",
+              title: total ? `${sealedCount} of ${total} analyses sealed` : "No analysis has run yet",
+              detail: "Analyses run on the confirmation rows and are sealed as they finish.",
+            };
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <FlowStepper
-        accent="sky"
-        title="Release pipeline"
-        steps={[
-          {
-            key: "sealed",
-            label: "Executed under seal",
-            sub: hasReceipts ? "Receipts held by Platform" : "Programs run without peeking",
-            state: event || hasReceipts ? "done" : live ? "active" : "pending",
-          },
-          {
-            key: "gate",
-            label: "Researcher authorization",
-            sub: event
-              ? "Authorization recorded"
-              : releaseGate
-                ? "Waiting for your decision"
-                : "Opens once receipts land",
-            state: event ? "done" : releaseGate ? "waiting" : "pending",
-          },
-          {
-            key: "open",
-            label: "Confirmatory release",
-            sub: event ? formatTimestamp(event.ts) : "Unlocks evidence & reports",
-            state: event ? "done" : "pending",
-          },
+      <StepTakeaway
+        tone={takeaway.tone}
+        title={takeaway.title}
+        detail={takeaway.detail}
+        action={stageActive ? <LatestAction model={model} /> : undefined}
+        stats={[
+          ...(total ? [{ label: "Sealed", value: `${sealedCount}/${total}` }] : []),
+          { label: "Hypotheses", value: model.hypotheses.length },
+          ...(lastSealed ? [{ label: "Last sealed", value: lastSealed }] : []),
         ]}
       />
 
-      {event ? (
-        <FlatSection
-          title="Platform release recorded"
-          subtitle="Confirmatory entries were returned to the engine after release authorization."
-          aside={
-            <>
-              <SealStamp label="Released" tone="ok" live={live} />
-              <Button type="button" variant="outline" size="xs" onClick={onInspectEvidence}>
-                Inspect evidence
-                <ArrowRight aria-hidden />
-              </Button>
-            </>
-          }
-        >
-          <KeyValueList
-            rows={[
-              { label: "Released at", value: formatTimestamp(event.ts) },
-              { label: "Lock ID", value: valueText(payload.lock_id), mono: true },
-              { label: "Confirmatory entries", value: valueText(payload.sealed_results), mono: true },
-              { label: "All released entries", value: valueText(payload.posted_results), mono: true },
-            ]}
-          />
-        </FlatSection>
-      ) : releaseGate ? (
-        <section className="rounded-xl bg-amber-500/10 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Flag className="size-4 text-amber-700 dark:text-amber-300" aria-hidden />
-              <h3 className="font-semibold text-sm">{releaseGate.header ?? "Open confirmatory results"}</h3>
+      {cells.length ? (
+        <section aria-label="The sealed analyses" className="min-w-0">
+          <div className="mb-4 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div className="min-w-0">
+              <h3 className="font-semibold text-base text-foreground">
+                {model.releasedAt ? "What each analysis found" : "The sealed analyses"}
+              </h3>
+              <p className="mt-0.5 max-w-[80ch] text-foreground/75 text-sm">
+                {model.releasedAt
+                  ? "One tile per analysis, coloured by what it found: green supported, red not supported, amber not computed, grey no verdict. The outlined tile is the main test and decides the verdict; each other tile changes one choice to see whether the answer holds."
+                  : "One tile per analysis. A dark tile is sealed: its number exists, but nobody can read it until you open the results. The gold-edged tile is the main test."}
+              </p>
             </div>
-            <SoftPill tone="warn">Waiting for you</SoftPill>
+            <div className="w-full shrink-0 sm:w-56">
+              <Meter
+                value={sealedCount}
+                max={Math.max(total, 1)}
+                tone={total > 0 && sealedCount === total ? "ok" : "none"}
+                label="Analyses sealed"
+              />
+            </div>
           </div>
-          {releaseGate.prompt && (
-            <p className="mt-2 whitespace-pre-wrap text-muted-foreground text-sm leading-relaxed">
-              <TypeText text={releaseGate.prompt} live speed={130} />
-            </p>
-          )}
-          <p className="mt-3 text-muted-foreground text-xs">
-            Respond using the Run Studio decision sheet at the bottom of the workspace to release results.
-          </p>
+          <SealedBoard model={model} cells={cells} variants={variants} />
         </section>
-      ) : live ? (
-        <PendingStream label="Analyses are running under seal; release checkpoint will open once receipts are ready…" />
+      ) : model.loading || live ? (
+        <PendingStream label="Starting the locked analyses…" />
       ) : (
-        <Placeholder icon={<LockKeyhole className="size-4" />}>
-          No Platform release event is recorded for this attempt. Confirmatory estimates remain sealed.
-        </Placeholder>
+        <Placeholder icon={<FlaskConical className="size-4" />}>The plan lists no analysis to run.</Placeholder>
       )}
-
-      <p className="rounded-lg bg-muted/40 px-4 py-3 text-muted-foreground text-xs leading-relaxed">
-        <b className="font-medium text-foreground">Why results stay sealed: </b>
-        Before release, this checkpoint exposes only lock metadata, program progress, and posted receipts. No estimates
-        or raw confirmatory outputs are previewed ahead of authorization.
-      </p>
     </div>
   );
 }
 
-/** Popper-style animated SVG interval plot (draws CI line via pathLength & springs estimate dot). */
-function AnimatedIntervalPlot({ record, live }: { record: ExecutionRecord; live: boolean }) {
-  const reducedMotion = useReducedMotion();
-  if (
-    !finite(record.estimate) ||
-    !finite(record.low) ||
-    !finite(record.high) ||
-    record.low > record.high ||
-    record.estimate < record.low ||
-    record.estimate > record.high
-  ) {
-    return null;
-  }
-  const min = Math.min(record.low, 0);
-  const max = Math.max(record.high, 0);
-  const pad = (max - min || 1) * 0.1;
-  const lo = min - pad;
-  const hi = max + pad;
-  const x = (value: number) => 8 + ((value - lo) / (hi - lo)) * 224;
-  const verdictLower = record.verdict.toLowerCase();
-  const stroke =
-    verdictLower.includes("support") && !verdictLower.includes("not")
-      ? "stroke-emerald-600 dark:stroke-emerald-400"
-      : verdictLower.includes("not") || verdictLower.includes("falsif")
-        ? "stroke-rose-600 dark:stroke-rose-400"
-        : "stroke-sky-600 dark:stroke-sky-400";
-  const fill =
-    verdictLower.includes("support") && !verdictLower.includes("not")
-      ? "fill-emerald-600 dark:fill-emerald-400"
-      : verdictLower.includes("not") || verdictLower.includes("falsif")
-        ? "fill-rose-600 dark:fill-rose-400"
-        : "fill-sky-600 dark:fill-sky-400";
-
+/** Check evidence before the results are open: the researcher's decision to open them. */
+function OpenDecision({ model, live }: { model: ExecutionModel; live: boolean }) {
+  const gate = model.openGate && executionGateView(model.openGate.action) === "evidence" ? model.openGate : null;
+  const hasReceipts = model.receipts.length > 0 || model.progressEvents.length > 0;
   return (
-    <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-      <svg
-        viewBox="0 0 240 34"
-        className="h-[34px] w-[220px] shrink-0 sm:w-[240px]"
-        role="img"
-        aria-label={`${record.metric ?? "Estimate"} ${displayNumber(record.estimate)}, interval ${displayNumber(record.low)} to ${displayNumber(record.high)}`}
-      >
-        <line x1={8} x2={232} y1={26} y2={26} className="stroke-border" />
-        <line x1={x(0)} x2={x(0)} y1={4} y2={30} className="stroke-muted-foreground/60" strokeDasharray="2 2" />
-        <text x={x(0)} y={33} textAnchor="middle" className="fill-muted-foreground font-mono text-[7px]">
-          0
-        </text>
-        <motion.line
-          x1={x(record.low)}
-          x2={x(record.high)}
-          y1={15}
-          y2={15}
-          className={stroke}
-          strokeWidth={3}
-          strokeLinecap="round"
-          initial={live && !reducedMotion ? { pathLength: 0 } : false}
-          animate={{ pathLength: 1 }}
-          transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+    <div className="flex min-w-0 flex-col gap-5">
+      {gate ? (
+        <StepTakeaway
+          tone="warn"
+          title={gate.header ?? "Your decision: open the results?"}
+          detail={gate.prompt ?? "Once opened, the numbers can be read, and the plan can no longer change."}
+          action={
+            <p className="font-medium text-foreground text-sm">
+              Answer in the decision panel at the bottom of the screen.
+            </p>
+          }
         />
-        <motion.circle
-          cx={x(record.estimate)}
-          cy={15}
-          r={4.8}
-          className={cn("stroke-background", fill)}
-          strokeWidth={1.5}
-          initial={live && !reducedMotion ? { scale: 0 } : false}
-          animate={{ scale: 1 }}
-          transition={{ delay: live ? 0.25 : 0, type: "spring", stiffness: 500, damping: 20 }}
-          style={{ transformOrigin: `${x(record.estimate)}px 15px` }}
+      ) : (
+        <StepTakeaway
+          tone="sealed"
+          title={live ? "The results stay sealed while the analyses run" : "The results are still sealed"}
+          detail="When every analysis is sealed, you decide when to open them. Until then nobody sees an estimate or a verdict, the agent included."
         />
-      </svg>
-      <div className="min-w-0">
-        <p className="whitespace-nowrap font-mono text-xs tabular-nums">
-          <b className="font-semibold">{displayNumber(record.estimate)}</b>{" "}
-          <span className="text-muted-foreground">
-            [{displayNumber(record.low)}, {displayNumber(record.high)}]
-          </span>
-        </p>
-        <p className="text-[11px] text-muted-foreground">
-          {record.metric ? human(record.metric) : "Recorded estimate"}
-        </p>
-      </div>
+      )}
+      <FlowStepper
+        accent="sky"
+        title="How results open"
+        steps={[
+          {
+            key: "sealed",
+            label: "Run under seal",
+            sub: hasReceipts ? "Numbers held back" : "Analyses run without peeking",
+            state: hasReceipts && !live ? "done" : live ? "active" : "pending",
+          },
+          {
+            key: "gate",
+            label: "You open them",
+            sub: gate ? "Waiting for your decision" : "Asked once every analysis is sealed",
+            state: gate ? "waiting" : "pending",
+          },
+          { key: "open", label: "Evidence shown", sub: "Estimates, checks and verdicts appear here", state: "pending" },
+        ]}
+      />
     </div>
   );
 }
 
-function RecordRow({ record, active, live }: { record: ExecutionRecord; active: boolean; live: boolean }) {
-  const labels: Record<string, string> = {
-    computed: "Computed",
-    not_computed: "Not computed",
-    blind_end: "Stopped before release",
-    deviated: "Recorded deviation",
-    control_failed: "Integrity check failed",
-  };
-  const stateTone: SoftTone =
-    record.state === "computed"
-      ? "ok"
-      : record.state === "control_failed"
-        ? "bad"
-        : record.state === "deviated"
-          ? "warn"
-          : "neutral";
+function mainRecord(records: readonly ExecutionRecord[], hypothesisId: string) {
+  return (
+    records.find((record) => record.analysisId === `${hypothesisId}-main`) ??
+    records.find((record) => ["primary", "secondary"].includes(record.role)) ??
+    records[0] ??
+    null
+  );
+}
+
+function secondPathWords(value: string | null) {
+  if (!value) return null;
+  if (value === "equal") return "Matches";
+  if (value === "differs" || value === "different") return "Differs";
+  return human(value);
+}
+
+function Fact({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-foreground/65 text-xs">{label}</dt>
+      <dd className="mt-0.5 truncate font-medium font-mono text-foreground text-sm tabular-nums">{value}</dd>
+    </div>
+  );
+}
+
+function HypothesisEvidence({
+  hypothesis,
+  records,
+  variants,
+  live,
+  domain,
+  rerun,
+}: {
+  hypothesis: ExecutionModel["hypotheses"][number];
+  records: ExecutionRecord[];
+  variants: ReadonlyMap<string, AnalysisVariant>;
+  live: boolean;
+  domain?: [number, number];
+  rerun: string | null;
+}) {
+  const main = mainRecord(records, hypothesis.id);
+  const others = records.filter((record) => record !== main);
+  const ordered = sortKinds(others.map((record) => analysisKind(record.analysisId, hypothesis.id))).flatMap((kind) =>
+    others.filter((record) => analysisKind(record.analysisId, hypothesis.id) === kind),
+  );
+  const forestRows: ForestRow[] = [
+    ...(main ? [{ key: main.analysisId, label: "Main test", record: main, main: true }] : []),
+    ...ordered.map((record) => ({
+      key: record.analysisId,
+      label: variantOf(variants, record.analysisId, hypothesis.id).label,
+      record,
+      main: false,
+    })),
+  ];
+  const flags = [...new Set(main?.flags ?? [])];
+  const reason = main?.assessment?.reason ? readerLimit(main.assessment.reason) : null;
 
   return (
-    <article
-      data-cursor={`rec:${record.analysisId}`}
-      className={cn(
-        "py-3.5 transition-colors first:pt-1 last:pb-0",
-        active && "rounded-lg bg-sky-500/[0.06] px-3 -mx-3",
-      )}
+    <section
+      id={`evidence-${hypothesis.id}`}
+      data-cursor={`hyp:${hypothesis.id}`}
+      className="min-w-0 scroll-mt-4 rounded-xl border border-border bg-card p-4 text-card-foreground sm:p-5"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <h4 className="font-mono font-semibold text-xs">{record.analysisId}</h4>
-        {record.role && <span className="text-muted-foreground text-xs">· {human(record.role)}</span>}
-        {record.verdict && (
-          <SoftPill
-            tone={
-              record.verdict.toLowerCase().includes("support") && !record.verdict.toLowerCase().includes("not")
-                ? "ok"
-                : record.verdict.toLowerCase().includes("not")
-                  ? "bad"
-                  : "warn"
-            }
-          >
-            {human(record.verdict)}
+      <header className="flex flex-wrap items-center gap-2.5">
+        <HypothesisTag id={hypothesis.id} />
+        {main ? (
+          <VerdictBadge verdict={main.verdict} />
+        ) : (
+          <SoftPill tone="live" pulse>
+            Checking
           </SoftPill>
         )}
-        {record.grade && <span className="font-mono text-muted-foreground text-xs">Grade {record.grade}</span>}
-        <div className="ml-auto">
-          <SoftPill tone={stateTone}>{labels[record.state ?? ""] ?? human(record.state ?? "Recorded")}</SoftPill>
+        {main?.grade && (
+          <span className="text-foreground/75 text-sm">
+            Evidence grade <b className="font-semibold text-foreground">{main.grade}</b>
+          </span>
+        )}
+      </header>
+      <p className="mt-2.5 max-w-[80ch] text-pretty font-serif text-[15px] text-foreground/90 leading-relaxed">
+        {hypothesis.statement}
+      </p>
+
+      {rerun && (
+        <div className="mt-3 rounded-md bg-sky-600/10 px-3 py-2 text-sky-900 text-sm dark:text-sky-200" role="status">
+          Re-running {rerun} to confirm the sealed number
+          <RunningBar active accent="sky" className="mt-1.5" />
         </div>
-      </div>
+      )}
 
-      {record.reason && <p className="mt-2 max-w-[78ch] text-sm leading-relaxed">{record.reason}</p>}
-      <AnimatedIntervalPlot record={record} live={live} />
+      {main && main.estimate !== null && (
+        <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-border border-y py-3 sm:grid-cols-3 lg:grid-cols-5">
+          <Fact label={main.metric ? human(main.metric) : "Estimate"} value={displayNumber(main.estimate)} />
+          {main.low !== null && main.high !== null && (
+            <Fact label="95% interval" value={`${displayNumber(main.low)} to ${displayNumber(main.high)}`} />
+          )}
+          {main.pAdjusted !== null && <Fact label="Adjusted p" value={formatNumber(main.pAdjusted, 2)} />}
+          {main.rows !== null && <Fact label="Rows used" value={main.rows.toLocaleString("en-US")} />}
+          {main.secondPath && <Fact label="Second computation" value={secondPathWords(main.secondPath)} />}
+        </dl>
+      )}
 
-      {(record.diagnosticChecks.length > 0 || record.secondPath) && (
-        <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground text-xs">
-          {record.diagnosticChecks.length > 0 && <span>Checks: {record.diagnosticChecks.map(human).join(", ")}</span>}
-          {record.secondPath && (
-            <span>
-              Second computation: {human(record.secondPath)}
-              {record.secondPathReason ? ` · ${record.secondPathReason}` : ""}
-            </span>
+      {forestRows.length > 0 && (
+        <div className="mt-4">
+          <ForestPlot
+            rows={forestRows}
+            sesoi={main?.sesoi ?? null}
+            metric={main?.metric ?? null}
+            live={live}
+            domain={domain}
+          />
+        </div>
+      )}
+
+      {(reason || flags.length > 0) && (
+        <div className="mt-4 flex flex-col gap-2">
+          {reason && (
+            <p className="max-w-[90ch] text-foreground/85 text-sm leading-relaxed">
+              <b className="font-semibold text-foreground">What the claim can say. </b>
+              {reason}
+            </p>
+          )}
+          {flags.length > 0 && (
+            <ul className="flex flex-wrap gap-2">
+              {flags.map((flag) => (
+                <li
+                  key={flag}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-amber-500/15 px-2 py-1 font-medium text-amber-900 text-xs dark:text-amber-200"
+                >
+                  <TriangleAlert className="size-3.5" aria-hidden />
+                  {flagWords(flag)}
+                </li>
+              ))}
+            </ul>
           )}
         </div>
       )}
-
-      {(record.flags.length > 0 ||
-        record.gradeReasons.length > 0 ||
-        record.deviations.length > 0 ||
-        record.stateReason) && (
-        <div className="mt-2.5 border-amber-500/60 border-l-2 pl-3">
-          <p className="font-medium text-amber-800 text-xs dark:text-amber-300">Limitations & flags</p>
-          <ul className="mt-0.5 flex flex-col gap-0.5 text-muted-foreground text-xs leading-relaxed">
-            {record.stateReason && <li>{record.stateReason}</li>}
-            {record.flags.map((flag) => (
-              <li key={flag}>{human(flag)}</li>
-            ))}
-            {record.gradeReasons.map((reason, index) => (
-              <li key={`grade-${index}`}>{reason}</li>
-            ))}
-            {record.deviations.map((deviation, index) => (
-              <li key={`deviation-${index}`}>{deviation}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </article>
+    </section>
   );
 }
 
-function CheckEvidence({
-  model,
-  live,
-  onOpenRelease,
-}: {
-  model: ExecutionModel;
-  live: boolean;
-  onOpenRelease(): void;
-}) {
+function CheckEvidence({ model, live }: { model: ExecutionModel; live: boolean }) {
   const progress = model.progress;
-  const rerunSpotlight = Boolean(progress?.phase === "rerun" && live && !model.openGate);
+  const sessionFinished = executionSessionFinished(model);
+  const stageActive = Boolean(live && !model.openGate && !sessionFinished);
+  const rerunning = Boolean(progress?.phase === "rerun" && stageActive);
   const report = asRecord(model.bundle?.replicator_report);
   const reruns = rows(report?.entries);
   const reproduction = asRecord(model.bundle?.replication_package);
   const programs = rows(reproduction?.programs);
+  const variants = useMemo(() => analysisVariants(model.plan), [model.plan]);
+  const opened = formatClock(model.releasedAt);
 
-  if (!model.releasedAt) {
-    return (
-      <SealedFlowBanner
-        model={model}
-        live={live}
-        title="Confirmatory evidence is sealed"
-        detail="Estimates, confidence intervals, verdicts, and diagnostic checks remain hidden until a matching Platform release event is recorded."
-        onOpenRelease={onOpenRelease}
-      />
-    );
-  }
+  if (!model.releasedAt) return <OpenDecision model={model} live={live} />;
+
+  const ids = new Set(model.hypotheses.map((hypothesis) => hypothesis.id));
+  const byHypothesis = model.hypotheses.map((hypothesis) => {
+    const records = model.records.filter((record) => record.hypothesisIds.includes(hypothesis.id));
+    return { hypothesis, records, main: mainRecord(records, hypothesis.id) };
+  });
+  const mains = byHypothesis.flatMap((item) => (item.main ? [item.main] : []));
+  const count = (verdict: string) => mains.filter((record) => record.verdict === verdict).length;
+  const supported = count("supported");
+  const notSupported = count("not_supported");
+  const notTested = mains.length - supported - notSupported;
+  const checks = byHypothesis.flatMap((item) =>
+    item.records.filter((record) => record !== item.main).map((record) => ({ record, main: item.main })),
+  );
+  const computedChecks = checks.filter((check) => check.record.state === "computed");
+  const agreeing = computedChecks.filter((check) => check.main && check.record.verdict === check.main.verdict).length;
+  const notComputed = model.records.filter((record) => record.state && record.state !== "computed").length;
+  const metrics = new Set(model.records.map((record) => record.metric).filter(Boolean));
+  const bounds = model.records.flatMap((record) =>
+    record.low !== null && record.high !== null ? [record.low, record.high] : [],
+  );
+  const sesoi = mains.find((record) => record.sesoi !== null)?.sesoi ?? null;
+  const domain: [number, number] | undefined =
+    metrics.size === 1 && bounds.length
+      ? [Math.min(0, ...bounds, sesoi ? -sesoi : 0), Math.max(0, ...bounds, sesoi ? sesoi : 0)]
+      : undefined;
+  const loose = model.records.filter((record) => !record.hypothesisIds.some((id) => ids.has(id)));
+
+  const takeaway: { tone: TakeawayTone; title: string; detail: string } = mains.length
+    ? {
+        tone: supported === mains.length ? "ok" : supported === 0 ? "bad" : "warn",
+        title: `${supported} of ${mains.length} ${mains.length === 1 ? "hypothesis" : "hypotheses"} supported`,
+        detail: `${opened ? `You opened the results on ${opened}. ` : ""}Each verdict comes from the main test. The other rows run it again with one choice changed; when they agree, the answer does not hinge on that choice.`,
+      }
+    : {
+        tone: "live",
+        title: "Checking the released numbers…",
+        detail: "Each released estimate is checked against the plan, computed a second way and graded.",
+      };
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
-      {model.records.length || rerunSpotlight || model.attempts.length ? (
-        <div className="relative flex flex-col gap-6">
-          <ScanSweep active={rerunSpotlight} accent="sky" />
-          {model.hypotheses.map((hypothesis) => {
-            const records = model.records.filter((record) => record.hypothesisIds.includes(hypothesis.id));
-            const recordIds = new Set(records.map((record) => record.recordId));
-            const attempts = model.attempts.filter(
-              (attempt) => attempt.afterSeeingResults && attempt.recordIds.some((id) => recordIds.has(id)),
-            );
-            const affected = rerunSpotlight && progress?.hypothesisId === hypothesis.id;
-            return (
-              <FlatSection
-                key={hypothesis.id}
-                title={
-                  <span id={`evidence-${hypothesis.id}`} className="inline-flex flex-wrap items-baseline gap-2">
-                    <span className="inline-flex h-5 items-center rounded-md bg-primary px-1.5 font-mono font-semibold text-[11px] text-primary-foreground">
-                      {hypothesis.id}
-                    </span>
-                    <span className="font-normal font-serif text-base">
-                      <TypeText text={hypothesis.statement || "Evidence"} live speed={130} />
-                    </span>
-                  </span>
-                }
-                aside={`${records.length} ${records.length === 1 ? "record" : "records"}`}
-              >
-                {affected && progress && (
-                  <div
-                    className="mb-3 rounded-lg bg-sky-500/10 px-3 py-2 text-sky-800 text-xs dark:text-sky-300"
-                    role="status"
-                  >
-                    Post-release rerun running for {hypothesis.id} · program {progress.place} of {progress.total}
-                    <RunningBar active accent="sky" className="mt-1.5" />
-                  </div>
-                )}
-                {records.length ? (
-                  <div className="divide-y divide-border/60">
-                    {records.map((record) => (
-                      <RecordRow
-                        key={record.analysisId}
-                        record={record}
-                        active={affected && record.analysisId === progress?.entryId}
-                        live={live}
-                      />
-                    ))}
-                  </div>
-                ) : live ? (
-                  <div className="flex flex-col gap-2 py-1" data-cursor={`hyp:${hypothesis.id}`}>
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-muted-foreground">Computing estimate, interval, and integrity checks…</span>
-                      <SoftPill tone="live" pulse>
-                        Computing
-                      </SoftPill>
-                    </div>
-                    <RunningBar active accent="sky" className="max-w-sm" />
-                  </div>
-                ) : (
-                  <p className="text-muted-foreground text-sm">
-                    No released evidence record is available for this hypothesis yet.
-                  </p>
-                )}
-                {attempts.length > 0 && (
-                  <div className="mt-3 border-border/60 border-t pt-2.5 text-muted-foreground text-xs">
-                    <span className="font-medium text-foreground">Post-result reruns: </span>
-                    {attempts
-                      .map((attempt) =>
-                        [attempt.number ? `Attempt ${attempt.number}` : null, human(attempt.status), attempt.reason]
-                          .filter(Boolean)
-                          .join(" · "),
-                      )
-                      .join(" / ")}
-                  </div>
-                )}
-              </FlatSection>
-            );
-          })}
+    <div className="flex min-w-0 flex-col gap-5">
+      <StepTakeaway
+        tone={takeaway.tone}
+        title={takeaway.title}
+        detail={takeaway.detail}
+        action={stageActive ? <LatestAction model={model} /> : undefined}
+        stats={
+          mains.length
+            ? [
+                { label: "Supported", value: supported },
+                { label: "Not supported", value: notSupported },
+                ...(notTested > 0 ? [{ label: "Not tested", value: notTested }] : []),
+                ...(computedChecks.length
+                  ? [{ label: "Checks that agree", value: `${agreeing}/${computedChecks.length}` }]
+                  : []),
+                ...(notComputed > 0 ? [{ label: "Not computed", value: notComputed }] : []),
+              ]
+            : []
+        }
+      />
 
-          {model.records.some(
-            (record) => !record.hypothesisIds.some((id) => model.hypotheses.some((hypothesis) => hypothesis.id === id)),
-          ) && (
-            <FlatSection title="Supporting checks">
-              <div className="divide-y divide-border/60">
-                {model.records
-                  .filter(
-                    (record) =>
-                      !record.hypothesisIds.some((id) => model.hypotheses.some((hypothesis) => hypothesis.id === id)),
-                  )
-                  .map((record) => (
-                    <RecordRow key={record.analysisId} record={record} active={false} live={live} />
-                  ))}
-              </div>
+      <IntegrityChecks reruns={reruns} mains={mains} packaged={programs.length} />
+
+      {model.records.length || rerunning ? (
+        <div className="relative flex flex-col gap-4">
+          <ScanSweep active={rerunning} accent="sky" />
+          {byHypothesis.map(({ hypothesis, records }) => (
+            <HypothesisEvidence
+              key={hypothesis.id}
+              hypothesis={hypothesis}
+              records={records}
+              variants={variants}
+              live={live}
+              domain={domain}
+              rerun={rerunning && progress?.hypothesisId === hypothesis.id ? (progress?.entryId ?? null) : null}
+            />
+          ))}
+          {loose.length > 0 && (
+            <FlatSection title="Other checks">
+              <ForestPlot
+                rows={loose.map((record) => ({
+                  key: record.analysisId,
+                  label: human(record.analysisId),
+                  record,
+                  main: false,
+                }))}
+                sesoi={null}
+                metric={loose[0]?.metric ?? null}
+                live={live}
+              />
             </FlatSection>
           )}
         </div>
       ) : model.loading || live ? (
-        model.hypotheses.length > 0 ? (
-          <FlatSection
-            title="Inspecting released evidence"
-            subtitle="Computing estimates, confidence intervals, and rerun checks for each unlocked hypothesis."
-            aside={
-              <SoftPill tone="live" pulse>
-                Computing
-              </SoftPill>
-            }
-          >
-            <ol className="relative divide-y divide-border/60">
-              <ScanSweep active accent="sky" />
-              {model.hypotheses.map((hypothesis) => (
-                <li key={hypothesis.id} data-cursor={`hyp:${hypothesis.id}`} className="py-3 first:pt-1 last:pb-0">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-primary px-1.5 font-mono font-semibold text-[11px] text-primary-foreground">
-                        {hypothesis.id}
-                      </span>
-                      <span className="truncate font-serif text-sm">{hypothesis.statement || "Hypothesis"}</span>
-                    </div>
-                    <SoftPill tone="live" pulse>
-                      Evaluating
-                    </SoftPill>
-                  </div>
-                  <RunningBar active accent="sky" className="mt-2 max-w-sm" />
-                </li>
-              ))}
-            </ol>
-          </FlatSection>
-        ) : (
-          <PendingStream label="Loading released evidence records…" />
-        )
+        <PendingStream label="Loading the released evidence…" />
       ) : (
         <Placeholder icon={<ShieldCheck className="size-4" />}>
-          The Platform release is recorded, though no evidence-record artifact is available yet.
+          The results are open, but no evidence record has been published yet.
         </Placeholder>
       )}
+    </div>
+  );
+}
 
-      {(reruns.length > 0 || programs.length > 0) && (
-        <div className="grid gap-6 xl:grid-cols-2">
-          {reruns.length > 0 && (
-            <FlatSection
-              title="Post-release rerun integrity"
-              subtitle="Engine reruns compared against held receipt hashes — not a replication on new data."
-              aside={`${reruns.length}`}
+/** How the numbers were checked, as three tiles; a list only of what did not match. */
+function IntegrityChecks({
+  reruns,
+  mains,
+  packaged,
+}: {
+  reruns: readonly Record<string, unknown>[];
+  mains: readonly ExecutionRecord[];
+  packaged: number;
+}) {
+  const differ = reruns.filter((entry) => entry.equal === false).map((entry) => valueText(entry.entry_id));
+  const rerunMatched = reruns.filter((entry) => entry.equal === true).length;
+  const secondMatched = mains.filter((record) => record.secondPath === "equal").length;
+  const tiles = [
+    ...(reruns.length
+      ? [
+          {
+            key: "rerun",
+            ok: differ.length === 0 && rerunMatched === reruns.length,
+            value: `${rerunMatched}/${reruns.length}`,
+            title: "Run again, same result",
+            detail: differ.length
+              ? `Differs: ${differ.join(", ")}`
+              : "Each analysis was run a second time on the same rows and gave the sealed result again.",
+          },
+        ]
+      : []),
+    ...(mains.length
+      ? [
+          {
+            key: "second",
+            ok: secondMatched === mains.length,
+            value: `${secondMatched}/${mains.length}`,
+            title: "Computed by separate code",
+            detail:
+              "Each main estimate was computed again by an independent piece of code that shares none of the first.",
+          },
+        ]
+      : []),
+    ...(packaged
+      ? [
+          {
+            key: "package",
+            ok: true,
+            value: String(packaged),
+            title: "Analyses packaged to repeat",
+            detail: "Code, seeds and library versions, so anyone can run them again elsewhere.",
+          },
+        ]
+      : []),
+  ];
+  if (!tiles.length) return null;
+  return (
+    <section aria-label="How the numbers were checked" className="min-w-0">
+      <h3 className="mb-2.5 font-semibold text-base text-foreground">How the numbers were checked</h3>
+      <ul className="grid min-w-0 gap-2.5 sm:grid-cols-3">
+        {tiles.map((tile) => (
+          <li key={tile.key} className="flex min-w-0 gap-3 rounded-xl border border-border bg-card p-3.5">
+            <span
+              className={cn(
+                "grid size-8 shrink-0 place-items-center rounded-full",
+                tile.ok
+                  ? "bg-emerald-600 text-white dark:bg-emerald-500 dark:text-emerald-950"
+                  : "bg-rose-600 text-white dark:bg-rose-500 dark:text-rose-950",
+              )}
             >
-              <ul className="divide-y divide-border/60">
-                {reruns.map((entry, index) => (
-                  <li
-                    key={String(entry.entry_id ?? index)}
-                    className="flex items-center justify-between gap-3 py-2 text-xs first:pt-0 last:pb-0"
-                  >
-                    <span className="break-all font-mono">{valueText(entry.entry_id)}</span>
-                    <SoftPill tone={entry.equal === true ? "ok" : entry.equal === false ? "bad" : "neutral"}>
-                      {entry.equal === true ? "Matches receipt" : entry.equal === false ? "Differs" : "Unproven"}
-                    </SoftPill>
+              {tile.ok ? <Check className="size-4" aria-hidden /> : <TriangleAlert className="size-4" aria-hidden />}
+            </span>
+            <div className="min-w-0">
+              <p className="font-semibold text-foreground text-sm">
+                <span className="mr-1.5 font-mono tabular-nums">{tile.value}</span>
+                {tile.title}
+              </p>
+              <p className="mt-0.5 text-foreground/75 text-xs leading-relaxed">{tile.detail}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const DECISION_KIND_WORDS: Record<string, string> = {
+  question_column: "Question column",
+  column_time: "When a column was measured",
+  column_type: "Column type",
+  column_measure: "How a column is measured",
+  column_role: "Column role",
+  column_meaning: "What a column means",
+  column_unit: "Column unit",
+  adjustment_set: "Columns held fixed",
+  covariate_role: "Why a column is held fixed",
+  margin: "Smallest effect that matters",
+  direction: "Expected direction",
+  question_kind: "Kind of question",
+  family: "Method",
+  claim: "Claim",
+  fitness: "Data fit for the question",
+};
+
+function decisionKind(kind: string) {
+  return DECISION_KIND_WORDS[kind] ?? human(kind || "decision");
+}
+
+function decisionValue(value: unknown) {
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (Array.isArray(value)) return value.filter((item) => typeof item === "string").join(", ");
+  return "";
+}
+
+/** The researcher's own decisions in full; the many the agent and code made, as counts by kind. */
+function DecisionSummary({ decisions }: { decisions: readonly Record<string, unknown>[] }) {
+  // a decision carried through several stages comes back once per stage: show each choice once
+  const seen = new Set<string>();
+  const yours = decisions.filter((decision) => {
+    if (decision.by !== "researcher") return false;
+    const key = [decision.kind, decision.subject, decisionValue(decision.value)].map(valueText).join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const others = decisions.filter((decision) => decision.by !== "researcher");
+  const byKind = new Map<string, number>();
+  for (const decision of others) {
+    const kind = decisionKind(valueText(decision.kind));
+    byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
+  }
+  const kinds = [...byKind.entries()].sort((a, b) => b[1] - a[1]);
+  const agent = others.filter((decision) => decision.by === "agent").length;
+  const code = others.filter((decision) => decision.by === "code").length;
+  return (
+    <FlatSection
+      title="Decisions behind these results"
+      subtitle={`${decisions.length} decisions were recorded across the stages. Yours are listed; the rest are counted.`}
+    >
+      <div className="flex min-w-0 flex-col gap-4">
+        {yours.length > 0 && (
+          <section className="min-w-0">
+            <h4 className="mb-1.5 font-semibold text-foreground text-sm">Your decisions ({yours.length})</h4>
+            <ul className="divide-y divide-border">
+              {yours.map((decision, index) => {
+                const value = decisionValue(decision.value);
+                return (
+                  <li key={`${valueText(decision.id)}-${index}`} className="py-2 text-sm leading-snug">
+                    <span className="font-medium text-foreground">{decisionKind(valueText(decision.kind))}</span>
+                    {valueText(decision.subject) && (
+                      <span className="text-foreground/80"> · {valueText(decision.subject).replace(/^\w+:/, "")}</span>
+                    )}
+                    {value && <span className="text-foreground/80">: {value}</span>}
                   </li>
-                ))}
-              </ul>
-            </FlatSection>
-          )}
-          {programs.length > 0 && (
-            <FlatSection
-              title="Reproduction package"
-              subtitle="Bundled specifications for future reproduction; presence does not mean an external replication ran."
-            >
-              <p className="font-medium text-sm">{programs.length} program specifications recorded.</p>
-            </FlatSection>
-          )}
-        </div>
-      )}
-
-      {model.attempts.some(
-        (attempt) =>
-          attempt.afterSeeingResults && !model.records.some((record) => attempt.recordIds.includes(record.recordId)),
-      ) && (
-        <FlatSection title="Unlinked post-result rerun attempts">
-          <ul className="flex flex-col gap-1.5 text-muted-foreground text-xs">
-            {model.attempts
-              .filter(
-                (attempt) =>
-                  attempt.afterSeeingResults &&
-                  !model.records.some((record) => attempt.recordIds.includes(record.recordId)),
-              )
-              .map((attempt) => (
-                <li key={attempt.id}>
-                  {attempt.number ? `Attempt ${attempt.number} · ` : ""}
-                  {human(attempt.status)}
-                  {attempt.reason ? ` · ${attempt.reason}` : ""}
+                );
+              })}
+            </ul>
+          </section>
+        )}
+        {others.length > 0 && (
+          <section className="min-w-0">
+            <h4 className="mb-1 font-semibold text-foreground text-sm">Made for you ({others.length})</h4>
+            <p className="mb-2 text-foreground/70 text-xs">
+              {agent} by the agent and {code} by code, each kept with its reason in the run record.
+            </p>
+            <ul className="flex flex-wrap gap-1.5">
+              {kinds.map(([kind, total]) => (
+                <li
+                  key={kind}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-foreground text-xs ring-1 ring-border ring-inset"
+                >
+                  {kind}
+                  <span className="font-mono text-foreground/70 tabular-nums">{total}</span>
                 </li>
               ))}
-          </ul>
-        </FlatSection>
-      )}
-    </div>
+            </ul>
+          </section>
+        )}
+      </div>
+    </FlatSection>
   );
 }
 
@@ -1509,6 +1192,125 @@ function interpretationText(value: unknown) {
     .join(" ");
 }
 
+type Reading = {
+  answer: string;
+  size: string | null;
+  earlier: string | null;
+  change: string | null;
+  explanations: { kind: string; statement: string }[];
+};
+
+/** The computed facts a reading cites, by key, as the text that replaces ``{{key}}``. */
+function readingFacts(interpretation: Record<string, unknown> | null) {
+  const facts = new Map<string, string>();
+  for (const fact of rows(interpretation?.facts)) {
+    const key = valueText(fact.key);
+    if (!key) continue;
+    facts.set(key, typeof fact.value === "number" ? displayNumber(fact.value) : valueText(fact.value));
+  }
+  return facts;
+}
+
+function filled(text: string, facts: Map<string, string>) {
+  return text.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (_match, key: string) => {
+    const value = facts.get(key);
+    return value ? value : "(not computed)";
+  });
+}
+
+/** The reading of one hypothesis: its numbers come from the facts code computed, never from the text. */
+function readingFor(interpretation: Record<string, unknown> | null, hypothesisId: string): Reading | null {
+  const legacy = interpretationText(interpretation?.[hypothesisId]);
+  if (legacy) return { answer: legacy, size: null, earlier: null, change: null, explanations: [] };
+  const row = rows(interpretation?.readings).find((item) => item.hypothesis_id === hypothesisId);
+  if (!row) return null;
+  const facts = readingFacts(interpretation);
+  const part = (value: unknown) => {
+    const text = valueText(asRecord(value)?.text);
+    return text ? filled(text, facts) : null;
+  };
+  const answer = part(row.answer);
+  if (!answer) return null;
+  return {
+    answer,
+    size: part(row.size),
+    earlier: part(row.against_known),
+    change: part(row.would_change),
+    explanations: rows(row.explanations).flatMap((item) => {
+      const statement = valueText(item.statement);
+      return statement ? [{ kind: human(valueText(item.kind) || "other"), statement: filled(statement, facts) }] : [];
+    }),
+  };
+}
+
+function ReadingBlock({ reading }: { reading: Reading }) {
+  return (
+    <div className="mt-1 flex flex-col gap-3">
+      <p className="max-w-[80ch] text-[15px] text-foreground leading-relaxed">{reading.answer}</p>
+      {reading.size && (
+        <p className="max-w-[80ch] text-foreground/85 text-sm leading-relaxed">
+          <b className="font-semibold text-foreground">How large. </b>
+          {reading.size}
+        </p>
+      )}
+      {(reading.explanations.length > 0 || reading.earlier !== null || reading.change !== null) && (
+        <div className="grid gap-x-6 gap-y-3 border-border border-t pt-3 lg:grid-cols-2">
+          {reading.explanations.length > 0 && (
+            <div className="min-w-0">
+              <p className="font-semibold text-foreground text-sm">Other explanations</p>
+              <ul className="mt-1 flex flex-col gap-1.5">
+                {reading.explanations.map((item) => (
+                  <li key={`${item.kind}-${item.statement}`} className="text-foreground/85 text-sm leading-relaxed">
+                    <span className="font-medium text-foreground">{item.kind}: </span>
+                    {item.statement}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="flex min-w-0 flex-col gap-3">
+            {reading.earlier && (
+              <div>
+                <p className="font-semibold text-foreground text-sm">Against earlier studies</p>
+                <p className="mt-1 text-foreground/85 text-sm leading-relaxed">{reading.earlier}</p>
+              </div>
+            )}
+            {reading.change && (
+              <div>
+                <p className="font-semibold text-foreground text-sm">What would change this</p>
+                <p className="mt-1 text-foreground/85 text-sm leading-relaxed">{reading.change}</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function recordLimits(
+  records: readonly ExecutionRecord[],
+  hypothesisId: string,
+  variants: ReadonlyMap<string, AnalysisVariant>,
+) {
+  const counts = new Map<string, number>();
+  for (const record of records) {
+    const missed = record.state !== null && record.state !== "computed";
+    const name = variantOf(variants, record.analysisId, hypothesisId).label;
+    const texts = missed
+      ? [
+          `${name} could not be computed${record.stateReason ? ` (${readerLimit(record.stateReason).toLowerCase()})` : ""}`,
+        ]
+      : [
+          ...record.flags.map(flagWords),
+          ...record.gradeReasons.map(readerLimit),
+          ...record.deviations.map(readerLimit),
+        ];
+    for (const text of new Set(texts)) if (text) counts.set(text, (counts.get(text) ?? 0) + 1);
+  }
+  return [...counts.entries()].map(([text, count]) => ({ text, count }));
+}
+
 function InterpretAndDecide({
   model,
   live,
@@ -1518,196 +1320,211 @@ function InterpretAndDecide({
   live: boolean;
   onOpenRelease(): void;
 }) {
-  const reducedMotion = useReducedMotion();
   if (!model.explore && !model.releasedAt) {
     return (
       <SealedFlowBanner
         model={model}
         live={live}
-        title="Confirmatory outcomes are sealed"
-        detail="Interpretations and claim decisions stay hidden until a matching Platform release event is recorded in Open results."
+        title="Readings and claims wait for the results"
+        detail="The agent writes a reading of each result and you decide on each claim once the results are open."
         onOpenRelease={onOpenRelease}
       />
     );
   }
 
+  const variants = analysisVariants(model.plan);
   const acceptances = rows(model.bundle?.claim_acceptances);
   const interpretation = asRecord(model.bundle?.interpretation);
   const decisions = rows(model.bundle?.decisions);
-  const gaps = rows(model.plan?.open_gaps);
   const deviations = rows(model.bundle?.deviation_log);
+  const gateOpen = Boolean(model.openGate && executionGateView(model.openGate.action) === "interpret");
+  const sessionFinished = executionSessionFinished(model);
+  const stageActive = Boolean(live && !sessionFinished);
 
   if (model.explore) {
     return (
       <div className="flex min-w-0 flex-col gap-5">
-        {model.chosenFindings.length ? (
-          <FlatSection title="Selected exploratory findings" aside={`${model.chosenFindings.length}`}>
-            <ol className="divide-y divide-border/60">
+        <StepTakeaway
+          tone={model.chosenFindings.length ? "ok" : gateOpen ? "warn" : "neutral"}
+          title={
+            model.chosenFindings.length
+              ? `${model.chosenFindings.length} exploratory ${model.chosenFindings.length === 1 ? "finding" : "findings"} carried forward`
+              : gateOpen
+                ? "Your decision: which findings to carry forward"
+                : "No finding has been chosen yet"
+          }
+          detail={
+            gateOpen
+              ? "Answer in the decision panel at the bottom of the screen."
+              : "Exploratory findings suggest what to test next; they are not confirmed results."
+          }
+        />
+        {model.chosenFindings.length > 0 && (
+          <FlatSection title="Chosen findings" aside={<span>{model.chosenFindings.length}</span>}>
+            <ol className="divide-y divide-border">
               {model.chosenFindings.map((finding) => (
-                <li key={finding.nodeId} className="py-3.5 first:pt-1 last:pb-0">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-5 items-center rounded-md bg-primary px-1.5 font-mono font-semibold text-[11px] text-primary-foreground">
-                      {finding.hypothesisId}
-                    </span>
-                    <SoftPill tone="ok">Selected</SoftPill>
-                  </div>
-                  <p className="mt-2 font-serif text-base leading-relaxed">{finding.line}</p>
+                <li key={finding.nodeId} className="flex items-start gap-3 py-3.5 first:pt-1 last:pb-0">
+                  <HypothesisTag id={finding.hypothesisId} />
+                  <p className="font-serif text-[15px] text-foreground leading-relaxed">{finding.line}</p>
                 </li>
               ))}
             </ol>
           </FlatSection>
-        ) : model.openGate ? (
-          <section className="rounded-xl bg-amber-500/10 p-4 text-sm">
-            <p className="font-semibold text-amber-900 dark:text-amber-200">Waiting for your findings selection</p>
-            <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
-              Use the Run Studio decision sheet to choose which exploratory findings to carry forward.
-            </p>
-          </section>
-        ) : (
-          <Placeholder>No findings choice or open gate is recorded for this attempt.</Placeholder>
         )}
       </div>
     );
   }
 
-  return (
-    <div className={wideColumns}>
-      <FlatSection
-        title="Interpretations and claim decisions"
-        subtitle="Each hypothesis linked to its recorded reading, verdict, and researcher acceptance."
-      >
-        <div className="relative divide-y divide-border/60">
-          <ScanSweep
-            active={live && model.hypotheses.some((h) => !interpretationText(interpretation?.[h.id]))}
-            accent="sky"
-          />
-          {model.hypotheses.map((hypothesis) => {
-            const statement = interpretationText(interpretation?.[hypothesis.id]);
-            const record = model.records.find((entry) => entry.hypothesisIds.includes(hypothesis.id));
-            const acceptance = acceptances.find((entry) => entry.hypothesis_id === hypothesis.id);
-            const drafting = live && !statement;
-            return (
-              <article key={hypothesis.id} data-cursor={`hyp:${hypothesis.id}`} className="py-4 first:pt-1 last:pb-0">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                    <span className="mt-0.5 inline-flex h-5 shrink-0 items-center rounded-md bg-primary px-1.5 font-mono font-semibold text-[11px] text-primary-foreground">
-                      {hypothesis.id}
-                    </span>
-                    <h4 className="text-pretty font-serif text-base leading-relaxed">
-                      <TypeText text={hypothesis.statement || "Hypothesis"} live={!reducedMotion} speed={130} />
-                    </h4>
-                  </div>
-                  {acceptance ? (
-                    <SoftPill tone={acceptance.accepted === true ? "ok" : "neutral"}>
-                      {acceptance.accepted === true ? "Claim accepted" : "Not accepted"}
-                    </SoftPill>
-                  ) : drafting ? (
-                    <SoftPill tone="live" pulse>
-                      Drafting reading
-                    </SoftPill>
-                  ) : null}
-                </div>
+  const ids = model.hypotheses.map((hypothesis) => hypothesis.id);
+  const planGroups = groupLimits(
+    rows(model.plan?.open_gaps).map((gap) => valueText(gap.text) || valueText(gap.field)),
+    ids,
+  );
+  const planWide = planGroups.find((group) => group.key === "plan")?.items ?? [];
+  const departures = deviations.map((deviation) => ({
+    text:
+      [valueText(deviation.what), valueText(deviation.why)].filter(Boolean).join(": ") || "A departure was recorded.",
+    count: 1,
+  }));
+  const written = model.hypotheses.filter((hypothesis) => readingFor(interpretation, hypothesis.id)).length;
+  const accepted = acceptances.filter((entry) => entry.accepted === true).length;
 
-                <div className="mt-2.5 sm:pl-8">
-                  {statement ? (
-                    <p className="max-w-[74ch] text-sm leading-relaxed">
-                      <TypeText text={statement} live={!reducedMotion} speed={115} />
-                    </p>
+  const takeaway: { tone: TakeawayTone; title: string; detail: string } = gateOpen
+    ? {
+        tone: "warn",
+        title: "Your decision: accept the claims",
+        detail:
+          "Read the reading of each hypothesis below, then answer in the decision panel at the bottom of the screen.",
+      }
+    : acceptances.length
+      ? {
+          tone: "ok",
+          title: `You accepted ${accepted} of ${acceptances.length} ${acceptances.length === 1 ? "claim" : "claims"}`,
+          detail: "Only accepted claims go into the report as findings; the rest are reported with their limits.",
+        }
+      : stageActive && written > 0 && written === model.hypotheses.length
+        ? {
+            tone: "live",
+            title: "Every result has a reading; your decision on each claim comes next",
+            detail: "Read each reading below. You will be asked to accept or decline each claim in your own words.",
+          }
+        : stageActive
+          ? {
+              tone: "live",
+              title: "The agent is writing a reading of each result",
+              detail: "A reading says in plain words what the numbers show and what they cannot show.",
+            }
+          : {
+              tone: "neutral",
+              title: "No reading is recorded yet",
+              detail: "A reading says in plain words what the numbers show and what they cannot show.",
+            };
+
+  return (
+    <div className="flex min-w-0 flex-col gap-5">
+      <StepTakeaway
+        tone={takeaway.tone}
+        title={takeaway.title}
+        detail={takeaway.detail}
+        stats={[
+          { label: "Readings written", value: `${written}/${model.hypotheses.length}` },
+          ...(acceptances.length ? [{ label: "Claims accepted", value: `${accepted}/${acceptances.length}` }] : []),
+        ]}
+      />
+
+      <div className={wideColumns}>
+        <div className="relative flex min-w-0 flex-col gap-4">
+          <ScanSweep active={stageActive && written < model.hypotheses.length} accent="sky" />
+          {model.hypotheses.map((hypothesis) => {
+            const reading = readingFor(interpretation, hypothesis.id);
+            const records = model.records.filter((entry) => entry.hypothesisIds.includes(hypothesis.id));
+            const main = mainRecord(records, hypothesis.id);
+            const acceptance = acceptances.find((entry) => entry.hypothesis_id === hypothesis.id);
+            const drafting = stageActive && !reading;
+            const limits = [
+              ...(planGroups.find((group) => group.key === hypothesis.id)?.items ?? []),
+              ...recordLimits(records, hypothesis.id, variants),
+            ];
+            return (
+              <article
+                key={hypothesis.id}
+                data-cursor={`hyp:${hypothesis.id}`}
+                className="min-w-0 rounded-xl border border-border bg-card p-4 text-card-foreground sm:p-5"
+              >
+                <header className="flex flex-wrap items-center gap-2.5">
+                  <HypothesisTag id={hypothesis.id} />
+                  {main && <VerdictBadge verdict={main.verdict} size="sm" />}
+                  <span className="ml-auto">
+                    {acceptance ? (
+                      <SoftPill tone={acceptance.accepted === true ? "ok" : "neutral"}>
+                        {acceptance.accepted === true ? "Claim accepted" : "Claim not accepted"}
+                      </SoftPill>
+                    ) : gateOpen ? (
+                      <SoftPill tone="warn">Waiting for you</SoftPill>
+                    ) : drafting ? (
+                      <SoftPill tone="live" pulse>
+                        Writing
+                      </SoftPill>
+                    ) : null}
+                  </span>
+                </header>
+                <p className="mt-2.5 max-w-[80ch] text-pretty font-serif text-foreground/80 text-sm leading-relaxed">
+                  {hypothesis.statement}
+                </p>
+
+                <div className="mt-3 border-border border-t pt-3">
+                  <p className="font-semibold text-foreground/65 text-xs uppercase tracking-wider">Reading</p>
+                  {reading ? (
+                    <ReadingBlock reading={reading} />
                   ) : drafting ? (
-                    <div className="flex flex-col gap-2 py-1">
-                      <div className="flex items-center gap-2 text-muted-foreground text-xs">
+                    <div className="mt-1.5 flex flex-col gap-2">
+                      <div className="flex items-center gap-2 text-foreground/75 text-sm">
                         <AgentAvatar agent="interpreter" size="sm" />
-                        <span>Interpreter is drafting the plain-language reading from released evidence…</span>
+                        The interpreter is writing this reading from the released numbers…
                       </div>
                       <RunningBar active accent="sky" className="max-w-sm" />
-                      <PendingLines lines={2} />
                     </div>
                   ) : (
-                    <p className="text-muted-foreground text-xs">No interpretation is recorded for this hypothesis.</p>
-                  )}
-
-                  {record && (
-                    <p className="mt-2 text-muted-foreground text-xs">
-                      Verdict · <b className="font-medium text-foreground">{human(record.verdict)}</b>
-                      {record.grade && (
-                        <>
-                          {" · "}Evidence grade <b className="font-medium text-foreground">{record.grade}</b>
-                        </>
-                      )}
-                    </p>
-                  )}
-
-                  {acceptance ? (
-                    <div className="mt-2.5 border-emerald-500/50 border-l-2 pl-3">
-                      {typeof acceptance.teach_back === "string" && (
-                        <p className="text-sm leading-relaxed">
-                          <TypeText text={acceptance.teach_back} live={!reducedMotion} speed={120} />
-                        </p>
-                      )}
-                      <p className="mt-1 text-[11px] text-muted-foreground">
-                        Recorded by {valueText(acceptance.by) || "researcher"}
-                        {valueText(acceptance.at) ? ` · ${formatTimestamp(valueText(acceptance.at))}` : ""}
-                      </p>
-                    </div>
-                  ) : (
-                    <p className="mt-2 text-muted-foreground text-xs">
-                      No claim acceptance is recorded for this hypothesis yet.
-                    </p>
+                    <p className="mt-1 text-foreground/70 text-sm">No reading is recorded for this hypothesis.</p>
                   )}
                 </div>
+
+                {acceptance && typeof acceptance.teach_back === "string" && (
+                  <div className="mt-3 border-emerald-600 border-l-2 pl-3">
+                    <p className="font-semibold text-foreground/65 text-xs uppercase tracking-wider">In your words</p>
+                    <p className="mt-1 text-foreground text-sm leading-relaxed">{acceptance.teach_back}</p>
+                    <p className="mt-1 text-foreground/60 text-xs">
+                      {valueText(acceptance.by) || "Researcher"}
+                      {valueText(acceptance.at) ? ` · ${formatTimestamp(valueText(acceptance.at))}` : ""}
+                    </p>
+                  </div>
+                )}
+
+                {limits.length > 0 && (
+                  <div className="mt-3">
+                    <p className="mb-1.5 font-semibold text-foreground/65 text-xs uppercase tracking-wider">
+                      Limits to state ({limits.length})
+                    </p>
+                    <LimitList items={limits} />
+                  </div>
+                )}
               </article>
             );
           })}
         </div>
-      </FlatSection>
 
-      <aside className="flex min-w-0 flex-col gap-6 xl:sticky xl:top-4">
-        <FlatSection title="Limitations and departures">
-          <ul className="flex flex-col gap-2 text-xs leading-relaxed">
-            {gaps.map((gap, index) => (
-              <li key={`gap-${index}`} className="border-amber-500/60 border-l-2 pl-3">
-                {valueText(gap.text) || valueText(gap.field) || "A limitation was recorded in the locked plan."}
-              </li>
-            ))}
-            {model.records
-              .flatMap((record) => [...record.gradeReasons, ...record.flags.map(human)])
-              .map((text, index) => (
-                <li key={`record-limit-${index}`} className="border-amber-500/60 border-l-2 pl-3">
-                  {text}
-                </li>
-              ))}
-            {deviations.map((deviation, index) => (
-              <li key={`deviation-${index}`} className="border-amber-500/60 border-l-2 pl-3">
-                {[valueText(deviation.what), valueText(deviation.why)].filter(Boolean).join(" · ") ||
-                  "A departure was recorded."}
-              </li>
-            ))}
-            {!gaps.length &&
-              !deviations.length &&
-              !model.records.some((record) => record.flags.length || record.gradeReasons.length) && (
-                <li className="text-muted-foreground">
-                  No limitation or departure is recorded in the available plan and evidence artifacts.
-                </li>
-              )}
-          </ul>
-        </FlatSection>
-
-        {decisions.length > 0 && (
-          <FlatSection title="Recorded decisions" aside={`${decisions.length}`}>
-            <ul className="divide-y divide-border/60">
-              {decisions.map((decision, index) => (
-                <li key={String(decision.id ?? index)} className="py-2 text-xs leading-relaxed first:pt-0 last:pb-0">
-                  <span className="font-medium">{human(valueText(decision.kind) || "Decision")}</span>
-                  {valueText(decision.subject) && ` · ${valueText(decision.subject)}`}
-                  {valueText(decision.reason) && (
-                    <p className="mt-0.5 text-muted-foreground">{valueText(decision.reason)}</p>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </FlatSection>
-        )}
-      </aside>
+        <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4">
+          {(planWide.length > 0 || departures.length > 0) && (
+            <FlatSection
+              title="Limits of the whole plan"
+              aside={<SoftPill tone="warn">{planWide.length + departures.length}</SoftPill>}
+            >
+              <LimitList items={[...planWide, ...departures]} />
+            </FlatSection>
+          )}
+          {decisions.length > 0 && <DecisionSummary decisions={decisions} />}
+        </aside>
+      </div>
     </div>
   );
 }
@@ -1952,19 +1769,102 @@ function markdownWithEvidence(text: string, availableEvidence: Set<string>) {
   );
 }
 
+const REPORT_PROSE =
+  "font-serif text-foreground [&_blockquote]:border-foreground/50 [&_blockquote]:border-l-2 [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_h1]:font-serif [&_h1]:font-semibold [&_h1]:text-2xl [&_h1]:leading-tight [&_h2]:mt-7 [&_h2]:font-sans [&_h2]:font-semibold [&_h2]:text-muted-foreground [&_h2]:text-xs [&_h2]:uppercase [&_h2]:tracking-wider [&_h3]:mt-5 [&_h3]:font-serif [&_h3]:font-semibold [&_h3]:text-lg [&_li]:ml-5 [&_li]:list-disc [&_ol>li]:list-decimal [&_p]:mb-3 [&_p]:whitespace-pre-wrap [&_table]:my-4 [&_table]:w-full [&_table]:border-collapse [&_table]:font-sans [&_table]:text-xs [&_td]:border-border/60 [&_td]:border-b [&_td]:py-2 [&_td]:pr-3 [&_th]:border-border [&_th]:border-b [&_th]:py-2 [&_th]:pr-3 [&_th]:text-left [&_th]:font-medium [&_th]:text-muted-foreground";
+
+/** The report's Markdown cut at its ``##`` sections, with the plan's figures placed under the section they belong to. */
+function ReportBody({
+  markdown,
+  proseClassName,
+  figures,
+  complete,
+  onEvidence,
+}: {
+  markdown: string;
+  proseClassName: string;
+  figures: ReportFigureSet | null;
+  complete: boolean;
+  onEvidence(hypothesisId: string): void;
+}) {
+  const sections = markdown.split(/\n(?=## )/);
+  const headingOf = (section: string) => /^## (.+)$/m.exec(section)?.[1]?.trim() ?? null;
+  const headings = new Set(sections.map(headingOf).filter((heading): heading is string => heading !== null));
+  const placedIn = (slot: FigureSlot) => {
+    const target = figureSection(slot);
+    return target && headings.has(target) ? target : null;
+  };
+  const trailing = figures?.slots.filter((slot) => placedIn(slot) === null) ?? [];
+  // figures are numbered in the order a reader meets them
+  const order = [
+    ...sections.flatMap((section) => {
+      const heading = headingOf(section);
+      return heading === null ? [] : (figures?.slots.filter((slot) => placedIn(slot) === heading) ?? []);
+    }),
+    ...trailing,
+  ];
+  const numbered = (slot: FigureSlot) => ({ ...slot, number: order.indexOf(slot) + 1 });
+  const link = ({ href, children, ...props }: ComponentProps<"a">) => (
+    <a
+      {...props}
+      href={href}
+      className="rounded bg-sky-500/10 px-1 py-0.5 font-sans font-medium text-sky-700 text-xs no-underline hover:bg-sky-500/20 dark:text-sky-300"
+      onClick={(event) => {
+        const match = /^#evidence-([A-Za-z]\d+)$/.exec(href ?? "");
+        if (!match) return;
+        event.preventDefault();
+        onEvidence(match[1]);
+      }}
+    >
+      {children}
+    </a>
+  );
+  return (
+    <div className="min-w-0">
+      {sections.map((section, index) => {
+        const heading = headingOf(section);
+        const here = figures?.slots.filter((slot) => heading !== null && placedIn(slot) === heading) ?? [];
+        // a section's figures sit after its own text and before its first sub-section
+        const cut = here.length ? section.search(/\n### /) : -1;
+        const parts = cut > 0 ? [section.slice(0, cut), section.slice(cut + 1)] : [section];
+        const prose = (text: string) => (
+          <article className={cn(REPORT_PROSE, proseClassName)}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: link }}>
+              {text}
+            </ReactMarkdown>
+          </article>
+        );
+        return (
+          <div key={`${heading ?? "start"}-${index}`} className="min-w-0">
+            {prose(parts[0])}
+            {figures && here.map((slot) => <ReportFigure key={slot.id} slot={numbered(slot)} set={figures} />)}
+            {parts[1] !== undefined && prose(parts[1])}
+          </div>
+        );
+      })}
+      {figures &&
+        complete &&
+        trailing.map((slot) => <ReportFigure key={slot.id} slot={numbered(slot)} set={figures} />)}
+    </div>
+  );
+}
+
 function ReadReports({
   model,
+  question,
   live,
+  working,
   onEvidence,
   onOpenRelease,
 }: {
   model: ExecutionModel;
+  question: string | null;
   live: boolean;
+  working: boolean;
   onEvidence(hypothesisId: string): void;
   onOpenRelease(): void;
 }) {
-  const [activeDoc, setActiveDoc] = useState<"results" | "findings">(() =>
-    model.resultsMarkdown || !model.findingMarkdown ? "results" : "findings",
+  const [activeDoc, setActiveDoc] = useState<"report" | "results" | "findings">(() =>
+    model.explore ? (model.resultsMarkdown || !model.findingMarkdown ? "results" : "findings") : "report",
   );
   const reducedMotion = useReducedMotion();
   const [showFullDoc, setShowFullDoc] = useState(false);
@@ -1978,12 +1878,15 @@ function ReadReports({
           .map((hypothesis) => hypothesis.id),
   );
   const shownDoc =
-    activeDoc === "results" && !model.resultsMarkdown && model.findingMarkdown
-      ? "findings"
-      : activeDoc === "findings" && !model.findingMarkdown && model.resultsMarkdown
-        ? "results"
-        : activeDoc;
-  const content = shownDoc === "results" ? model.resultsMarkdown : model.findingMarkdown;
+    activeDoc === "report"
+      ? "report"
+      : activeDoc === "results" && !model.resultsMarkdown && model.findingMarkdown
+        ? "findings"
+        : activeDoc === "findings" && !model.findingMarkdown && model.resultsMarkdown
+          ? "results"
+          : activeDoc;
+  const content = shownDoc === "report" ? null : shownDoc === "results" ? model.resultsMarkdown : model.findingMarkdown;
+  const figures = useMemo(() => reportFigures(model), [model]);
   const markdown = evidenceAllowed && content ? markdownWithEvidence(content, availableEvidence) : "";
   const typedLen = useTyping(markdown, markdown.length, !reducedMotion && !showFullDoc && Boolean(markdown), 420);
   const typingReport = !reducedMotion && !showFullDoc && Boolean(markdown) && typedLen < markdown.length;
@@ -1999,8 +1902,8 @@ function ReadReports({
       <SealedFlowBanner
         model={model}
         live={live}
-        title="Confirmatory report is sealed until release"
-        detail="Published Results and Findings documents unlock automatically once a matching Platform release event is recorded in Open results."
+        title="The report waits for the results"
+        detail="The Results and Findings documents are written once you open the sealed results in Check evidence."
         onOpenRelease={onOpenRelease}
       />
     );
@@ -2016,8 +1919,9 @@ function ReadReports({
       >
         {(
           [
-            { key: "results", label: "Results", ready: Boolean(model.resultsMarkdown) },
-            { key: "findings", label: "Findings", ready: Boolean(model.findingMarkdown) },
+            ...(model.explore ? [] : [{ key: "report" as const, label: "Report", ready: model.records.length > 0 }]),
+            { key: "results", label: "Results document", ready: Boolean(model.resultsMarkdown) },
+            { key: "findings", label: "Findings document", ready: Boolean(model.findingMarkdown) },
           ] as const
         ).map((tab) => {
           const on = shownDoc === tab.key;
@@ -2061,32 +1965,25 @@ function ReadReports({
       </div>
 
       {/* Editorial document surface */}
-      {content ? (
+      {shownDoc === "report" ? (
+        model.records.length > 0 ? (
+          <ExperimentReport model={model} question={question} figures={figures} onEvidence={onEvidence} />
+        ) : (
+          <StepTakeaway
+            tone="neutral"
+            title="The report is not ready yet"
+            detail="It is laid out once the results are computed and opened."
+          />
+        )
+      ) : content ? (
         <div className="mx-auto w-full max-w-3xl">
-          <article className="py-2 font-serif text-[15.5px] leading-[1.75] text-foreground [&_blockquote]:border-foreground/50 [&_blockquote]:border-l-2 [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_h1]:font-serif [&_h1]:font-semibold [&_h1]:text-2xl [&_h1]:leading-tight [&_h2]:mt-7 [&_h2]:font-sans [&_h2]:font-semibold [&_h2]:text-muted-foreground [&_h2]:text-xs [&_h2]:uppercase [&_h2]:tracking-wider [&_h3]:mt-5 [&_h3]:font-serif [&_h3]:font-semibold [&_h3]:text-lg [&_li]:ml-5 [&_li]:list-disc [&_ol>li]:list-decimal [&_p]:mb-3 [&_p]:whitespace-pre-wrap [&_table]:my-4 [&_table]:w-full [&_table]:border-collapse [&_table]:font-sans [&_table]:text-xs [&_td]:border-border/60 [&_td]:border-b [&_td]:py-2 [&_td]:pr-3 [&_th]:border-border [&_th]:border-b [&_th]:py-2 [&_th]:pr-3 [&_th]:text-left [&_th]:font-medium [&_th]:text-muted-foreground">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              components={{
-                a: ({ href, children, ...props }) => (
-                  <a
-                    {...props}
-                    href={href}
-                    className="rounded bg-sky-500/10 px-1 py-0.5 font-sans font-medium text-sky-700 text-xs no-underline hover:bg-sky-500/20 dark:text-sky-300"
-                    onClick={(event) => {
-                      const match = /^#evidence-([A-Za-z]\d+)$/.exec(href ?? "");
-                      if (!match) return;
-                      event.preventDefault();
-                      onEvidence(match[1]);
-                    }}
-                  >
-                    {children}
-                  </a>
-                ),
-              }}
-            >
-              {visibleMarkdown}
-            </ReactMarkdown>
-          </article>
+          <ReportBody
+            markdown={visibleMarkdown}
+            proseClassName="py-2 text-[15.5px] leading-[1.75]"
+            figures={null}
+            complete={!typingReport}
+            onEvidence={onEvidence}
+          />
 
           <Dialog open={expandedDoc} onOpenChange={setExpandedDoc}>
             <DialogContent className="flex max-h-[88vh] w-[min(94vw,68rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl">
@@ -2097,31 +1994,18 @@ function ReadReports({
                 </DialogDescription>
               </DialogHeader>
               <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-8 sm:py-6">
-                <article className="mx-auto max-w-4xl font-serif text-[16px] leading-[1.8] text-foreground [&_blockquote]:border-foreground/50 [&_blockquote]:border-l-2 [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_h1]:font-serif [&_h1]:font-semibold [&_h1]:text-2xl [&_h1]:leading-tight [&_h2]:mt-7 [&_h2]:font-sans [&_h2]:font-semibold [&_h2]:text-muted-foreground [&_h2]:text-xs [&_h2]:uppercase [&_h2]:tracking-wider [&_h3]:mt-5 [&_h3]:font-serif [&_h3]:font-semibold [&_h3]:text-lg [&_li]:ml-5 [&_li]:list-disc [&_ol>li]:list-decimal [&_p]:mb-3 [&_p]:whitespace-pre-wrap [&_table]:my-4 [&_table]:w-full [&_table]:border-collapse [&_table]:font-sans [&_table]:text-xs [&_td]:border-border/60 [&_td]:border-b [&_td]:py-2 [&_td]:pr-3 [&_th]:border-border [&_th]:border-b [&_th]:py-2 [&_th]:pr-3 [&_th]:text-left [&_th]:font-medium [&_th]:text-muted-foreground">
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
-                    components={{
-                      a: ({ href, children, ...props }) => (
-                        <a
-                          {...props}
-                          href={href}
-                          className="rounded bg-sky-500/10 px-1 py-0.5 font-sans font-medium text-sky-700 text-xs no-underline hover:bg-sky-500/20 dark:text-sky-300"
-                          onClick={(event) => {
-                            const match = /^#evidence-([A-Za-z]\d+)$/.exec(href ?? "");
-                            if (!match) return;
-                            event.preventDefault();
-                            setExpandedDoc(false);
-                            onEvidence(match[1]);
-                          }}
-                        >
-                          {children}
-                        </a>
-                      ),
+                <div className="mx-auto max-w-4xl">
+                  <ReportBody
+                    markdown={markdown}
+                    proseClassName="text-[16px] leading-[1.8]"
+                    figures={null}
+                    complete
+                    onEvidence={(id) => {
+                      setExpandedDoc(false);
+                      onEvidence(id);
                     }}
-                  >
-                    {markdown}
-                  </ReactMarkdown>
-                </article>
+                  />
+                </div>
               </div>
               <DialogFooter className="mx-0 mb-0 shrink-0 border-t bg-muted/40 px-5 py-3 sm:px-6">
                 <Button type="button" variant="outline" size="sm" onClick={() => setExpandedDoc(false)}>
@@ -2131,51 +2015,25 @@ function ReadReports({
             </DialogContent>
           </Dialog>
         </div>
-      ) : live ? (
-        <FlatSection
-          title={`Assembling ${shownDoc === "results" ? "Results" : "Findings"} document`}
-          subtitle="Reporter is compiling published prose with direct reference links back to each hypothesis’s evidence."
-          aside={
-            <SoftPill tone="live" pulse>
-              Writing
-            </SoftPill>
-          }
-        >
-          <div data-cursor={`doc:${shownDoc}`} className="relative flex flex-col gap-3.5">
-            <ScanSweep active accent="sky" />
-            <div className="flex items-center gap-2 text-muted-foreground text-xs">
-              <AgentAvatar agent="reporter" size="sm" />
-              <span>
-                Drafting{" "}
-                {shownDoc === "results"
-                  ? "statistical results tables and estimates"
-                  : "plain-language findings and limitations"}
-                …
-              </span>
-            </div>
-            {model.hypotheses.length > 0 && (
-              <ol className="divide-y divide-border/60">
-                {model.hypotheses.map((hypothesis) => (
-                  <li key={hypothesis.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
-                    <span className="inline-flex items-center gap-2">
-                      <span className="inline-flex h-5 items-center rounded-md bg-primary px-1.5 font-mono font-semibold text-[11px] text-primary-foreground">
-                        {hypothesis.id}
-                      </span>
-                      <span className="text-muted-foreground">Linking evidence & narrative</span>
-                    </span>
-                    <span className="font-mono text-muted-foreground">In progress…</span>
-                  </li>
-                ))}
-              </ol>
-            )}
-            <RunningBar active accent="sky" />
-            <PendingLines lines={3} />
-          </div>
-        </FlatSection>
+      ) : working ? (
+        <div data-cursor={`doc:${shownDoc}`} className="flex flex-col gap-4">
+          <StepTakeaway
+            tone="live"
+            title={`Writing the ${shownDoc === "results" ? "Results" : "Findings"} report…`}
+            detail="Every number in it links back to the evidence it comes from."
+          />
+          <RunningBar active accent="sky" />
+        </div>
       ) : (
-        <Placeholder icon={<FileText className="size-4" />}>
-          Published {shownDoc === "results" ? "Results" : "Findings"} content is not available for this attempt yet.
-        </Placeholder>
+        <StepTakeaway
+          tone="neutral"
+          title={`The ${shownDoc === "results" ? "Results" : "Findings"} report is not written yet`}
+          detail={
+            live
+              ? "The reports are written once every claim has your decision."
+              : "No report was published for this attempt."
+          }
+        />
       )}
     </div>
   );
@@ -2220,8 +2078,7 @@ export function ExecutionScene({
   const stepNumber = Math.max(0, views.indexOf(view)) + 1;
   const stepStatus = executionStepStatus(model, view, live);
   const meta = STEP_META[view];
-  const summaryLine = stepSummaryLine(model, view);
-  const openRelease = () => onViewChange("release");
+  const openRelease = () => onViewChange("evidence");
   const viewActivities = useMemo(() => executionActivitiesForFeed(model.stageEvents, view), [model.stageEvents, view]);
   const latestViewLive = useMemo(
     () => model.stageEvents.findLast((event) => event.type === "execution.live.view" && event.payload.view === view),
@@ -2307,16 +2164,6 @@ export function ExecutionScene({
                   <LiveWritesPill label={meta.writes} done={stepStatus.ready} working={stepStatus.working} />
                 )}
               </div>
-              {stepStatus.ready && summaryLine && (
-                <motion.p
-                  initial={live && !reducedMotion ? { opacity: 0, y: 4 } : false}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="mt-2 flex items-center gap-2 font-medium text-sm"
-                >
-                  <CircleCheck className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
-                  {summaryLine}
-                </motion.p>
-              )}
             </div>
             <div className="col-start-2 flex items-center gap-2.5 sm:col-start-3 sm:pt-0.5">
               <div className="flex pl-2">
@@ -2354,19 +2201,20 @@ export function ExecutionScene({
           >
             {view === "verify" && <VerifyPlan model={model} question={question} working={stepStatus.working} />}
             {view === "analyze" && <AnalysisPrograms model={model} live={live} />}
-            {view === "release" && (
-              <OpenResults model={model} live={live} onInspectEvidence={() => onViewChange("evidence")} />
-            )}
-            {view === "evidence" && <CheckEvidence model={model} live={live} onOpenRelease={openRelease} />}
+            {view === "evidence" && <CheckEvidence model={model} live={live} />}
             {view === "interpret" && <InterpretAndDecide model={model} live={live} onOpenRelease={openRelease} />}
             {view === "explore" && <ExploreTree model={model} live={live} linkedNodeId={linkedTreeNodeId} />}
             {view === "report" && (
-              <ReadReports model={model} live={live} onEvidence={onMarkdownEvidence} onOpenRelease={openRelease} />
+              <ReadReports
+                model={model}
+                question={question}
+                live={live}
+                working={stepStatus.working}
+                onEvidence={onMarkdownEvidence}
+                onOpenRelease={openRelease}
+              />
             )}
           </motion.div>
-          {viewActivities.length > 0 && (
-            <HarnessActivityFeed activities={viewActivities} live={stepStatus.working} title="Agent work" />
-          )}
         </div>
       </div>
     </div>

@@ -22,6 +22,7 @@ import type { PipelineEnvelope } from "@/lib/run-stream/pipeline-adapter";
 import { perform } from "../../workspace-ui";
 import { GateFrame } from "../gate-frame";
 import { parseGatePrompt, splitBulletLead } from "../gate-prompt";
+import { PlanDecisions, PlanReview, splitPlanPrompt } from "./plan-review";
 
 type StageKey = "experiment_design" | "execution";
 
@@ -57,6 +58,7 @@ type ParsedOpenGate = {
   digest: string | null;
   options: { id: string; label: string; description: string | null; recommended: boolean }[];
   selection: { key: string; ids: string[] } | null;
+  planReview: Record<string, unknown> | null;
 };
 
 function parseOpenGate(raw: Record<string, unknown>): ParsedOpenGate | null {
@@ -93,8 +95,12 @@ function parseOpenGate(raw: Record<string, unknown>): ParsedOpenGate | null {
     digest: asString(raw.digest),
     options,
     selection: selKey && selIds.length > 0 ? { key: selKey, ids: selIds } : null,
+    planReview: asRecord(asRecord(raw.data)?.plan_review),
   };
 }
+
+const GATE_LINE_LABEL = /^(Decision|The data shows):\s*/;
+const REPORT_POINTER = /^The rest is in the report of this stage\.?$/;
 
 function StageGateDialog({
   stageKey,
@@ -124,7 +130,16 @@ function StageGateDialog({
   const copy = STAGE_COPY[stageKey];
   const isQuestion = gate.kind === "question";
   const title = gate.header ?? (isQuestion ? `${copy.label} decision` : `Review ${copy.label} output`);
-  const parsed = useMemo(() => parseGatePrompt(gate.prompt), [gate.prompt]);
+  const plan = useMemo(() => (gate.planReview ? splitPlanPrompt(gate.prompt) : null), [gate.planReview, gate.prompt]);
+  const parsed = useMemo(() => {
+    const words = parseGatePrompt(plan ? plan.lead : gate.prompt);
+    // the engine labels its lines for the model ("Decision:", "The data shows:"); a reader needs only what follows
+    const paragraphs = words.paragraphs
+      .map((paragraph) => paragraph.replace(GATE_LINE_LABEL, ""))
+      .filter((paragraph) => !REPORT_POINTER.test(paragraph));
+    return { ...words, paragraphs, pointsToReport: words.paragraphs.some((p) => REPORT_POINTER.test(p)) };
+  }, [plan, gate.prompt]);
+  const tail = useMemo(() => (plan?.tail ? parseGatePrompt(plan.tail) : null), [plan]);
   const text = note.trim();
   const needsOption = isQuestion && gate.options.length > 0;
   const needsOtherText = choice === "other" && !text;
@@ -161,7 +176,7 @@ function StageGateDialog({
       reopenLabel={canWrite ? "Answer" : "View"}
       minimized={minimized}
       onMinimize={setMinimized}
-      wide={parsed.isLong && (gate.options.length > 0 || Boolean(gate.selection))}
+      wide={Boolean(gate.planReview) || (parsed.isLong && (gate.options.length > 0 || Boolean(gate.selection)))}
     >
       {(header) => (
         <>
@@ -202,6 +217,27 @@ function StageGateDialog({
                   );
                 })}
               </ul>
+            )}
+
+            {gate.planReview && plan && <PlanReview review={gate.planReview} agentReading={plan.reading} />}
+
+            {tail && (tail.paragraphs.length > 0 || tail.bullets.length > 0) && (
+              <div className="flex flex-col gap-1.5 border-t pt-3 text-xs leading-relaxed">
+                {tail.paragraphs.map((paragraph) => (
+                  <p key={paragraph} className="break-words">
+                    {paragraph}
+                  </p>
+                ))}
+                {tail.bullets.length > 0 && (
+                  <ul className="flex list-disc flex-col gap-1 pl-4 text-muted-foreground">
+                    {tail.bullets.map((bullet) => (
+                      <li key={bullet} className="break-words">
+                        {bullet}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             )}
 
             {needsOption && (
@@ -277,6 +313,12 @@ function StageGateDialog({
               </Field>
             )}
 
+            {gate.planReview && <PlanDecisions review={gate.planReview} />}
+
+            {parsed.pointsToReport && (
+              <p className="text-muted-foreground text-xs">The rest is in the report of this stage.</p>
+            )}
+
             {!canWrite && (
               <p className="text-muted-foreground text-xs">
                 A researcher or project manager answers this decision. You have read-only access.
@@ -300,6 +342,32 @@ function StageGateDialog({
   );
 }
 
+const STAGE_NAMES: Record<string, string> = {
+  dataset: "Dataset",
+  hypothesis: "Hypothesis",
+  experiment_design: "Experiment design",
+  execution: "Execution",
+  writing: "Writing",
+};
+
+/** The platform's word that this stage's result cannot go on yet, and the stage that makes what is missing. */
+type SendBackNeed = { target: string; text: string };
+
+function sendBackNeed(
+  events: readonly PipelineEnvelope[] | undefined,
+  stageRunId: string | null | undefined,
+): SendBackNeed | null {
+  if (!events?.length || !stageRunId) return null;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event.type !== "attention.required" || event.payload.stage_run_id !== stageRunId) continue;
+    const target = asString(event.payload.target_stage_key);
+    if (event.payload.reason !== "next_stage_input_missing" || !target) return null;
+    return { target, text: asString(event.payload.text) ?? "" };
+  }
+  return null;
+}
+
 function StageHandoffDialog({
   stageKey,
   projectId,
@@ -307,6 +375,7 @@ function StageHandoffDialog({
   stageRunId,
   canWrite,
   notice,
+  sendBack,
   onResolved,
 }: {
   stageKey: StageKey;
@@ -315,6 +384,7 @@ function StageHandoffDialog({
   stageRunId: string;
   canWrite: boolean;
   notice?: string | null;
+  sendBack: SendBackNeed | null;
   onResolved(): void;
 }) {
   const id = useId();
@@ -322,7 +392,24 @@ function StageHandoffDialog({
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const copy = STAGE_COPY[stageKey];
-  const title = `Accept ${copy.label}`;
+  const targetLabel = sendBack ? (STAGE_NAMES[sendBack.target] ?? sendBack.target) : null;
+  const title = targetLabel ? `Send ${copy.label} back to ${targetLabel}` : `Accept ${copy.label}`;
+
+  async function sendBackNow() {
+    if (!canWrite || submitting || !sendBack) return;
+    setSubmitting(true);
+    const trimmed = note.trim();
+    const ok = await perform(
+      () =>
+        fetchRuns.sendBackStage(projectId, runId, stageRunId, {
+          target_stage_key: sendBack.target,
+          ...(trimmed ? { note: trimmed } : {}),
+        }),
+      `${copy.label} sent back to ${targetLabel}.`,
+    );
+    setSubmitting(false);
+    if (ok) onResolved();
+  }
 
   async function accept() {
     if (!canWrite || submitting) return;
@@ -354,7 +441,14 @@ function StageHandoffDialog({
         <>
           <div className="flex flex-col gap-3.5 overflow-y-auto px-5 pt-4.5 pb-4 text-sm">
             {header}
-            <p className="leading-relaxed">{copy.handoffBody}</p>
+            {sendBack ? (
+              <p className="leading-relaxed">
+                {sendBack.text ||
+                  `${copy.nextLabel} cannot start from this result yet. Send it back to ${targetLabel} to go on.`}
+              </p>
+            ) : (
+              <p className="leading-relaxed">{copy.handoffBody}</p>
+            )}
             {notice && (
               <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-amber-900 text-xs leading-relaxed dark:text-amber-200">
                 <p className="font-semibold">Engineer note recorded before completion</p>
@@ -364,7 +458,7 @@ function StageHandoffDialog({
             {canWrite ? (
               <Field>
                 <FieldLabel htmlFor={`${id}-note`} className="text-xs">
-                  Optional note for {copy.nextLabel}
+                  Optional note for {targetLabel ?? copy.nextLabel}
                 </FieldLabel>
                 <Textarea
                   id={`${id}-note`}
@@ -373,7 +467,7 @@ function StageHandoffDialog({
                   disabled={submitting}
                   maxLength={2000}
                   rows={2}
-                  placeholder="Add an optional handoff note…"
+                  placeholder={targetLabel ? "Add an optional note…" : "Add an optional handoff note…"}
                 />
               </Field>
             ) : (
@@ -386,11 +480,16 @@ function StageHandoffDialog({
             <Button type="button" variant="ghost" onClick={() => setMinimized(true)}>
               Later
             </Button>
-            {canWrite && (
-              <Button type="button" disabled={submitting} onClick={() => void accept()}>
-                {submitting ? "Accepting…" : `Accept & continue to ${copy.nextLabel}`}
-              </Button>
-            )}
+            {canWrite &&
+              (sendBack ? (
+                <Button type="button" disabled={submitting} onClick={() => void sendBackNow()}>
+                  {submitting ? "Sending back…" : `Send back to ${targetLabel}`}
+                </Button>
+              ) : (
+                <Button type="button" disabled={submitting} onClick={() => void accept()}>
+                  {submitting ? "Accepting…" : `Accept & continue to ${copy.nextLabel}`}
+                </Button>
+              ))}
           </div>
         </>
       )}
@@ -501,6 +600,7 @@ export function StageDecisionOverlay({
         ? `${stageRunId}:handoff`
         : null;
   const settled = useSettledDecision(decisionKey, latestStageSeq, ready);
+  const sendBack = useMemo(() => sendBackNeed(events, stageRunId), [events, stageRunId]);
 
   if (!stageRunId || !settled) return null;
 
@@ -529,6 +629,7 @@ export function StageDecisionOverlay({
         stageRunId={stageRunId}
         canWrite={canWrite}
         notice={notice}
+        sendBack={sendBack}
         onResolved={onResolved}
       />
     );
