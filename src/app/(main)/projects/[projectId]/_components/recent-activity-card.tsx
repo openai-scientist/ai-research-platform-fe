@@ -20,11 +20,12 @@ import { ACTIONS, resourceHref } from "./workspace-activity";
 
 const LIMIT = 6;
 
+// A category is not good or bad news, so its dot stays neutral; colour is kept for status.
 const CATEGORY_DOT: Record<string, string> = {
-  research: "bg-sky-500",
-  data: "bg-violet-500",
-  members: "bg-emerald-500",
-  settings: "bg-amber-500",
+  research: "bg-muted-foreground/60",
+  data: "bg-muted-foreground/60",
+  members: "bg-muted-foreground/60",
+  settings: "bg-muted-foreground/60",
 };
 
 /** The latest recorded events of the project, with a link to the full list for those who may open it. */

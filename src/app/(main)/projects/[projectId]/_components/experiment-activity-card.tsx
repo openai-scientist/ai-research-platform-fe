@@ -19,7 +19,7 @@ const chartConfig = {
   completed: { color: "var(--color-emerald-500)", label: "Completed" },
   running: { color: "var(--color-sky-500)", label: "Running" },
   needsReview: { color: "var(--color-amber-500)", label: "Needs review" },
-  paused: { color: "var(--color-violet-500)", label: "Paused" },
+  paused: { color: "var(--color-amber-300)", label: "Paused" },
   stopped: { color: "var(--color-slate-400)", label: "Stopped" },
   failed: { color: "var(--color-red-500)", label: "Failed or over budget" },
 } satisfies ChartConfig;
