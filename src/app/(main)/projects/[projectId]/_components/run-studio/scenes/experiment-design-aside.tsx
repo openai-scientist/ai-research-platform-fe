@@ -10,7 +10,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import type { AgentRole } from "@/lib/run-stream/contract";
 
 import { parseGatePrompt } from "../gate-prompt";
-import { WorkOrb } from "../run-bits";
+import { TypedLine, WorkOrb } from "../run-bits";
 import { AGENTS } from "../run-meta";
 import type { ExperimentDesignAsideState, ExperimentDesignViewKey } from "./experiment-design-model";
 
@@ -120,7 +120,9 @@ export function ExperimentDesignNowCard({
                 waitingHere && "line-clamp-3",
               )}
             >
-              {summaryLine}
+              {/* A new line from the team types in, as on the other stages; the text already shown when the card
+                  opens appears at once. */}
+              <TypedLine text={summaryLine} typing={activeHere && !reduceMotion} />
             </p>
             <p className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-muted-foreground">
               <span
