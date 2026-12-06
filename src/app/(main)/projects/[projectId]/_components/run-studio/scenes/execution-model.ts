@@ -117,6 +117,16 @@ export type ExecutionTreeNode = {
   kind: string;
   status: string;
   line: string;
+  /** What the try estimates, in words: the agent's own statement, or the analysis it ran. */
+  title: string;
+  /** Why the try produced no estimate, when it failed. */
+  failure: string | null;
+  /** "code" when the agent wrote the computation, "registry" when a planned family ran it. */
+  computedBy: string | null;
+  measure: string | null;
+  adjustedFor: string[];
+  /** The expression the agent's code returned, kept for a reader who checks it. */
+  code: string | null;
   estimate: Record<string, unknown> | null;
   pRaw: number | null;
   pAdjusted: number | null;
@@ -326,41 +336,50 @@ function treeNodesFromEvents(events: PipelineEnvelope[]): ExecutionTreeNode[] {
     if (!payload) return [];
     const id = text(payload.node_id);
     if (!id) return [];
-    return [
-      {
-        id,
-        parentId: text(payload.parent_id),
-        hypothesisId: text(payload.hypothesis_id),
-        kind: text(payload.kind) ?? "analysis",
-        status: text(payload.status) ?? "recorded",
-        line: text(payload.line) ?? "An exploratory analysis was recorded.",
-        estimate: asRecord(payload.estimate),
-        pRaw: number(payload.p_raw),
-        pAdjusted: number(payload.p_bh),
-        seq: event.seq,
-      },
-    ];
+    return [treeNode(id, payload, event.seq)];
   });
+}
+
+/** The part of a node's line before its numbers: "H1 · sensitivity check no_adjustment: estimate …" → "sensitivity check no adjustment". */
+function lineHead(line: string) {
+  const head = line.replace(/^[A-Za-z]\d+\s*·\s*/, "").split(/:\s/)[0] ?? line;
+  return head.replaceAll("_", " ").trim();
+}
+
+function treeNode(id: string, row: Record<string, unknown>, seq: number): ExecutionTreeNode {
+  const line = text(row.line) ?? "An exploratory analysis was recorded.";
+  const quantity = asRecord(row.quantity);
+  const stated = text(quantity?.stated);
+  const head = lineHead(line);
+  const computedBy = text(quantity?.kind);
+  const failed = line.split(/:\s*failed:\s*/)[1]?.trim() || null;
+  return {
+    id,
+    parentId: text(row.parent_id),
+    hypothesisId: text(row.hypothesis_id),
+    kind: text(row.kind) ?? "analysis",
+    status: text(row.status) ?? "recorded",
+    line,
+    title: (stated ?? head).replace(/\.$/, "") || "Exploratory analysis",
+    failure: text(row.error) ?? failed,
+    computedBy,
+    measure: computedBy === "code" ? null : text(quantity?.metric),
+    adjustedFor: Array.isArray(quantity?.frame_columns)
+      ? quantity.frame_columns.filter((column): column is string => typeof column === "string")
+      : [],
+    code: computedBy === "code" ? text(quantity?.returned_expression) : null,
+    estimate: asRecord(row.estimate),
+    pRaw: number(row.p_raw),
+    pAdjusted: number(row.p_bh),
+    seq,
+  };
 }
 
 function treeNodesFromArtifact(body: Record<string, unknown> | null): ExecutionTreeNode[] {
   return rows(body?.nodes).flatMap((row, index) => {
     const id = text(row.node_id);
     if (!id) return [];
-    return [
-      {
-        id,
-        parentId: text(row.parent_id),
-        hypothesisId: text(row.hypothesis_id),
-        kind: text(row.kind) ?? "analysis",
-        status: text(row.status) ?? "recorded",
-        line: text(row.line) ?? "An exploratory analysis was recorded.",
-        estimate: asRecord(row.estimate),
-        pRaw: number(row.p_raw),
-        pAdjusted: number(row.p_bh),
-        seq: index,
-      },
-    ];
+    return [treeNode(id, row, index)];
   });
 }
 

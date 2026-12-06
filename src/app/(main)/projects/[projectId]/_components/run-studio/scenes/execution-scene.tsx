@@ -121,6 +121,41 @@ function displayNumber(value: number) {
   return new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 }).format(value);
 }
 
+/** A p value as a reader compares it: small ones in scientific notation, the rest to three significant digits. */
+function pText(value: number) {
+  return value < 0.001 ? value.toExponential(2) : formatNumber(value);
+}
+
+function statText(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? formatNumber(value) : valueText(value);
+}
+
+/** The recorded facts of one exploratory try, rounded for reading; the agent's code last, for a reader who checks it. */
+function exploreNodeRows(node: ExecutionTreeNode) {
+  const estimate = node.estimate ?? {};
+  const rows: { label: string; value: string; mono?: boolean }[] = [
+    { label: "Estimate", value: statText(estimate.value), mono: true },
+  ];
+  if (estimate.ci_low !== undefined && estimate.ci_high !== undefined)
+    rows.push({
+      label: "95% interval",
+      value: `${statText(estimate.ci_low)} to ${statText(estimate.ci_high)}`,
+      mono: true,
+    });
+  if (typeof estimate.n_used === "number")
+    rows.push({ label: "Rows used", value: estimate.n_used.toLocaleString("en-US"), mono: true });
+  if (finite(node.pAdjusted)) rows.push({ label: "Adjusted p (BH)", value: pText(node.pAdjusted), mono: true });
+  if (node.measure) rows.push({ label: "Measure", value: human(node.measure) });
+  rows.push({ label: "Adjusted for", value: node.adjustedFor.length ? node.adjustedFor.join(", ") : "Nothing" });
+  if (node.computedBy)
+    rows.push({
+      label: "Computed by",
+      value: node.computedBy === "code" ? "The engineer's own code" : "A planned analysis family",
+    });
+  if (node.code) rows.push({ label: "Code returns", value: node.code, mono: true });
+  return rows;
+}
+
 function formatTimestamp(value: string) {
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? new Date(parsed).toLocaleString() : value;
@@ -1752,7 +1787,9 @@ function ExploreTree({
                       {human(node.status)}
                     </span>
                   </div>
-                  <p className="line-clamp-1 text-foreground text-xs">{node.line}</p>
+                  <p className="line-clamp-1 text-foreground text-xs" title={node.title}>
+                    {node.title}
+                  </p>
                   {isOpen ? (
                     <RunningBar active accent="sky" />
                   ) : (
@@ -1787,8 +1824,8 @@ function ExploreTree({
                 </SoftPill>
               ) : null}
             </div>
-            <p className="mt-3 font-serif text-base leading-relaxed">
-              <TypeText key={selected.id} text={selected.line} live={!reducedMotion} speed={120} />
+            <p className="mt-3 font-medium text-sm leading-relaxed">
+              <TypeText key={selected.id} text={selected.title} live={!reducedMotion} speed={120} />
             </p>
             {selected.parentId && (
               <p className="mt-1.5 text-muted-foreground text-xs">
@@ -1798,20 +1835,13 @@ function ExploreTree({
             <div className="mt-4">
               <p className="mb-1 font-medium text-muted-foreground text-xs">Recorded exploratory evidence</p>
               {selected.estimate ? (
-                <KeyValueList
-                  rows={[
-                    { label: "Estimate", value: valueText(selected.estimate.value), mono: true },
-                    { label: "Interval low", value: valueText(selected.estimate.ci_low), mono: true },
-                    { label: "Interval high", value: valueText(selected.estimate.ci_high), mono: true },
-                    { label: "Rows used", value: valueText(selected.estimate.n_used), mono: true },
-                    { label: "Measure", value: valueText(selected.estimate.metric) },
-                    ...(finite(selected.pAdjusted)
-                      ? [{ label: "Adjusted p", value: displayNumber(selected.pAdjusted), mono: true }]
-                      : []),
-                  ]}
-                />
+                <KeyValueList rows={exploreNodeRows(selected)} />
               ) : (
-                <p className="mt-1 text-muted-foreground text-xs">This recorded node has no released estimate.</p>
+                <p className="mt-1 text-muted-foreground text-xs">
+                  {selected.failure
+                    ? `Not computed: ${selected.failure}.`
+                    : "This recorded node has no released estimate."}
+                </p>
               )}
             </div>
           </div>
