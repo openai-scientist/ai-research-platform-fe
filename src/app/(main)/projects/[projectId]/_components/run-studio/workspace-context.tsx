@@ -18,6 +18,8 @@ export interface WorkspaceContextValue {
   /** Held-back ideas picked for keeping despite their objection, in the same mode. */
   kept: string[];
   toggleKeep(id: string): void;
+  /** Opens the screen of a stage of the run by its key, as the track does. */
+  openStage?(key: string): void;
 }
 
 export const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);

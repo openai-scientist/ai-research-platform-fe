@@ -19,6 +19,7 @@ import {
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -59,7 +60,7 @@ const LISTS: {
     title: "Success when",
     hint: "How you judge it worked, whatever the result.",
     icon: CircleCheck,
-    tone: "text-emerald-600 dark:text-emerald-400",
+    tone: "text-emerald-700 dark:text-emerald-400",
     required: true,
   },
   {
@@ -67,7 +68,7 @@ const LISTS: {
     title: "Covers",
     hint: "What the run takes on.",
     icon: Plus,
-    tone: "text-sky-600 dark:text-sky-400",
+    tone: "text-sky-700 dark:text-sky-400",
   },
   {
     key: "scope_out",
@@ -88,7 +89,7 @@ const LISTS: {
     title: "Constraints",
     hint: "Limits every stage keeps to.",
     icon: Scale,
-    tone: "text-amber-600 dark:text-amber-400",
+    tone: "text-amber-700 dark:text-amber-400",
   },
 ];
 
@@ -340,7 +341,8 @@ function Columns({
  * The charter to read, set as a research protocol: the question, then numbered sections with every line numbered, so a
  * note can cite "A2" or "E3". Sections are set one after another, each rule drawn before its lines.
  */
-function CharterDocument({ charter }: { charter: Charter }) {
+/** The charter as the research protocol it is: the question, then aims, success criteria, eligibility and limits. */
+export function CharterDocument({ charter }: { charter: Charter }) {
   const [why, setWhy] = useState(false);
   const posture = POSTURE[charter.risk_posture] ?? POSTURE.exploratory;
   const profile = [charter.profile?.domain, charter.profile?.research_type].filter(Boolean);
@@ -561,6 +563,7 @@ export function CharterReview({
   onAnswer(answer: GateAnswer): void;
 }) {
   const failed = gate.options.some((o) => o.id === "retry");
+  const recommendedAction = gate.options.find((option) => option.recommended)?.id;
   const draft = useDraft(gate.id);
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState<Charter | null>(null);
@@ -636,6 +639,7 @@ export function CharterReview({
             <Button onClick={() => onAnswer({ option_id: "retry" })} disabled={pending}>
               <RotateCw />
               {pending ? "Asking…" : "Ask the PI again"}
+              {recommendedAction === "retry" && <Badge variant="secondary">PI recommends</Badge>}
             </Button>
           </>
         ) : (
@@ -647,6 +651,7 @@ export function CharterReview({
             <Button onClick={() => onAnswer({ option_id: "endorse", ...extra })} disabled={pending || !draft.charter}>
               <Check />
               {pending ? "Endorsing…" : "Endorse the plan"}
+              {recommendedAction === "endorse" && <Badge variant="secondary">PI recommends</Badge>}
             </Button>
           </>
         )}

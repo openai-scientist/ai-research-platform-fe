@@ -110,7 +110,7 @@ export function CreateProjectDialog({
                     rows={3}
                     aria-invalid={fieldState.invalid}
                   />
-                  <FieldDescription>Optional. Shown on the project list.</FieldDescription>
+                  <FieldDescription>Optional. People can find the project by searching for it.</FieldDescription>
                 </Field>
               )}
             />

@@ -4,6 +4,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
+import { Clock } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -16,18 +17,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useInfiniteInviteCandidates } from "@/hooks/use-infinite-invite-candidates";
 import { useAddMemberMutation } from "@/hooks/use-members-query";
 import { useProjectAccess } from "@/hooks/use-project-access";
+import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import type { InviteCandidate } from "@/lib/api/services/fetch-members";
 import type { ProjectAccessContext } from "@/lib/api/services/fetch-project-access";
 import { PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
+import { formatLifetime } from "@/lib/format-lifetime";
 import { ApiError } from "@/types/api";
 import type { ProjectRole } from "@/types/enums";
 
 import { InviteCandidatePicker } from "./invite-candidate-picker";
+import { InviteRoleList } from "./invite-role-list";
+
+/** The shortest text the Platform searches for. */
+const MIN_SEARCH = 3;
 
 /** Pick a person and a role on one screen, then send. */
 export function InviteMemberDialog({
@@ -45,6 +50,7 @@ export function InviteMemberDialog({
   const [selected, setSelected] = useState<InviteCandidate | null>(null);
   const [role, setRole] = useState<ProjectRole>(defaults.default_role as ProjectRole);
   const access = useProjectAccess(projectId);
+  const project = useProjectDetailQuery(projectId);
   const allowed = defaults.allowed_roles.includes(role);
   const invite = useAddMemberMutation(projectId);
   const ended = useCallback(() => {
@@ -54,15 +60,15 @@ export function InviteMemberDialog({
   }, [onClose, router, access.refetch]);
   const candidates = useInfiniteInviteCandidates(projectId, q, ended);
   const valid = q.length <= 120;
-  const changing = search.trim() !== q;
+  // The Platform searches from three characters and refuses less (422): shorter text only filters the loaded list.
+  const term = search.trim();
+  const wanted = term.length >= MIN_SEARCH ? term : "";
+  const changing = wanted !== q;
   useEffect(() => {
-    if (search.trim() === q) return;
-    const timer = window.setTimeout(() => {
-      const next = search.trim();
-      setQ(next);
-    }, 350);
+    if (wanted === q) return;
+    const timer = window.setTimeout(() => setQ(wanted), 180);
     return () => window.clearTimeout(timer);
-  }, [search, q]);
+  }, [wanted, q]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected || !allowed || invite.isPending || candidates.ended) return;
@@ -95,7 +101,7 @@ export function InviteMemberDialog({
       }}
     >
       <DialogContent
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg"
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl"
         showCloseButton={!invite.isPending}
         onEscapeKeyDown={(event) => {
           if (invite.isPending) event.preventDefault();
@@ -105,7 +111,7 @@ export function InviteMemberDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>Invite member</DialogTitle>
+          <DialogTitle>Invite to {project.data?.data.name ?? "this project"}</DialogTitle>
           <DialogDescription>They get an email and a notification, and join once they accept.</DialogDescription>
         </DialogHeader>
         <form noValidate onSubmit={submit} className="flex flex-col gap-5" aria-busy={invite.isPending}>
@@ -113,55 +119,48 @@ export function InviteMemberDialog({
             search={search}
             onSearchChange={setSearch}
             users={valid ? candidates.users : []}
-            loading={changing || (valid && candidates.isPending)}
+            loading={valid && candidates.isPending}
+            refreshing={changing || candidates.isPlaceholderData}
             loadingMore={candidates.isFetchingNextPage}
             hasMore={Boolean(candidates.hasNextPage)}
             failed={candidates.isError && !candidates.data}
             nextPageFailed={candidates.isFetchNextPageError}
-            disabled={changing || !valid || candidates.ended || invite.isPending}
-            selectedId={selected?.id ?? null}
+            disabled={candidates.ended || invite.isPending}
+            selected={selected}
             onSelect={setSelected}
+            onClear={() => setSelected(null)}
             loadMore={candidates.loadMore}
             retry={candidates.refetch}
           />
-          <Field>
-            <FieldLabel>Role</FieldLabel>
-            <Select
-              value={role}
-              onValueChange={(value) => {
-                const next = defaults.allowed_roles.find((item) => item === value);
-                if (next) setRole(next);
-              }}
-              disabled={invite.isPending}
-            >
-              <SelectTrigger className="w-full" aria-label="Role for the new member">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {defaults.allowed_roles.map((item) => (
-                    <SelectItem key={item} value={item}>
-                      {PROJECT_ROLE_LABELS[item]}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            <FieldDescription>Choose the role they will have when they join.</FieldDescription>
-          </Field>
-          <p className="text-muted-foreground text-xs">
-            {defaults.allowed_domains.length > 0 && `Allowed domains: ${defaults.allowed_domains.join(", ")}. `}
-            Invitations sent now expire in {defaults.effective_ttl_hours} hours, up to the platform maximum.
-          </p>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline" disabled={invite.isPending}>
-                Cancel
+          {selected && (
+            <section className="flex flex-col gap-2" aria-label="Role">
+              <h3 className="font-medium text-sm">Role</h3>
+              <InviteRoleList
+                roles={defaults.allowed_roles}
+                value={role}
+                onChange={setRole}
+                disabled={invite.isPending}
+              />
+            </section>
+          )}
+          <DialogFooter className="items-center sm:justify-between">
+            <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
+              <Clock className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {defaults.allowed_domains.length > 0 && `Allowed domains: ${defaults.allowed_domains.join(", ")}. `}
+                Expires in {formatLifetime(defaults.effective_ttl_hours)}
+              </span>
+            </p>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row">
+              <DialogClose asChild>
+                <Button type="button" variant="outline" disabled={invite.isPending}>
+                  Cancel
+                </Button>
+              </DialogClose>
+              <Button type="submit" disabled={!selected || !allowed || invite.isPending || candidates.ended}>
+                {invite.isPending ? "Sending…" : "Send invitation"}
               </Button>
-            </DialogClose>
-            <Button type="submit" disabled={!selected || !allowed || invite.isPending || candidates.ended}>
-              {invite.isPending ? "Sending…" : "Send invitation"}
-            </Button>
+            </div>
           </DialogFooter>
         </form>
       </DialogContent>

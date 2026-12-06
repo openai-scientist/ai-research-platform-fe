@@ -13,6 +13,19 @@ import { AGENTS, STATUS_TONE, VERDICT } from "./run-meta";
 
 /** The kind of work each step does, as an orb draws it. Review stops listen; anything else just works. */
 const ORB_OF_STEP: Record<string, OrbState> = {
+  // Startup / waiting for first stage
+  boot: "connecting",
+  // Dataset stage steps
+  sources: "searching",
+  profile: "solving",
+  split: "shaping",
+  blanks: "searching",
+  card: "composing",
+  labels: "connecting",
+  screening: "solving",
+  repairs: "solving",
+  roles: "weaving",
+  // Hypothesis & downstream steps
   goal: "composing",
   decompose: "connecting",
   evaluate: "solving",
@@ -30,6 +43,8 @@ const ORB_OF_STEP: Record<string, OrbState> = {
   debate: "solving",
   write: "composing",
   check: "searching",
+  solving: "solving",
+  searching: "searching",
   select: "shaping",
   review: "searching",
   questions: "weaving",
@@ -53,10 +68,13 @@ export function WorkOrb({
   className?: string;
 }) {
   const state: OrbState = waiting ? "listening" : (ORB_OF_STEP[step ?? ""] ?? "working");
+  let orbSize: 20 | 32 | 64 = 64;
+  if (size <= 24) orbSize = 20;
+  else if (size <= 44) orbSize = 32;
   return (
     <ThinkingOrb
       state={state}
-      size={size}
+      size={orbSize}
       aria-label={waiting ? "Waiting for you" : "Working"}
       className={cn("shrink-0", className)}
     />
@@ -72,6 +90,7 @@ export function AgentAvatar({
   size?: "sm" | "md" | "lg";
   className?: string;
 }) {
+  if (role === "code") return null;
   const agent = AGENTS[role];
   return (
     <span
@@ -146,12 +165,15 @@ export function AgentCursor({
   container,
   target,
   version,
+  clickKey,
 }: {
   agent: AgentRole | null;
   container: RefObject<HTMLElement | null>;
   target: string | null;
   /** Bump to re-measure when the target moves without changing. */
   version?: unknown;
+  /** Bump to play a short press + ripple click animation at the cursor tip. */
+  clickKey?: number | string | null;
 }) {
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   useLayoutEffect(() => {
@@ -179,19 +201,39 @@ export function AgentCursor({
   return (
     <motion.div
       aria-hidden
-      className="pointer-events-none absolute top-0 left-0 z-20 flex items-start"
+      className="pointer-events-none absolute top-0 left-0 z-30 flex items-start"
       initial={{ x: pos.x + 40, y: pos.y + 30, opacity: 0 }}
       animate={{ x: pos.x, y: pos.y, opacity: 1 }}
       transition={{ type: "spring", stiffness: 140, damping: 20, mass: 0.8 }}
     >
-      <svg aria-hidden="true" viewBox="0 0 18 18" className={cn("size-[18px] drop-shadow-sm", agent.text)}>
+      {clickKey !== undefined && clickKey !== null && clickKey !== 0 && (
+        <motion.span
+          key={`ripple-${clickKey}`}
+          className={cn(
+            "pointer-events-none absolute -top-1.5 -left-1.5 size-5 rounded-full ring-2 ring-current",
+            agent.text,
+          )}
+          initial={{ scale: 0.35, opacity: 0.9 }}
+          animate={{ scale: 2.1, opacity: 0 }}
+          transition={{ duration: 0.48, ease: [0.16, 1, 0.3, 1] }}
+        />
+      )}
+      <motion.svg
+        key={`arrow-${clickKey ?? "idle"}`}
+        aria-hidden="true"
+        viewBox="0 0 18 18"
+        initial={clickKey ? { scale: 0.84 } : false}
+        animate={{ scale: 1 }}
+        transition={{ type: "spring", stiffness: 520, damping: 22 }}
+        className={cn("size-[18px] origin-top-left drop-shadow-sm", agent.text)}
+      >
         <path
           d="M2.5 1.8 15.5 8.2 9.4 9.6 6.9 16z"
           className="fill-current stroke-background"
           strokeWidth={1.4}
           strokeLinejoin="round"
         />
-      </svg>
+      </motion.svg>
       <span
         className={cn(
           "mt-3 -ml-1 whitespace-nowrap rounded-[2px_8px_8px_8px] px-1.5 py-1 font-semibold text-[11px] text-background leading-none shadow-sm",
@@ -226,6 +268,11 @@ export function launchFlight(
 ) {
   if (!from || !to || listeners.size === 0) return;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  // the flight layer sits above every dialog: a chip from the work under an open dialog would cross it
+  const dialog = [...document.querySelectorAll('[role="dialog"]')].find(
+    (element) => element.getBoundingClientRect().width > 0,
+  );
+  if (dialog && !dialog.contains(from)) return;
   const a = from.getBoundingClientRect();
   const b = to.getBoundingClientRect();
   if (!a.width || !b.width) return;

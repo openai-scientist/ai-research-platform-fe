@@ -108,7 +108,7 @@ function CiteChip({ id, label, card, plain }: { id: string; label: string; card?
             A paper this run read. Its knowledge card is not on this page.
           </span>
         )}
-        <span className="font-mono text-[10.5px] text-muted-foreground/80">{id}</span>
+        <span className="font-mono text-[10.5px] text-muted-foreground">{id}</span>
       </HoverCardContent>
     </HoverCard>
   );

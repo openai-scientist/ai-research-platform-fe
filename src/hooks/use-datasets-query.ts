@@ -5,21 +5,28 @@ import {
   type CreateDatasetRequest,
   type DatasetDetailResponse,
   type DatasetItem,
+  type DatasetListParams,
   type DatasetListResponse,
   type DatasetVersionItem,
   type DatasetVersionListResponse,
+  type DatasetVersionUsageResponse,
   fetchDatasets,
   type UpdateDatasetRequest,
 } from "@/lib/api/services/fetch-datasets";
 import type { ListParams } from "@/lib/api/types";
 
 import { type ApiQueryOptions, useApiMutation, useApiQuery } from "./use-api";
-import { type InfiniteQueryOptions, useInfinityScroll } from "./use-infinity-scroll";
+import { type InfiniteFilters, type InfiniteQueryOptions, useInfinityScroll } from "./use-infinity-scroll";
 import { useDatasetAccessRefresh } from "./use-project-access";
 
-export function useInfiniteDatasets(projectId: string, options?: InfiniteQueryOptions<DatasetItem>) {
-  const query = useInfinityScroll<DatasetItem, ListParams>({
-    ...options,
+export function useInfiniteDatasets(
+  projectId: string,
+  options?: InfiniteQueryOptions<DatasetItem> & { filters?: InfiniteFilters<DatasetListParams> },
+) {
+  const { filters, ...rest } = options ?? {};
+  const query = useInfinityScroll<DatasetItem, DatasetListParams>({
+    ...rest,
+    filters,
     queryKey: projectKeys.datasets(projectId),
     fetchPage: (params, signal) => fetchDatasets.getList(projectId, params, signal),
     enabled: Boolean(projectId) && (options?.enabled ?? true),
@@ -77,6 +84,41 @@ export function useDatasetVersionsQuery(
     projectKeys.datasetVersions(projectId, datasetId, params),
     (signal) => fetchDatasets.getVersions(projectId, datasetId, params, signal),
     { ...options, enabled: Boolean(projectId && datasetId) && (options?.enabled ?? true) },
+  );
+}
+/** Which research runs used each version of the dataset; read-only. */
+export function useDatasetVersionUsageQuery(
+  projectId: string,
+  datasetId: string,
+  options?: ApiQueryOptions<DatasetVersionUsageResponse>,
+) {
+  return useApiQuery(
+    [...projectKeys.dataset(projectId, datasetId), "version-usage"],
+    (signal) => fetchDatasets.getVersionUsage(projectId, datasetId, signal),
+    { ...options, enabled: Boolean(projectId && datasetId) && (options?.enabled ?? true) },
+  );
+}
+/** Which columns hold personal data, as decided by a person or guessed from the header. */
+export function usePersonalColumnsQuery(projectId: string, datasetId: string, enabled: boolean) {
+  return useApiQuery(
+    [...projectKeys.dataset(projectId, datasetId), "personal-columns"],
+    (signal) => fetchDatasets.getPersonalColumns(projectId, datasetId, signal),
+    { enabled: Boolean(projectId && datasetId) && enabled },
+  );
+}
+export function useSavePersonalColumnsMutation(projectId: string, datasetId: string) {
+  return useApiMutation(
+    (columns: { column: string; personal: boolean }[]) =>
+      fetchDatasets.savePersonalColumns(projectId, datasetId, columns),
+    [projectKeys.dataset(projectId, datasetId)],
+  );
+}
+/** A Project Manager approves or rejects a dataset a member uploaded. */
+export function useDecideDatasetMutation(projectId: string, datasetId: string) {
+  return useApiMutation(
+    (variables: { decision: "approve" | "reject"; note?: string }) =>
+      fetchDatasets.decide(projectId, datasetId, variables.decision, variables.note),
+    [projectKeys.detail(projectId), adminKeys.all],
   );
 }
 export function useCreateDatasetMutation(projectId: string, onProgress?: (progress: number) => void) {

@@ -29,6 +29,22 @@ export type ArtifactListResponse = ApiResult<RunArtifactItem[]>;
 const artifactDownloadPath = (projectId: string, runId: string, artifactId: string) =>
   `${runPath(projectId, runId)}/artifacts/${encodeURIComponent(artifactId)}/download`;
 export const fetchArtifacts = {
+  /** A known JSON contract artifact, read through the authorized download route. */
+  readJson: async (projectId: string, runId: string, artifactId: string, signal?: AbortSignal): Promise<unknown> => {
+    const response = await apiService.get<unknown>(artifactDownloadPath(projectId, runId, artifactId), undefined, {
+      responseType: "json",
+      signal,
+    });
+    return response.data;
+  },
+  /** A published text artifact, such as the statistical analysis plan. */
+  readText: async (projectId: string, runId: string, artifactId: string, signal?: AbortSignal): Promise<string> => {
+    const response = await apiService.get<string>(artifactDownloadPath(projectId, runId, artifactId), undefined, {
+      responseType: "text",
+      signal,
+    });
+    return response.data;
+  },
   getList: async (projectId: string, runId: string, signal?: AbortSignal): Promise<ArtifactListResponse> => {
     const response = await apiService.get<ArtifactListResponse>(`${runPath(projectId, runId)}/artifacts`, undefined, {
       signal,

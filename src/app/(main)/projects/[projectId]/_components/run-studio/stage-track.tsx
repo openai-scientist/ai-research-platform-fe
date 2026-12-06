@@ -104,12 +104,13 @@ export function StageTrack({
                   )}
                 </span>
               </button>
-              {item.has_gate && (
+              {/* a planned stop, or a question the run asks here now though none was planned */}
+              {(item.has_gate || waiting) && (
                 <span
-                  title="Stops for you here"
+                  title={waiting ? "Waiting for you here" : "Stops for you here"}
                   className={cn(
                     "absolute -right-2 bottom-[-5px] z-10 grid size-[18px] place-items-center rounded-full bg-background",
-                    waiting ? "bg-amber-500 text-white" : isPast ? "text-muted-foreground" : "text-amber-500",
+                    waiting ? "bg-amber-500 text-white" : isPast ? "text-muted-foreground" : "text-amber-700",
                   )}
                 >
                   {/* Breathes in place: a ring that grew would spill out of the track and shake it. */}
@@ -139,7 +140,7 @@ export function StageTrack({
           ) : (
             <li key={`locked-${p.stage}`} title={LOCKED_HINT} className="min-w-0 flex-1 basis-0">
               <span aria-disabled="true" className="flex cursor-not-allowed flex-col gap-1.5 py-0.5">
-                <span className="flex items-center gap-1.5 truncate pr-3 font-medium text-muted-foreground/70 text-xs">
+                <span className="flex items-center gap-1.5 truncate pr-3 font-medium text-muted-foreground text-xs">
                   <Lock className="size-3 shrink-0" />
                   {STAGE_SHORT[p.stage]}
                   <span className="sr-only">, locked</span>
@@ -186,7 +187,7 @@ function WriteTile({ state, viewing, onView }: { state: RunState; viewing: boole
         <span
           className={cn(
             "flex items-center gap-1.5 truncate pr-3 font-medium text-xs transition-colors",
-            open ? "text-foreground" : "text-muted-foreground/70",
+            open ? "text-foreground" : "text-muted-foreground",
             viewing && "font-semibold",
           )}
         >

@@ -1,4 +1,4 @@
-import { CircleDollarSign, Flag, MessageSquare, PlugZap, UserPlus, Workflow } from "lucide-react";
+import { CircleDollarSign, Flag, MessageSquare, PlugZap, ShieldCheck, ShieldX, UserPlus, Workflow } from "lucide-react";
 
 import type { NotificationItem } from "@/lib/api/services/fetch-notifications";
 import { researchRunUrl } from "@/lib/research-workspace";
@@ -11,6 +11,11 @@ export function getNotificationContent(notification: NotificationItem) {
   const runHref = notification.run_id
     ? researchRunUrl(notification.project_id, notification.run_id)
     : `${projectHref}/experiments`;
+
+  const datasetHref = notification.dataset_id
+    ? `${projectHref}/datasets/${encodeURIComponent(notification.dataset_id)}`
+    : `${projectHref}/datasets`;
+  const named = notification.dataset_name ? `“${notification.dataset_name}”` : null;
 
   switch (notification.kind) {
     case NotificationKind.BudgetWarning:
@@ -68,6 +73,24 @@ export function getNotificationContent(notification: NotificationItem) {
     case NotificationKind.RunFinished:
       // Finished also includes failed and budget-exceeded runs; do not imply success.
       return { icon: Flag, text: `A run in ${project} has finished.`, href: runHref };
+    case NotificationKind.DatasetPendingApproval:
+      return {
+        icon: ShieldCheck,
+        text: `${actor ?? "A member"} uploaded ${named ?? "a dataset"} to ${project}. It waits for your approval.`,
+        href: datasetHref,
+      };
+    case NotificationKind.DatasetApproved:
+      return {
+        icon: ShieldCheck,
+        text: `Your dataset${named ? ` ${named}` : ""} in ${project} was approved.`,
+        href: datasetHref,
+      };
+    case NotificationKind.DatasetRejected:
+      return {
+        icon: ShieldX,
+        text: `Your dataset${named ? ` ${named}` : ""} in ${project} was not approved${notification.note ? `: ${notification.note}` : "."}`,
+        href: datasetHref,
+      };
     case NotificationKind.RunCommented:
       return {
         icon: MessageSquare,

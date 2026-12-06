@@ -1,37 +1,36 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import {
-  ArrowRight,
-  ChevronRight,
-  CircleCheck,
-  CircleX,
-  Database,
-  Flag,
-  Lock,
-  PenLine,
-  Play,
-  Upload,
-} from "lucide-react";
+import { ArrowRight, ChevronRight, CircleCheck, CircleX, Flag, Lock, PenLine, Play } from "lucide-react";
 import { motion } from "motion/react";
 
 import { ManagementStatusBadge } from "@/components/management-status-badge";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldTitle } from "@/components/ui/field";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useInfiniteRuns } from "@/hooks/use-runs-query";
+import { useMembersQuery } from "@/hooks/use-members-query";
+import { useProjectDetailQuery } from "@/hooks/use-projects-query";
+import { useInfiniteRuns, useRunDetailQuery } from "@/hooks/use-runs-query";
 import { projectKeys } from "@/lib/api/query-keys";
 import { type RunItem, runTitle } from "@/lib/api/services/fetch-runs";
-import type { IntentKind, ReviewMode, RunInput } from "@/lib/run-stream/contract";
-import { SHOW_DATA_STAGE, SHOW_REVIEW_MODE, SHOW_WRITING_PREVIEW } from "@/lib/run-stream/features";
-import { DATASET } from "@/lib/run-stream/mock/scenario";
+import { isActiveRun } from "@/lib/research-workspace";
+import type { GateKind, IntentKind, ReviewMode, RunInput } from "@/lib/run-stream/contract";
+import { SHOW_REVIEW_MODE, SHOW_WRITING_PREVIEW } from "@/lib/run-stream/features";
 import { type RunSession, useProjectRun, useRunStudio } from "@/lib/run-stream/run-store";
-import { displayStatus, finalResults, GATE_TITLE, inSentence, nextStop, signed } from "@/lib/run-stream/selectors";
+import {
+  displayStatus,
+  finalResults,
+  GATE_TITLE,
+  inSentence,
+  latestPlatformStatus,
+  nextStop,
+  signed,
+} from "@/lib/run-stream/selectors";
 
 import { ListState, LoadMore } from "../workspace-ui";
+import { PipelineRunOverview } from "./pipeline-run-overview";
 import { AgentAvatar, StatusPill } from "./run-bits";
 import {
   AGENTS,
@@ -44,16 +43,15 @@ import {
   STOP_INFO,
   stopsFor,
 } from "./run-meta";
+import type { Readiness } from "./run-readiness";
+import { focusReadinessPanel, RunReadinessPanel } from "./run-readiness-panel";
 import { compactNumber, RunStats } from "./run-stats";
-import {
-  CaseDetailsInput,
-  FieldsInput,
-  IntentInput,
-  StartRunDialog,
-  TopicInput,
-  useTopicDraft,
-} from "./start-run-dialog";
-import { openWritingPreview, useWritingPreviewState } from "./writing/engine";
+import { StartRunData, StartRunDataDetails, useStartRunData } from "./start-run-data";
+import { CaseDetailsInput, IntentInput, StartRunDialog, TopicInput, useTopicDraft } from "./start-run-dialog";
+import { useRunReadiness } from "./use-run-readiness";
+import { WritingRunRow } from "./writing/live/entry";
+import { openWritingRun } from "./writing/live/open";
+import { isDraftRun, isWritingRun } from "./writing/live/run";
 
 function SectionTitle({ title, aside }: { title: string; aside?: string }) {
   return (
@@ -64,191 +62,166 @@ function SectionTitle({ title, aside }: { title: string; aside?: string }) {
   );
 }
 
-/** Your own data. A run starts from the topic alone for now, so choosing data stays locked. */
-function DataField() {
-  if (SHOW_DATA_STAGE)
-    return (
-      <Field>
-        <FieldTitle>Data</FieldTitle>
-        <p className="text-sm">
-          {DATASET.name} · v1{" "}
-          <span className="text-muted-foreground text-xs">· 1,240 rows, checked by the Steward first</span>
-        </p>
-      </Field>
-    );
-  return (
-    <Field>
-      <FieldTitle>
-        Data
-        <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-px font-medium text-[11px] text-muted-foreground">
-          <Lock className="size-2.5" />
-          Coming soon
-        </span>
-      </FieldTitle>
-      <div className="flex flex-wrap gap-2" title="Coming soon. For now a run starts from your topic alone.">
-        <Button variant="outline" size="sm" disabled>
-          <Upload />
-          Upload a dataset
-        </Button>
-        <Button variant="outline" size="sm" disabled>
-          <Database />
-          Choose existing
-        </Button>
-      </div>
-      <FieldDescription>
-        For now a run starts from your topic alone. Your own data comes in with experiments.
-      </FieldDescription>
-    </Field>
-  );
-}
-
 /** The next run, started right here: type the topic, keep its fields, start. */
 function TopicComposer({
+  projectId,
   mode,
   onModeChange,
   canWrite,
+  readiness,
   onStart,
+  defaultFields,
 }: {
+  projectId: string;
   mode: ReviewMode;
   onModeChange(mode: ReviewMode): void;
   canWrite: boolean;
+  /** What a run needs; Start stays disabled while an item blocks it. */
+  readiness: Readiness;
   /** Settles once the run has started or was refused. */
   onStart(mode: ReviewMode, input: RunInput, from: HTMLElement | null): Promise<void>;
+  /** Research fields the project already names. */
+  defaultFields: readonly string[];
 }) {
-  const draft = useTopicDraft("composer");
+  const draft = useTopicDraft("composer", defaultFields);
+  const data = useStartRunData();
+  const datasetSource = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [starting, setStarting] = useState(false);
   const stops = stopsFor(mode);
-  const nouns = stops.map((k) => STOP_INFO[k].noun);
-  const approves = nouns.length > 1 ? `${nouns.slice(0, -1).join(", ")} and ${nouns[nouns.length - 1]}` : nouns[0];
   const start = async () => {
     const input = draft.input();
-    if (!input) return;
+    if (!input || !data.check(draft.kind)) return;
     setStarting(true);
     try {
-      await onStart(mode, input, button.current);
+      await onStart(mode, data.attach(input), button.current);
     } finally {
       setStarting(false);
     }
   };
-  return (
-    <motion.section
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10"
+  const count = stops.length;
+  const modes = (
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      spacing={0}
+      value={mode}
+      onValueChange={(value) => {
+        if (RUN_MODES.includes(value as ReviewMode)) onModeChange(value as ReviewMode);
+      }}
+      aria-label="How often the run stops for you"
+      className="bg-background"
     >
-      <div className="flex flex-col gap-5 p-5 md:p-6">
-        <span className="flex items-center gap-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-          Next research run
-        </span>
-        <TopicInput draft={draft} className="font-(family-name:--font-lora) font-normal text-[22px] leading-snug" />
-        <IntentInput draft={draft} />
-        <div className="grid gap-5 md:grid-cols-2">
-          <FieldsInput draft={draft} />
-          <DataField />
+      {RUN_MODES.map((key) => (
+        <ToggleGroupItem
+          key={key}
+          value={key}
+          title={MODES[key].line}
+          className="px-3.5 data-[state=on]:bg-foreground data-[state=on]:text-background"
+        >
+          {MODES[key].label}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+  return (
+    <section className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+      <div className="grid xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="flex min-w-0 flex-col gap-5 p-5 md:p-6">
+          {draft.kind !== "explore_dataset" && (
+            <TopicInput
+              draft={draft}
+              labelClassName="font-(family-name:--font-lora) font-normal text-[22px] leading-snug"
+            />
+          )}
+          <IntentInput draft={draft} />
+          <div ref={datasetSource} className="min-w-0">
+            <StartRunData
+              projectId={projectId}
+              selection={data.selection}
+              required={draft.kind === "explore_dataset"}
+              canUpload={canWrite}
+              onChange={data.setSelection}
+              onBusyChange={data.setBusy}
+            />
+          </div>
+          <CaseDetailsInput draft={draft}>
+            {data.selection.primary && (
+              <StartRunDataDetails projectId={projectId} selection={data.selection} onChange={data.setSelection} />
+            )}
+          </CaseDetailsInput>
         </div>
-        <CaseDetailsInput draft={draft} />
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-          <span className="flex min-w-0 max-w-[60ch] items-start gap-2 text-muted-foreground text-xs">
-            <Flag className="mt-px size-3.5 shrink-0" />
-            {nouns.length
-              ? `It stops ${nouns.length === 1 ? "once" : `${nouns.length} times`}, for ${approves}. A live workspace opens, and you can leave any time.`
-              : "It never stops; the PI makes every call. A live workspace opens, and you can leave any time."}
-          </span>
-          <span className="flex flex-wrap items-center gap-2.5 max-sm:w-full max-sm:justify-between">
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              spacing={0}
-              value={mode}
-              onValueChange={(value) => {
-                if (RUN_MODES.includes(value as ReviewMode)) onModeChange(value as ReviewMode);
-              }}
-              aria-label="How often the run stops for you"
-            >
-              {RUN_MODES.map((key) => (
-                <ToggleGroupItem key={key} value={key} title={MODES[key].line} className="px-3.5">
-                  {MODES[key].label}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            <Button ref={button} size="lg" disabled={!canWrite || starting} onClick={start}>
-              <Play />
-              {starting ? "Starting…" : "Start research run"}
-            </Button>
-          </span>
-        </div>
+        <RunPath stops={stops} className="max-xl:hidden">
+          {modes}
+          <p className="text-muted-foreground text-xs leading-relaxed">{MODES[mode].line}</p>
+        </RunPath>
       </div>
-      <div className="flex flex-col gap-3.5 border-t bg-muted/45 px-5 py-4.5 md:px-6">
-        <span className="font-medium text-muted-foreground text-xs uppercase tracking-wide">What happens next</span>
-        <ol className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+      <RunReadinessPanel
+        readiness={readiness}
+        className="rounded-none border-x-0 border-b-0"
+        onChooseDataset={() => {
+          datasetSource.current?.scrollIntoView({ block: "center", behavior: "instant" });
+          datasetSource.current
+            ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+            ?.focus({ preventScroll: true });
+        }}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/40 px-5 py-3.5 md:px-6">
+        <span className="flex items-center gap-2 text-muted-foreground text-sm">
+          <Flag className="size-3.5 fill-amber-500/30 text-amber-700 dark:text-amber-400" />
+          {count ? `Stops ${count === 1 ? "once" : `${count} times`} for your approval` : "Runs without stopping"}
+        </span>
+        <span className="flex flex-wrap items-center gap-2.5 max-sm:w-full max-sm:justify-between">
+          <span className="xl:hidden">{modes}</span>
+          <Button ref={button} disabled={!canWrite || starting || data.busy || !readiness.canStart} onClick={start}>
+            <Play />
+            {starting ? "Starting…" : "Start research run"}
+          </Button>
+        </span>
+      </div>
+    </section>
+  );
+}
+
+/** How involved you are, and what the run does once it starts: one line per stage, flagged where it waits for you. */
+function RunPath({ stops, className, children }: { stops: GateKind[]; className?: string; children: ReactNode }) {
+  return (
+    <aside className={cn("flex flex-col gap-5 border-l bg-muted/30 p-5", className)}>
+      <div className="flex flex-col gap-2">
+        <h3 className="font-semibold text-sm">How involved are you?</h3>
+        {children}
+      </div>
+      <div className="flex flex-col gap-2">
+        <h3 className="font-semibold text-sm">How the run goes</h3>
+        <ol className="flex flex-col">
           {PIPELINE.map((p, i) => {
-            // The charter is endorsed before Scope starts; any other stop comes after its stage.
             const charter = p.stage === "scope" && stops.includes("charter");
             const stop = stops.find((k) => k !== "charter" && STOP_INFO[k].stage === p.stage);
             return (
-              <motion.li
+              <li
                 key={p.stage}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.05 }}
-                className="grid grid-cols-[22px_minmax(0,1fr)] gap-2.5"
+                title={p.text}
+                className="relative flex items-center gap-2.5 py-1.5 text-sm before:absolute before:top-0 before:bottom-0 before:left-[9.5px] before:w-px before:bg-border first:before:top-1/2 last:before:bottom-1/2"
               >
-                <span className="grid size-[22px] place-items-center rounded-full border bg-card font-mono font-semibold text-[10.5px] text-muted-foreground">
+                <span className="relative grid size-5 shrink-0 place-items-center rounded-full border bg-card font-medium text-[10.5px] text-muted-foreground tabular-nums">
                   {i + 1}
                 </span>
-                <span className="min-w-0">
-                  <b className="flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold text-sm">
-                    {p.title}
-                    {charter && (
-                      <span
-                        title={STOP_INFO.charter.what}
-                        className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 py-px pr-2 pl-1.5 font-medium text-[11px] text-amber-800 dark:text-amber-300"
-                      >
-                        <Flag className="size-2.5" />
-                        once you endorse the plan
-                      </span>
-                    )}
-                    {stop && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 py-px pr-2 pl-1.5 font-medium text-[11px] text-amber-800 dark:text-amber-300">
-                        <Flag className="size-2.5" />
-                        then {STOP_INFO[stop].verb}
-                      </span>
-                    )}
-                  </b>
-                  <span className="mt-0.5 block text-muted-foreground text-xs">{p.text}</span>
-                </span>
-              </motion.li>
+                <span className="min-w-0 flex-1 truncate">{p.title}</span>
+                {(charter || stop) && (
+                  <span className="flex shrink-0 items-center gap-1 font-medium text-amber-700 text-xs dark:text-amber-400">
+                    <Flag className="size-3 fill-amber-500/30" />
+                    {charter ? "you endorse" : "you approve"}
+                  </span>
+                )}
+              </li>
             );
           })}
         </ol>
-        {PIPELINE.some((p) => p.stage === "interpret") ? (
-          <p className="text-muted-foreground text-xs">
-            Steps {PIPELINE.findIndex((p) => p.stage === "hypothesize") + 1} to{" "}
-            {PIPELINE.findIndex((p) => p.stage === "interpret") + 1} can repeat if the PI decides another round is worth
-            it.
-          </p>
-        ) : (
-          LOCKED_PIPELINE.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 border-t pt-3.5">
-              <span className="mr-1 text-muted-foreground text-xs">
-                Runs end at the hypotheses for now. Coming later:
-              </span>
-              {LOCKED_PIPELINE.map((p) => (
-                <span
-                  key={p.stage}
-                  title={`${p.title}: ${p.text}`}
-                  className="inline-flex h-6 items-center gap-1.5 rounded-full border border-dashed px-2.5 text-muted-foreground text-xs"
-                >
-                  <Lock className="size-3" />
-                  {STAGE_SHORT[p.stage]}
-                </span>
-              ))}
-            </div>
-          )
+        {LOCKED_PIPELINE.length > 0 && !PIPELINE.some((p) => p.stage === "interpret") && (
+          <p className="text-muted-foreground text-xs leading-relaxed">{LOCKED_HINT}</p>
         )}
       </div>
-    </motion.section>
+    </aside>
   );
 }
 
@@ -263,7 +236,7 @@ function HypothesesReady({ state }: { state: RunSession["state"] }) {
       : [];
   return (
     <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-lg bg-muted/70 px-3.5 py-3 text-sm">
-      <CircleCheck className="mt-0.5 size-4.5 text-emerald-600" />
+      <CircleCheck className="mt-0.5 size-4.5 text-emerald-700" />
       <span className="flex min-w-0 flex-col gap-2">
         <span>
           <b className="block font-semibold">{picked.length} hypotheses ready to test</b>
@@ -296,9 +269,13 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
   const h1 = finalResults(state).H1;
   const failed = state.lifecycle === "failed";
   const locked = state.plan.length ? LOCKED_PIPELINE.filter((p) => !state.plan.some((s) => s.stage === p.stage)) : [];
-  const started = state.startedAt
-    ? `started ${new Date(state.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
-    : "starting";
+  const members = useMembersQuery(session.projectId, undefined, { silentErrorCodes: ["ROLE_REQUIRED"] });
+  const starter = members.data?.data.find((member) => member.user_id === session.startedBy);
+  const started = `${
+    state.startedAt
+      ? `started ${new Date(state.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+      : "starting"
+  }${starter ? ` by ${starter.display_name ?? starter.email}` : ""}`;
   return (
     <motion.section
       ref={card}
@@ -337,7 +314,7 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
                 <Flag
                   className={cn(
                     "absolute -top-4 -right-1.5 size-3.5",
-                    done ? "text-muted-foreground" : "fill-amber-500/25 text-amber-500",
+                    done ? "text-muted-foreground" : "fill-amber-500/25 text-amber-700",
                   )}
                 />
               )}
@@ -372,7 +349,7 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
         {locked.map((p) => (
           <li key={`locked-${p.stage}`} title={LOCKED_HINT} className="flex min-w-0 flex-1 flex-col gap-1.5">
             <i className="mt-px h-0 border-foreground/15 border-t-2 border-dashed" />
-            <span className="flex items-center gap-1 truncate text-[11.5px] text-muted-foreground/70">
+            <span className="flex items-center gap-1 truncate text-[11.5px] text-muted-foreground">
               <Lock className="size-2.5 shrink-0" />
               {STAGE_SHORT[p.stage]}
               <span className="sr-only">, locked</span>
@@ -394,7 +371,7 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
         <HypothesesReady state={state} />
       ) : state.completed ? (
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 rounded-lg bg-muted/70 px-3.5 py-3 text-sm">
-          <CircleCheck className="size-4.5 text-emerald-600" />
+          <CircleCheck className="size-4.5 text-emerald-700" />
           <span>
             <b className="block font-semibold">Paper published</b>
             <span className="text-muted-foreground text-xs">
@@ -461,11 +438,15 @@ function PastRunRow({ run }: { run: RunItem }) {
             ? `${compactNumber(run.tokens_used ?? 0)} of ${compactNumber(run.token_budget ?? 0)} tokens`
             : `$${run.cost_usd} of $${run.budget_usd}`}{" "}
           ·{" "}
-          {run.pipeline_key
-            ? INTENT_LINE[run.case?.intent.kind ?? "test"]
-            : run.auto_review
-              ? "frame reviews approved automatically"
-              : "you review frames"}
+          {isWritingRun(run)
+            ? isDraftRun(run)
+              ? "first draft from the sample results"
+              : "paper outline from the sample results"
+            : run.pipeline_key
+              ? INTENT_LINE[run.case?.intent.kind ?? "test"]
+              : run.auto_review
+                ? "frame reviews approved automatically"
+                : "you review frames"}
         </span>
       </span>
       <span className="whitespace-nowrap text-muted-foreground text-xs max-md:justify-self-end">
@@ -477,47 +458,6 @@ function PastRunRow({ run }: { run: RunItem }) {
       </span>
       <ChevronRight className="size-4 text-muted-foreground max-md:hidden" />
     </>
-  );
-}
-
-const PREVIEW_STATE = {
-  idle: null,
-  live: { label: "In progress", dot: "bg-sky-500", c: "bg-sky-500/12 text-sky-700 dark:text-sky-300" },
-  waiting: { label: "Waiting for you", dot: "bg-amber-500", c: "bg-amber-500/15 text-amber-800 dark:text-amber-300" },
-  done: { label: "Signed", dot: "bg-emerald-500", c: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" },
-};
-
-/** The writing stage on its own: it plays on an example record, so it can be tried without a research run. */
-function WritingPreviewRow() {
-  const state = useWritingPreviewState();
-  const chip = PREVIEW_STATE[state];
-  return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 rounded-xl bg-card px-4 py-3 ring-1 ring-foreground/10">
-      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-        <PenLine className="size-4" />
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex flex-wrap items-center gap-2">
-          <b className="font-medium text-sm">Writing stage</b>
-          <span className="rounded bg-muted px-1.5 font-medium text-[10.5px] text-muted-foreground">Preview</span>
-          {chip && (
-            <span
-              className={cn("inline-flex h-5 items-center gap-1.5 rounded-full px-2 font-medium text-[11px]", chip.c)}
-            >
-              <span className={cn("size-1.5 rounded-full", chip.dot)} />
-              {chip.label}
-            </span>
-          )}
-        </span>
-        <span className="text-pretty text-muted-foreground text-xs">
-          Plays the writing stage on an example research record, without running the research flow first.
-        </span>
-      </div>
-      <Button variant="outline" size="sm" className="max-sm:w-full" onClick={openWritingPreview}>
-        <Play />
-        {state === "idle" ? "Run the writing stage" : "Open the writing stage"}
-      </Button>
-    </div>
   );
 }
 
@@ -547,6 +487,8 @@ function PastRuns({ projectId, hide }: { projectId: string; hide?: string }) {
                 type="button"
                 className={ROW}
                 onClick={(event) => {
+                  // A writing run opens in the writing studio.
+                  if (isWritingRun(run)) return openWritingRun(projectId, run);
                   attachRun(projectId, run, false);
                   openWorkspace(run.id, event.currentTarget);
                 }}
@@ -565,13 +507,28 @@ function PastRuns({ projectId, hide }: { projectId: string; hide?: string }) {
 /** The research runs tab: the next run or the one in progress, then earlier runs. */
 export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
   const session = useProjectRun(projectId);
+  const runDetail = useRunDetailQuery(projectId, session?.runId ?? "", { enabled: session?.pipeline === true });
+  const platformStatus = latestPlatformStatus(
+    session?.platformStatus,
+    session?.platformStatusSeq,
+    runDetail.data?.data,
+  );
+  const project = useProjectDetailQuery(projectId);
+  const domain = project.data?.data.domain?.trim();
+  const defaultFields = domain ? [domain] : [];
+  const readiness = useRunReadiness(projectId);
   const startRun = useRunStudio((s) => s.startRun);
   const openWorkspace = useRunStudio((s) => s.openWorkspace);
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState(false);
   const [mode, setMode] = useState<ReviewMode>("light");
   const from = useRef<HTMLElement | null>(null);
-  const finished = Boolean(session && (session.state.completed || session.state.lifecycle === "failed"));
+  const finished = Boolean(
+    session &&
+      (platformStatus !== undefined
+        ? !isActiveRun(platformStatus)
+        : session.state.completed || session.state.lifecycle === "failed"),
+  );
   const canStart = canWrite && (!session || finished);
 
   // Links elsewhere in the project use `#start-run`: focus the topic box, or open the dialog after a finished run.
@@ -581,6 +538,15 @@ export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite
     if (hasSession) setDialog(true);
     else document.getElementById("composer-topic")?.focus();
   }, [canStart, hasSession]);
+
+  // From the start dialog: close it, then bring the panel that lists what is missing into view.
+  const focusTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(focusTimer.current), []);
+  const seeMissing = () => {
+    setDialog(false);
+    window.clearTimeout(focusTimer.current);
+    focusTimer.current = window.setTimeout(focusReadinessPanel, 350);
+  };
 
   // The dialog stays open until the run has started, so a refused start can be fixed and tried again.
   const start = async (chosen: ReviewMode, input: RunInput) => {
@@ -605,29 +571,49 @@ export function RunStudio({ projectId, canWrite }: { projectId: string; canWrite
             {finished && canWrite && (
               <Button onClick={() => setDialog(true)}>
                 <Play />
-                Start research run
+                New research question
               </Button>
             )}
           </div>
+          {finished && canWrite && <RunReadinessPanel readiness={readiness} />}
           <div data-live-run>
-            <LiveRunCard session={session} onOpen={(el) => openWorkspace(session.runId, el)} />
+            {session.pipeline ? (
+              <PipelineRunOverview session={session} onOpen={(el) => openWorkspace(session.runId, el)} />
+            ) : (
+              <LiveRunCard session={session} onOpen={(el) => openWorkspace(session.runId, el)} />
+            )}
           </div>
-          <RunStats session={session} />
+          {!session.pipeline && <RunStats session={session} />}
         </>
       ) : (
         <TopicComposer
+          projectId={projectId}
           mode={mode}
           onModeChange={setMode}
           canWrite={canWrite}
+          readiness={readiness}
+          defaultFields={defaultFields}
           onStart={async (chosen, input, el) => {
             from.current = el;
             await start(chosen, input);
           }}
         />
       )}
-      {SHOW_WRITING_PREVIEW && <WritingPreviewRow />}
+      {!session && <RunStats />}
+      {SHOW_WRITING_PREVIEW && <WritingRunRow projectId={projectId} canWrite={canWrite} />}
       <PastRuns projectId={projectId} hide={session?.runId} />
-      <StartRunDialog open={dialog} onOpenChange={setDialog} defaultMode={mode} onStart={start} />
+      {dialog && (
+        <StartRunDialog
+          projectId={projectId}
+          open={dialog}
+          onOpenChange={setDialog}
+          defaultMode={mode}
+          readiness={readiness}
+          onSeeMissing={seeMissing}
+          onStart={start}
+          defaultFields={defaultFields}
+        />
+      )}
     </div>
   );
 }

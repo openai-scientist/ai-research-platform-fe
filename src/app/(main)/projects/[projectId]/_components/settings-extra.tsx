@@ -1,27 +1,11 @@
 "use client";
 
-import { useState } from "react";
-
-import { FolderGit2, Library, MessageSquare, Webhook } from "lucide-react";
-import { toast } from "sonner";
-
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { useProjectAccess } from "@/hooks/use-project-access";
+import { DATASET_FILE_TYPE_LABELS } from "@/lib/dataset-file";
+import { formatLifetime } from "@/lib/format-lifetime";
 
-import { ChoiceRow, DraftTab, NumberRow, type Option, ServiceRow, SwitchRow, useDraft } from "./settings-kit";
+import { ChoiceRow, DraftTab, NumberRow, type Option, SwitchRow, useDraft } from "./settings-kit";
 import { SettingsGroup, SettingsRow, TagInput } from "./settings-panel";
 
 const ROLE_OPTIONS: Option[] = [
@@ -50,6 +34,17 @@ export function SettingsAccess({
     reviewersSeeData: true,
   });
   const { values: v, set } = draft;
+  const maximumHours = access.context?.invitation?.maximum_ttl_hours;
+  // Only choices the platform can keep. One saved above its ceiling stays listed so the field shows what is saved.
+  const expiryOptions = ["3", "7", "14", "30"]
+    .filter((days) => !maximumHours || Number(days) * 24 <= maximumHours || days === v.expiry)
+    .map((days) => ({
+      value: days,
+      label:
+        maximumHours && Number(days) * 24 > maximumHours
+          ? `${days} days (lasts ${formatLifetime(maximumHours)})`
+          : `${days} days`,
+    }));
 
   return (
     <DraftTab
@@ -64,6 +59,7 @@ export function SettingsAccess({
       <SettingsGroup title="Invitations">
         <ChoiceRow
           id="access-inviters"
+          field="inviters"
           label="Who can invite"
           value={v.inviters}
           onChange={set("inviters")}
@@ -76,6 +72,7 @@ export function SettingsAccess({
         />
         <ChoiceRow
           id="access-role"
+          field="defaultRole"
           label="Default role"
           hint="Picked first in the invite form."
           value={v.defaultRole}
@@ -85,18 +82,20 @@ export function SettingsAccess({
         />
         <ChoiceRow
           id="access-expiry"
+          field="expiry"
           label="Invitations expire after"
           hint={
-            access.context?.invitation
-              ? `New and renewed invitations currently last ${access.context.invitation.effective_ttl_hours} hours, up to the platform maximum.`
+            maximumHours
+              ? `This platform keeps invitations for at most ${formatLifetime(maximumHours)}; a longer choice would not be reached.`
               : "Applied to new and renewed invitations, up to the platform maximum."
           }
           value={v.expiry}
           onChange={set("expiry")}
           disabled={readOnly}
-          options={["3", "7", "14", "30"].map((days) => ({ value: days, label: `${days} days` }))}
+          options={expiryOptions}
         />
         <SettingsRow
+          field="domains"
           label="Allowed email domains"
           htmlFor="access-domains"
           hint="Leave empty to invite anyone with an account."
@@ -107,6 +106,7 @@ export function SettingsAccess({
       <SettingsGroup title="Invite link">
         <SwitchRow
           id="access-link"
+          field="link"
           label="Join with a link"
           hint="Saved policy only. The backend does not issue invite links yet."
           checked={v.link}
@@ -116,6 +116,7 @@ export function SettingsAccess({
         {v.link && (
           <SwitchRow
             id="access-approval"
+            field="approval"
             label="Approve each request"
             hint="Saved policy only; join requests are not implemented by the backend yet."
             checked={v.approval}
@@ -127,6 +128,7 @@ export function SettingsAccess({
       <SettingsGroup title="Reviewers">
         <SwitchRow
           id="access-reviewer-data"
+          field="reviewersSeeData"
           label="Reviewers can open datasets"
           hint="Off: reviewers see results and papers, not the raw data."
           checked={v.reviewersSeeData}
@@ -170,6 +172,7 @@ export function SettingsModels({ readOnly }: { readOnly: boolean }) {
       <SettingsGroup title="Models">
         <ChoiceRow
           id="models-stage"
+          field="stage"
           label="Research model"
           hint="Reads papers, writes hypotheses and code."
           value={v.stage}
@@ -180,6 +183,7 @@ export function SettingsModels({ readOnly }: { readOnly: boolean }) {
         />
         <ChoiceRow
           id="models-review"
+          field="review"
           label="Review model"
           hint="Checks each stage's work before it moves on."
           value={v.review}
@@ -190,6 +194,7 @@ export function SettingsModels({ readOnly }: { readOnly: boolean }) {
         />
         <ChoiceRow
           id="models-fallback"
+          field="fallback"
           label="Fallback"
           hint="Used when the chosen model is unavailable."
           value={v.fallback}
@@ -202,6 +207,7 @@ export function SettingsModels({ readOnly }: { readOnly: boolean }) {
       <SettingsGroup title="Behaviour">
         <ChoiceRow
           id="models-effort"
+          field="effort"
           label="Reasoning effort"
           hint="More effort is slower and costs more."
           value={v.effort}
@@ -215,6 +221,7 @@ export function SettingsModels({ readOnly }: { readOnly: boolean }) {
         />
         <ChoiceRow
           id="models-style"
+          field="style"
           label="Hypothesis style"
           value={v.style}
           onChange={set("style")}
@@ -274,6 +281,7 @@ export function SettingsLiterature({ readOnly }: { readOnly: boolean }) {
           <SwitchRow
             key={source.key}
             id={`literature-${source.key}`}
+            field={source.key}
             label={source.name}
             hint={source.line}
             checked={v[source.key]}
@@ -285,6 +293,7 @@ export function SettingsLiterature({ readOnly }: { readOnly: boolean }) {
       <SettingsGroup title="Filters">
         <ChoiceRow
           id="literature-years"
+          field="years"
           label="Published within"
           value={v.years}
           onChange={set("years")}
@@ -298,20 +307,27 @@ export function SettingsLiterature({ readOnly }: { readOnly: boolean }) {
         />
         <SwitchRow
           id="literature-preprints"
+          field="preprints"
           label="Include preprints"
           hint="Papers not yet peer reviewed."
           checked={v.preprints}
           onChange={set("preprints")}
           disabled={readOnly}
         />
-        <SettingsRow label="Paper languages" htmlFor="literature-languages">
+        <SettingsRow field="languages" label="Paper languages" htmlFor="literature-languages">
           <TagInput id="literature-languages" value={v.languages} onChange={set("languages")} disabled={readOnly} />
         </SettingsRow>
-        <SettingsRow label="Leave out" htmlFor="literature-exclude" hint="Venues, authors or keywords to skip.">
+        <SettingsRow
+          field="exclude"
+          label="Leave out"
+          htmlFor="literature-exclude"
+          hint="Venues, authors or keywords to skip."
+        >
           <TagInput id="literature-exclude" value={v.exclude} onChange={set("exclude")} disabled={readOnly} />
         </SettingsRow>
         <NumberRow
           id="literature-per-round"
+          field="perRound"
           label="Papers screened per round"
           value={v.perRound}
           onChange={set("perRound")}
@@ -329,6 +345,7 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
     approvals: "1",
     approvers: "reviewers",
     selfApproval: false,
+    beforeLock: false,
     format: "latex",
     citation: "apa",
     language: "en",
@@ -349,6 +366,7 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
       <SettingsGroup title="Approvals">
         <ChoiceRow
           id="review-approvals"
+          field="approvals"
           label="Approvals to publish"
           hint="How many people sign off before a paper is final."
           value={v.approvals}
@@ -361,6 +379,7 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
         />
         <ChoiceRow
           id="review-approvers"
+          field="approvers"
           label="Who can approve"
           value={v.approvers}
           onChange={set("approvers")}
@@ -373,7 +392,17 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
           ]}
         />
         <SwitchRow
+          id="review-before-lock"
+          field="beforeLock"
+          label="Independent review before the plan is locked"
+          hint="On: an approved independent review of the run is needed before its plan can be locked."
+          checked={v.beforeLock}
+          onChange={set("beforeLock")}
+          disabled={readOnly}
+        />
+        <SwitchRow
           id="review-self"
+          field="selfApproval"
           label="Approve your own runs"
           hint="Off: someone other than the person who started the run has to approve it."
           checked={v.selfApproval}
@@ -384,6 +413,7 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
       <SettingsGroup title="Paper">
         <ChoiceRow
           id="review-format"
+          field="format"
           label="Format"
           value={v.format}
           onChange={set("format")}
@@ -396,6 +426,7 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
         />
         <ChoiceRow
           id="review-citation"
+          field="citation"
           label="Citation style"
           value={v.citation}
           onChange={set("citation")}
@@ -410,6 +441,7 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
         />
         <ChoiceRow
           id="review-language"
+          field="language"
           label="Language"
           value={v.language}
           onChange={set("language")}
@@ -424,6 +456,7 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
         />
         <SwitchRow
           id="review-appendix"
+          field="appendix"
           label="Code appendix"
           hint="Attach the analysis code to the paper."
           checked={v.appendix}
@@ -432,6 +465,7 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
         />
         <SwitchRow
           id="review-watermark"
+          field="watermark"
           label="Mark drafts"
           hint="Adds a “Draft” watermark until the paper is approved."
           checked={v.watermark}
@@ -443,13 +477,14 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
   );
 }
 
-const FILE_TYPES = ["CSV", "Excel", "Parquet", "JSON"] as const;
+const FILE_TYPES = ["CSV", "Excel", "SPSS", "Stata"] as const;
 
 /** How data comes in, how long it's kept and how it's protected. */
 export function SettingsData({ readOnly }: { readOnly: boolean }) {
   const draft = useDraft("data", {
     pinning: "latest",
     sameName: "version",
+    approval: "none",
     types: ["CSV"] as string[],
     pii: true,
     mask: true,
@@ -472,6 +507,7 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
       <SettingsGroup title="Datasets">
         <ChoiceRow
           id="data-pinning"
+          field="pinning"
           label="Runs read"
           value={v.pinning}
           onChange={set("pinning")}
@@ -484,6 +520,7 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
         />
         <ChoiceRow
           id="data-same-name"
+          field="sameName"
           label="Uploading a name that exists"
           value={v.sameName}
           onChange={set("sameName")}
@@ -494,20 +531,33 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
             { value: "copy", label: "Create a separate dataset" },
           ]}
         />
-        <SettingsRow label="Allowed file types">
+        <ChoiceRow
+          id="data-approval"
+          field="approval"
+          label="New datasets"
+          hint="A Project Manager's own uploads are always ready to use."
+          value={v.approval}
+          onChange={set("approval")}
+          disabled={readOnly}
+          wide
+          options={[
+            { value: "none", label: "Ready to use as soon as uploaded" },
+            { value: "manager", label: "A manager approves members' uploads" },
+          ]}
+        />
+        <SettingsRow field="types" label="Allowed file types">
           <div className="flex flex-wrap gap-x-5 gap-y-2 sm:pt-1.5">
             {FILE_TYPES.map((type) => (
               <label key={type} htmlFor={`data-type-${type}`} className="flex items-center gap-2 text-sm">
                 <Checkbox
                   id={`data-type-${type}`}
                   checked={v.types.includes(type)}
-                  disabled={readOnly || ((type === "Parquet" || type === "JSON") && !v.types.includes(type))}
+                  disabled={readOnly}
                   onCheckedChange={(on) =>
                     set("types")(on ? [...v.types, type] : v.types.filter((existing) => existing !== type))
                   }
                 />
-                {type}
-                {(type === "Parquet" || type === "JSON") && " (unavailable)"}
+                {DATASET_FILE_TYPE_LABELS[type]}
               </label>
             ))}
           </div>
@@ -516,14 +566,16 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
       <SettingsGroup title="Privacy">
         <SwitchRow
           id="data-pii"
+          field="pii"
           label="Detect personal data"
-          hint="Flags names, emails, phone numbers and IDs in new uploads."
+          hint="Finds names, emails, phone numbers and IDs by column header and cell content when a dataset is previewed."
           checked={v.pii}
           onChange={set("pii")}
           disabled={readOnly}
         />
         <SwitchRow
           id="data-mask"
+          field="mask"
           label="Mask it in previews"
           checked={v.mask}
           onChange={set("mask")}
@@ -533,6 +585,7 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
       <SettingsGroup title="Retention">
         <ChoiceRow
           id="data-artifacts"
+          field="artifacts"
           label="Keep run files"
           hint="Logs, code and intermediate results."
           value={v.artifacts}
@@ -547,6 +600,7 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
         />
         <ChoiceRow
           id="data-trash"
+          field="trash"
           label="Keep deleted items"
           hint="Before they're gone for good."
           value={v.trash}
@@ -556,6 +610,7 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
         />
         <ChoiceRow
           id="data-region"
+          field="region"
           label="Storage region"
           value={v.region}
           onChange={set("region")}
@@ -572,196 +627,10 @@ export function SettingsData({ readOnly }: { readOnly: boolean }) {
   );
 }
 
-const WEBHOOK_EVENTS = [
+const _WEBHOOK_EVENTS = [
   "Run started",
   "Run needs a decision",
   "Run finished",
   "Paper approved",
   "Dataset uploaded",
 ] as const;
-
-type PreviewWebhook = { id: string; url: string; events: string[] };
-
-function AddWebhook({ disabled, onAdd }: { disabled: boolean; onAdd: (webhook: PreviewWebhook) => void }) {
-  const [open, setOpen] = useState(false);
-  const [url, setUrl] = useState("");
-  const [events, setEvents] = useState<string[]>(["Run finished"]);
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) return;
-        setUrl("");
-        setEvents(["Run finished"]);
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm" disabled={disabled}>
-          Add webhook
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Add webhook</DialogTitle>
-          <DialogDescription>Add a sample endpoint. No requests are sent in this preview.</DialogDescription>
-        </DialogHeader>
-        <form
-          id="add-webhook"
-          noValidate
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (!/^https:\/\/\S+\.\S+/.test(url.trim())) return void toast.error("Enter an https:// address.");
-            if (!events.length) return void toast.error("Pick at least one event.");
-            onAdd({ id: crypto.randomUUID(), url: url.trim(), events });
-            setOpen(false);
-            setUrl("");
-            setEvents(["Run finished"]);
-          }}
-        >
-          <div className="flex flex-col gap-2">
-            <label htmlFor="webhook-url" className="font-medium text-sm">
-              Endpoint
-            </label>
-            <Input
-              id="webhook-url"
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              placeholder="https://example.com/hooks/research"
-              autoComplete="off"
-            />
-          </div>
-          <fieldset className="flex flex-col gap-2.5">
-            <legend className="mb-2 font-medium text-sm">Events</legend>
-            {WEBHOOK_EVENTS.map((name) => (
-              <label
-                key={name}
-                htmlFor={`webhook-${name.replace(/\s+/g, "-").toLowerCase()}`}
-                className="flex items-center gap-2.5 text-sm"
-              >
-                <Checkbox
-                  id={`webhook-${name.replace(/\s+/g, "-").toLowerCase()}`}
-                  checked={events.includes(name)}
-                  onCheckedChange={(on) =>
-                    setEvents((current) => (on ? [...current, name] : current.filter((item) => item !== name)))
-                  }
-                />
-                {name}
-              </label>
-            ))}
-          </fieldset>
-        </form>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline">Cancel</Button>
-          </DialogClose>
-          <Button type="submit" form="add-webhook">
-            Add webhook
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** Services outside the platform that hear from the project or receive its work. */
-export function SettingsIntegrations({ readOnly }: { readOnly: boolean }) {
-  const draft = useDraft("integrations", { connected: [] as string[], webhooks: [] as PreviewWebhook[] });
-  const { values: v, set } = draft;
-  const button = (name: string) => {
-    const connected = v.connected.includes(name);
-    return (
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {connected && <Badge variant="secondary">Connected</Badge>}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={readOnly}
-          onClick={() => {
-            set("connected")(connected ? v.connected.filter((item) => item !== name) : [...v.connected, name]);
-          }}
-        >
-          {connected ? "Disconnect" : "Connect"}
-        </Button>
-      </div>
-    );
-  };
-
-  return (
-    <DraftTab
-      id="integrations"
-      title="Integrations"
-      what="integrations"
-      dirty={draft.dirty}
-      onDiscard={draft.discard}
-      onSave={draft.save}
-    >
-      <SettingsGroup title="Messaging">
-        <ServiceRow
-          icon={MessageSquare}
-          name="Slack"
-          description="Post run updates and review requests to a channel."
-          action={button("Slack")}
-        />
-        <ServiceRow
-          icon={MessageSquare}
-          name="Microsoft Teams"
-          description="Post run updates and review requests to a team."
-          action={button("Microsoft Teams")}
-        />
-      </SettingsGroup>
-      <SettingsGroup title="References and code">
-        <ServiceRow
-          icon={Library}
-          name="Zotero"
-          description="Send each run's reading list to a Zotero collection."
-          action={button("Zotero")}
-        />
-        <ServiceRow
-          icon={Library}
-          name="Mendeley"
-          description="Send each run's reading list to a Mendeley folder."
-          action={button("Mendeley")}
-        />
-        <ServiceRow
-          icon={FolderGit2}
-          name="GitHub"
-          description="Push papers and analysis code to a repository."
-          action={button("GitHub")}
-        />
-      </SettingsGroup>
-      <SettingsGroup title="Webhooks">
-        {v.webhooks.map((webhook) => (
-          <ServiceRow
-            key={webhook.id}
-            icon={Webhook}
-            name={webhook.url}
-            description={webhook.events.join(", ")}
-            action={
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={readOnly}
-                onClick={() => {
-                  set("webhooks")(v.webhooks.filter((item) => item.id !== webhook.id));
-                }}
-              >
-                Remove
-              </Button>
-            }
-          />
-        ))}
-        <ServiceRow
-          icon={Webhook}
-          name={v.webhooks.length ? "Add an endpoint" : "No webhooks yet"}
-          description="Preview event subscriptions for your own service."
-          action={<AddWebhook disabled={readOnly} onAdd={(webhook) => set("webhooks")([...v.webhooks, webhook])} />}
-        />
-      </SettingsGroup>
-    </DraftTab>
-  );
-}

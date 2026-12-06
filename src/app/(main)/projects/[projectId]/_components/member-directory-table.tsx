@@ -1,10 +1,10 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ProjectMemberItem } from "@/lib/api/services/fetch-members";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
-import { PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { getInitials } from "@/lib/utils";
+
+import { OwnerBadge, RoleBadge, YouBadge } from "./member-badges";
 
 export function MemberDirectoryTable({
   members,
@@ -45,8 +45,8 @@ export function MemberDirectoryTable({
                     <div className="flex min-w-0 flex-col gap-1">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <span className="break-words font-medium [overflow-wrap:anywhere]">{name}</span>
-                        {member.user_id === ownerId && <Badge variant="outline">Owner</Badge>}
-                        {member.user_id === userId && <Badge variant="outline">You</Badge>}
+                        {member.user_id === ownerId && <OwnerBadge />}
+                        {member.user_id === userId && <YouBadge />}
                       </div>
                       {name !== member.email && (
                         <p className="break-all text-muted-foreground text-xs">{member.email}</p>
@@ -55,9 +55,7 @@ export function MemberDirectoryTable({
                   </div>
                 </TableCell>
                 <TableCell className="p-4">
-                  <Badge variant="default" className="h-7 px-3">
-                    {PROJECT_ROLE_LABELS[member.role]}
-                  </Badge>
+                  <RoleBadge role={member.role} />
                 </TableCell>
                 <TableCell className="hidden p-4 text-muted-foreground md:table-cell">
                   <time dateTime={member.created_at}>

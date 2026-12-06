@@ -16,11 +16,21 @@ export function zoneSpan(zone: Falsifier["zone"], axis = AXIS): [number, number]
 }
 
 /**
- * The axis a falsifier is drawn on: the shared one for a signed prediction; for a negligible effect, three times its
+ * The axis a falsifier is drawn on: for a signed prediction, the value it turns on with room on each side and no other
+ * tick; for a negligible effect, three times its
  * band on each side, so a margin in the outcome's own unit (such as ±0.1 SD) stays readable.
  */
 export function falsifyAxis(falsify: Falsifier): { axis: [number, number]; ticks: number[] } {
-  if (!falsify.within) return { axis: AXIS, ticks: [-4, -2, 0, 2, 4, 6, 8] };
+  if (!falsify.within) {
+    // A signed prediction says only which side of a value the result falls on, so the axis marks that value and
+    // nothing more: a scale of made-up numbers around it would read as a size the hypothesis never predicted.
+    const edges = falsify.zone.filter((v): v is number => v !== null);
+    if (!edges.length) return { axis: AXIS, ticks: [] };
+    const lo = Math.min(...edges);
+    const hi = Math.max(...edges);
+    const reach = hi > lo ? hi - lo : Math.max(1, Math.abs(lo));
+    return { axis: [lo - reach, hi + reach], ticks: [...new Set(edges)] };
+  }
   const m = Math.max(Math.abs(falsify.within[0]), Math.abs(falsify.within[1]));
   return { axis: [-3 * m, 3 * m], ticks: [-2 * m, -m, 0, m, 2 * m] };
 }

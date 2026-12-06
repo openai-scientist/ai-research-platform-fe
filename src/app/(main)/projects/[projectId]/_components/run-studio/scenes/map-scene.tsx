@@ -1241,7 +1241,7 @@ function Overview({
                   {issue.level === "error" ? (
                     <CircleAlert className="mt-px size-3.5 shrink-0 text-rose-600" />
                   ) : (
-                    <TriangleAlert className="mt-px size-3.5 shrink-0 text-amber-600" />
+                    <TriangleAlert className="mt-px size-3.5 shrink-0 text-amber-700" />
                   )}
                   {issue.text}
                 </button>

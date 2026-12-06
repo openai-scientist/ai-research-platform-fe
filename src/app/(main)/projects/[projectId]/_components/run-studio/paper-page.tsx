@@ -172,7 +172,7 @@ function Block({
             // biome-ignore lint/suspicious/noArrayIndexKey: append-only list
             <Piece key={i} piece={piece} paper={paper} checked={checked} />
           ))}
-          {caret && <Caret className="text-amber-600" />}
+          {caret && <Caret className="text-amber-700" />}
         </p>
       );
     case "figure": {

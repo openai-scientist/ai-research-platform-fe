@@ -193,12 +193,12 @@ export function InterpretScene({
                         className="flex flex-col gap-1"
                       >
                         <span className="flex items-center gap-1.5">
-                          <CircleCheck className="size-3.5 text-emerald-600" />
+                          <CircleCheck className="size-3.5 text-emerald-700" />
                           Numbers match
                         </span>
                         {row.objection ? (
                           <span className="flex items-start gap-1.5">
-                            <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-orange-600" />
+                            <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-orange-700" />
                             <span>
                               <b className="font-semibold text-orange-700 dark:text-orange-300">Skeptic objects:</b>{" "}
                               {row.objection}
@@ -206,7 +206,7 @@ export function InterpretScene({
                           </span>
                         ) : (
                           <span className="flex items-center gap-1.5">
-                            <CircleCheck className="size-3.5 text-emerald-600" />
+                            <CircleCheck className="size-3.5 text-emerald-700" />
                             Skeptic agrees
                           </span>
                         )}

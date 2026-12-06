@@ -1,21 +1,37 @@
+import { Eye } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+
 /** The project pages reached by `/projects/[projectId]/[section]`, with the heading each one opens with. */
-export const WORKSPACE_SECTIONS: Record<string, { title: string; description: string; managerOnly?: boolean }> = {
+export const WORKSPACE_SECTIONS: Record<
+  string,
+  { title: string; description: string; readOnlyDescription?: string; managerOnly?: boolean }
+> = {
   connections: {
     title: "Data Connections",
     description: "Connect the places your research data lives, then import the tables and sheets you need.",
+    readOnlyDescription: "The data connections this project reads from.",
   },
   datasets: {
     title: "Datasets",
     description:
       "Upload files or import from your data connections. Each dataset keeps its versions for research runs.",
+    readOnlyDescription:
+      "Browse and download the project's datasets. Each dataset keeps its versions for research runs.",
   },
   files: {
     title: "Documents",
     description: "Share PDF, CSV, and Excel reference documents with this project.",
+    readOnlyDescription: "Preview and download the reference documents shared with this project.",
+  },
+  activity: {
+    title: "Activity",
+    description: "Everything recorded in this project, newest first.",
   },
   experiments: {
     title: "Research flow",
-    description: "Start a research run from a topic and follow it stage by stage, up to the hypotheses.",
+    description: "Start a research run and follow the evidence, decisions, and results at each stage.",
+    readOnlyDescription: "Follow the project's research runs and read their results.",
   },
   members: {
     title: "Members",
@@ -28,12 +44,22 @@ export const WORKSPACE_SECTIONS: Record<string, { title: string; description: st
   },
 };
 
-export function SectionHeader({ section }: { section: string }) {
+/** `readOnly` is for a person who cannot change the page: a Reviewer, or anyone in an archived project. */
+export function SectionHeader({ section, readOnly = false }: { section: string; readOnly?: boolean }) {
   const config = WORKSPACE_SECTIONS[section];
+  const description = readOnly ? (config.readOnlyDescription ?? config.description) : config.description;
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <h1 className="font-heading text-3xl tracking-tight">{config.title}</h1>
-      <p className="max-w-3xl text-muted-foreground text-sm">{config.description}</p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h1 className="font-heading text-3xl tracking-tight">{config.title}</h1>
+        {readOnly && (
+          <Badge variant="outline" className="gap-1">
+            <Eye data-icon="inline-start" />
+            Read-only
+          </Badge>
+        )}
+      </div>
+      <p className="max-w-3xl text-muted-foreground text-sm">{description}</p>
     </div>
   );
 }

@@ -63,11 +63,11 @@ describe("RunPacer", () => {
     const live = [event("stage.started"), event("step.started"), event("card.extracted"), event("card.extracted")];
     pacer.push(live);
     expect(seqs()).toEqual([...history, live[0]].map((e) => e.seq)); // the first shows at once
-    time.advance(899);
+    time.advance(1399);
     expect(seqs()).toHaveLength(3);
-    time.advance(1); // a stage gets 900 ms
+    time.advance(1); // a stage gets 1400 ms
     expect(seqs()).toHaveLength(4);
-    time.advance(300 + 450);
+    time.advance(750 + 950); // a step gets 750 ms, a card 950 ms
     expect(seqs()).toEqual([...history, ...live].map((e) => e.seq));
   });
 
@@ -75,16 +75,25 @@ describe("RunPacer", () => {
     const { pacer, shown } = setup();
     const rejected = Array.from({ length: 20 }, () => event("screen.rejected"));
     pacer.push(rejected);
-    expect(shown[0]).toHaveLength(8);
+    expect(shown[0]).toHaveLength(4);
   });
 
-  it("speeds up when it falls behind or a review stop is waiting", () => {
+  it("lets the last step settle before a review stop opens", () => {
     const { time, pacer, seqs } = setup();
-    pacer.push([event("stage.started"), event("stage.completed"), event("gate.opened")]);
-    time.advance(900 / 3); // three times faster with a gate in the queue
+    pacer.push([event("stage.started"), event("step.completed"), event("gate.opened")]);
+    time.advance(1400);
     expect(seqs()).toHaveLength(2);
-    time.advance(Math.round(1100 / 3));
+    time.advance(1799); // a step gets 950 ms, but a stop waits at least 1800 ms after it
+    expect(seqs()).toHaveLength(2);
+    time.advance(1);
     expect(seqs()).toHaveLength(3);
+  });
+
+  it("speeds up when this stage's backlog is deep", () => {
+    const { time, pacer, seqs } = setup();
+    pacer.push([event("stage.started"), ...Array.from({ length: 60 }, () => event("card.extracted"))]);
+    time.advance(Math.round(1400 / 1.8)); // at most 1.8 times faster
+    expect(seqs()).toHaveLength(2);
   });
 
   it("does not hurry the end of a stage because the next stage has a backlog", () => {
@@ -96,8 +105,8 @@ describe("RunPacer", () => {
       event("stage.started", {}, "synthesize"),
       ...next,
     ]);
-    time.advance(899);
-    expect(seqs()).toHaveLength(1); // the read stage still gets its full 900 ms
+    time.advance(1399);
+    expect(seqs()).toHaveLength(1); // the read stage still gets its full 1400 ms
     time.advance(1);
     expect(seqs()).toHaveLength(2);
   });

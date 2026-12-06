@@ -1,25 +1,17 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import Link from "next/link";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import {
-  ArrowDown,
-  ArrowUp,
-  CircleSlash,
-  CloudDownload,
-  Eye,
-  FileSpreadsheet,
-  Search,
-  SearchX,
-  Trash2,
-} from "lucide-react";
+import { CircleSlash, CloudDownload, Eye, Search, SearchX, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { type PagedList, PageNav } from "@/components/page-nav";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -27,31 +19,18 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useMembersQuery } from "@/hooks/use-members-query";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
-import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { type DatasetItem, datasetApproval, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { resolveAvatarUrl } from "@/lib/auth/avatar";
+import { getInitials } from "@/lib/utils";
+import { ApiError } from "@/types/api";
 
-import { ConnectionLogo } from "./data-connections/connection-display";
+import { ApprovalBadge } from "./dataset-approval";
 import { formatSize, timeAgo } from "./dataset-format";
+import { DatasetSourceIcon } from "./dataset-source-icon";
+import { RoleBadge } from "./member-badges";
 import { saveProjectFile } from "./project-file-download";
-
-/** The provider's logo for data read from a connection; a sheet icon for an uploaded file. */
-function SourceIcon({ dataset }: { dataset: DatasetItem }) {
-  const version = dataset.latest_version;
-  if (version?.source) {
-    return (
-      <span title={`Imported from ${version.source.connection_name}`} className="[&_img]:size-5 [&_svg]:size-5">
-        <ConnectionLogo kind={version.source.connection_kind} />
-      </span>
-    );
-  }
-  const excel = /\.xlsx?$/i.test(version?.original_filename ?? "");
-  return (
-    <FileSpreadsheet
-      aria-label={excel ? "Excel file" : "CSV file"}
-      className={cn("size-5", excel ? "text-green-700 dark:text-green-500" : "text-emerald-600 dark:text-emerald-400")}
-    />
-  );
-}
 
 function RowAction({
   label,
@@ -97,35 +76,61 @@ function RowAction({
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+// Past this many, one summary toast says how many more were refused.
+const MAX_FAILURE_TOASTS = 3;
+
+/** 405: the backend predates the bulk routes. */
+const isBulkUnsupported = (error: unknown) => error instanceof ApiError && error.status === 405;
 
 export function DatasetLibrary({
+  fitRef,
   projectId,
   datasets,
+  paged,
+  search,
+  onSearchChange,
+  onlyPending,
+  onOnlyPendingChange,
+  waitingCount,
   canWrite,
+  canManage,
+  userId,
   pending,
-  footer,
 }: {
+  /** Marks where the table starts, so a page holds as many rows as the window fits. */
+  fitRef: (node: HTMLElement | null) => void;
   projectId: string;
+  /** The rows of the current page. */
   datasets: readonly DatasetItem[];
+  paged: PagedList<DatasetItem>;
+  search: string;
+  onSearchChange: (value: string) => void;
+  onlyPending: boolean;
+  onOnlyPendingChange: (value: boolean) => void;
+  /** Datasets waiting for a manager, across every page. */
+  waitingCount: number;
   canWrite: boolean;
+  /** A project manager deletes any dataset; a researcher only their own. */
+  canManage: boolean;
+  userId: string;
   pending: boolean;
-  footer?: React.ReactNode;
 }) {
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState("");
-  const [newestFirst, setNewestFirst] = useState(true);
+  const members = useMembersQuery(projectId);
+  const uploaderOf = (dataset: DatasetItem) =>
+    members.data?.data.find((item) => item.user_id === dataset.created_by_user_id);
+  const uploader = (dataset: DatasetItem) => {
+    const member = uploaderOf(dataset);
+    return member ? (member.display_name ?? member.email) : null;
+  };
+  const canDelete = (dataset: DatasetItem) => canManage || dataset.created_by_user_id === userId;
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [downloading, setDownloading] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [confirm, setConfirm] = useState<DatasetItem[] | null>(null);
 
-  const term = search.trim().toLowerCase();
-  const rows = useMemo(() => {
-    const shown = term
-      ? datasets.filter((dataset) => `${dataset.name} ${dataset.description ?? ""}`.toLowerCase().includes(term))
-      : [...datasets];
-    return shown.sort((a, b) => (newestFirst ? -1 : 1) * a.updated_at.localeCompare(b.updated_at));
-  }, [datasets, term, newestFirst]);
+  const term = search.trim();
+  const rows = datasets;
   const picked = datasets.filter((dataset) => selected.has(dataset.id));
   const allShownPicked = rows.length > 0 && rows.every((dataset) => selected.has(dataset.id));
   const somePicked = rows.some((dataset) => selected.has(dataset.id));
@@ -142,6 +147,29 @@ export function DatasetLibrary({
   async function download(items: DatasetItem[]) {
     const files = items.filter((dataset) => dataset.latest_version);
     setDownloading(new Set(files.map((dataset) => dataset.id)));
+    if (files.length > 1) {
+      // One request and one file: browsers drop downloads started back to back.
+      try {
+        saveProjectFile(
+          await fetchDatasets.bulkDownload(
+            projectId,
+            files.map((dataset) => dataset.id),
+          ),
+          `datasets-${files.length}.zip`,
+        );
+        setDownloading(new Set());
+        return;
+      } catch (error) {
+        // A backend without the zip route answers 405: fall through to one file at a time.
+        if (!isBulkUnsupported(error)) {
+          toast.error("Couldn't download the datasets", {
+            description: error instanceof Error ? error.message : "Please try again.",
+          });
+          setDownloading(new Set());
+          return;
+        }
+      }
+    }
     for (const [index, dataset] of files.entries()) {
       const version = dataset.latest_version;
       if (!version) continue;
@@ -162,8 +190,44 @@ export function DatasetLibrary({
     }
   }
 
+  /** Deletes in one request; false when the backend has no such route, so the caller goes one by one. */
+  async function removeMany(items: DatasetItem[]): Promise<boolean> {
+    let removed = 0;
+    let lastName = "";
+    try {
+      const { data } = await fetchDatasets.bulkRemove(
+        projectId,
+        items.map((dataset) => dataset.id),
+      );
+      removed = data.deleted.length;
+      lastName = data.deleted.at(-1)?.name ?? "";
+      for (const item of data.deleted) toggle(item.id, false);
+      for (const item of data.failed.slice(0, MAX_FAILURE_TOASTS)) {
+        toast.error(`Couldn't delete ${item.name ?? "a dataset"}`, { description: item.message });
+      }
+      if (data.failed.length > MAX_FAILURE_TOASTS) {
+        toast.error(`${data.failed.length - MAX_FAILURE_TOASTS} more datasets couldn't be deleted.`);
+      }
+    } catch (error) {
+      if (isBulkUnsupported(error)) return false;
+      toast.error("Couldn't delete the datasets", {
+        description: error instanceof Error ? error.message : "Please try again.",
+      });
+    }
+    await Promise.all(
+      [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
+        queryClient.invalidateQueries({ queryKey }),
+      ),
+    );
+    setDeleting(false);
+    if (removed === 1) toast.success("Dataset deleted", { description: lastName });
+    else if (removed) toast.success(`${removed} datasets deleted.`);
+    return true;
+  }
+
   async function remove(items: DatasetItem[]) {
     setDeleting(true);
+    if (items.length > 1 && (await removeMany(items))) return;
     let removed = 0;
     let lastName = "";
     for (const dataset of items) {
@@ -188,10 +252,10 @@ export function DatasetLibrary({
     else if (removed) toast.success(`${removed} datasets deleted.`);
   }
 
-  const columns = canWrite ? 7 : 6;
+  const columns = canWrite ? 8 : 7;
 
   return (
-    <section aria-label="Dataset library" className="flex min-w-0 flex-col rounded-xl border bg-card">
+    <section ref={fitRef} aria-label="Dataset library" className="flex min-w-0 flex-col rounded-xl border bg-card">
       <div className="flex flex-wrap items-center gap-2 p-4">
         <InputGroup className="min-w-48 flex-1">
           <InputGroupAddon align="inline-start">
@@ -202,21 +266,39 @@ export function DatasetLibrary({
             value={search}
             placeholder="Search datasets"
             aria-label="Search datasets"
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => onSearchChange(event.target.value)}
           />
         </InputGroup>
+        {canManage && (waitingCount > 0 || onlyPending) && (
+          <Button
+            variant={onlyPending ? "default" : "outline"}
+            aria-pressed={onlyPending}
+            onClick={() => onOnlyPendingChange(!onlyPending)}
+          >
+            Needs approval ({waitingCount})
+          </Button>
+        )}
         <Button variant="outline" disabled={!picked.length || busy} onClick={() => void download(picked)}>
           {downloading.size > 0 ? <Spinner data-icon="inline-start" /> : <CloudDownload data-icon="inline-start" />}
           Download ({picked.length})
         </Button>
-        {canWrite && (
-          <Button variant="outline" disabled={!picked.length || busy} onClick={() => setConfirm(picked)}>
+        {canWrite && datasets.some(canDelete) && (
+          <Button
+            variant="outline"
+            disabled={!picked.length || busy || picked.some((dataset) => !canDelete(dataset))}
+            title={
+              picked.some((dataset) => !canDelete(dataset))
+                ? "You can delete only the datasets you uploaded."
+                : undefined
+            }
+            onClick={() => setConfirm(picked)}
+          >
             {deleting ? <Spinner data-icon="inline-start" /> : <Trash2 data-icon="inline-start" />}
             Delete ({picked.length})
           </Button>
         )}
       </div>
-      <Table className="[&_td]:px-4 [&_th]:px-4">
+      <Table className="[&_td]:px-3 [&_th]:px-3">
         <TableHeader>
           <TableRow className="hover:bg-transparent">
             <TableHead className="w-12">
@@ -230,23 +312,12 @@ export function DatasetLibrary({
               />
             </TableHead>
             <TableHead>Name</TableHead>
-            <TableHead className="hidden w-28 md:table-cell">Rows</TableHead>
-            <TableHead className="hidden w-28 md:table-cell">Size</TableHead>
-            <TableHead className="hidden w-20 sm:table-cell">Version</TableHead>
-            <TableHead className="w-36">
-              <button
-                type="button"
-                onClick={() => setNewestFirst((value) => !value)}
-                className="-ml-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                aria-label={
-                  newestFirst ? "Updated, newest first. Sort oldest first" : "Updated, oldest first. Sort newest first"
-                }
-              >
-                Updated
-                {newestFirst ? <ArrowDown className="size-3.5" /> : <ArrowUp className="size-3.5" />}
-              </button>
-            </TableHead>
-            <TableHead className={cn("text-right", canWrite ? "w-32" : "w-24")}>
+            <TableHead className="hidden w-56 xl:table-cell">Uploaded by</TableHead>
+            <TableHead className="hidden w-16 md:table-cell">Rows</TableHead>
+            <TableHead className="hidden w-20 md:table-cell">Size</TableHead>
+            <TableHead className="hidden w-16 sm:table-cell">Version</TableHead>
+            <TableHead className="hidden w-28 sm:table-cell">Updated</TableHead>
+            <TableHead className={cn("text-right", canWrite ? "w-28" : "w-24")}>
               <span className="sr-only">Actions</span>
             </TableHead>
           </TableRow>
@@ -272,8 +343,8 @@ export function DatasetLibrary({
                   )}
                   {term ? (
                     <>
-                      <p>No datasets match “{search.trim()}”.</p>
-                      <Button variant="outline" size="sm" onClick={() => setSearch("")}>
+                      <p>No datasets match “{term}”.</p>
+                      <Button variant="outline" size="sm" onClick={() => onSearchChange("")}>
                         Clear search
                       </Button>
                     </>
@@ -304,7 +375,7 @@ export function DatasetLibrary({
                 <TableCell className="max-w-0">
                   <div className="flex min-w-0 items-center gap-3">
                     <span className="grid size-8 shrink-0 place-items-center">
-                      <SourceIcon dataset={dataset} />
+                      <DatasetSourceIcon dataset={dataset} />
                     </span>
                     <div className="flex min-w-0 flex-col">
                       <Link
@@ -315,13 +386,47 @@ export function DatasetLibrary({
                       >
                         {dataset.name}
                       </Link>
-                      {dataset.description?.trim() && (
-                        <span className="truncate text-muted-foreground text-xs" title={dataset.description}>
-                          {dataset.description}
+                      <ApprovalBadge dataset={dataset} className="mt-0.5 self-start" />
+                      {(uploader(dataset) || dataset.description?.trim()) && (
+                        <span
+                          className={cn(
+                            "truncate text-muted-foreground text-xs",
+                            // From xl the uploader has a column of its own.
+                            !dataset.description?.trim() && "xl:hidden",
+                          )}
+                          title={[uploader(dataset) && `Uploaded by ${uploader(dataset)}`, dataset.description?.trim()]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        >
+                          <span className="xl:hidden">
+                            {[uploader(dataset) && `by ${uploader(dataset)}`, dataset.description?.trim()]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                          <span className="max-xl:hidden">{dataset.description?.trim()}</span>
                         </span>
                       )}
                     </div>
                   </div>
+                </TableCell>
+                <TableCell className="hidden xl:table-cell">
+                  {(() => {
+                    const member = uploaderOf(dataset);
+                    if (!member) return <span className="text-muted-foreground">—</span>;
+                    const name = member.display_name ?? member.email;
+                    return (
+                      <div className="flex min-w-0 items-center gap-2.5" title={`${name} · ${member.email}`}>
+                        <Avatar className="size-8 shrink-0">
+                          <AvatarImage src={resolveAvatarUrl(member.avatar_url)} alt="" crossOrigin="use-credentials" />
+                          <AvatarFallback className="text-[10px]">{getInitials(name)}</AvatarFallback>
+                        </Avatar>
+                        <div className="flex min-w-0 flex-col items-start gap-0.5">
+                          <span className="max-w-full truncate text-sm">{name}</span>
+                          <RoleBadge role={member.role} className="h-4 px-1.5 text-[10px]" />
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </TableCell>
                 <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">
                   {version ? version.row_count.toLocaleString("en-US") : "—"}
@@ -333,7 +438,7 @@ export function DatasetLibrary({
                   {version ? `v${version.version_number}` : "—"}
                 </TableCell>
                 <TableCell
-                  className="text-muted-foreground"
+                  className="hidden text-muted-foreground sm:table-cell"
                   title={new Date(dataset.updated_at).toLocaleString("en-US")}
                 >
                   {timeAgo(dataset.updated_at)}
@@ -350,7 +455,7 @@ export function DatasetLibrary({
                     <RowAction label="View details and versions" href={details}>
                       <Eye />
                     </RowAction>
-                    {canWrite && (
+                    {canWrite && canDelete(dataset) && (
                       <RowAction label="Delete" destructive disabled={busy} onClick={() => setConfirm([dataset])}>
                         <Trash2 />
                       </RowAction>
@@ -362,7 +467,7 @@ export function DatasetLibrary({
           })}
         </TableBody>
       </Table>
-      {footer && <div className="border-t p-4">{footer}</div>}
+      {paged.pageCount > 1 && <PageNav paged={paged} noun="datasets" className="border-t p-4" />}
       <ConfirmDialog
         open={Boolean(confirm)}
         onOpenChange={(open) => {

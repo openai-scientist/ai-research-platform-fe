@@ -2,6 +2,8 @@
 
 import type { ReactNode } from "react";
 
+import { cn } from "cn";
+
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -9,11 +11,12 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ProjectMemberItem } from "@/lib/api/services/fetch-members";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
-import { type AssignableProjectRole, isAssignableProjectRole, PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
+import { type AssignableProjectRole, isAssignableProjectRole } from "@/lib/auth/project-access";
 import { getInitials } from "@/lib/utils";
 
 import { timeAgo } from "./dataset-format";
 import { MemberActions } from "./member-actions";
+import { OwnerBadge, PendingBadge, ROLE_CLASSNAMES, RoleBadge, YouBadge } from "./member-badges";
 import { RoleSelect } from "./workspace-ui";
 
 const day = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -31,16 +34,8 @@ export function MemberIdentity({ member, you, owner }: { member: ProjectMemberIt
       <div className="flex min-w-0 flex-col">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate font-medium text-sm">{name}</span>
-          {you && (
-            <Badge variant="secondary" className="shrink-0">
-              You
-            </Badge>
-          )}
-          {owner && (
-            <Badge variant="outline" className="shrink-0">
-              Owner
-            </Badge>
-          )}
+          {you && <YouBadge />}
+          {owner && <OwnerBadge />}
         </div>
         {name !== member.email && <span className="truncate text-muted-foreground text-xs">{member.email}</span>}
       </div>
@@ -83,14 +78,13 @@ export function MemberRole({
   disabled: boolean;
   onChange: (role: AssignableProjectRole) => void;
 }) {
-  if (!editable || !isAssignableProjectRole(member.role))
-    return <span className="text-sm">{PROJECT_ROLE_LABELS[member.role]}</span>;
+  if (!editable || !isAssignableProjectRole(member.role)) return <RoleBadge role={member.role} />;
   return (
     <RoleSelect
       label={`Role of ${nameOf(member)}`}
       value={member.role}
       disabled={disabled}
-      className="h-8 w-40"
+      className={cn("h-8 w-40 border-transparent", ROLE_CLASSNAMES[member.role])}
       onChange={(role) => {
         if (role !== member.role) onChange(role);
       }}
@@ -128,11 +122,13 @@ export function MemberRow({
 export function InvitationStatus({ member }: { member: ProjectMemberItem }) {
   const expires = member.invite_expires_at;
   if (member.invite_expired) return <Badge variant="destructive">Expired</Badge>;
-  if (!expires) return "Waiting for a reply";
+  if (!expires) return <PendingBadge>Waiting for a reply</PendingBadge>;
   return (
-    <time dateTime={expires} title={new Date(expires).toLocaleString("en-US")}>
-      Expires {timeAgo(expires)}
-    </time>
+    <PendingBadge>
+      <time dateTime={expires} title={new Date(expires).toLocaleString("en-US")}>
+        Expires {timeAgo(expires)}
+      </time>
+    </PendingBadge>
   );
 }
 

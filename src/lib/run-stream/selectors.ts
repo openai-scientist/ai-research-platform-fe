@@ -1,3 +1,5 @@
+import { RunStatus } from "@/types/enums";
+
 import type { GateKind, PlannedStage, RecordedResult, RunStage } from "./contract";
 import type { RunState } from "./run-state";
 
@@ -39,6 +41,31 @@ export function plannedIndex(state: RunState, key: string | null) {
 }
 
 export type RunDisplayStatus = "running" | "waiting" | "paused" | "completed" | "stopped" | "failed";
+
+export function latestPlatformStatus(
+  streamStatus: RunStatus | undefined,
+  streamSeq: number | undefined,
+  detail: { status: RunStatus; last_seq?: number } | undefined,
+) {
+  if (detail && (!streamStatus || (detail.last_seq ?? 0) >= (streamSeq ?? 0))) return detail.status;
+  return streamStatus;
+}
+
+export function platformDisplayStatus(status: RunStatus): RunDisplayStatus {
+  switch (status) {
+    case RunStatus.AwaitingReview:
+      return "waiting";
+    case RunStatus.Paused:
+    case RunStatus.Completed:
+    case RunStatus.Stopped:
+      return status;
+    case RunStatus.Failed:
+    case RunStatus.BudgetExceeded:
+      return "failed";
+    default:
+      return "running";
+  }
+}
 
 export function displayStatus(state: RunState): RunDisplayStatus {
   if (state.completed) return "completed";
@@ -83,13 +110,6 @@ export function finalResults(state: RunState): Record<string, RecordedResult> {
 
 export function stageTitle(stage: PlannedStage) {
   return `${stage.title}${stage.round ? ` · R${stage.round}` : ""}`;
-}
-
-/** Label for the Popper pipeline stages a screen covers, such as `Stages 03–04`. */
-export function pipelineLabel(stages: number[] | undefined) {
-  if (!stages?.length) return null;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return stages.length === 1 ? `Stage ${pad(stages[0])}` : `Stages ${pad(stages[0])}–${pad(stages[stages.length - 1])}`;
 }
 
 export const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`;

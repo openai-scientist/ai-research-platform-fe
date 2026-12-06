@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -27,8 +27,10 @@ import {
 import {
   type ConnectionItem,
   type ConnectionKind,
+  connectionProvider,
   isGoogleConnection,
 } from "@/lib/api/services/fetch-data-connections";
+import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
 
 import {
   CONNECTION_PROVIDERS,
@@ -112,7 +114,7 @@ function ConnectionChoice({
       title={connection.name}
       detail={
         <>
-          {CONNECTION_PROVIDERS[connection.kind].label}
+          {CONNECTION_PROVIDERS[connectionProvider(connection)].label}
           {target && <> · {target}</>}
         </>
       }
@@ -144,9 +146,15 @@ export function DatasetConnectionImport({
   canWrite,
   picking,
   onPickingChange,
+  onComplete,
+  onBusyChange,
+  backLabel = "Datasets",
 }: Pick<WorkspaceProps, "project" | "userId" | "canWrite"> & {
   picking: boolean;
   onPickingChange: (open: boolean) => void;
+  onComplete?: (dataset: DatasetItem) => void;
+  onBusyChange?: (busy: boolean) => void;
+  backLabel?: string;
 }) {
   const router = useRouter();
   const query = useAllDataConnections(project.id);
@@ -168,6 +176,11 @@ export function DatasetConnectionImport({
   // A picked spreadsheet or folder goes straight on to choosing what to import from it.
   const [picked, setPicked] = useState<GoogleSelectionResult | null>(null);
   const google = useGoogleConnectionCallback(project.id, userId, canWrite, account, setPicked, "datasets");
+  const busy = picking || Boolean(chosen) || Boolean(picked) || google.pending;
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
   const pickGoogle = (kind: GoogleFileKind) => {
     setGoogleKind(kind);
     // The dialog closes only once Google Picker shows, so a failure leaves the member where they were.
@@ -183,7 +196,7 @@ export function DatasetConnectionImport({
   const term = search.trim().toLowerCase();
   const shown = term
     ? connections.filter((connection) =>
-        [connection.name, CONNECTION_PROVIDERS[connection.kind].label, connectionTarget(connection)]
+        [connection.name, CONNECTION_PROVIDERS[connectionProvider(connection)].label, connectionTarget(connection)]
           .join(" ")
           .toLowerCase()
           .includes(term),
@@ -346,11 +359,12 @@ export function DatasetConnectionImport({
           project={project}
           initialConnection={chosen}
           canWrite={canWrite}
-          backLabel="Datasets"
+          backLabel={backLabel}
           onClose={() => setChosen(null)}
           onComplete={(dataset) => {
             setChosen(null);
-            router.push(`/projects/${project.id}/datasets/${dataset.id}`);
+            if (onComplete) onComplete(dataset);
+            else router.push(`/projects/${project.id}/datasets/${dataset.id}`);
           }}
         />
       )}
@@ -359,8 +373,9 @@ export function DatasetConnectionImport({
           project={project}
           canWrite={canWrite}
           picked={picked}
-          backLabel="Datasets"
+          backLabel={backLabel}
           onClose={() => setPicked(null)}
+          onComplete={onComplete}
         />
       )}
     </>

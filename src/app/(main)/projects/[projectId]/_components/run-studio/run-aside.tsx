@@ -10,17 +10,116 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { AgentRole } from "@/lib/run-stream/contract";
+import type { DatasetMode, DatasetState, ScreenKey } from "@/lib/run-stream/dataset-model";
 import type { RunState } from "@/lib/run-stream/run-state";
 import { GATE_TITLE, inSentence, nextStop } from "@/lib/run-stream/selectors";
 
+import { curatedDatasetActivity, DatasetActivity, DatasetNowCard } from "./dataset/dataset-aside";
+import { datasetActor, screenPrimaryRole } from "./dataset/screens";
 import { AgentAvatar, Caret, TypedLine, WorkOrb } from "./run-bits";
 import { AGENTS, RULE_IDS, RULES, TEAM } from "./run-meta";
+import type { ExecutionModel, ExecutionView } from "./scenes/execution-model";
+import { ExecutionActivity, ExecutionNowTasks } from "./scenes/execution-task-list";
+import { ExperimentDesignActivityList, useExperimentDesignActivity } from "./scenes/experiment-design-activity-list";
+import { ExperimentDesignNowCard } from "./scenes/experiment-design-aside";
+import type { ExperimentDesignAsideState, ExperimentDesignViewKey } from "./scenes/experiment-design-model";
 
-function Team({ active }: { active: AgentRole | null }) {
+const PLATFORM_STAGE_LABELS: Record<string, string> = {
+  dataset: "Dataset",
+  hypothesis: "Hypothesis",
+  experiment_design: "Experiment design",
+  execution: "Execution",
+  writing: "Writing",
+};
+
+function PlatformNowCard({
+  stageKey,
+  status,
+  stepKey,
+}: {
+  stageKey: string;
+  status?: string;
+  stepKey?: string | null;
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-card p-3.5 shadow-xs ring-1 ring-foreground/10">
+      <div className="flex justify-between gap-2 text-muted-foreground text-xs">
+        <b className="font-medium text-foreground">{PLATFORM_STAGE_LABELS[stageKey] ?? stageKey}</b>
+        <span>{status ?? "No status reported"}</span>
+      </div>
+      <h3 className="font-semibold text-[15px] tracking-tight">
+        {stepKey ? `Platform step · ${stepKey}` : "Limited live view"}
+      </h3>
+      <p className="text-sm text-muted-foreground">
+        The Platform stage record is available; detailed stage activity is not exposed in this sidebar yet.
+      </p>
+    </div>
+  );
+}
+
+/** A stage the run has left: what it settled, so its card never looks as if it still works. */
+const STAGE_DONE_WORDS: Record<string, { title: string; body: string }> = {
+  ACCEPTED: {
+    title: "Accepted",
+    body: "You accepted this stage, and the next stages work from what it handed on. Use the parts above to look back at how it got there.",
+  },
+  SUPERSEDED: {
+    title: "Replaced by a later round",
+    body: "A later round of the run replaced this result. It stays here so you can look back at it.",
+  },
+};
+
+/** Whether a platform stage status means the stage is finished and the run has moved past it. */
+export function stageIsDone(status: string | null | undefined) {
+  return Boolean(status && STAGE_DONE_WORDS[status.toUpperCase()]);
+}
+
+export function StageDoneCard({
+  stageKey,
+  status,
+  compact = false,
+}: {
+  stageKey: string;
+  status: string;
+  /** One line, for the narrow screen where the aside is folded away. */
+  compact?: boolean;
+}) {
+  const words = STAGE_DONE_WORDS[status.toUpperCase()];
+  if (!words) return null;
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-card p-3.5 shadow-xs ring-1 ring-foreground/10">
+      <div className="flex justify-between gap-2 text-muted-foreground text-xs">
+        <b className="font-medium text-foreground">{PLATFORM_STAGE_LABELS[stageKey] ?? stageKey}</b>
+        <span>Finished</span>
+      </div>
+      <h3 className="font-semibold text-[15px] tracking-tight">{words.title}</h3>
+      {!compact && <p className="text-muted-foreground text-sm leading-relaxed">{words.body}</p>}
+    </div>
+  );
+}
+
+function OpenGateNotice({ gate }: { gate: { location: string; title: string } }) {
+  return (
+    <div className="grid grid-cols-[auto_1fr] gap-2.5 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-xs">
+      <span className="grid size-7 place-items-center rounded-lg bg-amber-500/20 text-amber-800 dark:text-amber-300">
+        <Flag className="size-3.5" />
+      </span>
+      <span>
+        <b className="block font-semibold text-[13px]">Waiting for you · {gate.location}</b>
+        <span className="text-muted-foreground">
+          {gate.title.replace(/[.?!]$/, "")}. Nothing runs until you answer.
+        </span>
+      </span>
+    </div>
+  );
+}
+
+function Team({ active, includeSteward = false }: { active: AgentRole | null; includeSteward?: boolean }) {
+  const members: AgentRole[] = includeSteward && !TEAM.includes("steward") ? ["steward", ...TEAM] : TEAM;
   return (
     // One row: the speaker's name gives way before the row wraps and the card below jumps.
     <div className="flex gap-px overflow-hidden border-b px-3 py-3">
-      {TEAM.map((role) => {
+      {members.map((role) => {
         const on = role === active;
         const agent = AGENTS[role];
         // The avatar already reads "PI"; a name that repeats it is left out.
@@ -40,7 +139,11 @@ function Team({ active }: { active: AgentRole | null }) {
               <AgentAvatar
                 agent={role}
                 size="sm"
-                className={cn("size-6 transition-[opacity,filter] duration-300", !on && "opacity-50 saturate-[.3]")}
+                className={cn(
+                  "size-6 transition-colors duration-300",
+                  // a waiting agent is grey, not faded: its initials still read at full contrast
+                  !on && "bg-muted text-muted-foreground ring-border dark:text-muted-foreground",
+                )}
               />
               {on && (
                 <span
@@ -235,9 +338,9 @@ function Steps({ state }: { state: RunState }) {
   return (
     <div className="flex flex-col gap-2">
       <p className="flex justify-between font-medium text-muted-foreground text-xs">
-        <span>Steps in this stage</span>
+        <span>Steps in this part</span>
         <span>
-          Stage {state.plan.findIndex((s) => s.key === stage.plan.key) + 1} of {state.plan.length}
+          Part {state.plan.findIndex((s) => s.key === stage.plan.key) + 1} of {state.plan.length}
         </span>
       </p>
       <ol className="flex flex-col">
@@ -246,6 +349,19 @@ function Steps({ state }: { state: RunState }) {
           // A run that ended works on nothing; a stop waits for you only once its question is open.
           const now = stage.currentStepId === step.id && state.lifecycle !== "failed";
           const asking = now && Boolean(step.gate && state.gate);
+          // A gate that was skipped in Auto mode (a later step is already running or done) should not stay amber.
+          const skippedGate =
+            Boolean(step.gate) &&
+            !done &&
+            !now &&
+            stage.plan.steps
+              .slice(i + 1)
+              .some((later) => stage.doneStepIds.includes(later.id) || stage.currentStepId === later.id);
+          let stepSubtitle = AGENTS[step.actor].name;
+          if (step.gate) {
+            if (skippedGate) stepSubtitle = state.mode === "auto" ? "Handled automatically" : "Skipped";
+            else stepSubtitle = asking ? "Waiting for your decision" : "Decision checkpoint";
+          }
           return (
             <li
               key={step.id}
@@ -254,7 +370,7 @@ function Steps({ state }: { state: RunState }) {
                 i < stage.plan.steps.length - 1 &&
                   cn(
                     "before:absolute before:top-[22px] before:bottom-1 before:left-[13px] before:w-px",
-                    done ? "before:bg-foreground" : "before:bg-border",
+                    done || skippedGate ? "before:bg-foreground" : "before:bg-border",
                   ),
               )}
             >
@@ -262,13 +378,14 @@ function Steps({ state }: { state: RunState }) {
                 className={cn(
                   "mt-0.5 grid size-[18px] place-items-center rounded-full border bg-card transition-colors",
                   done && "border-foreground bg-foreground text-background",
+                  skippedGate && "border-muted-foreground/40 bg-muted text-muted-foreground",
                   now && !asking && "border-2 border-sky-500",
-                  step.gate && !done && !now && "border-amber-500 text-amber-600",
+                  step.gate && !done && !now && !skippedGate && "border-amber-500 text-amber-700",
                   asking && "border-amber-500 bg-amber-500 text-white",
                 )}
               >
-                {done && <Check className="size-2.5" strokeWidth={3.5} />}
-                {!done && step.gate && (!now || asking) && <Flag className="size-2.5" />}
+                {(done || skippedGate) && <Check className="size-2.5" strokeWidth={3.5} />}
+                {!done && !skippedGate && step.gate && (!now || asking) && <Flag className="size-2.5" />}
                 {now && !asking && (
                   <motion.span
                     className="size-1.5 rounded-full bg-sky-500"
@@ -286,12 +403,12 @@ function Steps({ state }: { state: RunState }) {
                 <small
                   className={cn(
                     "text-[11.5px]",
-                    step.gate ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
+                    step.gate && !skippedGate ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
                   )}
                 >
-                  {step.gate ? "You decide · Popper waits" : AGENTS[step.actor].name}
+                  {stepSubtitle}
                   {step.artifact && !step.gate && (
-                    <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground/80">
+                    <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                       <FileText className="size-3" />
                       {step.artifact}
                     </span>
@@ -316,7 +433,9 @@ function NextStop({ state }: { state: RunState }) {
         </span>
         <span>
           <b className="block font-semibold text-[13px]">Waiting for you now</b>
-          <span className="text-muted-foreground">{state.gate.title}. Nothing runs until you answer.</span>
+          <span className="text-muted-foreground">
+            {state.gate.title.replace(/[.?!]$/, "")}. Nothing runs until you answer.
+          </span>
         </span>
       </div>
     );
@@ -336,7 +455,7 @@ function NextStop({ state }: { state: RunState }) {
           {next
             ? `Next stop for you: ${inSentence(GATE_TITLE[next.gate])}`
             : state.mode === "auto"
-              ? "Popper won't stop for you"
+              ? "No stops scheduled"
               : "No more stops"}
         </b>
         <span className="text-muted-foreground">
@@ -353,6 +472,9 @@ function NextStop({ state }: { state: RunState }) {
 
 function Rules({ state }: { state: RunState }) {
   const checked = Object.keys(state.rules).length;
+  // Logos harness runs report readiness checks inside each scene instead of legacy claim.check rules.
+  const isLogosWorkflow = !state.plan.some((s) => s.stage === "map" || s.stage === "scope");
+  if (isLogosWorkflow && checked === 0) return null;
   return (
     <Collapsible className="rounded-xl bg-card ring-1 ring-foreground/10">
       <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2.5 text-left font-medium text-xs outline-none">
@@ -415,6 +537,10 @@ function Activity({ state }: { state: RunState }) {
               <span className="grid size-5 place-items-center rounded-full bg-amber-500/20 font-semibold text-[8.5px] text-amber-800 dark:text-amber-300">
                 You
               </span>
+            ) : item.actor === "code" ? (
+              <span className="inline-flex h-5 items-center rounded-md bg-muted px-1.5 font-mono text-[10px] text-muted-foreground">
+                Code
+              </span>
             ) : (
               <AgentAvatar agent={item.actor as AgentRole} size="sm" />
             )}
@@ -445,19 +571,75 @@ export function RunAside({
   holding,
   onContinue,
   typing,
+  dataset,
+  datasetScreen,
+  datasetStepStatus,
+  datasetMode,
+  onDatasetScreenSelect,
+  platformStage,
+  openGate,
+  experimentDesignAside,
+  onExperimentDesignViewChange,
+  executionAside,
 }: {
   state: RunState;
   holding: boolean;
   onContinue(): void;
   typing?: boolean;
+  dataset?: DatasetState;
+  datasetScreen?: ScreenKey;
+  datasetStepStatus?: string;
+  datasetMode?: DatasetMode;
+  onDatasetScreenSelect?(screen: ScreenKey): void;
+  platformStage?: { stageKey: string; status?: string; stepKey?: string | null };
+  openGate?: { stageKey: string; location: string; title: string };
+  experimentDesignAside?: ExperimentDesignAsideState | null;
+  onExperimentDesignViewChange?(view: ExperimentDesignViewKey): void;
+  executionAside?: {
+    model: ExecutionModel;
+    view: ExecutionView;
+    live: boolean;
+    awaitingAccept?: boolean;
+    onViewChange(view: ExecutionView): void;
+  } | null;
 }) {
   const stage = state.currentStageKey ? state.stages[state.currentStageKey] : undefined;
   const step = stage?.plan.steps.find((s) => s.id === stage.currentStepId);
   const ended = state.completed || state.lifecycle === "failed";
-  const active = ended || state.gate ? null : (state.message?.actor ?? step?.actor ?? null);
+  const experimentDesignActivity = useExperimentDesignActivity(state.runId);
+  // the Hypothesis stage the run has left: its last narration is history, not work going on
+  const hypothesisDone = platformStage?.stageKey === "hypothesis" && stageIsDone(platformStage.status);
+  const currentDatasetActivity = dataset?.progress[dataset.current];
+  const activeDesignRole = (() => {
+    if (platformStage?.stageKey !== "experiment_design" || !experimentDesignAside) return null;
+    if (experimentDesignAside.status?.toUpperCase() !== "RUNNING" || experimentDesignAside.openGate) return null;
+    const actor = [...experimentDesignAside.tasks].reverse().find((task) => task.actor && task.actor !== "you")?.actor;
+    return actor && actor in AGENTS ? (actor as AgentRole) : null;
+  })();
+  const active = dataset
+    ? dataset.status === "RUNNING" && !dataset.gate && (!datasetScreen || datasetScreen === dataset.current)
+      ? currentDatasetActivity
+        ? (datasetActor(currentDatasetActivity).role ?? screenPrimaryRole(dataset.current))
+        : screenPrimaryRole(dataset.current)
+      : null
+    : platformStage && platformStage.stageKey !== "hypothesis"
+      ? activeDesignRole
+      : ended || state.gate || hypothesisDone
+        ? null
+        : (state.message?.actor ?? step?.actor ?? null);
+  const limitedStage = platformStage && platformStage.stageKey !== "hypothesis" && !dataset;
+  const activityCount = dataset
+    ? curatedDatasetActivity(dataset).length
+    : limitedStage && platformStage?.stageKey === "experiment_design"
+      ? experimentDesignActivity.items.length
+      : limitedStage && platformStage?.stageKey === "execution"
+        ? (executionAside?.model.stageEvents.length ?? 0)
+        : limitedStage
+          ? null
+          : state.feed.length;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Team active={active === "code" ? null : active} />
+      <Team active={active === "code" ? null : active} includeSteward={Boolean(dataset)} />
       <Tabs defaultValue="now" className="min-h-0 flex-1 gap-0">
         <TabsList variant="line" className="w-full justify-start border-b px-3">
           <TabsTrigger value="now" className="flex-none">
@@ -466,25 +648,72 @@ export function RunAside({
           <TabsTrigger value="activity" className="flex-none">
             Activity
             <motion.span
-              key={state.feed.length}
-              initial={{ scale: 1.3 }}
+              key={activityCount ?? "unavailable"}
+              initial={platformStage?.stageKey === "execution" ? false : { scale: 1.3 }}
               animate={{ scale: 1 }}
+              transition={{ duration: platformStage?.stageKey === "execution" ? 0 : 0.2 }}
               className="rounded-full bg-muted px-1.5 font-mono font-semibold text-[10.5px] text-muted-foreground"
             >
-              {state.feed.length}
+              {activityCount ?? "—"}
             </motion.span>
           </TabsTrigger>
         </TabsList>
         <TabsContent value="now" className="min-h-0 overflow-y-auto">
           <div className="flex flex-col gap-3.5 p-3.5">
-            <NowCard state={state} holding={holding} onContinue={onContinue} typing={typing} />
-            <Steps state={state} />
-            <NextStop state={state} />
-            <Rules state={state} />
+            {dataset ? (
+              <DatasetNowCard
+                state={dataset}
+                screenKey={datasetScreen}
+                stepStatus={datasetStepStatus}
+                mode={datasetMode}
+                onSelectScreen={onDatasetScreenSelect}
+              />
+            ) : platformStage?.stageKey === "experiment_design" && experimentDesignAside ? (
+              <ExperimentDesignNowCard
+                state={experimentDesignAside}
+                onViewChange={onExperimentDesignViewChange ?? (() => undefined)}
+              />
+            ) : platformStage?.stageKey === "execution" && executionAside ? (
+              <ExecutionNowTasks {...executionAside} />
+            ) : limitedStage && platformStage ? (
+              <PlatformNowCard
+                stageKey={platformStage.stageKey}
+                status={platformStage.status}
+                stepKey={platformStage.stepKey}
+              />
+            ) : hypothesisDone && platformStage?.status ? (
+              <>
+                <StageDoneCard stageKey="hypothesis" status={platformStage.status} />
+                <Steps state={state} />
+              </>
+            ) : (
+              <>
+                <NowCard state={state} holding={holding} onContinue={onContinue} typing={typing} />
+                <Steps state={state} />
+                <NextStop state={state} />
+                <Rules state={state} />
+              </>
+            )}
+            {platformStage && openGate && openGate.stageKey !== platformStage.stageKey && (
+              <OpenGateNotice gate={openGate} />
+            )}
           </div>
         </TabsContent>
         <TabsContent value="activity" className="min-h-0 overflow-y-auto p-3.5">
-          <Activity state={state} />
+          {dataset ? (
+            <DatasetActivity state={dataset} />
+          ) : limitedStage && platformStage?.stageKey === "experiment_design" ? (
+            <ExperimentDesignActivityList {...experimentDesignActivity} />
+          ) : limitedStage && platformStage?.stageKey === "execution" && executionAside ? (
+            <ExecutionActivity model={executionAside.model} live={executionAside.live} />
+          ) : limitedStage && platformStage ? (
+            <p className="text-muted-foreground text-xs">
+              Detailed activity for {PLATFORM_STAGE_LABELS[platformStage.stageKey] ?? platformStage.stageKey} is not
+              exposed in this frontend yet.
+            </p>
+          ) : (
+            <Activity state={state} />
+          )}
         </TabsContent>
       </Tabs>
     </div>

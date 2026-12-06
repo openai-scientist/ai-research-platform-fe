@@ -30,6 +30,8 @@ The skill contains the component, styling, composition, accessibility, and CLI r
 
 Do not modify files inside `src/components/ui/` or `src/components/calendar/`. Keep these components intact and apply styling or customization where they are used.
 
+For work under `src/app/(main)/projects/[projectId]/_components/run-studio/`, read [the Run Studio scenes skill](.agents/skills/run-studio-scenes/SKILL.md) first. Use Hypothesize and Writing as the references for showing real agent work and making the stage, step, and task hierarchy clear to first-time viewers.
+
 ## Setup
 
 This project uses npm.

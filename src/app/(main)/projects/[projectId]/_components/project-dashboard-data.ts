@@ -1,5 +1,5 @@
 import type { WorkspaceProject } from "@/lib/projects/project-data";
-import { ProjectStatus } from "@/types/enums";
+import { ProjectStatus, type RunStatus } from "@/types/enums";
 
 // Run lifecycle per PRD §40.8, condensed to the phases shown on the dashboard.
 export const RUN_PHASES = [
@@ -30,11 +30,31 @@ export type ProjectDashboard = {
     origin: string;
   };
   runPhase: RunPhase;
-  run: { id: string; startedAt: string };
+  run: { id: string; startedAt: string; status?: RunStatus | null; stage?: string | null; href?: string };
+  /** The newest run's budget: tokens for a pipeline run, dollars for an older one. */
+  latestRunBudget?: { used: number; limit: number; unit: "tokens" | "usd" } | null;
   candidateHypotheses: { total: number; selected: number };
   nextMove: string;
-  experimentStats: { total: number; completed: number; running: number; failed: number; needsReview: number };
-  experimentActivity: { week: string; completed: number; failed: number; needsReview: number }[];
+  /** Where the next move is made; the run itself unless a new run is the move. */
+  nextMoveHref?: string;
+  experimentStats: {
+    total: number;
+    completed: number;
+    running: number;
+    failed: number;
+    needsReview: number;
+    paused?: number;
+    stopped?: number;
+  };
+  experimentActivity: {
+    week: string;
+    completed: number;
+    failed: number;
+    needsReview: number;
+    running?: number;
+    paused?: number;
+    stopped?: number;
+  }[];
   outcomes: { finding: number; negative: number; inconclusive: number };
   budgets: {
     exploration: { used: number; limit: number };
@@ -46,13 +66,21 @@ export type ProjectDashboard = {
       burn: { week: string; spent?: number; projected?: number }[];
     };
   };
-  recentExperiments: { id: string; title: string; method: string; state: string; updatedAt: string }[];
+  recentExperiments: {
+    id: string;
+    title: string;
+    method: string;
+    state: string;
+    updatedAt: string;
+    href?: string;
+  }[];
   warnings: {
     title: string;
     source: string;
     detail: string;
     severity: WarningSeverity;
     section: "datasets" | "experiments";
+    href?: string;
   }[];
   report: {
     status: "Not started" | "Drafting" | "In review" | "Published";

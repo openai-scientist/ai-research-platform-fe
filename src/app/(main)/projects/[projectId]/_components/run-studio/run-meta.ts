@@ -72,7 +72,7 @@ export const AGENTS: Record<AgentRole, AgentMeta> = {
   reporter: {
     name: "Reporter",
     initials: "Re",
-    text: "text-amber-700 dark:text-amber-300",
+    text: "text-amber-800 dark:text-amber-300",
     soft: "bg-amber-500/12 ring-amber-500/30",
     solid: "bg-amber-600",
   },
@@ -309,7 +309,7 @@ export const STATUS_TONE = {
     dot: "bg-emerald-500",
   },
   stopped: { label: "Stopped", className: "bg-muted text-muted-foreground", dot: "bg-muted-foreground" },
-  failed: { label: "Failed", className: "bg-destructive/10 text-destructive", dot: "bg-destructive" },
+  failed: { label: "Failed", className: "bg-destructive/10 text-red-700 dark:text-red-300", dot: "bg-destructive" },
 } as const;
 
 export const RULES: Record<RuleId, string> = {

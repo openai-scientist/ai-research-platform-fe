@@ -55,4 +55,7 @@ export enum NotificationKind {
   IntegrationFailed = "integration_failed",
   BudgetWarning = "budget_warning",
   BudgetExceeded = "budget_exceeded",
+  DatasetPendingApproval = "dataset_pending_approval",
+  DatasetApproved = "dataset_approved",
+  DatasetRejected = "dataset_rejected",
 }

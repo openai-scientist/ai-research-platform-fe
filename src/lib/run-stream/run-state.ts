@@ -17,9 +17,12 @@ import type {
   Gate,
   GateKind,
   GoalField,
+  HarnessActivity,
+  HarnessCheckItem,
   Hypothesis,
   KnowledgeCard,
   LiteratureSource,
+  LiveProposal,
   LogLevel,
   MapEdge,
   MapNode,
@@ -31,6 +34,7 @@ import type {
   PaperSectionPlan,
   PaperSource,
   PlannedStage,
+  ReadProgress,
   RecordedResult,
   RejectedPaper,
   ReportRow,
@@ -39,8 +43,13 @@ import type {
   RuleId,
   RunLifecycle,
   ScopeRisk,
+  ScreenEligibility,
+  ScreenFlow,
   ScreenPoint,
+  ScreenProgress,
   SearchNode,
+  SearchProgress,
+  SearchProtocol,
   SearchQuery,
   SearchStrategy,
   SetAside,
@@ -92,6 +101,8 @@ export interface ScopeContent {
 
 export interface SearchContent {
   stage: "search";
+  /** The review protocol as last written or locked. */
+  protocol?: SearchProtocol;
   strategies: SearchStrategy[];
   queries: SearchQuery[];
   sources: LiteratureSource[];
@@ -100,6 +111,11 @@ export interface SearchContent {
   cells: Record<string, number | null>;
   requests: number;
   merged: { title: string; records: SourceRecord[]; kept: string; kept_record?: string }[];
+  progress?: SearchProgress;
+  /** All literature search rounds recorded in order (Round 1, Round 2, …) so follow-up rounds never overwrite earlier ones. */
+  rounds: SearchProgress[];
+  activities: HarnessActivity[];
+  checks: HarnessCheckItem[];
   collected?: {
     raw: number;
     unique: number;
@@ -114,10 +130,17 @@ export interface SearchContent {
 
 export interface ScreenContent {
   stage: "screen";
-  criteria?: { rules: string[]; relevanceMin: number; qualityMin: number; candidates?: number };
+  criteria?: { rules: string[]; relevanceMin?: number; qualityMin?: number; candidates?: number };
   /** Candidates the scoring takes on, and those set aside before it. */
   planned?: { toScreen: number; setAside: number };
   points: ScreenPoint[];
+  /** Current Logos screening results, retained separately from the legacy two-axis plot. */
+  eligibility: ScreenEligibility[];
+  /** The PRISMA counts and the screeners' agreement, as the engine last stored them. */
+  flow?: ScreenFlow;
+  progress?: ScreenProgress;
+  activities: HarnessActivity[];
+  checks: HarnessCheckItem[];
   rejected: RejectedPaper[];
   kept: ShortlistPaper[];
   /** Papers the person removed at the review stop. */
@@ -127,6 +150,9 @@ export interface ScreenContent {
 export interface ReadContent {
   stage: "read";
   cards: KnowledgeCard[];
+  progress?: ReadProgress;
+  activities: HarnessActivity[];
+  checks: HarnessCheckItem[];
 }
 
 export interface SynthesizeContent {
@@ -137,6 +163,8 @@ export interface SynthesizeContent {
   gaps: Gap[];
   overview?: string;
   ranking: Opportunity[];
+  activities: HarnessActivity[];
+  checks: HarnessCheckItem[];
 }
 
 /** The run drawn as a discourse graph and as the nine pieces of a research canvas. */
@@ -168,6 +196,9 @@ export interface HypothesizeContent {
   sent: ReviewFinding[];
   /** Who sent them back: you at the hypotheses stop, or the independent reviewer before it. */
   sentBy: "you" | "reviewer";
+  proposals: LiveProposal[];
+  activities: HarnessActivity[];
+  checks: HarnessCheckItem[];
 }
 
 export type NodeStatus = "writing" | "ready" | "running" | NodeOutcome;
@@ -271,6 +302,8 @@ export interface StageState {
   workedUntil?: string;
   /** Skills matched to this stage. */
   skills: Skill[];
+  /** Latest event seq that updated this stage (used to show live parallel re-entry across tabs). */
+  lastUpdatedSeq?: number;
   content: StageContent;
 }
 
@@ -353,13 +386,34 @@ export function emptyContent(plan: StagePlan): StageContent {
         cells: {},
         requests: 0,
         merged: [],
+        rounds: [],
+        activities: [],
+        checks: [],
       };
     case "screen":
-      return { stage: "screen", points: [], rejected: [], kept: [], dropped: [] };
+      return {
+        stage: "screen",
+        points: [],
+        eligibility: [],
+        activities: [],
+        checks: [],
+        rejected: [],
+        kept: [],
+        dropped: [],
+      };
     case "read":
-      return { stage: "read", cards: [] };
+      return { stage: "read", cards: [], activities: [], checks: [] };
     case "synthesize":
-      return { stage: "synthesize", clusters: [], setAside: [], tensions: [], gaps: [], ranking: [] };
+      return {
+        stage: "synthesize",
+        clusters: [],
+        setAside: [],
+        tensions: [],
+        gaps: [],
+        ranking: [],
+        activities: [],
+        checks: [],
+      };
     case "hypothesize":
       return {
         stage: "hypothesize",
@@ -371,6 +425,9 @@ export function emptyContent(plan: StagePlan): StageContent {
         findings: [],
         sent: [],
         sentBy: "you",
+        proposals: [],
+        activities: [],
+        checks: [],
       };
     case "map":
       return { stage: "map", nodes: [], edges: [], pieces: [] };

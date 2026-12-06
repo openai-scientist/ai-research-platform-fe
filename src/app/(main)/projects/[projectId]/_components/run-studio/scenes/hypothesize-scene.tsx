@@ -21,8 +21,8 @@ import { Button } from "@/components/ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import type {
   AgentRole,
-  DebateStance,
   DebateTurn,
+  Gap,
   Hypothesis,
   NoveltyCheck,
   ReviewFinding,
@@ -39,8 +39,12 @@ import { useReveal, useWorkspace } from "../workspace-context";
 import { DebateBoard, FLAW, SEVERITY, STANCE, STANCE_ORDER } from "./debate-board";
 import { threadsOf, VERDICT_THREAD } from "./debate-positions";
 import { bySeverity, FINDING_SEVERITY, findingTarget } from "./findings";
+import { LiveProposalsPane, parseHarnessCheckReason } from "./harness-live-panel";
+import { LogosHypothesisOutput, useLogosHypothesisArtifacts } from "./logos-hypothesis-artifacts";
 import { RevisionPanel } from "./revision-panel";
-import { Bone, Pane, Placeholder, SceneNote, Strike } from "./scene-ui";
+import { Bone, DecisionLedger, Pane, Placeholder, Strike } from "./scene-ui";
+import { RunningBar, ScanSweep } from "./stage-live-ui";
+import { fmt, plural, StepSummary, type SummaryTile, scrollTo, type TileState, useStep } from "./step-summary";
 
 const LANES: { agent: AgentRole; asks: string }[] = [
   { agent: "theorist", asks: "Proposes claims from the gaps" },
@@ -703,6 +707,33 @@ function Findings({ findings, newest }: { findings: ReviewFinding[]; newest?: st
   );
 }
 
+/** A gap's text without the evidence status the engine appends (`…: insufficient`). */
+/** The question that hands the set to experiment design. */
+export const SELECT_SET = "hypothesis.select_set";
+
+const splitGapText = (text: string) => text.replace(/:\s*[a-z_ ,]+$/i, "").trim();
+
+/** The gap a hypothesis fills: by its evidence map cell, or, for a run from before cells were sent, by the pair the
+    gap names. */
+export function gapFor(h: Hypothesis, gaps: Gap[] | undefined): Gap | undefined {
+  const named = (h.gap || "").trim();
+  const pair = named.replace(/\s*\([^)]*\)$/, "");
+  return gaps?.find((g) =>
+    h.cell && g.cell ? g.cell === h.cell : Boolean(named) && (named === g.id || pair === splitGapText(g.text)),
+  );
+}
+
+/** A predicted sign in words: `> 0` is "expects the outcome to go up". The raw sign when it is none of these. */
+export function predictionWords(prediction: string, outcome: string): string {
+  const what = outcome.trim() || "the outcome";
+  const sign = prediction.replace(/\s+/g, "");
+  if (/^(>|≥|>=)0$/.test(sign)) return `expects ${what} to go up`;
+  if (/^(<|≤|<=)0$/.test(sign)) return `expects ${what} to go down`;
+  if (/^(≠|!=)0$/.test(sign)) return `expects ${what} to change`;
+  if (/^(≈|~|=)0$/.test(sign)) return `expects ${what} to stay about the same`;
+  return `predicts ${prediction}`;
+}
+
 function HypothesisCard({
   draft,
   findings,
@@ -742,6 +773,15 @@ function HypothesisCard({
     wasChecked.current = checked;
   }, [checked, live]);
 
+  const gapText = (h.gap || "").trim();
+  const isLongGap = gapText.length > 14;
+  const subQuestion = (h.sub_question || "").trim();
+  const prediction = (h.prediction || "").trim();
+  const step = useStep();
+  const synthesis = step.content("synthesize");
+  const openSynthesis = step.open("synthesize");
+  const gap = gapFor(h, synthesis?.gaps);
+
   const parts = [
     {
       n: 1,
@@ -755,12 +795,24 @@ function HypothesisCard({
     {
       n: 2,
       label: "Why it's new",
-      body: (
+      body: isLongGap ? (
+        <div className="flex flex-col gap-1.5">
+          <span className="inline-flex max-w-full items-start gap-1.5 rounded-md bg-amber-500/12 px-2 py-1 font-medium text-[11px] leading-snug text-amber-800 dark:text-amber-300">
+            <Lightbulb className="mt-0.5 size-3 shrink-0" />
+            <span className="min-w-0 break-words">{gapText}</span>
+          </span>
+          <p className="leading-snug">
+            <CitedText text={h.novelty} />
+          </p>
+        </div>
+      ) : (
         <p className="leading-snug">
-          <b className="mr-1.5 inline-flex h-[18px] items-center gap-0.5 rounded bg-amber-500/15 px-1 align-[1px] font-mono font-semibold text-[10.5px] text-amber-800 dark:text-amber-300">
-            <Lightbulb className="size-2.5" />
-            {h.gap}
-          </b>
+          {gapText && (
+            <b className="mr-1.5 inline-flex h-[18px] items-center gap-0.5 rounded bg-amber-500/15 px-1 align-[1px] font-mono font-semibold text-[10.5px] text-amber-800 dark:text-amber-300">
+              <Lightbulb className="size-2.5" />
+              {gapText}
+            </b>
+          )}
           <CitedText text={h.novelty} />
         </p>
       ),
@@ -786,7 +838,9 @@ function HypothesisCard({
             <FalsifyLine falsify={h.falsify} delay={fresh ? 4 * PART_STEP : 0} className="max-w-[380px]" />
             <span className="block pb-1 text-[10.5px] text-muted-foreground">
               {(h.falsify as any)?.unit
-                ? `${String((h.falsify as any).unit).replace(/[.\s]+$/, "")}. `
+                ? `${String((h.falsify as any).unit)
+                    .replace(/[.\s]+$/, "")
+                    .replace(/^./, (c) => c.toUpperCase())}. `
                 : "Standardized effect size. "}
               The result's 95% range must stay out of the red.
             </span>
@@ -835,10 +889,35 @@ function HypothesisCard({
         >
           {h.id}
         </motion.span>
-        <span className="text-muted-foreground text-xs">
-          answers <b className="font-mono text-foreground">{h.sub_question}</b> · predicts{" "}
-          <b className="font-mono text-foreground">{h.prediction}</b>
-        </span>
+        {(subQuestion || prediction) && (
+          <span className="text-muted-foreground text-xs">
+            {subQuestion && (
+              <>
+                answers <b className="font-mono text-foreground">{subQuestion}</b>
+              </>
+            )}
+            {subQuestion && prediction && " · "}
+            {prediction &&
+              (subQuestion
+                ? predictionWords(prediction, h.outcome)
+                : predictionWords(prediction, h.outcome).replace(/^./, (c) => c.toUpperCase()))}
+          </span>
+        )}
+        {gap && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              openSynthesis?.();
+            }}
+            disabled={!openSynthesis}
+            title={splitGapText(gap.text)}
+            className="inline-flex h-5 items-center gap-1 rounded-md bg-amber-500/15 px-1.5 font-medium text-[11px] text-amber-800 outline-none hover:bg-amber-500/25 focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-300"
+          >
+            <Lightbulb className="size-3" />
+            fills {gap.id}
+          </button>
+        )}
         {tensions.map((t, i) => (
           <SettlesBadge key={t.id} tension={t} delay={fresh ? 0.2 + i * 0.08 : null} />
         ))}
@@ -900,7 +979,7 @@ function HypothesisCard({
             className="mt-3 flex flex-col gap-1.5 overflow-hidden border-t pt-2.5 text-xs"
           >
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <ScanSearch className="size-3.5 text-cyan-600" />
+              <ScanSearch className="size-3.5 text-cyan-700" />
               {/* A check against the papers this run retrieved: it can find a prior test, never prove that nothing like
                 the hypothesis was published. */}
               <b
@@ -931,7 +1010,7 @@ function HypothesisCard({
             {feasibility && (
               <span className="flex items-start gap-2">
                 <CircleCheck
-                  className={cn("mt-px size-3.5 shrink-0", feasibility.ok ? "text-emerald-600" : "text-rose-600")}
+                  className={cn("mt-px size-3.5 shrink-0", feasibility.ok ? "text-emerald-700" : "text-rose-600")}
                 />
                 <span className="text-muted-foreground">{feasibility.note}</span>
               </span>
@@ -951,6 +1030,180 @@ function HypothesisCard({
         </p>
       )}
     </motion.article>
+  );
+}
+
+function DraftingHypothesisSlot({
+  nextIndex,
+  check,
+  actor,
+  statusLine,
+}: {
+  nextIndex: number;
+  check: HypothesizeContent["checks"][number];
+  actor: AgentRole;
+  statusLine?: string;
+}) {
+  const parsed = parseHarnessCheckReason(check.key, check.reason);
+  const agentMeta = AGENTS[actor] ?? AGENTS.theorist;
+  const parts = ["The claim", "Why it's new", "Why it should hold", "Wrong if"] as const;
+  return (
+    <motion.article
+      data-cursor="drafting-slot"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+      className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-dashed border-sky-500/40 bg-card/70 p-4"
+    >
+      <ScanSweep active accent="indigo" />
+      <header className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex h-5 items-center rounded-md bg-sky-500/15 px-1.5 font-mono font-semibold text-[11px] text-sky-800 dark:text-sky-300">
+          H{nextIndex}
+        </span>
+        <span className="font-medium text-sm">{check.label}</span>
+        <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-sky-500/12 px-2 py-0.5 font-medium text-[11px] text-sky-700 dark:text-sky-300">
+          <PulseDot className="bg-sky-500" />
+          Drafting
+        </span>
+      </header>
+      <div className="flex items-start gap-2 text-xs">
+        {actor === "code" ? (
+          <span className="mt-0.5 inline-flex h-5 shrink-0 items-center rounded-md bg-muted px-1.5 font-mono text-[10px] text-muted-foreground">
+            Code
+          </span>
+        ) : (
+          <AgentAvatar agent={actor} size="sm" className="mt-0.5 shrink-0" />
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="leading-relaxed text-muted-foreground">
+            {actor !== "code" && <b className={cn("font-medium", agentMeta.text)}>{agentMeta.name} </b>}
+            {(parsed.summary.trim() ? parsed.summary : null) ??
+              (statusLine?.trim() ? statusLine : null) ??
+              "Synthesizing evidence into the next testable hypothesis."}
+          </p>
+          {parsed.metrics.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {parsed.metrics.map((metric) => (
+                <span
+                  key={metric}
+                  className="rounded-md bg-muted/70 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/85"
+                >
+                  {metric}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      <RunningBar active accent="indigo" />
+      <ol className="flex flex-col gap-2.5 pt-1" aria-label="Hypothesis fields being drafted">
+        {parts.map((label, idx) => (
+          <li key={label} className="grid grid-cols-[18px_minmax(0,1fr)] items-start gap-2.5">
+            <span className="grid size-[18px] place-items-center rounded-full bg-muted font-mono text-[10px] text-muted-foreground">
+              {idx + 1}
+            </span>
+            <div className="flex min-w-0 flex-col gap-1 pt-0.5">
+              <span className="text-[11px] text-muted-foreground">{label}</span>
+              <Bone active={idx === 0} className={idx === 0 ? "w-5/6" : idx === 3 ? "w-2/3" : "w-3/4"} />
+            </div>
+          </li>
+        ))}
+      </ol>
+    </motion.article>
+  );
+}
+
+/** The step at a glance, as the steps before it: one tile per part in run order, the one working now animated. */
+function HypothesisSummary({
+  data,
+  live,
+  drafting,
+  reviewing,
+}: {
+  data: HypothesizeContent;
+  live: boolean;
+  drafting: boolean;
+  reviewing: boolean;
+}) {
+  const step = useStep();
+  const synthesis = step.content("synthesize");
+  const drafts = data.order.map((id) => data.drafts[id]).filter(Boolean);
+  const kept = drafts.filter((d) => !data.dropped.includes(d.hypothesis.id));
+  const inSet = drafts.filter((d) => d.selected).length;
+  const findings = data.findings;
+  const blocking = findings.filter((f) => f.severity === "blocking").length;
+  const asking = step.gate?.action === SELECT_SET;
+  const gaps = synthesis?.gaps.length ?? 0;
+  const tiles: SummaryTile[] = [
+    {
+      key: "from",
+      name: "Gaps",
+      link: "from",
+      state: gaps ? "ok" : "wait",
+      label: gaps ? `${plural(gaps, "gap", "gaps")} to test` : "Still finding gaps",
+      onClick: step.open("synthesize"),
+    },
+    ...(data.turns.length
+      ? [
+          {
+            key: "debate",
+            name: "Debate",
+            state: (live && !drafts.length ? "now" : "ok") as TileState,
+            label: plural(data.turns.length, "turn", "turns"),
+          },
+        ]
+      : []),
+    {
+      key: "draft",
+      name: "Write hypotheses",
+      state: drafting ? "now" : drafts.length ? "ok" : "wait",
+      label: drafts.length ? `${plural(kept.length, "hypothesis", "hypotheses")} written` : "Not started",
+      onClick: scrollTo("[data-hyp-drafts]"),
+    },
+    {
+      key: "review",
+      name: "Independent review",
+      state: reviewing ? "now" : findings.length ? (blocking ? "warn" : "ok") : asking ? "warn" : "wait",
+      label: reviewing
+        ? "Checking each hypothesis"
+        : findings.length
+          ? `${plural(findings.length, "remark", "remarks")}${blocking ? `, ${fmt.format(blocking)} blocking` : ""}`
+          : asking
+            ? "No remarks came back"
+            : "After they are written",
+    },
+    {
+      key: "you",
+      name: "Your choice",
+      asks: asking,
+      state: asking ? "warn" : inSet ? "ok" : "wait",
+      label: asking ? "Waiting for you" : inSet ? `${fmt.format(inSet)} in the set` : "After the review",
+    },
+  ];
+  const title = asking
+    ? "Choose the hypotheses that go on to experiment design"
+    : drafts.length
+      ? `${plural(kept.length, "hypothesis", "hypotheses")} from ${plural(gaps, "gap", "gaps")}`
+      : "Turning the gaps into testable hypotheses";
+  const line = asking
+    ? "Each card below says what it claims, why it is new, why it should hold and what would prove it wrong."
+    : reviewing
+      ? "An independent reviewer checks each one against its data and the evidence behind it."
+      : drafting
+        ? "Writing the next hypothesis from a chosen gap."
+        : "Each hypothesis names the gap it fills and the result that would prove it wrong.";
+  return (
+    <StepSummary
+      label="Hypotheses in numbers"
+      title={title}
+      line={line}
+      counts={[
+        { label: "Written", value: kept.length },
+        { label: "Remarks", value: findings.length, tone: blocking ? "text-amber-700 dark:text-amber-300" : undefined },
+        { label: "In the set", value: inSet, tone: "text-emerald-700 dark:text-emerald-300" },
+      ]}
+      tiles={tiles}
+    />
   );
 }
 
@@ -976,9 +1229,16 @@ export function HypothesizeScene({
   const scene = useRef<HTMLDivElement>(null);
   const draftsRef = useRef<HTMLDivElement>(null);
   const debateEnd = useRef<HTMLDivElement>(null);
-  const { dropMode, dropped, toggleDrop, state } = useWorkspace();
+  const { dropMode, dropped, toggleDrop, state, session } = useWorkspace();
   // The set is edited on the latest round, also while the run waits on the map.
   const latest = state.stageOrder.findLast((k) => state.stages[k]?.content.stage === "hypothesize");
+  const currentWorkflow = session.pipeline && !state.plan.some((stage) => stage.stage === "map");
+  const hypothesisStatus = session.pipelineStages?.hypothesis;
+  const artifacts = useLogosHypothesisArtifacts(
+    session.projectId,
+    session.runId,
+    currentWorkflow && !data.order.length && ["COMPLETED", "ACCEPTED"].includes(hypothesisStatus ?? ""),
+  );
   const editing = dropMode && (live || (state.gate?.kind === "hypotheses" && stageKey === latest));
   const keepable = editing && state.gate?.kind === "hypotheses" ? (state.gate.keepable ?? []) : [];
   const notes = decisions.filter((d) => d.stageKey === stageKey);
@@ -986,7 +1246,7 @@ export function HypothesizeScene({
   const set = drafts.filter((d) => d.selected);
   const settled = new Set(drafts.flatMap((d) => d.hypothesis.tension_ids ?? []));
   // Open only once every hypothesis is written: a tension is not open while the next one may still settle it.
-  const writing = live && (step === "debate" || step === "write");
+  const writing = live && (step === "debate" || step === "write" || step === "develop");
   const openTensions = writing || !drafts.length ? [] : tensions.filter((t) => t.id && !settled.has(t.id));
   const seenDrafts = useRef(drafts.length);
   const firstFresh = live ? seenDrafts.current : drafts.length;
@@ -1022,7 +1282,8 @@ export function HypothesizeScene({
     target = `h:${set[set.length - 1].hypothesis.id}`;
   }
   const findings = data.findings;
-  const reviewing = live && step === "review";
+  // once the set is put to the person the review has ended, whatever step the run still names
+  const reviewing = live && (step === "review" || step === "independent_review") && state.gate?.action !== SELECT_SET;
   if (reviewing) {
     agent = "reviewer";
     const last = findings[findings.length - 1];
@@ -1043,8 +1304,86 @@ export function HypothesizeScene({
     });
   };
 
+  const currentPublishedStage = currentWorkflow && stageKey === latest;
+  const hasHarness = data.proposals.length > 0 || data.activities.length > 0 || data.checks.length > 0;
+  const publishedReady = ["COMPLETED", "ACCEPTED"].includes(hypothesisStatus ?? "");
+  const openDraftCheck =
+    live && !reviewing
+      ? (data.checks.find(
+          (item) =>
+            item.state !== "green" &&
+            item.state !== "not_applicable" &&
+            (item.key === "literature_hypotheses" || item.key.includes("data") || item.key === "hypotheses"),
+        ) ?? data.checks.find((item) => item.state !== "green" && item.state !== "not_applicable"))
+      : undefined;
+  const latestActivity = data.activities.at(-1);
+  const activeThinkingActor: AgentRole =
+    state.message?.actor ?? latestActivity?.actor ?? (openDraftCheck?.key.includes("data") ? "methodologist" : agent);
+  const activeThinkingLine =
+    state.message?.text ||
+    (openDraftCheck ? parseHarnessCheckReason(openDraftCheck.key, openDraftCheck.reason).summary : "") ||
+    latestActivity?.detail ||
+    latestActivity?.title ||
+    "Developing and checking candidate hypotheses…";
+  // while the set waits on the person nothing is being written
+  const choosing = state.gate?.action === SELECT_SET;
+  const showLiveDraftSlot = Boolean(live && !reviewing && !choosing && openDraftCheck && !publishedReady);
+  const drafting = showLiveDraftSlot || (writing && !reviewing && !choosing);
+  if (showLiveDraftSlot) {
+    agent = activeThinkingActor;
+    target = "drafting-slot";
+  }
+
+  if (currentPublishedStage && !data.order.length && !data.turns.length && (publishedReady || hasHarness)) {
+    return (
+      <div ref={scene} className="relative flex flex-col gap-4">
+        <HypothesisSummary data={data} live={live} drafting={drafting} reviewing={reviewing} />
+        {publishedReady && (
+          <LogosHypothesisOutput
+            artifacts={artifacts.artifacts}
+            hasHypothesisArtifact={artifacts.hasHypothesisArtifact}
+            available={artifacts.available}
+            failed={artifacts.failed}
+            listFailed={artifacts.listFailed}
+            loading={artifacts.loading}
+            mode={session.interactionMode}
+          />
+        )}
+        {reviewing && !findings.length && (
+          <p
+            className={cn(
+              "flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm ring-1 ring-inset",
+              AGENTS.reviewer.soft,
+            )}
+            role="status"
+          >
+            <AgentAvatar agent="reviewer" />
+            <span className="min-w-0 flex-1">
+              <b className={cn("font-semibold", AGENTS.reviewer.text)}>Reviewer</b>{" "}
+              <span className="text-muted-foreground">
+                is checking each hypothesis: its conditions, statistics and the evidence behind it.
+              </span>
+            </span>
+            <WorkOrb step="review" />
+          </p>
+        )}
+        {showLiveDraftSlot && openDraftCheck && (
+          <DraftingHypothesisSlot
+            nextIndex={data.proposals.filter((p) => p.status === "accepted").length + 1}
+            check={openDraftCheck}
+            actor={activeThinkingActor}
+            statusLine={activeThinkingLine}
+          />
+        )}
+        {live && <LiveProposalsPane proposals={data.proposals} live={live} />}
+        <DecisionLedger items={notes} />
+      </div>
+    );
+  }
+
   return (
     <div ref={scene} className="relative flex flex-col gap-4">
+      <HypothesisSummary data={data} live={live} drafting={drafting} reviewing={reviewing} />
       {data.sent.length > 0 && (
         <RevisionPanel
           sent={data.sent}
@@ -1054,7 +1393,7 @@ export function HypothesizeScene({
         />
       )}
       {/* The three lanes stand from the start; the turns fill in below them. */}
-      {data.turns.length || !drafts.length ? (
+      {data.turns.length > 0 || (!drafts.length && !currentWorkflow) ? (
         <Pane title="Debate" aside={debateAside(data.turns, threads.filter((t) => t.id !== VERDICT_THREAD).length)}>
           <div className="mb-4 grid gap-2 sm:grid-cols-3">
             {LANES.map((lane) => {
@@ -1137,7 +1476,7 @@ export function HypothesizeScene({
                   {!data.turns.length &&
                     Array.from({ length: FRAME_TURNS }, (_, i) => (
                       // biome-ignore lint/suspicious/noArrayIndexKey: turns not yet said have no ids
-                      <PendingTurn key={i} active={step === "debate"} />
+                      <PendingTurn key={i} active={step === "debate" || step === "develop"} />
                     ))}
                   {threads.map((thread) => (
                     <Thread
@@ -1168,7 +1507,7 @@ export function HypothesizeScene({
                     turns={data.turns}
                     live={live}
                     activeId={debating ? lastTurn?.about : undefined}
-                    pending={step === "debate"}
+                    pending={step === "debate" || step === "develop"}
                     outcome={(id) => <Outcome id={id} data={data} threadIds={threadIds} debating={false} quiet />}
                     onFocus={focusThread}
                   />
@@ -1183,11 +1522,11 @@ export function HypothesizeScene({
             </div>
           </MotionConfig>
         </Pane>
-      ) : (
+      ) : !currentWorkflow ? (
         <Placeholder>Three perspectives debate the gaps first</Placeholder>
-      )}
+      ) : null}
 
-      <div ref={draftsRef} className="flex flex-col gap-3">
+      <div ref={draftsRef} data-hyp-drafts="" className="flex scroll-mt-4 flex-col gap-3">
         {drafts.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <b className="font-semibold">Hypotheses{round > 1 ? ` · round ${round}` : ""}</b>
@@ -1238,7 +1577,7 @@ export function HypothesizeScene({
             animate={{ opacity: 1, y: 0 }}
             className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs"
           >
-            <Scale className="size-3.5 text-orange-600" />
+            <Scale className="size-3.5 text-orange-700" />
             Left open by this set:
             {openTensions.map((t) => (
               <span
@@ -1291,6 +1630,14 @@ export function HypothesizeScene({
               onToggle={() => toggleDrop(draft.hypothesis.id)}
             />
           ))}
+          {showLiveDraftSlot && openDraftCheck && (
+            <DraftingHypothesisSlot
+              nextIndex={drafts.length + 1}
+              check={openDraftCheck}
+              actor={activeThinkingActor}
+              statusLine={activeThinkingLine}
+            />
+          )}
         </div>
         {!drafts.length && data.turns.length > 0 && (
           <Placeholder>What survives the debate is written as a hypothesis</Placeholder>
@@ -1304,15 +1651,7 @@ export function HypothesizeScene({
           </div>
         )}
       </div>
-      {notes.map((n) => (
-        <SceneNote
-          key={n.seq}
-          actor={n.actor}
-          title={n.actor === "you" ? "Your decision" : "PI decision"}
-          text={n.text}
-          note={n.note}
-        />
-      ))}
+      <DecisionLedger items={notes} />
       <AgentCursor
         agent={live ? agent : null}
         container={scene}

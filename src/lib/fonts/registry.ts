@@ -32,7 +32,6 @@ const notoSans = Noto_Sans({
 
 const roboto = Roboto({
   subsets: ["latin"],
-  weight: ["400", "500", "700"],
   variable: "--font-roboto",
 });
 
@@ -93,7 +92,6 @@ const robotoSlab = Roboto_Slab({
 
 const merriweather = Merriweather({
   subsets: ["latin"],
-  weight: ["400", "700"],
   variable: "--font-merriweather",
 });
 

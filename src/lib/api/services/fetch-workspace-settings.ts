@@ -1,15 +1,33 @@
 import type { ApiResult, RequestParams } from "@/types/api";
 
 import apiService from "../core";
-import { projectPath } from "../request";
+import { projectPath, requestDownload } from "../request";
+import type { FileDownload } from "../types";
 
 export type ActivityCategory = "research" | "data" | "members" | "settings";
 export interface ActivityParams extends RequestParams {
   category?: ActivityCategory;
+  /** The user who did it. */
+  actor?: string;
+  /** An action code from `activityActions`. */
+  action?: string;
   from?: string;
   to?: string;
   limit?: number;
   offset?: number;
+}
+/** The filters of the activity feed as a query string; paging is left out, an export is not paged. */
+export function activityQueryString(params: ActivityParams): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && key !== "limit" && key !== "offset") query.set(key, String(value));
+  }
+  return query.toString();
+}
+export interface ActivityAction {
+  action: string;
+  summary: string;
+  category: ActivityCategory;
 }
 export interface ProjectActivity {
   id: string;
@@ -22,26 +40,29 @@ export interface ProjectActivity {
   changes: { field: string; before: unknown; after: unknown }[];
   created_at: string;
 }
+/** Usage is counted in tokens. Checked against the live `/spending/usage` response; fields marked optional were not seen. */
 export interface SpendingUsage {
   project_id: string;
   month: string;
   timezone: string;
-  currency: "USD";
+  unit: "tokens";
   start_at: string;
   end_at: string;
   as_of: string;
   coverage: { status: "complete" | "partial" | "unavailable"; from: string | null; reason_code: string | null };
   totals: {
-    spent: string | null;
+    tokens: number | null;
     run_count: number | null;
-    average_cost_per_run: string | null;
+    average_tokens_per_run: number | null;
     input_tokens: number | null;
     output_tokens: number | null;
   };
   budget: {
     capped: boolean;
-    limit: string | null;
-    remaining: string | null;
+    /** The monthly limit in tokens. */
+    token_limit?: number | null;
+    /** Tokens left this month; null when coverage is partial. Only the null case was seen live. */
+    remaining: number | null;
     used_percent: number | null;
     warning_percent: number;
     status: "within_budget" | "warning" | "exceeded" | "uncapped" | "unknown";
@@ -56,8 +77,22 @@ export interface SpendingUsage {
     run_count: number;
     input_tokens: number | null;
     output_tokens: number | null;
-    cost: string | null;
+    tokens: number | null;
   }[];
+}
+/** The Platform's limits that hold this project's runs, in tokens (input and output). Read-only, for any member. */
+export interface PlatformLimits {
+  /** The Platform settings version these values come from; 0 while the Platform runs on its defaults. */
+  /** Only a server whose Platform settings are versioned sends it. */
+  version?: number;
+  /** The budget a new run starts with when it names none. */
+  run_default_token_budget: number;
+  /** The most a run may have; a project setting above it is cut to it. */
+  run_max_token_budget: number;
+  /** Runs in progress one user may have at once. */
+  max_active_runs_per_user: number;
+  /** Tokens one user's runs may use in a calendar month (UTC), over all projects. */
+  user_monthly_token_limit: number;
 }
 export type NotificationEventKey = "review" | "finished" | "comments" | "members" | "budget" | "integrations";
 export type NotificationChannels = { in_app: boolean; email: boolean };
@@ -90,10 +125,31 @@ export const fetchWorkspaceSettings = {
     });
     return response.data;
   },
+  activityActions: async (projectId: string, signal?: AbortSignal) => {
+    const response = await apiService.get<ApiResult<ActivityAction[]>>(
+      `${projectPath(projectId)}/activity/actions`,
+      undefined,
+      { signal },
+    );
+    return response.data;
+  },
+  /** The filtered activity as a CSV file. */
+  exportActivity: (projectId: string, params: ActivityParams = {}, signal?: AbortSignal): Promise<FileDownload> => {
+    const text = activityQueryString(params);
+    return requestDownload(`${projectPath(projectId)}/activity/export${text ? `?${text}` : ""}`, signal);
+  },
   usage: async (projectId: string, month?: string, signal?: AbortSignal) => {
     const response = await apiService.get<ApiResult<SpendingUsage>>(
       `${projectPath(projectId)}/spending/usage`,
       { month },
+      { signal },
+    );
+    return response.data;
+  },
+  platformLimits: async (projectId: string, signal?: AbortSignal) => {
+    const response = await apiService.get<ApiResult<PlatformLimits>>(
+      `${projectPath(projectId)}/platform-limits`,
+      undefined,
       { signal },
     );
     return response.data;

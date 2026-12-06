@@ -25,6 +25,7 @@ export const workspaceKeys = {
   preferenceLists: (id: string) => ["projects", "detail", id, "notification-preferences"] as const,
   activity: (id: string) => ["projects", "detail", id, "activity"] as const,
   spending: (id: string) => ["projects", "detail", id, "spending"] as const,
+  platformLimits: (id: string) => ["projects", "detail", id, "platform-limits"] as const,
   usage: (id: string, month?: string) => ["projects", "detail", id, "spending", "usage", month] as const,
   preferences: (id: string, userId: string) => ["projects", "detail", id, "notification-preferences", userId] as const,
 };
@@ -62,7 +63,30 @@ export const adminKeys = {
   usageLists: () => ["admin", "usage"] as const,
   users: (params?: UserListParams) => ["admin", "users", params] as const,
   audit: (params?: AuditListParams) => ["admin", "audit", params] as const,
-  usage: (params?: TimeRangeParams) => ["admin", "usage", params] as const,
+  usage: (params?: TimeRangeParams & { q?: string }) => ["admin", "usage", params] as const,
   models: () => ["admin", "models"] as const,
+  providerMetrics: () => ["admin", "provider-metrics"] as const,
+  settings: () => ["admin", "settings"] as const,
   integrations: () => ["admin", "integrations"] as const,
+};
+export const writingBankKeys = {
+  all: ["admin", "writing-bank"] as const,
+  status: () => ["admin", "writing-bank", "status"] as const,
+  journals: () => ["admin", "writing-bank", "journals"] as const,
+  journal: (journalId: string) => ["admin", "writing-bank", "journal", journalId] as const,
+  context: (journalId: string, contextId: string) =>
+    ["admin", "writing-bank", "journal", journalId, "context", contextId] as const,
+  checks: () => ["admin", "writing-bank", "checks"] as const,
+  library: (collection: string) => ["admin", "writing-bank", "library", collection] as const,
+  entry: (collection: string, id: string) => ["admin", "writing-bank", "library", collection, id] as const,
+};
+
+/** What a researcher reads of the writing bank, and the frame a run is written to (logos spec 11, WB-101 to WB-108). */
+export const writingFrameKeys = {
+  all: ["writing-frame"] as const,
+  offered: () => ["writing-frame", "offered"] as const,
+  context: (journalId: string, contextId: string) => ["writing-frame", "context", journalId, contextId] as const,
+  library: (collection: string) => ["writing-frame", "library", collection] as const,
+  entry: (collection: string, id: string) => ["writing-frame", "library", collection, id] as const,
+  run: (projectId: string, runId: string) => ["writing-frame", "run", projectId, runId] as const,
 };

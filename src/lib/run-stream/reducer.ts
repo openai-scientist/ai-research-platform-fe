@@ -242,6 +242,11 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
       }
 
       // ---------- search ----------
+      case "search.protocol": {
+        const c = content(state, event, "search");
+        if (c) c.protocol = { ...event.payload };
+        break;
+      }
       case "search.strategy": {
         const c = content(state, event, "search");
         if (c) upsert(c.strategies, event.payload.strategy);
@@ -286,6 +291,67 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
         if (c) c.collected = { ...event.payload };
         break;
       }
+      case "search.progress": {
+        const stage = event.stage_key ? state.stages[event.stage_key] : undefined;
+        const c = content(state, event, "search");
+        if (c) {
+          const entry = { ...event.payload };
+          c.progress = entry;
+          const idx = c.rounds.findIndex((item) => item.round === entry.round);
+          if (idx === -1) c.rounds.push(entry);
+          else c.rounds[idx] = entry;
+          c.rounds.sort((a, b) => a.round - b.round);
+        }
+        if (stage) stage.lastUpdatedSeq = event.seq;
+        break;
+      }
+      case "read.progress": {
+        const stage = event.stage_key ? state.stages[event.stage_key] : undefined;
+        const c = content(state, event, "read");
+        if (!c) break;
+        const p = event.payload;
+        const next = c.progress ?? {};
+        if (p.kind === "extract" || p.kind === "support") {
+          const prev = next[p.kind];
+          const records = prev ? [...prev.records] : [];
+          if (p.record_id && !records.includes(p.record_id)) records.push(p.record_id);
+          next[p.kind] = { done: p.done, total: p.total, records };
+        } else {
+          next.appraise = {
+            done: p.done,
+            total: p.total,
+            failed: p.failed ?? 0,
+            pending: p.pending ?? 0,
+          };
+        }
+        if (p.summary) next.summary = p.summary;
+        c.progress = next;
+        if (stage) stage.lastUpdatedSeq = event.seq;
+        break;
+      }
+      case "harness.activity": {
+        const key = event.stage_key ?? state.currentStageKey;
+        const stage = key ? state.stages[key] : undefined;
+        const target = stage?.content;
+        if (target && "activities" in target) upsert(target.activities, event.payload.item);
+        if (stage) stage.lastUpdatedSeq = event.seq;
+        break;
+      }
+      case "harness.check": {
+        const key = event.stage_key ?? state.currentStageKey;
+        const target = key ? state.stages[key]?.content : undefined;
+        if (target && "checks" in target) {
+          const at = target.checks.findIndex((item) => item.key === event.payload.item.key);
+          if (at === -1) target.checks.push(event.payload.item);
+          else target.checks[at] = event.payload.item;
+        }
+        break;
+      }
+      case "harness.proposal": {
+        const c = content(state, event, "hypothesize");
+        if (c) upsert(c.proposals, event.payload.proposal);
+        break;
+      }
 
       // ---------- screen ----------
       case "screen.planned": {
@@ -298,10 +364,31 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
         if (!c) break;
         c.criteria = {
           rules: event.payload.rules,
-          relevanceMin: event.payload.relevance_min,
-          qualityMin: event.payload.quality_min,
-          candidates: event.payload.candidates,
+          ...(typeof event.payload.relevance_min === "number" ? { relevanceMin: event.payload.relevance_min } : {}),
+          ...(typeof event.payload.quality_min === "number" ? { qualityMin: event.payload.quality_min } : {}),
+          ...(typeof event.payload.candidates === "number" ? { candidates: event.payload.candidates } : {}),
         };
+        break;
+      }
+      case "screen.eligibility": {
+        const c = content(state, event, "screen");
+        if (!c) break;
+        upsert(c.eligibility, event.payload);
+        // a decision the person reversed takes the paper off the other list
+        if (event.payload.included) c.rejected = c.rejected.filter((p) => p.id !== event.payload.id);
+        else c.kept = c.kept.filter((p) => p.id !== event.payload.id);
+        break;
+      }
+      case "screen.flow": {
+        const c = content(state, event, "screen");
+        if (c) c.flow = { ...event.payload };
+        break;
+      }
+      case "screen.progress": {
+        const stage = event.stage_key ? state.stages[event.stage_key] : undefined;
+        const c = content(state, event, "screen");
+        if (c) c.progress = { ...event.payload };
+        if (stage) stage.lastUpdatedSeq = event.seq;
         break;
       }
       case "screen.scored": {
@@ -380,7 +467,9 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
       }
       case "synthesis.ranked": {
         const c = content(state, event, "synthesize");
-        if (c) c.ranking = event.payload.ranking;
+        if (!c) break;
+        c.ranking = event.payload.ranking;
+        for (const gap of event.payload.gaps ?? []) upsert(c.gaps, gap);
         break;
       }
 
@@ -735,6 +824,8 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
           selection?: Gate["selection"];
           review?: Gate["review"];
           advice?: Gate["advice"];
+          check?: Gate["check"];
+          action?: string;
         };
         const raw = payload.gate ?? (payload.gate_id ? payload : null);
         if (raw) {
@@ -773,6 +864,9 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
             ...(Array.isArray(raw.selection) ? { selection: raw.selection } : {}),
             ...(raw.review ? { review: raw.review } : {}),
             ...(raw.advice ? { advice: raw.advice } : {}),
+            // A check the person answers row by row (screening, findings, certainty).
+            ...(raw.check ? { check: raw.check } : {}),
+            ...(raw.action ? { action: raw.action } : {}),
           };
         }
         break;

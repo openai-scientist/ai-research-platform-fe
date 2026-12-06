@@ -5,7 +5,6 @@ import { type ReactNode, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { ManagementStatusBadge } from "@/components/management-status-badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -32,6 +31,8 @@ import { fetchProject, type ProjectItem } from "@/lib/api/services/fetch-project
 import { PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { ProjectStatus } from "@/types/enums";
 
+import { ProjectStatusBadge } from "../../_components/project-status-badge";
+import { LeaveProjectButton, useLeaveProject } from "./leave-project";
 import { SettingsGroup, SettingsHeading, SettingsRow } from "./settings-panel";
 import { perform, type SuccessMessage } from "./workspace-ui";
 
@@ -74,7 +75,7 @@ export function StatusRow({ project }: { project: ProjectItem }) {
     <SettingsRow label="Status" hint="Moves forward on its own as data arrives and runs finish.">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:pt-1">
         <div className="flex items-center gap-2.5">
-          <ManagementStatusBadge status={project.status} />
+          <ProjectStatusBadge status={project.status} />
           <span className="text-muted-foreground text-sm">{STATUS_NOTES[project.status]}</span>
         </div>
         {!archived &&
@@ -100,7 +101,7 @@ export function StatusRow({ project }: { project: ProjectItem }) {
   );
 }
 
-function DangerRow({ title, description, action }: { title: string; description: string; action: ReactNode }) {
+function DangerRow({ title, description, action }: { title: string; description: ReactNode; action: ReactNode }) {
   return (
     <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-8">
       <div className="flex min-w-0 flex-col gap-0.5">
@@ -109,6 +110,23 @@ function DangerRow({ title, description, action }: { title: string; description:
       </div>
       <div className="shrink-0">{action}</div>
     </div>
+  );
+}
+
+/** The reason a member cannot leave reads under the description, so the button stays at the row's edge. */
+function LeaveRow({ project, userId }: { project: ProjectItem; userId: string }) {
+  const { block } = useLeaveProject(project, userId);
+  return (
+    <DangerRow
+      title="Leave project"
+      description={
+        <>
+          Remove yourself from this project. Your uploads and runs stay, and a Project Manager can invite you again.
+          {block && <span className="mt-1 block text-foreground/80">{block}</span>}
+        </>
+      }
+      action={<LeaveProjectButton project={project} userId={userId} showReason={false} />}
+    />
   );
 }
 
@@ -295,6 +313,7 @@ export function SettingsDangerZone({ project, userId }: { project: ProjectItem; 
           }
           action={<TransferOwnership project={project} userId={userId} disabled={!owner || archived} />}
         />
+        <LeaveRow project={project} userId={userId} />
         <DangerRow
           title="Delete project"
           description="Permanently delete the project with its datasets, documents and research runs."

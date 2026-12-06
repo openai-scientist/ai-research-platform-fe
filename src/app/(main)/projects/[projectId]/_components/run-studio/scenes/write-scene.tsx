@@ -250,7 +250,7 @@ export function WriteScene({
                   animate={{ opacity: 1, y: 0 }}
                   className="grid grid-cols-[16px_1fr] gap-2"
                 >
-                  <CircleCheck className="mt-0.5 size-3.5 text-emerald-600" />
+                  <CircleCheck className="mt-0.5 size-3.5 text-emerald-700" />
                   {paper.checked.numbers} numbers and {paper.checked.figures} figures or tables trace to the report.
                 </motion.li>
               )}
@@ -274,7 +274,7 @@ export function WriteScene({
                   animate={{ opacity: 1, y: 0 }}
                   className="grid grid-cols-[16px_1fr] gap-2"
                 >
-                  <CircleCheck className="mt-0.5 size-3.5 text-emerald-600" />
+                  <CircleCheck className="mt-0.5 size-3.5 text-emerald-700" />
                   Replaced with the result from the report, {fixed.value}. Block lifted.
                 </motion.li>
               ))}
