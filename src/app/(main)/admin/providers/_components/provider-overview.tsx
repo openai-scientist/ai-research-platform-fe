@@ -1,344 +1,307 @@
 "use client";
 
-import { RefreshCw } from "lucide-react";
-import { toast } from "sonner";
+import { cn } from "cn";
 
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useApiMutation, useApiQuery } from "@/hooks/use-api";
-import { adminKeys } from "@/lib/api/query-keys";
-import { fetchAdmin, type ModelProfile, type ModelRole, type ProviderMetrics } from "@/lib/api/services/fetch-admin";
+import type { ModelProfiles, ProviderMetrics } from "@/lib/api/services/fetch-admin";
 
-import { AnalyticsKpiStrip } from "../../../dashboard/analytics/_components/analytics-kpi-strip";
-import { RealtimeVisitors } from "../../../dashboard/analytics/_components/realtime-visitors";
-import { TopTrafficSources, type TrafficSourceTab } from "../../../dashboard/analytics/_components/top-traffic-sources";
-import { TrafficQuality } from "../../../dashboard/analytics/_components/traffic-quality";
-import { formatJoinedDate } from "../../_components/admin-api-utils";
-import { SectionCard } from "../../_components/admin-primitives";
-import { KeyState, RUN_MODEL_DETAILS, RUN_MODEL_ROLES, useRunModelProfiles } from "../../_components/run-models";
+import { RUN_MODEL_DETAILS, RUN_MODEL_ROLES, useRunModelProfiles } from "../../_components/run-models";
+import { TrafficChart } from "./provider-charts";
+import {
+  countFormatter,
+  DAY_MS,
+  dayFormatter,
+  formatLatency,
+  reliabilitySeries,
+  telemetryNote,
+  useProviderMetrics,
+} from "./provider-data";
 
-const loadBreakdowns = [
-  { value: "providers", label: "Providers", key: "by_provider" },
-  { value: "models", label: "Models", key: "by_model" },
-  { value: "capabilities", label: "Capabilities", key: "by_capability" },
-] as const;
-const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
-const countFormatter = new Intl.NumberFormat("en-US");
-const dateFormatter = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-const minuteFormatter = new Intl.DateTimeFormat("en-GB", {
-  hour: "2-digit",
-  minute: "2-digit",
-  timeZone: "UTC",
-});
+/** Colour means something: green fine, amber needs a look, red failing; a plain figure stays default. */
+type Tone = "default" | "emerald" | "amber" | "rose";
 
-function chartSeries(metrics: ProviderMetrics | null | undefined) {
-  if (!metrics) return { daily: [], recent: [], dayStart: 0 };
-  const through = Date.parse(metrics.through);
-  const today = Math.floor(through / DAY_MS) * DAY_MS;
-  const dayStart = today - 13 * DAY_MS;
-  const byDay = new Map(metrics.reliability.map((point) => [Date.parse(point.start), point]));
-  const byMinute = new Map(metrics.recent_requests.map((point) => [Date.parse(point.start), point.requests]));
-  return {
-    dayStart,
-    daily: Array.from({ length: 14 }, (_, index) => {
-      const point = byDay.get(dayStart + index * DAY_MS);
-      return {
-        dayIndex: index + 1,
-        actualQuality: point ? (point.successful_requests / point.requests) * 100 : null,
-        baselineQuality: null,
-      };
-    }),
-    recent: Array.from({ length: 30 }, (_, index) => {
-      const minute = through - (30 - index) * MINUTE_MS;
-      return { minute, visitors: byMinute.get(minute) ?? null };
-    }),
-  };
+const toneClass: Record<Tone, string> = {
+  default: "text-foreground",
+  emerald: "text-emerald-600 dark:text-emerald-400",
+  amber: "text-amber-600 dark:text-amber-400",
+  rose: "text-rose-600 dark:text-rose-400",
+};
+
+type Kpi = { label: string; value: string; caption: string; tone: Tone };
+
+function KpiTile({ label, value, caption, tone, loading }: Kpi & { readonly loading: boolean }) {
+  return (
+    <Card size="sm" className="items-center text-center">
+      <CardContent className="flex flex-col items-center gap-1">
+        <span className="font-medium text-muted-foreground text-xs uppercase tracking-wide">{label}</span>
+        {loading ? (
+          <Skeleton className="my-1 h-7 w-16" />
+        ) : (
+          <span className={cn("font-heading font-semibold text-2xl tabular-nums leading-tight", toneClass[tone])}>
+            {value}
+          </span>
+        )}
+        <span className="text-muted-foreground text-xs">{caption}</span>
+      </CardContent>
+    </Card>
+  );
 }
 
-const reliabilityTicks = [1, 5, 9, 14];
+function successTone(rate: number): Tone {
+  if (rate >= 0.98) return "emerald";
+  if (rate >= 0.9) return "amber";
+  return "rose";
+}
+
+function DailyLog({
+  metrics,
+  loading,
+  emptyText,
+}: {
+  readonly metrics: ProviderMetrics | null | undefined;
+  readonly loading: boolean;
+  readonly emptyText: string;
+}) {
+  const rows = reliabilitySeries(metrics)
+    .filter((point): point is typeof point & { requests: number } => point.requests !== null)
+    .reverse();
+  const peak = Math.max(1, ...rows.map((row) => row.requests));
+  const today = metrics ? Math.floor(Date.parse(metrics.through) / DAY_MS) * DAY_MS : 0;
+
+  return (
+    <Card className="h-full">
+      <CardHeader className="border-b">
+        <CardTitle>Daily log</CardTitle>
+        <CardDescription>Gateway requests and success rate per day (UTC), newest first.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex min-h-0 flex-1 flex-col pt-0">
+        {loading && (
+          <div className="flex flex-col gap-2 pt-4" role="status" aria-label="Loading daily log">
+            {["a", "b", "c", "d"].map((key) => (
+              <Skeleton key={key} className="h-7 w-full" />
+            ))}
+          </div>
+        )}
+        {!loading && rows.length === 0 && (
+          <Empty className="mt-4 flex-1 border border-dashed">
+            <EmptyHeader>
+              <EmptyDescription>{emptyText}</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
+        {!loading && rows.length > 0 && (
+          <div className="-mx-4 flex min-h-0 flex-1 flex-col">
+            <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_4rem_4rem] gap-3 border-b bg-muted/40 px-4 py-1.5 font-medium text-muted-foreground text-xs">
+              <span>Day</span>
+              <span className="sr-only">Share of the busiest day</span>
+              <span className="text-right">Requests</span>
+              <span className="text-right">Success</span>
+            </div>
+            <ul className="max-h-72 overflow-y-auto">
+              {rows.map((row) => (
+                <li
+                  key={row.day}
+                  className="grid grid-cols-[4.5rem_minmax(0,1fr)_4rem_4rem] items-center gap-3 border-b px-4 py-2 text-sm last:border-b-0"
+                >
+                  <span className="text-xs">{row.day === today ? "Today" : dayFormatter.format(row.day)}</span>
+                  <span className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                    <span
+                      className="block h-full rounded-full bg-primary"
+                      style={{ width: `${(row.requests / peak) * 100}%` }}
+                    />
+                  </span>
+                  <span className="text-right font-medium tabular-nums">{countFormatter.format(row.requests)}</span>
+                  <span
+                    className={cn(
+                      "text-right text-xs tabular-nums",
+                      row.successRate === null
+                        ? "text-muted-foreground"
+                        : toneClass[successTone(row.successRate / 100)],
+                    )}
+                  >
+                    {row.successRate === null ? "—" : `${row.successRate}%`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function ProviderCard({
+  profiles,
+  metrics,
+  loading,
+}: {
+  readonly profiles: ModelProfiles | undefined;
+  readonly metrics: ProviderMetrics | null | undefined;
+  readonly loading: boolean;
+}) {
+  const urls = [
+    ...new Set(RUN_MODEL_ROLES.map((role) => profiles?.[role]?.base_url).filter((url): url is string => Boolean(url))),
+  ];
+  const serving = (metrics?.requests_today ?? 0) > 0;
+  const calls = new Map((metrics?.by_model ?? []).map((item) => [item.label, item.requests]));
+  const total = [...calls.values()].reduce((sum, value) => sum + value, 0);
+  const roleModels = new Set(RUN_MODEL_ROLES.map((role) => profiles?.[role]?.model));
+  // One row per role, then any other model the gateway called today.
+  const rows = [
+    ...RUN_MODEL_ROLES.map((role) => ({
+      key: role,
+      label: RUN_MODEL_DETAILS[role].title.replace(" model", ""),
+      model: profiles?.[role]?.model ?? null,
+      missingKey: Boolean(profiles?.[role]) && !profiles?.[role]?.has_api_key,
+    })),
+    ...[...calls.keys()]
+      .filter((model) => !roleModels.has(model))
+      .map((model) => ({ key: model, label: "Other", model, missingKey: false })),
+  ];
+
+  return (
+    <Card className="h-full">
+      <CardHeader>
+        <CardTitle>Provider</CardTitle>
+        {!loading && urls.length > 0 && (
+          <CardDescription className="truncate font-mono text-xs" title={urls.join(", ")}>
+            {urls.join(" · ")}
+          </CardDescription>
+        )}
+        {!loading && urls.length > 0 && (
+          <CardAction>
+            <span
+              className={cn(
+                "flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium text-xs",
+                serving ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-muted text-muted-foreground",
+              )}
+            >
+              <span
+                className={cn("size-1.5 rounded-full", serving ? "bg-emerald-500" : "bg-muted-foreground")}
+                aria-hidden="true"
+              />
+              {serving ? "Serving" : "Idle today"}
+            </span>
+          </CardAction>
+        )}
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col">
+        {loading && <Skeleton role="status" aria-label="Loading provider" className="h-24 w-full" />}
+        {!loading && urls.length === 0 && (
+          <Empty className="flex-1 border border-dashed">
+            <EmptyHeader>
+              <EmptyTitle>No provider yet</EmptyTitle>
+              <EmptyDescription>Configure the Stage and Review models under Connections.</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
+        {!loading && urls.length > 0 && (
+          <div className="-mx-4">
+            <div className="flex items-center gap-3 border-y bg-muted/40 px-4 py-1.5 font-medium text-muted-foreground text-xs">
+              <span className="w-14 shrink-0">Role</span>
+              <span className="flex-1">Model</span>
+              <span>Requests today</span>
+            </div>
+            <ul>
+              {rows.map((row) => {
+                const requests = row.model ? (calls.get(row.model) ?? 0) : 0;
+                return (
+                  <li key={row.key} className="flex items-center gap-3 border-b px-4 py-2.5 text-sm last:border-b-0">
+                    <span className="w-14 shrink-0 text-muted-foreground text-xs">{row.label}</span>
+                    <span className="min-w-0 flex-1 truncate font-mono" title={row.model ?? undefined}>
+                      {row.model ?? <span className="font-sans text-muted-foreground">Not configured</span>}
+                    </span>
+                    {row.missingKey && (
+                      <span className="shrink-0 text-amber-700 text-xs dark:text-amber-400">No key</span>
+                    )}
+                    <span className="shrink-0 text-right tabular-nums">
+                      {countFormatter.format(requests)}
+                      <span className="ml-1 text-muted-foreground text-xs">
+                        {total ? `${Math.round((requests / total) * 100)}%` : "today"}
+                      </span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 export function ProviderOverview() {
   const models = useRunModelProfiles();
-  const metricsQuery = useApiQuery(adminKeys.providerMetrics(), fetchAdmin.getProviderMetrics, {
-    staleTime: 0,
-    refetchInterval: (query) => (query.state.data === null ? false : 30_000),
-  });
+  const metricsQuery = useProviderMetrics();
   const metrics = metricsQuery.data;
-  const telemetryNote = metricsQuery.isPending
-    ? "Loading provider telemetry…"
-    : metrics === null
-      ? "This backend version does not provide provider telemetry."
-      : metricsQuery.isError && !metrics
-        ? "Provider telemetry is unavailable."
-        : "No gateway observations in this window.";
-  const { daily, recent, dayStart } = chartSeries(metrics);
-  const lastMinute = recent.at(-1)?.visitors;
-  const providerLoadTabs: TrafficSourceTab[] = loadBreakdowns.map(({ value, label, key }) => {
-    const data = (metrics?.[key] ?? []).slice(0, 8).map((item) => ({
-      label: countFormatter.format(item.requests),
-      source: item.label,
-      visitors: item.requests,
-    }));
-    return { value, label, data, emptyText: data.length ? undefined : telemetryNote };
-  });
+  const note = telemetryNote(metricsQuery);
+  const metricsLoading = metricsQuery.isPending;
   const profiles = Object.values(models.data ?? {}).filter((profile) => profile !== null);
-  const endpoints = new Set(profiles.map((profile) => profile.base_url?.replace(/\/+$/, "")).filter(Boolean));
-  const indicators = [
-    { label: "Configured endpoints", value: String(endpoints.size), period: "Unique base URLs" },
-    {
-      label: "Configured model roles",
-      value: `${profiles.length} / ${RUN_MODEL_ROLES.length}`,
-      period: "Stage and Review",
-    },
-    {
-      label: "Model roles with saved keys",
-      value: String(profiles.filter((profile) => profile.has_api_key).length),
-      period: "Saved credentials",
-    },
+  const ready = profiles.filter((profile) => profile.has_api_key).length;
+  const failureRate = metrics?.failure_rate;
+  const requestsToday = metrics?.requests_today;
+
+  const kpis: (Kpi & { loading: boolean })[] = [
     {
       label: "Requests today",
-      value: metrics?.requests_today == null ? "—" : countFormatter.format(metrics.requests_today),
-      period: metrics?.requests_today == null ? "No observations" : "Observed today (UTC)",
+      value: requestsToday == null ? "—" : countFormatter.format(requestsToday),
+      caption: requestsToday == null ? "No requests yet" : "Through the gateway (UTC)",
+      tone: "default",
+      loading: metricsLoading,
     },
     {
-      label: "Average latency",
+      label: "Success rate",
+      value: failureRate == null ? "—" : `${((1 - failureRate) * 100).toFixed(1)}%`,
+      caption: failureRate == null ? "No requests yet" : "HTTP 2xx answers today",
+      tone: failureRate == null ? "default" : successTone(1 - failureRate),
+      loading: metricsLoading,
+    },
+    {
+      label: "Failed today",
       value:
-        metrics?.average_latency_ms == null
+        failureRate == null || requestsToday == null
           ? "—"
-          : `${countFormatter.format(Math.round(metrics.average_latency_ms))} ms`,
-      period: metrics?.average_latency_ms == null ? "No observations" : "Observed today (UTC)",
+          : countFormatter.format(Math.round(failureRate * requestsToday)),
+      caption: "Errors, timeouts and cuts",
+      tone: failureRate ? "rose" : "default",
+      loading: metricsLoading,
+    },
+    {
+      label: "Avg latency",
+      value: metrics?.average_latency_ms == null ? "—" : formatLatency(metrics.average_latency_ms),
+      caption: metrics?.average_latency_ms == null ? "No requests yet" : "Per request today",
+      tone: "default",
+      loading: metricsLoading,
+    },
+    {
+      label: "Model roles ready",
+      value: `${ready} / ${RUN_MODEL_ROLES.length}`,
+      caption: "Saved with a key",
+      tone: ready === RUN_MODEL_ROLES.length ? "emerald" : "amber",
+      loading: models.isPending,
     },
   ];
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      {models.data ? (
-        <AnalyticsKpiStrip
-          items={indicators.map((item) => ({ ...item, change: "", direction: "up" as const, from: "" }))}
-        />
-      ) : (
-        <ProfilesLoadState query={models} />
-      )}
-      <div className="grid grid-cols-1 items-stretch gap-4 xl:grid-cols-12">
-        <div className="min-w-0 xl:col-span-7">
-          <TrafficQuality
-            actualLabel="Observed success rate"
-            chartData={daily}
-            description="Success rate of observed gateway requests over the last 14 days (UTC)."
-            emptyText={telemetryNote}
-            showPoints
-            title="Provider reliability"
-            tooltipLabel="Success rate"
-            tooltipLabelFormatter={(day) => dateFormatter.format(dayStart + (day - 1) * DAY_MS)}
-            xDomain={[1, 14]}
-            xTicks={metrics ? reliabilityTicks : []}
-            xTickFormatter={(day) => dateFormatter.format(dayStart + (day - 1) * DAY_MS)}
-            yDomain={[0, 100]}
-          />
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1">
+        {kpis.map((kpi) => (
+          <KpiTile key={kpi.label} {...kpi} />
+        ))}
+      </div>
+      <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
+        <div className="min-w-0 lg:col-span-7">
+          <ProviderCard profiles={models.data} metrics={metrics} loading={models.isPending} />
         </div>
-        <div className="min-w-0 xl:col-span-5">
-          <RealtimeVisitors
-            breakdown={[]}
-            chartLabel="Requests"
-            data={recent}
-            emptyText={telemetryNote}
-            live={false}
-            liveLabel={metrics?.observed_from ? "Observed" : "No observations"}
-            title="Provider requests"
-            unit="requests / min"
-            value={lastMinute == null ? "—" : countFormatter.format(lastMinute)}
-            tooltipLabelFormatter={(minute) => `${minuteFormatter.format(minute)} UTC`}
-            yDomain={[0, "auto"]}
-          />
+        <div className="min-w-0 lg:col-span-5">
+          <DailyLog metrics={metrics} loading={metricsLoading} emptyText={note} />
         </div>
       </div>
-      <TopTrafficSources tabs={providerLoadTabs} title="Provider load" valueLabel="Requests" />
+      <TrafficChart metrics={metrics} loading={metricsLoading} emptyText={note} />
     </div>
   );
-}
-
-type ProbeTarget = { role: ModelRole; profile: ModelProfile };
-
-export function ConnectedProviders() {
-  const models = useRunModelProfiles();
-  const { data } = models;
-  const targets = RUN_MODEL_ROLES.flatMap((role) => {
-    const profile = data?.[role];
-    return profile?.base_url && profile.model ? [{ role, profile }] : [];
-  });
-  const test = useApiMutation(async (profiles: ProbeTarget[]) => {
-    const results = await Promise.allSettled(
-      profiles.map(({ role, profile }) =>
-        fetchAdmin.testModel(role, { base_url: profile.base_url ?? undefined, model: profile.model }),
-      ),
-    );
-    return profiles.map(({ role, profile }, index) => {
-      const result = results[index];
-      const details = result.status === "fulfilled" ? result.value.data : null;
-      return {
-        role,
-        profile,
-        ok: details?.ok ?? false,
-        latency: details?.latency_ms ?? null,
-        checkedAt: new Date().toISOString(),
-        message:
-          details?.message ??
-          (result.status === "rejected" && result.reason instanceof Error
-            ? result.reason.message
-            : "The connection test failed."),
-      };
-    });
-  });
-
-  return (
-    <SectionCard
-      title="Configured endpoints"
-      description="Saved model connections by role. Test results are shown for this page session."
-      toolbar={
-        <div className="flex xl:justify-end">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={targets.length === 0 || test.isPending}
-            onClick={() =>
-              test.mutate(targets, {
-                onSuccess: (results) => {
-                  const failures = results.filter((result) => !result.ok);
-                  if (failures.length === 0) {
-                    toast.success(
-                      results.length === 1 ? "Connection passed." : `${results.length} connections passed.`,
-                    );
-                  }
-                  for (const failure of failures) {
-                    toast.error(failure.message, { description: RUN_MODEL_DETAILS[failure.role].title });
-                  }
-                },
-              })
-            }
-          >
-            {test.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
-            {test.isPending ? "Testing connections…" : "Test all connections"}
-          </Button>
-        </div>
-      }
-    >
-      {data ? (
-        <div className="-mx-4 -mt-4 min-w-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Role</TableHead>
-                <TableHead>Base URL</TableHead>
-                <TableHead>Model</TableHead>
-                <TableHead>API key</TableHead>
-                <TableHead>Last bulk test</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {RUN_MODEL_ROLES.map((role) => {
-                const profile = data[role];
-                const result = test.data?.find(
-                  (item) =>
-                    item.role === role &&
-                    item.profile.base_url === profile?.base_url &&
-                    item.profile.model === profile?.model &&
-                    item.profile.updated_at === profile?.updated_at,
-                );
-                return (
-                  <TableRow key={role}>
-                    <TableCell className="font-medium">{RUN_MODEL_DETAILS[role].title}</TableCell>
-                    <TableCell>{profile?.base_url ?? "Not configured"}</TableCell>
-                    <TableCell>{profile?.model ?? "—"}</TableCell>
-                    <TableCell>
-                      <KeyState saved={Boolean(profile?.has_api_key)} />
-                    </TableCell>
-                    <TableCell>
-                      {result ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Badge variant={result.ok ? "secondary" : "destructive"}>
-                            {result.ok ? "Passed" : "Failed"}
-                          </Badge>
-                          <span className="text-muted-foreground text-xs">
-                            {formatJoinedDate(result.checkedAt)}
-                            {result.latency !== null && ` · ${result.latency} ms`}
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="text-muted-foreground">{profile?.base_url ? "Not tested" : "—"}</span>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
-      ) : (
-        <ProfilesLoadState query={models} />
-      )}
-    </SectionCard>
-  );
-}
-
-export function ModelCatalog() {
-  const models = useRunModelProfiles();
-  const configured = RUN_MODEL_ROLES.flatMap((role) => {
-    const profile = models.data?.[role];
-    return profile?.model ? [{ role, profile }] : [];
-  });
-
-  return (
-    <SectionCard title="Configured models" description="Model IDs saved for the Stage and Review roles.">
-      {!models.data ? (
-        <ProfilesLoadState query={models} />
-      ) : configured.length > 0 ? (
-        <div className="-mx-4 -mt-4 min-w-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Model ID</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Updated</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {configured.map(({ role, profile }) => (
-                <TableRow key={role}>
-                  <TableCell className="font-medium">{profile.model}</TableCell>
-                  <TableCell>{RUN_MODEL_DETAILS[role].title}</TableCell>
-                  <TableCell>{profile.updated_at ? formatJoinedDate(profile.updated_at) : "—"}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : (
-        <p className="text-muted-foreground text-sm">Save a Stage or Review model to see it here.</p>
-      )}
-    </SectionCard>
-  );
-}
-
-function ProfilesLoadState({ query }: { query: ReturnType<typeof useRunModelProfiles> }) {
-  if (query.isError) {
-    return (
-      <div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={query.isFetching}
-          onClick={() => void query.refetch()}
-        >
-          Retry loading model connections
-        </Button>
-      </div>
-    );
-  }
-  return <Skeleton role="status" aria-label="Loading model connections" className="h-24 w-full" />;
 }
