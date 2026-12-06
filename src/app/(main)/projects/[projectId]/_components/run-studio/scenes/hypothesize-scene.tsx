@@ -29,7 +29,7 @@ import type {
   StandingObjection,
   Tension,
 } from "@/lib/run-stream/contract";
-import type { DraftState, FeedItem, HypothesizeContent } from "@/lib/run-stream/run-state";
+import type { DraftState, HypothesizeContent } from "@/lib/run-stream/run-state";
 
 import { CitedText } from "../cite";
 import { FalsifyLine } from "../falsify-line";
@@ -42,7 +42,7 @@ import { bySeverity, FINDING_SEVERITY, findingTarget } from "./findings";
 import { LiveProposalsPane, parseHarnessCheckReason } from "./harness-live-panel";
 import { LogosHypothesisOutput, useLogosHypothesisArtifacts } from "./logos-hypothesis-artifacts";
 import { RevisionPanel } from "./revision-panel";
-import { Bone, BoneRows, DecisionLedger, FrameSlot, Pane, Placeholder, Strike } from "./scene-ui";
+import { Bone, BoneRows, FrameSlot, Pane, Placeholder, Strike } from "./scene-ui";
 import { RunningBar, ScanSweep } from "./stage-live-ui";
 import { fmt, plural, StepSummary, type SummaryTile, scrollTo, type TileState, useStep } from "./step-summary";
 
@@ -1261,7 +1261,6 @@ export function HypothesizeScene({
   tensions,
   round,
   stageKey,
-  decisions,
   live,
   step,
 }: {
@@ -1270,7 +1269,6 @@ export function HypothesizeScene({
   tensions: Tension[];
   round: number;
   stageKey: string;
-  decisions: FeedItem[];
   live: boolean;
   /** The step running now, while the run is followed live. */
   step: string | null;
@@ -1290,7 +1288,6 @@ export function HypothesizeScene({
   );
   const editing = dropMode && (live || (state.gate?.kind === "hypotheses" && stageKey === latest));
   const keepable = editing && state.gate?.kind === "hypotheses" ? (state.gate.keepable ?? []) : [];
-  const notes = decisions.filter((d) => d.stageKey === stageKey);
   const drafts = data.order.map((id) => data.drafts[id]);
   const set = drafts.filter((d) => d.selected);
   const settled = new Set(drafts.flatMap((d) => d.hypothesis.tension_ids ?? []));
@@ -1438,7 +1435,6 @@ export function HypothesizeScene({
           </FrameSlot>
         )}
         {live && <LiveProposalsPane proposals={data.proposals} live={live} />}
-        <DecisionLedger items={notes} />
       </div>
     );
   }
@@ -1713,7 +1709,6 @@ export function HypothesizeScene({
           </div>
         )}
       </div>
-      <DecisionLedger items={notes} />
       <AgentCursor
         agent={live ? agent : null}
         container={scene}

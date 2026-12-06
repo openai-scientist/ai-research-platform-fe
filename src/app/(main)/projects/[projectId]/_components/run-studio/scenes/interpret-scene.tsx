@@ -7,7 +7,7 @@ import { AlertTriangle, CircleCheck, Flag, X } from "lucide-react";
 import { motion } from "motion/react";
 
 import type { Falsifier, RecordedResult, Verdict } from "@/lib/run-stream/contract";
-import type { FeedItem, InterpretContent } from "@/lib/run-stream/run-state";
+import type { InterpretContent } from "@/lib/run-stream/run-state";
 import { signed } from "@/lib/run-stream/selectors";
 
 import { wrongSpans } from "../falsify-line";
@@ -15,7 +15,7 @@ import { DECISION_LABEL, ForkDiagram } from "../fork-diagram";
 import { AgentCursor, VerdictBadge } from "../run-bits";
 import { VERDICT } from "../run-meta";
 import { useReveal } from "../workspace-context";
-import { Pane, Placeholder, SceneNote } from "./scene-ui";
+import { Pane, Placeholder } from "./scene-ui";
 
 /** A point estimate with its 95% range on a shared scale from −4 to +9, over the zone that would prove it wrong. */
 export function IntervalPlot({
@@ -101,23 +101,10 @@ export function IntervalPlot({
   );
 }
 
-export function InterpretScene({
-  data,
-  round,
-  stageKey,
-  decisions,
-  live,
-}: {
-  data: InterpretContent;
-  round: number;
-  stageKey: string;
-  decisions: FeedItem[];
-  live: boolean;
-}) {
+export function InterpretScene({ data, round, live }: { data: InterpretContent; round: number; live: boolean }) {
   const scene = useRef<HTMLDivElement>(null);
   const decideRef = useRef<HTMLDivElement>(null);
   useReveal(decideRef, Boolean(data.recommendation), live);
-  const notes = decisions.filter((d) => d.stageKey === stageKey);
   const lastRow = data.rows[data.rows.length - 1];
   const checked = data.rows.filter((r) => r.checked).length;
   const verdicts = data.rows.filter((r) => r.verdict).length;
@@ -256,15 +243,6 @@ export function InterpretScene({
           <Placeholder icon={<Flag className="size-3.5" />}>The PI decides what happens next</Placeholder>
         )}
       </div>
-      {notes.map((n) => (
-        <SceneNote
-          key={n.seq}
-          actor={n.actor}
-          title={n.actor === "you" ? "Your decision" : "PI decision"}
-          text={n.text}
-          note={n.note}
-        />
-      ))}
       <AgentCursor
         agent={live ? role : null}
         container={scene}

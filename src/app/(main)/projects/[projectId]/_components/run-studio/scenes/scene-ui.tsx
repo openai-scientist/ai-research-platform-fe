@@ -3,14 +3,9 @@
 import { type ReactNode, useEffect, useState } from "react";
 
 import { cn } from "cn";
-import { CircleCheck, CornerDownRight, type LucideIcon, Undo2 } from "lucide-react";
 import { motion } from "motion/react";
 
-import type { AgentRole } from "@/lib/run-stream/contract";
-import type { FeedItem } from "@/lib/run-stream/run-state";
-
 import { Caret } from "../run-bits";
-import { AGENTS } from "../run-meta";
 import { useBusy } from "../workspace-context";
 
 export function Pane({
@@ -63,122 +58,6 @@ export function Placeholder({
       {children}
     </div>
   );
-}
-
-/** A decision or note left in the scene, by you or by an agent. */
-export function SceneNote({
-  actor,
-  title,
-  text,
-  note,
-}: {
-  actor: AgentRole | "you";
-  title: string;
-  text: string;
-  note?: string;
-}) {
-  const who = actor === "you" ? "You" : (AGENTS[actor]?.name ?? actor);
-  const { Icon, tone } = decisionMark(text);
-  // "Approved the hypotheses." reads on from the name: "You approved the hypotheses."
-  const verb = /^[A-Z][a-z]+ed\b/.test(text);
-  return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      aria-label={title}
-      className="flex max-w-2xl items-start gap-2 border-t pt-2.5 text-muted-foreground text-sm"
-    >
-      <Icon className={cn("mt-0.5 size-4 shrink-0", tone)} aria-hidden />
-      <div className="min-w-0">
-        <p>
-          <span className="font-medium text-foreground">{who}</span>
-          {verb ? ` ${text.charAt(0).toLowerCase()}${text.slice(1)}` : ` · ${text}`}
-        </p>
-        {note && <p className="mt-1 border-l-2 pl-2 text-xs italic">“{note}”</p>}
-      </div>
-    </motion.div>
-  );
-}
-
-/** "Selected “answer” for “question”." split in two; null for any other record. */
-function selectedParts(text: string): { answer: string; question: string } | null {
-  const m = /^Selected “([^”]+)” for “([\s\S]+)”\.?$/.exec(text.trim());
-  return m ? { answer: m[1], question: m[2] } : null;
-}
-
-/** The first sentence of a question, without its "Decision:" lead, cut to a line. */
-function shortQuestion(question: string): string {
-  const plain = question.replace(/^Decision:\s*/, "").trim();
-  const first = /^[\s\S]+?[.?](?=\s|$)/.exec(plain)?.[0] ?? plain;
-  return first.length > 150 ? `${first.slice(0, 147).trimEnd()}…` : first;
-}
-
-/** The decisions of one stage as one compact table: what was asked, what was answered, the note. */
-export function DecisionLedger({
-  items,
-  title = "Your decisions in this stage",
-}: {
-  items: FeedItem[];
-  title?: string;
-}) {
-  if (!items.length) return null;
-  return (
-    <section aria-label={title} className="flex flex-col gap-2">
-      <header className="flex items-baseline gap-2">
-        <h3 className="font-semibold text-foreground text-sm">{title}</h3>
-        <span className="text-muted-foreground text-xs tabular-nums">{items.length}</span>
-      </header>
-      <ol className="divide-y overflow-hidden rounded-xl bg-card ring-1 ring-foreground/12">
-        {items.map((item, i) => {
-          const parts = selectedParts(item.text);
-          const verb = /^(Approved|Accepted|Asked)\b/.exec(item.text)?.[1];
-          const question = parts ? shortQuestion(parts.question) : item.text;
-          const answer =
-            parts?.answer.replace(/\s*\(recommended\)$/i, "") ??
-            (verb === "Asked" ? "Sent back" : verb ? "Approved" : null);
-          const changed = item.option === "change" || verb === "Asked";
-          const who = item.actor === "you" ? null : (AGENTS[item.actor]?.name ?? item.actor);
-          return (
-            <li
-              key={item.seq}
-              className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2 px-3 py-2.5 sm:grid-cols-[1.5rem_minmax(0,1fr)_auto]"
-            >
-              <span className="pt-0.5 text-muted-foreground text-xs tabular-nums">{i + 1}</span>
-              <p className="min-w-0 text-foreground text-sm leading-snug">
-                {who && <span className="mr-1.5 font-semibold">{who} ·</span>}
-                {question}
-              </p>
-              {answer && (
-                <span
-                  className={cn(
-                    "col-start-2 mt-1.5 inline-flex h-6 w-fit max-w-full items-center truncate rounded-md px-2 font-semibold text-xs sm:col-start-3 sm:mt-0",
-                    changed
-                      ? "bg-amber-100 text-amber-900 dark:bg-amber-400/20 dark:text-amber-100"
-                      : "bg-emerald-100 text-emerald-900 dark:bg-emerald-400/20 dark:text-emerald-100",
-                  )}
-                >
-                  {answer}
-                </span>
-              )}
-              {item.note && (
-                <p className="col-start-2 mt-1 text-muted-foreground text-xs leading-snug sm:col-end-4">
-                  <span className="font-medium text-foreground">Your note:</span> {item.note}
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-    </section>
-  );
-}
-
-/** Approving goes on; asking again goes back; anything else is a plain record. */
-function decisionMark(text: string): { Icon: LucideIcon; tone: string } {
-  if (text.startsWith("Approved") || text.startsWith("Accepted"))
-    return { Icon: CircleCheck, tone: "text-emerald-700 dark:text-emerald-400" };
-  if (text.startsWith("Asked")) return { Icon: Undo2, tone: "text-amber-700 dark:text-amber-400" };
-  return { Icon: CornerDownRight, tone: "text-muted-foreground" };
 }
 
 /** Remember texts already typed in this tab so revisiting a step shows them whole instead of retyping. */
