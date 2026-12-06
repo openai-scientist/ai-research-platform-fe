@@ -179,6 +179,8 @@ function designActivityEvent(event: PipelineEnvelope): PipelineEnvelope {
         action: event.payload.action,
         gate_id: event.payload.gate_id,
         option_id: event.payload.option_id,
+        // the researcher's own words with the answer, shown back beside the question
+        text: event.payload.text,
       };
       break;
     case "experiment_design.item":
@@ -226,6 +228,7 @@ const EXECUTION_ACTIVITY_EVENTS = new Set([
   "run.gate_opened",
   "run.gate_closed",
   "decision.recorded",
+  "attention.required",
   "artifact.delivered",
   "execution.progress",
   "execution.unsealed",
@@ -302,6 +305,17 @@ function executionActivityEvent(event: PipelineEnvelope): PipelineEnvelope {
         action: safeString(payload.action),
         gate_id: safeString(payload.gate_id),
         option_id: safeString(payload.option_id),
+        text: safeString(payload.text),
+      });
+      break;
+    case "attention.required":
+      // a stage outcome that names where to send the stage back, with the sentence that says why
+      safePayload = compactPayload({
+        stage_run_id: safeString(payload.stage_run_id),
+        kind: safeString(payload.kind),
+        reason: safeString(payload.reason),
+        text: safeString(payload.text),
+        target_stage_key: safeString(payload.target_stage_key),
       });
       break;
     case "artifact.delivered":

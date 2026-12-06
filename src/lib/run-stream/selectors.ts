@@ -112,11 +112,4 @@ export function stageTitle(stage: PlannedStage) {
   return `${stage.title}${stage.round ? ` · R${stage.round}` : ""}`;
 }
 
-/** Label for the Popper pipeline stages a screen covers, such as `Stages 03–04`. */
-export function pipelineLabel(stages: number[] | undefined) {
-  if (!stages?.length) return null;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return stages.length === 1 ? `Stage ${pad(stages[0])}` : `Stages ${pad(stages[0])}–${pad(stages[stages.length - 1])}`;
-}
-
 export const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`;

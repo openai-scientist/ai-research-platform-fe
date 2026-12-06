@@ -39,6 +39,7 @@ function beat(event: RunEvent): number {
     // Typed out one at a time, at 220 characters a second.
     case "review.finding":
       return 1250;
+    case "search.protocol":
     case "search.strategy":
     case "search.query":
     case "search.sources":
@@ -64,6 +65,7 @@ function beat(event: RunEvent): number {
     case "canvas.piece":
       return 950;
     case "screen.eligibility":
+    case "screen.flow":
     case "search.progress":
     case "screen.progress":
     case "read.progress":

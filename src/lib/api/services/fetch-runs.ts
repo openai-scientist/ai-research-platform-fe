@@ -248,6 +248,19 @@ export const fetchRuns = {
     );
     return response.data;
   },
+  /** Send a completed stage back to an earlier stage, which starts a new round there. */
+  sendBackStage: async (
+    projectId: string,
+    runId: string,
+    stageRunId: string,
+    body: { target_stage_key: string; note?: string },
+  ): Promise<ApiResult<{ stage_run_id: string; new_stage_run_id: string | null }>> => {
+    const response = await apiService.post<ApiResult<{ stage_run_id: string; new_stage_run_id: string | null }>>(
+      `${runPath(projectId, runId)}/stages/${encodeURIComponent(stageRunId)}/send-back`,
+      body,
+    );
+    return response.data;
+  },
   getConsultations: async (
     projectId: string,
     runId: string,

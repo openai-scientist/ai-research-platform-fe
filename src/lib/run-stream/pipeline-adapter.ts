@@ -6,6 +6,8 @@
 
 import type {
   AgentRole,
+  CertaintyCheckRow,
+  FindingsCheckRow,
   Gate,
   GateAnswer,
   GateKind,
@@ -14,11 +16,13 @@ import type {
   LiveProposal,
   PiAdvice,
   PlannedStage,
+  ResearcherCheck,
   ReviewFinding,
   ReviewMode,
   RoundKind,
   RunEvent,
   RunStage,
+  ScreeningCheckRow,
   SearchProgress,
   StagePlan,
   StagePlanStep,
@@ -411,6 +415,7 @@ const CONTENT = new Set([
   "problem.subquestion",
   "problem.risk",
   "topic.evaluated",
+  "search.protocol",
   "search.strategy",
   "search.query",
   "search.sources",
@@ -420,6 +425,7 @@ const CONTENT = new Set([
   "literature.collected",
   "screen.criteria",
   "screen.eligibility",
+  "screen.flow",
   "screen.scored",
   "screen.rejected",
   "screen.kept",
@@ -440,6 +446,34 @@ const CONTENT = new Set([
   "map.edge",
   "canvas.piece",
 ]);
+
+/** The rows of a check of the review a question carries as data, or undefined for any other question. */
+function researcherCheck(raw: unknown): ResearcherCheck | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const data = raw as Record<string, unknown>;
+  const key = typeof data.key === "string" ? data.key : "";
+  const rows = Array.isArray(data.rows)
+    ? data.rows.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
+    : [];
+  if (!key || !rows.length) return undefined;
+  const ok = rows.every((row) => typeof row.id === "string");
+  if (!ok) return undefined;
+  switch (data.check) {
+    case "screening":
+      return { check: "screening", key, rows: rows as unknown as ScreeningCheckRow[] };
+    case "findings":
+      return { check: "findings", key, rows: rows as unknown as FindingsCheckRow[] };
+    case "certainty":
+      return {
+        check: "certainty",
+        key,
+        rows: rows as unknown as CertaintyCheckRow[],
+        noteNeeded: data.note_needed === true,
+      };
+    default:
+      return undefined;
+  }
+}
 
 /** Withdraws the content of one scope: the engine is doing that work again. */
 const RESET = "content.reset";
@@ -792,6 +826,16 @@ const HARNESS_TOOLS: Record<string, HarnessToolMeta> = {
   contract_status: { actor: "code", title: "Checked stage readiness" },
 };
 
+/** Tools an agent calls to read what is recorded: the agent of the step is the one reading, though code
+ * serves the read with no model. */
+const READ_TOOLS = new Set([
+  "project_brief",
+  "dictionary_columns",
+  "project_records",
+  "read_object",
+  "contract_status",
+]);
+
 const HARNESS_WORKFLOW_EVENTS = new Set([
   "hypothesis.screen.eligibility",
   "hypothesis.screen_progress",
@@ -1048,37 +1092,37 @@ export class PipelineAdapter {
           if (screen.stage === "search")
             return {
               ...screen,
-              title: "Plan & search literature",
+              title: "Search the literature",
               reads: this.hasScope ? screen.reads : ["Reviewed Data Card"],
-              purpose:
-                "Librarian translates the Reviewed Data Card's roles, columns, and limits into academic PECO concepts, English synonyms, and eligibility rules, locks the search protocol, and queries scholarly databases.",
+              purpose: `The Librarian turns your question into a search plan: the words to search and the rules a paper must meet. ${this.run.mode === "light" ? "Once you approve it, code" : "Code then"} sends every search string to the scholarly databases and merges papers found twice.`,
             };
           if (screen.stage === "screen")
             return {
               ...screen,
               reads: this.hasScope ? screen.reads : ["Search protocol", "Candidate list"],
               purpose:
-                "The screening protocol evaluates candidate eligibility; each reported decision shows its single score and reason.",
+                "Each paper found is checked against the plan's rules from its title and abstract. The ones that study your question are kept, each with the reason.",
               steps: ["eligibility"],
             };
           if (screen.stage === "read")
             return {
               ...screen,
-              purpose: "Review the literature and evidence made available by the current stage.",
+              purpose:
+                "Each kept paper is read and turned into a card: the problem, the method, the data and what it found, with the quotes behind them.",
               steps: ["read"],
             };
           if (screen.stage === "synthesize")
             return {
               ...screen,
               reads: this.hasScope ? screen.reads : ["Knowledge cards", "Reviewed Data Card"],
-              purpose: "The engine identifies candidate gaps and emits their priority ranking.",
+              purpose:
+                "The cards are laid side by side for each question your data can answer, to see where studies agree, disagree or say nothing. Those gaps are ranked.",
               steps: ["rank", ...(this.run.mode === "light" ? ["gap_choice"] : [])],
             };
           if (screen.stage === "hypothesize")
             return {
               ...screen,
-              purpose:
-                "The Hypothesis stage develops and reviews hypotheses from literature gaps, then publishes its stage outcome.",
+              purpose: `The Theorist turns the gaps into testable hypotheses: the claim, why it is new, why it should hold and the result that would prove it wrong.${this.run.mode === "light" ? " You choose which go on." : ""}`,
               steps: [
                 "develop",
                 ...(this.run.mode === "light" ? ["hypothesis_choice"] : []),
@@ -1256,6 +1300,29 @@ export class PipelineAdapter {
     for (const entry of this.harnessChecks.values()) {
       if (entry.stage === next.stage) this.emit("harness.check", { item: entry.item }, undefined, next.key);
     }
+    if (next.stage === "hypothesize" && this.early.length) {
+      const held = this.early;
+      this.early = [];
+      for (const [kind, payload] of held) this.content(kind, payload);
+    }
+  }
+
+  /**
+   * Hypotheses the engine drafted from the question while the literature was still being searched, screened or read.
+   * They wait for the hypotheses screen: the run is still where its work is, and the steps between are not done.
+   */
+  private early: [string, Record<string, unknown>][] = [];
+
+  /**
+   * The harness has one step, so a tool call or a piece of content is what moves the run. A hypothesis an agent drafts
+   * before the papers are read does not: the run stays where the literature work is.
+   */
+  private beforeItsTime(stage: string) {
+    return (
+      stage === "hypothesize" &&
+      this.currentWorkflow &&
+      ["scope", "search", "screen", "read"].includes(this.screen?.stage ?? "")
+    );
   }
 
   /** Starts a step of this screen, unless the run is already past it. */
@@ -1345,6 +1412,10 @@ export class PipelineAdapter {
     if (this.currentWorkflow && (scope === "stage-09" || kind.startsWith("map.") || kind === "canvas.piece"))
       this.enableMap();
     const stage = SCOPE_SCREEN[scope];
+    if (stage && this.beforeItsTime(stage)) {
+      this.early.push([kind, payload]);
+      return;
+    }
     if (stage) this.goTo(this.keyOf(stage));
     const target = stage ? this.keyOf(stage) : this.screen?.key;
     const actor = this.actorOf(kind, payload);
@@ -1637,13 +1708,14 @@ export class PipelineAdapter {
   private agentTool(payload: Record<string, unknown>) {
     const tool = String(payload.tool ?? "");
     if (!tool) return;
-    const meta = HARNESS_TOOLS[tool] ?? { actor: "librarian" as AgentRole, title: humanSlug(tool) };
+    const found = HARNESS_TOOLS[tool] ?? { actor: "librarian" as AgentRole, title: humanSlug(tool) };
+    const meta = READ_TOOLS.has(tool) ? { ...found, actor: this.stepActor() } : found;
     const args = parseToolArgs(payload.args);
     const ok = payload.ok !== false;
     const turn = typeof payload.turn === "number" ? payload.turn : undefined;
     const durationMs = typeof payload.ms === "number" ? payload.ms : undefined;
 
-    if (meta.stage) {
+    if (meta.stage && !this.beforeItsTime(meta.stage)) {
       const destination = this.keyOf(meta.stage);
       this.goTo(destination);
       if (meta.step && this.screen?.key === destination) this.openStep(meta.step);
@@ -1696,14 +1768,19 @@ export class PipelineAdapter {
     if (meta.milestone) this.recordFeed(line, meta.actor);
   }
 
+  /** The agent of the step the run is in. */
+  private stepActor(): AgentRole {
+    return this.step ? STEPS[this.step].actor : "librarian";
+  }
+
   private agentTurn(payload: Record<string, unknown>) {
     if (!this.screen) return;
     const turn = Number(payload.turn ?? 0);
     if (!turn) return;
     const tools = Array.isArray(payload.tools) ? payload.tools.filter((t): t is string => typeof t === "string") : [];
     const lastTool = tools.at(-1);
-    const meta = lastTool ? HARNESS_TOOLS[lastTool] : undefined;
-    const actor = meta?.actor ?? (this.step ? STEPS[this.step].actor : "librarian");
+    const meta = lastTool && !READ_TOOLS.has(lastTool) ? HARNESS_TOOLS[lastTool] : undefined;
+    const actor = meta?.actor ?? this.stepActor();
     const summary = this.at?.summary?.trim() || `Turn ${turn} finished; reviewing results and choosing the next step.`;
     this.say(summary, actor);
   }
@@ -1796,6 +1873,9 @@ export class PipelineAdapter {
       case "run.step_changed":
         if (type === "run.step_changed" && this.screen?.stage === "hypothesize") break;
         this.failedReview = false;
+        // the choice of the set is asked on the hypotheses screen, with the hypotheses held there until now
+        if (type === "run.gate_opened" && payload.action === "hypothesis.select_set" && this.currentWorkflow)
+          this.goTo(this.keyOf("hypothesize"));
         if (type === "run.gate_opened") this.openGate(payload, stageKey, stepKey);
         break;
       case "run.phase_changed":
@@ -1906,6 +1986,8 @@ export class PipelineAdapter {
     };
     if (kind === "stage_outcome" && this.gate?.engineKind === "stage_outcome")
       this.emit("gate.opened", { gate: this.stageOutcomeGate(this.gate.id) }, "pi");
+    else if (kind === "stage_outcome" && this.gate?.kind === "accept")
+      this.emit("gate.opened", { gate: this.acceptGate(this.gate.id) }, "pi");
   }
 
   private openCharter(id: string, failed: boolean) {
@@ -2038,9 +2120,13 @@ export class PipelineAdapter {
           id,
           label,
           description,
-          leads_to: String(option.leads_to ?? "The Hypothesis stage applies this choice."),
+          // the stage names what an option leads to; a line that says the same for every option is left out
+          leads_to: String(option.leads_to ?? ""),
           confirm_label: String(option.confirm_label ?? label),
-          ...((option.recommended ?? (previous?.recommended || id === defaultOption)) ? { recommended: true } : {}),
+          // a sealed ask defaults to typing an answer, which recommends nothing
+          ...((option.recommended ?? (previous?.recommended || (id === defaultOption && id !== "other")))
+            ? { recommended: true }
+            : {}),
           ...(option.disabled ? { disabled: true } : {}),
         };
       })
@@ -2062,7 +2148,14 @@ export class PipelineAdapter {
       if (candidate.length <= 120) return candidate;
       return `${candidate.slice(0, 117).replace(/\s+\S*$/, "")}…`;
     };
-    const headerTitle = rawHeader ? deriveShortTitle(rawHeader) : deriveShortTitle(prompt);
+    const check = researcherCheck(payload.data);
+    // a check's topic label is one word; its first sentence says what to check
+    const headerTitle =
+      payload.action === "hypothesis.select_set"
+        ? "Choose the hypotheses for experiment design"
+        : rawHeader && !check
+          ? deriveShortTitle(rawHeader)
+          : deriveShortTitle(prompt);
     const why = String(
       payload.why ?? pending?.why ?? "The Hypothesis stage requested this decision before it can continue.",
     );
@@ -2075,11 +2168,15 @@ export class PipelineAdapter {
       options,
       stop_index: 0,
       stop_total: 0,
+      ...(check ? { check } : {}),
+      ...(typeof payload.action === "string" && payload.action ? { action: payload.action } : {}),
     };
   }
 
   private openStageOutcomeGate(payload: Record<string, unknown>) {
-    if (!this.stageRun) return;
+    // A run without a workflow already opened its accept stop when the stage completed; the PI's
+    // consultation about that outcome is the same stop, and its advice is added to it.
+    if (!this.stageRun || this.gate?.kind === "accept") return;
     const id = String(payload.consultation_id ?? `stage-outcome-${this.stageRun}`);
     this.goTo(this.keyOf("hypothesize"));
     this.openStep("stage_outcome");

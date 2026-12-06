@@ -231,6 +231,37 @@ export interface SearchQuery {
   text: string;
 }
 
+/** One exposure or outcome of the review protocol: the label shown, the dataset columns that measure it and the
+ * English words searched for it. */
+export interface ProtocolConcept {
+  key: string;
+  label: string;
+  columns: string[];
+  terms: string[];
+}
+
+/** One version of the review protocol, sent when it is written and again when it is locked. */
+export interface SearchProtocol {
+  version: number;
+  locked: boolean;
+  question: string;
+  /** The kind of person a paper must study: the only part of the population that excludes a paper. */
+  kind_of_person: string;
+  /** Where the researcher's own rows sit; a comment that never excludes a paper. */
+  stratum: string;
+  comparator: string;
+  exposures: ProtocolConcept[];
+  outcomes: ProtocolConcept[];
+  inclusion: string[];
+  exclusion: string[];
+  year_min: number;
+  sources: string[];
+  search_strings: string[];
+  lenses: { string: string; cell: string; why: string }[];
+  amendment_reason: string;
+  stop_rule?: { min_studies_per_cell?: number; max_rounds?: number } | null;
+}
+
 export interface LiteratureSource {
   id: string;
   name: string;
@@ -269,6 +300,30 @@ export interface ScreenEligibility {
   reason?: string | null;
   review_round?: number;
   protocol_version?: string;
+  /** `researcher` when the final decision is the person's own, made at a screening check. */
+  by?: string;
+}
+
+/** The PRISMA 2020 counts of the screening so far and how well the two screeners agree. */
+export interface ScreenFlow {
+  identified: number;
+  duplicates_removed: number;
+  screened: number;
+  not_screened: number;
+  included: number;
+  excluded: number;
+  excluded_by_reason: Record<string, number>;
+  title_only?: number;
+  excluded_by_researcher?: number;
+  included_by_researcher?: number;
+  /** Screening decisions the person was shown at a check and answered, reversed or not. */
+  checked_by_researcher?: number;
+  kappa?: number | null;
+  kappa_target?: number | null;
+  /** Screeners per paper: 1 in a brief, 2 in a systematic review. */
+  screeners: number;
+  dual_screened: number;
+  disagreements: number;
 }
 
 export interface ScreenProgress {
@@ -375,6 +430,14 @@ export interface KnowledgeCard {
    * before quotes existed and on the scripted run.
    */
   quotes?: Partial<Record<CardField, string[]>>;
+  /** `abstract` when only the title and abstract were read, `full_text` when the paper's sections were. */
+  evidence_scope?: string | null;
+  /** What the reading was for (`cell`, `mechanism`, `rival`, `method`, `hypothesis`) and why, in the agent's words. */
+  read_for_kind?: string;
+  read_for?: string;
+  /** The person's check of the findings against the paper: `confirmed` or `set_aside`; missing while unchecked. */
+  check?: string;
+  check_note?: string;
 }
 
 export interface Cluster {
@@ -382,6 +445,14 @@ export interface Cluster {
   title: string;
   claim: string;
   card_ids: string[];
+  /** The evidence map cell it is (`exposure x outcome`). */
+  cell?: string;
+  /** How sure the field is, at most: `high`, `moderate`, `low` or `very_low`. */
+  certainty?: string | null;
+  /** Each reason that lowered it. */
+  certainty_reasons?: string[];
+  /** The reasons the person judged not serious, with their note. */
+  lifted?: { reason: string; note: string }[];
 }
 
 /** Cards that bear on no school of thought, left out of the clusters with the reason. */
@@ -410,6 +481,8 @@ export interface Gap {
   text: string;
   /** Cards whose limitations point to it. */
   from: string[];
+  /** The evidence map cell it is in (`exposure x outcome`). */
+  cell?: string;
 }
 
 /** A gap ranked as a research opportunity. Priority 1 is pursued first. */
@@ -537,6 +610,8 @@ export interface Hypothesis {
   caveats?: StandingObjection[];
   /** Why the reviewer kept it, although the debate had set it aside. */
   kept_by_reviewer?: string;
+  /** The evidence map cell it tests (`exposure x outcome`), linking it to its gap and cards. */
+  cell?: string;
 }
 
 /** How much a review finding holds the hypotheses back. */
@@ -718,7 +793,56 @@ export interface Gate {
   advice?: PiAdvice;
   /** What the independent reviewer found, which the person may send back to be fixed (`hypotheses` gates). */
   review?: { findings: ReviewFinding[]; hypotheses: { id: string; label: string }[] };
+  /** A check of the review the person marks row by row: the marked ids go back with the answer. */
+  check?: ResearcherCheck;
+  /** What the question decides, as the engine names it (`hypothesis.select_set`). */
+  action?: string;
 }
+
+/** One screening decision shown at a screening check. */
+export interface ScreeningCheckRow {
+  id: string;
+  title: string;
+  citation: string;
+  year?: number | null;
+  abstract?: string;
+  kept: boolean;
+  /** Why it was left out (`wrong_outcome`), empty when kept. */
+  reason: string;
+  /** Why it was kept, in the screener's words. */
+  purpose?: string;
+  /** The screener's confidence in its own decision, 0 to 1. */
+  sure: number;
+  /** Why it is shown: the screeners disagreed, or it is in the pilot sample. */
+  why: "disagreement" | "pilot";
+  screeners: { who: string; kept: boolean; reason: string }[];
+}
+
+/** One card's findings shown at a findings check, each with the quote it rests on. */
+export interface FindingsCheckRow {
+  id: string;
+  title: string;
+  citation: string;
+  scope: string;
+  findings: { text: string; quote: string }[];
+}
+
+/** One reason that lowered a cell's certainty, shown at a certainty check. */
+export interface CertaintyCheckRow {
+  id: string;
+  cell: string;
+  exposure: string;
+  outcome: string;
+  certainty?: string | null;
+  studies: number;
+  domain: string;
+  reason: string;
+}
+
+export type ResearcherCheck =
+  | { check: "screening"; key: string; rows: ScreeningCheckRow[] }
+  | { check: "findings"; key: string; rows: FindingsCheckRow[] }
+  | { check: "certainty"; key: string; rows: CertaintyCheckRow[]; noteNeeded: boolean };
 
 /** The PI's advice at a stop: what it would do, how sure it is, and why. */
 export interface PiAdvice {
@@ -744,6 +868,8 @@ export interface GateAnswer {
   findings?: string[];
   /** Findings the person wrote, sent back with the reviewer's. */
   own?: OwnFinding[];
+  /** The rows the person marked at a check of the review, under the key the check names. */
+  checked?: { key: string; ids: string[] };
 }
 
 /** A finding the person writes at a hypotheses gate. */
@@ -913,6 +1039,7 @@ export type RunEvent =
       }
     >
   // search: stages 3 and 4
+  | EventBase<"search.protocol", SearchProtocol>
   | EventBase<"search.strategy", { strategy: SearchStrategy }>
   | EventBase<"search.query", { query: SearchQuery }>
   | EventBase<"search.sources", { sources: LiteratureSource[]; delay_ms: number }>
@@ -972,6 +1099,7 @@ export type RunEvent =
   | EventBase<"screen.planned", { to_screen: number; set_aside: number }>
   | EventBase<"screen.scored", { points: ScreenPoint[] }>
   | EventBase<"screen.eligibility", ScreenEligibility>
+  | EventBase<"screen.flow", ScreenFlow>
   | EventBase<"screen.progress", ScreenProgress>
   | EventBase<"screen.rejected", { paper: RejectedPaper }>
   | EventBase<"screen.kept", { paper: ShortlistPaper }>

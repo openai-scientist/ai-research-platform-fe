@@ -469,9 +469,17 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
           status: string(payload.status),
         }
       : undefined,
-    source: ["dataset.assumption", "decision.recorded", "run.gate_opened", "run.gate_closed", "dataset.scan"].includes(
-      type,
-    )
+    // an action and a tool call keep their event: the debate shows the proposal, the reason, the answer and what an
+    // agent is reading or doing now as recorded
+    source: [
+      "dataset.action",
+      "dataset.agent.tool",
+      "dataset.assumption",
+      "decision.recorded",
+      "run.gate_opened",
+      "run.gate_closed",
+      "dataset.scan",
+    ].includes(type)
       ? event
       : undefined,
   };
@@ -556,8 +564,12 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
     case "dataset.agent.turn":
     case "dataset.agent.call":
     case "dataset.agent.tool":
-    case "dataset.agent.tool.failed":
-      return next;
+    case "dataset.agent.tool.failed": {
+      // the stage's work agents ("repair-<part>") are the roles screen at work, whatever object a call reads
+      if (!string(payload.agent)?.startsWith("repair-")) return next;
+      const current = advanceScreen(next.current, "roles");
+      return { ...next, current, startedScreens: { ...next.startedScreens, roles: true } };
+    }
     case "dataset.inbox_item":
       return {
         ...next,
@@ -573,7 +585,9 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
         ],
       };
     case "run.gate_opened": {
-      const opened = readDatasetGate(payload, screen, event.step_key ?? undefined);
+      // A question waits where the run is: one raised about intake data while the agents already work on
+      // the roles is asked on the roles screen, so the run never steps back to a screen it has left.
+      const opened = readDatasetGate(payload, advanceScreen(next.current, screen), event.step_key ?? undefined);
       if (!opened) return next;
       const inbox = next.inbox.findLast(
         (item) => item.question === opened.prompt || (item.action && item.action === opened.action),
@@ -708,6 +722,11 @@ export function applyDatasetEvent(state: DatasetState, event: PipelineEnvelope):
           findings: number(payload.findings),
           blocking: number(payload.blocking),
           ms: number(payload.ms),
+          // a finished review passes when none of its points blocks the handoff
+          passed:
+            payload.review_complete === true && number(payload.blocking) !== undefined
+              ? number(payload.blocking) === 0
+              : next.review?.passed,
         },
       };
     case "run.published":

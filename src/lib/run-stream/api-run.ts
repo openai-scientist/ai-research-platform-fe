@@ -273,6 +273,7 @@ export class ApiRun implements RunCommands {
     const params = {
       ...(answer.dropped?.length ? { dropped: answer.dropped } : {}),
       ...(answer.kept?.length ? { kept: answer.kept } : {}),
+      ...(answer.checked ? { [answer.checked.key]: answer.checked.ids } : {}),
     };
     await fetchRuns.answerStageGate(this.projectId, this.runId, route.stageRunId, gateId, {
       ...(route.kind === "artifact_review"

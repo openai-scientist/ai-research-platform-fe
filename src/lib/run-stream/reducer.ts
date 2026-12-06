@@ -242,6 +242,11 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
       }
 
       // ---------- search ----------
+      case "search.protocol": {
+        const c = content(state, event, "search");
+        if (c) c.protocol = { ...event.payload };
+        break;
+      }
       case "search.strategy": {
         const c = content(state, event, "search");
         if (c) upsert(c.strategies, event.payload.strategy);
@@ -367,7 +372,16 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
       }
       case "screen.eligibility": {
         const c = content(state, event, "screen");
-        if (c) upsert(c.eligibility, event.payload);
+        if (!c) break;
+        upsert(c.eligibility, event.payload);
+        // a decision the person reversed takes the paper off the other list
+        if (event.payload.included) c.rejected = c.rejected.filter((p) => p.id !== event.payload.id);
+        else c.kept = c.kept.filter((p) => p.id !== event.payload.id);
+        break;
+      }
+      case "screen.flow": {
+        const c = content(state, event, "screen");
+        if (c) c.flow = { ...event.payload };
         break;
       }
       case "screen.progress": {
@@ -810,6 +824,8 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
           selection?: Gate["selection"];
           review?: Gate["review"];
           advice?: Gate["advice"];
+          check?: Gate["check"];
+          action?: string;
         };
         const raw = payload.gate ?? (payload.gate_id ? payload : null);
         if (raw) {
@@ -848,6 +864,9 @@ export function applyRunEvent(previous: RunState, event: RunEvent): RunState {
             ...(Array.isArray(raw.selection) ? { selection: raw.selection } : {}),
             ...(raw.review ? { review: raw.review } : {}),
             ...(raw.advice ? { advice: raw.advice } : {}),
+            // A check the person answers row by row (screening, findings, certainty).
+            ...(raw.check ? { check: raw.check } : {}),
+            ...(raw.action ? { action: raw.action } : {}),
           };
         }
         break;

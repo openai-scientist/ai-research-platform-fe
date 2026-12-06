@@ -44,10 +44,12 @@ import type {
   RunLifecycle,
   ScopeRisk,
   ScreenEligibility,
+  ScreenFlow,
   ScreenPoint,
   ScreenProgress,
   SearchNode,
   SearchProgress,
+  SearchProtocol,
   SearchQuery,
   SearchStrategy,
   SetAside,
@@ -99,6 +101,8 @@ export interface ScopeContent {
 
 export interface SearchContent {
   stage: "search";
+  /** The review protocol as last written or locked. */
+  protocol?: SearchProtocol;
   strategies: SearchStrategy[];
   queries: SearchQuery[];
   sources: LiteratureSource[];
@@ -132,6 +136,8 @@ export interface ScreenContent {
   points: ScreenPoint[];
   /** Current Logos screening results, retained separately from the legacy two-axis plot. */
   eligibility: ScreenEligibility[];
+  /** The PRISMA counts and the screeners' agreement, as the engine last stored them. */
+  flow?: ScreenFlow;
   progress?: ScreenProgress;
   activities: HarnessActivity[];
   checks: HarnessCheckItem[];
