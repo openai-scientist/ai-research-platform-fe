@@ -38,6 +38,7 @@ import {
   REVIEW_MODES,
   STAGES,
   STOP_STAGE,
+  type StageDef,
 } from "./data/core";
 import { INC } from "./data/incidents";
 import {
@@ -500,9 +501,11 @@ function LiveLineage({ scr }: { scr: ScreenDef }) {
   const next = LIVE_SCREENS[at + 1];
   const usedBy = next
     ? (SCREEN_COPY[next.key]?.name ?? next.short)
-    : LIVE.draft
-      ? "The read-back and the review, next"
-      : "The writers, sentence by sentence";
+    : LIVE.full
+      ? "You: the package to submit"
+      : LIVE.draft
+        ? "The read-back and the review, next"
+        : "The writers, sentence by sentence";
   return (
     <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
       {builds.length > 0 && (
@@ -656,7 +659,9 @@ function StageHeader({ scr, compact = false }: { scr: ScreenDef; compact?: boole
     ? Boolean(LIVE.stop && scr.stages.includes(LIVE.stop.stage))
     : Boolean(S.gate && scr.stages.includes(STOP_STAGE[S.gate.id]));
   const done = sts.every((s) => s.status === "done") && !waiting;
-  const failed = sts.some((s) => s.status === "failed");
+  // A run can stop before the stage it stopped at began: that stage is where it stopped all the same.
+  const failed =
+    sts.some((s) => s.status === "failed") || (S.lifecycle === "failed" && !done && scr.stages.includes(S.stage));
   const runningSid =
     scr.stages.find((id) => S.st[id].status === "running" || S.st[id].status === "failed") ??
     scr.stages[scr.stages.length - 1];
@@ -845,7 +850,9 @@ export function NowCard({ compact }: { compact?: boolean }) {
     return (
       <div className="flex flex-col gap-2 rounded-xl bg-card p-3.5 ring-1 ring-rose-500/40">
         <span className="text-rose-700 text-xs dark:text-rose-300">Stopped</span>
-        <h3 className="font-semibold text-[15px]">The writing run stopped at {S.stage}</h3>
+        <h3 className="font-semibold text-[15px]">
+          The writing run stopped at {(DEFS.stage(S.stage) as StageDef | undefined)?.title ?? "this stage"}
+        </h3>
         {!compact && <p className="text-muted-foreground text-sm">{S.failure}</p>}
       </div>
     );
@@ -1883,6 +1890,12 @@ function useDevHooks() {
       },
       view: setView,
       jview: jSetView,
+      // A live run's state, and files laid onto it, for browser tests of its screens.
+      live: () => LIVE,
+      liveFiles: (files: Record<string, unknown>) => {
+        Object.assign(LIVE.files, files);
+        emit();
+      },
       sheet: openSheet,
       play: playScenario,
       pause: setPaused,

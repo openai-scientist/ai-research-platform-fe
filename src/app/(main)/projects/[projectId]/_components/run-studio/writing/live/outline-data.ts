@@ -256,6 +256,24 @@ export const RULE_TEXT: Record<string, string> = {
   grounded: "Every sentence carries only what its paragraph may",
   "link-in": "Paragraphs pick up a term the one before ended on",
 };
+/** The checkpoints of the outline, in order, each with what it checks. */
+export const OUTLINE_CHECKPOINTS: [string, string][] = [
+  ["F", "The writing frame"],
+  ["P1", "The claims to lock"],
+  ["J", "The frame and the argument"],
+  ["P2", "The story"],
+  ["P3", "The sections"],
+  ["P4", "The paragraphs"],
+  ["P5", "The sentences"],
+];
+/** A gate of the approval ledger in words: G1 locks the claims and G3 is your signature (the writing engine's names). */
+export function gateName(gate: string) {
+  if (gate === "G1") return "The claims lock";
+  if (gate === "G3") return "Your signature";
+  if (gate === "S:front") return "The title and abstract";
+  if (gate.startsWith("S:")) return `The ${heading(gate.slice(2))}`;
+  return OUTLINE_CHECKPOINTS.find(([k]) => k === gate)?.[1] ?? gate;
+}
 /** Each checkpoint in words, its key after it. */
 export const CHECKPOINT_TITLE: Record<string, string> = {
   F: "Writing frame check (F)",

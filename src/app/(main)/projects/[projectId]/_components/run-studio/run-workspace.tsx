@@ -72,6 +72,7 @@ import {
 } from "./writing/engine";
 import { WritingRunHost } from "./writing/live/host";
 import { isWritingRun } from "./writing/live/run";
+import { WritingStage } from "./writing/live/stage-entry";
 import { WritingStudio } from "./writing/shell";
 import { WritingPreview } from "./writing-preview";
 
@@ -539,7 +540,8 @@ function RunWorkspace({
     selectedPipelineStage !== "dataset" &&
     selectedPipelineStage !== "hypothesis" &&
     selectedPipelineStage !== "experiment_design" &&
-    selectedPipelineStage !== "execution" ? (
+    selectedPipelineStage !== "execution" &&
+    selectedPipelineStage !== "writing" ? (
       <PlatformStageSteps stage={selectedPipelineStage} status={selectedPipelineStatus} step={currentPlatformStep} />
     ) : null;
   const platformSteps =
@@ -579,6 +581,8 @@ function RunWorkspace({
   const isLiveView = shown === followed;
   /* The Write stage is a preview of the writing run, with its own track, stops and aside. */
   const writing = !session.pipeline && shown === "write";
+  // The writing stage of a research run is the writing studio, with its own side panel.
+  const writingStage = session.pipeline && selectedPipelineStage === "writing";
   const openWriting = () => {
     startWriting(runId, session.label);
     setViewKey("write");
@@ -831,7 +835,12 @@ function RunWorkspace({
         {writing ? (
           <WritingStudio asideOpen={asideOpen} />
         ) : (
-          <div className={cn("grid min-h-0 flex-1", asideOpen ? "lg:grid-cols-[minmax(0,1fr)_352px]" : "grid-cols-1")}>
+          <div
+            className={cn(
+              "grid min-h-0 flex-1",
+              asideOpen && !writingStage ? "lg:grid-cols-[minmax(0,1fr)_352px]" : "grid-cols-1",
+            )}
+          >
             <div ref={stageContent} className="relative flex min-h-0 min-w-0 flex-col">
               {session.pipeline && session.dataset && (
                 <div
@@ -912,6 +921,33 @@ function RunWorkspace({
                       ready={stageOverlayReady}
                       canWrite={canAnswer}
                       notice={executionRequestNotice}
+                      onResolved={onStageDecisionResolved}
+                    />
+                  )}
+                </div>
+              ) : session.pipeline && selectedPipelineStage === "writing" ? (
+                <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                  <WritingStage
+                    projectId={session.projectId}
+                    runId={runId}
+                    status={selectedPipelineStatus}
+                    asideOpen={asideOpen}
+                  />
+                  {currentPlatformStageKey === "writing" && (
+                    <StageDecisionOverlay
+                      stageKey="writing"
+                      projectId={session.projectId}
+                      runId={runId}
+                      stageRunId={
+                        currentPlatformStage?.stage_key === "writing" ? currentPlatformStage.stage_run_id : null
+                      }
+                      stageStatus={pipelineStages.writing ?? currentPlatformStage?.status ?? null}
+                      awaitingReview={platformStatus === RunStatus.AwaitingReview}
+                      openGate={null}
+                      events={session.pipelineEvents}
+                      ready={stageOverlayReady}
+                      canWrite={canAnswer}
+                      handoffOnly
                       onResolved={onStageDecisionResolved}
                     />
                   )}
@@ -1101,7 +1137,7 @@ function RunWorkspace({
               )}
             </div>
 
-            {asideOpen && (
+            {asideOpen && !writingStage && (
               <aside className="min-h-0 border-l bg-sidebar max-lg:hidden">
                 <RunAside
                   state={state}

@@ -21,7 +21,7 @@ import { StatusBadge } from "../scenes-gather";
 import { canMove, startDrag } from "./doc-move";
 import { MENU } from "./doc-move-menu";
 import { bodySections, NUMS, useBody, useNums } from "./doc-order";
-import { PRINT } from "./doc-print";
+import { bannerLine, PRINT } from "./doc-print";
 import { SAVED } from "./doc-save";
 import { useSaved } from "./doc-toolbar";
 import {
@@ -290,12 +290,12 @@ export function FrontView({ node }: NodeViewProps) {
   return (
     <NodeViewWrapper as="header" data-cursor="front" className="mb-[6mm]">
       {/* The line the printed draft opens with, boxed above the title, as the run sets it. */}
-      {PRINT.banner && (
+      {bannerLine() && (
         <p
           contentEditable={false}
           className="select-none border border-foreground px-3 py-1.5 text-center font-bold text-[11pt] leading-snug"
         >
-          {PRINT.banner}
+          {bannerLine()}
         </p>
       )}
       <Waiting sec={FRONT} />

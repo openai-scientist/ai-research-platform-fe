@@ -679,6 +679,268 @@ export interface RunFiles {
   "paper.json": PaperFile;
   "SentenceProvenance.json": ProvenanceFile;
   "BankTrace.json": BankTraceFile;
+  "GraphDelta.json": GraphDeltaFile;
+  "VerifiedDraft.md": string;
+  "JournalFitReport.json": JournalFitFile;
+  "AdaptedDraft.md": string;
+  "DeskLetter.json": DeskLetterFile;
+  "DeskLetter.md": string;
+  "ReviewerReports.json": ReviewerReportsFile;
+  "Scorecard.json": ReviewScorecardFile;
+  "IssueBacklog.json": IssueBacklogFile;
+  "ChangeLog.json": ChangeLogFile;
+  "ResponseLetter.md": string;
+  "Draft_2.md": string;
+  "verification.json": VerificationFile;
+  "VerificationSheet.json": { rows: VerificationRow[] };
+  "VerifierReport.json": VerifierReportFile;
+  "OpenIssues.md": string;
+  "DisclosureDraft.md": string;
+  "ApprovalLedger.json": ApprovalLedgerFile;
+}
+
+/* ---------- after the draft: read back, fit to the journal, reviewed, revised, checked, signed and exported ---------- */
+/** One claim of the paper as the read-back matched it against the frozen graph. */
+export interface DeltaClaim {
+  sentence_id: string;
+  claim: string;
+  /** The graph node it matches, "record" (a fact of the record), or "new". */
+  match: string;
+  scope: "same" | "wider" | "narrower" | string;
+  strength: string;
+  /** The strength the graph allows, for a widened claim. */
+  allowed?: string;
+  caveat_present: boolean | null;
+}
+export interface GraphDeltaFile {
+  matched: DeltaClaim[];
+  record?: DeltaClaim[];
+  new: DeltaClaim[];
+  widened: DeltaClaim[];
+  missing_caveat: DeltaClaim[];
+  slips?: DeltaClaim[];
+  kept_widened?: DeltaClaim[];
+  rewritten?: { paragraph_id: string; problems: string[]; left: string[]; undone: string | null }[];
+}
+export interface FitMetrics {
+  words: number;
+  citations_per_1000_words: number;
+  mean_paragraph_words: number;
+  readability: {
+    sentences: number;
+    mean_words: number;
+    max_words: number;
+    passive_share: number;
+    hedge_rate: number;
+    long: string[];
+    it_there: string[];
+    double_negatives: string[];
+    term_variants: Record<string, string[]>;
+  };
+  sections: { section_id: string; words: number; share: number; fits: boolean; budget: [number, number] | number[] }[];
+  undefined_abbreviations: string[];
+}
+export interface FitPassItem {
+  pass_no: number;
+  policy: string;
+  sentence_id: string;
+  why: string;
+}
+export interface FitEdit {
+  pass: number;
+  sentence_id: string;
+  reasons: string[];
+  before: string;
+  after: string;
+  kept: boolean;
+  reverted_because: string | null;
+}
+export interface JournalFitFile {
+  profile: string;
+  before: FitMetrics;
+  after: FitMetrics;
+  edits: FitEdit[];
+  passes: Record<string, { found: FitPassItem[]; left: FitPassItem[] }>;
+  reverse_outline: string[];
+  cold_read: { main_point: string; paraphrase: string; missed: string[] } | null;
+  exceptions: string[];
+}
+export interface DeskReason {
+  criterion: string;
+  issue: string;
+  reason_type: string;
+  severity: string;
+  confidence?: string;
+  evidence_status?: string;
+  source?: string;
+}
+export interface DeskRound {
+  round: number;
+  attempt?: number;
+  /** "send" to the reviewers, "return" to an earlier step, or a stop ("stopped_…") held for a person. */
+  outcome: string;
+  summary: string;
+  target: string | null;
+  checklist?: string;
+  reasons: DeskReason[];
+  essentials?: { item: string; missing: boolean; applicability: string; value?: string }[];
+  journal?: { scope: string; scope_line: string; exceptions: string[]; profile: string };
+  model?: { decision: string; summary: string } | null;
+}
+export interface DeskLetterFile {
+  rounds: DeskRound[];
+}
+export interface ReviewIssue {
+  category: string;
+  criterion: string | null;
+  locator: string;
+  problem: string;
+  quote: string;
+  fix: string;
+  severity: string;
+  pass?: string;
+}
+export interface ReviewerReport {
+  part: string;
+  block: string;
+  reviewer: string;
+  kept?: boolean;
+  issues: ReviewIssue[];
+  levels: Record<string, { level: number; readings: Record<string, { level: number; reason: string }> }>;
+}
+export interface ReviewerReportsFile {
+  round: number;
+  reports: Record<string, ReviewerReport>;
+  /** The editor held the paper: no reviewer read it this round. */
+  not_run?: string;
+}
+export interface ReviewScorecardFile {
+  round: number;
+  recommendation: string;
+  states: Record<string, number>;
+  parts: {
+    part: string;
+    block: string;
+    reviewer: string;
+    score: number;
+    state: string;
+    levels: Record<string, number>;
+  }[];
+  author_items: Record<string, number>;
+  checklist: Record<string, { answer: string; by: string; locator: string; note: string; item?: string }>;
+  cross_section?: { levels: Record<string, number>; score: number };
+  kappa?: number | null;
+  adjudicated_share?: number;
+  late_confirmed?: number;
+  dropped?: { issue_id: string; dropped: string; locator: string; quote: string }[];
+}
+export interface BacklogIssue {
+  comment_id: string;
+  /** The review part it came from ("methodology", "results"…), or "code" for a check of code. */
+  block?: string;
+  issue_id?: string;
+  reviewer: string;
+  severity: string;
+  category: string;
+  decision_class?: "correctness" | "scientific" | "other" | string;
+  locator: string;
+  issue: string;
+  problem?: string;
+  quote?: string;
+  fix?: string;
+  suggestion?: string;
+  route: string;
+  settled: boolean;
+  researcher_decision?: string;
+  notes?: string[];
+}
+export interface IssueBacklogFile {
+  round: number;
+  issues: BacklogIssue[];
+}
+export interface ChangeRound {
+  round: number;
+  before: string;
+  after: string;
+  diff: {
+    sentence_id: string;
+    strength: [string, string] | string[];
+    values_added: string[];
+    values_removed: string[];
+    citations_added: string[];
+    citations_removed: string[];
+  }[];
+  issues: {
+    issue_id: string;
+    reviewer: string;
+    severity: string;
+    locator: string;
+    issue: string;
+    outcome: string;
+    note: string;
+  }[];
+  requested_analyses: { issue_id: string; analysis: string }[];
+}
+export interface ChangeLogFile {
+  rounds: ChangeRound[];
+}
+export interface VerificationGate {
+  gate: string;
+  title: string;
+  status: "passed" | "partial" | "failed" | string;
+  level: string;
+  owner: string;
+  note: string;
+  fix_at: string | null;
+  problems: string[];
+}
+export interface VerificationFile {
+  passed: boolean;
+  passed_means: string;
+  /** "ready" only when every gate passed, nothing blocks and the researcher signed; else "draft". */
+  status: string;
+  counts: { sentences: number; entailed: number; code: number };
+  gates: VerificationGate[];
+  reasons: { gate: string; locator: string; message: string; owner: string }[];
+  problems: string[];
+  values: { key: string; printed: string; record: string; where: string }[];
+  citations: { key: string; doi?: string | null; title: string; via: string }[];
+  not_cited: { citation: string; reason: string; status: string }[];
+  obligations: { obligation_id: string; kind: string; section: string; what: string; met: boolean | null }[];
+  verdicts: {
+    hypothesis_id: string;
+    priority: string;
+    statement: string;
+    verdict: string;
+    reason: string;
+  }[];
+  checklist: { item: string; ok: boolean; detail: string }[];
+}
+export interface VerificationRow {
+  sid: string;
+  section: string;
+  text: string;
+  check: string;
+  origin: string;
+  needs_human: boolean;
+}
+export interface VerifierReportFile {
+  checks: Record<string, { check: string; text: string; why: string[] }>;
+  canaries: number;
+  canaries_passed: unknown[] | number;
+  ablation: number;
+  ablation_passed: unknown[] | number;
+  problems: unknown[] | number;
+  unreliable: boolean;
+}
+export interface ApprovalLedgerFile {
+  status: string;
+  mode: string;
+  signature: string | null;
+  models: Record<string, string>;
+  erp?: { erp_id: string; version: number; status: string };
+  decisions: { question: string; answer: string; by: string; step: string; stop: string; why?: string }[];
+  gates: { gate: string; action: string; by: string; actor?: string; at?: string; option?: string; policy?: string }[];
 }
 
 /** One entry of the Writing Bank a sentence was written under, with its review state (logos spec 11, WB-702). */

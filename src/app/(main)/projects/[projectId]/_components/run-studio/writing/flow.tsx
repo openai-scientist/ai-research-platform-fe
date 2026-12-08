@@ -216,11 +216,15 @@ function Fit({ fitKey, focus }: { fitKey: string; focus?: Box }) {
       const nodes = flow.getNodes();
       if (!nodes.length || !width || !height) return;
       const bounds = flow.getNodesBounds(nodes);
+      // A diagram kept on the page while hidden has nothing measured: fitting it would set a viewport of NaN.
+      if (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || !bounds.width || !bounds.height)
+        return;
       if (focus) {
         // Fit a working row to the frame's width instead of shrinking a long graph to its full height.
         const zoom = Math.min(width / (focus.w * 1.12), 1);
         const x = (width - focus.w * zoom) / 2 - focus.x * zoom;
         const y = height * 0.56 - (focus.y + focus.h / 2) * zoom;
+        if (![x, y, zoom].every(Number.isFinite)) return;
         void flow.setViewport({ x, y, zoom }, { duration: canEnter() ? 220 : 0 });
         return;
       }

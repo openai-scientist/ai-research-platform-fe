@@ -270,6 +270,10 @@ function followMode(p: Progress_, l: Ledger): Mode {
   return "numbers";
 }
 
+/** Rows the ledger table lays out at first, and how many more each click shows. */
+const LEDGER_PAGE = 120;
+const LEDGER_MORE = 200;
+
 function LedgerTable({
   l,
   p,
@@ -288,6 +292,9 @@ function LedgerTable({
 }) {
   const narrowed: Mode | null = narrow ? (narrow.by === "refs" ? "sources" : "numbers") : null;
   const mode: Mode = narrowed ?? chosen ?? followMode(p, l);
+  // A record can hold thousands of values: the table lays out a page of rows at a time, so the screen stays quick.
+  const view = `${mode}:${narrow ? JSON.stringify(narrow) : ""}`;
+  const [limit, setLimit] = useState({ view, n: LEDGER_PAGE });
   const rec = new Map(l.led.recomputed.slice(0, p.recomp).map((r) => [r.record, r]));
   const conf = new Set(conflicts(l, p).map((m) => m.id));
   const resolved = (key: string) => refAt(l, key) < p.refs;
@@ -512,7 +519,9 @@ function LedgerTable({
       };
     });
   }
-  const list = rows;
+  const shownRows = limit.view === view ? limit.n : LEDGER_PAGE;
+  const list = rows.slice(0, shownRows);
+  const more = rows.length - list.length;
   const counts: Record<Mode, number> = {
     numbers: l.groups.filter((g) => g.last < p.vals).length,
     quotes: p.spans,
@@ -649,6 +658,21 @@ function LedgerTable({
               />
             </div>
           ))}
+        </div>
+      )}
+      {more > 0 && (
+        <div className="flex flex-wrap items-center gap-3 border-t px-4 py-2.5 text-muted-foreground text-xs">
+          <button
+            type="button"
+            onClick={() => setLimit({ view, n: shownRows + LEDGER_MORE })}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 font-medium text-[13px] outline-none ring-1 ring-foreground/10 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Icon n="down" className="size-3.5" />
+            Show {Math.min(more, LEDGER_MORE)} more
+          </button>
+          <span>
+            {list.length} of {rows.length} rows shown. Pick a family or a record above to narrow the table.
+          </span>
         </div>
       )}
       {mode === "numbers" && list.length > 0 && (

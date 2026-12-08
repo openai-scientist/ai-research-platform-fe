@@ -104,6 +104,55 @@ export const SCREEN_COPY: Record<string, ScreenCopy> = {
     check:
       "Read the paper as it comes. Where it waits for you, read its writings on the page and compare them before you keep one; a paragraph's number opens its plan, its checks and its sources.",
   },
+  readback: {
+    name: "Read it back",
+    tech: "Readback · frozen graph",
+    why: "A writer can drift: a sentence may claim more than the claim you locked. Reading every sentence back catches it before anyone reviews the paper.",
+    check: "Read the claims that say more than the graph; click a place to see the sentence in the paper.",
+    what: "Matches every claim of the draft to the claims you locked, and rewrites the paragraphs that say too much.",
+    method: "Read-back against the frozen argument graph · an independent judge for each rewrite.",
+  },
+  fit: {
+    name: "Fit the journal",
+    tech: "Journal fit · four passes",
+    why: "The journal expects its own length, style and terms; the paper is revised to fit them without changing what any sentence says.",
+    check: "Look at the sections outside their word range and what the stranger took as the main point.",
+    what: "Revises the paper in four passes, from its frame down to the word, then has a stranger read it cold.",
+    method: "The Craft of Research (revision from the whole to the word) · Schimel · Gastel & Day.",
+  },
+  review: {
+    name: "Editor & reviewers",
+    tech: "Desk screen · peer review",
+    why: "A journal's editor and reviewers will read the paper this way; meeting their issues here first saves a rejection.",
+    check: "Read the critical and major issues first; pick a part of the paper to see only its issues.",
+    what: "An editor screens the paper; method, evidence and writing reviewers read each part twice, independently.",
+    method: "Two independent readings per part, agreement measured (Cohen's κ), disagreements adjudicated.",
+  },
+  revision: {
+    name: "Revise",
+    tech: "Revision · response letter",
+    why: "Each issue the reviewers raised is answered: fixed in the text, or said why not, as a response to reviewers would.",
+    check: "Look at the issues not fixed and the analyses the reviewers asked for: rewording cannot answer those.",
+    what: "Patches the sentences each issue names, checks each patch, and writes the response to the reviewers.",
+    method: "Each patch keeps its numbers, citations and strength, or it is refused.",
+  },
+  signoff: {
+    name: "Final check & sign",
+    tech: "Verification · your signature",
+    why: "Only you can sign the paper. Before you do, every number, citation and verdict is checked once more.",
+    check: "Read what is still open and who acts on it, then decide each open major issue and sign.",
+    what: "Traces every value and citation, checks every sentence against its premises, and runs the reporting gates.",
+    method:
+      "Values traced to the package · citations resolved at Crossref, DataCite or OpenAlex · sentence-level verification.",
+  },
+  export: {
+    name: "The package",
+    tech: "Export",
+    why: "What you take away: the paper, its PDF, what is still open and who decided what. It is never submitted for you.",
+    check: "Download the package; read the open issues and the AI-use statement before you submit.",
+    what: "Runs the gates once more with your signature and writes the package.",
+    method: "Ready only when every gate passed and you signed; otherwise a draft that lists its open items.",
+  },
 };
 
 /** The terms of the writing stage, each in one sentence, for the hover definitions on the screens. */

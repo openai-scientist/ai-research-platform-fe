@@ -420,25 +420,36 @@ export function AgentCursor({
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const el = useRef<HTMLDivElement>(null);
   const last = useRef<{ x: number; y: number; o?: number } | null>(null);
+  // A cursor that draws nothing (no agent, or the code's) measures nothing: reading the layout forces the browser to
+  // lay the page out, and a run opened late replays its history in many quick renders.
+  const shows = Boolean(agent) && !isCode(agent ?? "");
   useLayoutEffect(() => {
     void version;
     const box = host.current;
-    const t = target && box ? box.querySelector(`[data-cursor="${CSS.escape(target)}"]`) : null;
+    const t = shows && target && box ? box.querySelector(`[data-cursor="${CSS.escape(target)}"]`) : null;
     if (!box || !t) {
       setPos(null);
       return;
     }
+    // At most one reading a frame, after the frame's renders: many renders in a row cost one layout.
+    let frame = 0;
     const measure = () => {
-      const a = t.getBoundingClientRect();
-      const b = box.getBoundingClientRect();
-      if (!a.width && !a.height) return;
-      setPos({ x: a.left - b.left + Math.min(a.width * 0.55, 90), y: a.top - b.top + Math.min(a.height * 0.6, 22) });
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const a = t.getBoundingClientRect();
+        const b = box.getBoundingClientRect();
+        if (!a.width && !a.height) return;
+        setPos({ x: a.left - b.left + Math.min(a.width * 0.55, 90), y: a.top - b.top + Math.min(a.height * 0.6, 22) });
+      });
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(box);
-    return () => ro.disconnect();
-  }, [host, target, version]);
+    return () => {
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+    };
+  }, [host, target, version, shows]);
   const px = pos?.x;
   const py = pos?.y;
   useLayoutEffect(() => {

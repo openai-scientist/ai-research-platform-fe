@@ -26,9 +26,9 @@ import { GateFrame } from "../gate-frame";
 import { parseGatePrompt, splitBulletLead } from "../gate-prompt";
 import { PlanDecisions, PlanReview, splitPlanPrompt } from "./plan-review";
 
-type StageKey = "experiment_design" | "execution";
+type StageKey = "experiment_design" | "execution" | "writing";
 
-const STAGE_COPY: Record<StageKey, { label: string; nextLabel: string; handoffBody: string }> = {
+const STAGE_COPY: Record<StageKey, { label: string; nextLabel: string; handoffBody: string; last?: boolean }> = {
   experiment_design: {
     label: "Experiment design",
     nextLabel: "Execution",
@@ -38,6 +38,13 @@ const STAGE_COPY: Record<StageKey, { label: string; nextLabel: string; handoffBo
     label: "Execution",
     nextLabel: "Writing",
     handoffBody: "Execution is complete. Accept it to carry the recorded evidence and results forward to Writing.",
+  },
+  writing: {
+    label: "Writing",
+    nextLabel: "the end of the run",
+    handoffBody:
+      "Writing is complete: the package is exported. Accept it to finish the run. The paper is never submitted for you.",
+    last: true,
   },
 };
 
@@ -472,7 +479,9 @@ function StageHandoffDialog({
           selection: {},
           ...(trimmed ? { note: trimmed } : {}),
         }),
-      `${copy.label} accepted. Advancing to ${copy.nextLabel}.`,
+      copy.last
+        ? `${copy.label} accepted. The run is finished.`
+        : `${copy.label} accepted. Advancing to ${copy.nextLabel}.`,
     );
     setSubmitting(false);
     if (ok) onResolved();
@@ -509,7 +518,7 @@ function StageHandoffDialog({
             {canWrite ? (
               <Field>
                 <FieldLabel htmlFor={`${id}-note`} className="text-xs">
-                  Optional note for {targetLabel ?? copy.nextLabel}
+                  {copy.last && !targetLabel ? "Optional note" : `Optional note for ${targetLabel ?? copy.nextLabel}`}
                 </FieldLabel>
                 <Textarea
                   id={`${id}-note`}
@@ -538,7 +547,11 @@ function StageHandoffDialog({
                 </Button>
               ) : (
                 <Button type="button" disabled={submitting} onClick={() => void accept()}>
-                  {submitting ? "Accepting…" : `Accept & continue to ${copy.nextLabel}`}
+                  {submitting
+                    ? "Accepting…"
+                    : copy.last
+                      ? "Accept & finish the run"
+                      : `Accept & continue to ${copy.nextLabel}`}
                 </Button>
               ))}
           </div>
@@ -608,6 +621,7 @@ export function StageDecisionOverlay({
   ready = true,
   canWrite,
   notice,
+  handoffOnly = false,
   onResolved,
 }: {
   stageKey: StageKey;
@@ -621,11 +635,13 @@ export function StageDecisionOverlay({
   ready?: boolean;
   canWrite: boolean;
   notice?: string | null;
+  /** The stage's own screen answers its gates (the writing studio): only the handoff is asked here. */
+  handoffOnly?: boolean;
   onResolved(): void;
 }) {
   const effectiveOpenGate = useMemo(
-    () => openGate ?? latestOpenGateFromEvents(events, stageKey, stageRunId),
-    [events, openGate, stageKey, stageRunId],
+    () => (handoffOnly ? null : (openGate ?? latestOpenGateFromEvents(events, stageKey, stageRunId))),
+    [events, openGate, stageKey, stageRunId, handoffOnly],
   );
   const parsedGate = useMemo(() => (effectiveOpenGate ? parseOpenGate(effectiveOpenGate) : null), [effectiveOpenGate]);
   const latestStageSeq = useMemo(() => {

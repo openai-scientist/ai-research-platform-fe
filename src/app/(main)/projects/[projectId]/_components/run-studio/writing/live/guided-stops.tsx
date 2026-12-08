@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 
 import { cn, Icon } from "../lib";
-import { LIVE } from "./run";
+import { fill, LIVE } from "./run";
 
 /** The model stages a review's note is handed to, in the words of their screens. */
 const READER: Record<string, string> = {
@@ -210,7 +210,7 @@ export function WarrantsForm({
       {LIVE.openWarrants.map((w) => (
         <li key={w.claim_id} className="flex flex-col gap-1.5 rounded-xl border px-3.5 py-3">
           <span className="text-muted-foreground text-xs">
-            <b className="font-medium font-mono text-foreground">{w.claim_id}</b> · {w.claim}
+            <b className="font-medium font-mono text-foreground">{w.claim_id}</b> · {fill(w.claim)}
           </span>
           {reword ? (
             <Textarea

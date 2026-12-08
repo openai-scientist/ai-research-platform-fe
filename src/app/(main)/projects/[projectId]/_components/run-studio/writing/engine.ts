@@ -355,6 +355,12 @@ export function subscribe(l: () => void) {
   };
 }
 export const getVersion = () => version;
+/** Holds renders while a live run replays what happened before it was opened; the screen draws once when it lands. */
+export function setQuiet(on: boolean) {
+  if (QUIET === on) return;
+  QUIET = on;
+  if (!on) emit();
+}
 /** Re-renders a component on every change of the writing run. */
 export function useWritingRun() {
   return useSyncExternalStore(subscribe, getVersion, getVersion);
@@ -2330,6 +2336,7 @@ export function startLive(runId: string, label: string, play: () => Promise<void
 /** Leaves a live run: the next preview or research run starts over. */
 export function leaveLive() {
   cancelAll();
+  QUIET = false;
   HOST.runId = null;
   DEFS.stage = (sid) => STAGE[sid];
   DEFS.screen = (sid) => SCREEN_OF[sid];

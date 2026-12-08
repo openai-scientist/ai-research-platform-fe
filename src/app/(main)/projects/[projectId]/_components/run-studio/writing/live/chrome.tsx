@@ -25,14 +25,26 @@ import { AGENTS, isCode, screenIndex } from "../data/meta";
 import { DEFS, emit, S } from "../engine";
 import { AgentAvatar, cn, enter, Icon, M, pad2, WorkOrb } from "../lib";
 import { TONE } from "../shared";
+import { decisionProblem, type IssueDecision, issuesToDecide, SignDecisions } from "./check-final";
 import { SCREEN_COPY } from "./copy";
 import { checkpointOf, outlineSections } from "./draft-data";
 import { WritingsToChoose } from "./draft-paper";
 import { FrameChoices, JoinSummary } from "./frame-body";
 import { type Objection, ObjectionsForm, readyObjections, StageReviewCard, WarrantsForm } from "./guided-stops";
 import { replayWritingRun } from "./open";
-import { heading } from "./outline-data";
-import { answerStop, callKey, callLine, file, fill, LIVE, LIVE_STAGES, type LiveStop, type ModelCall } from "./run";
+import { heading, OUTLINE_CHECKPOINTS } from "./outline-data";
+import {
+  answerStop,
+  callKey,
+  callLine,
+  file,
+  fill,
+  isSignStop,
+  LIVE,
+  LIVE_STAGES,
+  type LiveStop,
+  type ModelCall,
+} from "./run";
 import { LIVE_BLOCKS, LIVE_SCREENS, type LiveScreen, LSTAGE } from "./stages";
 import type { FrameChoiceKey } from "./types";
 
@@ -112,6 +124,7 @@ export function LiveRunControls() {
 const BLOCK_HUE: Record<string, { text: string; line: string }> = {
   frame: { text: "text-teal-700 dark:text-teal-300", line: "bg-teal-500/50" },
   argue: { text: "text-violet-700 dark:text-violet-300", line: "bg-violet-500/50" },
+  check: { text: "text-indigo-700 dark:text-indigo-300", line: "bg-indigo-500/50" },
 };
 /** Where the engine may ask you something, by screen (Light mode only). */
 const ASKS: Record<string, string> = {
@@ -120,6 +133,7 @@ const ASKS: Record<string, string> = {
   evidence: "Start writing from this record",
   statements: "What an inconclusive result is",
   map: "Lock the claims (P1)",
+  signoff: "Sign the manuscript",
   journal: "Whether the frame and the argument fit (J)",
   blueprint: "Story, sections, paragraphs, sentences (P2–P5)",
   paper: "Which writing of each section to keep; how strongly to word the findings; the title and abstract",
@@ -415,11 +429,17 @@ function CallStep({ c, last }: { c: ModelCall; last: boolean }) {
 }
 /**
  * The calls as the aside lists them: the verifier reads each writing in batches, two passes a batch, so its calls in
- * a row are one line ("Verifier · 6 reads"), at work until the last is done.
+ * a row are one line ("Verifier · 6 reads"), at work until the last is done. Its judging of rewritten sentences is
+ * folded the same way.
  */
+const GROUPS: [RegExp, string][] = [
+  [/^Verifier/, "Verifier"],
+  [/^Judge the rewritten sentences/, "Judge the rewritten sentences"],
+];
 function grouped(calls: ModelCall[]): ModelCall[] {
   const out: ModelCall[] = [];
   let run: ModelCall[] = [];
+  let name = "";
   const close = () => {
     if (!run.length) return;
     const last = run[run.length - 1];
@@ -428,17 +448,20 @@ function grouped(calls: ModelCall[]): ModelCall[] {
         ? run[0]
         : {
             ...run[0],
-            label: `Verifier · ${run.length} reads`,
+            label: `${name} · ${run.length} reads`,
             done: run.every((c) => c.done) ? last.done : undefined,
           },
     );
     run = [];
   };
   for (const c of calls) {
-    if (/^Verifier/.test(c.label)) run.push(c);
+    const group = GROUPS.find(([re]) => re.test(c.label))?.[1];
+    if (group && group === name) run.push(c);
     else {
       close();
-      out.push(c);
+      name = group ?? "";
+      if (group) run.push(c);
+      else out.push(c);
     }
   }
   close();
@@ -577,15 +600,6 @@ const screenIndexLive = () =>
     LIVE_SCREENS.findIndex((s) => s.key === S.live),
   );
 
-const OUTLINE_CHECKPOINTS: [string, string][] = [
-  ["F", "The writing frame"],
-  ["P1", "The claims to lock"],
-  ["J", "The frame and the argument"],
-  ["P2", "The story"],
-  ["P3", "The sections"],
-  ["P4", "The paragraphs"],
-  ["P5", "The sentences"],
-];
 /** A draft run's checks of each section it writes, then of the title and abstract (only those the outline has). */
 const draftCheckpoints = (): [string, string][] => [
   ...outlineSections()
@@ -786,19 +800,27 @@ const stageName = (sid: string) => {
 };
 
 export function LiveStopSheet({ stop }: { stop: LiveStop }) {
-  const lock = stop.kind === "artifact_review";
+  // The last gate of a research run's writing stage is your signature, not the lock of the claims.
+  const sign = isSignStop(stop);
+  const lock = stop.kind === "artifact_review" && !sign;
+  const [decisions, setDecisions] = useState<Record<string, IssueDecision>>({});
   const pi = stop.kind === "charter" || stop.kind === "outcome" || stop.kind === "close" || stop.kind === "failure";
   // A decision left to you is taken on the PI's recommendation: until the PI has made one there is nothing to take.
   const drafting = pi && !stop.pi;
-  const options = lock
+  const options = sign
     ? [
-        { id: "approve", label: "Lock these claims" },
-        { id: "comment", label: "Send them back with a note" },
+        { id: "approve", label: "Sign the manuscript (it becomes submission-ready only when nothing else is open)" },
+        { id: "comment", label: "Send it back to be revised (your note becomes an issue the revision must fix)" },
       ]
-    : stop.stepKey?.startsWith("review_")
-      ? stop.options.map((o) => (o.id === "other" ? { ...o, label: "Write a note for the next stages" } : o))
-      : stop.options;
-  const [choice, setChoice] = useState(lock ? "approve" : (stop.recommended ?? options[0]?.id ?? ""));
+    : lock
+      ? [
+          { id: "approve", label: "Lock these claims" },
+          { id: "comment", label: "Send them back with a note" },
+        ]
+      : stop.stepKey?.startsWith("review_")
+        ? stop.options.map((o) => (o.id === "other" ? { ...o, label: "Write a note for the next stages" } : o))
+        : stop.options;
+  const [choice, setChoice] = useState(lock || sign ? "approve" : (stop.recommended ?? options[0]?.id ?? ""));
   const [text, setText] = useState("");
   const [note, setNote] = useState("");
   // At the writing frame (F) and the join (J) you may change the frame's choices: they go with your answer.
@@ -848,6 +870,31 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
       await answerStop({ action: "endorse", note: note.trim() || undefined });
       return;
     }
+    if (sign) {
+      const given = Object.fromEntries(Object.entries(decisions).filter(([, d]) => d.decision));
+      const wrong = issuesToDecide()
+        .map((i) => ({ i, why: decisionProblem(i, decisions[i.comment_id]) }))
+        .filter((x) => x.why && (choice === "approve" || x.why !== "not decided"));
+      if (wrong.length) {
+        toast.error(
+          choice === "approve" && wrong.some((x) => x.why === "not decided")
+            ? `Decide each open major issue before you sign: ${wrong.filter((x) => x.why === "not decided").length} left. You may leave them open.`
+            : `${wrong[0].i.comment_id}: ${wrong[0].why}.`,
+        );
+        return;
+      }
+      if (choice === "comment" && !note.trim()) {
+        toast.error("Write what the revision should change, so the paper can be revised again.");
+        return;
+      }
+      const params = Object.keys(given).length ? { issues: given } : undefined;
+      await answerStop(
+        choice === "approve"
+          ? { action: "approve", ...(params ? { params } : {}) }
+          : { action: "comment", text: note.trim(), ...(params ? { params } : {}) },
+      );
+      return;
+    }
     if (lock) {
       if (choice === "comment" && !note.trim()) {
         toast.error("Write what the claims should change, so the run can argue them again.");
@@ -888,13 +935,17 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
     ? stop.kind === "charter"
       ? "Use this charter"
       : "Take the PI's recommendation"
-    : lock
+    : sign
       ? choice === "approve"
-        ? "Lock the claims"
+        ? "Sign the manuscript"
         : "Send back"
-      : editing
-        ? "Apply and approve"
-        : "Confirm";
+      : lock
+        ? choice === "approve"
+          ? "Lock the claims"
+          : "Send back"
+        : editing
+          ? "Apply and approve"
+          : "Confirm";
   return (
     <>
       <button
@@ -917,11 +968,13 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
               Your turn
             </Badge>
             <span className="text-muted-foreground text-xs">
-              {stop.checkpoint
-                ? stop.checkpoint.startsWith("S:")
-                  ? "Section check"
-                  : `Checkpoint ${stop.checkpoint}`
-                : KIND_LINE[stop.kind]}
+              {sign
+                ? "Your signature"
+                : stop.checkpoint
+                  ? stop.checkpoint.startsWith("S:")
+                    ? "Section check"
+                    : `Checkpoint ${stop.checkpoint}`
+                  : KIND_LINE[stop.kind]}
               {stop.kind !== "charter" && ` · ${stageName(stop.stage)}`}
             </span>
             <Button type="button" variant="ghost" size="sm" className="ml-auto" onClick={minimize}>
@@ -930,6 +983,53 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
             </Button>
           </div>
           <h3 className="text-balance font-semibold text-lg tracking-tight">{stop.prompt}</h3>
+          {stop.sections?.map((sec, k) =>
+            // The lock lists its claims itself, each with its numbers and its label.
+            lock && sec.heading?.startsWith("Claims to lock") ? null : (
+              <section key={`${sec.heading ?? ""}:${k}`} className="flex flex-col gap-1.5">
+                {sec.heading && <h4 className="font-semibold text-[13px]">{fill(sec.heading)}</h4>}
+                {sec.lines.map((l) => (
+                  <p key={l} className="text-pretty text-[13.5px] text-muted-foreground leading-snug">
+                    {fill(l)}
+                  </p>
+                ))}
+                {sec.items.length > 0 && (
+                  <ul className="flex flex-col divide-y rounded-xl border text-sm">
+                    {sec.items.map((r) => (
+                      <li key={r.text} className="grid grid-cols-[auto_minmax(0,1fr)] gap-2.5 px-3 py-2">
+                        <Icon
+                          n={
+                            r.tone === "ok"
+                              ? "circleCheck"
+                              : r.tone === "bad"
+                                ? "ban"
+                                : r.tone === "warn"
+                                  ? "alert"
+                                  : "minus"
+                          }
+                          className={cn(
+                            "mt-0.5 size-4",
+                            r.tone === "ok" && "text-emerald-600 dark:text-emerald-400",
+                            r.tone === "warn" && "text-amber-600 dark:text-amber-400",
+                            r.tone === "bad" && "text-rose-600 dark:text-rose-400",
+                            r.tone === "info" && "text-muted-foreground",
+                          )}
+                        />
+                        <span className="min-w-0 text-pretty leading-snug">
+                          {fill(r.text)}
+                          {r.more.map((m) => (
+                            <span key={m} className="mt-1 block text-[12.5px] text-muted-foreground">
+                              {fill(m)}
+                            </span>
+                          ))}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ),
+          )}
           {!pi && stop.why && (
             <div className="grid grid-cols-[auto_1fr] gap-2.5 rounded-xl bg-muted px-3 py-2.5 text-sm">
               <Icon n="info" className="mt-0.5 size-4 text-muted-foreground" />
@@ -963,7 +1063,15 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
             </div>
           )}
           {stop.kind === "charter" && !drafting && <CharterView stop={stop} />}
-          {stop.kind === "outcome" && !drafting && (
+          {stop.kind === "outcome" && !drafting && LIVE.full && LIVE.exported && (
+            <p className="text-sm">
+              The paper is exported as <b className="font-semibold">{LIVE.exported.status}</b>
+              {LIVE.exported.open_items ? ` with ${LIVE.exported.open_items} open items` : ""},{" "}
+              {LIVE.exported.signed ? "signed by you" : "not signed"}. The PI recommends to{" "}
+              <b className="font-semibold">{stop.pi?.action ?? "accept"}</b> the stage.
+            </p>
+          )}
+          {stop.kind === "outcome" && !drafting && !(LIVE.full && LIVE.exported) && (
             <p className="text-sm">
               {LIVE.draft ? "The first draft is written" : "The outline is published"}:{" "}
               {String(LIVE.published?.sections ?? "")} sections, {String(LIVE.published?.paragraphs ?? "")} paragraphs
@@ -973,6 +1081,7 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
             </p>
           )}
           {lock && <LockClaims />}
+          {sign && <SignDecisions value={decisions} onChange={setDecisions} />}
           {stop.checkpoint?.startsWith("S:") && <WritingsToChoose sec={stop.checkpoint.slice(2)} />}
           {stop.checkpoint && stop.checkpoint !== "P1" && !stop.checkpoint.startsWith("S:") && (
             <CheckpointOptions checkpoint={stop.checkpoint} />
@@ -1009,7 +1118,7 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
             </RadioGroup>
           )}
           {objecting && choice === "add" && <ObjectionsForm value={objections} onChange={setObjections} />}
-          {choice === "other" && !pi && !lock && (
+          {choice === "other" && !pi && !lock && !sign && (
             <Textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -1021,9 +1130,11 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder={
-              lock && choice === "comment"
-                ? "What should change in the claims (required)"
-                : "Optional: a note for the agents, kept with your decision"
+              sign && choice === "comment"
+                ? "What the revision should change (required)"
+                : lock && choice === "comment"
+                  ? "What should change in the claims (required)"
+                  : "Optional: a note for the agents, kept with your decision"
             }
             aria-label="Note for the agents"
           />

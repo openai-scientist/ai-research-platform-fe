@@ -12,8 +12,20 @@ import type { ApiResult } from "@/types/api";
 
 import { emit, HOST, leaveLive, startLive, subscribe } from "../engine";
 import { playLive } from "./player";
-import { DRAFT_PIPELINE, follow, GUIDED_PIPELINE, isDraftRun, LIVE, OUTLINE_PIPELINE, unfollow } from "./run";
+import {
+  DRAFT_PIPELINE,
+  follow,
+  GUIDED_PIPELINE,
+  isDraftRun,
+  isWritingRun,
+  LIVE,
+  OUTLINE_PIPELINE,
+  unfollow,
+} from "./run";
 import { showLiveDefs } from "./stages";
+
+/** A run that goes on to the first draft: a draft run, or the writing stage of a research run, which writes the whole paper. */
+const fullStage = (run: RunItem) => isDraftRun(run) || !isWritingRun(run);
 
 /** The writing run open on screen, if any. */
 export const OPEN = { run: null as { projectId: string; run: RunItem } | null };
@@ -25,7 +37,7 @@ export function openWritingRun(projectId: string, run: RunItem) {
   if (OPEN.run?.run.id === run.id) return;
   OPEN.run = { projectId, run };
   useRunStudio.setState({ writingRunId: run.id });
-  showLiveDefs(isDraftRun(run));
+  showLiveDefs(fullStage(run), !isWritingRun(run));
   follow(projectId, run);
   startLive(run.id, LIVE.label, () => playLive());
   emit();
@@ -37,12 +49,25 @@ export function closeWritingRun() {
   leaveLive();
   emit();
 }
+/** Shows the writing stage of a research run in the research flow itself, not over it, and follows it. */
+export function showWritingStage(projectId: string, run: RunItem) {
+  if (OPEN.run) closeWritingRun();
+  showLiveDefs(true, true);
+  follow(projectId, run);
+  startLive(run.id, LIVE.label, () => playLive());
+}
+/** Stops following the writing stage of the research run shown in the research flow. */
+export function hideWritingStage(runId: string) {
+  if (HOST.runId !== runId || OPEN.run) return;
+  unfollow();
+  leaveLive();
+}
 /** Plays the open run again from its first stage, at the pace of the preview (a finished run only). */
 export function replayWritingRun() {
   const open = OPEN.run;
   if (!open) return;
   HOST.runId = null;
-  showLiveDefs(isDraftRun(open.run));
+  showLiveDefs(fullStage(open.run), !isWritingRun(open.run));
   startLive(open.run.id, LIVE.label, () => playLive(true));
 }
 

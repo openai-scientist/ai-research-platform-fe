@@ -42,6 +42,15 @@ async function ask() {
   }
 }
 
+/**
+ * The line the paper opens with. The engine writes that a paper without its final checks was stopped before them; while
+ * the run is still writing, that is not so yet, and the line says the draft is in progress.
+ */
+export function bannerLine(): string | null {
+  const b = PRINT.banner;
+  if (!b?.startsWith("Draft — not checked") || LIVE.failed || LIVE.published) return b;
+  return "Draft — in progress: the final checks have not run yet";
+}
 /** A text as the paper prints it, once the engine has set it; as stored until then. */
 export function printedText(text: string): string {
   if (LIVE.runId !== run) {

@@ -10,6 +10,7 @@ import type { StageDef } from "../data/core";
 import { SCREEN_OF, STAGE } from "../data/meta";
 import { DEFS } from "../engine";
 import { ARGUE } from "./argue";
+import { CHECK } from "./check";
 import { DRAFT } from "./draft";
 import { FRAME_SCREENS } from "./frame";
 import { GATHER } from "./gather";
@@ -44,7 +45,8 @@ export interface LiveScreen {
 // join and the outline.
 const [INTAKE, ...DATA] = GATHER;
 const OUTLINE_SCREENS = [INTAKE, ...FRAME_SCREENS, ...DATA, ...ARGUE, ...GRAPH, ...OUTLINE];
-const ALL_SCREENS = [...OUTLINE_SCREENS, ...DRAFT];
+const DRAFT_SCREENS = [...OUTLINE_SCREENS, ...DRAFT];
+const ALL_SCREENS = [...DRAFT_SCREENS, ...CHECK];
 /** The screens of the run open in the studio: an outline run's, or a draft run's with the paper as written. */
 export const LIVE_SCREENS: LiveScreen[] = [...OUTLINE_SCREENS];
 export const LSTAGE: Record<string, LiveStageDef> = Object.fromEntries(
@@ -60,13 +62,18 @@ export const LIVE_BLOCKS = [
   { k: "write", n: "Join · Outline" },
 ];
 const DRAFT_BLOCK = { k: "draft", n: "Draft" };
+const CHECK_BLOCK = { k: "check", n: "Check · Sign" };
 
 /** While a live run is followed, the engine and the shell read these stage definitions; `draft`: the run goes on to
- * the first draft. */
-export function showLiveDefs(draft = false) {
-  LIVE_SCREENS.splice(0, LIVE_SCREENS.length, ...(draft ? ALL_SCREENS : OUTLINE_SCREENS));
-  if (draft && !LIVE_BLOCKS.includes(DRAFT_BLOCK)) LIVE_BLOCKS.push(DRAFT_BLOCK);
-  if (!draft && LIVE_BLOCKS.includes(DRAFT_BLOCK)) LIVE_BLOCKS.splice(LIVE_BLOCKS.indexOf(DRAFT_BLOCK), 1);
+ * the first draft; `full`: on to the read-back, the review, your signature and the package (a research run's writing
+ * stage). */
+export function showLiveDefs(draft = false, full = false) {
+  LIVE_SCREENS.splice(0, LIVE_SCREENS.length, ...(full ? ALL_SCREENS : draft ? DRAFT_SCREENS : OUTLINE_SCREENS));
+  // The blocks in their order: the draft (4) before the checks (5).
+  for (const b of [DRAFT_BLOCK, CHECK_BLOCK])
+    if (LIVE_BLOCKS.includes(b)) LIVE_BLOCKS.splice(LIVE_BLOCKS.indexOf(b), 1);
+  if (draft || full) LIVE_BLOCKS.push(DRAFT_BLOCK);
+  if (full) LIVE_BLOCKS.push(CHECK_BLOCK);
   DEFS.stage = (sid) => LSTAGE[sid] ?? STAGE[sid];
   DEFS.screen = (sid) => LIVE_SCREEN_OF[sid] ?? SCREEN_OF[sid];
 }

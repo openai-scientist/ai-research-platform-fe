@@ -25,6 +25,8 @@ export const isGuidedRun = (run: Pick<RunItem, "pipeline_key">) => run.pipeline_
 /** A run of the writing stage on its own: to the outline, or on to the first draft. */
 export const isWritingRun = (run: Pick<RunItem, "pipeline_key">) =>
   run.pipeline_key === OUTLINE_PIPELINE || isDraftRun(run);
+/** The key of the writing stage in a research run's pipeline. */
+export const WRITING_STAGE = "writing";
 
 /** The engine's steps of an outline run, in order, and the stage of the writing screens each one is. */
 export const STEP_STAGE: Record<string, string> = {
@@ -53,6 +55,15 @@ export const STEP_STAGE: Record<string, string> = {
   draft_related_work: "S15",
   draft_conclusion: "S16",
   draft: "S17",
+  /** The writing stage of a research run goes on after the draft: it reads the paper back against the frozen graph,
+   * fits it to the journal, has an editor and reviewers read it, revises it, checks it once more for your signature,
+   * and exports the package. */
+  readback: "S18",
+  journal_fit: "S19",
+  review: "S20",
+  revision: "S21",
+  signoff: "S22",
+  export: "S23",
 };
 /** The sections the writers write, each in a stage of its own, in the order the engine writes them. */
 export const SECTION_STAGE: Record<string, string> = {
@@ -68,10 +79,15 @@ export const SECTION_OF_STAGE: Record<string, string> = Object.fromEntries(
 );
 const ALL_STAGES = [...new Set(Object.values(STEP_STAGE))];
 const OUTLINE_STAGES = ALL_STAGES.filter((sid) => sid <= "S10");
-/** The stages of the run open in the studio: an outline run ends at S10, a draft run at S17. */
+const DRAFT_ONLY_STAGES = ALL_STAGES.filter((sid) => sid <= "S17");
+/** The stages after the draft, which only the writing stage of a research run has. */
+export const CHECK_STAGES = ALL_STAGES.filter((sid) => sid > "S17");
+/** The stages of the run open in the studio: an outline run ends at S10, a draft run at S17, the writing stage of a
+ * research run at S23, the package exported. */
 export const LIVE_STAGES: string[] = [...OUTLINE_STAGES];
-function setStages(draft: boolean) {
-  LIVE_STAGES.splice(0, LIVE_STAGES.length, ...(draft ? ALL_STAGES : OUTLINE_STAGES));
+function setStages(draft: boolean, full: boolean) {
+  const stages = full ? ALL_STAGES : draft ? DRAFT_ONLY_STAGES : OUTLINE_STAGES;
+  LIVE_STAGES.splice(0, LIVE_STAGES.length, ...stages);
 }
 
 /** The event each step sends when it is done, with what it found. */
@@ -89,6 +105,10 @@ const DONE_EVENT: Record<string, string> = {
   "writing.outline_ready": "S09",
   "writing.contracts_ready": "S10",
   "writing.draft_published": "S17",
+  "writing.readback_done": "S18",
+  "writing.journal_fit": "S19",
+  "writing.signoff_ready": "S22",
+  "writing.exported": "S23",
 };
 
 /** A model call of the run, as `writing.step_progress` reports it. */
@@ -114,6 +134,9 @@ export interface LiveStop {
   /** What is asked, and why the run could not settle it alone. */
   prompt: string;
   why: string;
+  /** What the prompt says beyond its question, in its own parts: a heading (or none), its lines and its items, each
+   * item with how it came out ("ok", "warn", "bad") when the prompt says so, and the lines under it. */
+  sections?: StopSection[];
   options: { id: string; label: string }[];
   recommended: string | null;
   artifactIds: string[];
@@ -126,6 +149,52 @@ export interface LiveStop {
   charter?: Charter | null;
   sending: boolean;
 }
+
+export interface StopSection {
+  heading: string | null;
+  lines: string[];
+  items: { tone: "ok" | "warn" | "bad" | "info"; text: string; more: string[] }[];
+}
+/** The parts of a prompt after its question: a line ending in ":" heads a part, "- " starts an item (with "ok", "warn"
+ * or "bad" first when it says how it came out), an indented line goes on the item above it. */
+export function promptSections(lines: string[]): StopSection[] {
+  const out: StopSection[] = [];
+  const part = () => {
+    if (!out.length) out.push({ heading: null, lines: [], items: [] });
+    return out[out.length - 1];
+  };
+  for (const raw of lines) {
+    if (!raw.trim()) continue;
+    const item = /^\s*-\s+(?:(ok|warn|bad|info)\s+)?(.+)$/.exec(raw);
+    if (item) {
+      part().items.push({
+        tone: (item[1] ?? "info") as "ok" | "warn" | "bad" | "info",
+        text: item[2].trim(),
+        more: [],
+      });
+      continue;
+    }
+    const cur = part();
+    if (/^\s{2,}\S/.test(raw) && cur.items.length) {
+      cur.items[cur.items.length - 1].more.push(raw.trim());
+      continue;
+    }
+    if (/:\s*$/.test(raw.trim()) || /^[^.?!]{3,140}:\s*\(.*\):?\s*$/.test(raw.trim())) {
+      out.push({ heading: raw.trim().replace(/:\s*$/, ""), lines: [], items: [] });
+      continue;
+    }
+    cur.lines.push(raw.trim());
+  }
+  return out.filter((x) => x.lines.length || x.items.length);
+}
+
+/** The stop at which you sign the manuscript (the last gate of the writing stage of a research run). */
+export const isSignStop = (stop: Pick<LiveStop, "kind" | "stepKey" | "prompt"> | null | undefined) =>
+  Boolean(
+    stop &&
+      stop.kind === "artifact_review" &&
+      (stop.stepKey === "signoff" || stop.stepKey === "sign_manuscript" || /^Sign the manuscript/i.test(stop.prompt)),
+  );
 
 /** A guided run's review of a group of stages: every line read from the stages' files by code. */
 export interface StageReview {
@@ -204,6 +273,46 @@ function fresh() {
     mode: "light" as "auto" | "light",
     /** The run goes on from the outline to the first draft. */
     draft: false as boolean,
+    /** The writing stage of a research run (dataset to writing): only that stage's events and files are its own. */
+    pipeline: false as boolean,
+    /** The run goes on after the draft: read back, fitted, reviewed, revised, signed off and exported. */
+    full: false as boolean,
+    /** The files a person downloads rather than reads on screen (the PDF, the package), by name: the newest of each. */
+    downloads: {} as Record<string, { id: string; version: number }>,
+    /** Each sentence the journal fit revised, as it happens. */
+    fitChanges: [] as { sid: string; before: string; after: string; rule: string[]; pass: string }[],
+    /** Each decision of the editor, in order: sent to the reviewers, returned to an earlier step, or held. */
+    desk: [] as {
+      round: number;
+      outcome: string;
+      fatal: number;
+      flags: number;
+      target: string | null;
+      summary: string;
+    }[],
+    /** Each review round, in order. */
+    reviewRounds: [] as {
+      round: number;
+      passed: boolean;
+      critical: number;
+      major: number;
+      minor: number;
+      recommendation: string;
+      summary: string;
+    }[],
+    /** Each revision round, in order: what it patched and whether the paper goes back to the reviewers. */
+    revisions: [] as {
+      round: number;
+      issues: number;
+      patched_sentences: number;
+      requested_analyses: number;
+      again: boolean;
+    }[],
+    /** The final check for your signature, and the export, as their events report them. */
+    signoff: null as Record<string, unknown> | null,
+    exported: null as { status: string; open_items: number; signed: boolean; pdf: boolean } | null,
+    /** The stage runs of the writing stage of a research run, by id: the files the screens may read. */
+    writingStages: new Set<string>(),
     /** The run's status on the Platform. */
     status: "running" as string,
     /** The files the run has published so far, by name: the newest version of each. */
@@ -267,6 +376,33 @@ export const newest = (...names: RunFileName[]) =>
   names.filter((n) => has(n)).sort((a, b) => (LIVE.deliveredAt[b] ?? "").localeCompare(LIVE.deliveredAt[a] ?? ""))[0];
 
 /* ---------- reading the run's files ---------- */
+/** Files a person downloads: never read as text onto the screen. */
+const BINARY = /\.(pdf|zip|png|jpe?g|docx?)$/i;
+/** Downloads a file of the run, as its newest version: the PDF, the submission package, a markdown file. */
+export async function downloadRunFile(name: string) {
+  const known = LIVE.downloads[name];
+  try {
+    let id = known?.id;
+    if (!id) {
+      const { data } = await fetchArtifacts.getList(LIVE.projectId, LIVE.runId);
+      id = data
+        .filter(
+          (a) => a.filename === name && (!LIVE.pipeline || (a.stage_run_id && LIVE.writingStages.has(a.stage_run_id))),
+        )
+        .sort((a, b) => (b.version ?? 0) - (a.version ?? 0))[0]?.id;
+    }
+    if (!id) throw new Error(`${name} is not published yet.`);
+    const { blob } = await fetchArtifacts.download(LIVE.projectId, LIVE.runId, id);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : `${name} could not be downloaded. Please try again.`);
+  }
+}
 const read = new Set<string>();
 const retries = new Map<string, number>();
 let listing: Promise<void> | null = null;
@@ -280,11 +416,22 @@ async function readFiles() {
   listing = (async () => {
     do {
       again = false;
+      if (LIVE.pipeline) await readWritingStages(run);
       const { data } = await fetchArtifacts.getList(run.projectId, run.runId);
-      const items = [...data].sort((a, b) => (a.version ?? 0) - (b.version ?? 0));
+      const items = [...data]
+        .filter((a) => !LIVE.pipeline || (a.stage_run_id && LIVE.writingStages.has(a.stage_run_id)))
+        .sort((a, b) => (a.version ?? 0) - (b.version ?? 0));
       // A file every section publishes under one name is read in each version: each one may hold another section.
+      for (const a of items)
+        if (BINARY.test(a.filename) && (LIVE.downloads[a.filename]?.version ?? -1) < (a.version ?? 0)) {
+          LIVE.downloads[a.filename] = { id: a.id, version: a.version ?? 0 };
+          changed();
+        }
       const fresh = items.filter(
-        (a) => !read.has(a.id) && (PER_SECTION.has(a.filename) || (LIVE.versions[a.filename] ?? 0) <= (a.version ?? 0)),
+        (a) =>
+          !BINARY.test(a.filename) &&
+          !read.has(a.id) &&
+          (PER_SECTION.has(a.filename) || (LIVE.versions[a.filename] ?? 0) <= (a.version ?? 0)),
       );
       await Promise.all(fresh.map((a) => readOne(run, a)));
     } while (again && LIVE.runId === run.runId);
@@ -299,6 +446,11 @@ async function readFiles() {
       listing = null;
     });
   return listing;
+}
+/** The stage runs of a research run's writing stage, so the screens read its files and no other stage's. */
+async function readWritingStages(run: { projectId: string; runId: string }) {
+  const { data } = await fetchRuns.getStages(run.projectId, run.runId);
+  for (const stage of data) if (stage.stage_key === WRITING_STAGE) LIVE.writingStages.add(stage.stage_run_id);
 }
 async function readOne(run: { projectId: string; runId: string }, a: RunArtifactItem) {
   read.add(a.id);
@@ -380,6 +532,24 @@ export const OBJECT_NAME: Record<string, string> = {
   "BankTrace.json": "Writing Bank trace",
   "BankChecks.json": "Writing Bank checks",
   "BankClaims.json": "Claims read against the Writing Bank",
+  "GraphDelta.json": "Read-back of every claim",
+  "VerifiedDraft.md": "Verified draft",
+  "JournalFitReport.json": "Journal fit report",
+  "AdaptedDraft.md": "Draft fitted to the journal",
+  "DeskLetter.json": "Editor's letter",
+  "ReviewerReports.json": "Reviewer reports",
+  "Scorecard.json": "Review scorecard",
+  "IssueBacklog.json": "Issue backlog",
+  "ChangeLog.json": "Change log",
+  "ResponseLetter.md": "Response to reviewers",
+  "Draft_2.md": "Revised draft",
+  "verification.json": "Final check",
+  "VerificationSheet.json": "Sentence checks",
+  "OpenIssues.md": "Open issues",
+  "paper.pdf": "Paper (PDF)",
+  "SubmissionPackage.zip": "Submission package",
+  "ApprovalLedger.json": "Who decided what",
+  "DisclosureDraft.md": "AI-use statement",
 };
 
 /* ---------- the ledger, the registry: words for the ids every other file uses ---------- */
@@ -425,6 +595,7 @@ interface Ev {
   type: string;
   payload: Record<string, unknown>;
   stage_run_id?: string;
+  stage_key?: string;
   step_key?: string;
   summary?: string;
 }
@@ -445,6 +616,9 @@ const AGENT_KEY: Record<string, string> = {
   Verifier: "av",
   "Synthesis Planner": "sy",
   Editor: "ed",
+  "Handling editor": "ed",
+  "Reverse Verifier": "rv",
+  "Copy editor": "re",
 };
 /** The writing screens' key for an engine persona; a call without one is the code's. */
 export const agentKey = (agent: string | null | undefined) => (agent ? (AGENT_KEY[agent] ?? "or") : "code");
@@ -457,6 +631,17 @@ function changed() {
 }
 
 function fold(ev: Ev, live: boolean) {
+  if (LIVE.pipeline) {
+    // a research run's other stages share its stream: their steps and gates are not the writing stage's
+    if (ev.stage_key && ev.stage_key !== WRITING_STAGE) {
+      LIVE.lastSeq = ev.seq;
+      return;
+    }
+    if (ev.stage_run_id && !LIVE.writingStages.has(ev.stage_run_id)) {
+      LIVE.writingStages.add(ev.stage_run_id);
+      void readFiles();
+    }
+  }
   const p = ev.payload;
   const sid = stageOf(ev);
   if (sid) LIVE.begun.add(sid);
@@ -491,9 +676,9 @@ function fold(ev: Ev, live: boolean) {
           seq: ev.seq,
           stage,
           task: p.task as string,
-          label: p.label as string,
+          label: callTitle(p.label as string),
           // The verifier's passes give the model no persona: the verifier still makes them.
-          agent: (p.agent as string | null) ?? (/^Verifier/.test(p.label as string) ? "Verifier" : null),
+          agent: (p.agent as string | null) ?? (/^(Verifier|Free judge)/.test(p.label as string) ? "Verifier" : null),
           state: p.state as string,
           at: ev.ts,
         });
@@ -542,7 +727,13 @@ function fold(ev: Ev, live: boolean) {
       if (p.action !== "answer")
         note(
           stop?.prompt ?? (p.gate_id as string),
-          p.action === "approve" ? "Locked the claims and froze the graph." : "Sent the claims back with a note.",
+          isSignStop(stop)
+            ? p.action === "approve"
+              ? "Signed the manuscript."
+              : "Sent the paper back to be revised, with a note."
+            : p.action === "approve"
+              ? "Locked the claims and froze the graph."
+              : "Sent the claims back with a note.",
           p.actor === "user" ? "you" : "pi",
           stop?.stage ?? sid ?? S.stage,
           ev.seq,
@@ -652,6 +843,58 @@ function fold(ev: Ev, live: boolean) {
         LIVE.draftPublication = { seq: ev.seq, stageRunId: ev.stage_run_id ?? null };
       }
       break;
+    case "writing.revision_change":
+      LIVE.fitChanges.push({
+        sid: p.sid as string,
+        before: p.before as string,
+        after: p.after as string,
+        rule: (p.rule as string[]) ?? [],
+        pass: p.pass as string,
+      });
+      break;
+    case "writing.desk_decided":
+      LIVE.desk.push({
+        round: p.round as number,
+        outcome: p.outcome as string,
+        fatal: (p.fatal as number) ?? 0,
+        flags: (p.flags as number) ?? 0,
+        target: (p.target as string | null) ?? null,
+        summary: ev.summary ?? "",
+      });
+      break;
+    case "writing.reviewed":
+      LIVE.reviewRounds.push({
+        round: p.round as number,
+        passed: Boolean(p.passed),
+        critical: (p.critical as number) ?? 0,
+        major: (p.major as number) ?? 0,
+        minor: (p.minor as number) ?? 0,
+        recommendation: (p.recommendation as string) ?? "",
+        summary: ev.summary ?? "",
+      });
+      break;
+    case "writing.revised":
+      LIVE.revisions.push({
+        round: p.round as number,
+        issues: (p.issues as number) ?? 0,
+        patched_sentences: (p.patched_sentences as number) ?? 0,
+        requested_analyses: (p.requested_analyses as number) ?? 0,
+        again: Boolean(p.again),
+      });
+      break;
+    case "writing.signoff_ready":
+      LIVE.signoff = p;
+      break;
+    case "writing.exported":
+      LIVE.exported = {
+        status: (p.status as string) ?? "draft",
+        open_items: (p.open_items as number) ?? 0,
+        signed: Boolean(p.signed),
+        pdf: Boolean(p.pdf),
+      };
+      // The writing stage of a research run ends on its export: the package is what it publishes.
+      if (LIVE.full) LIVE.published = p;
+      break;
     case "writing.section_brief":
       LIVE.briefs[p.section_id as string] = p as unknown as SectionBrief;
       break;
@@ -663,6 +906,12 @@ function fold(ev: Ev, live: boolean) {
       break;
     case "stage.status_changed":
       if (p.status === "FAILED") LIVE.failed = "The writing stage failed.";
+      // A stopped stage asks nothing more: its open stop closes. A rerun starts it again.
+      if (p.status === "STOPPED") {
+        LIVE.failed = "The writing stage was stopped. Rerun it to continue.";
+        closeStop("The writing stage was stopped.");
+      }
+      if (p.status === "PENDING" || p.status === "RUNNING") LIVE.failed = null;
       break;
     case "run.failed":
     case "stage.failed":
@@ -696,8 +945,19 @@ const CONSULT_PROMPT: Record<string, string> = {
  * out, since the sheet shows those objects. */
 const askText = (question: string) => question.replace(/\s*Read\s[^\n]*?\.(?:json|md)\.?\s*$/, "").trim();
 function splitPrompt(prompt: string) {
+  // The signature's prompt lists what is open and the issues to decide: the sheet shows those itself, read from files.
+  if (/^Sign the manuscript/i.test(prompt)) return { prompt: prompt.split("\n")[0].trim(), why: "" };
   const [ask, ...rest] = prompt.split(/\n\nWhy the agent is unsure: /);
-  return { prompt: askText(ask), why: rest.join(" ").trim() };
+  const lines = askText(ask).split("\n");
+  if (lines.length < 2) return { prompt: askText(ask), why: rest.join(" ").trim() };
+  // A prompt of several lines: the title is its question alone (up to the first "?"); the rest of its first line, and
+  // every line after it, go in its parts.
+  const first = lines[0].trim();
+  const q = first.indexOf("?");
+  const title = q > 0 ? first.slice(0, q + 1) : first;
+  const after = q > 0 ? first.slice(q + 1).trim() : "";
+  const sections = promptSections([...(after ? [after] : []), ...lines.slice(1)]);
+  return { prompt: title, why: rest.join(" ").trim(), ...(sections.length ? { sections } : {}) };
 }
 function checkpointOf(step: string, prompt: string) {
   if (step.startsWith("draft_") && /^Which writing/i.test(prompt)) return `S:${step.slice("draft_".length)}`;
@@ -711,6 +971,34 @@ function checkpointOf(step: string, prompt: string) {
 }
 
 /** What a model call is doing, in one line for the narration. */
+/**
+ * A model call's name in words, for labels the engine builds from a task id: `free-judge-{round}-{look}-…` is the
+ * verifier judging rewritten sentences (stages/writing free.py), `ahead-{paragraph}` rewrites a paragraph the section's
+ * guard held (steps/draft.py), and `free-{section}-…` the free writing of a section (free.py).
+ */
+export function callTitle(label: string) {
+  const judge = /^Free judge (\d+) (\d+)/i.exec(label);
+  if (judge) return `Judge the rewritten sentences, round ${judge[1]}, ${judge[2] === "1" ? "first" : "second"} look`;
+  const ahead = /^Ahead ([a-z_]+) (\d+)( again)?/i.exec(label);
+  if (ahead) return `Rewrite ${ahead[1].replace(/_/g, " ")} paragraph ${ahead[2]}${ahead[3] ? " again" : ""}`;
+  // free.py: a section written free, read against your notes, its refused sentences answered, edited, a paragraph fixed
+  const sec = (x: string) => x.replace(/_/g, " ");
+  const edit = /^Free edit ([a-z_]+)(?: [a-z_]+)?(?: (\d+))?$/i.exec(label);
+  if (edit) return `Edit the ${sec(edit[1])}${edit[2] ? ` paragraph ${edit[2]}` : ""} for style`;
+  const fixed = /^Free ([a-z_]+) fix (?:[a-z_]+ )?(\d+)/i.exec(label);
+  if (fixed) return `Fix ${sec(fixed[1])} paragraph ${fixed[2]}`;
+  // `mend N`: what the writing still breaks goes back with it, to be mended where it is named
+  const free = /^Free ([a-z_]+)(?: (notes|answer|final))?(?: mend (\d+))?$/i.exec(label);
+  if (free) {
+    const name = sec(free[1]);
+    const mend = free[3] ? `, mending what it breaks (${free[3]})` : "";
+    if (free[2] === "notes") return `Read the ${name} against your notes`;
+    if (free[2] === "answer") return `Answer the refused sentences of the ${name}${mend}`;
+    if (free[2] === "final") return `Answer the refused sentences of the ${name}, last round${mend}`;
+    return `Write the ${name} free${mend}`;
+  }
+  return label;
+}
 export function callLine(label: string, agent: string | null) {
   const who = agent ? `The ${agent}` : "The model";
   // A section's name is a heading and keeps its capital; the writer's role is a common noun.
@@ -736,6 +1024,43 @@ export function callLine(label: string, agent: string | null) {
     return `${who} plans another version of the ${/^Paragraph plan: (.+), option/i.exec(label)?.[1]} to compare.`;
   if (/^Paragraph plan: /i.test(label))
     return `${who} plans each paragraph of the ${label.replace(/^Paragraph plan: /i, "")}: its job, its point and its sentences.`;
+  // After the draft: the read-back, the journal fit, the editor, the reviewers, the revision and the final check.
+  const part = (x: string) => x.replace(/@.*$/, "").replace(/\s+[AB]$/, "");
+  if (/^Readback final/i.test(label))
+    return `${who} reads the final paper back against the frozen graph once more, before you sign.`;
+  if (/^Readback$/i.test(label))
+    return `${who} reads every sentence of the draft back against the frozen graph: does any say more than a locked claim?`;
+  const back = /^Readback (\w+) (\d+)/i.exec(label);
+  if (back)
+    return `${who} rewrites paragraph ${back[1].replace(/_/g, " ")} ${back[2]}, where the read-back found it says too much.`;
+  if (/^Free judge/i.test(label))
+    return `${who} judges, alone, whether a rewritten sentence still says only what it may.`;
+  if (/^Pass (\d)/i.test(label))
+    return `${who} makes revision pass ${/^Pass (\d)/i.exec(label)?.[1]} of 4 to fit the journal's style.`;
+  if (/^Cold read/i.test(label))
+    return `${who} reads the paper cold, as a stranger would, and says what its main point is.`;
+  if (/^Editor's decision/i.test(label))
+    return `${who} screens the paper: send it to the reviewers, send it back to a step, or hold it${round ? `, round ${round}` : ""}.`;
+  const rev = /^Review (\d+) (.+?)( [AB])?$/i.exec(label);
+  if (rev)
+    return `${who} reviews the ${part(rev[2])}${rev[3] ? `, reading ${rev[3].trim()} of 2` : ""}, round ${rev[1]}.`;
+  const adj = /^Adjudicate (\d+) (.+)$/i.exec(label);
+  if (adj) return `${who} settles where the two readings of the ${part(adj[2])} disagree, round ${adj[1]}.`;
+  if (/^Cross (\d+)/i.test(label))
+    return `${who} reads across the sections: do the numbers, claims and citations agree everywhere?`;
+  if (/^Disagree (\d+)/i.test(label)) return `${who} weighs where the reviewers disagree with each other.`;
+  if (/^Late (\d+)/i.test(label))
+    return `${who} checks a point raised late in round ${/^Late (\d+)/i.exec(label)?.[1]} against the record.`;
+  const fixp = /^Revise (\d+) (\w+) (\d+)/i.exec(label);
+  if (fixp)
+    return `${who} revises paragraph ${fixp[2].replace(/_/g, " ")} ${fixp[3]} for the reviewers' issues, round ${fixp[1]}.`;
+  if (/^Revise (\d+) (\w+)$/i.test(label))
+    return `${who} revises the ${/^Revise \d+ (\w+)$/i.exec(label)?.[1].replace(/_/g, " ")} for the reviewers' issues.`;
+  if (/^Verify ablate/i.test(label))
+    return `${who} checks the verifier itself: with a premise removed, does it notice the sentence no longer follows?`;
+  if (/^Verify fix/i.test(label)) return `${who} checks a sentence again after it was fixed.`;
+  if (/^Lay summary/i.test(label))
+    return `${who} writes a plain-language summary of the paper for readers outside the field.`;
   if (/^Editor/i.test(label)) return `${who} reads the plan as an editor would${round ? `, round ${round}` : ""}.`;
   const fix = /^(.+), fixing its hard rules \((\d+)\)$/.exec(label);
   if (fix)
@@ -851,9 +1176,12 @@ export function follow(projectId: string, run: RunItem) {
   LIVE.label = run.label ?? `RUN-${run.id.slice(0, 4).toUpperCase()}`;
   LIVE.topic = run.case?.problem?.text ?? run.title ?? "";
   LIVE.mode = (run.review_mode ?? run.interaction_mode) === "auto" ? "auto" : "light";
-  LIVE.draft = isDraftRun(run);
+  // the writing stage of a research run is the whole stage: on from the outline to the paper
+  LIVE.pipeline = !isWritingRun(run);
+  LIVE.draft = isDraftRun(run) || LIVE.pipeline;
+  LIVE.full = LIVE.pipeline;
   LIVE.guided = isGuidedRun(run);
-  setStages(LIVE.draft);
+  setStages(LIVE.draft, LIVE.full);
   LIVE.status = run.status;
   LIVE.historyEnd = run.last_seq ?? 0;
   const active = ["queued", "running", "awaiting_review", "paused"].includes(run.status);
