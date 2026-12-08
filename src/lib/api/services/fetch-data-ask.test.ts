@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { type DataProgress, jobErrorMessage, parseDictionary, workspaceState } from "./fetch-data-ask";
+import {
+  type DataProgress,
+  jobErrorMessage,
+  parseDictionary,
+  parseHandoffSummary,
+  workspaceState,
+} from "./fetch-data-ask";
 
 const empty: DataProgress = {
   phases: [{ key: "choose", exit: [{ key: "data_version", met: false }] }],
@@ -9,21 +15,74 @@ const empty: DataProgress = {
 
 describe("workspaceState", () => {
   it("is unchecked and unsealed before any check ran", () => {
-    expect(workspaceState(empty)).toEqual({ checked: false, sealed: false, outcome: null });
-    expect(workspaceState(undefined)).toEqual({ checked: false, sealed: false, outcome: null });
+    expect(workspaceState(empty)).toEqual({
+      checked: false,
+      sealed: false,
+      sealStatus: "not_sealed",
+      outcome: null,
+    });
+    expect(workspaceState(undefined)).toEqual({
+      checked: false,
+      sealed: false,
+      sealStatus: "not_sealed",
+      outcome: null,
+    });
   });
 
-  it("reads checked, outcome and the seal off the phases", () => {
+  it("reads checked, outcome and distinguishes sealed from exploratory", () => {
     const progress: DataProgress = {
       clean_version: "v1",
       phases: [
         { key: "intake", sealed: false, exit: [{ key: "seal_decided", met: false }] },
         { key: "understand", outcome: "y" },
       ],
+      constraints: [],
     };
-    expect(workspaceState(progress)).toEqual({ checked: true, sealed: false, outcome: "y" });
+    expect(workspaceState(progress)).toEqual({
+      checked: true,
+      sealed: false,
+      sealStatus: "not_sealed",
+      outcome: "y",
+    });
+
     progress.phases[0] = { key: "intake", sealed: true, exit: [{ key: "seal_decided", met: true }] };
-    expect(workspaceState(progress).sealed).toBe(true);
+    progress.constraints = [{ kind: "sealed_part" }];
+    expect(workspaceState(progress)).toMatchObject({ sealed: true, sealStatus: "sealed" });
+
+    progress.constraints = [{ kind: "exploratory_only" }];
+    expect(workspaceState(progress)).toMatchObject({ sealed: true, sealStatus: "exploratory" });
+  });
+});
+
+describe("parseHandoffSummary", () => {
+  it("extracts platform dataset version id, dimensions, and positive class", () => {
+    expect(
+      parseHandoffSummary({
+        dataset_version: { source: "platform:ver-42", rows: 1200, columns: 8 },
+        clean_version: { rows: 1180, columns: 7 },
+        positive_class: "yes",
+      }),
+    ).toEqual({
+      platformVersionId: "ver-42",
+      rows: 1180,
+      columns: 7,
+      positiveClass: "yes",
+    });
+  });
+
+  it("handles non-platform or missing shapes cleanly", () => {
+    expect(parseHandoffSummary({ dataset_version: { source: "local:foo", rows: 10, columns: 2 } })).toEqual({
+      platformVersionId: null,
+      rows: 10,
+      columns: 2,
+      positiveClass: null,
+    });
+    expect(parseHandoffSummary(null)).toEqual({
+      platformVersionId: null,
+      rows: null,
+      columns: null,
+      positiveClass: null,
+    });
   });
 });
 

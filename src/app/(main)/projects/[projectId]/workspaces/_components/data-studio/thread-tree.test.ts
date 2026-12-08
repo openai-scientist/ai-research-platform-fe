@@ -2,7 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 
-import { buildStepTree, columnKind, csvFileName, filterRows, flattenSteps, goalText, toCsv } from "./thread-tree";
+import {
+  buildStepTree,
+  canFollowUpStep,
+  columnKind,
+  csvFileName,
+  filterRows,
+  flattenSteps,
+  goalText,
+  resolveFollowUpStep,
+  toCsv,
+} from "./thread-tree";
 
 const step = (id: string, parent: string | null = null): DataStep => ({
   id,
@@ -38,6 +48,22 @@ describe("buildStepTree", () => {
   it("keeps a step whose parent is missing as a root", () => {
     expect(buildStepTree([step("x", "gone")]).map((n) => n.step.id)).toEqual(["x"]);
     expect(buildStepTree([])).toEqual([]);
+  });
+});
+
+describe("follow-up eligibility", () => {
+  it("allows follow-ups only on ok steps and ignores error or missing steps", () => {
+    const okStep = step("ok-1");
+    const errStep: DataStep = { ...step("err-1", "ok-1"), status: "error", message: "Timed out" };
+    expect(canFollowUpStep(okStep)).toBe(true);
+    expect(canFollowUpStep(errStep)).toBe(false);
+    expect(canFollowUpStep(null)).toBe(false);
+
+    const list = [okStep, errStep];
+    expect(resolveFollowUpStep(list, "ok-1")).toBe(okStep);
+    expect(resolveFollowUpStep(list, "err-1")).toBeNull();
+    expect(resolveFollowUpStep(list, "missing")).toBeNull();
+    expect(resolveFollowUpStep(list, null)).toBeNull();
   });
 });
 

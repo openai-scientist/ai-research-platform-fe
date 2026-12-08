@@ -1,0 +1,161 @@
+import { ApiError } from "@/types/api";
+
+export type StudioErrorPhase = "checks" | "seal" | "ask";
+
+export type StudioErrorAction =
+  | { kind: "upload_dataset"; label: string; href: string }
+  | { kind: "choose_data"; label: string }
+  | { kind: "open_seal"; label: string }
+  | { kind: "clear_parent"; label: string }
+  | { kind: "retry"; label: string };
+
+export interface StudioInlineError {
+  code: string | null;
+  title: string;
+  message: string;
+  actions: StudioErrorAction[];
+}
+
+export interface StudioErrorContext {
+  phase: StudioErrorPhase;
+  projectId: string;
+  datasetId?: string | null;
+  checked?: boolean;
+  sealed?: boolean;
+}
+
+export const datasetsListHref = (projectId: string) => `/projects/${projectId}/datasets`;
+export const datasetDetailHref = (projectId: string, datasetId: string) =>
+  `${datasetsListHref(projectId)}/${encodeURIComponent(datasetId)}`;
+
+function extractErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) return error.message;
+  if (typeof error === "string" && error.trim()) return error;
+  return "Unable to complete the request. Please try again.";
+}
+
+/**
+ * Turns a backend `ApiError` or job failure into an inline alert with the backend's own message
+ * and a concrete next step, branching strictly on `error.code`.
+ */
+export function describeStudioError(error: unknown, context: StudioErrorContext): StudioInlineError {
+  const code = error instanceof ApiError ? error.code : null;
+  const message = extractErrorMessage(error);
+  const datasetHref = context.datasetId
+    ? datasetDetailHref(context.projectId, context.datasetId)
+    : datasetsListHref(context.projectId);
+
+  switch (code) {
+    case "DATASET_FILE_MISSING":
+      return {
+        code,
+        title: "Dataset file missing",
+        message,
+        actions: [
+          { kind: "upload_dataset", label: "Upload again", href: datasetHref },
+          ...(context.phase === "checks" ? ([{ kind: "choose_data", label: "Choose another version" }] as const) : []),
+        ],
+      };
+
+    case "PLATFORM_STORAGE_REQUIRED":
+      return {
+        code,
+        title: "Platform storage required",
+        message,
+        actions: [
+          { kind: "upload_dataset", label: "Upload to platform", href: datasetHref },
+          ...(context.phase === "checks" ? ([{ kind: "choose_data", label: "Choose another version" }] as const) : []),
+        ],
+      };
+
+    case "PARENT_UNREADABLE":
+      return {
+        code,
+        title: "Source version unreadable",
+        message,
+        actions: [
+          { kind: "choose_data", label: "Choose another version" },
+          { kind: "upload_dataset", label: "Open dataset", href: datasetHref },
+        ],
+      };
+
+    case "NOT_SEALED":
+      return {
+        code,
+        title: "Seal decision required",
+        message,
+        actions: [{ kind: "open_seal", label: "Decide seal" }],
+      };
+
+    case "DATA_REFUSED": {
+      if (context.phase === "ask") {
+        const actions: StudioErrorAction[] =
+          context.checked && !context.sealed
+            ? [
+                { kind: "open_seal", label: "Decide seal" },
+                { kind: "choose_data", label: "Re-run checks" },
+              ]
+            : [{ kind: "choose_data", label: "Run checks" }];
+        return { code, title: "Workspace not ready", message, actions };
+      }
+      if (context.phase === "seal") {
+        return {
+          code,
+          title: "Seal not applied",
+          message,
+          actions: [{ kind: "choose_data", label: "Choose data" }],
+        };
+      }
+      return {
+        code,
+        title: "Checks refused",
+        message,
+        actions: [{ kind: "choose_data", label: "Change selection" }],
+      };
+    }
+
+    case "PARENT_NOT_ANSWERED":
+      return {
+        code,
+        title: "Cannot follow up on that step",
+        message,
+        actions: [{ kind: "clear_parent", label: "Ask about workspace table" }],
+      };
+
+    case "FORMULATOR_OFF":
+      return {
+        code,
+        title: "Data Formulator unavailable",
+        message,
+        actions: [{ kind: "retry", label: "Check again" }],
+      };
+
+    default: {
+      if (context.phase === "checks") {
+        return {
+          code,
+          title: "Checks did not finish",
+          message,
+          actions: [
+            { kind: "retry", label: "Try again" },
+            { kind: "choose_data", label: "Choose another version" },
+          ],
+        };
+      }
+      if (context.phase === "seal") {
+        return {
+          code,
+          title: "Could not apply seal",
+          message,
+          actions: [{ kind: "retry", label: "Try again" }],
+        };
+      }
+      return {
+        code,
+        title: "Could not run question",
+        message,
+        actions: [{ kind: "retry", label: "Dismiss" }],
+      };
+    }
+  }
+}

@@ -8,6 +8,18 @@ export interface StepNode {
   children: StepNode[];
 }
 
+/** Only an answered (`ok`) step can be selected as the parent of a follow-up question. */
+export function canFollowUpStep(step: Pick<DataStep, "status"> | null | undefined): boolean {
+  return step?.status === "ok";
+}
+
+/** Resolves the active follow-up parent step, ignoring missing or failed (`error`) steps. */
+export function resolveFollowUpStep(steps: readonly DataStep[], selectedStepId: string | null): DataStep | null {
+  if (!selectedStepId) return null;
+  const found = steps.find((step) => step.id === selectedStepId) ?? null;
+  return canFollowUpStep(found) ? found : null;
+}
+
 /**
  * The steps of a thread as a forest: a step hangs under the step it was asked of. Steps arrive oldest first and
  * keep that order among siblings. A step whose parent is not in the list is shown as a root rather than dropped.
