@@ -24,6 +24,12 @@ export const WORKSPACE_SECTIONS: Record<
     description: "Share PDF, CSV, and Excel reference documents with this project.",
     readOnlyDescription: "Preview and download the reference documents shared with this project.",
   },
+  "ask-data": {
+    title: "Ask your data",
+    description:
+      "Ask a question about a data workspace in plain words and get a table, a chart, and the code behind them.",
+    readOnlyDescription: "Browse the data workspace. Asking questions needs write access to the project.",
+  },
   activity: {
     title: "Activity",
     description: "Everything recorded in this project, newest first.",

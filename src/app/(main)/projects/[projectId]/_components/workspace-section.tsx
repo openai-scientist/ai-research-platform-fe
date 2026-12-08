@@ -11,6 +11,7 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { getProjectAccess } from "@/lib/auth/project-access";
 
 import { ActivitySection } from "./activity-section";
+import { AskDataSection } from "./ask-data/ask-data-section";
 import { ConnectionsSection } from "./data-connections/connections-section";
 import { DatasetDetails } from "./dataset-details";
 import { DatasetsSection } from "./datasets-section";
@@ -22,6 +23,7 @@ import type { WorkspaceProps } from "./workspace-ui";
 
 const screens: Record<string, ComponentType<WorkspaceProps>> = {
   activity: ActivitySection,
+  "ask-data": AskDataSection,
   connections: ConnectionsSection,
   datasets: DatasetsSection,
   experiments: ExperimentsSection,

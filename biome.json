@@ -41,6 +41,7 @@
       "!dist",
       "!out",
       "!src/components/ui",
+      "!src/components/affectui",
       "!src/components/calendar",
       "!**/*.svg"
     ]
