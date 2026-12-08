@@ -19,17 +19,13 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { showApiError } from "@/hooks/use-api";
-import { dataWorkspacesKey } from "@/hooks/use-data-workspaces-query";
 import { useDatasetsQuery, useDatasetVersionsQuery } from "@/hooks/use-datasets-query";
-import {
-  fetchDataAsk,
-  jobErrorMessage,
-  type ProjectWorkspace,
-  type SealMethod,
-} from "@/lib/api/services/fetch-data-ask";
+import { workspacesKey } from "@/hooks/use-workspaces-query";
+import { fetchDataAsk, jobErrorMessage, type SealMethod } from "@/lib/api/services/fetch-data-ask";
+import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 
-/** Where the dialog opens: a new workspace starts at its name; an existing one at the step it still needs. */
-export type PrepareStep = "name" | "data" | "seal";
+/** Where the dialog opens: the step the workspace still needs. */
+export type PrepareStep = "data" | "seal";
 
 const NO_OUTCOME = "__none__";
 const SEAL_METHODS: { value: SealMethod; label: string; hint: string }[] = [
@@ -40,7 +36,7 @@ const SEAL_METHODS: { value: SealMethod; label: string; hint: string }[] = [
   { value: "none", label: "No seal", hint: "Nothing is kept aside; every result stays exploratory." },
 ];
 
-type Busy = "create" | "checks" | "seal" | null;
+type Busy = "checks" | "seal" | null;
 
 export function DataWorkspaceDialog({
   projectId,
@@ -48,20 +44,16 @@ export function DataWorkspaceDialog({
   initialStep,
   open,
   onOpenChange,
-  onCreated,
 }: {
   projectId: string;
-  /** The workspace to prepare; none to create one. */
-  workspace: ProjectWorkspace | null;
+  workspace: ProjectWorkspace;
   initialStep: PrepareStep;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated: (workspace: ProjectWorkspace) => void;
 }) {
   const queryClient = useQueryClient();
-  const [target, setTarget] = useState<ProjectWorkspace | null>(workspace);
+  const target = workspace;
   const [step, setStep] = useState<PrepareStep>(initialStep);
-  const [name, setName] = useState("");
   const [datasetId, setDatasetId] = useState("");
   const [versionId, setVersionId] = useState("");
   const [outcome, setOutcome] = useState(NO_OUTCOME);
@@ -95,11 +87,10 @@ export function DataWorkspaceDialog({
     if (latestVersion && !versionList.some((item) => item.id === versionId)) setVersionId(latestVersion.id);
   }, [latestVersion, versionList, versionId]);
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: dataWorkspacesKey(projectId) });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: [...workspacesKey(projectId), workspace.id] });
 
   /** Runs a job to its end; false when it failed or was refused (the reason is already toasted). */
   const runJob = async (kind: "checks" | "seal", start: (id: string) => Promise<{ data: { id: string } }>) => {
-    if (!target) return false;
     const controller = new AbortController();
     abort.current = controller;
     setBusy(kind);
@@ -117,24 +108,6 @@ export function DataWorkspaceDialog({
     } finally {
       setBusy(null);
       void refresh();
-    }
-  };
-
-  const create = async (event: FormEvent) => {
-    event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) return void toast.error("Name the data workspace.");
-    setBusy("create");
-    try {
-      const created = (await fetchDataAsk.createWorkspace(projectId, trimmed)).data;
-      setTarget(created);
-      onCreated(created);
-      setStep("data");
-      void refresh();
-    } catch (error) {
-      showApiError(error);
-    } finally {
-      setBusy(null);
     }
   };
 
@@ -165,7 +138,7 @@ export function DataWorkspaceDialog({
       }),
     );
     if (done) {
-      toast.success("Data workspace ready", { description: target?.name });
+      toast.success("Data workspace ready", { description: target.name });
       onOpenChange(false);
     }
   };
@@ -177,34 +150,6 @@ export function DataWorkspaceDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => (working ? undefined : onOpenChange(next))}>
       <DialogContent className="sm:max-w-lg">
-        {step === "name" && (
-          <form onSubmit={create} className="flex flex-col gap-4">
-            <DialogHeader>
-              <DialogTitle>Create data workspace</DialogTitle>
-              <DialogDescription>
-                A data workspace holds one dataset version, checked and prepared so you can ask questions about it.
-              </DialogDescription>
-            </DialogHeader>
-            <Field>
-              <FieldLabel htmlFor="data-workspace-name">Name</FieldLabel>
-              <Input
-                id="data-workspace-name"
-                value={name}
-                maxLength={120}
-                autoComplete="off"
-                placeholder="Trial data"
-                onChange={(event) => setName(event.target.value)}
-              />
-            </Field>
-            <DialogFooter>
-              <Button type="submit" disabled={working}>
-                {busy === "create" && <Spinner data-icon="inline-start" />}
-                Create and continue
-              </Button>
-            </DialogFooter>
-          </form>
-        )}
-
         {step === "data" && (
           <form onSubmit={checks} className="flex flex-col gap-4">
             <DialogHeader>
@@ -299,11 +244,9 @@ export function DataWorkspaceDialog({
               )}
             </FieldGroup>
             <DialogFooter>
-              {target && (
-                <Button type="button" variant="ghost" disabled={working} onClick={() => setStep("seal")}>
-                  Already checked
-                </Button>
-              )}
+              <Button type="button" variant="ghost" disabled={working} onClick={() => setStep("seal")}>
+                Already checked
+              </Button>
               <Button type="submit" disabled={working || !version || !stored}>
                 {busy === "checks" && <Spinner data-icon="inline-start" />}
                 {busy === "checks" ? "Running checks…" : "Run checks"}

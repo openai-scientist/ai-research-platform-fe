@@ -1,14 +1,4 @@
-import {
-  Database,
-  FileText,
-  History,
-  LayoutDashboard,
-  MessageSquareText,
-  Plug,
-  Settings,
-  Users,
-  Workflow,
-} from "lucide-react";
+import { Database, FileText, History, LayoutDashboard, Plug, Settings, Users, Workflow } from "lucide-react";
 
 import { ProjectRole } from "@/types/enums";
 
@@ -32,13 +22,6 @@ export function getProjectSidebarItems(projectId: string, role: ProjectRole | nu
           title: "Research flow",
           url: `${baseUrl}/experiments`,
           icon: Workflow,
-          activeMatch: "prefix",
-        },
-        {
-          id: "project-ask-data",
-          title: "Ask your data",
-          url: `${baseUrl}/ask-data`,
-          icon: MessageSquareText,
           activeMatch: "prefix",
         },
       ],

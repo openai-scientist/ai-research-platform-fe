@@ -1,15 +1,7 @@
 import type { ApiResult } from "@/types/api";
 
 import apiService from "../core";
-import { projectPath } from "../request";
-
-export interface ProjectWorkspace {
-  id: string;
-  project_id: string;
-  kind: string;
-  name: string;
-  last_seq: number;
-}
+import { dataWorkspacePath } from "./fetch-workspaces";
 
 /** Data Formulator's chart spec: which mark to draw and which column feeds each channel. */
 export interface FormulatorChart {
@@ -19,27 +11,6 @@ export interface FormulatorChart {
 }
 
 export type AskRow = Record<string, unknown>;
-
-export interface DataAskAnswer {
-  status: "ok" | "error";
-  message?: string | null;
-  question: string;
-  code: string | null;
-  rows: AskRow[];
-  row_count: number;
-  columns: string[];
-  chart: FormulatorChart | null;
-  refined_goal: string | null;
-  df_version: string | number | null;
-  /** `all`: every row was read; `exploration`: only the exploration rows. */
-  part: "all" | "exploration";
-  rows_read: number;
-  with_outcome: boolean;
-  /** The backend's own wording for the exploration part, shown as a badge. */
-  label: string | null;
-}
-
-export const DATA_WORKSPACE_KIND = "data";
 
 export type SealMethod = "none" | "random" | "tail_by_order" | "by_time" | "by_group";
 
@@ -114,24 +85,9 @@ export function jobErrorMessage(job: Pick<DataJob, "error">): string {
 
 const JOB_POLL_MS = 1500;
 
-const workspacesPath = (projectId: string) => `${projectPath(projectId)}/workspaces`;
-const dataPath = (projectId: string, workspaceId: string) =>
-  `${workspacesPath(projectId)}/${encodeURIComponent(workspaceId)}/data`;
+const dataPath = (projectId: string, workspaceId: string) => dataWorkspacePath(projectId, workspaceId);
 
 export const fetchDataAsk = {
-  getWorkspaces: async (projectId: string, signal?: AbortSignal): Promise<ApiResult<ProjectWorkspace[]>> => {
-    const response = await apiService.get<ApiResult<ProjectWorkspace[]>>(workspacesPath(projectId), undefined, {
-      signal,
-    });
-    return response.data;
-  },
-  createWorkspace: async (projectId: string, name: string): Promise<ApiResult<ProjectWorkspace>> => {
-    const response = await apiService.post<ApiResult<ProjectWorkspace>>(workspacesPath(projectId), {
-      kind: DATA_WORKSPACE_KIND,
-      name,
-    });
-    return response.data;
-  },
   runChecks: async (projectId: string, workspaceId: string, body: ChecksRequest): Promise<ApiResult<DataJob>> => {
     const response = await apiService.post<ApiResult<DataJob>>(`${dataPath(projectId, workspaceId)}/checks`, body);
     return response.data;
@@ -183,17 +139,57 @@ export const fetchDataAsk = {
       });
     }
   },
-  ask: async (
+  getDictionary: async (
     projectId: string,
     workspaceId: string,
-    question: string,
     signal?: AbortSignal,
-  ): Promise<ApiResult<DataAskAnswer>> => {
-    const response = await apiService.post<ApiResult<DataAskAnswer>>(
-      `${workspacesPath(projectId)}/${encodeURIComponent(workspaceId)}/data/ask`,
-      { question },
+  ): Promise<ApiResult<Record<string, unknown>>> => {
+    const response = await apiService.get<ApiResult<Record<string, unknown>>>(
+      `${dataPath(projectId, workspaceId)}/dictionary`,
+      undefined,
       { signal },
     );
     return response.data;
   },
 };
+
+/** One column of the data dictionary: what it means. Type and missing share appear when the backend sends them. */
+export interface ColumnProfile {
+  name: string;
+  role: string | null;
+  meaning: string | null;
+  unit: string | null;
+  /** `có nguồn` when a document's quote backs the meaning, `chưa có nguồn` when none does. */
+  source: string | null;
+  sourced: boolean;
+  type: string | null;
+  /** Share of empty cells, 0 to 1. */
+  missing: number | null;
+}
+
+const text = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
+
+/** Reads `/data/dictionary` into column profiles; raw rows are never part of it. Unknown shapes give no columns. */
+export function parseDictionary(raw: unknown): ColumnProfile[] {
+  const columns = raw && typeof raw === "object" ? (raw as { columns?: unknown }).columns : null;
+  if (!Array.isArray(columns)) return [];
+  return columns.flatMap((item: unknown) => {
+    if (!item || typeof item !== "object") return [];
+    const entry = item as Record<string, unknown>;
+    const name = text(entry.column) ?? text(entry.name);
+    if (!name) return [];
+    const missing = entry.missing_share ?? entry.missing;
+    return [
+      {
+        name,
+        role: text(entry.role),
+        meaning: text(entry.meaning),
+        unit: text(entry.unit),
+        source: text(entry.label),
+        sourced: entry.sourced === true,
+        type: text(entry.dtype) ?? text(entry.type),
+        missing: typeof missing === "number" && missing >= 0 && missing <= 1 ? missing : null,
+      },
+    ];
+  });
+}
