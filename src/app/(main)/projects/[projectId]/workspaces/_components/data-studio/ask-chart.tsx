@@ -39,6 +39,7 @@ export function AskChart({ plan }: { plan: ChartPlan }) {
     plan.series.map((series, index) => [series.key, { label: series.label, color: seriesColor(index) }]),
   );
   const many = plan.series.length > 1;
+  const yAxisTitle = plan.yLabel ?? plan.yKey;
   const axes = (
     <>
       <CartesianGrid vertical={false} strokeDasharray="3 3" strokeOpacity={0.6} />
@@ -55,12 +56,12 @@ export function AskChart({ plan }: { plan: ChartPlan }) {
       />
       <YAxis
         dataKey={plan.kind === "scatter" ? plan.yKey : undefined}
-        name={plan.yKey}
+        name={yAxisTitle}
         tickLine={false}
         axisLine={false}
         width={56}
         label={{
-          value: plan.yKey,
+          value: yAxisTitle,
           angle: -90,
           position: "insideLeft",
           offset: 4,
@@ -73,7 +74,7 @@ export function AskChart({ plan }: { plan: ChartPlan }) {
     </>
   );
   const stackId = plan.stacked ? "stack" : undefined;
-  const label = `${plan.yKey} by ${plan.xKey}`;
+  const label = `${yAxisTitle} by ${plan.xKey}`;
 
   const drawn = () => {
     if (plan.kind === "bar")

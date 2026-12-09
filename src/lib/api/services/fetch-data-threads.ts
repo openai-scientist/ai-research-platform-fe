@@ -27,6 +27,7 @@ export interface DataStep {
   row_count: number | null;
   columns: string[];
   chart: FormulatorChart | null;
+  explanation?: string | null;
   refined_goal: Record<string, unknown> | string | null;
   /** `all`: every row without the outcome column; `exploration`: the exploration rows, with the outcome. */
   part: "all" | "exploration";

@@ -8,6 +8,8 @@ export interface FormulatorChart {
   chart_type?: string | null;
   encodings?: Record<string, unknown> | null;
   config?: Record<string, unknown> | null;
+  /** Optional chart rows sent by the backend when full table rows are hidden. */
+  data?: AskRow[] | null;
 }
 
 export type AskRow = Record<string, unknown>;

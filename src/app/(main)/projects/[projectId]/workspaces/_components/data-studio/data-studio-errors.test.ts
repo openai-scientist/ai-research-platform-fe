@@ -350,5 +350,80 @@ describe("Data studio UI rendering", () => {
     expect(html).toContain("Summarise each column");
     expect(html).toContain("Group by class");
     expect(html).not.toContain("<table");
+    expect(html).not.toContain("Explanation");
+  });
+
+  it("renders StepResult explanation and encoding shelf, disabling shelf when rows_hidden has backend chart data", () => {
+    const chartStep: DataStep = {
+      id: "s-chart",
+      thread_id: "t1",
+      parent_step_id: null,
+      question: "Average alcohol by class",
+      status: "ok",
+      message: null,
+      code: "df.groupby('class')['alcohol'].mean()",
+      rows: [
+        { class: "1", alcohol: 13.7 },
+        { class: "2", alcohol: 12.2 },
+      ],
+      row_count: 2,
+      columns: ["class", "alcohol"],
+      chart: { chart_type: "Bar Chart", encodings: { x: "class", y: "alcohol" }, config: {} },
+      explanation: "Class 1 has the highest average alcohol content at 13.7.",
+      refined_goal: null,
+      part: "all",
+      rows_read: 178,
+      with_outcome: false,
+      label: null,
+      df_version: "0.7.0",
+      created_at: "2026-01-01",
+      created_by: "u",
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(StepResult, {
+        step: chartStep,
+        stepNumber: "Q1",
+        parentNumber: null,
+        tabs: null,
+        schemaColumns: [
+          { name: "class", type: "text" },
+          { name: "alcohol", type: "number" },
+        ],
+      }),
+    );
+
+    expect(html).toContain("Explanation");
+    expect(html).toContain("Class 1 has the highest average alcohol content at 13.7.");
+    expect(html).toContain("Chart encoding controls");
+    expect(html).toContain("Area");
+    expect(html).toContain("Scatter");
+    expect(html).toContain("PNG");
+
+    const hiddenChartHtml = renderToStaticMarkup(
+      createElement(StepResult, {
+        step: {
+          ...chartStep,
+          id: "s-hidden-chart",
+          rows: [],
+          rows_hidden: true,
+          chart: {
+            chart_type: "Bar Chart",
+            encodings: { x: "class", y: "alcohol" },
+            data: [
+              { class: "1", alcohol: 13.7 },
+              { class: "2", alcohol: 12.2 },
+            ],
+          },
+        },
+        stepNumber: "Q2",
+        parentNumber: null,
+        tabs: null,
+      }),
+    );
+
+    expect(hiddenChartHtml).toContain("Chart encoding controls");
+    expect(hiddenChartHtml).toContain('aria-label="X axis column"');
+    expect(hiddenChartHtml).toContain("disabled");
   });
 });

@@ -199,8 +199,17 @@ export function deriveComposerReason(input: {
   return null;
 }
 
-/** Extracts an optional one-line takeaway from a step when the API provides one. */
-export function stepTakeaway(step: Pick<DataStep, "refined_goal">): string | null {
+/** Normalised explanation text from a step, treating missing or blank strings as null. */
+export function stepExplanation(step: Pick<DataStep, "explanation">): string | null {
+  if (typeof step.explanation !== "string") return null;
+  const trimmed = step.explanation.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/** Extracts an optional one-line takeaway from a step: prefers `explanation`, then `refined_goal`. */
+export function stepTakeaway(step: Pick<DataStep, "explanation" | "refined_goal">): string | null {
+  const explanation = stepExplanation(step);
+  if (explanation) return explanation;
   const goal = step.refined_goal;
   if (!goal || typeof goal !== "object") return null;
   for (const key of ["takeaway", "summary", "insight", "answer", "conclusion"]) {
@@ -246,8 +255,11 @@ const normalizeText = (value: string): string =>
     .replace(/[?.!\s]+$/, "")
     .toLowerCase();
 
-/** The refined goal, only when it adds something beyond the question, the title or a generic default. */
-function stepNarration(step: Pick<DataStep, "question" | "refined_goal" | "chart" | "columns">): string | null {
+/** The refined goal, only when there is no explanation and it adds something beyond the question, title or default. */
+function stepNarration(
+  step: Pick<DataStep, "question" | "refined_goal" | "chart" | "columns" | "explanation">,
+): string | null {
+  if (stepExplanation(step)) return null;
   const goal = goalText(step.refined_goal)?.trim();
   if (!goal || GENERIC_NARRATION.test(goal)) return null;
   const key = normalizeText(goal);

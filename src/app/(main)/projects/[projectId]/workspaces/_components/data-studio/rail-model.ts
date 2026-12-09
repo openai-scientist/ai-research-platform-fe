@@ -151,6 +151,7 @@ export function pendingStep(parentId: string | null, question: string, threadId:
     row_count: null,
     columns: [],
     chart: null,
+    explanation: null,
     refined_goal: null,
     part: "all",
     rows_read: 0,

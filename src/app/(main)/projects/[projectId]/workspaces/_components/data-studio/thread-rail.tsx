@@ -38,6 +38,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { DataStep, DataThread } from "@/lib/api/services/fetch-data-threads";
 
 import { planChart } from "./ask-chart-spec";
@@ -102,10 +103,7 @@ function ResultNodeBody({
   onSelect: () => void;
 }) {
   const { step } = item;
-  const plan = useMemo(
-    () => (step.rows_hidden ? null : planChart(step.chart, step.columns, step.rows)),
-    [step.rows_hidden, step.chart, step.columns, step.rows],
-  );
+  const plan = useMemo(() => planChart(step.chart, step.columns, step.rows), [step.chart, step.columns, step.rows]);
   const exploration = step.with_outcome || step.part === "exploration";
 
   return (
@@ -143,7 +141,16 @@ function ResultNodeBody({
           </span>
         </span>
       </button>
-      {item.takeaway && <p className="px-0.5 text-foreground/80 text-xs leading-snug">{item.takeaway}</p>}
+      {item.takeaway && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <p className="truncate px-0.5 text-foreground/80 text-xs leading-snug">{item.takeaway}</p>
+          </TooltipTrigger>
+          <TooltipContent side="left" align="start" className="max-w-72">
+            {item.takeaway}
+          </TooltipContent>
+        </Tooltip>
+      )}
     </div>
   );
 }
@@ -440,214 +447,216 @@ export function ThreadRail({
   const sourceSelected = selectedStepId === null;
 
   return (
-    <section
-      aria-label="Thread"
-      className="flex h-[min(36rem,80dvh)] w-full shrink-0 flex-col border-t bg-background lg:h-auto lg:min-h-0 lg:w-[24.5rem] lg:border-t-0 lg:border-l xl:w-[26rem]"
-    >
-      <div className="flex shrink-0 items-center gap-1.5 border-b px-3 py-2">
-        <ThreadSwitcher
-          threads={threads}
-          current={current}
-          currentLabel={currentLabel}
-          stepCount={steps.length}
-          canWrite={canWrite}
-          creatable={!busy && phase === "ready"}
-          disabled={threads.length === 0 && phase === "empty"}
-          onSelectThread={onSelectThread}
-          onNewThread={onNewThread}
-        />
+    <TooltipProvider>
+      <section
+        aria-label="Thread"
+        className="flex h-[min(36rem,80dvh)] w-full shrink-0 flex-col border-t bg-background lg:h-auto lg:min-h-0 lg:w-[24.5rem] lg:border-t-0 lg:border-l xl:w-[26rem]"
+      >
+        <div className="flex shrink-0 items-center gap-1.5 border-b px-3 py-2">
+          <ThreadSwitcher
+            threads={threads}
+            current={current}
+            currentLabel={currentLabel}
+            stepCount={steps.length}
+            canWrite={canWrite}
+            creatable={!busy && phase === "ready"}
+            disabled={threads.length === 0 && phase === "empty"}
+            onSelectThread={onSelectThread}
+            onNewThread={onNewThread}
+          />
 
-        {canWrite && (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            aria-label="New thread"
-            title="New thread"
-            disabled={busy || phase !== "ready"}
-            onClick={onNewThread}
-            className="size-7 shrink-0"
-          >
-            <Plus />
-          </Button>
-        )}
-
-        {canWrite && current && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Thread options"
-                title="Thread options"
-                disabled={busy}
-                className="size-7 shrink-0"
-              >
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-44">
-              <DropdownMenuGroup>
-                <DropdownMenuItem onSelect={startRename}>
-                  <Pencil />
-                  Rename thread
-                </DropdownMenuItem>
-                <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
-                  <Trash2 />
-                  Delete thread
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      </div>
-
-      <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="flex flex-col px-3 pt-3 pb-6">
-          {/* Source node */}
-          <RailNode
-            lane={0}
-            line={{ from: "mid", to: hasRows || loading ? "edge" : "none", dark: false }}
-            icon={
-              <IconDot>
-                <Database className="size-3" aria-hidden="true" />
-              </IconDot>
-            }
-          >
-            {phase === "empty" &&
-              (canWrite ? (
-                <button
-                  type="button"
-                  onClick={onOpenAddData}
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded-md border border-border border-dashed bg-background px-2.5 py-1.5 font-medium text-foreground text-xs transition-colors hover:bg-muted/50",
-                    FOCUS,
-                  )}
-                >
-                  <Plus className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>Add data</span>
-                </button>
-              ) : (
-                <div className="flex w-full items-center gap-2 rounded-md border border-border border-dashed px-2.5 py-1.5 text-muted-foreground text-xs">
-                  No data yet
-                </div>
-              ))}
-
-            {phase === "checking" && (
-              <div className="flex min-w-0 items-center gap-1">
-                <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md bg-sky-500/10 px-2.5 py-1.5 font-medium text-foreground text-xs ring-1 ring-sky-500/30">
-                  <Spinner className="size-3.5 shrink-0 text-sky-700 dark:text-sky-300" />
-                  <span className="min-w-0 flex-1 truncate">{datasetLabel}</span>
-                  <span className="shrink-0 font-normal text-[11px] text-sky-700 dark:text-sky-300">
-                    {checkProgressLabel}
-                  </span>
-                </div>
-                <SourceInfoPopover
-                  phase={phase}
-                  checkProgressLabel={checkProgressLabel}
-                  info={sourceInfo}
-                  canWrite={canWrite}
-                  onOpenAddData={onOpenAddData}
-                />
-              </div>
-            )}
-
-            {phase === "ready" && (
-              <div className="flex min-w-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={onSelectSource}
-                  aria-pressed={sourceSelected}
-                  title={datasetLabel}
-                  className={cn(
-                    "flex min-w-0 flex-1 flex-col rounded-md px-2 py-1 text-left ring-1 transition-colors",
-                    FOCUS,
-                    sourceSelected ? "bg-muted ring-foreground/20" : "bg-card ring-border hover:bg-muted/50",
-                  )}
-                >
-                  <span className="truncate font-medium text-[13px] text-foreground">{datasetLabel}</span>
-                  <span className="truncate text-muted-foreground text-xs">{readLabel}</span>
-                </button>
-                <SourceInfoPopover
-                  phase={phase}
-                  checkProgressLabel={checkProgressLabel}
-                  info={sourceInfo}
-                  canWrite={canWrite}
-                  onOpenAddData={onOpenAddData}
-                />
-              </div>
-            )}
-          </RailNode>
-
-          {loading && phase === "ready" && (
-            <div role="status" aria-label="Loading thread" className="flex flex-col gap-2 pt-2 pl-8">
-              <Skeleton className="h-8 w-full rounded-md" />
-              <Skeleton className="h-14 w-full rounded-lg" />
-            </div>
+          {canWrite && (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              aria-label="New thread"
+              title="New thread"
+              disabled={busy || phase !== "ready"}
+              onClick={onNewThread}
+              className="size-7 shrink-0"
+            >
+              <Plus />
+            </Button>
           )}
 
-          {!loading && !hasRows && (
-            <p className="mt-2 ml-8 rounded-lg bg-muted/60 px-3 py-2.5 text-muted-foreground text-xs leading-relaxed">
-              {emptyRailText}
-            </p>
+          {canWrite && current && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Thread options"
+                  title="Thread options"
+                  disabled={busy}
+                  className="size-7 shrink-0"
+                >
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-44">
+                <DropdownMenuGroup>
+                  <DropdownMenuItem onSelect={startRename}>
+                    <Pencil />
+                    Rename thread
+                  </DropdownMenuItem>
+                  <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
+                    <Trash2 />
+                    Delete thread
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
-
-          {!loading &&
-            rows.map((row) => (
-              <StepNodes
-                key={row.step.id}
-                row={row}
-                item={chainById.get(row.step.id)}
-                selected={selectedStepId === row.step.id}
-                canWrite={canWrite}
-                running={pending !== null}
-                projectId={sourceInfo.projectId}
-                userId={userId}
-                onSelect={onSelectStep}
-                onRetry={onRetryStep}
-              />
-            ))}
         </div>
-      </div>
 
-      <div className="shrink-0">{composer}</div>
+        <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="flex flex-col px-3 pt-3 pb-6">
+            {/* Source node */}
+            <RailNode
+              lane={0}
+              line={{ from: "mid", to: hasRows || loading ? "edge" : "none", dark: false }}
+              icon={
+                <IconDot>
+                  <Database className="size-3" aria-hidden="true" />
+                </IconDot>
+              }
+            >
+              {phase === "empty" &&
+                (canWrite ? (
+                  <button
+                    type="button"
+                    onClick={onOpenAddData}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-md border border-border border-dashed bg-background px-2.5 py-1.5 font-medium text-foreground text-xs transition-colors hover:bg-muted/50",
+                      FOCUS,
+                    )}
+                  >
+                    <Plus className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>Add data</span>
+                  </button>
+                ) : (
+                  <div className="flex w-full items-center gap-2 rounded-md border border-border border-dashed px-2.5 py-1.5 text-muted-foreground text-xs">
+                    No data yet
+                  </div>
+                ))}
 
-      <Dialog open={renaming} onOpenChange={setRenaming}>
-        <DialogContent className="sm:max-w-sm">
-          <form onSubmit={submitRename} className="flex flex-col gap-4">
-            <DialogHeader>
-              <DialogTitle>Rename thread</DialogTitle>
-              <DialogDescription>Give this exploration thread a clear name.</DialogDescription>
-            </DialogHeader>
-            <Input
-              value={title}
-              maxLength={200}
-              aria-label="Thread name"
-              autoComplete="off"
-              onChange={(event) => setTitle(event.target.value)}
-            />
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setRenaming(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={!title.trim()}>
-                Save
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+              {phase === "checking" && (
+                <div className="flex min-w-0 items-center gap-1">
+                  <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md bg-sky-500/10 px-2.5 py-1.5 font-medium text-foreground text-xs ring-1 ring-sky-500/30">
+                    <Spinner className="size-3.5 shrink-0 text-sky-700 dark:text-sky-300" />
+                    <span className="min-w-0 flex-1 truncate">{datasetLabel}</span>
+                    <span className="shrink-0 font-normal text-[11px] text-sky-700 dark:text-sky-300">
+                      {checkProgressLabel}
+                    </span>
+                  </div>
+                  <SourceInfoPopover
+                    phase={phase}
+                    checkProgressLabel={checkProgressLabel}
+                    info={sourceInfo}
+                    canWrite={canWrite}
+                    onOpenAddData={onOpenAddData}
+                  />
+                </div>
+              )}
 
-      <ConfirmDialog
-        open={deleting}
-        onOpenChange={setDeleting}
-        title="Delete this thread?"
-        description="The thread and all of its steps are removed. This cannot be undone."
-        confirmLabel="Delete"
-        destructive
-        onConfirm={() => current && void onDeleteThread(current.id)}
-      />
-    </section>
+              {phase === "ready" && (
+                <div className="flex min-w-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={onSelectSource}
+                    aria-pressed={sourceSelected}
+                    title={datasetLabel}
+                    className={cn(
+                      "flex min-w-0 flex-1 flex-col rounded-md px-2 py-1 text-left ring-1 transition-colors",
+                      FOCUS,
+                      sourceSelected ? "bg-muted ring-foreground/20" : "bg-card ring-border hover:bg-muted/50",
+                    )}
+                  >
+                    <span className="truncate font-medium text-[13px] text-foreground">{datasetLabel}</span>
+                    <span className="truncate text-muted-foreground text-xs">{readLabel}</span>
+                  </button>
+                  <SourceInfoPopover
+                    phase={phase}
+                    checkProgressLabel={checkProgressLabel}
+                    info={sourceInfo}
+                    canWrite={canWrite}
+                    onOpenAddData={onOpenAddData}
+                  />
+                </div>
+              )}
+            </RailNode>
+
+            {loading && phase === "ready" && (
+              <div role="status" aria-label="Loading thread" className="flex flex-col gap-2 pt-2 pl-8">
+                <Skeleton className="h-8 w-full rounded-md" />
+                <Skeleton className="h-14 w-full rounded-lg" />
+              </div>
+            )}
+
+            {!loading && !hasRows && (
+              <p className="mt-2 ml-8 rounded-lg bg-muted/60 px-3 py-2.5 text-muted-foreground text-xs leading-relaxed">
+                {emptyRailText}
+              </p>
+            )}
+
+            {!loading &&
+              rows.map((row) => (
+                <StepNodes
+                  key={row.step.id}
+                  row={row}
+                  item={chainById.get(row.step.id)}
+                  selected={selectedStepId === row.step.id}
+                  canWrite={canWrite}
+                  running={pending !== null}
+                  projectId={sourceInfo.projectId}
+                  userId={userId}
+                  onSelect={onSelectStep}
+                  onRetry={onRetryStep}
+                />
+              ))}
+          </div>
+        </div>
+
+        <div className="shrink-0">{composer}</div>
+
+        <Dialog open={renaming} onOpenChange={setRenaming}>
+          <DialogContent className="sm:max-w-sm">
+            <form onSubmit={submitRename} className="flex flex-col gap-4">
+              <DialogHeader>
+                <DialogTitle>Rename thread</DialogTitle>
+                <DialogDescription>Give this exploration thread a clear name.</DialogDescription>
+              </DialogHeader>
+              <Input
+                value={title}
+                maxLength={200}
+                aria-label="Thread name"
+                autoComplete="off"
+                onChange={(event) => setTitle(event.target.value)}
+              />
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setRenaming(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={!title.trim()}>
+                  Save
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+
+        <ConfirmDialog
+          open={deleting}
+          onOpenChange={setDeleting}
+          title="Delete this thread?"
+          description="The thread and all of its steps are removed. This cannot be undone."
+          confirmLabel="Delete"
+          destructive
+          onConfirm={() => current && void onDeleteThread(current.id)}
+        />
+      </section>
+    </TooltipProvider>
   );
 }

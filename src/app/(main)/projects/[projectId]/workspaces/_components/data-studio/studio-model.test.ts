@@ -19,6 +19,7 @@ import {
   formatStepSubtitle,
   isNumericType,
   readFullScreenPreference,
+  stepExplanation,
   stepTitle,
   workspaceLabel,
   writeFullScreenPreference,
@@ -230,6 +231,42 @@ describe("buildThreadChain", () => {
   it("has no narration for an error step", () => {
     const chain = buildThreadChain([makeStep("e1", null, { status: "error", message: "Timed out" })]);
     expect(chain[0].narration).toBeNull();
+  });
+
+  it("uses explanation as takeaway and suppresses narration when present", () => {
+    const withExplanation = makeStep("s-exp", null, {
+      question: "Average alcohol per class",
+      explanation: "  Class 1 averages 13.7% alcohol, higher than classes 2 and 3.  ",
+      refined_goal: {
+        goal: "Group by class and average alcohol.",
+        takeaway: "Fallback takeaway",
+      },
+    });
+    const withoutExplanation = makeStep("s-no-exp", null, {
+      question: "Average alcohol per class",
+      explanation: null,
+      refined_goal: {
+        goal: "Group by class and average alcohol.",
+        takeaway: "Fallback takeaway",
+      },
+    });
+    const missingExplanation = makeStep("s-missing", null, {
+      question: "Average alcohol per class",
+      refined_goal: { goal: "Group by class and average alcohol." },
+    });
+
+    expect(stepExplanation(withExplanation)).toBe("Class 1 averages 13.7% alcohol, higher than classes 2 and 3.");
+    expect(stepExplanation(withoutExplanation)).toBeNull();
+    expect(stepExplanation(missingExplanation)).toBeNull();
+    expect(stepExplanation({ explanation: "   " })).toBeNull();
+
+    const chain = buildThreadChain([withExplanation, withoutExplanation, missingExplanation]);
+    expect(chain[0].takeaway).toBe("Class 1 averages 13.7% alcohol, higher than classes 2 and 3.");
+    expect(chain[0].narration).toBeNull();
+    expect(chain[1].takeaway).toBe("Fallback takeaway");
+    expect(chain[1].narration).toBe("Group by class and average alcohol.");
+    expect(chain[2].takeaway).toBeNull();
+    expect(chain[2].narration).toBe("Group by class and average alcohol.");
   });
 });
 

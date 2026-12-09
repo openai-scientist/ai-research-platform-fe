@@ -1,19 +1,30 @@
 "use client";
 
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
-import { CalendarDays, Code2, Download, EyeOff } from "lucide-react";
+import { BarChart3, CalendarDays, Code2, Download, EyeOff, ImageDown } from "lucide-react";
 import { toast } from "sonner";
 
 import { CodeBlock } from "@/components/affectui/code-block";
 import { Button } from "@/components/ui/button";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 
 import { AskChart } from "./ask-chart";
-import { availableChartKinds, CHART_KIND_LABEL, type ChartKind, planChart, withChartKind } from "./ask-chart-spec";
-import { buildRowsHiddenSuggestions, formatStepSubtitle, stepTitle } from "./studio-model";
+import {
+  analyzeChartColumns,
+  areEncodingsEqual,
+  buildChartSpec,
+  type ChartEncoding,
+  encodingFromChart,
+  planChart,
+  readChartEncoding,
+  suggestDefaultEncoding,
+  writeChartEncoding,
+} from "./ask-chart-spec";
+import { ChartEncodingShelf } from "./chart-encoding-shelf";
+import { buildRowsHiddenSuggestions, formatStepSubtitle, stepExplanation, stepTitle } from "./studio-model";
+import { type ColumnMark, csvFileName, toCsv } from "./thread-tree";
 
 const CARD = "rounded-xl bg-card shadow-2xs ring-1 ring-foreground/10";
 
@@ -22,8 +33,6 @@ function TypeMark({ mark }: { mark: ColumnMark }) {
   return <span className="shrink-0 font-mono font-normal text-[10px] text-muted-foreground">{mark}</span>;
 }
 
-import { type ColumnMark, columnMark, csvFileName, toCsv } from "./thread-tree";
-
 const count = new Intl.NumberFormat("en-US");
 
 function formatCell(value: unknown): string {
@@ -31,6 +40,10 @@ function formatCell(value: unknown): string {
   if (typeof value === "number") return Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(6)));
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
+}
+
+function pngFileName(question: string): string {
+  return csvFileName(question).replace(/\.csv$/i, ".png");
 }
 
 function downloadCsv(step: DataStep) {
@@ -44,10 +57,19 @@ function downloadCsv(step: DataStep) {
   toast.success("CSV downloaded", { description: link.download });
 }
 
+function ExplanationBlock({ text }: { readonly text: string }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="font-medium text-[11px] text-muted-foreground">Explanation</span>
+      <p className="text-foreground text-sm leading-relaxed">{text}</p>
+    </div>
+  );
+}
+
 /**
  * One selected step's result in the centre pane. A single toolbar row on top holds the open result tabs (left) and
- * the chart type switch, Code toggle and CSV download (right); below it a centred column (max 960px) shows the chart
- * card, the optional Python code and the typed result table.
+ * the Code toggle, PNG and CSV downloads (right); below it a centred column (max 960px) shows the chart card with its
+ * explanation and interactive encoding shelf, the optional Python code, and the typed result table.
  */
 export function StepResult({
   step,
@@ -69,23 +91,96 @@ export function StepResult({
   onAskSuggestion?: (question: string) => void;
 }) {
   const [codeOpen, setCodeOpen] = useState(false);
-  const basePlan = useMemo(() => planChart(step.chart, step.columns, step.rows), [step]);
-  const [chartOverride, setChartOverride] = useState<ChartKind | null>(null);
+  const [exportingPng, setExportingPng] = useState(false);
+  const chartCaptureRef = useRef<HTMLDivElement>(null);
 
-  const chartKinds = useMemo(() => (basePlan ? availableChartKinds(basePlan) : []), [basePlan]);
-  const activeKind = chartOverride && chartKinds.includes(chartOverride) ? chartOverride : (basePlan?.kind ?? null);
-  const activePlan = useMemo(
-    () => (basePlan && activeKind ? withChartKind(basePlan, activeKind) : basePlan),
-    [basePlan, activeKind],
+  const rowsHidden = step.rows_hidden === true;
+  const basePlan = useMemo(() => planChart(step.chart, step.columns, step.rows), [step]);
+  const defaultEncoding = useMemo(
+    () => encodingFromChart(step.chart, step.columns, step.rows),
+    [step.chart, step.columns, step.rows],
   );
-  const marks = useMemo(() => {
-    const typeByName = new Map(schemaColumns.map((column) => [column.name, column.type]));
-    return Object.fromEntries(
-      step.columns.map((column) => [column, columnMark(column, step.rows, typeByName.get(column))]),
-    ) as Record<string, ColumnMark>;
-  }, [step, schemaColumns]);
+  const suggestedEncoding = useMemo(
+    () => (rowsHidden || defaultEncoding ? null : suggestDefaultEncoding(step.columns, step.rows, schemaColumns)),
+    [rowsHidden, defaultEncoding, step.columns, step.rows, schemaColumns],
+  );
+  const columnInfos = useMemo(
+    () => analyzeChartColumns(step.columns, step.rows, schemaColumns),
+    [step.columns, step.rows, schemaColumns],
+  );
+
+  const [encodingOverride, setEncodingOverride] = useState<ChartEncoding | null>(null);
+
+  useEffect(() => {
+    if (rowsHidden) {
+      setEncodingOverride(null);
+      return;
+    }
+    const stored = readChartEncoding(step.id, step.columns);
+    if (stored && buildChartSpec(step.columns, step.rows, stored, schemaColumns)) {
+      setEncodingOverride(stored);
+    } else {
+      setEncodingOverride(null);
+    }
+  }, [step.id, step.columns, step.rows, rowsHidden, schemaColumns]);
+
+  const activeEncoding = rowsHidden ? defaultEncoding : (encodingOverride ?? defaultEncoding);
+  const activePlan = useMemo(() => {
+    if (rowsHidden) return basePlan;
+    if (!activeEncoding) return null;
+    return buildChartSpec(step.columns, step.rows, activeEncoding, schemaColumns) ?? basePlan;
+  }, [rowsHidden, activeEncoding, step.columns, step.rows, schemaColumns, basePlan]);
+
+  const isEncodingModified =
+    !rowsHidden && encodingOverride !== null && !areEncodingsEqual(encodingOverride, defaultEncoding);
+
+  const handleEncodingChange = (next: ChartEncoding) => {
+    if (rowsHidden) return;
+    if (areEncodingsEqual(next, defaultEncoding)) {
+      setEncodingOverride(null);
+      writeChartEncoding(step.id, null);
+      return;
+    }
+    setEncodingOverride(next);
+    writeChartEncoding(step.id, next);
+  };
+
+  const handleResetEncoding = () => {
+    setEncodingOverride(null);
+    writeChartEncoding(step.id, null);
+  };
+
+  const handleDownloadPng = async () => {
+    const node = chartCaptureRef.current;
+    if (!node || !activePlan) return;
+    setExportingPng(true);
+    try {
+      const { toPng } = await import("html-to-image");
+      const bg = getComputedStyle(node).backgroundColor;
+      const dataUrl = await toPng(node, {
+        backgroundColor: bg && bg !== "rgba(0, 0, 0, 0)" ? bg : undefined,
+        pixelRatio: 2,
+      });
+      const fileName = pngFileName(step.question);
+      const link = document.createElement("a");
+      link.href = dataUrl;
+      link.download = fileName;
+      link.click();
+      toast.success("PNG downloaded", { description: fileName });
+    } catch {
+      toast.error("Couldn't export the chart as PNG.");
+    } finally {
+      setExportingPng(false);
+    }
+  };
+
+  const marks = useMemo(
+    () => Object.fromEntries(columnInfos.map((info) => [info.name, info.mark])) as Record<string, ColumnMark>,
+    [columnInfos],
+  );
 
   const title = stepTitle(step);
+  const explanation = stepExplanation(step);
   const isExplore = step.with_outcome || step.part === "exploration";
   const subtitle = formatStepSubtitle({
     stepNumber,
@@ -94,7 +189,6 @@ export function StepResult({
     rowsRead: step.rows_read,
   });
   const total = step.row_count ?? step.rows.length;
-  const rowsHidden = step.rows_hidden === true;
   const rowsHiddenMessage =
     step.message && step.message.trim().length > 0
       ? step.message
@@ -120,25 +214,17 @@ export function StepResult({
       <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-background px-2">
         <div className="min-w-0 flex-1">{tabs}</div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {activePlan && activeKind && chartKinds.length > 1 && (
-            <ToggleGroup
-              type="single"
-              value={activeKind}
-              onValueChange={(value) => {
-                if (value) setChartOverride(value as ChartKind);
-              }}
-              variant="outline"
+          {!activePlan && suggestedEncoding && (
+            <Button
+              type="button"
+              variant="ghost"
               size="sm"
-              spacing={0}
-              aria-label="Chart type"
+              onClick={() => handleEncodingChange(suggestedEncoding)}
               className="h-7"
             >
-              {chartKinds.map((kind) => (
-                <ToggleGroupItem key={kind} value={kind} className="h-7 whitespace-nowrap px-2.5 text-xs">
-                  {CHART_KIND_LABEL[kind]}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
+              <BarChart3 data-icon="inline-start" />
+              Chart
+            </Button>
           )}
           {step.code && (
             <Button
@@ -151,6 +237,19 @@ export function StepResult({
             >
               <Code2 data-icon="inline-start" />
               Code
+            </Button>
+          )}
+          {activePlan && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={exportingPng}
+              onClick={() => void handleDownloadPng()}
+              className="h-7"
+            >
+              <ImageDown data-icon="inline-start" />
+              PNG
             </Button>
           )}
           <Button
@@ -170,17 +269,34 @@ export function StepResult({
       <div className="min-h-0 flex-1 overflow-y-auto" role="tabpanel">
         <div className="mx-auto flex w-full min-w-0 max-w-[960px] flex-col gap-4 px-4 py-6 sm:px-6">
           {activePlan ? (
-            <figure className={`flex flex-col gap-4 p-4 ${CARD}`}>
+            <figure className={`flex flex-col gap-3 p-4 ${CARD}`}>
               <figcaption className="flex flex-col gap-1">
                 <b className="font-semibold text-foreground text-sm">{title}</b>
                 {subtitleRow}
               </figcaption>
-              <AskChart plan={activePlan} />
+              {explanation && <ExplanationBlock text={explanation} />}
+              {activeEncoding && (
+                <ChartEncodingShelf
+                  encoding={activeEncoding}
+                  columnInfos={columnInfos}
+                  rows={step.rows}
+                  disabled={rowsHidden}
+                  isModified={isEncodingModified}
+                  onChange={handleEncodingChange}
+                  onReset={handleResetEncoding}
+                />
+              )}
+              <div ref={chartCaptureRef} className="rounded-lg bg-card pt-1">
+                <AskChart plan={activePlan} />
+              </div>
             </figure>
           ) : (
-            <div className={`flex flex-col gap-1 px-4 py-3 ${CARD}`}>
-              <b className="font-semibold text-foreground text-sm">{title}</b>
-              {subtitleRow}
+            <div className={`flex flex-col gap-2 px-4 py-3 ${CARD}`}>
+              <div className="flex flex-col gap-1">
+                <b className="font-semibold text-foreground text-sm">{title}</b>
+                {subtitleRow}
+              </div>
+              {explanation && <ExplanationBlock text={explanation} />}
             </div>
           )}
 
