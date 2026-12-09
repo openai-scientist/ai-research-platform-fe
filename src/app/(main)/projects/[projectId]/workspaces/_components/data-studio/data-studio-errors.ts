@@ -1,6 +1,6 @@
 import { ApiError } from "@/types/api";
 
-export type StudioErrorPhase = "checks" | "seal" | "ask";
+export type StudioErrorPhase = "schema" | "checks" | "seal" | "ask";
 
 export type StudioErrorAction =
   | { kind: "upload_dataset"; label: string; href: string }
@@ -46,14 +46,28 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
     : datasetsListHref(context.projectId);
 
   switch (code) {
+    case "NOT_FOUND":
+      return {
+        code,
+        title: "Dataset version not found",
+        message,
+        actions: [{ kind: "choose_data", label: "Choose another dataset" }],
+      };
+
     case "DATASET_FILE_MISSING":
       return {
         code,
         title: "Dataset file missing",
         message,
         actions: [
-          { kind: "upload_dataset", label: "Upload again", href: datasetHref },
-          ...(context.phase === "checks" ? ([{ kind: "choose_data", label: "Choose another version" }] as const) : []),
+          {
+            kind: "upload_dataset",
+            label: context.phase === "schema" ? "Upload it again" : "Upload again",
+            href: datasetHref,
+          },
+          ...(context.phase === "checks" || context.phase === "schema"
+            ? ([{ kind: "choose_data", label: "Choose another version" }] as const)
+            : []),
         ],
       };
 
@@ -64,7 +78,9 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
         message,
         actions: [
           { kind: "upload_dataset", label: "Upload to platform", href: datasetHref },
-          ...(context.phase === "checks" ? ([{ kind: "choose_data", label: "Choose another version" }] as const) : []),
+          ...(context.phase === "checks" || context.phase === "schema"
+            ? ([{ kind: "choose_data", label: "Choose another version" }] as const)
+            : []),
         ],
       };
 
@@ -77,6 +93,14 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
           { kind: "choose_data", label: "Choose another version" },
           { kind: "upload_dataset", label: "Open dataset", href: datasetHref },
         ],
+      };
+
+    case "OUTCOME_REQUIRED":
+      return {
+        code,
+        title: "Outcome column required",
+        message,
+        actions: context.phase === "seal" ? [] : [{ kind: "open_seal", label: "Choose outcome" }],
       };
 
     case "NOT_SEALED":

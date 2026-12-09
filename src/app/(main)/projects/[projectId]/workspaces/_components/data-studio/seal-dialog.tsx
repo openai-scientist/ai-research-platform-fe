@@ -18,7 +18,12 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { dataHandoffKey, dataProgressKey, dictionaryKey } from "@/hooks/use-data-studio";
-import { type ColumnProfile, fetchDataAsk, jobErrorCode, jobErrorMessage } from "@/lib/api/services/fetch-data-ask";
+import {
+  type ColumnProfile,
+  fetchDataAsk,
+  formatJobErrorMessage,
+  jobErrorCode,
+} from "@/lib/api/services/fetch-data-ask";
 import { ApiError } from "@/types/api";
 
 import { describeStudioError, type StudioInlineError } from "./data-studio-errors";
@@ -34,7 +39,6 @@ export function SealDialog({
   projectId,
   workspaceId,
   datasetId,
-  datasetVersionId,
   rowCount,
   currentOutcome,
   columns,
@@ -45,7 +49,6 @@ export function SealDialog({
   projectId: string;
   workspaceId: string;
   datasetId: string | null;
-  datasetVersionId: string | null;
   rowCount: number | null;
   currentOutcome: string | null;
   columns: readonly ColumnProfile[];
@@ -82,27 +85,17 @@ export function SealDialog({
 
     try {
       if (!currentOutcome) {
-        const outcomeJob = await fetchDataAsk.declareOutcome(
-          projectId,
-          workspaceId,
-          effectiveOutcome,
-          datasetVersionId,
-          controller.signal,
-        );
-        if (outcomeJob && outcomeJob.status === "failed") {
-          throw new ApiError(409, jobErrorCode(outcomeJob) ?? "CHECKS_FAILED", jobErrorMessage(outcomeJob));
-        }
+        await fetchDataAsk.declareOutcome(projectId, workspaceId, effectiveOutcome);
       }
 
       const { data: job } = await fetchDataAsk.seal(projectId, workspaceId, {
         method: "random",
         fraction: 0.2,
         columns: [],
-        outcome: effectiveOutcome,
       });
       const finished = await fetchDataAsk.waitForJob(projectId, workspaceId, job.id, controller.signal);
       if (finished.status === "failed") {
-        throw new ApiError(409, jobErrorCode(finished) ?? "SEAL_FAILED", jobErrorMessage(finished));
+        throw new ApiError(409, jobErrorCode(finished) ?? "SEAL_FAILED", formatJobErrorMessage(finished, "Seal"));
       }
 
       await Promise.all([

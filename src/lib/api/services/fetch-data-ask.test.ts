@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   type DataProgress,
+  fetchDataAsk,
+  formatJobErrorMessage,
   jobErrorMessage,
   parseDictionary,
   parseHandoffSummary,
@@ -86,11 +88,42 @@ describe("parseHandoffSummary", () => {
   });
 });
 
-describe("jobErrorMessage", () => {
+describe("jobErrorMessage & waitForJob", () => {
   it("reads a string or a message field, else a fallback", () => {
     expect(jobErrorMessage({ error: "bad" })).toBe("bad");
     expect(jobErrorMessage({ error: { message: "worse" } })).toBe("worse");
     expect(jobErrorMessage({ error: null })).toMatch(/failed/);
+    expect(formatJobErrorMessage({ error: "ValueError" }, "Checks")).toBe("Checks failed: ValueError");
+  });
+
+  it("polls queued jobs until finished or failed", async () => {
+    const spy = vi
+      .spyOn(fetchDataAsk, "getJob")
+      .mockResolvedValueOnce({
+        success: true,
+        message: "",
+        meta: { request_id: "1", pagination: null },
+        data: { id: "j1", kind: "checks", status: "queued" },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        message: "",
+        meta: { request_id: "2", pagination: null },
+        data: { id: "j1", kind: "checks", status: "finished", result: { dataset_version: "dv1", findings: [] } },
+      });
+
+    vi.useFakeTimers();
+    try {
+      const statuses: string[] = [];
+      const promise = fetchDataAsk.waitForJob("p1", "w1", "j1", undefined, (job) => statuses.push(job.status));
+      await vi.advanceTimersByTimeAsync(1500);
+      const finished = await promise;
+      expect(finished.status).toBe("finished");
+      expect(statuses).toEqual(["queued", "finished"]);
+    } finally {
+      vi.useRealTimers();
+      spy.mockRestore();
+    }
   });
 });
 

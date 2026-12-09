@@ -9,6 +9,7 @@ import { Check, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import {
   dataHandoffKey,
   dataProgressKey,
@@ -21,14 +22,7 @@ import {
   useThreadsQuery,
   useWorkspaceDatasetInfo,
 } from "@/hooks/use-data-studio";
-import {
-  type DataJob,
-  type DataJobStepProgress,
-  fetchDataAsk,
-  jobErrorCode,
-  jobErrorMessage,
-  parseChecksJobSteps,
-} from "@/lib/api/services/fetch-data-ask";
+import { type DataJob, fetchDataAsk, formatJobErrorMessage, jobErrorCode } from "@/lib/api/services/fetch-data-ask";
 import { type DataStep, fetchDataThreads } from "@/lib/api/services/fetch-data-threads";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
@@ -52,14 +46,13 @@ import {
   deriveNowCard,
   deriveStudioPhase,
   deriveStudioStatus,
+  formatSourceReadLabel,
   stepTitle,
 } from "./studio-model";
 import { type PendingStep, ThreadRail } from "./thread-rail";
 import { canFollowUpStep, resolveFollowUpStep } from "./thread-tree";
 
-const count = new Intl.NumberFormat("en-US");
-
-const DEFAULT_CHECK_STEPS: { key: string; title: string }[] = [
+const CHECK_ITEMS: { key: string; title: string }[] = [
   { key: "read", title: "Reading the file" },
   { key: "types", title: "Columns and types" },
   { key: "missing", title: "Missing values" },
@@ -86,39 +79,6 @@ const EMPTY_SOURCES: { key: AddDataTab; tag: string; title: string; text: string
     text: "Google Sheets, BigQuery, PostgreSQL, MySQL.",
   },
 ];
-
-function buildChecklist(
-  job: DataJob | null,
-  tick: number,
-  selection: LoadWorkspaceSelection | null,
-): { steps: DataJobStepProgress[]; doneCount: number; total: number } {
-  const fromApi = parseChecksJobSteps(job);
-  if (fromApi) {
-    const doneCount = fromApi.filter((item) => item.status === "done").length;
-    return { steps: fromApi, doneCount, total: fromApi.length };
-  }
-  const doneCount = Math.min(tick, DEFAULT_CHECK_STEPS.length - 1);
-  const steps: DataJobStepProgress[] = DEFAULT_CHECK_STEPS.map((item, idx) => {
-    const done = idx < doneCount;
-    const running = idx === doneCount;
-    let detail: string | null = running ? "checking…" : "waiting";
-    if (done) {
-      if (idx === 0 && selection?.rowCount != null) detail = `${count.format(selection.rowCount)} rows`;
-      else if (idx === 1 && selection?.columnCount != null) detail = `${count.format(selection.columnCount)} columns`;
-      else detail = "done";
-    }
-    let status: DataJobStepProgress["status"] = "waiting";
-    if (done) status = "done";
-    else if (running) status = "running";
-    return {
-      key: item.key,
-      title: item.title,
-      status,
-      detail,
-    };
-  });
-  return { steps, doneCount, total: DEFAULT_CHECK_STEPS.length };
-}
 
 export function DataStudioSkeleton() {
   return (
@@ -193,7 +153,6 @@ export function DataStudio({
   // Checks job state
   const [checkingSelection, setCheckingSelection] = useState<LoadWorkspaceSelection | null>(null);
   const [checkingJob, setCheckingJob] = useState<DataJob | null>(null);
-  const [checkTick, setCheckTick] = useState(0);
   const [checksError, setChecksError] = useState<StudioInlineError | null>(null);
   const [lastAttemptedSelection, setLastAttemptedSelection] = useState<LoadWorkspaceSelection | null>(null);
   const checksAbortRef = useRef<AbortController | null>(null);
@@ -219,16 +178,6 @@ export function DataStudio({
       askAbortRef.current?.abort();
     };
   }, []);
-
-  // Gentle checklist progression while polling a checks job without structured steps.
-  useEffect(() => {
-    if (!checkingSelection) return;
-    setCheckTick(0);
-    const timer = window.setInterval(() => {
-      setCheckTick((prev) => (prev < DEFAULT_CHECK_STEPS.length - 1 ? prev + 1 : prev));
-    }, 1200);
-    return () => window.clearInterval(timer);
-  }, [checkingSelection]);
 
   const thread = useThreadQuery(projectId, workspace.id, threadId);
   const steps = useMemo(() => thread.data?.steps ?? [], [thread.data]);
@@ -299,7 +248,6 @@ export function DataStudio({
       const { data: createdJob } = await fetchDataAsk.runChecks(projectId, workspace.id, {
         dataset_version_id: selection.versionId,
         outcome: selection.outcome,
-        positive: null,
       });
       if (controller.signal.aborted) return;
       setCheckingJob(createdJob);
@@ -316,7 +264,7 @@ export function DataStudio({
       if (controller.signal.aborted) return;
 
       if (finished.status === "failed") {
-        throw new ApiError(409, jobErrorCode(finished) ?? "CHECKS_FAILED", jobErrorMessage(finished));
+        throw new ApiError(409, jobErrorCode(finished) ?? "CHECKS_FAILED", formatJobErrorMessage(finished, "Checks"));
       }
 
       await Promise.all([
@@ -416,12 +364,15 @@ export function DataStudio({
   const datasetRailLabel =
     activeVersionNum !== null ? `${activeDatasetName} · v${activeVersionNum}` : activeDatasetName;
   const activeRowCount = checkingSelection?.rowCount ?? datasetInfo.data?.rows ?? null;
-  let readLabel = "whole table";
-  if (sealed) readLabel = "exploration part";
-  else if (activeRowCount !== null) readLabel = `${count.format(activeRowCount)} rows`;
+  const latestOkStep = selectedStep ?? [...steps].reverse().find((step) => canFollowUpStep(step)) ?? null;
+  const readLabel = formatSourceReadLabel({
+    sealed,
+    tableRows: activeRowCount,
+    latestStep: latestOkStep,
+  });
 
-  const checklist = buildChecklist(checkingJob, checkTick, checkingSelection);
-  const checkProgressLabel = `checking ${checklist.doneCount}/${checklist.total}`;
+  const checksFinished = checkingJob?.status === "finished";
+  const checkProgressLabel = checksFinished ? "Checks passed" : "Checking…";
 
   const nowCard = deriveNowCard({
     phase,
@@ -633,7 +584,7 @@ export function DataStudio({
                 </div>
 
                 <ul className="flex flex-col divide-y rounded-xl bg-card px-3.5 py-1 shadow-2xs ring-1 ring-foreground/10">
-                  {checklist.steps.map((item) => (
+                  {CHECK_ITEMS.map((item) => (
                     <li
                       key={item.key}
                       className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2.5 py-2.5 text-xs"
@@ -641,20 +592,18 @@ export function DataStudio({
                       <span
                         className={cn(
                           "grid size-5.5 place-items-center rounded-full font-bold text-[11px]",
-                          item.status === "done" && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-                          item.status === "running" && "bg-sky-500/15 text-sky-700 dark:text-sky-300",
-                          item.status === "failed" && "bg-destructive/15 text-destructive",
-                          item.status === "waiting" && "bg-muted text-muted-foreground",
+                          checksFinished
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : "bg-sky-500/15 text-sky-700 dark:text-sky-300",
                         )}
                       >
-                        {item.status === "done" && <Check className="size-3" strokeWidth={3} />}
-                        {item.status === "running" && "…"}
-                        {item.status === "failed" && "!"}
-                        {item.status === "waiting" && "·"}
+                        {checksFinished ? <Check className="size-3" strokeWidth={3} /> : <Spinner className="size-3" />}
                       </span>
                       <span className="flex min-w-0 items-center justify-between gap-2">
                         <span className="truncate font-medium text-foreground">{item.title}</span>
-                        {item.detail && <span className="shrink-0 text-muted-foreground text-xs">{item.detail}</span>}
+                        <span className="shrink-0 text-muted-foreground text-xs">
+                          {checksFinished ? "done" : "Checking…"}
+                        </span>
                       </span>
                     </li>
                   ))}
@@ -770,6 +719,7 @@ export function DataStudio({
       {canWrite && (
         <AddDataDialog
           project={project}
+          workspaceId={workspace.id}
           userId={userId}
           canWrite={canWrite}
           initialTab={addDataDialog.tab}
@@ -785,7 +735,6 @@ export function DataStudio({
           projectId={projectId}
           workspaceId={workspace.id}
           datasetId={datasetInfo.data?.datasetId ?? null}
-          datasetVersionId={datasetInfo.data?.versionId ?? null}
           rowCount={activeRowCount}
           currentOutcome={progress.data?.outcome ?? null}
           columns={columns}

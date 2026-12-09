@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { jobErrorCode, parseChecksJobSteps } from "@/lib/api/services/fetch-data-ask";
+import { formatJobErrorMessage, isBareExceptionName, jobErrorCode } from "@/lib/api/services/fetch-data-ask";
 import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 
@@ -13,6 +13,8 @@ import {
   deriveStudioPhase,
   deriveStudioStatus,
   formatColumnTypeMark,
+  formatSourceReadLabel,
+  formatStepSubtitle,
   workspaceLabel,
 } from "./studio-model";
 
@@ -228,28 +230,62 @@ describe("deriveNowCard and buildStudioActivity", () => {
 });
 
 describe("helper utilities", () => {
-  it("formats column type marks cleanly", () => {
+  it("maps backend schema types and dtypes to short UI labels", () => {
+    expect(formatColumnTypeMark("integer")).toBe("1.2");
+    expect(formatColumnTypeMark("number")).toBe("1.2");
     expect(formatColumnTypeMark("float64")).toBe("1.2");
+    expect(formatColumnTypeMark("text")).toBe("Abc");
     expect(formatColumnTypeMark("string")).toBe("Abc");
     expect(formatColumnTypeMark("boolean")).toBe("T/F");
-    expect(formatColumnTypeMark("datetime")).toBe("Dat");
+    expect(formatColumnTypeMark("datetime")).toBe("date");
+    expect(formatColumnTypeMark("timestamp")).toBe("date");
     expect(formatColumnTypeMark(null)).toBe("col");
   });
 
-  it("extracts checks job steps and error code when present", () => {
+  it("formats failed job errors including bare exception type names", () => {
+    expect(isBareExceptionName("RuntimeError")).toBe(true);
+    expect(isBareExceptionName("KeyError")).toBe(true);
+    expect(isBareExceptionName("Dataset file missing")).toBe(false);
+    expect(isBareExceptionName("bad")).toBe(false);
+
+    expect(formatJobErrorMessage({ error: "RuntimeError" }, "Checks")).toBe("Checks failed: RuntimeError");
+    expect(formatJobErrorMessage({ error: "Column class has only one value" }, "Checks")).toBe(
+      "Column class has only one value",
+    );
+    expect(
+      formatJobErrorMessage({ error: { code: "DATASET_FILE_MISSING", message: "The file is gone." } }, "Checks"),
+    ).toBe("The file is gone.");
     expect(jobErrorCode({ error: { code: "DATASET_FILE_MISSING", message: "gone" } })).toBe("DATASET_FILE_MISSING");
     expect(jobErrorCode({ error: "plain" })).toBeNull();
+  });
+
+  it("formats step subtitle and source read label from step part and rows_read", () => {
+    expect(formatStepSubtitle({ stepNumber: "Q1", parentNumber: null, part: "all", rowsRead: 178 })).toBe(
+      "Q1 · all 178 rows read",
+    );
+    expect(formatStepSubtitle({ stepNumber: "Q2", parentNumber: "Q1", part: "exploration", rowsRead: 142 })).toBe(
+      "Q2 · follows up Q1 · exploration part · 142 rows read",
+    );
+    expect(formatStepSubtitle({ stepNumber: "Q3", parentNumber: null, part: "exploration", rowsRead: 0 })).toBe(
+      "Q3 · exploration part",
+    );
+
     expect(
-      parseChecksJobSteps({
-        steps: [
-          { key: "read", title: "Reading the file", status: "done", detail: "178 rows" },
-          { key: "types", title: "Columns and types", status: "running" },
-        ],
+      formatSourceReadLabel({
+        sealed: false,
+        tableRows: 178,
+        latestStep: { part: "all", rows_read: 178, with_outcome: false },
       }),
-    ).toEqual([
-      { key: "read", title: "Reading the file", status: "done", detail: "178 rows" },
-      { key: "types", title: "Columns and types", status: "running", detail: null },
-    ]);
+    ).toBe("178 rows");
+    expect(
+      formatSourceReadLabel({
+        sealed: true,
+        tableRows: 178,
+        latestStep: { part: "exploration", rows_read: 142, with_outcome: true },
+      }),
+    ).toBe("exploration · 142 rows");
+    expect(formatSourceReadLabel({ sealed: true, tableRows: 178, latestStep: null })).toBe("exploration part");
+    expect(formatSourceReadLabel({ sealed: false, tableRows: null, latestStep: null })).toBe("whole table");
   });
 
   it("derives chart switcher kinds and encoding chips", () => {

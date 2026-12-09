@@ -80,6 +80,37 @@ describe("describeStudioError", () => {
     expect(off.message).toBe("Data Formulator has no model on this server.");
     expect(off.actions).toEqual([{ kind: "retry", label: "Check again" }]);
   });
+
+  it("handles schema preview 404/409/422 errors and 409 OUTCOME_REQUIRED", () => {
+    const missingSchema = describeStudioError(
+      new ApiError(409, "DATASET_FILE_MISSING", "The file of this version is missing."),
+      { phase: "schema", projectId: "p1", datasetId: "d1" },
+    );
+    expect(missingSchema.actions[0]).toEqual({
+      kind: "upload_dataset",
+      label: "Upload it again",
+      href: "/projects/p1/datasets/d1",
+    });
+
+    const notFound = describeStudioError(new ApiError(404, "NOT_FOUND", "Dataset version not found"), {
+      phase: "schema",
+      projectId: "p1",
+      datasetId: "d1",
+    });
+    expect(notFound.code).toBe("NOT_FOUND");
+    expect(notFound.actions).toEqual([{ kind: "choose_data", label: "Choose another dataset" }]);
+
+    const outcomeRequired = describeStudioError(
+      new ApiError(
+        409,
+        "OUTCOME_REQUIRED",
+        "Choose the outcome column before sealing: the seal keeps part of its rows apart.",
+      ),
+      { phase: "seal", projectId: "p1" },
+    );
+    expect(outcomeRequired.code).toBe("OUTCOME_REQUIRED");
+    expect(outcomeRequired.message).toContain("Choose the outcome column before sealing");
+  });
 });
 
 describe("matchWorkspaceDatasetVersion", () => {

@@ -20,7 +20,7 @@ import {
   planChart,
   withChartKind,
 } from "./ask-chart-spec";
-import { stepTitle } from "./studio-model";
+import { formatStepSubtitle, stepTitle } from "./studio-model";
 import { columnKind, csvFileName, toCsv } from "./thread-tree";
 
 const count = new Intl.NumberFormat("en-US");
@@ -75,12 +75,12 @@ export function StepResult({
 
   const title = stepTitle(step);
   const isExplore = step.with_outcome || step.part === "exploration";
-  let rowsReadText = "whole table";
-  if (isExplore) rowsReadText = "exploration part";
-  else if (step.rows_read > 0) rowsReadText = `all ${count.format(step.rows_read)} rows read`;
-  const subtitle = [stepNumber, parentNumber ? `follows up ${parentNumber}` : null, rowsReadText]
-    .filter(Boolean)
-    .join(" · ");
+  const subtitle = formatStepSubtitle({
+    stepNumber,
+    parentNumber,
+    part: step.part,
+    rowsRead: step.rows_read,
+  });
   const total = step.row_count ?? step.rows.length;
 
   return (

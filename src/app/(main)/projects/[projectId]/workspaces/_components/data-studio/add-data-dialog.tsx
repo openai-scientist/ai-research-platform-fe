@@ -24,7 +24,7 @@ import {
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
-import { type DatasetVersionSchema, fetchDataAsk } from "@/lib/api/services/fetch-data-ask";
+import { fetchDataAsk, type SchemaPreviewData } from "@/lib/api/services/fetch-data-ask";
 import { type ConnectionItem, connectionProvider, isGoogleConnection } from "@/lib/api/services/fetch-data-connections";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
@@ -43,7 +43,8 @@ import type {
 import { PickedImportFlow } from "../../../_components/data-connections/picked-import-flow";
 import { useGoogleConnectionCallback } from "../../../_components/data-connections/use-google-connection-callback";
 import { datasetNameFor } from "../../../_components/dataset-upload";
-import { datasetDetailHref } from "./data-studio-errors";
+import { describeStudioError, type StudioErrorAction, type StudioInlineError } from "./data-studio-errors";
+import { StudioErrorAlert } from "./studio-error-alert";
 import { formatColumnTypeMark } from "./studio-model";
 
 export type AddDataTab = "library" | "upload" | "connection";
@@ -90,6 +91,7 @@ const GOOGLE_PICKS: { kind: GoogleFileKind; note: string }[] = [
  */
 export function AddDataDialog({
   project,
+  workspaceId,
   userId,
   canWrite,
   initialTab = "library",
@@ -98,6 +100,7 @@ export function AddDataDialog({
   onLoad,
 }: {
   project: ProjectItem;
+  workspaceId: string;
   userId: string;
   canWrite: boolean;
   initialTab?: AddDataTab;
@@ -111,7 +114,8 @@ export function AddDataDialog({
   const [versions, setVersions] = useState<DatasetVersionItem[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [versionId, setVersionId] = useState<string>("");
-  const [schema, setSchema] = useState<DatasetVersionSchema | null>(null);
+  const [schema, setSchema] = useState<SchemaPreviewData | null>(null);
+  const [schemaError, setSchemaError] = useState<StudioInlineError | null>(null);
   const [schemaLoading, setSchemaLoading] = useState(false);
   const [outcome, setOutcome] = useState<string>("");
 
@@ -152,6 +156,7 @@ export function AddDataDialog({
       setVersions([]);
       setVersionId("");
       setSchema(null);
+      setSchemaError(null);
       setOutcome("");
       setUploadError(null);
     }
@@ -194,44 +199,43 @@ export function AddDataDialog({
     [versions, versionId, pickedDataset],
   );
 
-  // Load schema-only preview (never raw rows) whenever selectedVersion changes.
+  // Load schema-only preview from GET .../data/schema?dataset_version_id=... (never raw rows).
   useEffect(() => {
     if (!pickedDataset || !versionId) {
       setSchema(null);
+      setSchemaError(null);
       return;
     }
     const controller = new AbortController();
     setSchemaLoading(true);
+    setSchemaError(null);
     void (async () => {
       try {
-        const next = await fetchDataAsk.getVersionSchema(
-          project.id,
-          pickedDataset.id,
-          versionId,
-          selectedVersion,
-          controller.signal,
-        );
+        const response = await fetchDataAsk.getSchema(project.id, workspaceId, versionId, controller.signal);
         if (!controller.signal.aborted) {
-          setSchema(next);
-          setOutcome((current) => (current && next.columns.some((c) => c.name === current) ? current : ""));
+          setSchema(response.data);
+          setSchemaError(null);
+          setOutcome((current) =>
+            current && response.data.columns.some((col) => col.name === current) ? current : "",
+          );
         }
       } catch (err) {
         if (controller.signal.aborted) return;
-        setSchema({
-          versionId,
-          rowCount: selectedVersion?.row_count ?? null,
-          columns: [],
-          fileMissing: true,
-          errorCode: null,
-          errorMessage: err instanceof Error ? err.message : "Could not inspect this dataset version.",
-        });
+        setSchema(null);
+        setSchemaError(
+          describeStudioError(err, {
+            phase: "schema",
+            projectId: project.id,
+            datasetId: pickedDataset.id,
+          }),
+        );
       } finally {
         if (!controller.signal.aborted) setSchemaLoading(false);
       }
     })();
 
     return () => controller.abort();
-  }, [project.id, pickedDataset, versionId, selectedVersion]);
+  }, [project.id, workspaceId, pickedDataset, versionId]);
 
   const handleUploadFile = async (file: File | null | undefined) => {
     if (!file || !fileTypes.ready) return;
@@ -285,11 +289,19 @@ export function AddDataDialog({
     { key: "connection", label: "From a connection", count: connectionCount ? String(connectionCount) : undefined },
   ];
 
-  const hasMissingFile = schema?.fileMissing === true || selectedVersion?.storage === "local";
-  const loadDisabled = !pickedDataset || !selectedVersion || schemaLoading || hasMissingFile;
+  const loadDisabled = !pickedDataset || !selectedVersion || schemaLoading || schemaError !== null || !schema;
   const suspendedForConnectionFlow = chosenConnection !== null || pickedGoogle !== null;
   const dialogOpen = open && !suspendedForConnectionFlow;
   const latestVersionNumber = versions[0]?.version_number ?? pickedDataset?.latest_version?.version_number ?? null;
+
+  const handleSchemaErrorAction = (action: StudioErrorAction) => {
+    if (action.kind === "choose_data") {
+      setPickedDataset(null);
+      setSchema(null);
+      setSchemaError(null);
+      setOutcome("");
+    }
+  };
 
   return (
     <>
@@ -578,6 +590,7 @@ export function AddDataDialog({
                         onClick={() => {
                           setPickedDataset(null);
                           setSchema(null);
+                          setSchemaError(null);
                           setOutcome("");
                         }}
                         className="size-7 shrink-0"
@@ -586,30 +599,17 @@ export function AddDataDialog({
                       </Button>
                       <div className="flex min-w-0 flex-col">
                         <b className="truncate font-semibold text-foreground text-sm">{pickedDataset.name}</b>
-                        <span className="truncate text-muted-foreground text-xs">{versionMeta(selectedVersion)}</span>
+                        <span className="truncate text-muted-foreground text-xs">
+                          {schema && selectedVersion
+                            ? `v${selectedVersion.version_number} · ${count.format(schema.rows)} rows · ${count.format(schema.column_count)} columns`
+                            : versionMeta(selectedVersion)}
+                        </span>
                       </div>
                     </div>
 
-                    {hasMissingFile && (
-                      <div
-                        role="alert"
-                        className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-destructive text-xs leading-relaxed"
-                      >
-                        {schema?.errorCode && (
-                          <span className="mr-1.5 font-mono font-semibold">{schema.errorCode}:</span>
-                        )}
-                        {schema?.errorMessage ?? "The file of this version is no longer in storage."}{" "}
-                        <Link
-                          href={datasetDetailHref(project.id, pickedDataset.id)}
-                          className="font-semibold underline underline-offset-2"
-                        >
-                          Upload it again
-                        </Link>{" "}
-                        or pick another dataset.
-                      </div>
-                    )}
+                    {schemaError && <StudioErrorAlert error={schemaError} onAction={handleSchemaErrorAction} />}
 
-                    {!hasMissingFile && (
+                    {!schemaError && (
                       <>
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           <Field>
@@ -714,14 +714,15 @@ export function AddDataDialog({
                     disabled={loadDisabled}
                     onClick={() => {
                       if (!pickedDataset || !selectedVersion || loadDisabled) return;
-                      const colsLength = schema?.columns.length ?? selectedVersion.column_names.length;
+                      const colsLength =
+                        schema?.column_count ?? schema?.columns.length ?? selectedVersion.column_names.length;
                       onLoad({
                         datasetId: pickedDataset.id,
                         datasetName: pickedDataset.name,
                         versionId: selectedVersion.id,
                         versionNumber: selectedVersion.version_number,
                         outcome: outcome || null,
-                        rowCount: schema?.rowCount ?? selectedVersion.row_count ?? null,
+                        rowCount: schema?.rows ?? selectedVersion.row_count ?? null,
                         columnCount: colsLength > 0 ? colsLength : null,
                         sourceType: selectedVersion.source_type,
                       });

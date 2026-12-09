@@ -352,15 +352,68 @@ export function buildStudioActivity(input: {
   return items;
 }
 
-/** Short monospace column-type mark shown in schema grids and the aside COLUMNS list. */
+const numberFormat = new Intl.NumberFormat("en-US");
+
+/**
+ * Maps backend schema types (`integer | number | boolean | datetime | text`) or dictionary dtypes
+ * to short monospace labels shown in the schema preview and aside COLUMNS list.
+ */
 export function formatColumnTypeMark(type: string | null | undefined): string {
   if (!type) return "col";
-  const lower = type.toLowerCase();
-  if (/int|float|double|decimal|num|real|bigint|smallint/.test(lower)) return "1.2";
-  if (/bool/.test(lower)) return "T/F";
-  if (/date|time|timestamp/.test(lower)) return "Dat";
-  if (/str|char|text|cat|obj|enum|utf/.test(lower)) return "Abc";
-  return type.slice(0, 3);
+  const lower = type.trim().toLowerCase();
+  if (lower === "integer" || lower === "number" || /int|float|double|decimal|num|real|bigint|smallint/.test(lower)) {
+    return "1.2";
+  }
+  if (lower === "boolean" || /bool/.test(lower)) return "T/F";
+  if (lower === "datetime" || /date|time|timestamp/.test(lower)) return "date";
+  if (lower === "text" || /str|char|text|cat|obj|enum|utf/.test(lower)) return "Abc";
+  return type.slice(0, 4);
+}
+
+/**
+ * Formats the chart card subtitle from a step's actual `part` and `rows_read` returned by the API.
+ */
+export function formatStepSubtitle(input: {
+  stepNumber: string;
+  parentNumber: string | null;
+  part: DataStep["part"];
+  rowsRead: number;
+}): string {
+  let partText: string;
+  if (input.part === "exploration") {
+    partText =
+      input.rowsRead > 0 ? `exploration part · ${numberFormat.format(input.rowsRead)} rows read` : "exploration part";
+  } else {
+    partText = input.rowsRead > 0 ? `all ${numberFormat.format(input.rowsRead)} rows read` : "all rows";
+  }
+  return [input.stepNumber, input.parentNumber ? `follows up ${input.parentNumber}` : null, partText]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * Formats the source node read label in the thread rail using the latest answered step's `part` and
+ * `rows_read` when available, falling back to the workspace's seal state and table row count.
+ */
+export function formatSourceReadLabel(input: {
+  sealed: boolean;
+  tableRows: number | null;
+  latestStep: Pick<DataStep, "part" | "rows_read" | "with_outcome"> | null;
+}): string {
+  const { latestStep, sealed, tableRows } = input;
+  if (latestStep) {
+    if (latestStep.part === "exploration") {
+      return latestStep.rows_read > 0
+        ? `exploration · ${numberFormat.format(latestStep.rows_read)} rows`
+        : "exploration part";
+    }
+    if (latestStep.rows_read > 0) {
+      return `${numberFormat.format(latestStep.rows_read)} rows`;
+    }
+  }
+  if (sealed) return "exploration part";
+  if (tableRows !== null) return `${numberFormat.format(tableRows)} rows`;
+  return "whole table";
 }
 
 /** Generates starter questions for the whole table based on known columns. */
