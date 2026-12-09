@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { isSessionsEndpointUnavailable, legacyThreadToSession } from "@/hooks/use-explore";
 import { ApiError } from "@/types/api";
 
 import apiService from "../core";
@@ -180,5 +181,103 @@ describe("fetchExplore service", () => {
       { question: "Sort descending", parent_step_id: "step-1" },
       { signal: undefined, timeout: 180_000 },
     );
+  });
+
+  it("lists, creates, gets, updates, deletes sessions, and creates threads inside a session", async () => {
+    const session = {
+      id: "sess-1",
+      title: "",
+      created_at: "2026-12-09T17:19:00Z",
+      created_by: "u-1",
+      last_activity_at: "2026-12-09T17:25:00Z",
+      dataset_version_ids: ["ver-1"],
+      thread_count: 1,
+      step_count: 2,
+    };
+    const thread = {
+      id: "th-1",
+      session_id: "sess-1",
+      title: "First pass",
+      created_at: "2026-12-09T17:20:00Z",
+      created_by: "u-1",
+      step_count: 2,
+      last_step_at: "2026-12-09T17:25:00Z",
+    };
+
+    mockedApi.get.mockResolvedValueOnce({ data: { data: [session], meta: {} } } as never);
+    const listed = await fetchExplore.listSessions("proj-1");
+    expect(mockedApi.get).toHaveBeenCalledWith("/projects/proj-1/explore/sessions", undefined, { signal: undefined });
+    expect(listed.data).toEqual([session]);
+
+    mockedApi.post.mockResolvedValueOnce({
+      data: { data: { ...session, dataset_version_ids: [] }, meta: {} },
+    } as never);
+    await fetchExplore.createSession("proj-1", {});
+    expect(mockedApi.post).toHaveBeenCalledWith("/projects/proj-1/explore/sessions", {});
+
+    mockedApi.post.mockResolvedValueOnce({ data: { data: session, meta: {} } } as never);
+    await fetchExplore.createSession("proj-1", { title: "Wine study", dataset_version_ids: ["ver-1"] });
+    expect(mockedApi.post).toHaveBeenCalledWith("/projects/proj-1/explore/sessions", {
+      title: "Wine study",
+      dataset_version_ids: ["ver-1"],
+    });
+
+    mockedApi.get.mockResolvedValueOnce({ data: { data: { session, threads: [thread] }, meta: {} } } as never);
+    const detail = await fetchExplore.getSession("proj-1", "sess-1");
+    expect(mockedApi.get).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-1", undefined, {
+      signal: undefined,
+    });
+    expect(detail.data.threads).toHaveLength(1);
+
+    mockedApi.patch.mockResolvedValueOnce({ data: { data: { ...session, title: "Renamed" }, meta: {} } } as never);
+    await fetchExplore.updateSession("proj-1", "sess-1", { title: "Renamed", dataset_version_ids: ["ver-1", "ver-2"] });
+    expect(mockedApi.patch).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-1", {
+      title: "Renamed",
+      dataset_version_ids: ["ver-1", "ver-2"],
+    });
+
+    mockedApi.post.mockResolvedValueOnce({ data: { data: thread, meta: {} } } as never);
+    await fetchExplore.createSessionThread("proj-1", "sess-1", { title: "First pass" });
+    expect(mockedApi.post).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-1/threads", {
+      title: "First pass",
+    });
+
+    mockedApi.get.mockResolvedValueOnce({ data: { data: [thread], meta: {} } } as never);
+    await fetchExplore.listSessionThreads("proj-1", "sess-1");
+    expect(mockedApi.get).toHaveBeenCalledWith(
+      "/projects/proj-1/explore/threads",
+      { session_id: "sess-1" },
+      { signal: undefined },
+    );
+
+    mockedApi.delete.mockResolvedValueOnce({} as never);
+    await fetchExplore.deleteSession("proj-1", "sess-1");
+    expect(mockedApi.delete).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-1");
+  });
+
+  it("identifies unavailable /sessions endpoints and converts legacy threads to compat sessions", () => {
+    expect(isSessionsEndpointUnavailable(new ApiError(404, "NOT_FOUND", "Not found"))).toBe(true);
+    expect(isSessionsEndpointUnavailable(new ApiError(405, "METHOD_NOT_ALLOWED", "Not allowed"))).toBe(true);
+    expect(isSessionsEndpointUnavailable(new ApiError(403, "DATASET_ACCESS_DENIED", "Forbidden"))).toBe(false);
+
+    const compat = legacyThreadToSession({
+      id: "th-legacy",
+      title: "Legacy thread",
+      created_at: "2026-12-09T10:00:00Z",
+      created_by: "u-1",
+      step_count: 3,
+      last_step_at: "2026-12-09T10:15:00Z",
+      dataset_version_ids: ["ver-1"],
+    });
+    expect(compat).toEqual({
+      id: "th-legacy",
+      title: "Legacy thread",
+      created_at: "2026-12-09T10:00:00Z",
+      created_by: "u-1",
+      last_activity_at: "2026-12-09T10:15:00Z",
+      dataset_version_ids: ["ver-1"],
+      thread_count: 1,
+      step_count: 3,
+    });
   });
 });

@@ -573,7 +573,7 @@ export function ExploreThreadRail({
     <TooltipProvider>
       <section
         aria-label="Thread"
-        className="flex h-[min(36rem,80dvh)] w-full shrink-0 flex-col border-t bg-background lg:h-auto lg:min-h-0 lg:w-[24.5rem] lg:border-t-0 lg:border-l xl:w-[26rem]"
+        className="flex min-h-0 w-full flex-1 flex-col bg-background lg:w-[24.5rem] lg:flex-none lg:shrink-0 lg:border-l xl:w-[26rem]"
       >
         {/* Thread header */}
         <div className="flex shrink-0 items-center gap-1.5 border-b px-3 py-2">

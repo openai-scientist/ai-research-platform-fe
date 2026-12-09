@@ -1,0 +1,38 @@
+/* Workspace slide-in transition when data is loaded into an Explore session. */
+
+.explore-workspace-enter {
+  animation: explore-slide-in-left 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes explore-slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.explore-message-enter {
+  animation: explore-fade-up 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes explore-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .explore-workspace-enter,
+  .explore-message-enter {
+    animation: none;
+  }
+}

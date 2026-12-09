@@ -154,6 +154,14 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
         actions: [{ kind: "clear_parent", label: "Ask about whole tables" }],
       };
 
+    case "SESSION_HAS_NO_DATA":
+      return {
+        code,
+        title: "No datasets loaded in this session",
+        message,
+        actions: [{ kind: "choose_data", label: "Choose data" }],
+      };
+
     case "FORMULATOR_OFF":
       return {
         code,

@@ -29,14 +29,31 @@ export interface ExploreSource {
   sealed_in: ExploreSourceSeal[];
 }
 
+export interface ExploreSession {
+  id: string;
+  title: string;
+  created_at: string;
+  created_by: string;
+  last_activity_at: string | null;
+  dataset_version_ids: string[];
+  thread_count: number;
+  step_count: number;
+}
+
 export interface ExploreThread {
   id: string;
+  session_id?: string;
   title: string;
   created_at: string;
   created_by: string;
   step_count: number;
   last_step_at: string | null;
-  dataset_version_ids: string[];
+  dataset_version_ids?: string[];
+}
+
+export interface ExploreSessionDetail {
+  session: ExploreSession;
+  threads: ExploreThread[];
 }
 
 export interface ExploreStepTable {
@@ -79,6 +96,20 @@ export interface ExploreThreadDetail {
   steps: ExploreStep[];
 }
 
+export interface CreateExploreSessionInput {
+  title?: string;
+  dataset_version_ids?: string[];
+}
+
+export interface UpdateExploreSessionInput {
+  title?: string;
+  dataset_version_ids?: string[];
+}
+
+export interface CreateSessionThreadInput {
+  title?: string;
+}
+
 export interface CreateExploreThreadInput {
   title?: string;
   dataset_version_ids: string[];
@@ -96,12 +127,68 @@ export interface AskExploreInput {
 
 const explorePath = (projectId: string) => `${projectPath(projectId)}/explore`;
 const sourcesPath = (projectId: string) => `${explorePath(projectId)}/sources`;
+const sessionsPath = (projectId: string) => `${explorePath(projectId)}/sessions`;
+const sessionPath = (projectId: string, sessionId: string) =>
+  `${sessionsPath(projectId)}/${encodeURIComponent(sessionId)}`;
 const threadsPath = (projectId: string) => `${explorePath(projectId)}/threads`;
 const threadPath = (projectId: string, threadId: string) => `${threadsPath(projectId)}/${encodeURIComponent(threadId)}`;
 
 export const fetchExplore = {
   listSources: async (projectId: string, signal?: AbortSignal): Promise<ApiResult<ExploreSource[]>> =>
     (await apiService.get<ApiResult<ExploreSource[]>>(sourcesPath(projectId), undefined, { signal })).data,
+
+  listSessions: async (projectId: string, signal?: AbortSignal): Promise<ApiResult<ExploreSession[]>> =>
+    (await apiService.get<ApiResult<ExploreSession[]>>(sessionsPath(projectId), undefined, { signal })).data,
+
+  createSession: async (projectId: string, input: CreateExploreSessionInput = {}): Promise<ApiResult<ExploreSession>> =>
+    (
+      await apiService.post<ApiResult<ExploreSession>>(sessionsPath(projectId), {
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.dataset_version_ids !== undefined ? { dataset_version_ids: input.dataset_version_ids } : {}),
+      })
+    ).data,
+
+  getSession: async (
+    projectId: string,
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ExploreSessionDetail>> =>
+    (
+      await apiService.get<ApiResult<ExploreSessionDetail>>(sessionPath(projectId, sessionId), undefined, {
+        signal,
+      })
+    ).data,
+
+  updateSession: async (
+    projectId: string,
+    sessionId: string,
+    input: UpdateExploreSessionInput,
+  ): Promise<ApiResult<ExploreSession>> =>
+    (await apiService.patch<ApiResult<ExploreSession>>(sessionPath(projectId, sessionId), input)).data,
+
+  deleteSession: async (projectId: string, sessionId: string): Promise<void> => {
+    await apiService.delete(sessionPath(projectId, sessionId));
+  },
+
+  createSessionThread: async (
+    projectId: string,
+    sessionId: string,
+    input: CreateSessionThreadInput = {},
+  ): Promise<ApiResult<ExploreThread>> =>
+    (
+      await apiService.post<ApiResult<ExploreThread>>(
+        `${sessionPath(projectId, sessionId)}/threads`,
+        input.title ? { title: input.title } : {},
+      )
+    ).data,
+
+  listSessionThreads: async (
+    projectId: string,
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ExploreThread[]>> =>
+    (await apiService.get<ApiResult<ExploreThread[]>>(threadsPath(projectId), { session_id: sessionId }, { signal }))
+      .data,
 
   listThreads: async (projectId: string, signal?: AbortSignal): Promise<ApiResult<ExploreThread[]>> =>
     (await apiService.get<ApiResult<ExploreThread[]>>(threadsPath(projectId), undefined, { signal })).data,

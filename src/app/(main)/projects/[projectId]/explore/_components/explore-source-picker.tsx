@@ -364,7 +364,7 @@ export function ExploreSourcePickerDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Choose datasets for this thread</DialogTitle>
+          <DialogTitle>Choose datasets for this session</DialogTitle>
           <DialogDescription>
             Pick 1 to {MAX_EXPLORE_SOURCES} platform-stored dataset versions. Sealed versions read only their
             exploration rows and record each answer as a look.

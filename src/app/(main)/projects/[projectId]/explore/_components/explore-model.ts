@@ -1,5 +1,11 @@
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
-import type { ExploreSource, ExploreSourceSeal, ExploreStep } from "@/lib/api/services/fetch-explore";
+import type {
+  ExploreSession,
+  ExploreSource,
+  ExploreSourceSeal,
+  ExploreStep,
+  ExploreThread,
+} from "@/lib/api/services/fetch-explore";
 import { ApiError } from "@/types/api";
 
 import {
@@ -127,7 +133,7 @@ export function getSourceDisabledReason(
     return sealInfo.explanation;
   }
   if (!isSelected && selectedVersionIds.length >= MAX_EXPLORE_SOURCES) {
-    return `You can explore up to ${MAX_EXPLORE_SOURCES} dataset versions per thread.`;
+    return `You can explore up to ${MAX_EXPLORE_SOURCES} dataset versions per session.`;
   }
   return null;
 }
@@ -662,4 +668,240 @@ export function deriveExploreComposerReason(input: {
     return { text: "Remove or re-upload unreadable dataset versions to ask.", tone: "error" };
   }
   return null;
+}
+
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+
+/**
+ * Formats an ISO timestamp into Data Formulator's compact 24-hour session stamp: `"17:19 9 Dec"`.
+ * Accepts an optional IANA `timeZone` (e.g. `"UTC"`) for deterministic formatting in tests.
+ */
+export function formatSessionTime(iso: string | null | undefined, timeZone?: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+
+  if (timeZone) {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      day: "numeric",
+      month: "short",
+      hour12: false,
+    }).formatToParts(date);
+    const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+    const rawHour = get("hour");
+    const hour = rawHour === "24" ? "00" : rawHour;
+    const minute = get("minute");
+    const day = get("day");
+    const month = get("month");
+    if (hour && minute && day && month) {
+      return `${hour}:${minute} ${day} ${month}`;
+    }
+  }
+
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  const day = date.getDate();
+  const month = MONTH_SHORT[date.getMonth()];
+  return `${hh}:${mm} ${day} ${month}`;
+}
+
+/** Display title for a session: its custom title, else `"Analysis session"`. */
+export function sessionLabel(session: Pick<ExploreSession, "title"> | null | undefined): string {
+  return session?.title.trim() || "Analysis session";
+}
+
+/**
+ * Header trigger text matching Data Formulator: `"Analysis session · 17:19 9 Dec"`
+ * (or `"<custom title> · 17:19 9 Dec"` when renamed).
+ */
+export function formatSessionHeaderLabel(
+  session: Pick<ExploreSession, "title" | "created_at"> | null | undefined,
+  fallbackCreatedAt?: string | null,
+  timeZone?: string,
+): string {
+  const title = sessionLabel(session);
+  const stamp = formatSessionTime(session?.created_at ?? fallbackCreatedAt ?? null, timeZone);
+  return stamp ? `${title} · ${stamp}` : title;
+}
+
+/** Secondary metadata line under a session row in the session switcher. */
+export function sessionMeta(
+  session: Pick<ExploreSession, "created_at" | "dataset_version_ids" | "thread_count" | "step_count">,
+  timeZone?: string,
+): string {
+  const parts: string[] = [];
+  const time = formatSessionTime(session.created_at, timeZone);
+  if (time) parts.push(time);
+  const dataCount = session.dataset_version_ids.length;
+  if (dataCount > 0) parts.push(`${dataCount} ${dataCount === 1 ? "table" : "tables"}`);
+  if (session.thread_count > 0) {
+    parts.push(`${session.thread_count} ${session.thread_count === 1 ? "thread" : "threads"}`);
+  }
+  if (session.step_count > 0) {
+    parts.push(`${session.step_count} ${session.step_count === 1 ? "question" : "questions"}`);
+  }
+  return parts.join(" · ");
+}
+
+export type ExploreLayoutState = "entry" | "loaded";
+
+/** Entry state when no dataset versions are loaded in the session; loaded state once at least one is attached. */
+export function resolveExploreLayoutState(activeVersionIds: readonly string[]): ExploreLayoutState {
+  return activeVersionIds.length > 0 ? "loaded" : "entry";
+}
+
+export interface ComposerSourceMention {
+  trigger: "@" | "name";
+  query: string;
+  startIndex: number;
+  matches: ExploreSource[];
+}
+
+/**
+ * Detects whether the composer draft should offer inline project dataset suggestions:
+ * - Always when typing `@` (with optional filter query after `@`, e.g. `@`, `@wine`, `@credit risk`)
+ * - Also when typing a dataset name (>= 2 characters matching a project source's `dataset_name`)
+ *   while in entry state or referencing a dataset not yet loaded in the session.
+ */
+export function detectComposerSourceMention(
+  draft: string,
+  sources: readonly ExploreSource[],
+  loadedVersionIds: readonly string[] = [],
+): ComposerSourceMention | null {
+  if (sources.length === 0) return null;
+
+  // 1. Explicit `@` trigger near the end of the draft (supports spaces in dataset names up to 32 chars)
+  const atMatch: RegExpExecArray | null = /(^|\s)@([^\n@]{0,32})$/.exec(draft);
+  if (atMatch !== null) {
+    const query = atMatch[2].trim();
+    const startIndex = atMatch.index + atMatch[1].length;
+    const grouped = groupExploreSources(sources);
+    const filteredGroups = filterExploreSourceGroups(grouped, query);
+    const matches = filteredGroups.map((group) => group.primary);
+    return { trigger: "@", query, startIndex, matches };
+  }
+
+  // 2. Implicit dataset-name match on the trailing token/phrase (>= 2 chars)
+  const trimmed = draft.trim();
+  if (trimmed.length < 2) return null;
+
+  const tailMatch: RegExpExecArray | null = /(?:^|\s)([a-zA-Z0-9_-]{2,32})$/.exec(draft);
+  if (tailMatch === null) return null;
+  const query = tailMatch[1].toLowerCase();
+  const startIndex = draft.length - tailMatch[1].length;
+  const loadedSet = new Set(loadedVersionIds);
+  const grouped = groupExploreSources(sources);
+
+  const matches = grouped
+    .map((group) => group.primary)
+    .filter((source) => {
+      if (!source.dataset_name.toLowerCase().includes(query)) return false;
+      // In entry state (nothing loaded), offer any matching dataset; once loaded, only suggest unloaded datasets.
+      return loadedSet.size === 0 || !loadedSet.has(source.version_id);
+    });
+
+  if (matches.length === 0) return null;
+  return { trigger: "name", query, startIndex, matches };
+}
+
+/** Replaces or strips the active `@query` / dataset-name token after picking a source from the inline popover. */
+export function applySourceMentionToDraft(
+  draft: string,
+  mention: Pick<ComposerSourceMention, "trigger" | "startIndex">,
+  datasetName: string,
+): string {
+  const before = draft.slice(0, mention.startIndex);
+  if (before.trim().length === 0) {
+    // User only typed `@wine` or `wine` to load a dataset; clear the draft so they can ask fresh.
+    return "";
+  }
+  return `${before}${datasetName} `;
+}
+
+export interface ExploreSessionExportPayload {
+  exported_at: string;
+  project_id: string;
+  session: {
+    id: string | null;
+    title: string;
+    created_at: string | null;
+  };
+  datasets: Array<{
+    dataset_id: string;
+    dataset_name: string;
+    version_id: string;
+    version_label: string;
+    rows: number | null;
+    columns: number;
+    sealed_in: string[];
+  }>;
+  active_thread: {
+    id: string;
+    title: string;
+    steps: Array<{
+      id: string;
+      parent_step_id: string | null;
+      question: string;
+      status: ExploreStep["status"];
+      explanation: string | null;
+      code: string | null;
+      row_count: number | null;
+      columns: string[];
+    }>;
+  } | null;
+}
+
+export function buildSessionExportPayload(input: {
+  projectId: string;
+  session: Pick<ExploreSession, "id" | "title" | "created_at"> | null;
+  sources: readonly ExploreSource[];
+  activeThread: Pick<ExploreThread, "id" | "title"> | null;
+  steps: readonly ExploreStep[];
+}): ExploreSessionExportPayload {
+  return {
+    exported_at: new Date().toISOString(),
+    project_id: input.projectId,
+    session: {
+      id: input.session?.id ?? null,
+      title: sessionLabel(input.session),
+      created_at: input.session?.created_at ?? null,
+    },
+    datasets: input.sources.map((src) => ({
+      dataset_id: src.dataset_id,
+      dataset_name: src.dataset_name,
+      version_id: src.version_id,
+      version_label: src.version_label,
+      rows: src.rows,
+      columns: src.columns,
+      sealed_in: src.sealed_in.map((seal) => seal.workspace_name),
+    })),
+    active_thread: input.activeThread
+      ? {
+          id: input.activeThread.id,
+          title: input.activeThread.title || "Thread",
+          steps: input.steps.map((step) => ({
+            id: step.id,
+            parent_step_id: step.parent_step_id,
+            question: step.question,
+            status: step.status,
+            explanation: stepExplanation(step),
+            code: step.code,
+            row_count: step.row_count,
+            columns: step.columns,
+          })),
+        }
+      : null,
+  };
+}
+
+export function sessionExportFileName(title: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40);
+  return `${slug || "analysis-session"}.json`;
 }

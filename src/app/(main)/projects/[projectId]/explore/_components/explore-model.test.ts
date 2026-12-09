@@ -4,21 +4,28 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { ExploreSource, ExploreStep } from "@/lib/api/services/fetch-explore";
+import type { ExploreSession, ExploreSource, ExploreStep } from "@/lib/api/services/fetch-explore";
 import { ApiError } from "@/types/api";
 
 import { describeStudioError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { availableChartKinds, chartEncodingChips, planChart, withChartKind } from "./ask-chart-spec";
 import { ExploreComposer } from "./explore-composer";
+import { ExploreDataPanel } from "./explore-data-panel";
+import { ExploreEntryView, InlineChatSourcePicker } from "./explore-entry-view";
+import { ExploreHeader } from "./explore-header";
 import {
+  applySourceMentionToDraft,
   buildExploreStarterQuestions,
   buildRowsHiddenSuggestions,
   buildThreadChain,
   canSaveSourceSelection,
   deriveExploreComposerReason,
+  detectComposerSourceMention,
   filterExploreSourceGroups,
   filterExploreSources,
   formatExploreContextLabel,
+  formatSessionHeaderLabel,
+  formatSessionTime,
   formatSourceDimensions,
   formatSourceUnreadableReason,
   formatStepRailSummary,
@@ -30,7 +37,10 @@ import {
   isExploreAccessDenied,
   isSourceSelectable,
   MAX_EXPLORE_SOURCES,
+  resolveExploreLayoutState,
   resolveThreadSources,
+  sessionLabel,
+  sessionMeta,
   stepExplanation,
   stepTitle,
   summarizeStepTables,
@@ -676,5 +686,211 @@ describe("Explore UI rendering", () => {
     expect(chartHtml).toContain("Class 1 has the highest average alcohol.");
     expect(chartHtml).toContain("Chart encoding controls");
     expect(chartHtml).toContain("PNG");
+  });
+});
+
+describe("session label/time formatting, entry vs loaded layout state, and chat source picking", () => {
+  it("formats session timestamps as HH:mm D MMM and builds header labels and metadata", () => {
+    expect(formatSessionTime("2026-12-09T17:19:00Z", "UTC")).toBe("17:19 9 Dec");
+    expect(formatSessionTime("2026-01-03T00:05:00Z", "UTC")).toBe("00:05 3 Jan");
+    expect(formatSessionTime("invalid", "UTC")).toBe("");
+    expect(formatSessionTime(null, "UTC")).toBe("");
+
+    const untitledSession: ExploreSession = {
+      id: "sess-1",
+      title: "",
+      created_at: "2026-12-09T17:19:00Z",
+      created_by: "u-1",
+      last_activity_at: null,
+      dataset_version_ids: ["v1", "v2"],
+      thread_count: 2,
+      step_count: 5,
+    };
+    expect(sessionLabel(untitledSession)).toBe("Analysis session");
+    expect(formatSessionHeaderLabel(untitledSession, null, "UTC")).toBe("Analysis session · 17:19 9 Dec");
+    expect(sessionMeta(untitledSession, "UTC")).toBe("17:19 9 Dec · 2 tables · 2 threads · 5 questions");
+
+    const namedSession: ExploreSession = { ...untitledSession, title: "Wine study" };
+    expect(sessionLabel(namedSession)).toBe("Wine study");
+    expect(formatSessionHeaderLabel(namedSession, null, "UTC")).toBe("Wine study · 17:19 9 Dec");
+    expect(formatSessionHeaderLabel(null, "2026-12-09T17:19:00Z", "UTC")).toBe("Analysis session · 17:19 9 Dec");
+  });
+
+  it("distinguishes entry vs loaded layout state from active dataset version ids", () => {
+    expect(resolveExploreLayoutState([])).toBe("entry");
+    expect(resolveExploreLayoutState(["ver-1"])).toBe("loaded");
+    expect(resolveExploreLayoutState(["ver-1", "ver-2"])).toBe("loaded");
+  });
+
+  it("detects @ and dataset-name mentions in the composer and cleans up the draft on pick", () => {
+    const sources = [
+      makeSource({ dataset_id: "ds-1", dataset_name: "UCI Wine", version_id: "ver-1" }),
+      makeSource({ dataset_id: "ds-2", dataset_name: "Bank Marketing", version_id: "ver-2" }),
+    ];
+
+    const atAll = detectComposerSourceMention("@", sources, []);
+    expect(atAll?.trigger).toBe("@");
+    expect(atAll?.matches.map((s) => s.version_id)).toEqual(["ver-1", "ver-2"]);
+
+    const atFiltered = detectComposerSourceMention("Compare @bank", sources, []);
+    expect(atFiltered?.trigger).toBe("@");
+    expect(atFiltered?.query).toBe("bank");
+    expect(atFiltered?.matches.map((s) => s.version_id)).toEqual(["ver-2"]);
+    if (atFiltered) {
+      expect(applySourceMentionToDraft("Compare @bank", atFiltered, "Bank Marketing")).toBe("Compare Bank Marketing ");
+    }
+
+    const nameMatchEntry = detectComposerSourceMention("wine", sources, []);
+    expect(nameMatchEntry?.trigger).toBe("name");
+    expect(nameMatchEntry?.matches.map((s) => s.version_id)).toEqual(["ver-1"]);
+    if (nameMatchEntry) {
+      expect(applySourceMentionToDraft("wine", nameMatchEntry, "UCI Wine")).toBe("");
+    }
+
+    // Already-loaded datasets are not auto-suggested on plain name typing (only via @)
+    expect(detectComposerSourceMention("wine", sources, ["ver-1"])).toBeNull();
+    expect(detectComposerSourceMention("bank", sources, ["ver-1"])?.matches.map((s) => s.version_id)).toEqual([
+      "ver-2",
+    ]);
+  });
+
+  it("maps SESSION_HAS_NO_DATA to an inline error with Choose data action", () => {
+    const inline = describeStudioError(new ApiError(409, "SESSION_HAS_NO_DATA", "Load a dataset first."), {
+      phase: "ask",
+      projectId: "proj-1",
+    });
+    expect(inline.code).toBe("SESSION_HAS_NO_DATA");
+    expect(inline.actions[0]).toEqual({ kind: "choose_data", label: "Choose data" });
+  });
+
+  it("renders ExploreHeader, ExploreEntryView empty & chat-picker states, and ExploreDataPanel", () => {
+    const session: ExploreSession = {
+      id: "sess-1",
+      title: "",
+      created_at: "2026-12-09T17:19:00Z",
+      created_by: "u-1",
+      last_activity_at: null,
+      dataset_version_ids: ["ver-1"],
+      thread_count: 1,
+      step_count: 0,
+    };
+
+    const headerHtml = renderToStaticMarkup(
+      createElement(ExploreHeader, {
+        sessions: [session],
+        currentSession: session,
+        draftCreatedAt: "2026-12-09T17:19:00Z",
+        tableCount: 1,
+        hasLoadedData: true,
+        canAsk: true,
+        busy: false,
+        onSelectSession: () => undefined,
+        onNewSession: () => undefined,
+        onRenameSession: async () => undefined,
+        onDeleteSession: async () => undefined,
+        onOpenMobileWorkspace: () => undefined,
+        onExportSession: () => undefined,
+      }),
+    );
+    expect(headerHtml).toContain("Explore");
+    expect(headerHtml).toContain("Analysis session");
+    expect(headerHtml).toContain("Workspace");
+    expect(headerHtml).toContain("Export");
+
+    const entryEmptyHtml = renderToStaticMarkup(
+      createElement(ExploreEntryView, {
+        projectId: "proj-1",
+        sources: [],
+        sourcesLoading: false,
+        sourcesError: null,
+        turns: [],
+        canAsk: true,
+        saving: false,
+        onErrorAction: () => undefined,
+        onShowDatasets: () => undefined,
+        onCompareDatasets: () => undefined,
+        onWhatCanIAsk: () => undefined,
+        onLoadSources: () => undefined,
+        composer: createElement(ExploreComposer, {
+          variant: "entry",
+          contextLabel: "No datasets selected",
+          hasSelectedStep: false,
+          selectedStepNumber: null,
+          followUps: [],
+          showFollowUps: false,
+          onHideFollowUps: () => undefined,
+          running: false,
+          reason: null,
+          error: null,
+          onClearContext: () => undefined,
+          onErrorAction: () => undefined,
+          onOpenSourcePicker: () => undefined,
+          onTabPrompt: () => undefined,
+          onIdeaClick: () => undefined,
+          onSubmit: () => undefined,
+          onStop: () => undefined,
+        }),
+      }),
+    );
+    expect(entryEmptyHtml).toContain("No data here yet");
+    expect(entryEmptyHtml).toContain("Ask below to load a dataset from this project");
+    expect(entryEmptyHtml).toContain("Show me the datasets in this project");
+    expect(entryEmptyHtml).toContain("Compare two datasets side by side");
+    expect(entryEmptyHtml).toContain("What can I ask?");
+    expect(entryEmptyHtml).toContain("Press Tab to ask what data are available to load");
+
+    const chatSources = [
+      makeSource({
+        dataset_id: "ds-1",
+        dataset_name: "UCI Wine",
+        version_id: "v-1",
+        version_label: "intake v1",
+        rows: 178,
+        columns: 14,
+        sealed_in: [{ workspace_id: "w-1", workspace_name: "Wine Study" }],
+      }),
+      makeSource({
+        dataset_id: "ds-2",
+        dataset_name: "Broken CSV",
+        version_id: "v-2",
+        version_label: "raw v1",
+        readable: false,
+        reason: "DATASET_FILE_MISSING",
+      }),
+    ];
+    const chatPickerHtml = renderToStaticMarkup(
+      createElement(InlineChatSourcePicker, {
+        projectId: "proj-1",
+        sources: chatSources,
+        loading: false,
+        canAsk: true,
+        saving: false,
+        initialSelectedIds: ["v-1"],
+        onLoadSources: () => undefined,
+      }),
+    );
+    expect(chatPickerHtml).toContain("UCI Wine");
+    expect(chatPickerHtml).toContain("178 × 14");
+    expect(chatPickerHtml).toContain("Sealed in Wine Study");
+    expect(chatPickerHtml).toContain("Broken CSV");
+    expect(chatPickerHtml).toContain("Unreadable");
+    expect(chatPickerHtml).toContain("Load into session");
+
+    const dataPanelHtml = renderToStaticMarkup(
+      createElement(ExploreDataPanel, {
+        projectId: "proj-1",
+        resolvedSources: [{ versionId: "v-1", source: chatSources[0] }],
+        columnsByVersion: new Map([["v-1", ["class", "alcohol", "malic_acid"]]]),
+        columnsLoading: false,
+        canAsk: true,
+        busy: false,
+        hasActiveResult: false,
+        onManageData: () => undefined,
+      }),
+    );
+    expect(dataPanelHtml).toContain("Session data");
+    expect(dataPanelHtml).toContain("1 table");
+    expect(dataPanelHtml).toContain("UCI Wine");
+    expect(dataPanelHtml).toContain("Sealed in Wine Study");
   });
 });
