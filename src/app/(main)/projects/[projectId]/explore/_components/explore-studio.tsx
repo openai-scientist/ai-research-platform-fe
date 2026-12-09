@@ -4,9 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Sparkles, X } from "lucide-react";
+import { Lock, Sparkles, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import {
@@ -36,6 +37,8 @@ import {
   buildThreadChain,
   deriveExploreComposerReason,
   formatExploreContextLabel,
+  groupExploreSources,
+  isExploreAccessDenied,
   isSourceSelectable,
   resolveThreadSources,
   stepTitle,
@@ -44,6 +47,25 @@ import { ExploreSourcePickerDialog, ExploreSourcePickerList } from "./explore-so
 import { ExploreThreadRail, type PendingExploreStep } from "./explore-thread-rail";
 import { StepResult } from "./step-result";
 import { canFollowUpStep, resolveFollowUpStep } from "./thread-tree";
+
+export function ExploreAccessDenied() {
+  return (
+    <section
+      aria-label="Explore datasets"
+      className="-m-4 flex min-h-[34rem] min-w-0 flex-1 items-center justify-center bg-background p-6 md:-m-6 lg:h-[calc(100dvh-3rem)]"
+    >
+      <Empty className="max-w-md border bg-card">
+        <EmptyHeader>
+          <Lock className="size-8 text-muted-foreground" aria-hidden="true" />
+          <EmptyTitle>You do not have access to the datasets</EmptyTitle>
+          <EmptyDescription>
+            Project Explore reads the project&apos;s datasets, which are hidden from your current role.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    </section>
+  );
+}
 
 export function ExploreStudioSkeleton() {
   return (
@@ -89,10 +111,12 @@ export function ExploreStudio({
   const queryClient = useQueryClient();
   const canWrite = useCanWrite(project);
   const access = useProjectAccess(projectId);
-  const canAsk = canWrite && (access.context ? access.context.permissions.can_read_raw_datasets : true);
+  const accessDeniedByContext = access.context?.permissions.can_read_raw_datasets === false;
+  const canReadDatasets = !accessDeniedByContext;
+  const canAsk = canWrite && canReadDatasets;
 
-  const sourcesQuery = useExploreSourcesQuery(projectId);
-  const threadsQuery = useExploreThreadsQuery(projectId);
+  const sourcesQuery = useExploreSourcesQuery(projectId, canReadDatasets);
+  const threadsQuery = useExploreThreadsQuery(projectId, canReadDatasets);
 
   const sources = sourcesQuery.data ?? [];
   const threadList = threadsQuery.data ?? [];
@@ -112,12 +136,15 @@ export function ExploreStudio({
     }
   }, [creatingNewThread, threadId, threadList, threadsQuery.isSuccess]);
 
-  // If the user opened Explore with no threads and no initialVersionId, pre-select the first readable source when ready.
+  // If the user opened Explore with no threads and no initialVersionId, pre-select the first dataset's latest readable version.
   const autoPickedRef = useRef<boolean>(false);
   useEffect(() => {
     if (autoPickedRef.current || initialVersionId) return;
     if (threadsQuery.isSuccess && threadList.length === 0 && sources.length > 0 && draftVersionIds.length === 0) {
-      const firstSelectable = sources.find((source) => isSourceSelectable(source));
+      const grouped = groupExploreSources(sources);
+      const firstSelectable =
+        grouped.find((group) => isSourceSelectable(group.primary))?.primary ??
+        sources.find((source) => isSourceSelectable(source));
       if (firstSelectable) {
         autoPickedRef.current = true;
         setDraftVersionIds([firstSelectable.version_id]);
@@ -126,9 +153,14 @@ export function ExploreStudio({
   }, [draftVersionIds.length, initialVersionId, sources, threadList.length, threadsQuery.isSuccess]);
 
   const activeThreadId = creatingNewThread ? null : threadId;
-  const threadQuery = useExploreThreadQuery(projectId, activeThreadId);
+  const threadQuery = useExploreThreadQuery(projectId, activeThreadId, canReadDatasets);
   const currentThread = threadQuery.data?.thread ?? threadList.find((item) => item.id === activeThreadId) ?? null;
   const steps = activeThreadId ? (threadQuery.data?.steps ?? []) : [];
+
+  const datasetAccessDenied = isExploreAccessDenied({
+    canReadRawDatasets: access.context?.permissions.can_read_raw_datasets,
+    errors: [sourcesQuery.error, threadsQuery.error, threadQuery.error],
+  });
 
   // Active dataset_version_ids come from the active thread, or the draft picker when creating a new thread.
   const activeVersionIds = useMemo(
@@ -136,11 +168,14 @@ export function ExploreStudio({
     [currentThread, draftVersionIds],
   );
 
-  // Enrich column names from the project datasets library when GET /explore/sources omits column_names.
+  // Enrich column names from the project datasets library because GET /explore/sources returns column counts only.
   const datasetsQuery = useDatasetsQuery(
     projectId,
     { limit: 100 },
-    { enabled: Boolean(projectId), silentErrorCodes: ["FORBIDDEN", "NOT_FOUND"] },
+    {
+      enabled: Boolean(projectId) && !datasetAccessDenied,
+      silentErrorCodes: ["DATASET_ACCESS_DENIED", "FORBIDDEN", "NOT_FOUND"],
+    },
   );
   const latestColumnsByVersion = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -154,25 +189,25 @@ export function ExploreStudio({
 
   const sourcesByVersion = useMemo(() => new Map(sources.map((s) => [s.version_id, s])), [sources]);
 
-  // Fetch older version metadata only for selected datasets whose version isn't already in latestColumnsByVersion.
+  // Fetch version metadata only for selected datasets whose version isn't already in latestColumnsByVersion.
   const missingDatasetIds = useMemo(() => {
+    if (datasetAccessDenied) return [];
     const ids = new Set<string>();
     for (const vid of activeVersionIds) {
       const src = sourcesByVersion.get(vid);
       if (!src) continue;
-      if (src.column_names && src.column_names.length > 0) continue;
       if (latestColumnsByVersion.has(vid)) continue;
       ids.add(src.dataset_id);
     }
     return [...ids];
-  }, [activeVersionIds, latestColumnsByVersion, sourcesByVersion]);
+  }, [activeVersionIds, datasetAccessDenied, latestColumnsByVersion, sourcesByVersion]);
 
   const olderVersionQueries = useQueries({
     queries: missingDatasetIds.map((datasetId) => ({
       queryKey: ["projects", "detail", projectId, "explore-version-columns", datasetId],
       queryFn: async ({ signal }: { signal: AbortSignal }) =>
         (await fetchDatasets.getVersions(projectId, datasetId, { limit: 100 }, signal)).data,
-      enabled: Boolean(projectId && datasetId),
+      enabled: Boolean(projectId && datasetId) && !datasetAccessDenied,
       refetchOnWindowFocus: false as const,
       staleTime: 60_000,
     })),
@@ -200,10 +235,7 @@ export function ExploreStudio({
     () =>
       activeSources.map((src) => ({
         datasetName: src.dataset_name,
-        columns:
-          src.column_names && src.column_names.length > 0
-            ? src.column_names
-            : (latestColumnsByVersion.get(src.version_id) ?? olderColumnsByVersion.get(src.version_id) ?? []),
+        columns: latestColumnsByVersion.get(src.version_id) ?? olderColumnsByVersion.get(src.version_id) ?? [],
       })),
     [activeSources, latestColumnsByVersion, olderColumnsByVersion],
   );
@@ -291,9 +323,11 @@ export function ExploreStudio({
     [selectedStepId],
   );
 
-  // Pick a relevant datasetId for "Upload again" links if a DATASET_FILE_MISSING error occurs.
+  // Pick a relevant datasetId for "Upload again" links if a DATASET_FILE_MISSING / PARENT_UNREADABLE error occurs.
   const errorDatasetId = useMemo(() => {
-    const missingSource = activeSources.find((src) => !src.readable && src.reason === "DATASET_FILE_MISSING");
+    const missingSource = activeSources.find(
+      (src) => !src.readable && (src.reason === "DATASET_FILE_MISSING" || src.reason === "PARENT_UNREADABLE"),
+    );
     if (missingSource) return missingSource.dataset_id;
     return activeSources.length === 1 ? activeSources[0].dataset_id : null;
   }, [activeSources]);
@@ -473,6 +507,10 @@ export function ExploreStudio({
       })}
     </div>
   );
+
+  if (datasetAccessDenied) {
+    return <ExploreAccessDenied />;
+  }
 
   if (sourcesQuery.isPending && threadsQuery.isPending) {
     return <ExploreStudioSkeleton />;

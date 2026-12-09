@@ -1,5 +1,6 @@
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 import type { ExploreSource, ExploreSourceSeal, ExploreStep } from "@/lib/api/services/fetch-explore";
+import { ApiError } from "@/types/api";
 
 import {
   type ComposerReason,
@@ -22,6 +23,24 @@ export type SourceSealInfo =
 export interface ResolvedThreadSource {
   versionId: string;
   source: ExploreSource | null;
+}
+
+export interface ExploreSourceGroup {
+  datasetId: string;
+  datasetName: string;
+  /** Latest readable version of this dataset (or the latest version when none are readable). */
+  primary: ExploreSource;
+  /** Remaining versions of this dataset (e.g. raw + intake sibling or older versions), latest first. */
+  others: ExploreSource[];
+}
+
+export interface FilteredExploreSourceGroup {
+  datasetId: string;
+  datasetName: string;
+  primary: ExploreSource;
+  others: ExploreSource[];
+  /** True when search matched one of `others` so the picker opens "Other versions" automatically. */
+  autoExpandOthers: boolean;
 }
 
 export interface StarterDatasetInput {
@@ -127,16 +146,99 @@ export function toggleSourceSelection(
   return [...selectedVersionIds, source.version_id];
 }
 
+/** True when the signed-in member does not have dataset-reader access (403 DATASET_ACCESS_DENIED / FORBIDDEN). */
+export function isExploreAccessDenied(input: { canReadRawDatasets?: boolean; errors?: readonly unknown[] }): boolean {
+  if (input.canReadRawDatasets === false) return true;
+  for (const error of input.errors ?? []) {
+    if (error instanceof ApiError) {
+      if (error.status === 403 || error.code === "DATASET_ACCESS_DENIED" || error.code === "FORBIDDEN") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function sourceMatchesNeedle(source: ExploreSource, needle: string): boolean {
+  if (source.dataset_name.toLowerCase().includes(needle)) return true;
+  if (source.version_label.toLowerCase().includes(needle)) return true;
+  if (source.source_kind.toLowerCase().includes(needle)) return true;
+  return source.sealed_in.some((seal) => seal.workspace_name.toLowerCase().includes(needle));
+}
+
+function sourceDetailMatchesNeedle(source: ExploreSource, needle: string): boolean {
+  if (source.version_label.toLowerCase().includes(needle)) return true;
+  if (source.source_kind.toLowerCase().includes(needle)) return true;
+  return source.sealed_in.some((seal) => seal.workspace_name.toLowerCase().includes(needle));
+}
+
 /** Filters Explore sources by dataset name, version label, source kind, or sealed workspace name. */
 export function filterExploreSources(sources: readonly ExploreSource[], query: string): ExploreSource[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [...sources];
-  return sources.filter((source) => {
-    if (source.dataset_name.toLowerCase().includes(needle)) return true;
-    if (source.version_label.toLowerCase().includes(needle)) return true;
-    if (source.source_kind.toLowerCase().includes(needle)) return true;
-    return source.sealed_in.some((seal) => seal.workspace_name.toLowerCase().includes(needle));
-  });
+  return sources.filter((source) => sourceMatchesNeedle(source, needle));
+}
+
+/**
+ * Groups `GET /explore/sources` by dataset (preserving backend dataset and latest-first version ordering).
+ * Each group surfaces its latest readable version first (`primary`), with the remaining versions
+ * (such as the raw/intake sibling or older uploads) placed under `others` ("Other versions").
+ */
+export function groupExploreSources(sources: readonly ExploreSource[]): ExploreSourceGroup[] {
+  const byDataset = new Map<string, ExploreSource[]>();
+  for (const source of sources) {
+    const existing = byDataset.get(source.dataset_id);
+    if (existing) existing.push(source);
+    else byDataset.set(source.dataset_id, [source]);
+  }
+
+  const groups: ExploreSourceGroup[] = [];
+  for (const [datasetId, versions] of byDataset) {
+    const primaryIndex = versions.findIndex((item) => item.readable);
+    const chosenIndex = primaryIndex >= 0 ? primaryIndex : 0;
+    const primary = versions[chosenIndex];
+    const others = versions.filter((_item, idx) => idx !== chosenIndex);
+    groups.push({
+      datasetId,
+      datasetName: primary.dataset_name,
+      primary,
+      others,
+    });
+  }
+  return groups;
+}
+
+/** Filters grouped Explore sources by search query, auto-expanding "Other versions" when a sibling matches. */
+export function filterExploreSourceGroups(
+  groups: readonly ExploreSourceGroup[],
+  query: string,
+): FilteredExploreSourceGroup[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) {
+    return groups.map((group) => ({ ...group, autoExpandOthers: false }));
+  }
+
+  const out: FilteredExploreSourceGroup[] = [];
+  for (const group of groups) {
+    const nameMatches = group.datasetName.toLowerCase().includes(needle);
+    if (nameMatches) {
+      out.push({ ...group, autoExpandOthers: false });
+      continue;
+    }
+
+    const primaryDetailMatches = sourceDetailMatchesNeedle(group.primary, needle);
+    const matchingOthers = group.others.filter((other) => sourceDetailMatchesNeedle(other, needle));
+    if (primaryDetailMatches || matchingOthers.length > 0) {
+      out.push({
+        datasetId: group.datasetId,
+        datasetName: group.datasetName,
+        primary: group.primary,
+        others: matchingOthers.length > 0 ? matchingOthers : group.others,
+        autoExpandOthers: matchingOthers.length > 0,
+      });
+    }
+  }
+  return out;
 }
 
 /** Validates whether a chosen set of version IDs can be saved on a thread (1–5 selectable versions). */
@@ -180,7 +282,7 @@ export function resolveThreadSources(
 }
 
 /** Formats `"1,200 × 8"` (or row/col subset) for source picker rows. */
-export function formatSourceDimensions(source: Pick<ExploreSource, "rows" | "columns">): string | null {
+export function formatSourceDimensions(source: { rows: number | null; columns: number | null }): string | null {
   const hasRows = typeof source.rows === "number" && Number.isFinite(source.rows);
   const hasCols = typeof source.columns === "number" && Number.isFinite(source.columns);
   if (hasRows && hasCols) {

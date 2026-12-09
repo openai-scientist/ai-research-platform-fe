@@ -16,6 +16,7 @@ import {
   buildThreadChain,
   canSaveSourceSelection,
   deriveExploreComposerReason,
+  filterExploreSourceGroups,
   filterExploreSources,
   formatExploreContextLabel,
   formatSourceDimensions,
@@ -25,6 +26,8 @@ import {
   formatThreadSourceMeta,
   getSourceDisabledReason,
   getSourceSealInfo,
+  groupExploreSources,
+  isExploreAccessDenied,
   isSourceSelectable,
   MAX_EXPLORE_SOURCES,
   resolveThreadSources,
@@ -34,6 +37,7 @@ import {
   toggleSourceSelection,
 } from "./explore-model";
 import { ExploreSourcePickerList } from "./explore-source-picker";
+import { ExploreAccessDenied } from "./explore-studio";
 import { ExploreThreadRail } from "./explore-thread-rail";
 import { exploreUrl } from "./explore-url";
 import { StepResult } from "./step-result";
@@ -171,6 +175,99 @@ describe("source picker state, sealed, and unreadable rules", () => {
       { versionId: "v1", source: s1 },
       { versionId: "v-gone", source: null },
     ]);
+  });
+
+  it("groups raw and intake versions by dataset with the latest readable version first and others under Other versions", () => {
+    const sources: ExploreSource[] = [
+      // Dataset A: upload yields intake + raw (latest readable is intake v1)
+      makeSource({
+        dataset_id: "ds-a",
+        dataset_name: "Bank",
+        version_id: "a-intake-1",
+        version_label: "intake v1",
+        source_kind: "intake",
+        readable: true,
+      }),
+      makeSource({
+        dataset_id: "ds-a",
+        dataset_name: "Bank",
+        version_id: "a-raw-1",
+        version_label: "raw v1",
+        source_kind: "raw",
+        readable: true,
+      }),
+      // Dataset B: latest version unreadable, older version readable -> latest readable promoted to primary
+      makeSource({
+        dataset_id: "ds-b",
+        dataset_name: "Clinical",
+        version_id: "b-intake-2",
+        version_label: "intake v2",
+        source_kind: "intake",
+        readable: false,
+        reason: "PARENT_UNREADABLE",
+      }),
+      makeSource({
+        dataset_id: "ds-b",
+        dataset_name: "Clinical",
+        version_id: "b-raw-1",
+        version_label: "raw v1",
+        source_kind: "raw",
+        readable: true,
+      }),
+      // Dataset C: all versions unreadable -> latest version stays primary
+      makeSource({
+        dataset_id: "ds-c",
+        dataset_name: "Missing",
+        version_id: "c-raw-2",
+        version_label: "raw v2",
+        source_kind: "raw",
+        readable: false,
+        reason: "DATASET_FILE_MISSING",
+      }),
+      makeSource({
+        dataset_id: "ds-c",
+        dataset_name: "Missing",
+        version_id: "c-raw-1",
+        version_label: "raw v1",
+        source_kind: "raw",
+        readable: false,
+        reason: "DATASET_FILE_MISSING",
+      }),
+    ];
+
+    const groups = groupExploreSources(sources);
+    expect(groups.map((g) => g.datasetId)).toEqual(["ds-a", "ds-b", "ds-c"]);
+    expect(groups[0].primary.version_id).toBe("a-intake-1");
+    expect(groups[0].others.map((v) => v.version_id)).toEqual(["a-raw-1"]);
+
+    expect(groups[1].primary.version_id).toBe("b-raw-1");
+    expect(groups[1].others.map((v) => v.version_id)).toEqual(["b-intake-2"]);
+
+    expect(groups[2].primary.version_id).toBe("c-raw-2");
+    expect(groups[2].others.map((v) => v.version_id)).toEqual(["c-raw-1"]);
+
+    // Search matching an "other" version expands Other versions automatically
+    const rawSearch = filterExploreSourceGroups(groups, "raw");
+    expect(rawSearch[0].datasetId).toBe("ds-a");
+    expect(rawSearch[0].autoExpandOthers).toBe(true);
+    expect(rawSearch[0].others.map((v) => v.version_id)).toEqual(["a-raw-1"]);
+
+    // Search matching dataset name keeps the group collapsed
+    const nameSearch = filterExploreSourceGroups(groups, "bank");
+    expect(nameSearch).toHaveLength(1);
+    expect(nameSearch[0].autoExpandOthers).toBe(false);
+  });
+
+  it("detects 403 dataset-reader access denial from access context or API errors", () => {
+    expect(isExploreAccessDenied({ canReadRawDatasets: false })).toBe(true);
+    expect(isExploreAccessDenied({ canReadRawDatasets: true, errors: [] })).toBe(false);
+    expect(
+      isExploreAccessDenied({
+        errors: [new ApiError(403, "DATASET_ACCESS_DENIED", "You do not have access to the datasets")],
+      }),
+    ).toBe(true);
+    expect(isExploreAccessDenied({ errors: [new ApiError(403, "FORBIDDEN", "Forbidden")] })).toBe(true);
+    expect(isExploreAccessDenied({ errors: [new ApiError(503, "FORMULATOR_OFF", "Off")] })).toBe(false);
   });
 });
 
@@ -369,24 +466,42 @@ describe("Explore UI rendering", () => {
   it("renders ExploreSourcePickerList with sealed badge, multi-sealed disabled reason, and Upload again link", () => {
     const sources: ExploreSource[] = [
       makeSource({
+        dataset_id: "ds-1",
         version_id: "v-ok",
         dataset_name: "Wine Sealed",
+        version_label: "intake v1",
+        source_kind: "intake",
         rows: 178,
         columns: 14,
         sealed_in: [{ workspace_id: "w1", workspace_name: "Study A" }],
       }),
       makeSource({
+        dataset_id: "ds-1",
+        version_id: "v-raw-sibling",
+        dataset_name: "Wine Sealed",
+        version_label: "raw v1",
+        source_kind: "raw",
+        rows: 178,
+        columns: 14,
+        sealed_in: [],
+      }),
+      makeSource({
+        dataset_id: "ds-2",
         version_id: "v-multi",
         dataset_name: "Shared Data",
+        version_label: "raw v1",
+        source_kind: "raw",
         sealed_in: [
           { workspace_id: "w1", workspace_name: "Study A" },
           { workspace_id: "w2", workspace_name: "Study B" },
         ],
       }),
       makeSource({
-        version_id: "v-missing",
         dataset_id: "ds-9",
+        version_id: "v-missing",
         dataset_name: "Missing File",
+        version_label: "raw v1",
+        source_kind: "raw",
         readable: false,
         reason: "DATASET_FILE_MISSING",
       }),
@@ -404,11 +519,15 @@ describe("Explore UI rendering", () => {
 
     expect(html).toContain("Sealed in Study A");
     expect(html).toContain("recorded as a look");
+    expect(html).toContain("Other versions (1)");
     expect(html).toContain("Sealed in 2 workspaces");
     expect(html).toContain("Study A, Study B");
     expect(html).toContain("Unreadable");
     expect(html).toContain("Upload again");
     expect(html).toContain("/projects/proj-1/datasets/ds-9");
+
+    const deniedHtml = renderToStaticMarkup(createElement(ExploreAccessDenied));
+    expect(deniedHtml).toContain("You do not have access to the datasets");
   });
 
   it("renders ExploreComposer with multi-dataset context chip, read-only reason, and FORMULATOR_OFF alert", () => {

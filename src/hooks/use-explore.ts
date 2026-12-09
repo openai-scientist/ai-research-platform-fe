@@ -17,6 +17,8 @@ export const exploreKeys = {
 };
 
 const SILENT_EXPLORE_CODES = [
+  "DATASET_ACCESS_DENIED",
+  "FORBIDDEN",
   "NOT_FOUND",
   "DATASET_FILE_MISSING",
   "PARENT_UNREADABLE",
@@ -25,36 +27,36 @@ const SILENT_EXPLORE_CODES = [
   "FORMULATOR_OFF",
 ] as const;
 
-export function useExploreSourcesQuery(projectId: string) {
+export function useExploreSourcesQuery(projectId: string, enabled = true) {
   return useApiQuery(
     exploreKeys.sources(projectId),
     async (signal) => (await fetchExplore.listSources(projectId, signal)).data,
     {
-      enabled: Boolean(projectId),
+      enabled: enabled && Boolean(projectId),
       silentErrorCodes: SILENT_EXPLORE_CODES,
       refetchOnWindowFocus: false,
     },
   );
 }
 
-export function useExploreThreadsQuery(projectId: string) {
+export function useExploreThreadsQuery(projectId: string, enabled = true) {
   return useApiQuery(
     exploreKeys.threads(projectId),
     async (signal) => (await fetchExplore.listThreads(projectId, signal)).data,
     {
-      enabled: Boolean(projectId),
+      enabled: enabled && Boolean(projectId),
       silentErrorCodes: SILENT_EXPLORE_CODES,
       refetchOnWindowFocus: false,
     },
   );
 }
 
-export function useExploreThreadQuery(projectId: string, threadId: string | null) {
+export function useExploreThreadQuery(projectId: string, threadId: string | null, enabled = true) {
   return useApiQuery(
     exploreKeys.thread(projectId, threadId ?? ""),
     async (signal) => (await fetchExplore.getThread(projectId, threadId ?? "", signal)).data,
     {
-      enabled: Boolean(projectId && threadId),
+      enabled: enabled && Boolean(projectId && threadId),
       silentErrorCodes: SILENT_EXPLORE_CODES,
       refetchOnWindowFocus: false,
     },

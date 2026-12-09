@@ -9,17 +9,21 @@ export interface ExploreSourceSeal {
   workspace_name: string;
 }
 
-/** One platform-stored dataset version available to explore in the project library. */
+export type ExploreSourceKind = "raw" | "intake" | "published" | (string & {});
+
+/**
+ * One platform-stored dataset version available to explore in the project library.
+ * Local-storage versions are omitted by `GET /explore/sources`.
+ */
 export interface ExploreSource {
   dataset_id: string;
   dataset_name: string;
   version_id: string;
   version_label: string;
   rows: number | null;
-  columns: number | null;
-  /** Optional column names when supplied by the backend or enriched from project datasets. */
-  column_names?: string[];
-  source_kind: string;
+  /** Column count (the backend returns `len(column_names)` rather than column names). */
+  columns: number;
+  source_kind: ExploreSourceKind;
   readable: boolean;
   reason: string | null;
   sealed_in: ExploreSourceSeal[];
@@ -60,7 +64,7 @@ export interface ExploreStep {
   explanation?: string | null;
   refined_goal: Record<string, unknown> | string | null;
   tables?: ExploreStepTable[];
-  /** Optional top-level read fields when only one table is returned or legacy payloads appear. */
+  /** Step-level summary across `tables`: `"exploration"` if any table was, sum of `rows_read`, and `with_outcome`. */
   part?: "all" | "exploration";
   rows_read?: number;
   with_outcome?: boolean;
