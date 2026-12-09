@@ -1,94 +1,429 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { ChevronRight, Plus } from "lucide-react";
+import { cn } from "cn";
+import { ChevronRight, Database, Layers, Lightbulb, type LucideIcon, PencilRuler, Play, Plus } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
-  SidebarGroup,
-  SidebarGroupAction,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarMenu,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSkeleton,
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
+  useSidebar,
 } from "@/components/ui/sidebar";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useWorkspacesQuery } from "@/hooks/use-workspaces-query";
-import { WORKSPACE_KIND_INFO, WORKSPACE_KINDS, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
+import {
+  type ProjectWorkspace,
+  WORKSPACE_KIND_INFO,
+  WORKSPACE_KINDS,
+  type WorkspaceKind,
+} from "@/lib/api/services/fetch-workspaces";
 
 import { CreateWorkspaceDialog } from "./create-workspace-dialog";
 import { workspacesUrl, workspaceUrl } from "./workspace-links";
+import {
+  formatStageTooltip,
+  groupWorkspacesByKind,
+  isWorkspacePathActive,
+  readWorkspaceTreeOpenState,
+  resolveOpenGroups,
+  type WorkspaceTreeOpenOverrides,
+  writeWorkspaceTreeOpenState,
+} from "./workspace-tree-state";
 
-/** The sidebar's Workspaces area: one collapsible folder per stage, each listing its workspaces. */
-export function WorkspaceTree({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
-  const pathname = usePathname();
-  const query = useWorkspacesQuery(projectId);
-  const [creating, setCreating] = useState<WorkspaceKind | null>(null);
-  const workspaces = query.data ?? [];
+const WORKSPACE_KIND_ICONS: Record<WorkspaceKind, LucideIcon> = {
+  data: Database,
+  question: Lightbulb,
+  design: PencilRuler,
+  execution: Play,
+};
+
+function WorkspaceSubItem({
+  href,
+  isActive,
+  name,
+  onNavigate,
+}: {
+  readonly href: string;
+  readonly isActive: boolean;
+  readonly name: string;
+  readonly onNavigate: () => void;
+}) {
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(false);
+
+  const checkTruncation = () => {
+    const element = labelRef.current;
+    setTruncated(Boolean(element && element.scrollWidth > element.clientWidth));
+  };
 
   return (
-    <SidebarGroup>
-      <SidebarGroupLabel asChild>
-        <Link href={workspacesUrl(projectId)} prefetch={false}>
-          Workspaces
-        </Link>
-      </SidebarGroupLabel>
-      <SidebarGroupContent>
-        <SidebarMenu>
-          {WORKSPACE_KINDS.map((kind) => {
-            const items = workspaces.filter((workspace) => workspace.kind === kind);
-            const label = WORKSPACE_KIND_INFO[kind].label;
-            return (
-              <Collapsible key={kind} defaultOpen={kind === "data"} className="group/folder" asChild>
-                <SidebarMenuItem>
-                  <CollapsibleTrigger asChild>
-                    <SidebarMenuButton tooltip={label}>
-                      <ChevronRight className="transition-transform group-data-[state=open]/folder:rotate-90" />
-                      <span>{label}</span>
-                    </SidebarMenuButton>
-                  </CollapsibleTrigger>
-                  {canWrite && (
-                    <SidebarGroupAction
-                      title={`New ${label} workspace`}
-                      aria-label={`New ${label} workspace`}
-                      className="top-1.5 right-1"
-                      onClick={() => setCreating(kind)}
-                    >
-                      <Plus />
-                    </SidebarGroupAction>
-                  )}
-                  <CollapsibleContent>
-                    <SidebarMenuSub>
-                      {items.length === 0 ? (
-                        <SidebarMenuSubItem>
-                          <span className="px-2 py-1 text-muted-foreground text-xs">Folder empty</span>
-                        </SidebarMenuSubItem>
-                      ) : (
-                        items.map((workspace) => (
-                          <SidebarMenuSubItem key={workspace.id}>
-                            <SidebarMenuSubButton asChild isActive={pathname === workspaceUrl(projectId, workspace.id)}>
-                              <Link href={workspaceUrl(projectId, workspace.id)} prefetch={false}>
-                                <span className="truncate">{workspace.name}</span>
-                              </Link>
-                            </SidebarMenuSubButton>
-                          </SidebarMenuSubItem>
-                        ))
-                      )}
-                    </SidebarMenuSub>
-                  </CollapsibleContent>
-                </SidebarMenuItem>
-              </Collapsible>
-            );
-          })}
-        </SidebarMenu>
-      </SidebarGroupContent>
+    <SidebarMenuSubItem>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <SidebarMenuSubButton asChild isActive={isActive} className="data-[active=true]:font-medium">
+            <Link
+              href={href}
+              prefetch={false}
+              onClick={onNavigate}
+              onPointerEnter={checkTruncation}
+              onFocus={checkTruncation}
+            >
+              <span ref={labelRef} className="truncate">
+                {name}
+              </span>
+            </Link>
+          </SidebarMenuSubButton>
+        </TooltipTrigger>
+        <TooltipContent side="right" align="center" hidden={!truncated}>
+          {name}
+        </TooltipContent>
+      </Tooltip>
+    </SidebarMenuSubItem>
+  );
+}
+
+function CollapsedStageMenuItems({
+  items,
+  isPending,
+  projectId,
+  pathname,
+}: {
+  readonly items: readonly ProjectWorkspace[];
+  readonly isPending: boolean;
+  readonly projectId: string;
+  readonly pathname: string;
+}) {
+  if (isPending) {
+    return <DropdownMenuItem disabled>Loading workspaces...</DropdownMenuItem>;
+  }
+  if (items.length === 0) {
+    return <DropdownMenuItem disabled>No workspaces yet</DropdownMenuItem>;
+  }
+
+  return (
+    <>
+      {items.map((workspace) => {
+        const url = workspaceUrl(projectId, workspace.id);
+        const active = isWorkspacePathActive(pathname, projectId, workspace.id);
+        return (
+          <DropdownMenuItem key={workspace.id} asChild>
+            <Link
+              href={url}
+              prefetch={false}
+              aria-current={active ? "page" : undefined}
+              className={cn("flex items-center gap-2", active && "bg-accent font-medium")}
+            >
+              <span className="truncate">{workspace.name}</span>
+            </Link>
+          </DropdownMenuItem>
+        );
+      })}
+    </>
+  );
+}
+
+function ExpandedStageSubItems({
+  kind,
+  items,
+  isPending,
+  projectId,
+  pathname,
+  canWrite,
+  onCreate,
+  onNavigate,
+}: {
+  readonly kind: WorkspaceKind;
+  readonly items: readonly ProjectWorkspace[];
+  readonly isPending: boolean;
+  readonly projectId: string;
+  readonly pathname: string;
+  readonly canWrite: boolean;
+  readonly onCreate: (kind: WorkspaceKind) => void;
+  readonly onNavigate: () => void;
+}) {
+  if (isPending) {
+    return (
+      <SidebarMenuSubItem>
+        <SidebarMenuSkeleton className="h-7 px-2" />
+      </SidebarMenuSubItem>
+    );
+  }
+
+  if (items.length === 0) {
+    return (
+      <SidebarMenuSubItem>
+        <div className="flex items-center justify-between gap-2 px-2 py-1 text-muted-foreground text-xs">
+          <span>No workspaces yet</span>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={() => onCreate(kind)}
+              className="shrink-0 font-medium text-sidebar-foreground/80 underline-offset-2 hover:text-sidebar-foreground hover:underline focus-visible:rounded-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+            >
+              New
+            </button>
+          )}
+        </div>
+      </SidebarMenuSubItem>
+    );
+  }
+
+  return (
+    <>
+      {items.map((workspace) => (
+        <WorkspaceSubItem
+          key={workspace.id}
+          href={workspaceUrl(projectId, workspace.id)}
+          isActive={isWorkspacePathActive(pathname, projectId, workspace.id)}
+          name={workspace.name}
+          onNavigate={onNavigate}
+        />
+      ))}
+    </>
+  );
+}
+
+function CollapsedStageItem({
+  kind,
+  stageIndex,
+  items,
+  projectId,
+  pathname,
+  canWrite,
+  isPending,
+  onCreate,
+}: {
+  readonly kind: WorkspaceKind;
+  readonly stageIndex: number;
+  readonly items: readonly ProjectWorkspace[];
+  readonly projectId: string;
+  readonly pathname: string;
+  readonly canWrite: boolean;
+  readonly isPending: boolean;
+  readonly onCreate: (kind: WorkspaceKind) => void;
+}) {
+  const Icon = WORKSPACE_KIND_ICONS[kind];
+  const info = WORKSPACE_KIND_INFO[kind];
+  const hasActiveWorkspace = items.some((workspace) => isWorkspacePathActive(pathname, projectId, workspace.id));
+  const tooltip = formatStageTooltip(kind, stageIndex, isPending ? null : items.length);
+
+  return (
+    <SidebarMenuItem>
+      <DropdownMenu>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <DropdownMenuTrigger asChild>
+              <SidebarMenuButton isActive={hasActiveWorkspace} aria-label={info.label}>
+                <Icon />
+                <span>{info.label}</span>
+              </SidebarMenuButton>
+            </DropdownMenuTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="right" align="center">
+            {tooltip}
+          </TooltipContent>
+        </Tooltip>
+        <DropdownMenuContent side="right" align="start" sideOffset={12} className="w-56">
+          <DropdownMenuLabel className="flex items-center justify-between gap-2 font-normal">
+            <span className="font-medium text-xs">{`${stageIndex + 1}. ${info.label}`}</span>
+            {!isPending && <span className="text-muted-foreground text-xs tabular-nums">{items.length}</span>}
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <CollapsedStageMenuItems items={items} isPending={isPending} projectId={projectId} pathname={pathname} />
+          </DropdownMenuGroup>
+          {canWrite && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuItem onSelect={() => onCreate(kind)}>
+                  <Plus />
+                  {`New ${info.label} workspace`}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </SidebarMenuItem>
+  );
+}
+
+function ExpandedStageItem({
+  kind,
+  items,
+  isOpen,
+  projectId,
+  pathname,
+  canWrite,
+  isPending,
+  onOpenChange,
+  onCreate,
+  onNavigate,
+}: {
+  readonly kind: WorkspaceKind;
+  readonly items: readonly ProjectWorkspace[];
+  readonly isOpen: boolean;
+  readonly projectId: string;
+  readonly pathname: string;
+  readonly canWrite: boolean;
+  readonly isPending: boolean;
+  readonly onOpenChange: (kind: WorkspaceKind, open: boolean) => void;
+  readonly onCreate: (kind: WorkspaceKind) => void;
+  readonly onNavigate: () => void;
+}) {
+  const Icon = WORKSPACE_KIND_ICONS[kind];
+  const info = WORKSPACE_KIND_INFO[kind];
+  const hasActiveWorkspace = items.some((workspace) => isWorkspacePathActive(pathname, projectId, workspace.id));
+
+  return (
+    <Collapsible
+      open={isOpen}
+      onOpenChange={(nextOpen) => onOpenChange(kind, nextOpen)}
+      className="group/stage"
+      asChild
+    >
+      <SidebarMenuItem>
+        <CollapsibleTrigger asChild>
+          <SidebarMenuButton isActive={hasActiveWorkspace && !isOpen}>
+            <Icon />
+            <span className="truncate">{info.label}</span>
+            {!isPending && (
+              <Badge
+                variant="outline"
+                className="ml-auto h-4.5 min-w-5 border-sidebar-border px-1.5 font-normal text-[11px] text-muted-foreground tabular-nums group-data-[collapsible=icon]:hidden"
+              >
+                {items.length}
+              </Badge>
+            )}
+            <ChevronRight
+              className={cn(
+                "text-muted-foreground transition-transform duration-200 group-data-[collapsible=icon]:hidden group-data-[state=open]/stage:rotate-90",
+                isPending && "ml-auto",
+              )}
+            />
+          </SidebarMenuButton>
+        </CollapsibleTrigger>
+        {canWrite && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <SidebarMenuAction showOnHover aria-label={`New ${info.label} workspace`} onClick={() => onCreate(kind)}>
+                <Plus />
+              </SidebarMenuAction>
+            </TooltipTrigger>
+            <TooltipContent side="right" align="center">
+              {`New ${info.label} workspace`}
+            </TooltipContent>
+          </Tooltip>
+        )}
+        <CollapsibleContent>
+          <SidebarMenuSub>
+            <ExpandedStageSubItems
+              kind={kind}
+              items={items}
+              isPending={isPending}
+              projectId={projectId}
+              pathname={pathname}
+              canWrite={canWrite}
+              onCreate={onCreate}
+              onNavigate={onNavigate}
+            />
+          </SidebarMenuSub>
+        </CollapsibleContent>
+      </SidebarMenuItem>
+    </Collapsible>
+  );
+}
+
+/** Research stage workspace groups rendered inside the RESEARCH sidebar menu. */
+export function WorkspaceTree({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
+  const pathname = usePathname();
+  const { state, isMobile, setOpenMobile } = useSidebar();
+  const isCollapsedDesktop = state === "collapsed" && !isMobile;
+  const query = useWorkspacesQuery(projectId);
+  const [creating, setCreating] = useState<WorkspaceKind | null>(null);
+  const [openOverrides, setOpenOverrides] = useState<WorkspaceTreeOpenOverrides>({});
+
+  useEffect(() => {
+    setOpenOverrides(readWorkspaceTreeOpenState(projectId));
+  }, [projectId]);
+
+  const grouped = useMemo(() => groupWorkspacesByKind(query.data ?? []), [query.data]);
+  const openGroups = useMemo(() => resolveOpenGroups(grouped, openOverrides), [grouped, openOverrides]);
+
+  const handleOpenChange = (kind: WorkspaceKind, nextOpen: boolean) => {
+    setOpenOverrides((prev) => {
+      const next = { ...prev, [kind]: nextOpen };
+      writeWorkspaceTreeOpenState(projectId, next);
+      return next;
+    });
+  };
+
+  const handleNavigate = () => {
+    if (isMobile) setOpenMobile(false);
+  };
+
+  const allWorkspacesHref = workspacesUrl(projectId);
+
+  return (
+    <>
+      {WORKSPACE_KINDS.map((kind, stageIndex) =>
+        isCollapsedDesktop ? (
+          <CollapsedStageItem
+            key={kind}
+            kind={kind}
+            stageIndex={stageIndex}
+            items={grouped[kind]}
+            projectId={projectId}
+            pathname={pathname}
+            canWrite={canWrite}
+            isPending={query.isPending}
+            onCreate={setCreating}
+          />
+        ) : (
+          <ExpandedStageItem
+            key={kind}
+            kind={kind}
+            items={grouped[kind]}
+            isOpen={openGroups[kind]}
+            projectId={projectId}
+            pathname={pathname}
+            canWrite={canWrite}
+            isPending={query.isPending}
+            onOpenChange={handleOpenChange}
+            onCreate={setCreating}
+            onNavigate={handleNavigate}
+          />
+        ),
+      )}
+      <SidebarMenuItem>
+        <SidebarMenuButton asChild tooltip="All workspaces" isActive={pathname === allWorkspacesHref}>
+          <Link href={allWorkspacesHref} prefetch={false} onClick={handleNavigate}>
+            <Layers />
+            <span>All workspaces</span>
+          </Link>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
       {creating && (
         <CreateWorkspaceDialog
           key={creating}
@@ -96,8 +431,9 @@ export function WorkspaceTree({ projectId, canWrite }: { projectId: string; canW
           kind={creating}
           open
           onOpenChange={(open) => !open && setCreating(null)}
+          onCreated={() => handleOpenChange(creating, true)}
         />
       )}
-    </SidebarGroup>
+    </>
   );
 }

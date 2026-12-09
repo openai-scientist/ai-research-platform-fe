@@ -2,35 +2,41 @@ import { describe, expect, it } from "vitest";
 
 import { ProjectRole } from "@/types/enums";
 
-import { getProjectSidebarItems } from "./project-sidebar-items";
+import { getProjectFooterItems, getProjectSidebarItems, PROJECT_RESEARCH_GROUP_ID } from "./project-sidebar-items";
 
-describe("project settings navigation", () => {
+describe("project sidebar sections", () => {
+  it("orders Overview, RESEARCH, and LIBRARY with Documents included", () => {
+    const groups = getProjectSidebarItems("project");
+    expect(groups.map((group) => group.label ?? "Overview")).toEqual(["Overview", "RESEARCH", "LIBRARY"]);
+    expect(groups[1]?.id).toBe(PROJECT_RESEARCH_GROUP_ID);
+
+    const items = groups.flatMap((group) => group.items);
+    expect(items.some((item) => item.id === "project-files")).toBe(true);
+    expect(items.some((item) => item.id === "project-settings")).toBe(false);
+    expect(items.some((item) => item.id === "project-members")).toBe(false);
+    expect(items.some((item) => item.id === "project-activity")).toBe(false);
+  });
+});
+
+describe("project footer navigation", () => {
   it.each([
     [ProjectRole.ProjectManager, true],
     [ProjectRole.Researcher, false],
     [ProjectRole.Reviewer, false],
     [null, false],
   ] as const)("shows Settings for %s: %s", (role, visible) => {
-    const items = getProjectSidebarItems("project", role).flatMap((group) => group.items);
+    const items = getProjectFooterItems("project", role);
     expect(items.some((item) => item.id === "project-settings")).toBe(visible);
+    expect(items.some((item) => item.id === "project-members")).toBe(!visible);
   });
-});
-
-describe("project documents and activity navigation", () => {
-  it.each([ProjectRole.ProjectManager, ProjectRole.Researcher, ProjectRole.Reviewer])(
-    "lists Documents for %s",
-    (role) => {
-      const items = getProjectSidebarItems("project", role).flatMap((group) => group.items);
-      expect(items.some((item) => item.id === "project-files")).toBe(true);
-    },
-  );
 
   it.each([
     [ProjectRole.ProjectManager, false],
     [ProjectRole.Researcher, true],
     [ProjectRole.Reviewer, false],
+    [null, false],
   ] as const)("shows the Activity page for %s: %s", (role, visible) => {
-    const items = getProjectSidebarItems("project", role).flatMap((group) => group.items);
+    const items = getProjectFooterItems("project", role);
     expect(items.some((item) => item.id === "project-activity")).toBe(visible);
   });
 });

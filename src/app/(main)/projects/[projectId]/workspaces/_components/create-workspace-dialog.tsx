@@ -19,7 +19,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useCreateWorkspaceMutation } from "@/hooks/use-workspaces-query";
-import { WORKSPACE_KIND_INFO, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
+import { type ProjectWorkspace, WORKSPACE_KIND_INFO, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 
 import { workspaceUrl } from "./workspace-links";
 
@@ -29,11 +29,13 @@ export function CreateWorkspaceDialog({
   kind: fixedKind,
   open,
   onOpenChange,
+  onCreated,
 }: {
   projectId: string;
   kind: WorkspaceKind | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCreated?: (workspace: ProjectWorkspace) => void;
 }) {
   const router = useRouter();
   const create = useCreateWorkspaceMutation(projectId);
@@ -48,6 +50,7 @@ export function CreateWorkspaceDialog({
     try {
       const workspace = await create.mutateAsync({ kind: chosen, name: trimmed });
       toast.success("Workspace created", { description: workspace.name });
+      onCreated?.(workspace);
       onOpenChange(false);
       setName("");
       router.push(workspaceUrl(projectId, workspace.id));

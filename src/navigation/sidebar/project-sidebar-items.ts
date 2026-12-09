@@ -2,9 +2,11 @@ import { Database, FileText, History, LayoutDashboard, Plug, Settings, Users, Wo
 
 import { ProjectRole } from "@/types/enums";
 
-import type { NavGroup } from "./sidebar-items";
+import type { NavGroup, NavMainLinkItem } from "./sidebar-items";
 
-export function getProjectSidebarItems(projectId: string, role: ProjectRole | null): NavGroup[] {
+export const PROJECT_RESEARCH_GROUP_ID = 2;
+
+export function getProjectSidebarItems(projectId: string): NavGroup[] {
   const baseUrl = `/projects/${projectId}`;
 
   return [
@@ -13,7 +15,7 @@ export function getProjectSidebarItems(projectId: string, role: ProjectRole | nu
       items: [{ id: "project-overview", title: "Overview", url: baseUrl, icon: LayoutDashboard }],
     },
     {
-      id: 2,
+      id: PROJECT_RESEARCH_GROUP_ID,
       label: "RESEARCH",
       items: [
         // The route keeps its old name so existing links still work.
@@ -47,18 +49,19 @@ export function getProjectSidebarItems(projectId: string, role: ProjectRole | nu
         { id: "project-files", title: "Documents", url: `${baseUrl}/files`, icon: FileText, activeMatch: "prefix" },
       ],
     },
-    {
-      id: 4,
-      label: "PROJECT",
-      items: [
-        ...(role === ProjectRole.ProjectManager
-          ? [{ id: "project-settings", title: "Settings", url: `${baseUrl}/settings`, icon: Settings }]
-          : [{ id: "project-members", title: "Members", url: `${baseUrl}/members`, icon: Users }]),
-        // A Project Manager reads the log in Settings; a Researcher has it as a page of its own.
-        ...(role === ProjectRole.Researcher
-          ? [{ id: "project-activity", title: "Activity", url: `${baseUrl}/activity`, icon: History }]
-          : []),
-      ],
-    },
+  ];
+}
+
+export function getProjectFooterItems(projectId: string, role: ProjectRole | null): NavMainLinkItem[] {
+  const baseUrl = `/projects/${projectId}`;
+
+  return [
+    ...(role === ProjectRole.ProjectManager
+      ? [{ id: "project-settings", title: "Settings", url: `${baseUrl}/settings`, icon: Settings }]
+      : [{ id: "project-members", title: "Members", url: `${baseUrl}/members`, icon: Users }]),
+    // A Project Manager reads the log in Settings; a Researcher has it as a page of its own.
+    ...(role === ProjectRole.Researcher
+      ? [{ id: "project-activity", title: "Activity", url: `${baseUrl}/activity`, icon: History }]
+      : []),
   ];
 }
