@@ -1,0 +1,25 @@
+import type { ComponentType } from "react";
+
+import { ComingNextPhase } from "./coming-next-phase";
+import { IntakePhase } from "./phase-1-intake/intake-phase";
+import { UnderstandPhase } from "./phase-2-understand/understand-phase";
+import type { WorkflowPhaseNumber, WorkflowPhaseProps } from "./types";
+
+/**
+ * Central phase registry mapping workflow phase numbers (1–8) to their scene component.
+ *
+ * For workers building phases 3–8:
+ * 1. Create your folder under `data-studio/workflow/phase-<n>-<slug>/`.
+ * 2. Export a component accepting `WorkflowPhaseProps` (see `workflow/types.ts`).
+ * 3. Replace the corresponding `ComingNextPhase` entry below with your component.
+ */
+export const PHASE_COMPONENTS: Record<WorkflowPhaseNumber, ComponentType<WorkflowPhaseProps>> = {
+  1: IntakePhase,
+  2: UnderstandPhase,
+  3: ComingNextPhase,
+  4: ComingNextPhase,
+  5: ComingNextPhase,
+  6: ComingNextPhase,
+  7: ComingNextPhase,
+  8: ComingNextPhase,
+};

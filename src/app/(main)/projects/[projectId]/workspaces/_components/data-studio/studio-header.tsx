@@ -16,12 +16,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, WORKSPACE_KINDS } from "@/lib/api/services/fetch-workspaces";
 
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
 import { type SealControlState, type StudioStatus, type StudioStatusKind, workspaceLabel } from "./studio-model";
+import type { StudioMode } from "./workflow/types";
 
 const STATUS_DOT: Record<StudioStatusKind, string> = {
   no_data: "bg-muted-foreground/60",
@@ -63,6 +65,8 @@ export function StudioHeader({
   projectId,
   workspace,
   workspaces,
+  mode,
+  onModeChange,
   status,
   sealControl,
   onOpenSeal,
@@ -74,6 +78,8 @@ export function StudioHeader({
   projectId: string;
   workspace: ProjectWorkspace;
   workspaces: readonly ProjectWorkspace[];
+  mode?: StudioMode;
+  onModeChange?: (mode: StudioMode) => void;
   status?: StudioStatus;
   sealControl?: SealControlState;
   onOpenSeal?: () => void;
@@ -157,13 +163,37 @@ export function StudioHeader({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <span className="min-w-0 truncate text-muted-foreground text-sm" title={workspace.name}>
+          <span className="hidden min-w-0 truncate text-muted-foreground text-sm sm:inline" title={workspace.name}>
             {workspace.name}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          {status && <StudioStatusDot status={status} />}
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {mode && onModeChange && (
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              value={mode}
+              onValueChange={(value) => {
+                if (value === "workflow" || value === "explore") {
+                  onModeChange(value);
+                }
+              }}
+              aria-label="Data studio mode"
+              className="shrink-0"
+            >
+              <ToggleGroupItem value="workflow" className="h-7 whitespace-nowrap px-2.5 text-xs">
+                Workflow
+              </ToggleGroupItem>
+              <ToggleGroupItem value="explore" className="h-7 whitespace-nowrap px-2.5 text-xs">
+                Explore
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
+
+          {status && <StudioStatusDot status={status} className="hidden md:inline-flex" />}
 
           {sealControl && (
             <Tooltip>

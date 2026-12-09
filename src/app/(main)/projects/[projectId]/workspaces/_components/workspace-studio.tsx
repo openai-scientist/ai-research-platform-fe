@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 
 import Link from "next/link";
 
@@ -95,17 +95,19 @@ export function WorkspaceStudio({
     );
   } else if (workspace.kind === "data") {
     body = (
-      <DataStudio
-        key={workspace.id}
-        project={project}
-        userId={userId}
-        workspace={workspace}
-        workspaces={workspaces}
-        canWrite={canWrite}
-        fullScreen={fullScreen}
-        onToggleFullScreen={toggleFullScreen}
-        onNewDataWorkspace={() => setCreatingData(true)}
-      />
+      <Suspense fallback={<DataStudioSkeleton />}>
+        <DataStudio
+          key={workspace.id}
+          project={project}
+          userId={userId}
+          workspace={workspace}
+          workspaces={workspaces}
+          canWrite={canWrite}
+          fullScreen={fullScreen}
+          onToggleFullScreen={toggleFullScreen}
+          onNewDataWorkspace={() => setCreatingData(true)}
+        />
+      </Suspense>
     );
   } else {
     body = (
