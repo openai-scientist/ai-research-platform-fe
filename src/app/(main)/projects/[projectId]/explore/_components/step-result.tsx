@@ -24,6 +24,8 @@ import {
 } from "./ask-chart-spec";
 import { ChartEncodingShelf } from "./chart-encoding-shelf";
 import { ChartInsightSection } from "./explore-chart-insight";
+import { DetailedExplanationBlock } from "./explore-detailed-explanation";
+import { expandCodeLinesToHighlight } from "./explore-explanation";
 import { type ColumnPercentMode, formatResultCell, inferColumnPercentMode, parseExplanation } from "./explore-format";
 import {
   buildRowsHiddenSuggestions,
@@ -99,9 +101,16 @@ export function StepResult({
   insightLoading = false,
   insightUnavailable = false,
   insightAvailable = true,
+  highlightedCodeLines,
+  codeHighlightToken = 0,
+  explainAvailable = true,
+  explainPending = false,
+  explainRequesting = false,
   backToReportLabel = null,
   onBackToReport,
   onExplainChart,
+  onExplainStep,
+  onSelectCodeLines,
   onAskSuggestion,
 }: {
   step: ExploreStep;
@@ -114,14 +123,52 @@ export function StepResult({
   insightLoading?: boolean;
   insightUnavailable?: boolean;
   insightAvailable?: boolean;
+  highlightedCodeLines?: readonly number[];
+  codeHighlightToken?: number;
+  explainAvailable?: boolean;
+  explainPending?: boolean;
+  explainRequesting?: boolean;
   backToReportLabel?: string | null;
   onBackToReport?: () => void;
   onExplainChart?: () => void;
+  onExplainStep?: () => void;
+  onSelectCodeLines?: (range: [number, number]) => void;
   onAskSuggestion?: (question: string) => void;
 }) {
-  const [codeOpen, setCodeOpen] = useState(false);
+  const [codeOpen, setCodeOpen] = useState(() => Boolean(step.code && highlightedCodeLines?.length));
+  const [localHighlightLines, setLocalHighlightLines] = useState<number[]>(() =>
+    highlightedCodeLines ? [...highlightedCodeLines] : [],
+  );
   const [exportingPng, setExportingPng] = useState(false);
   const chartCaptureRef = useRef<HTMLDivElement>(null);
+  const codeBlockRef = useRef<HTMLDivElement>(null);
+  const [scrollCodeSeq, setScrollCodeSeq] = useState(0);
+
+  useEffect(() => {
+    if (codeHighlightToken <= 0 || !highlightedCodeLines || highlightedCodeLines.length === 0 || !step.code) return;
+    setLocalHighlightLines([...highlightedCodeLines]);
+    setCodeOpen(true);
+    setScrollCodeSeq((seq) => seq + 1);
+  }, [codeHighlightToken, highlightedCodeLines, step.code]);
+
+  useEffect(() => {
+    if (!codeOpen || scrollCodeSeq === 0) return;
+    const container = codeBlockRef.current;
+    if (!container) return;
+    const target = container.querySelector<HTMLElement>("[data-marked]") ?? container;
+    if (typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [codeOpen, scrollCodeSeq]);
+
+  const handleOpenCodeLines = (range: [number, number]) => {
+    const lines = expandCodeLinesToHighlight(range, step.code);
+    if (lines.length === 0) return;
+    setLocalHighlightLines(lines);
+    setCodeOpen(true);
+    setScrollCodeSeq((seq) => seq + 1);
+    onSelectCodeLines?.(range);
+  };
 
   const rowsHidden = step.rows_hidden === true;
   const basePlan = useMemo(() => planChart(step.chart, step.columns, step.rows), [step]);
@@ -372,7 +419,27 @@ export function StepResult({
             </div>
           )}
 
-          {codeOpen && step.code && <CodeBlock code={step.code} language="python" maxHeight={360} />}
+          {codeOpen && step.code && (
+            <div ref={codeBlockRef} className="min-w-0">
+              <CodeBlock
+                code={step.code}
+                language="python"
+                showLineNumbers
+                highlightLines={localHighlightLines.length > 0 ? localHighlightLines : undefined}
+                maxHeight={360}
+              />
+            </div>
+          )}
+
+          <DetailedExplanationBlock
+            step={step}
+            canExplain={canWrite}
+            explainAvailable={explainAvailable}
+            forcePending={explainPending}
+            requesting={explainRequesting}
+            onExplain={onExplainStep}
+            onOpenCodeLines={step.code ? handleOpenCodeLines : undefined}
+          />
 
           {rowsHidden && (
             <div role="status" className={`flex flex-col gap-3 px-4 py-4 ${CARD}`}>

@@ -215,6 +215,8 @@ export function reportChartBlockToStep(reportStep: ExploreStep, block: ExploreRe
     chart: normalizedChart,
     code: block.code ?? null,
     explanation: null,
+    explanation_status: block.explanation_status ?? null,
+    explanation_detail: block.explanation_detail ?? null,
     insight: block.insight ?? null,
     refined_goal: block.title ? { title: block.title } : reportStep.refined_goal,
     report: null,
