@@ -1,0 +1,27 @@
+/* The moving "Writing Python code…" line of a running node in the Data studio rail. */
+
+.ds-shimmer {
+  background: linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%);
+  background-size: 250% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: ds-shimmer 1.8s linear infinite;
+}
+
+@keyframes ds-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-shimmer {
+    animation: none;
+    background: none;
+    color: var(--muted-foreground);
+  }
+}

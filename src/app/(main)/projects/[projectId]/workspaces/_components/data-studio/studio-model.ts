@@ -27,25 +27,14 @@ export interface SealControlState {
   tone: "sealed" | "exploratory" | "idle";
 }
 
-export interface MiniBarItem {
-  label: string;
-  heightPct: number;
-}
-
 export interface ThreadChainItem {
   step: DataStep;
   number: string;
   parentNumber: string | null;
-  depth: number;
-  /** True for the 2nd+ child under the same parent step. */
-  isBranch: boolean;
   title: string;
   /** Extra one-liner under the question; null when it would only repeat the question or a generic default. */
   narration: string | null;
-  /** True when the result title is just the question, so the rail shows "Answer" instead. */
-  titleIsQuestion: boolean;
   takeaway: string | null;
-  miniBars: MiniBarItem[];
 }
 
 export const FULL_SCREEN_STORAGE_KEY = "openai-scientist.data-studio.full-screen";
@@ -221,20 +210,32 @@ export function stepTakeaway(step: Pick<DataStep, "refined_goal">): string | nul
   return null;
 }
 
-/** Short display title for a result step (tabs, rail node, composer context chip). */
-export function stepTitle(step: Pick<DataStep, "question" | "refined_goal" | "chart">): string {
+const MAX_TITLE = 52;
+
+const clip = (text: string): string => (text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text);
+
+/**
+ * The result's own name for tabs, rail nodes and the composer chip: a title from the refined goal or the chart, else
+ * what the chart shows ("avg by cls"), else the table's columns. It is never the question and never a generic word.
+ */
+export function stepTitle(step: Pick<DataStep, "refined_goal" | "chart" | "columns">): string {
   const goal = step.refined_goal;
   if (goal && typeof goal === "object") {
     for (const key of ["title", "short_title", "display_title"]) {
       const value = goal[key];
-      if (typeof value === "string" && value.trim()) return value.trim();
+      if (typeof value === "string" && value.trim()) return clip(value.trim());
     }
   }
-  if (step.chart?.config && typeof step.chart.config.title === "string" && step.chart.config.title.trim()) {
-    return step.chart.config.title.trim();
+  const chartTitle = step.chart?.config?.title;
+  if (typeof chartTitle === "string" && chartTitle.trim()) return clip(chartTitle.trim());
+  const x = encodedField(step.chart?.encodings?.x);
+  const y = encodedField(step.chart?.encodings?.y);
+  if (x && y) return clip(`${y} by ${x}`);
+  if (step.columns.length > 0) {
+    const shown = step.columns.slice(0, 3).join(", ");
+    return clip(`Table · ${shown}${step.columns.length > 3 ? "…" : ""}`);
   }
-  const clean = step.question.replace(/[?]+$/, "").trim();
-  return clean.length > 52 ? `${clean.slice(0, 51)}…` : clean || "Result";
+  return "Result table";
 }
 
 const GENERIC_NARRATION = /^(ran python on the table|trying to answer with python on the table)\.?$/i;
@@ -246,7 +247,7 @@ const normalizeText = (value: string): string =>
     .toLowerCase();
 
 /** The refined goal, only when it adds something beyond the question, the title or a generic default. */
-function stepNarration(step: Pick<DataStep, "question" | "refined_goal" | "chart">): string | null {
+function stepNarration(step: Pick<DataStep, "question" | "refined_goal" | "chart" | "columns">): string | null {
   const goal = goalText(step.refined_goal)?.trim();
   if (!goal || GENERIC_NARRATION.test(goal)) return null;
   const key = normalizeText(goal);
@@ -254,55 +255,9 @@ function stepNarration(step: Pick<DataStep, "question" | "refined_goal" | "chart
   return goal;
 }
 
-/** True when the shown title is the question itself (no refined title or chart title). */
-export function isQuestionTitle(step: Pick<DataStep, "question" | "refined_goal" | "chart">): boolean {
-  const title = stepTitle(step);
-  return title.endsWith("…") || normalizeText(title) === normalizeText(step.question);
-}
-
-function toFiniteNumber(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return null;
-}
-
-/** Builds scaled mini-bar heights from a step's measure column; none for 0-1 rows or more than 12 rows. */
-export function buildMiniBars(step: Pick<DataStep, "columns" | "rows" | "chart">): MiniBarItem[] {
-  if (step.rows.length < 2 || step.rows.length > 12 || step.columns.length === 0) return [];
-  const sample = step.rows;
-  const encodedY = encodedField(step.chart?.encodings?.y);
-  const encodedX = encodedField(step.chart?.encodings?.x);
-  const isStrictNumber = (col: string) =>
-    sample.every((row) => typeof row[col] === "number" && Number.isFinite(row[col]));
-  const isParsableNumber = (col: string) => sample.every((row) => toFiniteNumber(row[col]) !== null);
-
-  let numericCol: string | undefined;
-  if (encodedY && step.columns.includes(encodedY) && isParsableNumber(encodedY)) {
-    numericCol = encodedY;
-  } else {
-    numericCol = step.columns.find(isStrictNumber) ?? step.columns.find(isParsableNumber);
-  }
-  if (!numericCol) return [];
-
-  const labelCol =
-    (encodedX && encodedX !== numericCol && step.columns.includes(encodedX) ? encodedX : null) ??
-    step.columns.find((col) => col !== numericCol) ??
-    numericCol;
-  const values = sample.map((row) => Math.abs(toFiniteNumber(row[numericCol]) ?? 0));
-  const max = Math.max(...values, 0);
-  if (max <= 0) return [];
-  return sample.map((row, idx) => ({
-    label: String(row[labelCol] ?? idx + 1),
-    heightPct: Math.max(14, Math.round((values[idx] / max) * 100)),
-  }));
-}
-
 /**
- * Turns a thread's chronological steps into a depth-first rail chain with `Q1`..`Qn` numbering,
- * parent references, indentation depth, and `isBranch` on the 2nd+ sibling under any parent.
+ * Turns a thread's chronological steps into a depth-first chain with `Q1`..`Qn` numbering,
+ * and parent references.
  */
 export function buildThreadChain(steps: readonly DataStep[]): ThreadChainItem[] {
   const numberById = new Map<string, string>();
@@ -314,19 +269,15 @@ export function buildThreadChain(steps: readonly DataStep[]): ThreadChainItem[] 
   const chain: ThreadChainItem[] = [];
 
   const visit = (nodes: readonly StepNode[], parentNumber: string | null) => {
-    nodes.forEach((node, siblingIndex) => {
+    nodes.forEach((node) => {
       const number = numberById.get(node.step.id) ?? `Q${chain.length + 1}`;
       chain.push({
         step: node.step,
         number,
         parentNumber,
-        depth: node.depth,
-        isBranch: node.depth > 0 && siblingIndex > 0,
         title: stepTitle(node.step),
         narration: stepNarration(node.step),
-        titleIsQuestion: isQuestionTitle(node.step),
         takeaway: stepTakeaway(node.step),
-        miniBars: node.step.status === "ok" && node.step.chart ? buildMiniBars(node.step) : [],
       });
       visit(node.children, number);
     });

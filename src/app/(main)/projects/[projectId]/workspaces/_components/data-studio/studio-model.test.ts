@@ -18,8 +18,8 @@ import {
   formatStepRailSummary,
   formatStepSubtitle,
   isNumericType,
-  isQuestionTitle,
   readFullScreenPreference,
+  stepTitle,
   workspaceLabel,
   writeFullScreenPreference,
 } from "./studio-model";
@@ -197,7 +197,7 @@ describe("deriveComposerReason", () => {
 });
 
 describe("buildThreadChain", () => {
-  it("numbers steps chronologically, indents follow-ups, and labels 2nd+ children as branch", () => {
+  it("numbers steps chronologically and lists follow-ups after their parent", () => {
     const steps = [
       makeStep("s1", null, { question: "How many wines per class?" }),
       makeStep("s2", "s1", {
@@ -214,28 +214,43 @@ describe("buildThreadChain", () => {
     ];
 
     const chain = buildThreadChain(steps);
-    expect(chain.map((item) => [item.number, item.depth, item.isBranch, item.parentNumber])).toEqual([
-      ["Q1", 0, false, null],
-      ["Q2", 1, false, "Q1"],
-      ["Q4", 2, false, "Q2"],
-      ["Q3", 1, true, "Q1"],
-      ["Q5", 0, false, null],
+    expect(chain.map((item) => [item.number, item.parentNumber])).toEqual([
+      ["Q1", null],
+      ["Q2", "Q1"],
+      ["Q4", "Q2"],
+      ["Q3", "Q1"],
+      ["Q5", null],
     ]);
 
     expect(chain[1].title).toBe("Mean alcohol by class");
     expect(chain[1].narration).toBe("Grouping by class and averaging alcohol.");
     expect(chain[1].takeaway).toBe("Class 1 has the highest mean alcohol.");
-    expect(chain[1].miniBars).toEqual([
-      { label: "1", heightPct: 50 },
-      { label: "2", heightPct: 100 },
-    ]);
   });
 
-  it("omits miniBars for error steps", () => {
-    const err = makeStep("e1", null, { status: "error", message: "Timed out" });
-    const chain = buildThreadChain([err]);
-    expect(chain[0].miniBars).toEqual([]);
+  it("has no narration for an error step", () => {
+    const chain = buildThreadChain([makeStep("e1", null, { status: "error", message: "Timed out" })]);
     expect(chain[0].narration).toBeNull();
+  });
+});
+
+describe("stepTitle", () => {
+  it("prefers the refined title, then the chart title, then what the chart shows, then the columns", () => {
+    expect(stepTitle(makeStep("a", null, { refined_goal: { title: "Mean alcohol by class" } }))).toBe(
+      "Mean alcohol by class",
+    );
+    expect(
+      stepTitle(makeStep("b", null, { chart: { chart_type: "Bar Chart", encodings: {}, config: { title: "Wines" } } })),
+    ).toBe("Wines");
+    expect(stepTitle(makeStep("c", null))).toBe("avg by cls");
+    expect(stepTitle(makeStep("d", null, { chart: null, columns: ["cls", "avg"] }))).toBe("Table · cls, avg");
+    expect(stepTitle(makeStep("e", null, { chart: null, columns: ["a", "b", "c", "d"] }))).toBe("Table · a, b, c…");
+    expect(stepTitle(makeStep("f", null, { chart: null, columns: [] }))).toBe("Result table");
+  });
+
+  it("never returns the question or the word Answer", () => {
+    const step = makeStep("g", null, { question: "How many wines per class?", chart: null });
+    expect(stepTitle(step)).not.toContain("How many");
+    expect(stepTitle(step)).not.toBe("Answer");
   });
 });
 
@@ -248,21 +263,6 @@ describe("rail step presentation", () => {
       makeStep("d", null, { question: "q", refined_goal: { goal: "Group by class and average alcohol." } }),
     ]);
     expect(chain.map((item) => item.narration)).toEqual([null, null, null, "Group by class and average alcohol."]);
-  });
-
-  it("shows Answer when the title is just the question", () => {
-    expect(isQuestionTitle(makeStep("a", null, { question: "How many per class?", chart: null }))).toBe(true);
-    expect(
-      isQuestionTitle(makeStep("b", null, { question: "x", refined_goal: { title: "Mean alcohol by class" } })),
-    ).toBe(false);
-  });
-
-  it("draws mini bars only for charted steps with 2 to 12 rows", () => {
-    const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ cls: String(i), avg: i + 1 }));
-    expect(buildThreadChain([makeStep("a", null, { chart: null })])[0].miniBars).toEqual([]);
-    expect(buildThreadChain([makeStep("a", null, { rows: rows(30), row_count: 30 })])[0].miniBars).toEqual([]);
-    expect(buildThreadChain([makeStep("a", null, { rows: rows(1), row_count: 1 })])[0].miniBars).toEqual([]);
-    expect(buildThreadChain([makeStep("a", null, { rows: rows(5), row_count: 5 })])[0].miniBars).toHaveLength(5);
   });
 
   it("marks result columns by type", () => {

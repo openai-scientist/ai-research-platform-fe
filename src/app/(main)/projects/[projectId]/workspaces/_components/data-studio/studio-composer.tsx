@@ -3,18 +3,76 @@
 import { type FormEvent, type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowUp, Square, Table2, X } from "lucide-react";
+import { ArrowRight, ArrowUp, Square, Table2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 
 import type { StudioErrorAction, StudioInlineError } from "./data-studio-errors";
 import { StudioErrorAlert } from "./studio-error-alert";
 import type { ComposerReason } from "./studio-model";
 
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
+
 /**
- * The composer pinned at the bottom of the thread rail: one compact card with dismissible follow-up chips on top,
- * an auto-growing input, and a single line holding the context chip, the hint and the send button. Shows at most one
- * reason when asking is blocked.
+ * The Follow-ups box: a few "→ suggestion" lines in a small box with a tail pointing down at the composer card it is
+ * attached to. Choosing one asks it of the selected result.
+ */
+function FollowUpsBox({
+  suggestions,
+  onPick,
+  onHide,
+}: {
+  suggestions: readonly string[];
+  onPick: (suggestion: string) => void;
+  onHide: () => void;
+}) {
+  return (
+    <section
+      aria-label="Follow-ups"
+      className="relative mb-2.5 rounded-lg bg-card px-2.5 py-1.5 shadow-2xs ring-1 ring-border"
+    >
+      <div className="flex items-center justify-between">
+        <h3 className="font-semibold text-[11px] text-muted-foreground uppercase tracking-wider">Follow-ups</h3>
+        <button
+          type="button"
+          aria-label="Hide follow-ups"
+          onClick={onHide}
+          className={cn(
+            "inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+            FOCUS,
+          )}
+        >
+          <X className="size-3" />
+        </button>
+      </div>
+      <ul className="flex max-h-[4.5rem] flex-col overflow-y-auto">
+        {suggestions.slice(0, 3).map((suggestion) => (
+          <li key={suggestion}>
+            <button
+              type="button"
+              onClick={() => onPick(suggestion)}
+              title={suggestion}
+              className={cn(
+                "flex w-full min-w-0 items-center gap-1.5 rounded-sm px-1 py-0.5 text-left text-foreground text-xs transition-colors hover:bg-muted",
+                FOCUS,
+              )}
+            >
+              <ArrowRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 truncate">{suggestion}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <span aria-hidden="true" className="absolute -bottom-1 left-6 size-2 rotate-45 border-r border-b bg-card" />
+    </section>
+  );
+}
+
+/**
+ * The composer pinned at the bottom of the thread rail: the Follow-ups box attached on top, then one rounded card
+ * holding the selected-table chip, an auto-growing input, and a line with the hint and the round send button. Shows
+ * at most one reason when asking is blocked.
  */
 export function StudioComposer({
   datasetLabel,
@@ -55,6 +113,7 @@ export function StudioComposer({
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [draft]);
+
   const blockedByError = error?.code === "FORMULATOR_OFF";
   const blocked = Boolean(reason) || blockedByError;
   const sendDisabled = blocked || !draft.trim() || running;
@@ -75,51 +134,53 @@ export function StudioComposer({
   };
 
   const ctxLabel = selectedStepTitle ?? `${datasetLabel} · whole table`;
-  let composerHint = "";
-  if (!blocked) {
-    composerHint = selectedStepNumber ? `Follow-up on ${selectedStepNumber}` : "New question on the whole table";
-  }
+  const hint = selectedStepNumber ? `Follow-up on ${selectedStepNumber}` : "New question on the whole table";
+  const followUpsVisible = showFollowUps && Boolean(selectedStepNumber) && followUps.length > 0 && !blocked && !running;
 
-  const chipsVisible = showFollowUps && Boolean(selectedStepNumber) && followUps.length > 0 && !blocked && !running;
+  let placeholder = "Ask questions or describe what to explore";
+  if (reason) placeholder = reason.text;
+  else if (blockedByError) placeholder = "Asking is not available right now.";
 
   return (
-    <div className="flex flex-col gap-2 px-3 pb-3">
-      {error && <StudioErrorAlert error={error} onAction={onErrorAction} />}
+    <div className="flex flex-col px-3 pt-2 pb-3">
+      {error && (
+        <div className="mb-2">
+          <StudioErrorAlert error={error} onAction={onErrorAction} />
+        </div>
+      )}
+
+      {followUpsVisible && <FollowUpsBox suggestions={followUps} onPick={onSubmit} onHide={onHideFollowUps} />}
 
       <form
         onSubmit={submit}
         className={cn(
-          "flex flex-col rounded-xl bg-background ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/50",
+          "flex flex-col gap-1.5 rounded-2xl bg-background px-3 pt-2.5 pb-2 shadow-2xs ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/60",
           blocked && "bg-muted/30",
         )}
       >
-        {chipsVisible && (
-          <div className="flex items-start gap-1.5 px-2.5 pt-2">
-            <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-              {followUps.slice(0, 3).map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  onClick={() => onSubmit(suggestion)}
-                  title={suggestion}
-                  className="max-w-full truncate rounded-full bg-muted/60 px-2.5 py-1 text-foreground text-xs ring-1 ring-border transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              aria-label="Hide follow-ups"
-              onClick={onHideFollowUps}
-              className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-            >
-              <X className="size-3" />
-            </button>
-          </div>
+        {!blocked && (
+          <span className="inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-md bg-sky-500/10 px-1.5 text-foreground text-xs ring-1 ring-sky-500/20 dark:bg-sky-400/10">
+            <Table2 className="size-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+            <span className="truncate" title={ctxLabel}>
+              {ctxLabel}
+            </span>
+            {selectedStepTitle && (
+              <button
+                type="button"
+                aria-label="Ask about the whole table instead"
+                onClick={onClearContext}
+                className={cn(
+                  "inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground",
+                  FOCUS,
+                )}
+              >
+                <X className="size-3" />
+              </button>
+            )}
+          </span>
         )}
 
-        <label className="block px-3 pt-2">
+        <label className="block">
           <span className="sr-only">Question</span>
           <textarea
             ref={inputRef}
@@ -127,73 +188,38 @@ export function StudioComposer({
             value={draft}
             maxLength={4000}
             disabled={blocked || running}
-            placeholder="Ask questions or describe what to explore"
+            placeholder={placeholder}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
-            className="block max-h-30 min-h-6 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
+            className="block max-h-30 min-h-6 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-70"
           />
         </label>
 
-        <div className="flex min-w-0 items-center gap-2 px-2 pt-1 pb-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {reason && (
-              <span
-                className={cn(
-                  "min-w-0 truncate text-xs leading-snug",
-                  reason.tone === "working" && "text-sky-700 dark:text-sky-300",
-                  reason.tone === "error" && "text-destructive",
-                  reason.tone === "muted" && "text-muted-foreground",
-                )}
-              >
-                {reason.text}
-              </span>
-            )}
-            {!reason && !blockedByError && (
-              <>
-                <span className="inline-flex h-6 min-w-0 shrink items-center gap-1.5 rounded-md bg-muted px-1.5 text-foreground text-xs">
-                  <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span className="truncate" title={ctxLabel}>
-                    {ctxLabel}
-                  </span>
-                  {selectedStepTitle && (
-                    <button
-                      type="button"
-                      aria-label="Ask about the whole table instead"
-                      onClick={onClearContext}
-                      className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  )}
-                </span>
-                <span className="hidden shrink-0 whitespace-nowrap text-[11px] text-muted-foreground sm:inline">
-                  {composerHint}
-                </span>
-              </>
-            )}
-          </div>
+        <div className="flex min-w-0 items-center justify-between gap-2">
           {running ? (
             <Button
               type="button"
-              size="icon-sm"
-              variant="secondary"
+              size="xs"
+              variant="ghost"
               aria-label="Stop"
               onClick={onStop}
-              className="size-7 shrink-0 rounded-lg"
+              className="text-muted-foreground"
             >
-              <Square className="size-3.5 fill-current" />
+              <Square data-icon="inline-start" className="fill-current" />
+              Stop
             </Button>
           ) : (
-            <Button
-              type="submit"
-              size="icon-sm"
-              aria-label="Ask"
-              disabled={sendDisabled}
-              className="size-7 shrink-0 rounded-lg"
-            >
-              <ArrowUp className="size-4" />
-            </Button>
+            <span className="min-w-0 truncate text-[11px] text-muted-foreground">{blocked ? "" : hint}</span>
           )}
+          <Button
+            type="submit"
+            size="icon-sm"
+            aria-label={running ? "Running" : "Ask"}
+            disabled={sendDisabled}
+            className="size-7 shrink-0 rounded-full"
+          >
+            {running ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
+          </Button>
         </div>
       </form>
     </div>

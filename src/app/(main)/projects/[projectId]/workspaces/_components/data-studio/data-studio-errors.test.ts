@@ -244,6 +244,9 @@ describe("Data studio UI rendering", () => {
     expect(html).toContain("UCI Wine · v1");
     expect(html).toContain("Dataset details and columns");
     expect(html).toContain("branch");
+    expect(html).toContain("Table · a, b");
+    expect(html).not.toContain("Answer");
+    expect(html).not.toContain("0 qs");
     expect(html).toContain("12 rows × 2 cols");
     expect(html).toContain("178 rows · table hidden");
     expect(html).toContain("Column foo does not exist");
