@@ -1,20 +1,20 @@
 import type { AskRow } from "@/lib/api/services/fetch-data-ask";
-import type { DataStep } from "@/lib/api/services/fetch-data-threads";
+import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 
 export interface StepNode {
-  step: DataStep;
-  /** 0 for a question asked of the workspace table, 1 for its follow-ups, and so on. */
+  step: ExploreStep;
+  /** 0 for a question asked of the thread's tables, 1 for its follow-ups, and so on. */
   depth: number;
   children: StepNode[];
 }
 
 /** Only an answered (`ok`) step can be selected as the parent of a follow-up question. */
-export function canFollowUpStep(step: Pick<DataStep, "status"> | null | undefined): boolean {
+export function canFollowUpStep(step: Pick<ExploreStep, "status"> | null | undefined): boolean {
   return step?.status === "ok";
 }
 
 /** Resolves the active follow-up parent step, ignoring missing or failed (`error`) steps. */
-export function resolveFollowUpStep(steps: readonly DataStep[], selectedStepId: string | null): DataStep | null {
+export function resolveFollowUpStep(steps: readonly ExploreStep[], selectedStepId: string | null): ExploreStep | null {
   if (!selectedStepId) return null;
   const found = steps.find((step) => step.id === selectedStepId) ?? null;
   return canFollowUpStep(found) ? found : null;
@@ -24,7 +24,7 @@ export function resolveFollowUpStep(steps: readonly DataStep[], selectedStepId: 
  * The steps of a thread as a forest: a step hangs under the step it was asked of. Steps arrive oldest first and
  * keep that order among siblings. A step whose parent is not in the list is shown as a root rather than dropped.
  */
-export function buildStepTree(steps: readonly DataStep[]): StepNode[] {
+export function buildStepTree(steps: readonly ExploreStep[]): StepNode[] {
   const nodes = new Map<string, StepNode>(steps.map((step) => [step.id, { step, depth: 0, children: [] }]));
   const roots: StepNode[] = [];
   for (const step of steps) {
@@ -48,7 +48,7 @@ export function flattenSteps(roots: readonly StepNode[]): StepNode[] {
 }
 
 /** A step's refined goal as one line, or null when the explorer gave none. */
-export function goalText(goal: DataStep["refined_goal"]): string | null {
+export function goalText(goal: ExploreStep["refined_goal"]): string | null {
   if (!goal) return null;
   if (typeof goal === "string") return goal;
   for (const key of ["goal", "refined_goal", "question", "text"]) {

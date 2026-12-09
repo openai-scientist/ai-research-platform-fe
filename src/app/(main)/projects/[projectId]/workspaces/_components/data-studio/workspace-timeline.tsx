@@ -2,31 +2,29 @@
 
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import Link from "next/link";
+
 import { cn } from "cn";
-import { ArrowDown, Check, Play, ShieldAlert, Sparkles, Table2, X } from "lucide-react";
+import { ArrowDown, Check, Play, ShieldAlert, Sparkles, X } from "lucide-react";
 
 import { ThinkingLoader } from "@/components/affectui/thinking-loader";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import type { WorkspaceStreamStatus } from "@/lib/api/services/dsw";
-import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 
 import { Caret } from "../../../_components/run-studio/run-bits";
 import { ApprovalRequestCard } from "./approval-request-card";
-import { planChart } from "./ask-chart-spec";
 import { AskResearcherCard } from "./ask-researcher-card";
 import { AskerAvatar } from "./asker-avatar";
-import { ChartThumb } from "./chart-thumb";
 import { type DockedDecisionSpec, SheetDecisionPanel } from "./sheet/sheet-decision-panel";
 import type { SheetHoverPreview } from "./sheet/sheet-model";
-import { formatStepRailSummary, type StudioPhase, stepTakeaway, stepTitle } from "./studio-model";
+import type { StudioPhase } from "./studio-model";
 import type {
   AgentTurnStatus,
   ApprovalRequestItem,
   AskQuestionItem,
   CanvasSelection,
-  ExploreResultItem,
   StreamingBuffer,
   TimelineActor,
   TimelineItem,
@@ -34,14 +32,8 @@ import type {
 import { groupTimelineEntries, SystemJobRow, ToolCallGroup } from "./tool-call-group";
 import { PHASE_META_BY_KEY } from "./workflow/phase-status";
 import type { WorkflowPhaseKey } from "./workflow/types";
-import { WorkingNode } from "./working-node";
 
 import "./rail.css";
-
-export interface PendingExploreAsk {
-  parentId: string | null;
-  question: string;
-}
 
 const TEAM_MEMBERS: readonly {
   actor: "steward" | "agent" | "critic";
@@ -95,12 +87,6 @@ const ACTOR_STYLE: Record<TimelineActor, { name: string; ab: string; bg: string;
     ab: "CR",
     bg: "bg-violet-600 text-white dark:bg-violet-500",
     text: "text-violet-700 dark:text-violet-300",
-  },
-  formulator: {
-    name: "Data Formulator",
-    ab: "DF",
-    bg: "bg-sky-500 text-white",
-    text: "text-sky-700 dark:text-sky-300",
   },
   you: { name: "You", ab: "YO", bg: "bg-amber-500 text-white", text: "text-amber-800 dark:text-amber-300" },
 };
@@ -183,106 +169,14 @@ function PhasePill({ phase, tag }: { phase?: WorkflowPhaseKey; tag?: string }) {
   );
 }
 
-function ExploreResultCard({
-  item,
-  selected,
-  canWrite,
-  actionDisabled,
-  onSelect,
-  onRetry,
-  onEdit,
-}: {
-  item: ExploreResultItem;
-  selected: boolean;
-  canWrite: boolean;
-  actionDisabled: boolean;
-  onSelect: (step: DataStep) => void;
-  onRetry: (step: DataStep) => void;
-  onEdit?: (step: DataStep) => void;
-}) {
-  const { step } = item;
-  const plan = useMemo(() => planChart(step.chart, step.columns, step.rows), [step.chart, step.columns, step.rows]);
-  const title = stepTitle(step);
-  const takeaway = stepTakeaway(step);
-
-  if (step.status === "error") {
-    return (
-      <div className="flex flex-col gap-2 rounded-lg bg-destructive/10 px-2.5 py-2 text-destructive text-xs leading-relaxed ring-1 ring-destructive/30">
-        <span>
-          {step.message && step.message.length > 0 ? step.message : "The code Data Formulator wrote failed to run."}
-        </span>
-        {canWrite && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={actionDisabled}
-              onClick={() => onRetry(step)}
-              className="border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
-            >
-              Retry
-            </Button>
-            {onEdit && (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                disabled={actionDisabled}
-                onClick={() => onEdit(step)}
-                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-              >
-                Edit
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-1">
-      <button
-        type="button"
-        onClick={() => onSelect(step)}
-        aria-pressed={selected}
-        aria-label={`Open Explore result ${item.stepNumber}: ${title}`}
-        className={cn(
-          "flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-lg p-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-          selected
-            ? "bg-sky-500/12 ring-[1.5px] ring-sky-500/70 dark:bg-sky-400/15"
-            : "bg-card ring-1 ring-border hover:bg-accent/50",
-        )}
-      >
-        <span className="grid h-11 w-14 shrink-0 place-items-center rounded-md bg-muted/60 text-sky-600 dark:text-sky-400">
-          {plan ? <ChartThumb plan={plan} /> : <Table2 className="size-4 text-muted-foreground" aria-hidden="true" />}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex min-w-0 items-center justify-between gap-2">
-            <span className="min-w-0 truncate font-medium text-[13px] text-foreground" title={title}>
-              {title}
-            </span>
-            <span className="shrink-0 font-mono text-[10.5px] text-sky-700 dark:text-sky-300">Open</span>
-          </span>
-          <span className="truncate text-[11.5px] text-muted-foreground">
-            {formatStepRailSummary(step)} · {item.stepNumber}
-          </span>
-        </span>
-      </button>
-      {takeaway && <p className="text-muted-foreground text-xs leading-snug">{takeaway}</p>}
-    </div>
-  );
-}
-
 const noopHoverPreview = () => undefined;
 
 /**
  * Right-side (~400px) unified workspace timeline in affectUI style:
- * - Team header row (Steward / Data agent / Critic)
+ * - Team header row (Steward / Data agent / Critic) + subtle link to Project Explore when data is loaded
  * - Grouped affectUI ToolCallGroups ("Using tools…" -> "✓ Used N tools · 5.1s")
  * - affectUI ThinkingLoader with shimmering phase labels -> "✓ Worked for Ns"
- * - Streamed agent text, green "✓ You chose …" resolved rows, interleaved Explore results
+ * - Streamed agent text, green "✓ You chose …" resolved rows
  * - AffectUI Decision Card docked directly above the composer (hover/focus previews on the sheet)
  */
 export function WorkspaceTimeline({
@@ -295,7 +189,7 @@ export function WorkspaceTimeline({
   activeActor,
   streamStatus,
   selection,
-  pendingExplore,
+  exploreHref = null,
   canWrite,
   busyAgentAction,
   submittingCallId,
@@ -305,9 +199,6 @@ export function WorkspaceTimeline({
   onHoverPreview,
   onStartAgent,
   onSelectPhaseCard,
-  onSelectExploreStep,
-  onRetryExploreStep,
-  onEditExploreStep,
   onAnswerAsk,
   onDecideApproval,
   composer,
@@ -321,7 +212,8 @@ export function WorkspaceTimeline({
   activeActor: TimelineActor | null;
   streamStatus: WorkspaceStreamStatus;
   selection: CanvasSelection | null;
-  pendingExplore: PendingExploreAsk | null;
+  /** Optional link to open the workspace's dataset version directly in Project Explore. */
+  exploreHref?: string | null;
   canWrite: boolean;
   busyAgentAction: boolean;
   submittingCallId: string | null;
@@ -333,9 +225,6 @@ export function WorkspaceTimeline({
   onHoverPreview?: (preview: SheetHoverPreview | null) => void;
   onStartAgent: () => void;
   onSelectPhaseCard: (phase: WorkflowPhaseKey, sourceId: string) => void;
-  onSelectExploreStep: (step: DataStep) => void;
-  onRetryExploreStep: (step: DataStep) => void;
-  onEditExploreStep?: (step: DataStep) => void;
   onAnswerAsk: (
     callId: string,
     payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
@@ -352,9 +241,9 @@ export function WorkspaceTimeline({
   const effectiveTeamActive = latestActor === "critic" ? "critic" : latestActor === "steward" ? "steward" : "agent";
 
   const groupedEntries = useMemo(() => groupTimelineEntries(items), [items]);
-  const selectedSourceId = selection?.kind === "phase" ? selection.sourceId : null;
+  const selectedSourceId = selection?.sourceId ?? null;
 
-  const lastKey = `${items.length}:${items[items.length - 1]?.id ?? ""}:${streaming?.text.length ?? 0}:${pendingExplore ? "1" : "0"}`;
+  const lastKey = `${items.length}:${items[items.length - 1]?.id ?? ""}:${streaming?.text.length ?? 0}`;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: auto-scroll whenever timeline grows or streams
   useLayoutEffect(() => {
@@ -382,13 +271,7 @@ export function WorkspaceTimeline({
 
   const isItemSelected = (item: TimelineItem): boolean => {
     if (!selection) return false;
-    if (item.kind === "explore_result") {
-      return selection.kind === "explore" && selection.stepId === item.step.id;
-    }
-    if (selection.kind === "phase") {
-      return selection.sourceId === item.id;
-    }
-    return false;
+    return selection.sourceId === item.id;
   };
 
   return (
@@ -435,6 +318,17 @@ export function WorkspaceTimeline({
         </span>
       </div>
 
+      {exploreHref && (
+        <div className="flex shrink-0 items-center justify-end border-b bg-muted/20 px-3 py-1.5">
+          <Link
+            href={exploreHref}
+            className="whitespace-nowrap font-medium text-sky-700 text-xs transition-colors hover:text-sky-600 hover:underline dark:text-sky-300 dark:hover:text-sky-200"
+          >
+            Ask about this data in Explore →
+          </Link>
+        </div>
+      )}
+
       {/* Scrollable timeline rail + jump-to-latest button */}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
@@ -464,7 +358,7 @@ export function WorkspaceTimeline({
             </div>
           )}
 
-          {studioPhase === "ready" && !hasAgentActivity && items.length === 0 && !pendingExplore && (
+          {studioPhase === "ready" && !hasAgentActivity && items.length === 0 && (
             <div className="flex flex-col gap-2.5 rounded-xl bg-card p-3.5 shadow-2xs ring-1 ring-foreground/10">
               <div className="flex items-center gap-2">
                 <span className="grid size-7 place-items-center rounded-lg bg-sky-500/12 text-sky-700 dark:text-sky-300">
@@ -496,11 +390,7 @@ export function WorkspaceTimeline({
             </div>
           )}
 
-          {(groupedEntries.length > 0 ||
-            streaming !== null ||
-            isWorking ||
-            pendingExplore !== null ||
-            allPhasesDone) && (
+          {(groupedEntries.length > 0 || streaming !== null || isWorking || allPhasesDone) && (
             <div className="relative flex flex-col gap-3.5 pb-4">
               <span aria-hidden="true" className="absolute top-2 bottom-2 left-[11px] w-px bg-border" />
 
@@ -569,13 +459,7 @@ export function WorkspaceTimeline({
                         >
                           {headerWho}
                         </span>
-                        {item.kind === "user_message" ? (
-                          <PhasePill tag={item.tag} />
-                        ) : item.kind === "explore_result" ? (
-                          <PhasePill tag="Explore" />
-                        ) : (
-                          <PhasePill phase={item.phase} />
-                        )}
+                        {item.kind === "user_message" ? <PhasePill tag={item.tag} /> : <PhasePill phase={item.phase} />}
                         {item.kind === "user_message" && item.queued && (
                           <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-800 dark:text-amber-300">
                             queued
@@ -707,18 +591,6 @@ export function WorkspaceTimeline({
                           {item.detail && <span className="text-[11.5px] opacity-85">{item.detail}</span>}
                         </div>
                       )}
-
-                      {item.kind === "explore_result" && (
-                        <ExploreResultCard
-                          item={item}
-                          selected={selected}
-                          canWrite={canWrite}
-                          actionDisabled={pendingExplore !== null}
-                          onSelect={onSelectExploreStep}
-                          onRetry={onRetryExploreStep}
-                          onEdit={onEditExploreStep}
-                        />
-                      )}
                     </div>
                   </div>
                 );
@@ -758,34 +630,13 @@ export function WorkspaceTimeline({
                 </div>
               )}
 
-              {/* Pending Explore ask */}
-              {pendingExplore && (
-                <>
-                  <div className="relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5">
-                    <ActorDot actor="you" projectId={projectId} userId={userId} />
-                    <div className="flex min-w-0 flex-col gap-1">
-                      <div className="flex items-center gap-1.5 text-[11px]">
-                        <span className={cn("font-semibold", ACTOR_STYLE.you.text)}>You</span>
-                        <PhasePill tag="Explore" />
-                      </div>
-                      <div className="w-fit max-w-full rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[13px] text-foreground leading-relaxed dark:bg-amber-400/12">
-                        {pendingExplore.question}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5">
-                    <ActorDot actor="formulator" projectId={projectId} userId={userId} />
-                    <WorkingNode />
-                  </div>
-                </>
-              )}
-
               {/* All 9 phases done */}
               {allPhasesDone && !isWorking && (
                 <div className="ml-8.5 flex flex-col gap-1 rounded-xl bg-emerald-500/10 p-3 text-emerald-900 ring-1 ring-emerald-500/30 dark:text-emerald-200">
                   <b className="font-semibold text-xs">Data stage handed off</b>
                   <span className="text-xs opacity-90">
-                    All 9 phases are complete. Review any phase from the header switcher or explore further below.
+                    All 9 phases are complete. Review any phase from the header switcher or explore further in Project
+                    Explore.
                   </span>
                 </div>
               )}

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import type { DataProgressResponse, ProgressPhaseItem, StudyRecordItem } from "@/lib/api/services/dsw";
-import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 
 import {
   type ApprovalRequestItem,
@@ -12,7 +11,6 @@ import {
   deriveUnifiedStudioStatus,
   findLatestCanvasSelection,
   INITIAL_TIMELINE_STATE,
-  mergeTimelineWithExplore,
   reduceAgentDelta,
   reduceStudyRecord,
   type SystemJobItem,
@@ -40,29 +38,6 @@ const makeRecord = (
   payload,
   actor: { kind: "agent", user_id: "u-1", label: "assistant:stage-model" },
   created_at: `2026-12-09T10:00:${String(seq).padStart(2, "0")}Z`,
-  ...overrides,
-});
-
-const makeStep = (id: string, createdAt: string, overrides: Partial<DataStep> = {}): DataStep => ({
-  id,
-  thread_id: "t-1",
-  parent_step_id: null,
-  question: `Explore question ${id}`,
-  status: "ok",
-  message: null,
-  code: "df.groupby('cyl')['mpg'].mean()",
-  rows: [{ cyl: 4, mpg: 29.3 }],
-  row_count: 1,
-  columns: ["cyl", "mpg"],
-  chart: null,
-  refined_goal: { title: "Mean mpg by cylinders" },
-  part: "exploration",
-  rows_read: 1050,
-  with_outcome: true,
-  label: "khám phá",
-  df_version: "0.7.0",
-  created_at: createdAt,
-  created_by: "u-1",
   ...overrides,
 });
 
@@ -647,45 +622,6 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
       artifactPhase: "verify",
     });
   });
-
-  it("interleaves Explore steps with Study Records by created_at timestamp", () => {
-    let state = INITIAL_TIMELINE_STATE;
-    state = reduceStudyRecord(
-      state,
-      makeRecord(1, "turn.started", { text: "Inspect columns" }, { created_at: "2026-12-09T10:00:00Z" }),
-    );
-    state = reduceStudyRecord(
-      state,
-      makeRecord(2, "message.done", { text: "Checked columns." }, { created_at: "2026-12-09T10:02:00Z" }),
-    );
-
-    const explore = [makeStep("s1", "2026-12-09T10:01:00Z")];
-    const merged = mergeTimelineWithExplore(state.items, explore);
-
-    expect(merged.map((item) => item.kind)).toEqual([
-      "user_message", // 10:00 agent turn
-      "user_message", // 10:01 explore question
-      "explore_result", // 10:01 explore result
-      "agent_message", // 10:02 agent reply
-    ]);
-  });
-
-  it("keeps Study Record seq order when timestamps arrive out of order", () => {
-    let state = INITIAL_TIMELINE_STATE;
-    state = reduceStudyRecord(
-      state,
-      makeRecord(1, "turn.started", { text: "First record" }, { created_at: "2026-12-09T10:02:00Z" }),
-    );
-    state = reduceStudyRecord(
-      state,
-      makeRecord(2, "message.done", { text: "Second record" }, { created_at: "2026-12-09T10:00:00Z" }),
-    );
-
-    const merged = mergeTimelineWithExplore([...state.items].reverse(), []);
-
-    expect(merged.map((item) => item.seq)).toEqual([1, 2]);
-    expect(merged.map((item) => item.kind)).toEqual(["user_message", "agent_message"]);
-  });
 });
 
 describe("header phase summary, follow / selection logic, and unified status/composer guards", () => {
@@ -697,12 +633,10 @@ describe("header phase summary, follow / selection logic, and unified status/com
     expect(summary.doneCount).toBe(2);
     expect(summary.currentPhase).toBe("intake");
     expect(summary.states.find((s) => s.key === "intake")?.isCurrent).toBe(true);
-
-    expect(summary.states.find((s) => s.key === "intake")?.isCurrent).toBe(true);
     expect(summary.states.find((s) => s.key === "treat")?.isCurrent).toBe(false);
   });
 
-  it("hides 'Follow the agent' when agent is idle and user deliberately opens an Explore result, and shows it only when agent works or produces a newer artifact", () => {
+  it("hides 'Follow the agent' when agent is idle and user inspects another phase, and shows it when agent works or produces a newer artifact", () => {
     const progress = makeNinePhaseProgress();
     let state = INITIAL_TIMELINE_STATE;
     state = reduceStudyRecord(
@@ -729,28 +663,28 @@ describe("header phase summary, follow / selection logic, and unified status/com
     expect(followingState.effective).toEqual(latest);
     expect(followingState.showFollowButton).toBe(false);
 
-    // Agent is IDLE and user opens an Explore result (detachedAtSeq = 2 >= latestAgentArtifact.seq = 2): NO Follow button!
-    const idleExplore = computeFollowState({
+    // Agent is IDLE and user opens an earlier phase (detachedAtSeq = 2 >= latestAgentArtifact.seq = 2): NO Follow button!
+    const idleDetached = computeFollowState({
       following: false,
-      manualSelection: { kind: "explore", stepId: "step-1", threadId: "t-1" },
+      manualSelection: { kind: "phase", phase: "understand", sourceId: "rec-1" },
       latestSelection: latest,
       latestAgentArtifact: state.latestAgentArtifact,
       detachedAtSeq: 2,
       agentWorking: false,
     });
-    expect(idleExplore.effective).toEqual({ kind: "explore", stepId: "step-1", threadId: "t-1" });
-    expect(idleExplore.showFollowButton).toBe(false);
+    expect(idleDetached.effective).toEqual({ kind: "phase", phase: "understand", sourceId: "rec-1" });
+    expect(idleDetached.showFollowButton).toBe(false);
 
-    // Agent starts working while user is looking at Explore -> Follow button APPEARS!
-    const workingExplore = computeFollowState({
+    // Agent starts working while user is looking at an earlier phase -> Follow button APPEARS!
+    const workingDetached = computeFollowState({
       following: false,
-      manualSelection: { kind: "explore", stepId: "step-1", threadId: "t-1" },
+      manualSelection: { kind: "phase", phase: "understand", sourceId: "rec-1" },
       latestSelection: latest,
       latestAgentArtifact: state.latestAgentArtifact,
       detachedAtSeq: 2,
       agentWorking: true,
     });
-    expect(workingExplore.showFollowButton).toBe(true);
+    expect(workingDetached.showFollowButton).toBe(true);
 
     // Agent finishes a NEWER artifact (seq 3 > detachedAtSeq 2) even after turn completes -> Follow button APPEARS!
     state = reduceStudyRecord(
@@ -759,7 +693,7 @@ describe("header phase summary, follow / selection logic, and unified status/com
     );
     const newerAfterDetach = computeFollowState({
       following: false,
-      manualSelection: { kind: "explore", stepId: "step-1", threadId: "t-1" },
+      manualSelection: { kind: "phase", phase: "understand", sourceId: "rec-1" },
       latestSelection: findLatestCanvasSelection(state.items, progress),
       latestAgentArtifact: state.latestAgentArtifact,
       detachedAtSeq: 2,
@@ -779,14 +713,13 @@ describe("header phase summary, follow / selection logic, and unified status/com
     expect(reAligned.showFollowButton).toBe(false);
   });
 
-  it("derives unified status and allows agent composer in Choose (empty) while keeping Explore blocked until data loads", () => {
+  it("derives unified status and agent composer guards", () => {
     expect(
       deriveUnifiedStudioStatus({
         phase: "ready",
         broken: false,
         turnStatus: "working",
         hasPendingApproval: false,
-        exploreWorking: false,
         allPhasesDone: false,
       }),
     ).toEqual({ kind: "working", label: "Agent working", pulse: true });
@@ -797,7 +730,6 @@ describe("header phase summary, follow / selection logic, and unified status/com
         broken: false,
         turnStatus: "working",
         hasPendingApproval: false,
-        exploreWorking: false,
         allPhasesDone: false,
       }),
     ).toEqual({ kind: "working", label: "Agent working", pulse: true });
@@ -808,35 +740,18 @@ describe("header phase summary, follow / selection logic, and unified status/com
         phase: "empty",
         broken: false,
         canWrite: true,
-        target: "agent",
         hasPendingApproval: false,
         agentModelUnavailable: false,
-        formulatorUnavailable: false,
       }),
     ).toBeNull();
-
-    // Explore still requires a loaded dataset
-    expect(
-      deriveUnifiedComposerReason({
-        phase: "empty",
-        broken: false,
-        canWrite: true,
-        target: "explore",
-        hasPendingApproval: false,
-        agentModelUnavailable: false,
-        formulatorUnavailable: false,
-      }),
-    ).toEqual({ text: "Add data first.", tone: "muted" });
 
     expect(
       deriveUnifiedComposerReason({
         phase: "ready",
         broken: false,
         canWrite: true,
-        target: "agent",
         hasPendingApproval: true,
         agentModelUnavailable: true,
-        formulatorUnavailable: false,
       }),
     ).toEqual({ text: "The data agent is waiting for your answer above.", tone: "muted" });
   });

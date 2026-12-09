@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowDown } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -15,22 +15,19 @@ import {
   dataProgressKey,
   dataSchemaKey,
   isDatasetFileMissingError,
-  threadKey,
-  threadsKey,
   useDataHandoffQuery,
   useDataProgressQuery,
-  useThreadsQuery,
   useWorkspaceDatasetInfo,
   useWorkspaceSchemaQuery,
 } from "@/hooks/use-data-studio";
 import { invalidateDswWorkspace, useDswHandoffQuery, useDswProgressQuery } from "@/hooks/use-dsw-workflow";
 import { useWorkspaceAgent } from "@/hooks/use-workspace-agent";
 import { type DataJob, fetchDataAsk, formatJobErrorMessage, jobErrorCode } from "@/lib/api/services/fetch-data-ask";
-import { type DataStep, fetchDataThreads } from "@/lib/api/services/fetch-data-threads";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { ApiError } from "@/types/api";
 
+import { exploreUrl } from "../../../explore/_components/explore-url";
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./add-data-dialog";
 import { affectTheme } from "./affect-theme";
 import {
@@ -43,35 +40,24 @@ import {
 import { SealDialog } from "./seal-dialog";
 import { DataSheetCanvas } from "./sheet/data-sheet-canvas";
 import { useDataSheetWorkspace } from "./sheet/use-data-sheet-workspace";
-import { StepResult } from "./step-result";
 import { StudioComposer } from "./studio-composer";
 import { StudioErrorAlert } from "./studio-error-alert";
 import { StudioHeader } from "./studio-header";
-import {
-  buildFollowUpSuggestions,
-  buildThreadChain,
-  deriveSealControl,
-  deriveStudioPhase,
-  isStudioBroken,
-  stepTitle,
-} from "./studio-model";
-import { canFollowUpStep } from "./thread-tree";
+import { deriveSealControl, deriveStudioPhase, isStudioBroken } from "./studio-model";
 import {
   type ApprovalRequestItem,
   type AskQuestionItem,
   type CanvasSelection,
-  type ComposerTarget,
   computeFollowState,
   deriveHeaderPhaseSummary,
   deriveUnifiedComposerReason,
   deriveUnifiedStudioStatus,
   findLatestCanvasSelection,
-  mergeTimelineWithExplore,
 } from "./timeline-reducer";
 import { ChoosePhase } from "./workflow/phase-0-choose";
 import { PHASE_META_BY_KEY, parseWorkflowPhase } from "./workflow/phase-status";
 import type { WorkflowPhaseKey } from "./workflow/types";
-import { type PendingExploreAsk, WorkspaceTimeline } from "./workspace-timeline";
+import { WorkspaceTimeline } from "./workspace-timeline";
 
 const EMPTY_PROGRESS_FALLBACK = {
   phases: [],
@@ -175,57 +161,11 @@ export function DataStudio({
     canWrite,
   });
 
-  // Data Formulator Explore threads & steps (interleaved into the unified timeline by time)
-  const threadsQuery = useThreadsQuery(projectId, workspace.id);
-  const threadList = threadsQuery.data ?? [];
-  const threadDetailQueries = useQueries({
-    queries: threadList.map((t) => ({
-      queryKey: threadKey(projectId, workspace.id, t.id),
-      queryFn: async ({ signal }: { signal: AbortSignal }) =>
-        (await fetchDataThreads.get(projectId, workspace.id, t.id, signal)).data,
-      enabled: Boolean(projectId && workspace.id && t.id),
-      refetchOnWindowFocus: false as const,
-    })),
-  });
-
-  const allExploreSteps = useMemo(() => {
-    const collected: DataStep[] = [];
-    for (const q of threadDetailQueries) {
-      if (q.data?.steps) collected.push(...q.data.steps);
-    }
-    return collected;
-  }, [threadDetailQueries]);
-
-  const exploreStepById = useMemo(() => new Map(allExploreSteps.map((step) => [step.id, step])), [allExploreSteps]);
-  const exploreChainById = useMemo(
-    () => new Map(buildThreadChain(allExploreSteps).map((item) => [item.step.id, item])),
-    [allExploreSteps],
-  );
-
-  // Explore ask state
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const [followUpStepId, setFollowUpStepId] = useState<string | null>(null);
-  const [followUpsHidden, setFollowUpsHidden] = useState(false);
-  const [pendingExplore, setPendingExplore] = useState<PendingExploreAsk | null>(null);
-  const [askError, setAskError] = useState<StudioInlineError | null>(null);
-  const [editRequest, setEditRequest] = useState<{ id: number; text: string } | null>(null);
-  const askAbortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    if (activeThreadId === null && threadList.length > 0) {
-      setActiveThreadId(threadList[0].id);
-    }
-  }, [activeThreadId, threadList]);
-
   useEffect(() => {
     return () => {
       checksAbortRef.current?.abort();
-      askAbortRef.current?.abort();
     };
   }, []);
-
-  // Dual-target composer
-  const [composerTarget, setComposerTarget] = useState<ComposerTarget>("agent");
 
   // Selection & auto-follow state
   const urlPhase = parseWorkflowPhase(searchParams.get("phase"));
@@ -235,14 +175,11 @@ export function DataStudio({
   );
   const [detachedAtSeq, setDetachedAtSeq] = useState<number | null>(null);
 
-  const mergedTimelineItems = useMemo(
-    () => mergeTimelineWithExplore(agent.timeline.items, allExploreSteps),
-    [agent.timeline.items, allExploreSteps],
-  );
+  const timelineItems = useMemo(() => [...agent.timeline.items].sort((a, b) => a.seq - b.seq), [agent.timeline.items]);
 
   const latestSelection = useMemo(
-    () => findLatestCanvasSelection(mergedTimelineItems, dswProgress.data),
-    [dswProgress.data, mergedTimelineItems],
+    () => findLatestCanvasSelection(timelineItems, dswProgress.data),
+    [dswProgress.data, timelineItems],
   );
 
   const isChecking = checkingSelection !== null;
@@ -253,10 +190,9 @@ export function DataStudio({
         handoffError: handoff.error,
         schemaError: schemaQuery.error,
         checksErrorCode: checksError?.code,
-        askErrorCode: askError?.code,
         checking: isChecking,
       }),
-    [progress.error, handoff.error, schemaQuery.error, checksError?.code, askError?.code, isChecking],
+    [progress.error, handoff.error, schemaQuery.error, checksError?.code, isChecking],
   );
   const studioPhase = deriveStudioPhase({ checked, checking: isChecking, broken });
 
@@ -302,7 +238,6 @@ export function DataStudio({
     broken,
     turnStatus: agent.timeline.turnStatus,
     hasPendingApproval,
-    exploreWorking: pendingExplore !== null,
     allPhasesDone,
   });
 
@@ -317,11 +252,9 @@ export function DataStudio({
     phase: studioPhase,
     broken,
     canWrite,
-    target: composerTarget,
     hasPendingApproval,
     hasOpenAskQuestion: openAsk !== null,
     agentModelUnavailable: agent.error?.code === "AGENT_UNAVAILABLE",
-    formulatorUnavailable: askError?.code === "FORMULATOR_OFF",
   });
 
   const openAddData = useCallback((tab: AddDataTab = "library") => {
@@ -333,19 +266,6 @@ export function DataStudio({
       setManualSelection({ kind: "phase", phase: phaseKey, sourceId });
       setFollowing(false);
       setDetachedAtSeq(agent.timeline.lastSeq);
-    },
-    [agent.timeline.lastSeq],
-  );
-
-  const handleSelectExploreStep = useCallback(
-    (step: DataStep) => {
-      if (!canFollowUpStep(step)) return;
-      setManualSelection({ kind: "explore", stepId: step.id, threadId: step.thread_id });
-      setFollowing(false);
-      setDetachedAtSeq(agent.timeline.lastSeq);
-      setFollowUpStepId(step.id);
-      setFollowUpsHidden(false);
-      setActiveThreadId(step.thread_id);
     },
     [agent.timeline.lastSeq],
   );
@@ -399,8 +319,7 @@ export function DataStudio({
     };
   }, [activeColumnCount, activeRowCount, checkingSelection, datasetInfo.data]);
 
-  const viewingPhaseKey: WorkflowPhaseKey | null =
-    effectiveSelection.kind === "phase" ? effectiveSelection.phase : null;
+  const viewingPhaseKey: WorkflowPhaseKey = effectiveSelection.phase;
   const activePhaseKey: WorkflowPhaseKey =
     studioPhase === "empty"
       ? "choose"
@@ -408,17 +327,9 @@ export function DataStudio({
         ? "intake"
         : (viewingPhaseKey ?? headerPhaseSummary.currentPhase);
 
-  const selectedExploreStep =
-    effectiveSelection.kind === "explore" ? (exploreStepById.get(effectiveSelection.stepId) ?? null) : null;
-  const selectedExploreChain = selectedExploreStep ? (exploreChainById.get(selectedExploreStep.id) ?? null) : null;
-
-  const showChooseView =
-    studioPhase === "empty" ||
-    (studioPhase === "ready" && !broken && !selectedExploreStep && activePhaseKey === "choose");
+  const showChooseView = studioPhase === "empty" || (studioPhase === "ready" && !broken && activePhaseKey === "choose");
   const showSheetView =
-    !broken &&
-    !selectedExploreStep &&
-    (studioPhase === "checking" || (studioPhase === "ready" && activePhaseKey !== "choose"));
+    !broken && (studioPhase === "checking" || (studioPhase === "ready" && activePhaseKey !== "choose"));
 
   // Shared controller connecting the left Data Sheet with the right-rail Decision Card
   const sheetController = useDataSheetWorkspace({
@@ -453,7 +364,6 @@ export function DataStudio({
     setCheckingSelection(selection);
     setCheckingJob(null);
     setChecksError(null);
-    setAskError(null);
 
     try {
       const { data: createdJob } = await fetchDataAsk.runChecks(projectId, workspace.id, {
@@ -483,7 +393,6 @@ export function DataStudio({
         queryClient.invalidateQueries({ queryKey: dataProgressKey(projectId, workspace.id) }),
         queryClient.invalidateQueries({ queryKey: dataHandoffKey(projectId, workspace.id) }),
         queryClient.invalidateQueries({ queryKey: dataSchemaKey(projectId, workspace.id, selection.versionId) }),
-        queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) }),
       ]);
       setCheckingSelection(null);
       setCheckingJob(null);
@@ -503,70 +412,14 @@ export function DataStudio({
     }
   };
 
-  const askExplore = async (question: string, options?: { parentId?: string | null }) => {
-    const trimmed = question.trim();
-    if (!trimmed || !canWrite || studioPhase !== "ready" || broken) return;
-
-    const controller = new AbortController();
-    askAbortRef.current = controller;
-    const parentId = options && "parentId" in options ? (options.parentId ?? null) : followUpStepId;
-    setPendingExplore({ parentId, question: trimmed });
-    setAskError(null);
-    setFollowUpsHidden(true);
-
-    try {
-      let tid = activeThreadId;
-      if (!tid) {
-        tid = (await fetchDataThreads.create(projectId, workspace.id)).data.id;
-        setActiveThreadId(tid);
-      }
-      const step = (await fetchDataThreads.ask(projectId, workspace.id, tid, trimmed, parentId, controller.signal))
-        .data;
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) }),
-        queryClient.invalidateQueries({ queryKey: threadKey(projectId, workspace.id, tid) }),
-        queryClient.invalidateQueries({ queryKey: dataProgressKey(projectId, workspace.id) }),
-      ]);
-      if (canFollowUpStep(step)) {
-        setFollowUpStepId(step.id);
-        setFollowUpsHidden(false);
-        setManualSelection({ kind: "explore", stepId: step.id, threadId: step.thread_id });
-        setFollowing(false);
-        setDetachedAtSeq(agent.timeline.lastSeq);
-      }
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      setAskError(
-        describeStudioError(error, {
-          phase: "ask",
-          projectId,
-          datasetId: datasetInfo.data?.datasetId ?? null,
-          checked,
-          sealed,
-        }),
-      );
-    } finally {
-      setPendingExplore(null);
-    }
-  };
-
-  const stopExploreAsk = () => {
-    askAbortRef.current?.abort();
-    setPendingExplore(null);
-    void queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) });
-  };
-
-  const handleErrorAction = (action: StudioErrorAction, source: "checks" | "ask" | "agent") => {
+  const handleErrorAction = (action: StudioErrorAction, source: "checks" | "agent") => {
     if (source === "checks") setChecksError(null);
-    else if (source === "ask") setAskError(null);
     else agent.clearError();
 
     if (action.kind === "choose_data") {
       openAddData("library");
     } else if (action.kind === "open_seal") {
       setSealOpen(true);
-    } else if (action.kind === "clear_parent") {
-      setFollowUpStepId(null);
     } else if (action.kind === "retry" && source === "checks" && lastAttemptedSelection) {
       void runChecksForSelection(lastAttemptedSelection);
     }
@@ -577,61 +430,32 @@ export function DataStudio({
   }
 
   const schemaColumns = schemaQuery.data?.columns ?? [];
-  const activeDatasetName =
-    checkingSelection?.datasetName ?? datasetInfo.data?.datasetName ?? datasetInfo.data?.filename ?? "Workspace table";
-  const activeVersionNum = checkingSelection?.versionNumber ?? datasetInfo.data?.versionNumber ?? null;
-  const datasetRailLabel =
-    activeVersionNum !== null ? `${activeDatasetName} · v${activeVersionNum}` : activeDatasetName;
-
   const selectedPhaseState = phaseStates.find((st) => st.key === activePhaseKey) ?? phaseStates[0];
   const selectedPhaseItem = dswProgress.data?.phases.find((item) => item.key === activePhaseKey) ?? null;
   const fallbackEmptyProgress = dswProgress.data ?? EMPTY_PROGRESS_FALLBACK;
-  const latestAgentPhaseMeta =
-    agent.timeline.latestAgentArtifact?.selection.kind === "phase"
-      ? PHASE_META_BY_KEY[agent.timeline.latestAgentArtifact.selection.phase]
-      : null;
+  const latestAgentPhaseMeta = agent.timeline.latestAgentArtifact
+    ? PHASE_META_BY_KEY[agent.timeline.latestAgentArtifact.selection.phase]
+    : null;
 
-  const followUpStep = followUpStepId ? (exploreStepById.get(followUpStepId) ?? null) : null;
-  const followUpChain = followUpStep ? (exploreChainById.get(followUpStep.id) ?? null) : null;
-  const followUpSuggestions = followUpStep ? buildFollowUpSuggestions(followUpStep, schemaColumns) : [];
-
-  const activeComposerError = composerTarget === "agent" ? agent.error : askError;
-  const activeComposerRunning = composerTarget === "agent" ? turnRunning || agent.busyAction : pendingExplore !== null;
-  const railDecision = !broken && !selectedExploreStep ? sheetController.dockedDecision : null;
+  const railDecision = !broken ? sheetController.dockedDecision : null;
+  const exploreHref = checked && !broken && loadedVersionId ? exploreUrl(projectId, loadedVersionId) : null;
 
   const composer = (
     <StudioComposer
-      target={composerTarget}
-      onTargetChange={setComposerTarget}
-      datasetLabel={datasetRailLabel}
-      selectedStepTitle={followUpStep ? stepTitle(followUpStep) : null}
-      selectedStepNumber={followUpChain?.number ?? null}
-      followUps={followUpSuggestions}
-      showFollowUps={Boolean(followUpStep) && !followUpsHidden && !broken && pendingExplore === null && canWrite}
-      onHideFollowUps={() => setFollowUpsHidden(true)}
-      running={activeComposerRunning}
-      canQueueWhileRunning={composerTarget === "agent" && turnRunning}
-      hasOpenDecision={composerTarget === "agent" && railDecision !== null}
+      running={turnRunning || agent.busyAction}
+      canQueueWhileRunning={turnRunning}
+      hasOpenDecision={railDecision !== null}
       reason={composerReason}
-      error={activeComposerError}
-      editRequest={editRequest}
-      onClearContext={() => setFollowUpStepId(null)}
-      onErrorAction={(action) => handleErrorAction(action, composerTarget === "agent" ? "agent" : "ask")}
+      error={agent.error}
+      onErrorAction={(action) => handleErrorAction(action, "agent")}
       onSubmit={(text) => {
-        if (composerTarget === "agent") {
-          if (openAsk) {
-            void agent.answerAsk(openAsk.callId, { response: "answer", answer: text });
-          } else {
-            void agent.sendText(text);
-          }
+        if (openAsk) {
+          void agent.answerAsk(openAsk.callId, { response: "answer", answer: text });
         } else {
-          void askExplore(text);
+          void agent.sendText(text);
         }
       }}
-      onStop={() => {
-        if (composerTarget === "agent") void agent.cancelTurn();
-        else stopExploreAsk();
-      }}
+      onStop={() => void agent.cancelTurn()}
     />
   );
 
@@ -749,31 +573,6 @@ export function DataStudio({
             </div>
           )}
 
-          {/* EXPLORE RESULT VIEW (Data Formulator — unchanged) */}
-          {studioPhase === "ready" && !broken && selectedExploreStep && selectedExploreChain && (
-            <StepResult
-              key={selectedExploreStep.id}
-              step={selectedExploreStep}
-              stepNumber={selectedExploreChain.number}
-              parentNumber={selectedExploreChain.parentNumber}
-              tabs={
-                <div className="flex items-center gap-2">
-                  <span className="rounded bg-sky-500/12 px-2 py-0.5 font-mono font-medium text-[11px] text-sky-700 dark:text-sky-300">
-                    Explore · {selectedExploreChain.number}
-                  </span>
-                  <span className="truncate text-muted-foreground text-xs">{selectedExploreChain.title}</span>
-                </div>
-              }
-              schemaColumns={schemaColumns}
-              canWrite={canWrite}
-              askDisabled={broken || pendingExplore !== null}
-              onAskSuggestion={(suggestion) => {
-                setComposerTarget("explore");
-                void askExplore(suggestion, { parentId: selectedExploreStep.id });
-              }}
-            />
-          )}
-
           {/* PHASES 02–09 & CHECKING: SHARED DATA SHEET */}
           {showSheetView && (
             <>
@@ -814,13 +613,13 @@ export function DataStudio({
             projectId={projectId}
             userId={userId}
             studioPhase={studioPhase}
-            items={mergedTimelineItems}
+            items={timelineItems}
             streaming={agent.timeline.streaming}
             turnStatus={agent.timeline.turnStatus}
             activeActor={agent.timeline.activeActor}
             streamStatus={agent.streamStatus}
             selection={effectiveSelection}
-            pendingExplore={pendingExplore}
+            exploreHref={exploreHref}
             canWrite={canWrite}
             busyAgentAction={agent.busyAction}
             submittingCallId={agent.submittingCallId}
@@ -830,16 +629,6 @@ export function DataStudio({
             onHoverPreview={sheetController.setHoverPreview}
             onStartAgent={() => void agent.startAgent()}
             onSelectPhaseCard={(phaseKey, sourceId) => handleSelectPhase(phaseKey, sourceId)}
-            onSelectExploreStep={handleSelectExploreStep}
-            onRetryExploreStep={(step) => {
-              setComposerTarget("explore");
-              void askExplore(step.question, { parentId: step.parent_step_id });
-            }}
-            onEditExploreStep={(step) => {
-              setComposerTarget("explore");
-              setFollowUpStepId(step.parent_step_id);
-              setEditRequest({ id: Date.now(), text: step.question });
-            }}
             onAnswerAsk={(callId, payload) => void agent.answerAsk(callId, payload)}
             onDecideApproval={(input) => void agent.decideApproval(input)}
             composer={composer}

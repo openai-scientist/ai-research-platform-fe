@@ -138,12 +138,20 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
       };
     }
 
+    case "SEALED_IN_SEVERAL":
+      return {
+        code,
+        title: "Sealed in several workspaces",
+        message,
+        actions: [{ kind: "choose_data", label: "Choose another version" }],
+      };
+
     case "PARENT_NOT_ANSWERED":
       return {
         code,
         title: "Cannot follow up on that step",
         message,
-        actions: [{ kind: "clear_parent", label: "Ask about workspace table" }],
+        actions: [{ kind: "clear_parent", label: "Ask about whole tables" }],
       };
 
     case "FORMULATOR_OFF":

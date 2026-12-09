@@ -9,6 +9,12 @@ describe("project sidebar sections", () => {
     const groups = getProjectSidebarItems("project");
     expect(groups.map((group) => group.label ?? "Overview")).toEqual(["Overview", "RESEARCH", "LIBRARY"]);
     expect(groups[1]?.id).toBe(PROJECT_RESEARCH_GROUP_ID);
+    expect(
+      groups[1]?.items.map((item) => ({ id: item.id, title: item.title, url: "url" in item ? item.url : null })),
+    ).toEqual([
+      { id: "project-experiments", title: "Research flow", url: "/projects/project/experiments" },
+      { id: "project-explore", title: "Explore", url: "/projects/project/explore" },
+    ]);
 
     const items = groups.flatMap((group) => group.items);
     expect(items.some((item) => item.id === "project-files")).toBe(true);

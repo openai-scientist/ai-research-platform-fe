@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { DataStep } from "@/lib/api/services/fetch-data-threads";
+import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 
 import {
   buildStepTree,
@@ -14,7 +14,7 @@ import {
   toCsv,
 } from "./thread-tree";
 
-const step = (id: string, parent: string | null = null): DataStep => ({
+const step = (id: string, parent: string | null = null): ExploreStep => ({
   id,
   thread_id: "t",
   parent_step_id: parent,
@@ -54,7 +54,7 @@ describe("buildStepTree", () => {
 describe("follow-up eligibility", () => {
   it("allows follow-ups only on ok steps and ignores error or missing steps", () => {
     const okStep = step("ok-1");
-    const errStep: DataStep = { ...step("err-1", "ok-1"), status: "error", message: "Timed out" };
+    const errStep: ExploreStep = { ...step("err-1", "ok-1"), status: "error", message: "Timed out" };
     expect(canFollowUpStep(okStep)).toBe(true);
     expect(canFollowUpStep(errStep)).toBe(false);
     expect(canFollowUpStep(null)).toBe(false);

@@ -1,0 +1,561 @@
+import { type ComponentType, createElement } from "react";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import type { ExploreSource, ExploreStep } from "@/lib/api/services/fetch-explore";
+import { ApiError } from "@/types/api";
+
+import { describeStudioError } from "../../workspaces/_components/data-studio/data-studio-errors";
+import { availableChartKinds, chartEncodingChips, planChart, withChartKind } from "./ask-chart-spec";
+import { ExploreComposer } from "./explore-composer";
+import {
+  buildExploreStarterQuestions,
+  buildRowsHiddenSuggestions,
+  buildThreadChain,
+  canSaveSourceSelection,
+  deriveExploreComposerReason,
+  filterExploreSources,
+  formatExploreContextLabel,
+  formatSourceDimensions,
+  formatSourceUnreadableReason,
+  formatStepRailSummary,
+  formatStepSubtitle,
+  formatThreadSourceMeta,
+  getSourceDisabledReason,
+  getSourceSealInfo,
+  isSourceSelectable,
+  MAX_EXPLORE_SOURCES,
+  resolveThreadSources,
+  stepExplanation,
+  stepTitle,
+  summarizeStepTables,
+  toggleSourceSelection,
+} from "./explore-model";
+import { ExploreSourcePickerList } from "./explore-source-picker";
+import { ExploreThreadRail } from "./explore-thread-rail";
+import { exploreUrl } from "./explore-url";
+import { StepResult } from "./step-result";
+import { columnMark } from "./thread-tree";
+
+function withQueryClient<P extends object>(type: ComponentType<P>, props: P) {
+  return createElement(QueryClientProvider, { client: new QueryClient() }, createElement(type, props));
+}
+
+const makeSource = (overrides: Partial<ExploreSource> = {}): ExploreSource => ({
+  dataset_id: "ds-1",
+  dataset_name: "UCI Wine",
+  version_id: "ver-1",
+  version_label: "v1",
+  rows: 178,
+  columns: 14,
+  source_kind: "upload",
+  readable: true,
+  reason: null,
+  sealed_in: [],
+  ...overrides,
+});
+
+const makeStep = (id: string, parentId: string | null = null, overrides: Partial<ExploreStep> = {}): ExploreStep => ({
+  id,
+  thread_id: "t1",
+  parent_step_id: parentId,
+  question: `Question ${id}`,
+  status: "ok",
+  message: null,
+  code: "df.head()",
+  rows: [
+    { cls: "1", avg: 10 },
+    { cls: "2", avg: 20 },
+  ],
+  row_count: 2,
+  columns: ["cls", "avg"],
+  chart: { chart_type: "Bar Chart", encodings: { x: "cls", y: "avg" }, config: {} },
+  refined_goal: null,
+  tables: [{ dataset_version_id: "ver-1", name: "UCI Wine", part: "all", rows_read: 178, with_outcome: false }],
+  df_version: "0.7.0",
+  created_at: "2026-01-01T00:00:00Z",
+  created_by: "u1",
+  ...overrides,
+});
+
+describe("source picker state, sealed, and unreadable rules", () => {
+  it("explains unreadable reasons and disables unreadable sources", () => {
+    const missing = makeSource({ version_id: "v-miss", readable: false, reason: "DATASET_FILE_MISSING" });
+    const localOnly = makeSource({ version_id: "v-loc", readable: false, reason: "PLATFORM_STORAGE_REQUIRED" });
+    const custom = makeSource({ version_id: "v-custom", readable: false, reason: "Corrupted header" });
+
+    expect(isSourceSelectable(missing)).toBe(false);
+    expect(getSourceDisabledReason(missing, [])).toContain("missing");
+    expect(formatSourceUnreadableReason(localOnly.reason)).toContain("platform-stored");
+    expect(formatSourceUnreadableReason(custom.reason)).toBe("Corrupted header");
+    expect(toggleSourceSelection([], missing)).toEqual([]);
+  });
+
+  it("handles unsealed, single-workspace sealed, and multi-workspace sealed sources", () => {
+    const unsealed = makeSource({ version_id: "v-open", sealed_in: [] });
+    const sealedOne = makeSource({
+      version_id: "v-one",
+      sealed_in: [{ workspace_id: "w-1", workspace_name: "Wine Main" }],
+    });
+    const sealedTwo = makeSource({
+      version_id: "v-two",
+      sealed_in: [
+        { workspace_id: "w-1", workspace_name: "Wine Main" },
+        { workspace_id: "w-2", workspace_name: "Wine Replication" },
+      ],
+    });
+
+    expect(getSourceSealInfo(unsealed)).toEqual({ kind: "unsealed" });
+    expect(isSourceSelectable(unsealed)).toBe(true);
+
+    const oneInfo = getSourceSealInfo(sealedOne);
+    expect(oneInfo.kind).toBe("sealed_one");
+    if (oneInfo.kind === "sealed_one") {
+      expect(oneInfo.badge).toBe("Sealed in Wine Main");
+      expect(oneInfo.explanation).toContain("exploration rows");
+      expect(oneInfo.explanation).toContain("recorded as a look");
+    }
+    expect(isSourceSelectable(sealedOne)).toBe(true);
+    expect(getSourceDisabledReason(sealedOne, [])).toBeNull();
+
+    const twoInfo = getSourceSealInfo(sealedTwo);
+    expect(twoInfo.kind).toBe("sealed_several");
+    if (twoInfo.kind === "sealed_several") {
+      expect(twoInfo.badge).toBe("Sealed in 2 workspaces");
+      expect(twoInfo.explanation).toContain("Wine Main, Wine Replication");
+    }
+    expect(isSourceSelectable(sealedTwo)).toBe(false);
+    expect(getSourceDisabledReason(sealedTwo, [])).toContain("Wine Main, Wine Replication");
+    expect(toggleSourceSelection([], sealedTwo)).toEqual([]);
+  });
+
+  it("enforces the 1 to 5 dataset version limit and allows unchecking already-selected items", () => {
+    const fiveSources = Array.from({ length: 6 }, (_, i) =>
+      makeSource({ version_id: `v-${i + 1}`, dataset_name: `Dataset ${i + 1}` }),
+    );
+    const fiveIds = fiveSources.slice(0, MAX_EXPLORE_SOURCES).map((s) => s.version_id);
+
+    expect(getSourceDisabledReason(fiveSources[5], fiveIds)).toContain("up to 5");
+    expect(toggleSourceSelection(fiveIds, fiveSources[5])).toEqual(fiveIds);
+    expect(toggleSourceSelection(fiveIds, fiveSources[0])).toEqual(fiveIds.slice(1));
+
+    expect(canSaveSourceSelection([], fiveSources).ok).toBe(false);
+    expect(canSaveSourceSelection(fiveIds, fiveSources)).toEqual({ ok: true, reason: null });
+    expect(canSaveSourceSelection([...fiveIds, "v-6"], fiveSources).ok).toBe(false);
+  });
+
+  it("filters sources by dataset name, version label, source kind, and sealed workspace name", () => {
+    const sources = [
+      makeSource({ dataset_name: "Credit Risk", version_id: "v1", version_label: "v3", source_kind: "upload" }),
+      makeSource({
+        dataset_name: "Hospital Visits",
+        version_id: "v2",
+        version_label: "v1",
+        source_kind: "connection",
+        sealed_in: [{ workspace_id: "w1", workspace_name: "Clinical Trial" }],
+      }),
+    ];
+
+    expect(filterExploreSources(sources, "")).toHaveLength(2);
+    expect(filterExploreSources(sources, "credit").map((s) => s.version_id)).toEqual(["v1"]);
+    expect(filterExploreSources(sources, "v3").map((s) => s.version_id)).toEqual(["v1"]);
+    expect(filterExploreSources(sources, "clinical").map((s) => s.version_id)).toEqual(["v2"]);
+    expect(filterExploreSources(sources, "connection").map((s) => s.version_id)).toEqual(["v2"]);
+  });
+
+  it("resolves thread sources in order and preserves missing version placeholders", () => {
+    const s1 = makeSource({ version_id: "v1" });
+    expect(resolveThreadSources(["v1", "v-gone"], [s1])).toEqual([
+      { versionId: "v1", source: s1 },
+      { versionId: "v-gone", source: null },
+    ]);
+  });
+});
+
+describe("thread source labels and composer context chip", () => {
+  it("formats dimensions, rail source metadata, and exploration part when sealed", () => {
+    expect(formatSourceDimensions({ rows: 1200, columns: 8 })).toBe("1,200 × 8");
+    expect(formatSourceDimensions({ rows: 1, columns: null })).toBe("1 row");
+    expect(formatSourceDimensions({ rows: null, columns: 5 })).toBe("5 cols");
+
+    expect(formatThreadSourceMeta(makeSource({ version_label: "v2", rows: 1200, sealed_in: [] }))).toBe(
+      "v2 · 1,200 rows",
+    );
+    expect(
+      formatThreadSourceMeta(
+        makeSource({
+          version_label: "v2",
+          rows: 1200,
+          sealed_in: [{ workspace_id: "w1", workspace_name: "Study 1" }],
+        }),
+      ),
+    ).toBe("v2 · 1,200 rows · exploration part");
+  });
+
+  it("formats the composer context chip for selected step, 1 dataset, or multiple datasets", () => {
+    const s1 = makeSource({ dataset_name: "UCI Wine" });
+    const s2 = makeSource({ dataset_name: "Grape Harvest", version_id: "ver-2" });
+
+    expect(formatExploreContextLabel([s1, s2], "Mean alcohol by class")).toBe("Mean alcohol by class");
+    expect(formatExploreContextLabel([], null)).toBe("No datasets selected");
+    expect(formatExploreContextLabel([s1], null)).toBe("UCI Wine · whole table");
+    expect(formatExploreContextLabel([s1, s2], null)).toBe("2 datasets · whole tables");
+  });
+
+  it("builds Explore URLs with optional pre-selected dataset version", () => {
+    expect(exploreUrl("proj-1")).toBe("/projects/proj-1/explore");
+    expect(exploreUrl("proj-1", "ver-42")).toBe("/projects/proj-1/explore?version=ver-42");
+  });
+});
+
+describe("starter questions built from chosen datasets' column names", () => {
+  it("returns 3 column-aware questions for a single dataset", () => {
+    const questions = buildExploreStarterQuestions([
+      { datasetName: "Sales", columns: ["id", "region", "revenue", "profit"] },
+    ]);
+    expect(questions).toHaveLength(3);
+    expect(questions[0]).toBe("How many rows are in each region?");
+    expect(questions[1]).toBe("Compare revenue across region");
+    expect(questions[2]).toBe("Plot the distribution of profit by region");
+  });
+
+  it("uses shared join keys when multiple datasets share a column", () => {
+    const questions = buildExploreStarterQuestions([
+      { datasetName: "Patients", columns: ["patient_id", "age", "ward"] },
+      { datasetName: "Labs", columns: ["patient_id", "glucose", "collected_at"] },
+    ]);
+    expect(questions).toHaveLength(3);
+    expect(questions[0]).toContain("joined on patient_id");
+    expect(questions[1]).toContain("age");
+    expect(questions[1]).toContain("patient_id");
+    expect(questions[2]).toContain("glucose");
+  });
+
+  it("handles multiple datasets without shared columns and fallback when columns are empty", () => {
+    const disjoint = buildExploreStarterQuestions([
+      { datasetName: "Orders", columns: ["order_total", "channel"] },
+      { datasetName: "Weather", columns: ["temp_c", "city"] },
+    ]);
+    expect(disjoint).toHaveLength(3);
+    expect(disjoint[0]).toContain("order_total");
+    expect(disjoint[0]).toContain("temp_c");
+
+    const noCols = buildExploreStarterQuestions([{ datasetName: "Mystery", columns: [] }]);
+    expect(noCols).toHaveLength(3);
+    expect(noCols[0]).toContain("Mystery");
+
+    const none = buildExploreStarterQuestions([]);
+    expect(none).toHaveLength(3);
+  });
+});
+
+describe("step helpers, thread chain, and composer reasons", () => {
+  it("numbers steps chronologically, resolves titles and takeaways, and summarizes multi-table reads", () => {
+    const steps = [
+      makeStep("s1", null, { question: "How many wines per class?" }),
+      makeStep("s2", "s1", {
+        question: "Average alcohol per class",
+        explanation: "Class 1 averages 13.7% alcohol.",
+        refined_goal: { title: "Mean alcohol by class", goal: "Group by class." },
+      }),
+    ];
+    const chain = buildThreadChain(steps);
+    expect(chain.map((item) => [item.number, item.parentNumber])).toEqual([
+      ["Q1", null],
+      ["Q2", "Q1"],
+    ]);
+    expect(chain[1].title).toBe("Mean alcohol by class");
+    expect(chain[1].takeaway).toBe("Class 1 averages 13.7% alcohol.");
+    expect(chain[1].narration).toBeNull();
+    expect(stepExplanation(steps[1])).toBe("Class 1 averages 13.7% alcohol.");
+    expect(stepTitle(makeStep("c", null))).toBe("avg by cls");
+    expect(stepTitle(makeStep("d", null, { chart: null, columns: ["cls", "avg"] }))).toBe("Table · cls, avg");
+
+    const multi = summarizeStepTables({
+      tables: [
+        { dataset_version_id: "v1", name: "Wine", part: "all", rows_read: 178, with_outcome: false },
+        { dataset_version_id: "v2", name: "Sealed", part: "exploration", rows_read: 120, with_outcome: true },
+      ],
+    });
+    expect(multi).toEqual({ part: "exploration", anyExploration: true, totalRowsRead: 298, tableCount: 2 });
+    expect(
+      formatStepSubtitle({
+        stepNumber: "Q2",
+        parentNumber: "Q1",
+        part: multi.part,
+        rowsRead: multi.totalRowsRead,
+        tableCount: multi.tableCount,
+      }),
+    ).toBe("Q2 · follows up Q1 · exploration part · 298 rows read across 2 tables");
+
+    expect(formatStepRailSummary(makeStep("h1", null, { rows: [], rows_hidden: true, row_count: 178 }))).toBe(
+      "178 rows · table hidden",
+    );
+    expect(
+      buildRowsHiddenSuggestions(
+        [
+          { name: "class", type: "text" },
+          { name: "alcohol", type: "number" },
+        ],
+        ["class", "alcohol"],
+      ),
+    ).toEqual(["Summarise each column", "Group by class", "Plot the distribution of alcohol"]);
+  });
+
+  it("derives composer blocking reasons for read-only, empty, multi-sealed, unreadable, and FORMULATOR_OFF", () => {
+    expect(
+      deriveExploreComposerReason({
+        canAsk: false,
+        selectedCount: 1,
+        hasUnreadableSelected: false,
+        hasMultiSealedSelected: false,
+        formulatorUnavailable: false,
+      }),
+    ).toEqual({ text: "You have read-only access and cannot ask questions.", tone: "muted" });
+
+    expect(
+      deriveExploreComposerReason({
+        canAsk: true,
+        selectedCount: 1,
+        hasUnreadableSelected: false,
+        hasMultiSealedSelected: false,
+        formulatorUnavailable: true,
+      }),
+    ).toEqual({ text: "Data Formulator is not available on this server.", tone: "error" });
+
+    expect(
+      deriveExploreComposerReason({
+        canAsk: true,
+        selectedCount: 0,
+        hasUnreadableSelected: false,
+        hasMultiSealedSelected: false,
+        formulatorUnavailable: false,
+      }),
+    ).toEqual({ text: "Choose at least one dataset version to start asking.", tone: "muted" });
+
+    expect(
+      deriveExploreComposerReason({
+        canAsk: true,
+        selectedCount: 2,
+        hasUnreadableSelected: false,
+        hasMultiSealedSelected: false,
+        formulatorUnavailable: false,
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps chart helper and column mark utilities working", () => {
+    const plan = planChart(
+      { chart_type: "Bar Chart", encodings: { x: "cls", y: { field: "avg" } } },
+      ["cls", "avg"],
+      [{ cls: "1", avg: 10 }],
+    );
+    expect(plan).not.toBeNull();
+    if (plan) {
+      expect(availableChartKinds(plan)).toEqual(["bar", "dot", "line"]);
+      expect(withChartKind(plan, "dot").kind).toBe("dot");
+    }
+    expect(chartEncodingChips({ encodings: { x: "cls", y: { field: "avg" } } })).toEqual([
+      { channel: "x", field: "cls" },
+      { channel: "y", field: "avg" },
+    ]);
+    expect(columnMark("n", [{ n: 1 }, { n: 2 }])).toBe("#");
+  });
+});
+
+describe("Explore UI rendering", () => {
+  it("renders ExploreSourcePickerList with sealed badge, multi-sealed disabled reason, and Upload again link", () => {
+    const sources: ExploreSource[] = [
+      makeSource({
+        version_id: "v-ok",
+        dataset_name: "Wine Sealed",
+        rows: 178,
+        columns: 14,
+        sealed_in: [{ workspace_id: "w1", workspace_name: "Study A" }],
+      }),
+      makeSource({
+        version_id: "v-multi",
+        dataset_name: "Shared Data",
+        sealed_in: [
+          { workspace_id: "w1", workspace_name: "Study A" },
+          { workspace_id: "w2", workspace_name: "Study B" },
+        ],
+      }),
+      makeSource({
+        version_id: "v-missing",
+        dataset_id: "ds-9",
+        dataset_name: "Missing File",
+        readable: false,
+        reason: "DATASET_FILE_MISSING",
+      }),
+    ];
+
+    const html = renderToStaticMarkup(
+      createElement(ExploreSourcePickerList, {
+        projectId: "proj-1",
+        sources,
+        loading: false,
+        selectedVersionIds: ["v-ok"],
+        onChange: () => undefined,
+      }),
+    );
+
+    expect(html).toContain("Sealed in Study A");
+    expect(html).toContain("recorded as a look");
+    expect(html).toContain("Sealed in 2 workspaces");
+    expect(html).toContain("Study A, Study B");
+    expect(html).toContain("Unreadable");
+    expect(html).toContain("Upload again");
+    expect(html).toContain("/projects/proj-1/datasets/ds-9");
+  });
+
+  it("renders ExploreComposer with multi-dataset context chip, read-only reason, and FORMULATOR_OFF alert", () => {
+    const readOnlyHtml = renderToStaticMarkup(
+      createElement(ExploreComposer, {
+        contextLabel: "2 datasets · whole tables",
+        hasSelectedStep: false,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
+        running: false,
+        reason: { text: "You have read-only access and cannot ask questions.", tone: "muted" },
+        error: null,
+        onClearContext: () => undefined,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(readOnlyHtml).toContain("You have read-only access and cannot ask questions.");
+
+    const err = describeStudioError(new ApiError(503, "FORMULATOR_OFF", "Data Formulator has no model configured."), {
+      phase: "ask",
+      projectId: "proj-1",
+    });
+    const activeHtml = renderToStaticMarkup(
+      createElement(ExploreComposer, {
+        contextLabel: "2 datasets · whole tables",
+        hasSelectedStep: false,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
+        running: false,
+        reason: null,
+        error: err,
+        onClearContext: () => undefined,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(activeHtml).toContain("FORMULATOR_OFF");
+    expect(activeHtml).toContain("Data Formulator has no model configured.");
+  });
+
+  it("renders ExploreThreadRail with source list, result thumbnail card, and Add data button", () => {
+    const src = makeSource({
+      version_id: "ver-1",
+      dataset_name: "UCI Wine",
+      version_label: "v2",
+      rows: 178,
+      sealed_in: [{ workspace_id: "w1", workspace_name: "Wine Study" }],
+    });
+    const step = makeStep("s1", null, {
+      question: "Average alcohol by class",
+      tables: [
+        { dataset_version_id: "ver-1", name: "UCI Wine", part: "exploration", rows_read: 142, with_outcome: true },
+      ],
+    });
+
+    const html = renderToStaticMarkup(
+      withQueryClient(ExploreThreadRail, {
+        projectId: "proj-1",
+        userId: "u1",
+        resolvedSources: [{ versionId: "ver-1", source: src }],
+        threads: [
+          {
+            id: "t1",
+            title: "Alcohol analysis",
+            created_at: "2026-12-09T10:00:00Z",
+            created_by: "u1",
+            step_count: 1,
+            last_step_at: "2026-12-09T10:01:00Z",
+            dataset_version_ids: ["ver-1"],
+          },
+        ],
+        threadId: "t1",
+        steps: [step],
+        loading: false,
+        canAsk: true,
+        selectedStepId: "s1",
+        pending: null,
+        busy: false,
+        onOpenAddData: () => undefined,
+        onSelectSource: () => undefined,
+        onSelectThread: () => undefined,
+        onNewThread: () => undefined,
+        onRenameThread: async () => undefined,
+        onDeleteThread: async () => undefined,
+        onSelectStep: () => undefined,
+        onRetryStep: () => undefined,
+        composer: null,
+      }),
+    );
+
+    expect(html).toContain("Alcohol analysis");
+    expect(html).toContain("UCI Wine");
+    expect(html).toContain("v2 · 178 rows · exploration part");
+    expect(html).toContain("Add data");
+    expect(html).toContain("Average alcohol by class");
+  });
+
+  it("renders StepResult with explanation, encoding shelf, and rows_hidden notice", () => {
+    const hiddenStep = makeStep("s-hidden", null, {
+      question: "Show the whole dataset",
+      message: "This answer is the table itself; ask for a summary, a grouping or a chart.",
+      code: "df",
+      rows: [],
+      rows_hidden: true,
+      row_count: 178,
+      columns: ["class", "alcohol"],
+      chart: null,
+    });
+    const hiddenHtml = renderToStaticMarkup(
+      createElement(StepResult, {
+        step: hiddenStep,
+        stepNumber: "Q1",
+        parentNumber: null,
+        tabs: null,
+        schemaColumns: [
+          { name: "class", type: "text" },
+          { name: "alcohol", type: "number" },
+        ],
+        canWrite: true,
+        onAskSuggestion: () => undefined,
+      }),
+    );
+    expect(hiddenHtml).toContain("178 rows · table hidden");
+    expect(hiddenHtml).toContain("Summarise each column");
+    expect(hiddenHtml).not.toContain("<table");
+
+    const chartStep = makeStep("s-chart", null, {
+      explanation: "Class 1 has the highest average alcohol.",
+    });
+    const chartHtml = renderToStaticMarkup(
+      createElement(StepResult, {
+        step: chartStep,
+        stepNumber: "Q1",
+        parentNumber: null,
+        tabs: null,
+      }),
+    );
+    expect(chartHtml).toContain("Explanation");
+    expect(chartHtml).toContain("Class 1 has the highest average alcohol.");
+    expect(chartHtml).toContain("Chart encoding controls");
+    expect(chartHtml).toContain("PNG");
+  });
+});

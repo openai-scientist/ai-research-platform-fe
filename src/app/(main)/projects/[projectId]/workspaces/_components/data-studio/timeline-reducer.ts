@@ -7,7 +7,6 @@ import type {
   StudyRecordItem,
 } from "@/lib/api/services/dsw";
 import { isAgentMode, parseAskOptions } from "@/lib/api/services/dsw";
-import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 
 import type { ComposerReason, StudioPhase } from "./studio-model";
 import {
@@ -18,7 +17,7 @@ import {
 } from "./workflow/phase-status";
 import type { CatalogueCandidate, ChooseArtifactsState, DerivedPhaseState, WorkflowPhaseKey } from "./workflow/types";
 
-export type TimelineActor = "steward" | "agent" | "critic" | "formulator" | "you";
+export type TimelineActor = "steward" | "agent" | "critic" | "you";
 
 export type AgentTurnStatus =
   | "idle"
@@ -30,11 +29,7 @@ export type AgentTurnStatus =
   | "failed"
   | "done";
 
-export type ComposerTarget = "agent" | "explore";
-
-export type CanvasSelection =
-  | { kind: "phase"; phase: WorkflowPhaseKey; sourceId?: string }
-  | { kind: "explore"; stepId: string; threadId: string };
+export type CanvasSelection = { kind: "phase"; phase: WorkflowPhaseKey; sourceId?: string };
 
 export interface ApprovalPreviewMetric {
   label: string;
@@ -60,7 +55,7 @@ export interface TimelineItemBase {
 export interface UserMessageItem extends TimelineItemBase {
   kind: "user_message";
   text: string;
-  tag: "to the agent" | "Explore";
+  tag: "to the agent";
   queued?: boolean;
 }
 
@@ -143,13 +138,6 @@ export interface CriticCardItem extends TimelineItemBase {
   artifactPhase: WorkflowPhaseKey;
 }
 
-export interface ExploreResultItem extends TimelineItemBase {
-  kind: "explore_result";
-  step: DataStep;
-  stepNumber: string;
-  parentNumber: string | null;
-}
-
 export type TimelineItem =
   | UserMessageItem
   | AgentMessageItem
@@ -158,8 +146,7 @@ export type TimelineItem =
   | ApprovalRequestItem
   | DecisionNoteItem
   | SystemJobItem
-  | CriticCardItem
-  | ExploreResultItem;
+  | CriticCardItem;
 
 export interface StreamingBuffer {
   turnId: string;
@@ -1723,88 +1710,14 @@ export function reduceAgentDelta(state: TimelineState, delta: AgentDeltaEvent): 
   };
 }
 
-/** Interleaves Study Record timeline items with Data Formulator Explore steps by `created_at` timestamp. */
-export function mergeTimelineWithExplore(
-  recordItems: readonly TimelineItem[],
-  exploreSteps: readonly DataStep[],
-): TimelineItem[] {
-  const sortedRecords = [...recordItems].sort((a, b) => a.seq - b.seq);
-  if (exploreSteps.length === 0) return sortedRecords;
-
-  const sortedSteps = [...exploreSteps].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-  const numberById = new Map<string, string>();
-  sortedSteps.forEach((step, idx) => {
-    numberById.set(step.id, `Q${idx + 1}`);
-  });
-
-  const exploreItems: TimelineItem[] = [];
-  sortedSteps.forEach((step, idx) => {
-    const number = numberById.get(step.id) ?? `Q${idx + 1}`;
-    const parentNumber = step.parent_step_id ? (numberById.get(step.parent_step_id) ?? null) : null;
-    exploreItems.push({
-      id: `explore-q-${step.id}`,
-      seq: -100000 + idx * 2,
-      createdAt: step.created_at,
-      actor: "you",
-      kind: "user_message",
-      text: step.question,
-      tag: "Explore",
-    });
-    exploreItems.push({
-      id: `explore-r-${step.id}`,
-      seq: -100000 + idx * 2 + 1,
-      createdAt: step.created_at,
-      actor: "formulator",
-      kind: "explore_result",
-      step,
-      stepNumber: number,
-      parentNumber,
-    });
-  });
-
-  type Tagged = { item: TimelineItem; ts: number; order: number; seq: number };
-  let lastRecordTime = 0;
-  const orderedRecords = sortedRecords.map((item, idx) => {
-    const createdAt = Date.parse(item.createdAt);
-    const recordTime = Number.isFinite(createdAt) ? Math.max(lastRecordTime, createdAt) : lastRecordTime;
-    lastRecordTime = recordTime;
-    return { item, ts: recordTime, order: idx, seq: item.seq };
-  });
-  const merged: Tagged[] = [
-    ...orderedRecords,
-    ...exploreItems.map((item, idx) => ({
-      item,
-      ts: Number.isFinite(Date.parse(item.createdAt)) ? Date.parse(item.createdAt) : 0,
-      order: sortedRecords.length + idx,
-      seq: item.seq,
-    })),
-  ];
-
-  merged.sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.seq !== b.seq ? a.seq - b.seq : a.order - b.order));
-  return merged.map((entry) => entry.item);
-}
-
 export function selectionsEqual(a: CanvasSelection | null, b: CanvasSelection | null): boolean {
   if (a === b) return true;
-  if (!a || !b || a.kind !== b.kind) return false;
-  if (a.kind === "explore" && b.kind === "explore") {
-    return a.stepId === b.stepId;
-  }
-  if (a.kind === "phase" && b.kind === "phase") {
-    return a.phase === b.phase && (a.sourceId ?? null) === (b.sourceId ?? null);
-  }
-  return false;
+  if (!a || !b) return false;
+  return a.phase === b.phase && (a.sourceId ?? null) === (b.sourceId ?? null);
 }
 
 function selectionMatchesTarget(manual: CanvasSelection, target: CanvasSelection): boolean {
-  if (manual.kind !== target.kind) return false;
-  if (manual.kind === "explore" && target.kind === "explore") {
-    return manual.stepId === target.stepId;
-  }
-  if (manual.kind === "phase" && target.kind === "phase") {
-    return manual.phase === target.phase && (manual.sourceId === undefined || manual.sourceId === target.sourceId);
-  }
-  return false;
+  return manual.phase === target.phase && (manual.sourceId === undefined || manual.sourceId === target.sourceId);
 }
 
 export interface HeaderPhaseSummary {
@@ -1842,16 +1755,13 @@ export function deriveHeaderPhaseSummary(progress: DataProgressResponse | null |
   };
 }
 
-/** Finds the latest clickable artifact across the merged timeline (agent tool/critic card or Explore ok step). */
+/** Finds the latest clickable artifact across the workspace timeline. */
 export function findLatestCanvasSelection(
-  mergedItems: readonly TimelineItem[],
+  items: readonly TimelineItem[],
   progress: DataProgressResponse | undefined,
 ): CanvasSelection {
-  for (let i = mergedItems.length - 1; i >= 0; i -= 1) {
-    const item = mergedItems[i];
-    if (item.kind === "explore_result" && item.step.status === "ok") {
-      return { kind: "explore", stepId: item.step.id, threadId: item.step.thread_id };
-    }
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i];
     if (item.kind === "tool_card" && item.clickable && item.artifactPhase) {
       return { kind: "phase", phase: item.artifactPhase, sourceId: item.id };
     }
@@ -1906,7 +1816,6 @@ export function deriveUnifiedStudioStatus(input: {
   broken: boolean;
   turnStatus: AgentTurnStatus;
   hasPendingApproval: boolean;
-  exploreWorking: boolean;
   allPhasesDone: boolean;
 }): UnifiedStudioStatus {
   if (input.broken) {
@@ -1918,7 +1827,7 @@ export function deriveUnifiedStudioStatus(input: {
   if (input.turnStatus === "starting") {
     return { kind: "starting", label: "Starting", pulse: true };
   }
-  if (input.turnStatus === "working" || input.exploreWorking) {
+  if (input.turnStatus === "working") {
     return { kind: "working", label: "Agent working", pulse: true };
   }
   if (input.phase === "checking") {
@@ -1939,17 +1848,15 @@ export function deriveUnifiedStudioStatus(input: {
   return { kind: "ready", label: "Ready", pulse: false };
 }
 
-/** Returns at most one blocking reason for the dual-target composer. */
+/** Returns at most one blocking reason for the workspace data agent composer. */
 export function deriveUnifiedComposerReason(input: {
   phase: StudioPhase;
   broken: boolean;
   canWrite: boolean;
-  target: ComposerTarget;
   hasPendingApproval: boolean;
   /** True when the open approval is an `ask_researcher` question (free-text answer allowed in composer). */
   hasOpenAskQuestion?: boolean;
   agentModelUnavailable: boolean;
-  formulatorUnavailable: boolean;
 }): ComposerReason | null {
   if (input.phase === "checking") {
     return { text: "Checks are running · opens in a moment.", tone: "working" };
@@ -1960,18 +1867,11 @@ export function deriveUnifiedComposerReason(input: {
   if (!input.canWrite) {
     return { text: "You have read-only access.", tone: "muted" };
   }
-  if (input.target === "explore" && input.phase === "empty") {
-    return { text: "Add data first.", tone: "muted" };
+  if (input.hasPendingApproval && !input.hasOpenAskQuestion) {
+    return { text: "The data agent is waiting for your answer above.", tone: "muted" };
   }
-  if (input.target === "agent") {
-    if (input.hasPendingApproval && !input.hasOpenAskQuestion) {
-      return { text: "The data agent is waiting for your answer above.", tone: "muted" };
-    }
-    if (input.agentModelUnavailable) {
-      return { text: "No agent model is configured on this server.", tone: "error" };
-    }
-  } else if (input.formulatorUnavailable) {
-    return { text: "Data Formulator is not configured on this server.", tone: "error" };
+  if (input.agentModelUnavailable) {
+    return { text: "No agent model is configured on this server.", tone: "error" };
   }
   return null;
 }

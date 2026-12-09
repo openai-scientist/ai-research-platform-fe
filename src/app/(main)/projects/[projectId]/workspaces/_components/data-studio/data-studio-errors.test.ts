@@ -5,15 +5,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { matchWorkspaceDatasetVersion } from "@/hooks/use-data-studio";
-import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 import { ApiError } from "@/types/api";
 
 import { describeStudioError } from "./data-studio-errors";
 import { PhaseChipPopover } from "./phase-chip-popover";
-import { StepResult } from "./step-result";
 import { StudioComposer } from "./studio-composer";
-import { mergeTimelineWithExplore, type SystemJobItem } from "./timeline-reducer";
+import type { SystemJobItem } from "./timeline-reducer";
 import { ChoosePhase } from "./workflow/phase-0-choose";
 import { deriveAllPhaseStatuses } from "./workflow/phase-status";
 import { WorkspaceTimeline } from "./workspace-timeline";
@@ -80,7 +78,15 @@ describe("describeStudioError", () => {
       new ApiError(409, "PARENT_NOT_ANSWERED", "A follow-up needs a parent step that was answered"),
       { phase: "ask", projectId: "p1" },
     );
-    expect(parentErr.actions).toEqual([{ kind: "clear_parent", label: "Ask about workspace table" }]);
+    expect(parentErr.actions).toEqual([{ kind: "clear_parent", label: "Ask about whole tables" }]);
+
+    const sealedSeveral = describeStudioError(
+      new ApiError(409, "SEALED_IN_SEVERAL", "Sealed in Workspace A, Workspace B"),
+      { phase: "ask", projectId: "p1" },
+    );
+    expect(sealedSeveral.code).toBe("SEALED_IN_SEVERAL");
+    expect(sealedSeveral.message).toBe("Sealed in Workspace A, Workspace B");
+    expect(sealedSeveral.actions).toEqual([{ kind: "choose_data", label: "Choose another version" }]);
 
     const off = describeStudioError(
       new ApiError(503, "FORMULATOR_OFF", "Data Formulator has no model on this server."),
@@ -182,7 +188,7 @@ describe("matchWorkspaceDatasetVersion", () => {
 });
 
 describe("Data studio UI rendering", () => {
-  it("renders WorkspaceTimeline with Start the data agent CTA when ready and empty, and interleaved Explore steps", () => {
+  it("renders WorkspaceTimeline with Start the data agent CTA and link to Project Explore", () => {
     const startHtml = renderToStaticMarkup(
       withQueryClient(WorkspaceTimeline, {
         projectId: "proj-1",
@@ -194,7 +200,7 @@ describe("Data studio UI rendering", () => {
         activeActor: null,
         streamStatus: "live",
         selection: { kind: "phase", phase: "intake" },
-        pendingExplore: null,
+        exploreHref: "/projects/proj-1/explore?version=ver-1",
         canWrite: true,
         busyAgentAction: false,
         submittingCallId: null,
@@ -202,256 +208,50 @@ describe("Data studio UI rendering", () => {
         hasAgentActivity: false,
         onStartAgent: () => undefined,
         onSelectPhaseCard: () => undefined,
-        onSelectExploreStep: () => undefined,
-        onRetryExploreStep: () => undefined,
         onAnswerAsk: () => undefined,
         onDecideApproval: () => undefined,
         composer: null,
       }),
     );
     expect(startHtml).toContain("Start the data agent");
-
-    const baseStep = (id: string, status: "ok" | "error" = "ok", overrides: Partial<DataStep> = {}): DataStep => ({
-      id,
-      thread_id: "t1",
-      parent_step_id: null,
-      question: `Question ${id}`,
-      status,
-      message: status === "error" ? "Column foo does not exist" : null,
-      code: "df.head()",
-      rows: [{ a: "1", b: 12 }],
-      row_count: 12,
-      columns: ["a", "b"],
-      chart: null,
-      refined_goal: null,
-      part: "exploration",
-      rows_read: 800,
-      with_outcome: true,
-      label: "khám phá",
-      df_version: "0.7.0",
-      created_at: "2026-01-01T00:00:00Z",
-      created_by: "u",
-      ...overrides,
-    });
-    const merged = mergeTimelineWithExplore(
-      [],
-      [
-        baseStep("s1", "ok"),
-        baseStep("s2", "ok", { rows: [], rows_hidden: true, row_count: 178 }),
-        baseStep("s3", "error"),
-      ],
-    );
-
-    const html = renderToStaticMarkup(
-      withQueryClient(WorkspaceTimeline, {
-        projectId: "proj-1",
-        userId: "u1",
-        studioPhase: "ready",
-        items: merged,
-        streaming: { turnId: "t1", actor: "agent", text: "Checking columns…", createdAt: "2026-01-01T00:00:05Z" },
-        turnStatus: "working",
-        activeActor: "agent",
-        streamStatus: "live",
-        selection: { kind: "explore", stepId: "s1", threadId: "t1" },
-        pendingExplore: { parentId: null, question: "Group by age" },
-        canWrite: true,
-        busyAgentAction: false,
-        submittingCallId: null,
-        allPhasesDone: false,
-        hasAgentActivity: true,
-        onStartAgent: () => undefined,
-        onSelectPhaseCard: () => undefined,
-        onSelectExploreStep: () => undefined,
-        onRetryExploreStep: () => undefined,
-        onEditExploreStep: () => undefined,
-        onAnswerAsk: () => undefined,
-        onDecideApproval: () => undefined,
-        composer: null,
-      }),
-    );
-
-    expect(html).toContain("Data agent");
-    expect(html).toContain("Table · a, b");
-    expect(html).toContain("12 rows × 2 cols");
-    expect(html).toContain("178 rows · table hidden");
-    expect(html).toContain("Column foo does not exist");
-    expect(html).toContain("Retry");
-    expect(html).toContain("Edit");
-    expect(html).toContain("Checking columns…");
-    expect(html).toContain("Reading the columns…");
+    expect(startHtml).toContain("Ask about this data in Explore →");
+    expect(startHtml).toContain("/projects/proj-1/explore?version=ver-1");
   });
 
-  it("renders StudioComposer with dual target switch, one blocked reason, or context chip + inline error alert", () => {
+  it("renders agent-only StudioComposer without Explore target switch", () => {
     const blockedHtml = renderToStaticMarkup(
       createElement(StudioComposer, {
-        target: "agent",
-        onTargetChange: () => undefined,
-        datasetLabel: "UCI Wine",
-        selectedStepTitle: null,
-        selectedStepNumber: null,
-        followUps: [],
-        showFollowUps: false,
-        onHideFollowUps: () => undefined,
         running: false,
-        reason: { text: "Add data first.", tone: "muted" },
+        reason: { text: "You have read-only access.", tone: "muted" },
         error: null,
-        onClearContext: () => undefined,
         onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),
     );
-    expect(blockedHtml).toContain("Data agent");
-    expect(blockedHtml).toContain("Explore");
-    expect(blockedHtml.match(/Add data first\./g)).toHaveLength(1);
+    expect(blockedHtml).not.toContain("Who to ask");
+    expect(blockedHtml.match(/You have read-only access\./g)).toHaveLength(1);
 
     const err = describeStudioError(
-      new ApiError(503, "FORMULATOR_OFF", "Data Formulator is not available on this server."),
-      { phase: "ask", projectId: "p1" },
+      new ApiError(503, "AGENT_UNAVAILABLE", "No agent model configured on this server."),
+      {
+        phase: "agent",
+        projectId: "p1",
+      },
     );
     const errorHtml = renderToStaticMarkup(
       createElement(StudioComposer, {
-        target: "explore",
-        onTargetChange: () => undefined,
-        datasetLabel: "UCI Wine",
-        selectedStepTitle: "Wines per class",
-        selectedStepNumber: "Q1",
-        followUps: ["Sort this from high to low"],
-        showFollowUps: true,
-        onHideFollowUps: () => undefined,
         running: false,
         reason: null,
         error: err,
-        onClearContext: () => undefined,
         onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),
     );
-    expect(errorHtml).toContain("FORMULATOR_OFF");
-    expect(errorHtml).toContain("Data Formulator is not available on this server.");
+    expect(errorHtml).toContain("AGENT_UNAVAILABLE");
+    expect(errorHtml).toContain("No agent model configured on this server.");
     expect(errorHtml).toContain("Check again");
-  });
-
-  it("renders StepResult rows_hidden notice and follow-up suggestions in place of the table", () => {
-    const hiddenStep: DataStep = {
-      id: "s-hidden",
-      thread_id: "t1",
-      parent_step_id: null,
-      question: "Show the whole dataset",
-      status: "ok",
-      message: "This answer is the table itself; ask for a summary, a grouping or a chart.",
-      code: "df",
-      rows: [],
-      rows_hidden: true,
-      row_count: 178,
-      columns: ["class", "alcohol"],
-      chart: null,
-      refined_goal: null,
-      part: "all",
-      rows_read: 178,
-      with_outcome: false,
-      label: null,
-      df_version: "0.7.0",
-      created_at: "2026-01-01",
-      created_by: "u",
-    };
-
-    const html = renderToStaticMarkup(
-      createElement(StepResult, {
-        step: hiddenStep,
-        stepNumber: "Q1",
-        parentNumber: null,
-        tabs: null,
-        schemaColumns: [
-          { name: "class", type: "text" },
-          { name: "alcohol", type: "number" },
-        ],
-        canWrite: true,
-        onAskSuggestion: () => undefined,
-      }),
-    );
-
-    expect(html).toContain("178 rows · table hidden");
-    expect(html).toContain("This answer is the table itself; ask for a summary, a grouping or a chart.");
-    expect(html).toContain("Summarise each column");
-    expect(html).toContain("Group by class");
-    expect(html).not.toContain("<table");
-    expect(html).not.toContain("Explanation");
-  });
-
-  it("renders StepResult explanation and encoding shelf, disabling shelf when rows_hidden has backend chart data", () => {
-    const chartStep: DataStep = {
-      id: "s-chart",
-      thread_id: "t1",
-      parent_step_id: null,
-      question: "Average alcohol by class",
-      status: "ok",
-      message: null,
-      code: "df.groupby('class')['alcohol'].mean()",
-      rows: [
-        { class: "1", alcohol: 13.7 },
-        { class: "2", alcohol: 12.2 },
-      ],
-      row_count: 2,
-      columns: ["class", "alcohol"],
-      chart: { chart_type: "Bar Chart", encodings: { x: "class", y: "alcohol" }, config: {} },
-      explanation: "Class 1 has the highest average alcohol content at 13.7.",
-      refined_goal: null,
-      part: "all",
-      rows_read: 178,
-      with_outcome: false,
-      label: null,
-      df_version: "0.7.0",
-      created_at: "2026-01-01",
-      created_by: "u",
-    };
-
-    const html = renderToStaticMarkup(
-      createElement(StepResult, {
-        step: chartStep,
-        stepNumber: "Q1",
-        parentNumber: null,
-        tabs: null,
-        schemaColumns: [
-          { name: "class", type: "text" },
-          { name: "alcohol", type: "number" },
-        ],
-      }),
-    );
-
-    expect(html).toContain("Explanation");
-    expect(html).toContain("Class 1 has the highest average alcohol content at 13.7.");
-    expect(html).toContain("Chart encoding controls");
-    expect(html).toContain("Area");
-    expect(html).toContain("Scatter");
-    expect(html).toContain("PNG");
-
-    const hiddenChartHtml = renderToStaticMarkup(
-      createElement(StepResult, {
-        step: {
-          ...chartStep,
-          id: "s-hidden-chart",
-          rows: [],
-          rows_hidden: true,
-          chart: {
-            chart_type: "Bar Chart",
-            encodings: { x: "class", y: "alcohol" },
-            data: [
-              { class: "1", alcohol: 13.7 },
-              { class: "2", alcohol: 12.2 },
-            ],
-          },
-        },
-        stepNumber: "Q2",
-        parentNumber: null,
-        tabs: null,
-      }),
-    );
-
-    expect(hiddenChartHtml).toContain("Chart encoding controls");
-    expect(hiddenChartHtml).toContain('aria-label="X axis column"');
-    expect(hiddenChartHtml).toContain("disabled");
   });
 
   it("renders PhaseChipPopover with n/9 progress and 9 dots, SystemJobItem under Steward (not You), and ChoosePhase catalogue candidates", () => {
@@ -528,7 +328,6 @@ describe("Data studio UI rendering", () => {
         activeActor: null,
         streamStatus: "live",
         selection: { kind: "phase", phase: "intake" },
-        pendingExplore: null,
         canWrite: true,
         busyAgentAction: false,
         submittingCallId: null,
@@ -536,8 +335,6 @@ describe("Data studio UI rendering", () => {
         hasAgentActivity: false,
         onStartAgent: () => undefined,
         onSelectPhaseCard: () => undefined,
-        onSelectExploreStep: () => undefined,
-        onRetryExploreStep: () => undefined,
         onAnswerAsk: () => undefined,
         onDecideApproval: () => undefined,
         composer: null,

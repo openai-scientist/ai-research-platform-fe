@@ -429,11 +429,9 @@ describe("affectUI timeline grouping & composer free-text answers", () => {
         phase: "ready",
         broken: false,
         canWrite: true,
-        target: "agent",
         hasPendingApproval: true,
         hasOpenAskQuestion: true,
         agentModelUnavailable: false,
-        formulatorUnavailable: false,
       }),
     ).toBeNull();
   });
@@ -580,7 +578,6 @@ describe("decision copy deduplication, finding-kind phrasing & rail Decision Car
           activeActor: "agent",
           streamStatus: "live",
           selection: { kind: "phase", phase: "diagnose" },
-          pendingExplore: null,
           canWrite: true,
           busyAgentAction: false,
           submittingCallId: null,
@@ -599,8 +596,6 @@ describe("decision copy deduplication, finding-kind phrasing & rail Decision Car
           },
           onStartAgent: () => undefined,
           onSelectPhaseCard: () => undefined,
-          onSelectExploreStep: () => undefined,
-          onRetryExploreStep: () => undefined,
           onAnswerAsk: () => undefined,
           onDecideApproval: () => undefined,
           composer: createElement("div", { "data-testid": "composer" }, "Composer slot"),

@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { CodeBlock } from "@/components/affectui/code-block";
 import { Button } from "@/components/ui/button";
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
-import type { DataStep } from "@/lib/api/services/fetch-data-threads";
+import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 
 import { AskChart } from "./ask-chart";
 import {
@@ -23,7 +23,13 @@ import {
   writeChartEncoding,
 } from "./ask-chart-spec";
 import { ChartEncodingShelf } from "./chart-encoding-shelf";
-import { buildRowsHiddenSuggestions, formatStepSubtitle, stepExplanation, stepTitle } from "./studio-model";
+import {
+  buildRowsHiddenSuggestions,
+  formatStepSubtitle,
+  stepExplanation,
+  stepTitle,
+  summarizeStepTables,
+} from "./explore-model";
 import { type ColumnMark, csvFileName, toCsv } from "./thread-tree";
 
 const CARD = "rounded-xl bg-card shadow-2xs ring-1 ring-foreground/10";
@@ -46,7 +52,7 @@ function pngFileName(question: string): string {
   return csvFileName(question).replace(/\.csv$/i, ".png");
 }
 
-function downloadCsv(step: DataStep) {
+function downloadCsv(step: ExploreStep) {
   const blob = new Blob([toCsv(step.columns, step.rows)], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -81,7 +87,7 @@ export function StepResult({
   askDisabled = false,
   onAskSuggestion,
 }: {
-  step: DataStep;
+  step: ExploreStep;
   stepNumber: string;
   parentNumber: string | null;
   tabs: ReactNode;
@@ -181,12 +187,14 @@ export function StepResult({
 
   const title = stepTitle(step);
   const explanation = stepExplanation(step);
-  const isExplore = step.with_outcome || step.part === "exploration";
+  const tableSummary = summarizeStepTables(step);
+  const isExplore = tableSummary.anyExploration;
   const subtitle = formatStepSubtitle({
     stepNumber,
     parentNumber,
-    part: step.part,
-    rowsRead: step.rows_read,
+    part: tableSummary.part,
+    rowsRead: tableSummary.totalRowsRead,
+    tableCount: tableSummary.tableCount,
   });
   const total = step.row_count ?? step.rows.length;
   const rowsHiddenMessage =

@@ -2,7 +2,7 @@
 
 import { useQueries } from "@tanstack/react-query";
 
-import { shouldRetryApiQuery, useApiMutation, useApiQuery } from "@/hooks/use-api";
+import { shouldRetryApiQuery, useApiQuery } from "@/hooks/use-api";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { workspacesKey } from "@/hooks/use-workspaces-query";
 import {
@@ -12,7 +12,6 @@ import {
   parseHandoffSummary,
   workspaceState,
 } from "@/lib/api/services/fetch-data-ask";
-import { fetchDataThreads } from "@/lib/api/services/fetch-data-threads";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { ApiError } from "@/types/api";
@@ -25,10 +24,6 @@ export const dataHandoffKey = (projectId: string, workspaceId: string) =>
   [...workspacesKey(projectId), workspaceId, "handoff"] as const;
 export const dataSchemaKey = (projectId: string, workspaceId: string, versionId: string | null) =>
   [...workspacesKey(projectId), workspaceId, "schema", versionId ?? ""] as const;
-export const threadsKey = (projectId: string, workspaceId: string) =>
-  [...workspacesKey(projectId), workspaceId, "threads"] as const;
-export const threadKey = (projectId: string, workspaceId: string, threadId: string) =>
-  [...threadsKey(projectId, workspaceId), threadId] as const;
 
 const SILENT_WORKSPACE_CODES = ["DATA_REFUSED", "NOT_SEALED", "DATASET_FILE_MISSING", "PARENT_UNREADABLE"] as const;
 
@@ -240,42 +235,4 @@ export function useWorkspaceDatasetInfo(
     },
     isPending: Boolean(versionId) && (datasetsQuery.isPending || (!inLatest && olderQuery.isFetching)),
   };
-}
-
-export function useThreadsQuery(projectId: string, workspaceId: string) {
-  return useApiQuery(
-    threadsKey(projectId, workspaceId),
-    async (signal) => (await fetchDataThreads.list(projectId, workspaceId, signal)).data,
-    { enabled: Boolean(projectId && workspaceId) },
-  );
-}
-
-export function useThreadQuery(projectId: string, workspaceId: string, threadId: string | null) {
-  return useApiQuery(
-    threadKey(projectId, workspaceId, threadId ?? ""),
-    async (signal) => (await fetchDataThreads.get(projectId, workspaceId, threadId ?? "", signal)).data,
-    { enabled: Boolean(projectId && workspaceId && threadId) },
-  );
-}
-
-export function useCreateThreadMutation(projectId: string, workspaceId: string) {
-  return useApiMutation(
-    async (title?: string) => (await fetchDataThreads.create(projectId, workspaceId, title)).data,
-    [threadsKey(projectId, workspaceId)],
-  );
-}
-
-export function useRenameThreadMutation(projectId: string, workspaceId: string) {
-  return useApiMutation(
-    async (input: { threadId: string; title: string }) =>
-      (await fetchDataThreads.rename(projectId, workspaceId, input.threadId, input.title)).data,
-    [threadsKey(projectId, workspaceId)],
-  );
-}
-
-export function useDeleteThreadMutation(projectId: string, workspaceId: string) {
-  return useApiMutation(
-    (threadId: string) => fetchDataThreads.remove(projectId, workspaceId, threadId),
-    [threadsKey(projectId, workspaceId)],
-  );
 }
