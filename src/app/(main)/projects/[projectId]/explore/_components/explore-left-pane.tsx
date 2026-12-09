@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronRight,
   Lock,
+  PanelRight,
   Plus,
   Table2,
   X,
@@ -487,6 +488,9 @@ export function ExploreLeftPane({
   onAskStarter,
   onRetryStep,
   onEditStep,
+  openTabCount = 0,
+  onOpenMobileViewer,
+  sessionControls,
   composer,
 }: {
   projectId: string;
@@ -512,6 +516,9 @@ export function ExploreLeftPane({
   onAskStarter: (question: string) => void;
   onRetryStep: (step: ExploreStep) => void;
   onEditStep: (step: ExploreStep) => void;
+  openTabCount?: number;
+  onOpenMobileViewer?: () => void;
+  sessionControls?: ReactNode;
   composer: ReactNode;
 }) {
   const chainById = useMemo(() => new Map(buildThreadChain(steps).map((item) => [item.step.id, item])), [steps]);
@@ -545,10 +552,36 @@ export function ExploreLeftPane({
   return (
     <TooltipProvider>
       <div className="relative flex min-h-0 w-full flex-1 flex-col bg-background lg:w-[48%] lg:flex-none lg:border-r xl:w-[46%]">
+        {(sessionControls || onOpenMobileViewer) && (
+          <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2 pb-0.5 sm:px-4">
+            {onOpenMobileViewer ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onOpenMobileViewer}
+                className="h-7 gap-1.5 whitespace-nowrap px-2 text-xs lg:hidden"
+              >
+                <PanelRight data-icon="inline-start" />
+                <span>Viewer</span>
+                {openTabCount > 0 && (
+                  <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
+                    {openTabCount}
+                  </Badge>
+                )}
+              </Button>
+            ) : (
+              <span />
+            )}
+
+            {sessionControls && <div className="ml-auto min-w-0">{sessionControls}</div>}
+          </div>
+        )}
+
         <div
           ref={scrollRef}
           onScroll={onScroll}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-3 pb-44"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-44"
         >
           <div className="mx-auto flex w-full max-w-[640px] flex-col gap-2">
             <WorkspaceTableTree
@@ -607,7 +640,7 @@ export function ExploreLeftPane({
                   ))}
                   {!canAsk && (
                     <p className="text-muted-foreground text-xs">
-                      You have read-only access. Switch sessions in the header to review saved results.
+                      You have read-only access. Use the Sessions button to review saved results.
                     </p>
                   )}
                 </div>

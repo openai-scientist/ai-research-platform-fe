@@ -32,6 +32,7 @@ export interface ExploreSource {
 export interface ExploreSession {
   id: string;
   title: string;
+  first_question?: string | null;
   created_at: string;
   created_by: string;
   last_activity_at: string | null;

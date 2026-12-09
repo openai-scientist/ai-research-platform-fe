@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
-import { toast } from "sonner";
 
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -37,12 +36,10 @@ import {
 import { useCanWrite } from "../../workspaces/_components/use-can-write";
 import { ExploreComposer } from "./explore-composer";
 import { type EntryChatTurn, ExploreEntryView } from "./explore-entry-view";
-import { ExploreHeader } from "./explore-header";
 import { ExploreLeftPane } from "./explore-left-pane";
 import {
   buildExploreStarterQuestions,
   buildFollowUpSuggestions,
-  buildSessionExportPayload,
   buildThreadChain,
   deriveExploreComposerReason,
   type ExploreLoadConfirmation,
@@ -52,11 +49,10 @@ import {
   type PendingExploreStep,
   resolveExploreLayoutState,
   resolveThreadSources,
-  sessionExportFileName,
-  sessionLabel,
   stepTitle,
   toggleSourceSelection,
 } from "./explore-model";
+import { ExploreSessionControls } from "./explore-session-controls";
 import { ExploreViewerPane, type ViewerTabItem } from "./explore-viewer-pane";
 import { canFollowUpStep } from "./thread-tree";
 
@@ -88,10 +84,6 @@ export function ExploreStudioSkeleton() {
       aria-label="Loading Explore"
       className="-m-4 flex min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6 lg:h-[calc(100dvh-3rem)]"
     >
-      <div className="flex h-11 shrink-0 items-center justify-between border-b px-4">
-        <Skeleton className="h-5 w-52" />
-        <Skeleton className="h-6 w-16" />
-      </div>
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-6">
         <Skeleton className="size-12 rounded-2xl" />
         <Skeleton className="h-6 w-44" />
@@ -104,13 +96,13 @@ export function ExploreStudioSkeleton() {
 
 /**
  * Project Explore page: one session = one conversation.
- * - Slim top bar: `Explore / Analysis session · HH:mm D MMM ▾` + icon-only `+` New session + Export
+ * - Quiet corner session controls: truncated session title (tooltip with time), 'Sessions' popover, and '+' New session
  * - Entry state (no data loaded): centred empty prompt + centred bottom composer with inline table previews
  * - Loaded state (two-pane layout):
- *   - LEFT pane (~half width): collapsible `WORKSPACE` tree, starter questions (before first question),
- *     unified conversation chain with inline `WorkingNode` loading state and branches, and floating composer.
- * - RIGHT pane (~half width): closable viewer tabs for opened charts/results (`StepResult`) and source tables,
- *   or one quiet line ("Select a table or a chart to open it here") when empty.
+ *   - LEFT pane (~half width): corner session controls, collapsible `WORKSPACE` tree, starter questions (before first
+ *     question), unified conversation chain with inline `WorkingNode` loading state and branches, and floating composer.
+ *   - RIGHT pane (~half width): closable viewer tabs for opened charts/results (`StepResult`) and source tables,
+ *     or one quiet line ("Select a table or a chart to open it here") when empty.
  */
 export function ExploreStudio({
   project,
@@ -704,24 +696,6 @@ export function ExploreStudio({
     }
   };
 
-  const handleExportSession = () => {
-    const payload = buildSessionExportPayload({
-      projectId,
-      session: currentSession,
-      sources: activeSources,
-      steps: sessionSteps,
-    });
-    const fileName = sessionExportFileName(sessionLabel(currentSession));
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = fileName;
-    link.click();
-    URL.revokeObjectURL(url);
-    toast.success("Session exported", { description: fileName });
-  };
-
   const hasUnreadableSelected = resolvedSources.some((entry) => entry.source !== null && !entry.source.readable);
   const hasMultiSealedSelected = resolvedSources.some(
     (entry) => entry.source !== null && entry.source.sealed_in.length > 1,
@@ -791,28 +765,27 @@ export function ExploreStudio({
     />
   );
 
+  const sessionControls = (
+    <ExploreSessionControls
+      sessions={sessionList}
+      currentSession={currentSession}
+      currentFirstQuestion={sessionSteps[0]?.question ?? null}
+      draftCreatedAt={draftCreatedAt}
+      canAsk={canAsk}
+      busy={busy || pending !== null}
+      onSelectSession={(nextId) => resetSessionView(nextId, false)}
+      onNewSession={() => void handleCreateNewSession()}
+      onRenameSession={handleRenameSession}
+      onDeleteSession={handleDeleteSession}
+    />
+  );
+
   return (
     <section
       aria-label="Explore datasets"
       style={affectTheme}
       className="-m-4 flex h-[calc(100dvh-3rem)] min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6"
     >
-      <ExploreHeader
-        sessions={sessionList}
-        currentSession={currentSession}
-        draftCreatedAt={draftCreatedAt}
-        openTabCount={viewerTabs.length}
-        hasLoadedData={hasLoadedData}
-        canAsk={canAsk}
-        busy={busy || pending !== null}
-        onSelectSession={(nextId) => resetSessionView(nextId, false)}
-        onNewSession={() => void handleCreateNewSession()}
-        onRenameSession={handleRenameSession}
-        onDeleteSession={handleDeleteSession}
-        onOpenMobileViewer={() => setMobileViewerOpen(true)}
-        onExportSession={hasLoadedData ? handleExportSession : undefined}
-      />
-
       {!hasLoadedData ? (
         <ExploreEntryView
           projectId={projectId}
@@ -831,6 +804,7 @@ export function ExploreStudio({
           onWhatCanIAsk={handleWhatCanIAsk}
           onLoadVersion={handleLoadVersion}
           onRemoveVersion={handleRemoveVersion}
+          sessionControls={sessionControls}
           composer={
             <ExploreComposer
               variant="entry"
@@ -893,6 +867,9 @@ export function ExploreStudio({
               setSelectedStepId(failedStep.parent_step_id);
               setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: failedStep.question }));
             }}
+            openTabCount={viewerTabs.length}
+            onOpenMobileViewer={() => setMobileViewerOpen(true)}
+            sessionControls={sessionControls}
             composer={
               <ExploreComposer
                 variant="floating"

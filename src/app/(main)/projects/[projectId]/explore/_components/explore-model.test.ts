@@ -11,7 +11,6 @@ import { describeStudioError } from "../../workspaces/_components/data-studio/da
 import { availableChartKinds, chartEncodingChips, planChart, withChartKind } from "./ask-chart-spec";
 import { ExploreComposer } from "./explore-composer";
 import { ExploreEntryView } from "./explore-entry-view";
-import { ExploreHeader } from "./explore-header";
 import { ExploreLeftPane } from "./explore-left-pane";
 import {
   applySourceMentionToDraft,
@@ -21,6 +20,7 @@ import {
   canSaveSourceSelection,
   deriveExploreComposerReason,
   detectComposerSourceMention,
+  filterExploreSessions,
   filterExploreSourceGroups,
   filterExploreSources,
   formatExploreContextLabel,
@@ -46,11 +46,14 @@ import {
   resolveThreadSources,
   sessionLabel,
   sessionMeta,
+  sessionPopoverMeta,
+  shouldShowSessionSearch,
   stepExplanation,
   stepTitle,
   summarizeStepTables,
   toggleSourceSelection,
 } from "./explore-model";
+import { ExploreSessionControls, ExploreSessionList } from "./explore-session-controls";
 import { ExploreTablePickerList } from "./explore-source-picker";
 import { ExploreAccessDenied } from "./explore-studio";
 import { exploreUrl } from "./explore-url";
@@ -860,39 +863,130 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(inline.actions[0]).toEqual({ kind: "choose_data", label: "Choose data" });
   });
 
-  it("renders ExploreHeader, ExploreEntryView empty & chat-picker states, and ExploreDataPanel", () => {
+  it("renders ExploreSessionControls, ExploreSessionList (with >8 search threshold & inline actions), ExploreEntryView, and ExploreViewerPane", () => {
     const session: ExploreSession = {
       id: "sess-1",
       title: "",
+      first_question: "Average alcohol by class",
       created_at: "2026-12-09T17:19:00Z",
+      created_by: "u-1",
+      last_activity_at: "2026-12-09T17:25:00Z",
+      dataset_version_ids: ["ver-1"],
+      step_count: 3,
+    };
+    const namedSession: ExploreSession = {
+      id: "sess-2",
+      title: "Wine study",
+      created_at: "2026-12-09T16:00:00Z",
       created_by: "u-1",
       last_activity_at: null,
       dataset_version_ids: ["ver-1"],
       step_count: 0,
     };
 
-    const headerHtml = renderToStaticMarkup(
-      createElement(ExploreHeader, {
-        sessions: [session],
-        currentSession: session,
+    const now = Date.parse("2026-12-09T17:30:00Z");
+    expect(sessionLabel(session)).toBe("Average alcohol by class");
+    expect(sessionPopoverMeta(session, now)).toBe("5 minutes ago · 3 questions");
+    expect(sessionPopoverMeta(namedSession, now)).toContain("0 questions");
+    expect(shouldShowSessionSearch(8)).toBe(false);
+    expect(shouldShowSessionSearch(9)).toBe(true);
+    expect(filterExploreSessions([session, namedSession], "wine").map((s) => s.id)).toEqual(["sess-2"]);
+    expect(filterExploreSessions([session, namedSession], "alcohol").map((s) => s.id)).toEqual(["sess-1"]);
+
+    const controlsHtml = renderToStaticMarkup(
+      createElement(ExploreSessionControls, {
+        sessions: [session, namedSession],
+        currentSession: namedSession,
         draftCreatedAt: "2026-12-09T17:19:00Z",
-        openTabCount: 2,
-        hasLoadedData: true,
         canAsk: true,
         busy: false,
         onSelectSession: () => undefined,
         onNewSession: () => undefined,
         onRenameSession: async () => undefined,
         onDeleteSession: async () => undefined,
-        onOpenMobileViewer: () => undefined,
-        onExportSession: () => undefined,
       }),
     );
-    expect(headerHtml).toContain("Explore");
-    expect(headerHtml).toContain("Analysis session");
-    expect(headerHtml).toContain('aria-label="New session"');
-    expect(headerHtml).toContain("Viewer");
-    expect(headerHtml).toContain("Export");
+    expect(controlsHtml).toContain("Wine study");
+    expect(controlsHtml).toContain('aria-label="Sessions"');
+    expect(controlsHtml).toContain('aria-label="New session"');
+    expect(controlsHtml).not.toContain("Export");
+    expect(controlsHtml).not.toContain("Explore /");
+
+    const listFewHtml = renderToStaticMarkup(
+      createElement(ExploreSessionList, {
+        sessions: [session, namedSession],
+        currentSessionId: "sess-1",
+        canAsk: true,
+        busy: false,
+        editingSessionId: null,
+        titleDraft: "",
+        savingRename: false,
+        searchQuery: "",
+        onSearchQueryChange: () => undefined,
+        onSelectSession: () => undefined,
+        onStartRename: () => undefined,
+        onTitleDraftChange: () => undefined,
+        onCommitRename: () => undefined,
+        onCancelRename: () => undefined,
+        onRequestDelete: () => undefined,
+      }),
+    );
+    expect(listFewHtml).toContain("Average alcohol by class");
+    expect(listFewHtml).toContain("3 questions");
+    expect(listFewHtml).toContain("Wine study");
+    expect(listFewHtml).toContain("0 questions");
+    expect(listFewHtml).toContain('aria-current="true"');
+    expect(listFewHtml).toContain('aria-label="Rename Wine study"');
+    expect(listFewHtml).toContain('aria-label="Delete Wine study"');
+    expect(listFewHtml).not.toContain('aria-label="Search sessions"');
+
+    const editingListHtml = renderToStaticMarkup(
+      createElement(ExploreSessionList, {
+        sessions: [session, namedSession],
+        currentSessionId: "sess-1",
+        canAsk: true,
+        busy: false,
+        editingSessionId: "sess-2",
+        titleDraft: "Updated wine study",
+        savingRename: false,
+        searchQuery: "",
+        onSearchQueryChange: () => undefined,
+        onSelectSession: () => undefined,
+        onStartRename: () => undefined,
+        onTitleDraftChange: () => undefined,
+        onCommitRename: () => undefined,
+        onCancelRename: () => undefined,
+        onRequestDelete: () => undefined,
+      }),
+    );
+    expect(editingListHtml).toContain('aria-label="Session title"');
+    expect(editingListHtml).toContain("Updated wine study");
+
+    const nineSessions = Array.from({ length: 9 }, (_, i) => ({
+      ...namedSession,
+      id: `sess-${i + 1}`,
+      title: `Session ${i + 1}`,
+    }));
+    const listManyHtml = renderToStaticMarkup(
+      createElement(ExploreSessionList, {
+        sessions: nineSessions,
+        currentSessionId: "sess-1",
+        canAsk: true,
+        busy: false,
+        editingSessionId: null,
+        titleDraft: "",
+        savingRename: false,
+        searchQuery: "",
+        onSearchQueryChange: () => undefined,
+        onSelectSession: () => undefined,
+        onStartRename: () => undefined,
+        onTitleDraftChange: () => undefined,
+        onCommitRename: () => undefined,
+        onCancelRename: () => undefined,
+        onRequestDelete: () => undefined,
+      }),
+    );
+    expect(listManyHtml).toContain('aria-label="Search sessions"');
 
     const entryEmptyHtml = renderToStaticMarkup(
       createElement(ExploreEntryView, {

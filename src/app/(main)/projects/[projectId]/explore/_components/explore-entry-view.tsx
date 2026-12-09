@@ -48,6 +48,7 @@ export function ExploreEntryView({
   onWhatCanIAsk,
   onLoadVersion,
   onRemoveVersion,
+  sessionControls,
   composer,
 }: {
   projectId: string;
@@ -66,6 +67,7 @@ export function ExploreEntryView({
   onWhatCanIAsk: () => void;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
+  sessionControls?: ReactNode;
   composer: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -80,10 +82,16 @@ export function ExploreEntryView({
   const hasTurns = turns.length > 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-background">
+      {sessionControls && (
+        <div className="pointer-events-none absolute top-2.5 right-3 z-20 flex items-center justify-end sm:right-4">
+          <div className="pointer-events-auto">{sessionControls}</div>
+        </div>
+      )}
+
       <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
         {!hasTurns ? (
-          <div className="mx-auto flex w-full max-w-[620px] flex-1 flex-col items-center justify-center gap-5 px-4 py-10 text-center">
+          <div className="mx-auto flex w-full max-w-[620px] flex-1 flex-col items-center justify-center gap-5 px-4 pt-12 pb-10 text-center">
             {sourcesError && (
               <div className="w-full text-left">
                 <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />
@@ -138,12 +146,12 @@ export function ExploreEntryView({
 
             {!canAsk && (
               <p className="max-w-md text-muted-foreground text-xs">
-                You have read-only access. Choose an existing session from the header menu to review saved results.
+                You have read-only access. Choose an existing session from the Sessions menu to review saved results.
               </p>
             )}
           </div>
         ) : (
-          <div className="mx-auto flex w-full max-w-[620px] flex-1 flex-col gap-5 px-4 py-6">
+          <div className="mx-auto flex w-full max-w-[620px] flex-1 flex-col gap-5 px-4 pt-12 pb-6">
             {sourcesError && <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />}
 
             {turns.map((turn) => (

@@ -8,6 +8,7 @@ import {
   isNumericType,
 } from "../../workspaces/_components/data-studio/studio-model";
 import { encodedField } from "./ask-chart-spec";
+import { relativeTime } from "./rail-model";
 import { buildStepTree, type ColumnMark, goalText, type StepNode } from "./thread-tree";
 
 export const MIN_EXPLORE_SOURCES = 1;
@@ -712,21 +713,27 @@ export function formatSessionTime(iso: string | null | undefined, timeZone?: str
   return `${hh}:${mm} ${day} ${month}`;
 }
 
-/** Display title for a session: its custom title, else `"Analysis session"`. */
-export function sessionLabel(session: Pick<ExploreSession, "title"> | null | undefined): string {
-  return session?.title.trim() || "Analysis session";
+/** Display title for a session: its custom title, else its first question, else `"Analysis session"`. */
+export function sessionLabel(
+  session: Pick<ExploreSession, "title" | "first_question"> | null | undefined,
+  fallbackFirstQuestion?: string | null,
+): string {
+  return (
+    session?.title.trim() || session?.first_question?.trim() || fallbackFirstQuestion?.trim() || "Analysis session"
+  );
 }
 
 /**
- * Header trigger text matching Data Formulator: `"Analysis session · 17:19 9 Dec"`
- * (or `"<custom title> · 17:19 9 Dec"` when renamed).
+ * Tooltip / summary text pairing session title and its compact 24-hour timestamp:
+ * `"Analysis session · 17:19 9 Dec"` (or `"<custom title> · 17:19 9 Dec"` when renamed).
  */
 export function formatSessionHeaderLabel(
-  session: Pick<ExploreSession, "title" | "created_at"> | null | undefined,
+  session: Pick<ExploreSession, "title" | "first_question" | "created_at"> | null | undefined,
   fallbackCreatedAt?: string | null,
   timeZone?: string,
+  fallbackFirstQuestion?: string | null,
 ): string {
-  const title = sessionLabel(session);
+  const title = sessionLabel(session, fallbackFirstQuestion);
   const stamp = formatSessionTime(session?.created_at ?? fallbackCreatedAt ?? null, timeZone);
   return stamp ? `${title} · ${stamp}` : title;
 }
@@ -745,6 +752,38 @@ export function sessionMeta(
     parts.push(`${session.step_count} ${session.step_count === 1 ? "question" : "questions"}`);
   }
   return parts.join(" · ");
+}
+
+/** Show the search input in the Sessions popover only when there are more than 8 sessions. */
+export const SESSION_SEARCH_THRESHOLD = 8;
+
+export function shouldShowSessionSearch(sessionCount: number): boolean {
+  return sessionCount > SESSION_SEARCH_THRESHOLD;
+}
+
+/** Filters sessions in the Sessions popover by title or first question. */
+export function filterExploreSessions<T extends Pick<ExploreSession, "title" | "first_question">>(
+  sessions: readonly T[],
+  query: string,
+): T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [...sessions];
+  return sessions.filter((session) => {
+    const label = sessionLabel(session).toLowerCase();
+    if (label.includes(needle)) return true;
+    const firstQ = session.first_question?.trim().toLowerCase();
+    return Boolean(firstQ?.includes(needle));
+  });
+}
+
+/** Compact metadata line for each row in the Sessions popover: relative time + `n questions`. */
+export function sessionPopoverMeta(
+  session: Pick<ExploreSession, "created_at" | "last_activity_at" | "step_count">,
+  now?: number,
+): string {
+  const rel = relativeTime(session.last_activity_at ?? session.created_at, now);
+  const count = `${session.step_count} ${session.step_count === 1 ? "question" : "questions"}`;
+  return rel ? `${rel} · ${count}` : count;
 }
 
 export type ExploreLayoutState = "entry" | "loaded";
@@ -820,80 +859,6 @@ export function applySourceMentionToDraft(
     return "";
   }
   return `${before}${datasetName} `;
-}
-
-export interface ExploreSessionExportPayload {
-  exported_at: string;
-  project_id: string;
-  session: {
-    id: string | null;
-    title: string;
-    created_at: string | null;
-  };
-  datasets: Array<{
-    dataset_id: string;
-    dataset_name: string;
-    version_id: string;
-    version_label: string;
-    rows: number | null;
-    columns: number;
-    sealed_in: string[];
-  }>;
-  steps: Array<{
-    id: string;
-    parent_step_id: string | null;
-    question: string;
-    status: ExploreStep["status"];
-    explanation: string | null;
-    code: string | null;
-    row_count: number | null;
-    columns: string[];
-  }>;
-}
-
-export function buildSessionExportPayload(input: {
-  projectId: string;
-  session: Pick<ExploreSession, "id" | "title" | "created_at"> | null;
-  sources: readonly ExploreSource[];
-  steps: readonly ExploreStep[];
-}): ExploreSessionExportPayload {
-  return {
-    exported_at: new Date().toISOString(),
-    project_id: input.projectId,
-    session: {
-      id: input.session?.id ?? null,
-      title: sessionLabel(input.session),
-      created_at: input.session?.created_at ?? null,
-    },
-    datasets: input.sources.map((src) => ({
-      dataset_id: src.dataset_id,
-      dataset_name: src.dataset_name,
-      version_id: src.version_id,
-      version_label: src.version_label,
-      rows: src.rows,
-      columns: src.columns,
-      sealed_in: src.sealed_in.map((seal) => seal.workspace_name),
-    })),
-    steps: input.steps.map((step) => ({
-      id: step.id,
-      parent_step_id: step.parent_step_id,
-      question: step.question,
-      status: step.status,
-      explanation: stepExplanation(step),
-      code: step.code,
-      row_count: step.row_count,
-      columns: step.columns,
-    })),
-  };
-}
-
-export function sessionExportFileName(title: string): string {
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
-  return `${slug || "analysis-session"}.json`;
 }
 
 /** Formats `"6,607 rows · 20 cols"` for inline table preview headers and load confirmations. */
