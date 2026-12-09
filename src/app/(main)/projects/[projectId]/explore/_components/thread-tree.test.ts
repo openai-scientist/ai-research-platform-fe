@@ -16,7 +16,7 @@ import {
 
 const step = (id: string, parent: string | null = null): ExploreStep => ({
   id,
-  thread_id: "t",
+  session_id: "s",
   parent_step_id: parent,
   question: `q ${id}`,
   status: "ok",

@@ -85,7 +85,7 @@ describe("fetchExplore service", () => {
     });
   });
 
-  it("lists, creates, gets, updates, deletes sessions, and manages threads inside a session", async () => {
+  it("lists, creates, gets, updates, and deletes sessions without threads", async () => {
     const session = {
       id: "sess-1",
       title: "Session 1",
@@ -93,18 +93,25 @@ describe("fetchExplore service", () => {
       created_by: "u-1",
       last_activity_at: "2026-12-09T17:25:00Z",
       dataset_version_ids: ["ver-1"],
-      thread_count: 1,
       step_count: 2,
     };
-    const thread = {
-      id: "th-1",
+    const step = {
+      id: "step-1",
       session_id: "sess-1",
-      title: "Thread 1",
+      parent_step_id: null,
+      question: "Count rows",
+      status: "ok" as const,
+      message: null,
+      code: "len(df)",
+      rows: [{ n: 10 }],
+      row_count: 1,
+      columns: ["n"],
+      chart: null,
+      explanation: "10 rows.",
+      refined_goal: null,
+      df_version: "0.7.0",
       created_at: "2026-12-09T17:20:00Z",
       created_by: "u-1",
-      step_count: 2,
-      last_step_at: "2026-12-09T17:25:00Z",
-      dataset_version_ids: ["ver-1"],
     };
 
     mockedApi.get.mockResolvedValueOnce({ data: { data: [session], meta: {} } } as never);
@@ -125,12 +132,13 @@ describe("fetchExplore service", () => {
       dataset_version_ids: ["ver-1"],
     });
 
-    mockedApi.get.mockResolvedValueOnce({ data: { data: { session, threads: [thread] }, meta: {} } } as never);
+    mockedApi.get.mockResolvedValueOnce({ data: { data: { session, steps: [step] }, meta: {} } } as never);
     const detail = await fetchExplore.getSession("proj-1", "sess-1");
     expect(mockedApi.get).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-1", undefined, {
       signal: undefined,
     });
-    expect(detail.data.threads).toHaveLength(1);
+    expect(detail.data.steps).toHaveLength(1);
+    expect(detail.data.steps[0].session_id).toBe("sess-1");
 
     mockedApi.patch.mockResolvedValueOnce({ data: { data: { ...session, title: "Renamed" }, meta: {} } } as never);
     await fetchExplore.updateSession("proj-1", "sess-1", { title: "Renamed", dataset_version_ids: ["ver-1", "ver-2"] });
@@ -139,49 +147,15 @@ describe("fetchExplore service", () => {
       dataset_version_ids: ["ver-1", "ver-2"],
     });
 
-    mockedApi.post.mockResolvedValueOnce({ data: { data: thread, meta: {} } } as never);
-    await fetchExplore.createSessionThread("proj-1", "sess-1", { title: "Thread 1" });
-    expect(mockedApi.post).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-1/threads", {
-      title: "Thread 1",
-    });
-
-    mockedApi.get.mockResolvedValueOnce({ data: { data: [thread], meta: {} } } as never);
-    await fetchExplore.listSessionThreads("proj-1", "sess-1");
-    expect(mockedApi.get).toHaveBeenCalledWith(
-      "/projects/proj-1/explore/threads",
-      { session_id: "sess-1" },
-      { signal: undefined },
-    );
-
-    mockedApi.get.mockResolvedValueOnce({ data: { data: [thread], meta: {} } } as never);
-    await fetchExplore.listThreads("proj-1");
-    expect(mockedApi.get).toHaveBeenCalledWith("/projects/proj-1/explore/threads", undefined, { signal: undefined });
-
-    mockedApi.get.mockResolvedValueOnce({ data: { data: { thread, steps: [] }, meta: {} } } as never);
-    await fetchExplore.getThread("proj-1", "th-1");
-    expect(mockedApi.get).toHaveBeenCalledWith("/projects/proj-1/explore/threads/th-1", undefined, {
-      signal: undefined,
-    });
-
-    mockedApi.patch.mockResolvedValueOnce({ data: { data: { ...thread, title: "Jobs" }, meta: {} } } as never);
-    await fetchExplore.updateThread("proj-1", "th-1", { title: "Jobs" });
-    expect(mockedApi.patch).toHaveBeenCalledWith("/projects/proj-1/explore/threads/th-1", {
-      title: "Jobs",
-    });
-
-    mockedApi.delete.mockResolvedValueOnce({} as never);
-    await fetchExplore.deleteThread("proj-1", "th-1");
-    expect(mockedApi.delete).toHaveBeenCalledWith("/projects/proj-1/explore/threads/th-1");
-
     mockedApi.delete.mockResolvedValueOnce({} as never);
     await fetchExplore.deleteSession("proj-1", "sess-1");
     expect(mockedApi.delete).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-1");
   });
 
-  it("posts ask payloads with optional parent_step_id, 180s timeout, and returns full real Step shape", async () => {
+  it("posts ask payloads directly to /sessions/{id}/ask with optional parent_step_id and 180s timeout", async () => {
     const step = {
       id: "step-1",
-      thread_id: "th-1",
+      session_id: "sess-1",
       parent_step_id: null,
       question: "y by job?",
       status: "ok" as const,
@@ -213,20 +187,21 @@ describe("fetchExplore service", () => {
     };
 
     mockedApi.post.mockResolvedValueOnce({ data: { data: step, meta: {} } } as never);
-    const first = await fetchExplore.ask("proj-1", "th-1", { question: "y by job?" });
+    const first = await fetchExplore.ask("proj-1", "sess-1", { question: "y by job?" });
     expect(mockedApi.post).toHaveBeenCalledWith(
-      "/projects/proj-1/explore/threads/th-1/ask",
+      "/projects/proj-1/explore/sessions/sess-1/ask",
       { question: "y by job?" },
       { signal: undefined, timeout: 180_000 },
     );
+    expect(first.data.session_id).toBe("sess-1");
     expect(first.data.tables).toHaveLength(1);
     expect(first.data.part).toBe("exploration");
     expect(first.data.with_outcome).toBe(true);
 
     mockedApi.post.mockResolvedValueOnce({ data: { data: { ...step, parent_step_id: "step-1" }, meta: {} } } as never);
-    await fetchExplore.ask("proj-1", "th-1", { question: "Sort descending", parent_step_id: "step-1" });
+    await fetchExplore.ask("proj-1", "sess-1", { question: "Sort descending", parent_step_id: "step-1" });
     expect(mockedApi.post).toHaveBeenCalledWith(
-      "/projects/proj-1/explore/threads/th-1/ask",
+      "/projects/proj-1/explore/sessions/sess-1/ask",
       { question: "Sort descending", parent_step_id: "step-1" },
       { signal: undefined, timeout: 180_000 },
     );
@@ -234,7 +209,7 @@ describe("fetchExplore service", () => {
 
   it("propagates 409 SESSION_HAS_NO_DATA when asking in an empty session", async () => {
     mockedApi.post.mockRejectedValueOnce(new ApiError(409, "SESSION_HAS_NO_DATA", "Session has no datasets loaded."));
-    await expect(fetchExplore.ask("proj-1", "th-1", { question: "Count rows" })).rejects.toMatchObject({
+    await expect(fetchExplore.ask("proj-1", "sess-1", { question: "Count rows" })).rejects.toMatchObject({
       status: 409,
       code: "SESSION_HAS_NO_DATA",
     });

@@ -1,11 +1,5 @@
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
-import type {
-  ExploreSession,
-  ExploreSource,
-  ExploreSourceSeal,
-  ExploreStep,
-  ExploreThread,
-} from "@/lib/api/services/fetch-explore";
+import type { ExploreSession, ExploreSource, ExploreSourceSeal, ExploreStep } from "@/lib/api/services/fetch-explore";
 import { ApiError } from "@/types/api";
 
 import {
@@ -739,7 +733,7 @@ export function formatSessionHeaderLabel(
 
 /** Secondary metadata line under a session row in the session switcher. */
 export function sessionMeta(
-  session: Pick<ExploreSession, "created_at" | "dataset_version_ids" | "thread_count" | "step_count">,
+  session: Pick<ExploreSession, "created_at" | "dataset_version_ids" | "step_count">,
   timeZone?: string,
 ): string {
   const parts: string[] = [];
@@ -747,9 +741,6 @@ export function sessionMeta(
   if (time) parts.push(time);
   const dataCount = session.dataset_version_ids.length;
   if (dataCount > 0) parts.push(`${dataCount} ${dataCount === 1 ? "table" : "tables"}`);
-  if (session.thread_count > 0) {
-    parts.push(`${session.thread_count} ${session.thread_count === 1 ? "thread" : "threads"}`);
-  }
   if (session.step_count > 0) {
     parts.push(`${session.step_count} ${session.step_count === 1 ? "question" : "questions"}`);
   }
@@ -848,27 +839,22 @@ export interface ExploreSessionExportPayload {
     columns: number;
     sealed_in: string[];
   }>;
-  active_thread: {
+  steps: Array<{
     id: string;
-    title: string;
-    steps: Array<{
-      id: string;
-      parent_step_id: string | null;
-      question: string;
-      status: ExploreStep["status"];
-      explanation: string | null;
-      code: string | null;
-      row_count: number | null;
-      columns: string[];
-    }>;
-  } | null;
+    parent_step_id: string | null;
+    question: string;
+    status: ExploreStep["status"];
+    explanation: string | null;
+    code: string | null;
+    row_count: number | null;
+    columns: string[];
+  }>;
 }
 
 export function buildSessionExportPayload(input: {
   projectId: string;
   session: Pick<ExploreSession, "id" | "title" | "created_at"> | null;
   sources: readonly ExploreSource[];
-  activeThread: Pick<ExploreThread, "id" | "title"> | null;
   steps: readonly ExploreStep[];
 }): ExploreSessionExportPayload {
   return {
@@ -888,22 +874,16 @@ export function buildSessionExportPayload(input: {
       columns: src.columns,
       sealed_in: src.sealed_in.map((seal) => seal.workspace_name),
     })),
-    active_thread: input.activeThread
-      ? {
-          id: input.activeThread.id,
-          title: input.activeThread.title || "Thread",
-          steps: input.steps.map((step) => ({
-            id: step.id,
-            parent_step_id: step.parent_step_id,
-            question: step.question,
-            status: step.status,
-            explanation: stepExplanation(step),
-            code: step.code,
-            row_count: step.row_count,
-            columns: step.columns,
-          })),
-        }
-      : null,
+    steps: input.steps.map((step) => ({
+      id: step.id,
+      parent_step_id: step.parent_step_id,
+      question: step.question,
+      status: step.status,
+      explanation: stepExplanation(step),
+      code: step.code,
+      row_count: step.row_count,
+      columns: step.columns,
+    })),
   };
 }
 

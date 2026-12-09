@@ -3,7 +3,7 @@
 import { type FormEvent, useState } from "react";
 
 import { cn } from "cn";
-import { Check, ChevronDown, Download, PanelRight, Pencil, SquarePen, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Download, PanelRight, Pencil, Plus, SquarePen, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExploreSession } from "@/lib/api/services/fetch-explore";
 
 import { formatSessionHeaderLabel, sessionLabel, sessionMeta } from "./explore-model";
@@ -93,7 +94,7 @@ export function ExploreHeader({
   };
 
   return (
-    <>
+    <TooltipProvider>
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background px-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="shrink-0 font-semibold text-foreground text-xs tracking-tight">Explore</span>
@@ -161,6 +162,25 @@ export function ExploreHeader({
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
+
+          {canAsk && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="New session"
+                  disabled={busy}
+                  onClick={onNewSession}
+                  className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                >
+                  <Plus />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">New session</TooltipContent>
+            </Tooltip>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -228,11 +248,11 @@ export function ExploreHeader({
         open={deleting}
         onOpenChange={setDeleting}
         title="Delete this session?"
-        description="The session, its threads, and all of its steps are removed. This cannot be undone."
+        description="The session and all of its questions and results are removed. This cannot be undone."
         confirmLabel="Delete"
         destructive
         onConfirm={() => currentSession && void onDeleteSession(currentSession.id)}
       />
-    </>
+    </TooltipProvider>
   );
 }

@@ -3,18 +3,7 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import {
-  ArrowRight,
-  ArrowUp,
-  Database,
-  Lightbulb,
-  Paperclip,
-  Sparkles,
-  Square,
-  SquarePen,
-  Table2,
-  X,
-} from "lucide-react";
+import { ArrowRight, ArrowUp, Database, Lightbulb, Paperclip, Square, Table2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -28,47 +17,6 @@ import { applySourceMentionToDraft, detectComposerSourceMention } from "./explor
 import { ExploreTablePickerList } from "./explore-source-picker";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
-
-/** Floating running veil matching Data Formulator's `SimpleChartRecBox.tsx` `AgentWorkingOverlay`. */
-function ComposerWorkingOverlay({ onStop }: { onStop: () => void }) {
-  const [elapsed, setElapsed] = useState(0);
-
-  useEffect(() => {
-    const started = Date.now();
-    const id = window.setInterval(() => {
-      setElapsed(Math.max(0, Math.floor((Date.now() - started) / 1000)));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="relative flex min-h-20 flex-col items-center justify-center gap-1 overflow-hidden rounded-2xl bg-card px-4 py-3 text-center shadow-md ring-1 ring-border"
-    >
-      <div className="flex items-center gap-1.5">
-        <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
-        <span className="font-medium text-foreground text-xs">Agent is working…</span>
-      </div>
-      <span className="ds-shimmer text-muted-foreground text-xs">thinking…{elapsed > 0 ? ` (${elapsed}s)` : ""}</span>
-
-      <Button
-        type="button"
-        size="icon-sm"
-        variant="ghost"
-        aria-label="Stop"
-        title="Stop"
-        onClick={onStop}
-        className="absolute right-2.5 bottom-2.5 size-7 rounded-lg border border-destructive/25 bg-destructive/10 text-destructive hover:border-destructive/40 hover:bg-destructive/20 hover:text-destructive"
-      >
-        <Square className="size-3 fill-current" />
-      </Button>
-
-      <div aria-hidden="true" className="explore-working-bar absolute inset-x-0 bottom-0 h-0.5 bg-primary/15" />
-    </div>
-  );
-}
 
 /** A few "→ suggestion" lines attached on top of the composer when following up on a result or browsing ideas. */
 function FollowUpsBox({
@@ -161,7 +109,6 @@ export function ExploreComposer({
   onRemoveVersion,
   onTabPrompt,
   onIdeaClick,
-  onNewThread,
   onSubmit,
   onStop,
 }: {
@@ -193,7 +140,6 @@ export function ExploreComposer({
   onRemoveVersion?: (source: ExploreSource) => Promise<void> | void;
   onTabPrompt?: () => void;
   onIdeaClick?: () => void;
-  onNewThread?: () => void;
   onSubmit: (text: string) => void;
   onStop: () => void;
 }) {
@@ -350,194 +296,176 @@ export function ExploreComposer({
         />
       )}
 
-      {isFloating && running ? (
-        <ComposerWorkingOverlay onStop={onStop} />
-      ) : (
-        <form
-          onSubmit={submit}
-          className={cn(
-            "flex flex-col gap-2 rounded-2xl bg-card px-3.5 pt-2.5 pb-2 ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/60",
-            isFloating ? "shadow-md" : "shadow-xs",
-            blocked && "bg-muted/30",
-          )}
-        >
-          {!isEntry && !blocked && (
-            <span className="inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-md bg-sky-500/10 px-1.5 text-foreground text-xs ring-1 ring-sky-500/20 dark:bg-sky-400/10">
-              <Table2 className="size-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
-              <span className="truncate" title={contextLabel}>
-                {contextLabel}
-              </span>
-              {hasSelectedStep && (
-                <button
-                  type="button"
-                  aria-label="Ask about whole tables instead"
-                  onClick={onClearContext}
-                  className={cn(
-                    "inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground",
-                    FOCUS,
-                  )}
-                >
-                  <X className="size-3" />
-                </button>
-              )}
+      <form
+        onSubmit={submit}
+        className={cn(
+          "flex flex-col gap-2 rounded-2xl bg-card px-3.5 pt-2.5 pb-2 ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/60",
+          isFloating ? "shadow-md" : "shadow-xs",
+          blocked && "bg-muted/30",
+        )}
+      >
+        {!isEntry && !blocked && (
+          <span className="inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-md bg-sky-500/10 px-1.5 text-foreground text-xs ring-1 ring-sky-500/20 dark:bg-sky-400/10">
+            <Table2 className="size-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+            <span className="truncate" title={contextLabel}>
+              {contextLabel}
             </span>
-          )}
-
-          <label className="block">
-            <span className="sr-only">Question</span>
-            <textarea
-              ref={inputRef}
-              rows={1}
-              value={draft}
-              maxLength={4000}
-              disabled={inputDisabled}
-              placeholder={placeholder}
-              onChange={(event) => {
-                setDraft(event.target.value);
-                if (dismissedForDraft !== null) setDismissedForDraft(null);
-              }}
-              onKeyDown={onKeyDown}
-              className="block max-h-30 min-h-6 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-70"
-            />
-          </label>
-
-          <div className="flex min-w-0 items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1">
-              {running ? (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  aria-label="Stop"
-                  onClick={onStop}
-                  className="whitespace-nowrap text-muted-foreground"
-                >
-                  <Square data-icon="inline-start" className="fill-current" />
-                  Stop
-                </Button>
-              ) : (
-                <>
-                  {hasPickerActions && onLoadVersion && onRemoveVersion && (
-                    <Popover open={isPickerOpen} onOpenChange={setPickerOpen}>
-                      <PopoverTrigger asChild>
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label="Attach datasets"
-                          title="Attach datasets"
-                          disabled={blocked}
-                          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-                        >
-                          <Paperclip />
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent side="top" align="start" className="w-[min(28rem,calc(100vw-2rem))] p-3">
-                        <div className="mb-1 flex items-center justify-between gap-2">
-                          <span className="font-medium text-foreground text-xs">Project datasets</span>
-                          <button
-                            type="button"
-                            aria-label="Close dataset picker"
-                            onClick={() => setPickerOpen(false)}
-                            className={cn(
-                              "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-                              FOCUS,
-                            )}
-                          >
-                            <X className="size-3" />
-                          </button>
-                        </div>
-                        <ExploreTablePickerList
-                          projectId={projectId}
-                          sources={sources}
-                          loading={sourcesLoading}
-                          loadedVersionIds={loadedVersionIds}
-                          canAsk={canAsk}
-                          busyVersionId={busyVersionId}
-                          busy={pickerBusy}
-                          compact
-                          searchable
-                          maxHeightClass="max-h-72"
-                          columnsByVersion={columnsByVersion}
-                          onLoadVersion={onLoadVersion}
-                          onRemoveVersion={onRemoveVersion}
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  )}
-
-                  {hasPickerActions && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      disabled={blocked}
-                      onClick={() => setPickerOpen(true)}
-                      className="h-7 gap-1 whitespace-nowrap px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
-                    >
-                      <Database data-icon="inline-start" />
-                      <span className="tabular-nums">
-                        {tableCount} {tableCount === 1 ? "table" : "tables"}
-                      </span>
-                    </Button>
-                  )}
-
-                  {!hasPickerActions && !blocked && (
-                    <span className="min-w-0 truncate text-[11px] text-muted-foreground">
-                      {selectedStepNumber
-                        ? `Follow-up on ${selectedStepNumber}`
-                        : "Exploratory answers · outside every workflow"}
-                    </span>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              {onNewThread && !running && (
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="New thread"
-                  title="New thread"
-                  disabled={blocked}
-                  onClick={onNewThread}
-                  className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-                >
-                  <SquarePen />
-                </Button>
-              )}
-
-              {onIdeaClick && !running && (
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant={ideaActive ? "secondary" : "ghost"}
-                  aria-label="Prompt ideas"
-                  title="Prompt ideas"
-                  aria-pressed={ideaActive}
-                  disabled={blocked}
-                  onClick={onIdeaClick}
-                  className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-                >
-                  <Lightbulb />
-                </Button>
-              )}
-
-              <Button
-                type="submit"
-                size="icon-sm"
-                aria-label={running ? "Running" : "Ask"}
-                disabled={sendDisabled}
-                className="size-7 shrink-0 rounded-full"
+            {hasSelectedStep && (
+              <button
+                type="button"
+                aria-label="New question on the whole table"
+                title="New question on the whole table"
+                onClick={onClearContext}
+                className={cn(
+                  "inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground",
+                  FOCUS,
+                )}
               >
-                {running ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
+                <X className="size-3" />
+              </button>
+            )}
+          </span>
+        )}
+
+        <label className="block">
+          <span className="sr-only">Question</span>
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={draft}
+            maxLength={4000}
+            disabled={inputDisabled}
+            placeholder={placeholder}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              if (dismissedForDraft !== null) setDismissedForDraft(null);
+            }}
+            onKeyDown={onKeyDown}
+            className="block max-h-30 min-h-6 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-70"
+          />
+        </label>
+
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1">
+            {running ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                aria-label="Stop"
+                onClick={onStop}
+                className="h-7 whitespace-nowrap border border-destructive/25 bg-destructive/10 px-2.5 text-destructive hover:bg-destructive/20 hover:text-destructive"
+              >
+                <Square data-icon="inline-start" className="fill-current" />
+                Stop
               </Button>
-            </div>
+            ) : (
+              <>
+                {hasPickerActions && onLoadVersion && onRemoveVersion && (
+                  <Popover open={isPickerOpen} onOpenChange={setPickerOpen}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label="Attach datasets"
+                        title="Attach datasets"
+                        disabled={blocked}
+                        className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                      >
+                        <Paperclip />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent side="top" align="start" className="w-[min(28rem,calc(100vw-2rem))] p-3">
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span className="font-medium text-foreground text-xs">Project datasets</span>
+                        <button
+                          type="button"
+                          aria-label="Close dataset picker"
+                          onClick={() => setPickerOpen(false)}
+                          className={cn(
+                            "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                            FOCUS,
+                          )}
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                      <ExploreTablePickerList
+                        projectId={projectId}
+                        sources={sources}
+                        loading={sourcesLoading}
+                        loadedVersionIds={loadedVersionIds}
+                        canAsk={canAsk}
+                        busyVersionId={busyVersionId}
+                        busy={pickerBusy}
+                        compact
+                        searchable
+                        maxHeightClass="max-h-72"
+                        columnsByVersion={columnsByVersion}
+                        onLoadVersion={onLoadVersion}
+                        onRemoveVersion={onRemoveVersion}
+                      />
+                    </PopoverContent>
+                  </Popover>
+                )}
+
+                {hasPickerActions && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={blocked}
+                    onClick={() => setPickerOpen(true)}
+                    className="h-7 gap-1 whitespace-nowrap px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
+                  >
+                    <Database data-icon="inline-start" />
+                    <span className="tabular-nums">
+                      {tableCount} {tableCount === 1 ? "table" : "tables"}
+                    </span>
+                  </Button>
+                )}
+
+                {!hasPickerActions && !blocked && (
+                  <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+                    {selectedStepNumber
+                      ? `Follow-up on ${selectedStepNumber}`
+                      : "Exploratory answers · outside every workflow"}
+                  </span>
+                )}
+              </>
+            )}
           </div>
-        </form>
-      )}
+
+          <div className="flex shrink-0 items-center gap-1">
+            {onIdeaClick && !running && (
+              <Button
+                type="button"
+                size="icon-sm"
+                variant={ideaActive ? "secondary" : "ghost"}
+                aria-label="Prompt ideas"
+                title="Prompt ideas"
+                aria-pressed={ideaActive}
+                disabled={blocked}
+                onClick={onIdeaClick}
+                className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                <Lightbulb />
+              </Button>
+            )}
+
+            <Button
+              type="submit"
+              size="icon-sm"
+              aria-label={running ? "Running" : "Ask"}
+              disabled={sendDisabled}
+              className="size-7 shrink-0 rounded-full"
+            >
+              {running ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
+            </Button>
+          </div>
+        </div>
+      </form>
     </div>
   );
 }

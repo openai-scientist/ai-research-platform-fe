@@ -78,7 +78,7 @@ const makeSource = (overrides: Partial<ExploreSource> = {}): ExploreSource => ({
 
 const makeStep = (id: string, parentId: string | null = null, overrides: Partial<ExploreStep> = {}): ExploreStep => ({
   id,
-  thread_id: "t1",
+  session_id: "sess-1",
   parent_step_id: parentId,
   question: `Question ${id}`,
   status: "ok",
@@ -641,12 +641,12 @@ describe("Explore UI rendering", () => {
         onStop: () => undefined,
       }),
     );
-    expect(workingFloatingHtml).toContain("Agent is working…");
-    expect(workingFloatingHtml).toContain("thinking…");
+    expect(workingFloatingHtml).not.toContain("Agent is working…");
+    expect(workingFloatingHtml).not.toContain("thinking…");
     expect(workingFloatingHtml).toContain('aria-label="Stop"');
   });
 
-  it("renders ExploreLeftPane with WORKSPACE tree, stacked THREAD - 1/2 blocks, chart thumbnail grid, inline running state, and load confirmation", () => {
+  it("renders ExploreLeftPane with WORKSPACE tree, starter questions when empty, unified conversation chain with inline WorkingNode, and no thread headers", () => {
     const src = makeSource({
       version_id: "ver-1",
       dataset_name: "UCI Wine",
@@ -665,77 +665,79 @@ describe("Explore UI rendering", () => {
       question: "Sort descending",
     });
 
-    const html = renderToStaticMarkup(
+    const startersHtml = renderToStaticMarkup(
       withQueryClient(ExploreLeftPane, {
         projectId: "proj-1",
         userId: "u1",
         resolvedSources: [{ versionId: "ver-1", source: src }],
         columnsByVersion: new Map([["ver-1", ["class", "alcohol"]]]),
         focusedTableVersionId: null,
-        threads: [
-          {
-            thread: {
-              id: "t1",
-              session_id: "sess-1",
-              title: "Alcohol analysis",
-              created_at: "2026-12-09T10:00:00Z",
-              created_by: "u1",
-              step_count: 2,
-              last_step_at: "2026-12-09T10:02:00Z",
-            },
-            index: 1,
-            steps: [step1, step2],
-            loading: false,
-          },
-          {
-            thread: {
-              id: "t2",
-              session_id: "sess-1",
-              title: "Thread 2",
-              created_at: "2026-12-09T10:05:00Z",
-              created_by: "u1",
-              step_count: 0,
-              last_step_at: null,
-            },
-            index: 2,
-            steps: [],
-            loading: false,
-          },
-        ],
-        activeThreadId: "t2",
-        creatingNewThread: false,
-        selectedStepId: "s1",
-        pending: { parentId: null, question: "Compare flavanoids across classes" },
-        pendingThreadId: "t2",
+        steps: [],
+        stepsLoading: false,
+        selectedStepId: null,
+        pending: null,
         loadConfirmations: [{ id: "c-1", text: "Loaded UCI Wine · 178 rows · 14 cols" }],
+        starterQuestions: ["How many rows are in each class?", "Compare alcohol across class"],
         canAsk: true,
         busy: false,
+        askDisabled: false,
         hasBrokenSource: false,
         onOpenTableTab: () => undefined,
         onAddMoreData: () => undefined,
         onRemoveVersion: () => undefined,
-        onTargetThread: () => undefined,
-        onNewThread: () => undefined,
         onSelectStep: () => undefined,
-        onRenameThread: async () => undefined,
-        onDeleteThread: async () => undefined,
+        onNewRootQuestion: () => undefined,
+        onAskStarter: () => undefined,
         onRetryStep: () => undefined,
         onEditStep: () => undefined,
         composer: null,
       }),
     );
 
-    expect(html).toContain("Workspace");
-    expect(html).toContain("Add more data");
-    expect(html).toContain("UCI Wine");
-    expect(html).toContain("Sealed in Wine Study");
-    expect(html).toContain("Loaded UCI Wine · 178 rows · 14 cols");
-    expect(html).toContain("Thread - 1");
-    expect(html).toContain("Alcohol analysis");
-    expect(html).toContain("Average alcohol by class");
-    expect(html).toContain("Expand (2 steps)");
-    expect(html).toContain("Thread - 2");
-    expect(html).toContain("The AI model is busy…");
+    expect(startersHtml).toContain("Workspace");
+    expect(startersHtml).toContain("Add more data");
+    expect(startersHtml).toContain("UCI Wine");
+    expect(startersHtml).toContain("Sealed in Wine Study");
+    expect(startersHtml).toContain("Loaded UCI Wine · 178 rows · 14 cols");
+    expect(startersHtml).toContain("Try asking about your data");
+    expect(startersHtml).toContain("How many rows are in each class?");
+    expect(startersHtml).not.toContain("Thread - 1");
+
+    const runningHtml = renderToStaticMarkup(
+      withQueryClient(ExploreLeftPane, {
+        projectId: "proj-1",
+        userId: "u1",
+        resolvedSources: [{ versionId: "ver-1", source: src }],
+        columnsByVersion: new Map([["ver-1", ["class", "alcohol"]]]),
+        focusedTableVersionId: null,
+        steps: [step1, step2],
+        stepsLoading: false,
+        selectedStepId: "s1",
+        pending: { parentId: "s1", question: "Compare flavanoids across classes" },
+        loadConfirmations: [],
+        starterQuestions: ["How many rows are in each class?"],
+        canAsk: true,
+        busy: false,
+        askDisabled: true,
+        hasBrokenSource: false,
+        onOpenTableTab: () => undefined,
+        onAddMoreData: () => undefined,
+        onRemoveVersion: () => undefined,
+        onSelectStep: () => undefined,
+        onNewRootQuestion: () => undefined,
+        onAskStarter: () => undefined,
+        onRetryStep: () => undefined,
+        onEditStep: () => undefined,
+        composer: null,
+      }),
+    );
+
+    expect(runningHtml).toContain("Average alcohol by class");
+    expect(runningHtml).toContain("Sort descending");
+    expect(runningHtml).toContain("Compare flavanoids across classes");
+    expect(runningHtml).toContain("Reading the columns…");
+    expect(runningHtml).not.toContain("Thread - 1");
+    expect(runningHtml).not.toContain("The AI model is busy…");
   });
 
   it("renders StepResult with explanation, encoding shelf, and rows_hidden notice", () => {
@@ -799,12 +801,11 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
       created_by: "u-1",
       last_activity_at: null,
       dataset_version_ids: ["v1", "v2"],
-      thread_count: 2,
       step_count: 5,
     };
     expect(sessionLabel(untitledSession)).toBe("Analysis session");
     expect(formatSessionHeaderLabel(untitledSession, null, "UTC")).toBe("Analysis session · 17:19 9 Dec");
-    expect(sessionMeta(untitledSession, "UTC")).toBe("17:19 9 Dec · 2 tables · 2 threads · 5 questions");
+    expect(sessionMeta(untitledSession, "UTC")).toBe("17:19 9 Dec · 2 tables · 5 questions");
 
     const namedSession: ExploreSession = { ...untitledSession, title: "Wine study" };
     expect(sessionLabel(namedSession)).toBe("Wine study");
@@ -867,7 +868,6 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
       created_by: "u-1",
       last_activity_at: null,
       dataset_version_ids: ["ver-1"],
-      thread_count: 1,
       step_count: 0,
     };
 
@@ -890,6 +890,7 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     );
     expect(headerHtml).toContain("Explore");
     expect(headerHtml).toContain("Analysis session");
+    expect(headerHtml).toContain('aria-label="New session"');
     expect(headerHtml).toContain("Viewer");
     expect(headerHtml).toContain("Export");
 
@@ -996,15 +997,14 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
         projectId: "proj-1",
         tabs: [
           { kind: "table", id: "v-1" },
-          { kind: "step", id: "s-view", threadId: "t-1" },
+          { kind: "step", id: "s-view" },
         ],
-        activeTab: { kind: "step", id: "s-view", threadId: "t-1" },
+        activeTab: { kind: "step", id: "s-view" },
         stepsById: new Map([[viewerStep.id, viewerStep]]),
         chainById: new Map([[viewerChain[0].step.id, viewerChain[0]]]),
         sourcesByVersion: new Map([["v-1", chatSources[0]]]),
         columnsByVersion: new Map([["v-1", ["class", "alcohol", "malic_acid"]]]),
         schemaColumns: [{ name: "class", type: "text" }],
-        starterQuestions: ["How many rows are in each class?"],
         sourcesError: null,
         canAsk: true,
         askDisabled: false,
@@ -1018,6 +1018,27 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(viewerHtml).toContain("avg by cls");
     expect(viewerHtml).toContain("Alcohol peaks in class 1.");
 
+    const emptyViewerHtml = renderToStaticMarkup(
+      withQueryClient(ExploreViewerPane, {
+        projectId: "proj-1",
+        tabs: [],
+        activeTab: null,
+        stepsById: new Map(),
+        chainById: new Map(),
+        sourcesByVersion: new Map(),
+        columnsByVersion: new Map(),
+        schemaColumns: [],
+        sourcesError: null,
+        canAsk: true,
+        askDisabled: false,
+        onSelectTab: () => undefined,
+        onCloseTab: () => undefined,
+        onErrorAction: () => undefined,
+        onAskQuestion: () => undefined,
+      }),
+    );
+    expect(emptyViewerHtml).toContain("Select a table or a chart to open it here");
+
     const sealedTableViewerHtml = renderToStaticMarkup(
       withQueryClient(ExploreViewerPane, {
         projectId: "proj-1",
@@ -1028,7 +1049,6 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
         sourcesByVersion: new Map([["v-1", chatSources[0]]]),
         columnsByVersion: new Map([["v-1", ["class", "alcohol", "malic_acid"]]]),
         schemaColumns: [],
-        starterQuestions: [],
         sourcesError: null,
         canAsk: true,
         askDisabled: false,

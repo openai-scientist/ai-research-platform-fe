@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 
-import { buildRailLayout, questionCountLabel, relativeTime, threadLabel, threadMeta } from "./rail-model";
+import { buildRailLayout, questionCountLabel, relativeTime } from "./rail-model";
 
 function step(id: string, parent: string | null): ExploreStep {
   return {
     id,
-    thread_id: "t",
+    session_id: "s",
     parent_step_id: parent,
     question: `question ${id}`,
     status: "ok",
@@ -95,29 +95,18 @@ describe("buildRailLayout", () => {
   });
 });
 
-describe("thread switcher labels", () => {
-  it("names a thread by its title, else its first question", () => {
-    expect(threadLabel({ title: "Wine quality" }, "How many?")).toBe("Wine quality");
-    expect(threadLabel({ title: " " }, " How many rows? ")).toBe("How many rows?");
-    expect(threadLabel(null, null)).toBe("New thread");
-  });
-
+describe("rail labels and relative time", () => {
   it("shows a question count only when it is above zero", () => {
     expect(questionCountLabel(0)).toBeNull();
     expect(questionCountLabel(1)).toBe("1 question");
     expect(questionCountLabel(3)).toBe("3 questions");
   });
 
-  it("words the time of the last step and joins it with the count", () => {
+  it("formats relative timestamps and returns empty string for invalid dates", () => {
     const now = Date.parse("2026-01-01T12:00:00Z");
     expect(relativeTime("2026-01-01T11:55:00Z", now)).toBe("5 minutes ago");
     expect(relativeTime("2025-12-31T12:00:00Z", now)).toBe("yesterday");
     expect(relativeTime("2026-01-01T11:59:50Z", now)).toBe("just now");
     expect(relativeTime("nope", now)).toBe("");
-    expect(threadMeta({ step_count: 3, last_step_at: "2026-01-01T11:55:00Z" }, now)).toBe(
-      "5 minutes ago · 3 questions",
-    );
-    expect(threadMeta({ step_count: 0, last_step_at: null }, now)).toBe("");
-    expect(threadMeta({ step_count: 1, last_step_at: null }, now)).toBe("1 question");
   });
 });

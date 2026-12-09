@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 
 import { cn } from "cn";
-import { AlertTriangle, ArrowUpRight, BarChart3, CalendarDays, Lock, Sparkles, Table2, X } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, BarChart3, CalendarDays, Lock, Table2, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,7 +30,7 @@ import {
 import { StepResult } from "./step-result";
 import type { ColumnMark } from "./thread-tree";
 
-export type ViewerTabItem = { kind: "step"; id: string; threadId: string } | { kind: "table"; id: string };
+export type ViewerTabItem = { kind: "step"; id: string } | { kind: "table"; id: string };
 
 const CARD = "rounded-xl bg-card shadow-2xs ring-1 ring-foreground/10";
 const REDACTED = "[REDACTED]";
@@ -287,7 +287,6 @@ export function ExploreViewerPane({
   sourcesByVersion,
   columnsByVersion,
   schemaColumns,
-  starterQuestions,
   sourcesError,
   canAsk,
   askDisabled,
@@ -304,7 +303,6 @@ export function ExploreViewerPane({
   sourcesByVersion: ReadonlyMap<string, ExploreSource>;
   columnsByVersion: ReadonlyMap<string, readonly string[]>;
   schemaColumns: readonly SchemaColumn[];
-  starterQuestions: readonly string[];
   sourcesError: StudioInlineError | null;
   canAsk: boolean;
   askDisabled: boolean;
@@ -401,48 +399,13 @@ export function ExploreViewerPane({
     <div className="flex min-h-0 flex-1 flex-col bg-muted/20">
       {tabs.length > 0 && <div className="flex h-10 shrink-0 items-center border-b bg-background px-2">{tabBar}</div>}
 
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10">
-        <div className="mx-auto flex w-full max-w-md flex-col gap-5">
-          {sourcesError && <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />}
-
-          <div className="flex flex-col gap-1.5">
-            <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 font-medium text-[11px] text-muted-foreground">
-              <Sparkles className="size-3" aria-hidden="true" />
-              Ready to explore
-            </span>
-            <h2 className="font-semibold text-base text-foreground tracking-tight">
-              Select a table or chart to inspect
-            </h2>
-            <p className="text-muted-foreground text-xs leading-relaxed">
-              Click any dataset in Workspace or any chart thumbnail on the left to open it here. Answers stay outside
-              every workflow; sealed versions read only their exploration rows.
-            </p>
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 py-10 text-center">
+        {sourcesError && (
+          <div className="w-full max-w-md text-left">
+            <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />
           </div>
-
-          <div className="flex flex-col gap-2">
-            <span className="font-medium text-muted-foreground text-xs">Starter questions</span>
-            <div className="flex flex-col gap-1.5">
-              {starterQuestions.map((question) => (
-                <Button
-                  key={question}
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={!canAsk || askDisabled}
-                  onClick={() => onAskQuestion(question, null)}
-                  className="h-auto justify-start whitespace-normal rounded-xl bg-card px-3.5 py-2 text-left font-normal text-xs leading-snug"
-                >
-                  {question}
-                </Button>
-              ))}
-            </div>
-            {!canAsk && (
-              <p className="text-muted-foreground text-xs">
-                You have read-only access. Click any thread result on the left to inspect saved answers.
-              </p>
-            )}
-          </div>
-        </div>
+        )}
+        <p className="text-muted-foreground text-sm">Select a table or a chart to open it here</p>
       </div>
     </div>
   );

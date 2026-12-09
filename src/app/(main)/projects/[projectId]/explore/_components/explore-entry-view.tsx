@@ -3,13 +3,14 @@
 import { type ReactNode, useEffect, useRef } from "react";
 
 import { cn } from "cn";
-import { Database, HelpCircle, Sparkles, Table2 } from "lucide-react";
+import { Database, HelpCircle, Table2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
+import { ExploreAgentAvatar } from "./explore-agent-avatar";
 import { MAX_EXPLORE_SOURCES } from "./explore-model";
 import { ExploreTablePickerList } from "./explore-source-picker";
 
@@ -90,12 +91,7 @@ export function ExploreEntryView({
             )}
 
             <div className="flex flex-col items-center gap-3">
-              <span className="relative grid size-12 place-items-center rounded-2xl bg-muted/70 text-foreground ring-1 ring-border">
-                <Table2 className="size-5 text-muted-foreground" aria-hidden="true" />
-                <span className="absolute -top-1 -right-1 grid size-5 place-items-center rounded-full bg-background text-primary ring-1 ring-border">
-                  <Sparkles className="size-3" aria-hidden="true" />
-                </span>
-              </span>
+              <ExploreAgentAvatar size="lg" />
 
               <div className="flex flex-col items-center gap-1">
                 <h1 className="font-semibold text-foreground text-lg tracking-tight">No data here yet</h1>
@@ -159,9 +155,7 @@ export function ExploreEntryView({
                 </div>
 
                 <div className="flex items-start gap-2.5">
-                  <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-muted text-foreground ring-1 ring-border">
-                    <Sparkles className="size-3" aria-hidden="true" />
-                  </span>
+                  <ExploreAgentAvatar size="sm" className="mt-0.5" />
                   <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                     <p className="text-foreground text-sm leading-relaxed">{turn.assistantText}</p>
 
@@ -185,7 +179,7 @@ export function ExploreEntryView({
                           <li>
                             Ask natural-language questions to produce interactive charts, typed tables, and Python code.
                           </li>
-                          <li>Follow up on any result or branch into separate threads over the same tables.</li>
+                          <li>Follow up on any result or branch into alternative views over the same tables.</li>
                           <li>
                             Sealed datasets read only their exploration rows and record each answer as a study look.
                           </li>

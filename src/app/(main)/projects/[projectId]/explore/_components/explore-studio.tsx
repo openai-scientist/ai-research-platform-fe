@@ -38,7 +38,7 @@ import { useCanWrite } from "../../workspaces/_components/use-can-write";
 import { ExploreComposer } from "./explore-composer";
 import { type EntryChatTurn, ExploreEntryView } from "./explore-entry-view";
 import { ExploreHeader } from "./explore-header";
-import { ExploreLeftPane, type SessionThreadBlockData } from "./explore-left-pane";
+import { ExploreLeftPane } from "./explore-left-pane";
 import {
   buildExploreStarterQuestions,
   buildFollowUpSuggestions,
@@ -55,7 +55,6 @@ import {
   sessionExportFileName,
   sessionLabel,
   stepTitle,
-  type ThreadChainItem,
   toggleSourceSelection,
 } from "./explore-model";
 import { ExploreViewerPane, type ViewerTabItem } from "./explore-viewer-pane";
@@ -104,16 +103,14 @@ export function ExploreStudioSkeleton() {
 }
 
 /**
- * Project Explore page structured after Microsoft Data Formulator (commit 5477f0e):
- * - Slim top bar: `Explore / Analysis session · HH:mm D MMM ▾` session switcher + Export
+ * Project Explore page: one session = one conversation.
+ * - Slim top bar: `Explore / Analysis session · HH:mm D MMM ▾` + icon-only `+` New session + Export
  * - Entry state (no data loaded): centred empty prompt + centred bottom composer with inline table previews
- * - Loaded state (two-pane layout, smooth transition):
- *   - LEFT pane (~half width): collapsible `WORKSPACE` tree (loaded tables + `+ Add more data`), vertically stacked
- *     `THREAD - 1`, `THREAD - 2` blocks with left vertical guide lines, question text, 2–4 column chart thumbnail
- *     grids, expandable full step/branch chain, inline `"The AI model is busy…"` status, and a wide floating composer
- *     centred at the bottom with `"Agent is working… thinking…"` + red Stop button while running.
- *   - RIGHT pane (~half width): closable viewer tabs for opened charts/results (`StepResult`) and source tables.
- * - ~500px mobile: left pane full width; right viewer opens in a right-side Sheet.
+ * - Loaded state (two-pane layout):
+ *   - LEFT pane (~half width): collapsible `WORKSPACE` tree, starter questions (before first question),
+ *     unified conversation chain with inline `WorkingNode` loading state and branches, and floating composer.
+ * - RIGHT pane (~half width): closable viewer tabs for opened charts/results (`StepResult`) and source tables,
+ *   or one quiet line ("Select a table or a chart to open it here") when empty.
  */
 export function ExploreStudio({
   project,
@@ -138,22 +135,17 @@ export function ExploreStudio({
   const sources = sourcesQuery.data ?? [];
   const sessionList = sessionsQuery.data ?? [];
 
-  // Draft session mode is active when starting a fresh session or arriving via ?version=<id>.
+  // Draft session mode is active only when arriving via ?version=<id> before the session is persisted.
   const [creatingNewSession, setCreatingNewSession] = useState<boolean>(() => Boolean(initialVersionId));
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [draftVersionIds, setDraftVersionIds] = useState<string[]>(() => (initialVersionId ? [initialVersionId] : []));
   const [draftCreatedAt, setDraftCreatedAt] = useState<string>("");
 
-  // Populate draft session timestamp on client mount to avoid SSR/client timezone hydration mismatch.
   useEffect(() => {
     setDraftCreatedAt((current) => current || new Date().toISOString());
   }, []);
 
-  // Active target thread for the floating composer.
-  const [creatingNewThread, setCreatingNewThread] = useState<boolean>(false);
-  const [threadId, setThreadId] = useState<string | null>(null);
-
-  // Pick the most recent session automatically on initial load unless starting a new session.
+  // Pick the most recent session automatically on initial load unless starting a draft ?version session.
   useEffect(() => {
     if (creatingNewSession) return;
     if (sessionId === null && sessionList.length > 0) {
@@ -173,81 +165,25 @@ export function ExploreStudio({
   const currentSession =
     sessionDetailQuery.data?.session ?? sessionList.find((item) => item.id === activeSessionId) ?? null;
 
-  // Order session threads chronologically so THREAD - 1 stays Thread 1 as new threads are added below it.
-  const orderedSessionThreads = useMemo(() => {
-    if (!activeSessionId) return [];
-    const list = sessionDetailQuery.data?.threads ?? [];
-    return [...list].sort((a, b) => a.created_at.localeCompare(b.created_at));
-  }, [activeSessionId, sessionDetailQuery.data?.threads]);
+  const stepsLoading = activeSessionId !== null && sessionDetailQuery.isPending;
 
-  // Fetch steps for every thread in the active session so all threads render stacked with real chart thumbnails.
-  const threadDetailQueries = useQueries({
-    queries: orderedSessionThreads.map((thread) => ({
-      queryKey: exploreKeys.thread(projectId, thread.id),
-      queryFn: async ({ signal }: { signal: AbortSignal }) =>
-        (await fetchExplore.getThread(projectId, thread.id, signal)).data,
-      enabled: canReadDatasets && Boolean(projectId && thread.id),
-      refetchOnWindowFocus: false as const,
-    })),
-  });
-
-  const threadBlocks = useMemo<SessionThreadBlockData[]>(() => {
-    return orderedSessionThreads.map((thread, idx) => {
-      const detail = threadDetailQueries[idx];
-      return {
-        thread: detail?.data?.thread ?? thread,
-        index: idx + 1,
-        steps: detail?.data?.steps ?? [],
-        loading: detail?.isPending ?? false,
-      };
-    });
-  }, [orderedSessionThreads, threadDetailQueries]);
-
-  // Default composer target thread to the latest thread in the session unless creating a new thread.
-  useEffect(() => {
-    if (!activeSessionId || creatingNewThread) return;
-    if (threadId === null && orderedSessionThreads.length > 0) {
-      setThreadId(orderedSessionThreads[orderedSessionThreads.length - 1].id);
-    } else if (
-      threadId !== null &&
-      sessionDetailQuery.isSuccess &&
-      !orderedSessionThreads.some((item) => item.id === threadId)
-    ) {
-      setThreadId(orderedSessionThreads[orderedSessionThreads.length - 1]?.id ?? null);
-    }
-  }, [activeSessionId, creatingNewThread, orderedSessionThreads, sessionDetailQuery.isSuccess, threadId]);
-
-  const activeThreadId = creatingNewThread || !activeSessionId ? null : threadId;
-
-  const { stepsById, chainById, threadIdByStepId } = useMemo(() => {
-    const stepMap = new Map<string, ExploreStep>();
-    const chainMap = new Map<string, ThreadChainItem>();
-    const ownerMap = new Map<string, string>();
-    for (const block of threadBlocks) {
-      const chain = buildThreadChain(block.steps);
-      for (const item of chain) {
-        stepMap.set(item.step.id, item.step);
-        chainMap.set(item.step.id, item);
-        ownerMap.set(item.step.id, block.thread.id);
-      }
-    }
-    return { stepsById: stepMap, chainById: chainMap, threadIdByStepId: ownerMap };
-  }, [threadBlocks]);
-
-  const activeThreadBlock = threadBlocks.find((block) => block.thread.id === activeThreadId) ?? null;
-  const activeThreadSteps = activeThreadBlock?.steps ?? [];
+  const { sessionSteps, stepsById, chainById } = useMemo(() => {
+    const steps = activeSessionId ? (sessionDetailQuery.data?.steps ?? []) : [];
+    const stepMap = new Map(steps.map((step) => [step.id, step]));
+    const chain = buildThreadChain(steps);
+    const chainMap = new Map(chain.map((item) => [item.step.id, item]));
+    return {
+      sessionSteps: steps,
+      stepsById: stepMap,
+      chainById: chainMap,
+    };
+  }, [activeSessionId, sessionDetailQuery.data?.steps]);
 
   const datasetAccessDenied = isExploreAccessDenied({
     canReadRawDatasets: access.context?.permissions.can_read_raw_datasets,
-    errors: [
-      sourcesQuery.error,
-      sessionsQuery.error,
-      sessionDetailQuery.error,
-      ...threadDetailQueries.map((query) => query.error),
-    ],
+    errors: [sourcesQuery.error, sessionsQuery.error, sessionDetailQuery.error],
   });
 
-  // Active dataset_version_ids belong to the session (or draft when creating a new session).
   const activeVersionIds = useMemo(
     () => (currentSession ? currentSession.dataset_version_ids : draftVersionIds),
     [currentSession, draftVersionIds],
@@ -277,7 +213,6 @@ export function ExploreStudio({
 
   const sourcesByVersion = useMemo(() => new Map(sources.map((s) => [s.version_id, s])), [sources]);
 
-  // Fetch version metadata only for selected datasets whose version isn't already in latestColumnsByVersion.
   const missingDatasetIds = useMemo(() => {
     if (datasetAccessDenied) return [];
     const ids = new Set<string>();
@@ -357,7 +292,6 @@ export function ExploreStudio({
   const [followHidden, setFollowHidden] = useState(false);
   const [ideasOpen, setIdeasOpen] = useState(false);
   const [pending, setPending] = useState<PendingExploreStep | null>(null);
-  const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyVersionId, setBusyVersionId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -381,31 +315,21 @@ export function ExploreStudio({
     }
   }, [hasLoadedData]);
 
-  // Auto-open the latest answered step in the right viewer once when loading an existing session.
+  // Auto-open the latest answered step in the right viewer once when opening an existing session with steps.
   const autoOpenedSessionRef = useRef<string | null>(null);
   useEffect(() => {
     if (!activeSessionId || autoOpenedSessionRef.current === activeSessionId) return;
-    const allLoaded = threadBlocks.length > 0 && threadBlocks.every((block) => !block.loading);
-    if (!allLoaded) return;
+    if (stepsLoading) return;
 
-    let latestOk: { step: ExploreStep; threadId: string } | null = null;
-    for (const block of threadBlocks) {
-      for (const step of block.steps) {
-        if (!canFollowUpStep(step)) continue;
-        if (!latestOk || step.created_at.localeCompare(latestOk.step.created_at) >= 0) {
-          latestOk = { step, threadId: block.thread.id };
-        }
-      }
-    }
     autoOpenedSessionRef.current = activeSessionId;
+    const latestOk = [...sessionSteps].reverse().find((step) => canFollowUpStep(step)) ?? null;
     if (latestOk) {
-      const tab: ViewerTabItem = { kind: "step", id: latestOk.step.id, threadId: latestOk.threadId };
+      const tab: ViewerTabItem = { kind: "step", id: latestOk.id };
       setViewerTabs([tab]);
       setActiveTab(tab);
-      setSelectedStepId(latestOk.step.id);
-      setThreadId(latestOk.threadId);
+      setSelectedStepId(latestOk.id);
     }
-  }, [activeSessionId, threadBlocks]);
+  }, [activeSessionId, sessionSteps, stepsLoading]);
 
   const selectedStep = useMemo(() => {
     if (!selectedStepId) return null;
@@ -417,8 +341,6 @@ export function ExploreStudio({
   const resetSessionView = useCallback((nextSessionId: string | null, startNewSession = false) => {
     setCreatingNewSession(startNewSession);
     setSessionId(nextSessionId);
-    setCreatingNewThread(false);
-    setThreadId(null);
     setViewerTabs([]);
     setActiveTab(null);
     setSelectedStepId(null);
@@ -434,11 +356,9 @@ export function ExploreStudio({
     }
   }, []);
 
-  const openStepTab = useCallback((step: ExploreStep, ownerThreadId: string) => {
+  const openStepTab = useCallback((step: ExploreStep) => {
     if (!canFollowUpStep(step)) return;
-    const nextTab: ViewerTabItem = { kind: "step", id: step.id, threadId: ownerThreadId };
-    setCreatingNewThread(false);
-    setThreadId(ownerThreadId);
+    const nextTab: ViewerTabItem = { kind: "step", id: step.id };
     setSelectedStepId(step.id);
     setFollowHidden(false);
     setIdeasOpen(false);
@@ -465,8 +385,6 @@ export function ExploreStudio({
   const selectViewerTab = useCallback((tab: ViewerTabItem) => {
     setActiveTab(tab);
     if (tab.kind === "step") {
-      setCreatingNewThread(false);
-      setThreadId(tab.threadId);
       setSelectedStepId(tab.id);
       setFollowHidden(false);
     }
@@ -487,7 +405,6 @@ export function ExploreStudio({
     [activeTab],
   );
 
-  // Pick a relevant datasetId for "Upload again" links if a DATASET_FILE_MISSING / PARENT_UNREADABLE error occurs.
   const errorDatasetId = useMemo(() => {
     const missingSource = activeSources.find(
       (src) => !src.readable && (src.reason === "DATASET_FILE_MISSING" || src.reason === "PARENT_UNREADABLE"),
@@ -497,21 +414,45 @@ export function ExploreStudio({
   }, [activeSources]);
 
   const invalidateExploreCaches = useCallback(
-    async (sid: string | null, tid: string | null) => {
-      const jobs: Promise<unknown>[] = [
-        queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) }),
-        queryClient.invalidateQueries({ queryKey: exploreKeys.threads(projectId) }),
-      ];
+    async (sid: string | null) => {
+      const jobs: Promise<unknown>[] = [queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) })];
       if (sid) {
         jobs.push(queryClient.invalidateQueries({ queryKey: exploreKeys.session(projectId, sid) }));
-      }
-      if (tid) {
-        jobs.push(queryClient.invalidateQueries({ queryKey: exploreKeys.thread(projectId, tid) }));
       }
       await Promise.all(jobs);
     },
     [projectId, queryClient],
   );
+
+  /** Creates a new empty session and opens its entry state. */
+  const handleCreateNewSession = async () => {
+    if (!canAsk) return;
+    setAskError(null);
+    setBusy(true);
+    try {
+      const created = (await fetchExplore.createSession(projectId, {})).data;
+      queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
+        created,
+        ...(prev ?? []).filter((s) => s.id !== created.id),
+      ]);
+      queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, created.id), {
+        session: created,
+        steps: [],
+      });
+      resetSessionView(created.id, false);
+      await invalidateExploreCaches(created.id);
+    } catch (error) {
+      setAskError(
+        describeStudioError(error, {
+          phase: "ask",
+          projectId,
+          datasetId: errorDatasetId,
+        }),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const updateSessionVersionIds = async (
     nextVersionIds: string[],
@@ -534,12 +475,10 @@ export function ExploreStudio({
         ]);
         queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, created.id), {
           session: created,
-          threads: [],
+          steps: [],
         });
         setCreatingNewSession(false);
         setSessionId(created.id);
-        setCreatingNewThread(false);
-        setThreadId(null);
         setDraftVersionIds([]);
         setEntryTurns([]);
         if (options.confirmation) {
@@ -547,7 +486,7 @@ export function ExploreStudio({
           const confirmationText = options.confirmation;
           setLoadConfirmations((prev) => [...prev, { id: `load-${turnSeqRef.current}`, text: confirmationText }]);
         }
-        await invalidateExploreCaches(created.id, null);
+        await invalidateExploreCaches(created.id);
         return;
       }
 
@@ -568,7 +507,7 @@ export function ExploreStudio({
         const confirmationText = options.confirmation;
         setLoadConfirmations((prev) => [...prev, { id: `load-${turnSeqRef.current}`, text: confirmationText }]);
       }
-      await invalidateExploreCaches(activeSessionId, activeThreadId);
+      await invalidateExploreCaches(activeSessionId);
     } catch (error) {
       setAskError(
         describeStudioError(error, {
@@ -596,7 +535,6 @@ export function ExploreStudio({
   const handleRemoveVersion = async (source: ExploreSource) => {
     if (!canAsk || !activeVersionIds.includes(source.version_id)) return;
     const nextIds = activeVersionIds.filter((id) => id !== source.version_id);
-    // Close open table tab for the removed version if any
     closeViewerTab({ kind: "table", id: source.version_id });
     await updateSessionVersionIds(nextIds, { versionId: source.version_id });
   };
@@ -660,7 +598,7 @@ export function ExploreStudio({
     [appendEntryTurn],
   );
 
-  const ask = async (question: string, options?: { parentId?: string | null; targetThreadId?: string | null }) => {
+  const ask = async (question: string, options?: { parentId?: string | null }) => {
     const trimmed = question.trim();
     if (!trimmed || !canAsk || activeVersionIds.length === 0) return;
 
@@ -669,19 +607,13 @@ export function ExploreStudio({
     askAbortRef.current = controller;
 
     const parentId = options && "parentId" in options ? (options.parentId ?? null) : (selectedStep?.id ?? null);
-    const parentOwner = parentId ? (threadIdByStepId.get(parentId) ?? null) : null;
-    const requestedThreadId =
-      options && "targetThreadId" in options ? options.targetThreadId : (parentOwner ?? activeThreadId);
-
     setPending({ parentId, question: trimmed });
-    setPendingThreadId(requestedThreadId ?? null);
     setAskError(null);
     setFollowHidden(true);
     setIdeasOpen(false);
 
     try {
       let sid = activeSessionId;
-      let tid = requestedThreadId ?? null;
 
       if (!sid) {
         const createdSession = (
@@ -691,28 +623,28 @@ export function ExploreStudio({
         ).data;
         if (controller.signal.aborted) return;
         sid = createdSession.id;
+        queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
+          createdSession,
+          ...(prev ?? []).filter((s) => s.id !== createdSession.id),
+        ]);
+        queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, createdSession.id), {
+          session: createdSession,
+          steps: [],
+        });
         setCreatingNewSession(false);
         setSessionId(sid);
         setDraftVersionIds([]);
       }
-      if (!tid) {
-        const createdThread = (await fetchExplore.createSessionThread(projectId, sid)).data;
-        if (controller.signal.aborted) return;
-        tid = createdThread.id;
-        setCreatingNewThread(false);
-        setThreadId(tid);
-        setPendingThreadId(tid);
-      }
 
       const step = (
-        await fetchExplore.ask(projectId, tid, { question: trimmed, parent_step_id: parentId }, controller.signal)
+        await fetchExplore.ask(projectId, sid, { question: trimmed, parent_step_id: parentId }, controller.signal)
       ).data;
       if (controller.signal.aborted) return;
 
-      await invalidateExploreCaches(sid, tid);
+      await invalidateExploreCaches(sid);
 
       if (canFollowUpStep(step)) {
-        openStepTab(step, tid);
+        openStepTab(step);
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -725,15 +657,13 @@ export function ExploreStudio({
       );
     } finally {
       setPending(null);
-      setPendingThreadId(null);
     }
   };
 
   const stopAsk = () => {
     askAbortRef.current?.abort();
     setPending(null);
-    setPendingThreadId(null);
-    void invalidateExploreCaches(activeSessionId, activeThreadId);
+    void invalidateExploreCaches(activeSessionId);
   };
 
   const handleErrorAction = (action: StudioErrorAction) => {
@@ -752,7 +682,7 @@ export function ExploreStudio({
     setBusy(true);
     try {
       await fetchExplore.updateSession(projectId, id, { title: nextTitle });
-      await invalidateExploreCaches(id, activeThreadId);
+      await invalidateExploreCaches(id);
     } finally {
       setBusy(false);
     }
@@ -779,8 +709,7 @@ export function ExploreStudio({
       projectId,
       session: currentSession,
       sources: activeSources,
-      activeThread: activeThreadBlock?.thread ?? null,
-      steps: activeThreadSteps,
+      steps: sessionSteps,
     });
     const fileName = sessionExportFileName(sessionLabel(currentSession));
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
@@ -804,7 +733,6 @@ export function ExploreStudio({
     [projectId, sourcesQuery.error],
   );
 
-  // In entry state, allow typing/Tab to ask about datasets unless read-only or FORMULATOR_OFF.
   const entryComposerReason = deriveExploreComposerReason({
     canAsk,
     selectedCount: 1,
@@ -821,14 +749,7 @@ export function ExploreStudio({
     formulatorUnavailable: askError?.code === "FORMULATOR_OFF",
   });
 
-  let targetThreadLabel: string | null = null;
-  if (activeThreadBlock) targetThreadLabel = `Thread - ${activeThreadBlock.index}`;
-  else if (creatingNewThread) targetThreadLabel = `Thread - ${threadBlocks.length + 1}`;
-
-  const baseContextLabel = formatExploreContextLabel(activeSources, selectedStep ? stepTitle(selectedStep) : null);
-  const contextLabel =
-    selectedStep && targetThreadLabel ? `${targetThreadLabel} · ${baseContextLabel}` : baseContextLabel;
-
+  const contextLabel = formatExploreContextLabel(activeSources, selectedStep ? stepTitle(selectedStep) : null);
   const starterQuestions = useMemo(() => buildExploreStarterQuestions(starterInputs), [starterInputs]);
   const followUpSuggestions = useMemo(
     () => (selectedStep ? buildFollowUpSuggestions(selectedStep, schemaColumns) : starterQuestions),
@@ -857,7 +778,6 @@ export function ExploreStudio({
       sourcesByVersion={sourcesByVersion}
       columnsByVersion={columnsByVersion}
       schemaColumns={schemaColumns}
-      starterQuestions={starterQuestions}
       sourcesError={sourcesError}
       canAsk={canAsk}
       askDisabled={pending !== null || Boolean(loadedComposerReason)}
@@ -886,7 +806,7 @@ export function ExploreStudio({
         canAsk={canAsk}
         busy={busy || pending !== null}
         onSelectSession={(nextId) => resetSessionView(nextId, false)}
-        onNewSession={() => resetSessionView(null, true)}
+        onNewSession={() => void handleCreateNewSession()}
         onRenameSession={handleRenameSession}
         onDeleteSession={handleDeleteSession}
         onOpenMobileViewer={() => setMobileViewerOpen(true)}
@@ -946,75 +866,30 @@ export function ExploreStudio({
         />
       ) : (
         <div className="explore-workspace-enter flex min-h-0 flex-1 overflow-hidden">
-          {/* LEFT PANE (~half width desktop, full width mobile): WORKSPACE tree + stacked THREADS + floating composer */}
           <ExploreLeftPane
             projectId={projectId}
             userId={userId}
             resolvedSources={resolvedSources}
             columnsByVersion={columnsByVersion}
             focusedTableVersionId={focusedTableVersionId}
-            threads={threadBlocks}
-            activeThreadId={activeThreadId}
-            creatingNewThread={creatingNewThread}
+            steps={sessionSteps}
+            stepsLoading={stepsLoading}
             selectedStepId={selectedStep?.id ?? null}
             pending={pending}
-            pendingThreadId={pendingThreadId}
             loadConfirmations={loadConfirmations}
+            starterQuestions={starterQuestions}
             canAsk={canAsk}
             busy={busy}
+            askDisabled={pending !== null || Boolean(loadedComposerReason)}
             hasBrokenSource={hasBrokenSource}
             onOpenTableTab={openTableTab}
             onAddMoreData={() => setPickerOpen(true)}
             onRemoveVersion={handleRemoveVersion}
-            onTargetThread={(nextThreadId) => {
-              setCreatingNewThread(false);
-              setThreadId(nextThreadId);
-              if (selectedStepId && threadIdByStepId.get(selectedStepId) !== nextThreadId) {
-                setSelectedStepId(null);
-              }
-            }}
-            onNewThread={() => {
-              setCreatingNewThread(true);
-              setSelectedStepId(null);
-              setIdeasOpen(false);
-            }}
             onSelectStep={openStepTab}
-            onRenameThread={async (id, nextTitle) => {
-              setBusy(true);
-              try {
-                await fetchExplore.updateThread(projectId, id, { title: nextTitle });
-                await invalidateExploreCaches(activeSessionId, id);
-              } finally {
-                setBusy(false);
-              }
-            }}
-            onDeleteThread={async (id) => {
-              setBusy(true);
-              setAskError(null);
-              try {
-                await fetchExplore.deleteThread(projectId, id);
-                await invalidateExploreCaches(activeSessionId, null);
-                setViewerTabs((current) => current.filter((tab) => !(tab.kind === "step" && tab.threadId === id)));
-                if (activeTab?.kind === "step" && activeTab.threadId === id) {
-                  setActiveTab(null);
-                  setSelectedStepId(null);
-                }
-                if (id === activeThreadId) {
-                  setThreadId(null);
-                  setCreatingNewThread(false);
-                }
-              } catch (error) {
-                setAskError(describeStudioError(error, { phase: "ask", projectId, datasetId: errorDatasetId }));
-              } finally {
-                setBusy(false);
-              }
-            }}
-            onRetryStep={(failedStep, ownerThreadId) =>
-              void ask(failedStep.question, { parentId: failedStep.parent_step_id, targetThreadId: ownerThreadId })
-            }
-            onEditStep={(failedStep, ownerThreadId) => {
-              setCreatingNewThread(false);
-              setThreadId(ownerThreadId);
+            onNewRootQuestion={() => setSelectedStepId(null)}
+            onAskStarter={(question) => void ask(question, { parentId: null })}
+            onRetryStep={(failedStep) => void ask(failedStep.question, { parentId: failedStep.parent_step_id })}
+            onEditStep={(failedStep) => {
               setSelectedStepId(failedStep.parent_step_id);
               setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: failedStep.question }));
             }}
@@ -1049,15 +924,6 @@ export function ExploreStudio({
                 onErrorAction={handleErrorAction}
                 onLoadVersion={canAsk ? handleLoadVersion : undefined}
                 onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
-                onNewThread={
-                  canAsk
-                    ? () => {
-                        setCreatingNewThread(true);
-                        setSelectedStepId(null);
-                        setIdeasOpen(false);
-                      }
-                    : undefined
-                }
                 onIdeaClick={() => {
                   if (selectedStep) setFollowHidden((hidden) => !hidden);
                   else setIdeasOpen((open) => !open);
@@ -1068,14 +934,12 @@ export function ExploreStudio({
             }
           />
 
-          {/* RIGHT PANE (~half width desktop): Closable Tabs Viewer (Chart / Table / Code / Explanation) */}
           <main aria-label="Explore viewer" className="hidden min-h-0 min-w-0 flex-1 flex-col bg-muted/20 lg:flex">
             {viewerPane}
           </main>
         </div>
       )}
 
-      {/* Mobile (~500px): Right viewer opens as a Sheet */}
       <Sheet open={mobileViewerOpen} onOpenChange={setMobileViewerOpen}>
         <SheetContent side="right" className="flex w-[min(94vw,42rem)] flex-col gap-0 p-0 sm:max-w-2xl">
           <SheetHeader className="border-b px-4 py-3">

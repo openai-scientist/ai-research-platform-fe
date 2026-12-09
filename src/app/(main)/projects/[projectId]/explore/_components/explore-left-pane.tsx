@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
 
@@ -13,44 +13,22 @@ import {
   ChevronDown,
   ChevronRight,
   Lock,
-  MessageSquarePlus,
-  MoreHorizontal,
-  Pencil,
   Plus,
   Table2,
-  Trash2,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import type { ExploreSource, ExploreStep, ExploreThread } from "@/lib/api/services/fetch-explore";
+import type { ExploreSource, ExploreStep } from "@/lib/api/services/fetch-explore";
 
 import { AskerAvatar } from "../../workspaces/_components/data-studio/asker-avatar";
 import { datasetDetailHref } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { planChart } from "./ask-chart-spec";
 import { ChartThumb } from "./chart-thumb";
+import { ExploreAgentAvatar } from "./explore-agent-avatar";
 import {
   buildThreadChain,
   type ExploreLoadConfirmation,
@@ -63,44 +41,17 @@ import {
   summarizeStepTables,
   type ThreadChainItem,
 } from "./explore-model";
-import { buildRailLayout, PENDING_STEP_ID, pendingStep } from "./rail-model";
+import { buildRailLayout, PENDING_STEP_ID, pendingStep, type RailRow } from "./rail-model";
 import { RailNode } from "./rail-node";
+import { WorkingNode } from "./working-node";
 
 import "../../workspaces/_components/data-studio/rail.css";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
-const DEFAULT_THREAD_TITLE = /^thread\s+\d+$/i;
+const QUESTION_ROW =
+  "wrap-break-word rounded-md bg-amber-500/10 px-2.5 py-1.5 text-[13px] text-foreground leading-snug dark:bg-amber-400/10";
 
-export interface SessionThreadBlockData {
-  thread: ExploreThread;
-  /** 1-based display index (`THREAD - 1`, `THREAD - 2`, …). */
-  index: number;
-  steps: readonly ExploreStep[];
-  loading: boolean;
-}
-
-/** Live elapsed seconds indicator (`4s`, `1m12s`) adapted from Data Formulator's `DataThread.tsx` `LiveStatus`. */
-function LiveElapsed({ active }: { active: boolean }) {
-  const [seconds, setSeconds] = useState(0);
-
-  useEffect(() => {
-    if (!active) {
-      setSeconds(0);
-      return;
-    }
-    const started = Date.now();
-    const id = window.setInterval(() => {
-      setSeconds(Math.max(0, Math.floor((Date.now() - started) / 1000)));
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [active]);
-
-  if (!active || seconds <= 0) return null;
-  const label = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m${seconds % 60}s`;
-  return <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{label}</span>;
-}
-
-/** Collapsible WORKSPACE tree adapted from Data Formulator's `DataThread.tsx` WorkspacePanel + `SourceTableShelf.tsx`. */
+/** Collapsible WORKSPACE tree listing the session's loaded tables and `+ Add more data`. */
 function WorkspaceTableTree({
   projectId,
   resolvedSources,
@@ -136,7 +87,6 @@ function WorkspaceTableTree({
 
   return (
     <section aria-label="Workspace tables" className="flex flex-col pb-3">
-      {/* WORKSPACE header row */}
       <div className="flex items-center justify-between gap-2 py-1">
         <button
           type="button"
@@ -323,7 +273,6 @@ function WorkspaceTableTree({
             );
           })}
 
-          {/* Subtle dashed "+ Add more data" button aligned to the bottom of the workspace tree */}
           {canAsk && (
             <button
               type="button"
@@ -344,8 +293,8 @@ function WorkspaceTableTree({
   );
 }
 
-/** One chart/result thumbnail tile inside a thread's 2–4 column thumbnail grid (adapted from `DataThreadCards.tsx`). */
-function StepThumbCard({
+/** One result card in the session conversation chain with a real chart thumbnail and takeaway. */
+function ResultStepCard({
   item,
   selected,
   onSelect,
@@ -359,439 +308,149 @@ function StepThumbCard({
   const tableSummary = summarizeStepTables(step);
 
   return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-pressed={selected}
-      aria-label={`Open result ${item.number}: ${item.title}`}
-      className={cn(
-        "group/thumb flex min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg bg-card p-2 text-left ring-1 transition-all hover:ring-primary/50",
-        FOCUS,
-        selected ? "ring-2 ring-primary" : "ring-border/90",
-      )}
-    >
-      <div className="flex h-20 w-full items-center justify-center overflow-hidden rounded-md bg-muted/25 px-1.5 py-1 text-sky-600 dark:text-sky-400">
-        {plan ? (
-          <ChartThumb plan={plan} />
-        ) : (
-          <div className="flex flex-col items-center gap-1 text-muted-foreground">
-            <Table2 className="size-5" aria-hidden="true" />
-            <span className="font-mono text-[10px]">
-              {step.columns.length} {step.columns.length === 1 ? "col" : "cols"}
-            </span>
-          </div>
+    <div className="flex flex-col gap-1">
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={selected}
+        aria-label={`Open result ${item.number}: ${item.title}`}
+        className={cn(
+          "flex w-full min-w-0 max-w-md cursor-pointer items-center gap-3 rounded-lg p-2 text-left ring-1 transition-colors",
+          FOCUS,
+          selected
+            ? "bg-sky-500/12 ring-2 ring-sky-500/60 dark:bg-sky-400/15"
+            : "bg-card ring-border hover:bg-accent/40 hover:ring-sky-500/40",
         )}
-      </div>
-
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground text-xs" title={item.title}>
-            {item.title}
+      >
+        <span className="grid h-14 w-20 shrink-0 place-items-center overflow-hidden rounded-md bg-muted/30 px-1 text-sky-600 dark:text-sky-400">
+          {plan ? <ChartThumb plan={plan} /> : <Table2 className="size-5 text-muted-foreground" aria-hidden="true" />}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-start gap-2">
+            <span className="min-w-0 flex-1 truncate font-medium text-[13px] text-foreground" title={item.title}>
+              {item.title}
+            </span>
+            <span className="shrink-0 pt-px font-mono text-[10px] text-muted-foreground">{item.number}</span>
           </span>
-          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{item.number}</span>
-        </div>
-        <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
-          <span className="min-w-0 truncate">{formatStepRailSummary(step)}</span>
-          {tableSummary.anyExploration && (
-            <span className="shrink-0 rounded bg-muted px-1 font-mono text-[9.5px]">exploration</span>
-          )}
-        </div>
-      </div>
-    </button>
+          <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
+            <span className="truncate">{formatStepRailSummary(step)}</span>
+            {tableSummary.anyExploration && (
+              <span className="shrink-0 rounded bg-muted px-1 font-mono text-[10px] ring-1 ring-border">
+                exploration
+              </span>
+            )}
+          </span>
+        </span>
+      </button>
+      {item.takeaway && <p className="max-w-md px-0.5 text-foreground/80 text-xs leading-snug">{item.takeaway}</p>}
+    </div>
   );
 }
 
-/** One stacked thread block (`THREAD - 1 >` + left vertical guide line + question + thumbnail grid + expandable chain). */
-function StackedThreadSection({
+/** One step pair (question + result/working/error) on the unified session conversation rail. */
+function SessionStepNodes({
   projectId,
   userId,
-  data,
-  isTargetThread,
-  selectedStepId,
-  pending,
+  row,
+  item,
+  selected,
   canAsk,
-  busy,
-  hasBrokenSource,
-  onTargetThread,
-  onSelectStep,
-  onRenameThread,
-  onDeleteThread,
-  onRetryStep,
-  onEditStep,
+  actionDisabled,
+  onSelect,
+  onRetry,
+  onEdit,
 }: {
   projectId: string;
   userId?: string;
-  data: SessionThreadBlockData;
-  isTargetThread: boolean;
-  selectedStepId: string | null;
-  pending: PendingExploreStep | null;
+  row: RailRow;
+  item: ThreadChainItem | undefined;
+  selected: boolean;
   canAsk: boolean;
-  busy: boolean;
-  hasBrokenSource: boolean;
-  onTargetThread: () => void;
-  onSelectStep: (step: ExploreStep, threadId: string) => void;
-  onRenameThread: (threadId: string, title: string) => Promise<void>;
-  onDeleteThread: (threadId: string) => Promise<void>;
-  onRetryStep: (step: ExploreStep, threadId: string) => void;
-  onEditStep: (step: ExploreStep, threadId: string) => void;
+  actionDisabled: boolean;
+  onSelect: (step: ExploreStep) => void;
+  onRetry: (step: ExploreStep) => void;
+  onEdit: (step: ExploreStep) => void;
 }) {
-  const { thread, index, steps, loading } = data;
-  const [sectionOpen, setSectionOpen] = useState(true);
-  const [chainExpanded, setChainExpanded] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [deleting, setDeleting] = useState(false);
+  const { step } = row;
+  const isPending = step.id === PENDING_STEP_ID;
+  const failed = step.status === "error";
+  const dark = row.onPath;
 
-  const chainItems = useMemo(() => buildThreadChain(steps), [steps]);
-  const okItems = useMemo(() => chainItems.filter((item) => item.step.status === "ok"), [chainItems]);
-  const errorSteps = useMemo(() => steps.filter((step) => step.status === "error"), [steps]);
-  const railRows = useMemo(() => {
-    const shown = pending ? [...steps, pendingStep(pending.parentId, pending.question, thread.id)] : steps;
-    return buildRailLayout(shown, selectedStepId);
-  }, [pending, selectedStepId, steps, thread.id]);
-  const chainById = useMemo(() => new Map(chainItems.map((item) => [item.step.id, item])), [chainItems]);
+  let body: ReactNode = null;
+  if (isPending) {
+    body = <WorkingNode />;
+  } else if (failed) {
+    body = (
+      <div className="flex max-w-md flex-col gap-2 rounded-lg bg-destructive/10 px-2.5 py-2 text-destructive text-xs leading-relaxed ring-1 ring-destructive/30">
+        <span>
+          {step.message && step.message.length > 0 ? step.message : "The code Data Formulator wrote failed to run."}
+        </span>
+        {canAsk && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={actionDisabled}
+              onClick={() => onRetry(step)}
+              className="h-6 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
+            >
+              Retry
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={actionDisabled}
+              onClick={() => onEdit(step)}
+              className="h-6 text-destructive hover:bg-destructive/10 hover:text-destructive"
+            >
+              Edit
+            </Button>
+          </div>
+        )}
+      </div>
+    );
+  } else if (item) {
+    body = <ResultStepCard item={item} selected={selected} onSelect={() => onSelect(step)} />;
+  }
 
-  const isHighlighted = isTargetThread || steps.some((step) => step.id === selectedStepId);
-  const customTitle =
-    thread.title.trim() && !DEFAULT_THREAD_TITLE.test(thread.title.trim()) ? thread.title.trim() : null;
-  const leadQuestion = pending?.question ?? steps[0]?.question ?? null;
-  const latestTakeaway = [...chainItems].reverse().find((item) => item.takeaway)?.takeaway ?? null;
-
-  const submitRename = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!renameDraft.trim()) return;
-    try {
-      await onRenameThread(thread.id, renameDraft.trim());
-      setRenaming(false);
-    } catch (error) {
-      toast.error(
-        error instanceof Error && error.message ? error.message : "Could not rename the thread. Please try again.",
-      );
-    }
-  };
+  const answerIcon = failed ? (
+    <span className="grid size-5 place-items-center rounded-md bg-background text-destructive ring-1 ring-destructive/40">
+      <AlertCircle className="size-3" aria-hidden="true" />
+    </span>
+  ) : (
+    <ExploreAgentAvatar size="xs" />
+  );
 
   return (
-    <section aria-label={`Thread ${index}`} className="flex flex-col py-1.5">
-      {/* Thread header: circular dot + THREAD - N > + custom title + right chat/menu buttons */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            aria-hidden="true"
-            className={cn(
-              "ml-1 size-2 shrink-0 rounded-full border-2 bg-background",
-              isHighlighted ? "border-primary" : "border-muted-foreground/35",
-            )}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              onTargetThread();
-              setSectionOpen((prev) => !prev);
-            }}
-            aria-expanded={sectionOpen}
-            className={cn(
-              "inline-flex min-w-0 cursor-pointer items-center gap-1 rounded-sm px-1 py-0.5 text-left transition-colors hover:bg-muted/60",
-              FOCUS,
-            )}
-          >
-            <span
-              className={cn(
-                "shrink-0 font-bold text-[11px] uppercase tracking-wider",
-                isHighlighted ? "text-primary" : "text-muted-foreground",
-              )}
-            >
-              {`Thread - ${index}`}
-            </span>
-            {customTitle && (
-              <span className="min-w-0 truncate font-medium text-foreground/80 text-xs">{customTitle}</span>
-            )}
-            <ChevronRight
-              className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", sectionOpen && "rotate-90")}
-              aria-hidden="true"
-            />
-          </button>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          {canAsk && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant={isTargetThread ? "secondary" : "ghost"}
-                  size="icon-sm"
-                  aria-label={`Ask in Thread ${index}`}
-                  onClick={onTargetThread}
-                  className="size-6 text-muted-foreground hover:text-foreground"
-                >
-                  <MessageSquarePlus className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">Ask in this thread</TooltipContent>
-            </Tooltip>
-          )}
-
-          {canAsk && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Thread ${index} options`}
-                  disabled={busy}
-                  className="size-6 text-muted-foreground hover:text-foreground"
-                >
-                  <MoreHorizontal className="size-3.5" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-40">
-                <DropdownMenuGroup>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      setRenameDraft(thread.title);
-                      setRenaming(true);
-                    }}
-                  >
-                    <Pencil />
-                    Rename thread
-                  </DropdownMenuItem>
-                  <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(true)}>
-                    <Trash2 />
-                    Delete thread
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+    <>
+      <RailNode
+        lane={row.lane}
+        guides={row.guides}
+        elbow={row.branchStart}
+        line={{ from: row.branchStart ? "mid" : "edge", to: "edge", dark }}
+        icon={<AskerAvatar projectId={projectId} userId={step.created_by || userId} />}
+        className="py-1.5"
+      >
+        <div className={QUESTION_ROW}>
+          <span>{step.question}</span>
+          {row.branchStart && !isPending && (
+            <span className="ml-1.5 align-middle font-mono text-[10px] text-muted-foreground">branch</span>
           )}
         </div>
-      </div>
+        {item?.narration && <p className="px-0.5 pt-1 text-muted-foreground text-xs leading-snug">{item.narration}</p>}
+      </RailNode>
 
-      {/* Body indented behind the thin vertical left guide line */}
-      {sectionOpen && (
-        <div
-          className={cn(
-            "mt-1 ml-2 flex flex-col gap-2.5 border-l-2 pt-1 pb-2 pl-3.5 transition-colors",
-            isHighlighted ? "border-primary/45" : "border-border/80",
-          )}
-        >
-          {loading && steps.length === 0 && (
-            <div role="status" aria-label="Loading thread" className="flex flex-col gap-2">
-              <Skeleton className="h-4 w-48 rounded" />
-              <div className="grid grid-cols-2 gap-2">
-                <Skeleton className="h-28 w-full rounded-lg" />
-                <Skeleton className="h-28 w-full rounded-lg" />
-              </div>
-            </div>
-          )}
-
-          {!loading && steps.length === 0 && !pending && (
-            <p className="text-muted-foreground text-xs">No questions yet. Type below to ask in this thread.</p>
-          )}
-
-          {/* Compact Data Formulator summary: question prompt + 2–4 column chart thumbnail grid */}
-          {!chainExpanded && (
-            <>
-              {leadQuestion && (
-                <p className="wrap-break-word text-foreground text-xs leading-relaxed">{leadQuestion}</p>
-              )}
-
-              {okItems.length > 0 && (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {okItems.map((item) => (
-                    <StepThumbCard
-                      key={item.step.id}
-                      item={item}
-                      selected={selectedStepId === item.step.id}
-                      onSelect={() => onSelectStep(item.step, thread.id)}
-                    />
-                  ))}
-                </div>
-              )}
-
-              {latestTakeaway && (
-                <p className="line-clamp-2 text-muted-foreground text-xs leading-snug">{latestTakeaway}</p>
-              )}
-
-              {errorSteps.map((failedStep) => (
-                <div
-                  key={failedStep.id}
-                  className="flex flex-col gap-1.5 rounded-lg bg-destructive/10 px-2.5 py-2 text-destructive text-xs ring-1 ring-destructive/30"
-                >
-                  <span>
-                    {failedStep.message && failedStep.message.length > 0
-                      ? failedStep.message
-                      : "The code Data Formulator wrote failed to run."}
-                  </span>
-                  {canAsk && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={pending !== null || hasBrokenSource}
-                        onClick={() => onRetryStep(failedStep, thread.id)}
-                        className="h-6 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        Retry
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        disabled={pending !== null || hasBrokenSource}
-                        onClick={() => onEditStep(failedStep, thread.id)}
-                        className="h-6 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        Edit
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </>
-          )}
-
-          {/* Inline running status ("The AI model is busy…") matching Data Formulator's DataThread */}
-          {pending && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex flex-col gap-1 rounded-lg bg-muted/40 px-2.5 py-2 ring-1 ring-border/70"
-            >
-              <span className="wrap-break-word text-foreground text-xs">{pending.question}</span>
-              <div className="flex items-center gap-2">
-                <span className="ds-pulse-dot size-1.5 rounded-full bg-primary" aria-hidden="true" />
-                <span className="ds-shimmer font-medium text-xs">The AI model is busy…</span>
-                <LiveElapsed active />
-              </div>
-            </div>
-          )}
-
-          {/* Expandable full chain (shows every question, follow-up, and branch elbow) */}
-          {steps.length > 1 && (
-            <Collapsible open={chainExpanded} onOpenChange={setChainExpanded}>
-              <CollapsibleTrigger
-                type="button"
-                className={cn(
-                  "inline-flex cursor-pointer items-center gap-1 rounded-sm text-[11px] text-muted-foreground transition-colors hover:text-foreground",
-                  FOCUS,
-                )}
-              >
-                <ChevronRight
-                  className={cn("size-3 transition-transform", chainExpanded && "rotate-90")}
-                  aria-hidden="true"
-                />
-                <span>{chainExpanded ? "Collapse chain" : `Expand (${steps.length} steps)`}</span>
-              </CollapsibleTrigger>
-
-              <CollapsibleContent className="mt-2 flex flex-col">
-                {railRows.map((row) => {
-                  const item = chainById.get(row.step.id);
-                  const isPendingRow = row.step.id === PENDING_STEP_ID;
-                  const failed = row.step.status === "error";
-                  return (
-                    <div key={row.step.id} className="flex flex-col">
-                      <RailNode
-                        lane={row.lane}
-                        guides={row.guides}
-                        elbow={row.branchStart}
-                        line={{ from: row.branchStart ? "mid" : "edge", to: "edge", dark: row.onPath }}
-                        icon={<AskerAvatar projectId={projectId} userId={row.step.created_by || userId} />}
-                        className="py-1"
-                      >
-                        <div className="wrap-break-word rounded-md bg-amber-500/10 px-2 py-1 text-foreground text-xs leading-snug dark:bg-amber-400/10">
-                          <span>{row.step.question}</span>
-                          {row.branchStart && !isPendingRow && (
-                            <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">branch</span>
-                          )}
-                        </div>
-                      </RailNode>
-
-                      {!isPendingRow && (
-                        <RailNode
-                          lane={row.lane}
-                          guides={row.guides}
-                          line={{ from: "edge", to: row.lineBelow ? "edge" : "mid", dark: row.onPath }}
-                          icon={
-                            <span
-                              className={cn(
-                                "grid size-5 place-items-center rounded-full bg-background ring-1",
-                                failed
-                                  ? "text-destructive ring-destructive/40"
-                                  : "text-sky-600 ring-sky-500/40 dark:text-sky-400",
-                              )}
-                            >
-                              {failed ? (
-                                <AlertCircle className="size-3" aria-hidden="true" />
-                              ) : (
-                                <Table2 className="size-3" aria-hidden="true" />
-                              )}
-                            </span>
-                          }
-                        >
-                          {failed ? (
-                            <div className="flex flex-col gap-1.5 rounded-lg bg-destructive/10 px-2.5 py-1.5 text-destructive text-xs ring-1 ring-destructive/30">
-                              <span>{row.step.message || "The code Data Formulator wrote failed to run."}</span>
-                            </div>
-                          ) : (
-                            item && (
-                              <div className="max-w-60">
-                                <StepThumbCard
-                                  item={item}
-                                  selected={selectedStepId === row.step.id}
-                                  onSelect={() => onSelectStep(row.step, thread.id)}
-                                />
-                              </div>
-                            )
-                          )}
-                        </RailNode>
-                      )}
-                    </div>
-                  );
-                })}
-              </CollapsibleContent>
-            </Collapsible>
-          )}
-        </div>
-      )}
-
-      <Dialog open={renaming} onOpenChange={setRenaming}>
-        <DialogContent className="sm:max-w-sm">
-          <form onSubmit={submitRename} className="flex flex-col gap-4">
-            <DialogHeader>
-              <DialogTitle>Rename thread</DialogTitle>
-              <DialogDescription>Give this exploration thread a clear name.</DialogDescription>
-            </DialogHeader>
-            <Input
-              value={renameDraft}
-              maxLength={200}
-              aria-label="Thread name"
-              autoComplete="off"
-              onChange={(event) => setRenameDraft(event.target.value)}
-            />
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setRenaming(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={!renameDraft.trim()}>
-                Save
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <ConfirmDialog
-        open={deleting}
-        onOpenChange={setDeleting}
-        title="Delete this thread?"
-        description="The thread and all of its steps are removed. This cannot be undone."
-        confirmLabel="Delete"
-        destructive
-        onConfirm={() => void onDeleteThread(thread.id)}
-      />
-    </section>
+      <RailNode
+        lane={row.lane}
+        guides={row.guides}
+        line={{ from: "edge", to: row.lineBelow ? "edge" : "mid", dark }}
+        icon={answerIcon}
+      >
+        {body}
+      </RailNode>
+    </>
   );
 }
 
@@ -799,9 +458,10 @@ function StackedThreadSection({
  * Data Formulator-style LEFT pane (~half width on desktop, full width on mobile):
  * - Collapsible `WORKSPACE` tree at top with loaded tables + `+ Add more data`
  * - One-line load confirmations below the tree
- * - Vertically stacked `THREAD - 1`, `THREAD - 2` blocks with thin left vertical guide lines,
- *   question text, 2–4 column chart thumbnail grids, inline running state, and expandable step chains
- * - Floating wide composer centred at the bottom over a soft scroll-fade gradient
+ * - Single unified session conversation chain (follow-ups inline, branches indented with elbows,
+ *   inline `WorkingNode` at the running question's position) — no thread headers or thread switcher
+ * - Starter questions shown right under the workspace tree before the first question
+ * - Floating wide composer centred at the bottom
  */
 export function ExploreLeftPane({
   projectId,
@@ -809,24 +469,22 @@ export function ExploreLeftPane({
   resolvedSources,
   columnsByVersion,
   focusedTableVersionId,
-  threads,
-  activeThreadId,
-  creatingNewThread,
+  steps,
+  stepsLoading,
   selectedStepId,
   pending,
-  pendingThreadId,
   loadConfirmations,
+  starterQuestions,
   canAsk,
   busy,
+  askDisabled,
   hasBrokenSource,
   onOpenTableTab,
   onAddMoreData,
   onRemoveVersion,
-  onTargetThread,
-  onNewThread,
   onSelectStep,
-  onRenameThread,
-  onDeleteThread,
+  onNewRootQuestion,
+  onAskStarter,
   onRetryStep,
   onEditStep,
   composer,
@@ -836,36 +494,63 @@ export function ExploreLeftPane({
   resolvedSources: readonly ResolvedThreadSource[];
   columnsByVersion: ReadonlyMap<string, readonly string[]>;
   focusedTableVersionId: string | null;
-  threads: readonly SessionThreadBlockData[];
-  activeThreadId: string | null;
-  creatingNewThread: boolean;
+  steps: readonly ExploreStep[];
+  stepsLoading: boolean;
   selectedStepId: string | null;
   pending: PendingExploreStep | null;
-  pendingThreadId: string | null;
   loadConfirmations: readonly ExploreLoadConfirmation[];
+  starterQuestions: readonly string[];
   canAsk: boolean;
   busy: boolean;
+  askDisabled: boolean;
   hasBrokenSource: boolean;
   onOpenTableTab: (versionId: string) => void;
   onAddMoreData: () => void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
-  onTargetThread: (threadId: string) => void;
-  onNewThread: () => void;
-  onSelectStep: (step: ExploreStep, threadId: string) => void;
-  onRenameThread: (threadId: string, title: string) => Promise<void>;
-  onDeleteThread: (threadId: string) => Promise<void>;
-  onRetryStep: (step: ExploreStep, threadId: string) => void;
-  onEditStep: (step: ExploreStep, threadId: string) => void;
+  onSelectStep: (step: ExploreStep) => void;
+  onNewRootQuestion: () => void;
+  onAskStarter: (question: string) => void;
+  onRetryStep: (step: ExploreStep) => void;
+  onEditStep: (step: ExploreStep) => void;
   composer: ReactNode;
 }) {
-  const showPendingDraftThread = Boolean(pending && !pendingThreadId);
+  const chainById = useMemo(() => new Map(buildThreadChain(steps).map((item) => [item.step.id, item])), [steps]);
+  const rows = useMemo(() => {
+    const shown = pending ? [...steps, pendingStep(pending.parentId, pending.question, "")] : steps;
+    return buildRailLayout(shown, selectedStepId);
+  }, [pending, selectedStepId, steps]);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const lastId = rows[rows.length - 1]?.step.id;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll smoothly when a new step or WorkingNode lands
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && following.current) el.scrollTo({ top: el.scrollHeight });
+  }, [rows.length, lastId, stepsLoading]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: always re-anchor when a new question starts running
+  useLayoutEffect(() => {
+    following.current = true;
+  }, [pending !== null]);
+
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (el) following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  };
+
+  const hasRows = rows.length > 0;
 
   return (
     <TooltipProvider>
       <div className="relative flex min-h-0 w-full flex-1 flex-col bg-background lg:w-[48%] lg:flex-none lg:border-r xl:w-[46%]">
-        {/* Scrollable WORKSPACE + stacked THREADS */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-3 pb-44">
-          <div className="mx-auto flex w-full max-w-[640px] flex-col gap-1">
+        <div
+          ref={scrollRef}
+          onScroll={onScroll}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-3 pb-44"
+        >
+          <div className="mx-auto flex w-full max-w-[640px] flex-col gap-2">
             <WorkspaceTableTree
               projectId={projectId}
               resolvedSources={resolvedSources}
@@ -879,7 +564,7 @@ export function ExploreLeftPane({
             />
 
             {loadConfirmations.length > 0 && (
-              <div className="mb-2 flex flex-col gap-1 pl-1">
+              <div className="flex flex-col gap-1 pl-1">
                 {loadConfirmations.map((item) => (
                   <div
                     key={item.id}
@@ -892,81 +577,76 @@ export function ExploreLeftPane({
               </div>
             )}
 
-            <div className="flex flex-col divide-y divide-border/50">
-              {threads.map((item) => {
-                const threadPending = pending && pendingThreadId === item.thread.id ? pending : null;
-                return (
-                  <StackedThreadSection
-                    key={item.thread.id}
+            {stepsLoading && !hasRows && (
+              <div role="status" aria-label="Loading conversation" className="flex flex-col gap-2 pt-2 pl-6">
+                <Skeleton className="h-8 w-3/4 rounded-md" />
+                <Skeleton className="h-16 w-full max-w-md rounded-lg" />
+              </div>
+            )}
+
+            {/* Starter questions under the workspace tree before the first question */}
+            {!stepsLoading && !hasRows && starterQuestions.length > 0 && (
+              <section aria-label="Starter questions" className="mt-2 flex flex-col gap-2.5 border-t pt-4">
+                <div className="flex items-center gap-2">
+                  <ExploreAgentAvatar size="xs" />
+                  <h2 className="font-medium text-foreground text-xs">Try asking about your data</h2>
+                </div>
+                <div className="flex flex-col gap-1.5 pl-7">
+                  {starterQuestions.map((question) => (
+                    <Button
+                      key={question}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!canAsk || askDisabled}
+                      onClick={() => onAskStarter(question)}
+                      className="h-auto w-fit max-w-full justify-start whitespace-normal rounded-xl bg-card px-3.5 py-2 text-left font-normal text-foreground text-xs leading-snug hover:bg-accent/50"
+                    >
+                      {question}
+                    </Button>
+                  ))}
+                  {!canAsk && (
+                    <p className="text-muted-foreground text-xs">
+                      You have read-only access. Switch sessions in the header to review saved results.
+                    </p>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Single unified session conversation chain */}
+            {hasRows && (
+              <div className="flex flex-col border-t pt-3">
+                {rows.map((row) => (
+                  <SessionStepNodes
+                    key={row.step.id}
                     projectId={projectId}
                     userId={userId}
-                    data={item}
-                    isTargetThread={!creatingNewThread && activeThreadId === item.thread.id}
-                    selectedStepId={selectedStepId}
-                    pending={threadPending}
+                    row={row}
+                    item={chainById.get(row.step.id)}
+                    selected={selectedStepId === row.step.id}
                     canAsk={canAsk}
-                    busy={busy}
-                    hasBrokenSource={hasBrokenSource}
-                    onTargetThread={() => onTargetThread(item.thread.id)}
-                    onSelectStep={onSelectStep}
-                    onRenameThread={onRenameThread}
-                    onDeleteThread={onDeleteThread}
-                    onRetryStep={onRetryStep}
-                    onEditStep={onEditStep}
+                    actionDisabled={pending !== null || hasBrokenSource}
+                    onSelect={onSelectStep}
+                    onRetry={onRetryStep}
+                    onEdit={onEditStep}
                   />
-                );
-              })}
+                ))}
 
-              {/* Pending first question of a brand-new thread before its ID comes back */}
-              {showPendingDraftThread && pending && (
-                <section aria-label={`Thread ${threads.length + 1}`} className="flex flex-col py-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className="ml-1 size-2 shrink-0 rounded-full border-2 border-primary bg-background" />
-                    <span className="font-bold text-[11px] text-primary uppercase tracking-wider">
-                      {`Thread - ${threads.length + 1}`}
-                    </span>
+                {canAsk && selectedStepId && !pending && (
+                  <div className="pt-2 pl-8">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={onNewRootQuestion}
+                      className="h-6 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
+                    >
+                      <Plus data-icon="inline-start" />
+                      New question on the whole table
+                    </Button>
                   </div>
-                  <div className="mt-1 ml-2 flex flex-col gap-1 border-primary/45 border-l-2 py-2 pl-3.5">
-                    <span className="wrap-break-word text-foreground text-xs">{pending.question}</span>
-                    <div role="status" aria-live="polite" className="flex items-center gap-2">
-                      <span className="ds-pulse-dot size-1.5 rounded-full bg-primary" aria-hidden="true" />
-                      <span className="ds-shimmer font-medium text-xs">The AI model is busy…</span>
-                      <LiveElapsed active />
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              {/* Ready draft thread slot when user clicked New thread */}
-              {creatingNewThread && !showPendingDraftThread && (
-                <section aria-label={`Thread ${threads.length + 1}`} className="flex flex-col py-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className="ml-1 size-2 shrink-0 rounded-full border-2 border-primary bg-background" />
-                    <span className="font-bold text-[11px] text-primary uppercase tracking-wider">
-                      {`Thread - ${threads.length + 1}`}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">new</span>
-                  </div>
-                  <div className="mt-1 ml-2 border-primary/45 border-l-2 py-1.5 pl-3.5 text-muted-foreground text-xs">
-                    Ask a question below to start this thread.
-                  </div>
-                </section>
-              )}
-            </div>
-
-            {canAsk && !creatingNewThread && threads.length > 0 && (
-              <div className="pt-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  disabled={busy || pending !== null}
-                  onClick={onNewThread}
-                  className="h-7 gap-1.5 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
-                >
-                  <Plus data-icon="inline-start" />
-                  New thread
-                </Button>
+                )}
               </div>
             )}
           </div>

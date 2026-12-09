@@ -1,4 +1,4 @@
-import type { ExploreStep, ExploreThread } from "@/lib/api/services/fetch-explore";
+import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 
 /** Width in pixels of the icon gutter every rail node sits in; branches move over by one gutter. */
 export const RAIL_GUTTER = 24;
@@ -96,15 +96,7 @@ export function buildRailLayout(steps: readonly ExploreStep[], selectedId: strin
   });
 }
 
-/** What a thread is called in the switcher: its title, else its first question, else a neutral name. */
-export function threadLabel(
-  thread: Pick<ExploreThread, "title"> | null | undefined,
-  firstQuestion?: string | null,
-): string {
-  return thread?.title.trim() || firstQuestion?.trim() || "New thread";
-}
-
-/** "3 questions" for the switcher; nothing for a thread without any. */
+/** "3 questions" for a session summary; nothing when empty. */
 export function questionCountLabel(count: number): string | null {
   if (count <= 0) return null;
   return `${count} ${count === 1 ? "question" : "questions"}`;
@@ -130,18 +122,11 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
   return "just now";
 }
 
-/** The muted line under a thread in the switcher: when its last question was asked, and how many there are. */
-export function threadMeta(thread: Pick<ExploreThread, "step_count" | "last_step_at">, now?: number): string {
-  return [thread.last_step_at ? relativeTime(thread.last_step_at, now) : null, questionCountLabel(thread.step_count)]
-    .filter(Boolean)
-    .join(" · ");
-}
-
 /** The running question as a step, so the layout can place it like any other: after its parent, on its lane. */
-export function pendingStep(parentId: string | null, question: string, threadId: string): ExploreStep {
+export function pendingStep(parentId: string | null, question: string, sessionId: string): ExploreStep {
   return {
     id: PENDING_STEP_ID,
-    thread_id: threadId,
+    session_id: sessionId,
     parent_step_id: parentId,
     question,
     status: "ok",

@@ -36,24 +36,7 @@ export interface ExploreSession {
   created_by: string;
   last_activity_at: string | null;
   dataset_version_ids: string[];
-  thread_count: number;
   step_count: number;
-}
-
-export interface ExploreThread {
-  id: string;
-  session_id?: string;
-  title: string;
-  created_at: string;
-  created_by: string;
-  step_count: number;
-  last_step_at: string | null;
-  dataset_version_ids?: string[];
-}
-
-export interface ExploreSessionDetail {
-  session: ExploreSession;
-  threads: ExploreThread[];
 }
 
 export interface ExploreStepTable {
@@ -67,7 +50,7 @@ export interface ExploreStepTable {
 /** One exploratory question and its answer; `parent_step_id` is the step whose result it follows up on. */
 export interface ExploreStep {
   id: string;
-  thread_id: string;
+  session_id: string;
   parent_step_id: string | null;
   question: string;
   status: "ok" | "error";
@@ -91,8 +74,8 @@ export interface ExploreStep {
   created_by: string;
 }
 
-export interface ExploreThreadDetail {
-  thread: ExploreThread;
+export interface ExploreSessionDetail {
+  session: ExploreSession;
   steps: ExploreStep[];
 }
 
@@ -106,14 +89,6 @@ export interface UpdateExploreSessionInput {
   dataset_version_ids?: string[];
 }
 
-export interface CreateSessionThreadInput {
-  title?: string;
-}
-
-export interface UpdateExploreThreadInput {
-  title: string;
-}
-
 export interface AskExploreInput {
   question: string;
   parent_step_id?: string | null;
@@ -124,8 +99,6 @@ const sourcesPath = (projectId: string) => `${explorePath(projectId)}/sources`;
 const sessionsPath = (projectId: string) => `${explorePath(projectId)}/sessions`;
 const sessionPath = (projectId: string, sessionId: string) =>
   `${sessionsPath(projectId)}/${encodeURIComponent(sessionId)}`;
-const threadsPath = (projectId: string) => `${explorePath(projectId)}/threads`;
-const threadPath = (projectId: string, threadId: string) => `${threadsPath(projectId)}/${encodeURIComponent(threadId)}`;
 
 export const fetchExplore = {
   listSources: async (projectId: string, signal?: AbortSignal): Promise<ApiResult<ExploreSource[]>> =>
@@ -164,61 +137,16 @@ export const fetchExplore = {
     await apiService.delete(sessionPath(projectId, sessionId));
   },
 
-  createSessionThread: async (
-    projectId: string,
-    sessionId: string,
-    input: CreateSessionThreadInput = {},
-  ): Promise<ApiResult<ExploreThread>> =>
-    (
-      await apiService.post<ApiResult<ExploreThread>>(
-        `${sessionPath(projectId, sessionId)}/threads`,
-        input.title ? { title: input.title } : {},
-      )
-    ).data,
-
-  listSessionThreads: async (
-    projectId: string,
-    sessionId: string,
-    signal?: AbortSignal,
-  ): Promise<ApiResult<ExploreThread[]>> =>
-    (await apiService.get<ApiResult<ExploreThread[]>>(threadsPath(projectId), { session_id: sessionId }, { signal }))
-      .data,
-
-  listThreads: async (projectId: string, signal?: AbortSignal): Promise<ApiResult<ExploreThread[]>> =>
-    (await apiService.get<ApiResult<ExploreThread[]>>(threadsPath(projectId), undefined, { signal })).data,
-
-  getThread: async (
-    projectId: string,
-    threadId: string,
-    signal?: AbortSignal,
-  ): Promise<ApiResult<ExploreThreadDetail>> =>
-    (
-      await apiService.get<ApiResult<ExploreThreadDetail>>(threadPath(projectId, threadId), undefined, {
-        signal,
-      })
-    ).data,
-
-  updateThread: async (
-    projectId: string,
-    threadId: string,
-    input: UpdateExploreThreadInput,
-  ): Promise<ApiResult<ExploreThread>> =>
-    (await apiService.patch<ApiResult<ExploreThread>>(threadPath(projectId, threadId), input)).data,
-
-  deleteThread: async (projectId: string, threadId: string): Promise<void> => {
-    await apiService.delete(threadPath(projectId, threadId));
-  },
-
   /** An explorer failure still comes back as a stored step with status `error`. */
   ask: async (
     projectId: string,
-    threadId: string,
+    sessionId: string,
     input: AskExploreInput,
     signal?: AbortSignal,
   ): Promise<ApiResult<ExploreStep>> =>
     (
       await apiService.post<ApiResult<ExploreStep>>(
-        `${threadPath(projectId, threadId)}/ask`,
+        `${sessionPath(projectId, sessionId)}/ask`,
         input.parent_step_id
           ? { question: input.question, parent_step_id: input.parent_step_id }
           : { question: input.question },
