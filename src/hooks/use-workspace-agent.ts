@@ -1,0 +1,511 @@
+"use client";
+
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+
+import { useQueryClient } from "@tanstack/react-query";
+
+import {
+  describeStudioError,
+  type StudioInlineError,
+} from "@/app/(main)/projects/[projectId]/workspaces/_components/data-studio/data-studio-errors";
+import {
+  INITIAL_TIMELINE_STATE,
+  reduceAgentDelta,
+  reduceStudyRecord,
+  type TimelineState,
+} from "@/app/(main)/projects/[projectId]/workspaces/_components/data-studio/timeline-reducer";
+import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
+import {
+  type AgentDeltaEvent,
+  type AgentMode,
+  type AgentSessionItem,
+  buildApprovalDecision,
+  dswAgentChat,
+  isAgentMode,
+  type StudyRecordItem,
+  subscribeWorkspaceEvents,
+  type WorkspaceStreamStatus,
+} from "@/lib/api/services/dsw";
+import { ApiError } from "@/types/api";
+
+const SESSION_STORAGE_PREFIX = "openai-scientist.dsw.session:";
+
+interface StoredSession {
+  id: string;
+  mode: AgentMode;
+}
+
+function readStoredSession(workspaceId: string): StoredSession | null {
+  if (typeof window === "undefined" || !workspaceId) return null;
+  try {
+    const raw = window.localStorage.getItem(`${SESSION_STORAGE_PREFIX}${workspaceId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSession>;
+    if (typeof parsed.id === "string" && parsed.id && isAgentMode(parsed.mode)) {
+      return { id: parsed.id, mode: parsed.mode };
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  return null;
+}
+
+function writeStoredSession(workspaceId: string, session: StoredSession | null): void {
+  if (typeof window === "undefined" || !workspaceId) return;
+  try {
+    const key = `${SESSION_STORAGE_PREFIX}${workspaceId}`;
+    if (!session) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, JSON.stringify(session));
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
+const MUTATING_RECORD_KINDS = new Set([
+  "tool.finished",
+  "object.committed",
+  "seal.decided",
+  "role.settled",
+  "timing.settled",
+  "unit.settled",
+  "claim.lowered",
+  "phase.entered",
+  "phase.summary",
+  "critic.answer_unchecked",
+  "critic.answer_contradiction",
+  "turn.finished",
+]);
+
+type Action =
+  | { type: "record"; record: StudyRecordItem }
+  | { type: "delta"; delta: AgentDeltaEvent }
+  | { type: "session_sync"; sessionId: string; mode: AgentMode; status?: string }
+  | { type: "starting" }
+  | { type: "mode_local"; mode: AgentMode }
+  | { type: "reset" };
+
+function reducer(state: TimelineState, action: Action): TimelineState {
+  switch (action.type) {
+    case "record":
+      return reduceStudyRecord(state, action.record);
+    case "delta":
+      return reduceAgentDelta(state, action.delta);
+    case "session_sync": {
+      let turnStatus = state.turnStatus;
+      if (action.status === "running") turnStatus = "working";
+      else if (action.status === "waiting_approval") turnStatus = "waiting_approval";
+      return {
+        ...state,
+        sessionId: action.sessionId,
+        mode: action.mode,
+        turnStatus,
+      };
+    }
+    case "starting":
+      return {
+        ...state,
+        turnStatus: "starting",
+        activeActor: "agent",
+      };
+    case "mode_local":
+      return { ...state, mode: action.mode };
+    case "reset":
+      return INITIAL_TIMELINE_STATE;
+  }
+}
+
+export interface WorkspaceAgentController {
+  timeline: TimelineState;
+  streamStatus: WorkspaceStreamStatus;
+  sessionId: string | null;
+  mode: AgentMode;
+  busyAction: boolean;
+  submittingCallId: string | null;
+  error: StudioInlineError | null;
+  clearError: () => void;
+  startAgent: (prompt?: string) => Promise<void>;
+  sendText: (text: string) => Promise<void>;
+  answerAsk: (
+    callId: string,
+    payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
+  ) => Promise<void>;
+  decideApproval: (input: {
+    callId: string;
+    approve: boolean;
+    prediction?: string;
+    rejectReason?: string;
+  }) => Promise<void>;
+  changeMode: (nextMode: AgentMode) => Promise<void>;
+  cancelTurn: () => Promise<void>;
+}
+
+const DEFAULT_START_PROMPT = "Work through the data stage";
+
+export function useWorkspaceAgent({
+  projectId,
+  workspaceId,
+  enabled,
+  canWrite,
+}: {
+  projectId: string;
+  workspaceId: string;
+  enabled: boolean;
+  canWrite: boolean;
+}): WorkspaceAgentController {
+  const queryClient = useQueryClient();
+  const [timeline, dispatch] = useReducer(reducer, INITIAL_TIMELINE_STATE);
+  const [streamStatus, setStreamStatus] = useState<WorkspaceStreamStatus>("connecting");
+  const [mode, setMode] = useState<AgentMode>("together");
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
+  const [submittingCallId, setSubmittingCallId] = useState<string | null>(null);
+  const [error, setError] = useState<StudioInlineError | null>(null);
+
+  const sessionIdRef = useRef<string | null>(null);
+  const modeRef = useRef<AgentMode>("together");
+  const turnStatusRef = useRef(timeline.turnStatus);
+  const invalidateTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  sessionIdRef.current = sessionId ?? timeline.sessionId;
+  modeRef.current = mode;
+  turnStatusRef.current = timeline.turnStatus;
+
+  const scheduleInvalidate = useCallback(() => {
+    clearTimeout(invalidateTimerRef.current);
+    invalidateTimerRef.current = setTimeout(() => {
+      void invalidateDswWorkspace(queryClient, projectId, workspaceId);
+    }, 350);
+  }, [projectId, queryClient, workspaceId]);
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(invalidateTimerRef.current);
+    };
+  }, []);
+
+  // Reset & discover session when workspace changes.
+  useEffect(() => {
+    dispatch({ type: "reset" });
+    setError(null);
+    const stored = readStoredSession(workspaceId);
+    if (stored) {
+      setSessionId(stored.id);
+      setMode(stored.mode);
+      dispatch({ type: "session_sync", sessionId: stored.id, mode: stored.mode });
+    } else {
+      setSessionId(null);
+      setMode("together");
+    }
+
+    if (!enabled || !projectId || !workspaceId) return;
+
+    const controller = new AbortController();
+    void dswAgentChat
+      .listSessions(projectId, workspaceId, controller.signal)
+      .then((sessions) => {
+        if (controller.signal.aborted || !sessions || sessions.length === 0) return;
+        const preferred: AgentSessionItem =
+          sessions.find((s) => s.status === "waiting_approval") ??
+          sessions.find((s) => s.status === "running") ??
+          (stored ? sessions.find((s) => s.id === stored.id) : undefined) ??
+          sessions.find((s) => s.role === "assistant") ??
+          sessions[sessions.length - 1];
+        const nextMode: AgentMode = isAgentMode(preferred.mode) ? preferred.mode : "together";
+        setSessionId(preferred.id);
+        setMode(nextMode);
+        writeStoredSession(workspaceId, { id: preferred.id, mode: nextMode });
+        dispatch({
+          type: "session_sync",
+          sessionId: preferred.id,
+          mode: nextMode,
+          status: preferred.status,
+        });
+      })
+      .catch(() => {
+        // Optional endpoint: stay silent on network/404 and fall back to local session creation.
+      });
+
+    return () => controller.abort();
+  }, [enabled, projectId, workspaceId]);
+
+  // Sync discovered mode/sessionId from Study Records if backend emitted them.
+  useEffect(() => {
+    if (timeline.sessionId && timeline.sessionId !== sessionId) {
+      setSessionId(timeline.sessionId);
+      writeStoredSession(workspaceId, { id: timeline.sessionId, mode: timeline.mode ?? modeRef.current });
+    }
+    if (timeline.mode && timeline.mode !== mode) {
+      setMode(timeline.mode);
+    }
+  }, [mode, sessionId, timeline.mode, timeline.sessionId, workspaceId]);
+
+  // Subscribe to SSE Study Record stream.
+  useEffect(() => {
+    if (!enabled || !projectId || !workspaceId) return;
+
+    const stop = subscribeWorkspaceEvents(
+      projectId,
+      workspaceId,
+      { after: 0 },
+      {
+        onRecord: (record, live) => {
+          dispatch({ type: "record", record });
+          if (live && MUTATING_RECORD_KINDS.has(record.kind)) {
+            scheduleInvalidate();
+          }
+        },
+        onDelta: (delta) => {
+          dispatch({ type: "delta", delta });
+        },
+        onStatusChange: (status) => {
+          setStreamStatus(status);
+        },
+        onSessionEnded: () => {
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event("auth:expired"));
+          }
+        },
+      },
+    );
+
+    return stop;
+  }, [enabled, projectId, scheduleInvalidate, workspaceId]);
+
+  const ensureSession = useCallback(async (): Promise<string> => {
+    if (sessionIdRef.current) return sessionIdRef.current;
+    const { data: created } = await dswAgentChat.openSession(projectId, workspaceId, {
+      mode: modeRef.current,
+      role: "assistant",
+    });
+    const nextMode: AgentMode = isAgentMode(created.mode) ? created.mode : modeRef.current;
+    sessionIdRef.current = created.id;
+    setSessionId(created.id);
+    setMode(nextMode);
+    writeStoredSession(workspaceId, { id: created.id, mode: nextMode });
+    dispatch({ type: "session_sync", sessionId: created.id, mode: nextMode, status: created.status });
+    return created.id;
+  }, [projectId, workspaceId]);
+
+  const reportError = useCallback(
+    (err: unknown) => {
+      setError(describeStudioError(err, { phase: "agent", projectId }));
+    },
+    [projectId],
+  );
+
+  const startAgent = useCallback(
+    async (prompt = DEFAULT_START_PROMPT) => {
+      if (!canWrite) return;
+      setBusyAction(true);
+      setError(null);
+      try {
+        const sid = await ensureSession();
+        dispatch({ type: "starting" });
+        await dswAgentChat.sendTurn(projectId, workspaceId, sid, prompt);
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "NOT_FOUND" && sessionIdRef.current) {
+          // Stale local session id: open a fresh session once and retry.
+          sessionIdRef.current = null;
+          setSessionId(null);
+          writeStoredSession(workspaceId, null);
+          try {
+            const sid = await ensureSession();
+            dispatch({ type: "starting" });
+            await dswAgentChat.sendTurn(projectId, workspaceId, sid, prompt);
+            return;
+          } catch (retryErr) {
+            reportError(retryErr);
+            return;
+          }
+        }
+        reportError(err);
+      } finally {
+        setBusyAction(false);
+      }
+    },
+    [canWrite, ensureSession, projectId, reportError, workspaceId],
+  );
+
+  const sendText = useCallback(
+    async (rawText: string) => {
+      const text = rawText.trim();
+      if (!text || !canWrite) return;
+      setBusyAction(true);
+      setError(null);
+      try {
+        const sid = await ensureSession();
+        const isRunning = turnStatusRef.current === "working" || turnStatusRef.current === "starting";
+        if (isRunning) {
+          try {
+            await dswAgentChat.sendMessage(projectId, workspaceId, sid, text);
+            return;
+          } catch (msgErr) {
+            // If the turn finished just before sendMessage arrived, fall through to start a new turn.
+            if (!(msgErr instanceof ApiError && msgErr.code === "NOT_RUNNING")) {
+              throw msgErr;
+            }
+          }
+        }
+        dispatch({ type: "starting" });
+        await dswAgentChat.sendTurn(projectId, workspaceId, sid, text);
+      } catch (err) {
+        reportError(err);
+      } finally {
+        setBusyAction(false);
+      }
+    },
+    [canWrite, ensureSession, projectId, reportError, workspaceId],
+  );
+
+  const resolveWaitingSession = useCallback(async (): Promise<string | null> => {
+    try {
+      const sessions = await dswAgentChat.listSessions(projectId, workspaceId);
+      const waiting = sessions?.find((s) => s.status === "waiting_approval");
+      if (waiting) {
+        const nextMode: AgentMode = isAgentMode(waiting.mode) ? waiting.mode : modeRef.current;
+        sessionIdRef.current = waiting.id;
+        setSessionId(waiting.id);
+        setMode(nextMode);
+        writeStoredSession(workspaceId, { id: waiting.id, mode: nextMode });
+        dispatch({ type: "session_sync", sessionId: waiting.id, mode: nextMode, status: waiting.status });
+        return waiting.id;
+      }
+    } catch {
+      // Fall through to current sessionIdRef.
+    }
+    return sessionIdRef.current;
+  }, [projectId, workspaceId]);
+
+  const answerAsk = useCallback(
+    async (
+      callId: string,
+      payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
+    ) => {
+      if (!canWrite) return;
+      const sid = sessionIdRef.current ?? (await resolveWaitingSession());
+      if (!sid) {
+        setError({
+          code: "NO_ACTIVE_SESSION",
+          title: "Session not found",
+          message: "Reload or start a new turn to reconnect to this workspace session.",
+          actions: [{ kind: "retry", label: "Dismiss" }],
+        });
+        return;
+      }
+      setSubmittingCallId(callId);
+      setError(null);
+      try {
+        const decision =
+          payload.response === "delegate" || payload.response === "defer"
+            ? buildApprovalDecision({ kind: "ask", callId, response: payload.response })
+            : buildApprovalDecision({
+                kind: "ask",
+                callId,
+                response: payload.response,
+                answer: "answer" in payload ? payload.answer : "",
+              });
+        await dswAgentChat.decideApprovals(projectId, workspaceId, sid, [decision]);
+      } catch (err) {
+        reportError(err);
+      } finally {
+        setSubmittingCallId(null);
+      }
+    },
+    [canWrite, projectId, reportError, resolveWaitingSession, workspaceId],
+  );
+
+  const decideApproval = useCallback(
+    async (input: { callId: string; approve: boolean; prediction?: string; rejectReason?: string }) => {
+      if (!canWrite) return;
+      const sid = sessionIdRef.current ?? (await resolveWaitingSession());
+      if (!sid) {
+        setError({
+          code: "NO_ACTIVE_SESSION",
+          title: "Session not found",
+          message: "Reload or start a new turn to reconnect to this workspace session.",
+          actions: [{ kind: "retry", label: "Dismiss" }],
+        });
+        return;
+      }
+      setSubmittingCallId(input.callId);
+      setError(null);
+      try {
+        const decision = buildApprovalDecision({
+          kind: "tool",
+          callId: input.callId,
+          approve: input.approve,
+          prediction: input.prediction,
+        });
+        await dswAgentChat.decideApprovals(projectId, workspaceId, sid, [decision]);
+        const reason = input.rejectReason?.trim();
+        if (!input.approve && reason) {
+          // Relay optional rejection reason to the resumed turn without violating `/approvals` question check.
+          void dswAgentChat
+            .sendMessage(projectId, workspaceId, sid, `Reason for rejecting: ${reason}`)
+            .catch(() => undefined);
+        }
+      } catch (err) {
+        reportError(err);
+      } finally {
+        setSubmittingCallId(null);
+      }
+    },
+    [canWrite, projectId, reportError, resolveWaitingSession, workspaceId],
+  );
+
+  const changeMode = useCallback(
+    async (nextMode: AgentMode) => {
+      if (!canWrite) return;
+      const previous = modeRef.current;
+      setMode(nextMode);
+      dispatch({ type: "mode_local", mode: nextMode });
+      const sid = sessionIdRef.current;
+      if (!sid) return;
+      writeStoredSession(workspaceId, { id: sid, mode: nextMode });
+      setError(null);
+      try {
+        await dswAgentChat.changeMode(projectId, workspaceId, sid, nextMode);
+      } catch (err) {
+        setMode(previous);
+        dispatch({ type: "mode_local", mode: previous });
+        writeStoredSession(workspaceId, { id: sid, mode: previous });
+        reportError(err);
+      }
+    },
+    [canWrite, projectId, reportError, workspaceId],
+  );
+
+  const cancelTurn = useCallback(async () => {
+    if (!canWrite) return;
+    const sid = sessionIdRef.current;
+    if (!sid) return;
+    setBusyAction(true);
+    setError(null);
+    try {
+      await dswAgentChat.cancelTurn(projectId, workspaceId, sid);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === "NOT_RUNNING")) {
+        reportError(err);
+      }
+    } finally {
+      setBusyAction(false);
+    }
+  }, [canWrite, projectId, reportError, workspaceId]);
+
+  return {
+    timeline,
+    streamStatus,
+    sessionId: sessionId ?? timeline.sessionId,
+    mode,
+    busyAction,
+    submittingCallId,
+    error,
+    clearError: () => setError(null),
+    startAgent,
+    sendText,
+    answerAsk,
+    decideApproval,
+    changeMode,
+    cancelTurn,
+  };
+}

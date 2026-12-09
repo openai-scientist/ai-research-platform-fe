@@ -1,6 +1,6 @@
 import { ApiError } from "@/types/api";
 
-export type StudioErrorPhase = "schema" | "checks" | "seal" | "ask";
+export type StudioErrorPhase = "schema" | "checks" | "seal" | "ask" | "agent";
 
 export type StudioErrorAction =
   | { kind: "upload_dataset"; label: string; href: string }
@@ -154,6 +154,65 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
         actions: [{ kind: "retry", label: "Check again" }],
       };
 
+    case "AGENT_UNAVAILABLE":
+      return {
+        code,
+        title: "No agent model configured",
+        message,
+        actions: [{ kind: "retry", label: "Check again" }],
+      };
+
+    case "SESSION_BUSY":
+      return {
+        code,
+        title: "Agent is already working",
+        message,
+        actions: [{ kind: "retry", label: "Dismiss" }],
+      };
+
+    case "NOTHING_WAITING":
+      return {
+        code,
+        title: "No pending decision",
+        message,
+        actions: [{ kind: "retry", label: "Dismiss" }],
+      };
+
+    case "NOT_RUNNING":
+      return {
+        code,
+        title: "No active turn",
+        message,
+        actions: [{ kind: "retry", label: "Dismiss" }],
+      };
+
+    case "PREDICTION_REQUIRED":
+      return {
+        code,
+        title: "Prediction required",
+        message,
+        actions: [{ kind: "retry", label: "Dismiss" }],
+      };
+
+    case "NOT_A_QUESTION":
+    case "ANSWER_NOT_OFFERED":
+      return {
+        code,
+        title: "Response not accepted",
+        message,
+        actions: [{ kind: "retry", label: "Dismiss" }],
+      };
+
+    case "BUDGET_EXCEEDED":
+    case "PROJECT_BUDGET_EXCEEDED":
+    case "BUDGET_FROZEN":
+      return {
+        code,
+        title: "Project model budget reached",
+        message,
+        actions: [{ kind: "retry", label: "Dismiss" }],
+      };
+
     default: {
       if (context.phase === "checks") {
         return {
@@ -172,6 +231,14 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
           title: "Could not apply seal",
           message,
           actions: [{ kind: "retry", label: "Try again" }],
+        };
+      }
+      if (context.phase === "agent") {
+        return {
+          code,
+          title: "Agent request did not complete",
+          message,
+          actions: [{ kind: "retry", label: "Dismiss" }],
         };
       }
       return {

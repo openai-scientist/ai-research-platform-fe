@@ -401,3 +401,16 @@ export function defaultWorkflowPhase(progress: DataProgressResponse | null | und
   }
   return 1;
 }
+
+/** Parses `?phase=1..8` or `?phase=<key>` from URL search params. */
+export function parseWorkflowPhase(raw: string | null | undefined): WorkflowPhaseNumber | null {
+  if (!raw) return null;
+  const normalized = raw.trim().toLowerCase();
+  if (/^[1-8]$/.test(normalized)) {
+    return Number(normalized) as WorkflowPhaseNumber;
+  }
+  if (normalized in PHASE_NUMBER_BY_KEY) {
+    return PHASE_NUMBER_BY_KEY[normalized as WorkflowPhaseKey];
+  }
+  return null;
+}

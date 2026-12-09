@@ -1,3 +1,4 @@
+export * from "./agent-chat";
 export * from "./dictionary-context-documents";
 export * from "./eda-features-patterns-outcome";
 export * from "./findings-coverage-cards-critique";
