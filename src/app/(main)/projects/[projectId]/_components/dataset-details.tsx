@@ -40,7 +40,7 @@ import { useDatasetDetailQuery, useUpdateDatasetMutation } from "@/hooks/use-dat
 import { useExploreSourcesQuery } from "@/hooks/use-explore";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, connectionKeys, projectKeys } from "@/lib/api/query-keys";
-import { getPackageFileCount, isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
+import { formatPackageError, getPackageFileCount, isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
 import { fetchDataConnections, isGoogleConnection } from "@/lib/api/services/fetch-data-connections";
 import {
   connectionOrigin,
@@ -189,7 +189,7 @@ export function DatasetDetails({
       toast.success("Data Package exported", { description: `${dataset.name} (v${shown.version_number})` });
     } catch (error) {
       toast.error("Couldn't export Data Package", {
-        description: error instanceof Error ? error.message : "Please try again.",
+        description: formatPackageError(error),
       });
     }
   }

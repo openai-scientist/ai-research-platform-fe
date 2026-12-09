@@ -197,15 +197,14 @@ export async function inspectPackageFiles(files: readonly File[]): Promise<Inspe
     }),
   );
 
-  // Match backend inference: the largest tabular file defaults to `primary`, all others `aside`.
+  // Match BE-1 inference: the largest tabular file by bytes defaults to `primary`, all others `aside`.
   let bestIndex = -1;
-  let bestScore = -1;
+  let bestBytes = -1;
   for (let i = 0; i < inspected.length; i++) {
     const item = inspected[i];
     if (!item.isTabular) continue;
-    const score = item.row_count ?? item.bytes;
-    if (score > bestScore) {
-      bestScore = score;
+    if (item.bytes > bestBytes) {
+      bestBytes = item.bytes;
       bestIndex = i;
     }
   }

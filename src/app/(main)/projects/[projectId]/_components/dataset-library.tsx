@@ -19,11 +19,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { markPackageFeatureUnavailable } from "@/hooks/use-dataset-packages";
 import { useExploreSourcesQuery } from "@/hooks/use-explore";
 import { useMembersQuery } from "@/hooks/use-members-query";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
-import { getPackageFileCount, isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
+import {
+  formatPackageError,
+  getPackageFileCount,
+  isPackageRouteUnavailable,
+  isPackageVersion,
+} from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { getInitials } from "@/lib/utils";
@@ -203,9 +209,13 @@ export function DatasetLibrary({
           );
         }
       } catch (error) {
-        toast.error(`Couldn't download ${dataset.name}`, {
-          description: error instanceof Error ? error.message : "Please try again.",
-        });
+        if (isPackageVersion(version) && isPackageRouteUnavailable(error)) {
+          markPackageFeatureUnavailable();
+        }
+        let description = "Please try again.";
+        if (isPackageVersion(version)) description = formatPackageError(error);
+        else if (error instanceof Error) description = error.message;
+        toast.error(`Couldn't download ${dataset.name}`, { description });
       }
       setDownloading((current) => {
         const next = new Set(current);

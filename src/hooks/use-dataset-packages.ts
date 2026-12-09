@@ -7,15 +7,12 @@ import { toast } from "sonner";
 
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import {
+  formatPackageError,
   isPackageRouteUnavailable,
   type PackageExportFormat,
   type PatchPackageRequest,
 } from "@/lib/api/services/dataset-package-schemas";
-import {
-  type CreateDatasetPackageRequest,
-  fetchDatasets,
-  type PackageVersionDetailResponse,
-} from "@/lib/api/services/fetch-datasets";
+import { fetchDatasets, type PackageVersionDetailResponse } from "@/lib/api/services/fetch-datasets";
 
 import { shouldRetryApiQuery } from "./use-api";
 
@@ -72,36 +69,10 @@ export function usePackageVersionDetailQuery(
   });
 }
 
-export function useCreateDatasetPackageMutation(projectId: string, onProgress?: (progress: number) => void) {
+export function useCreatePackageVersionMutation(projectId: string, onProgress?: (progress: number) => void) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (data: CreateDatasetPackageRequest) => {
-      try {
-        return await fetchDatasets.createPackage(projectId, data, onProgress);
-      } catch (error) {
-        if (isPackageRouteUnavailable(error)) markPackageFeatureUnavailable();
-        throw error;
-      }
-    },
-    retry: false,
-    onSuccess: async () => {
-      await Promise.all(
-        [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
-          queryClient.invalidateQueries({ queryKey }),
-        ),
-      );
-    },
-  });
-}
-
-export function useCreatePackageVersionMutation(
-  projectId: string,
-  datasetId: string,
-  onProgress?: (progress: number) => void,
-) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (files: File[]) => {
+    mutationFn: async ({ datasetId, files }: { datasetId: string; files: File[] }) => {
       try {
         return await fetchDatasets.createPackageVersion(projectId, datasetId, files, onProgress);
       } catch (error) {
@@ -110,20 +81,31 @@ export function useCreatePackageVersionMutation(
       }
     },
     retry: false,
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
       await Promise.all(
-        [projectKeys.detail(projectId), projectKeys.dataset(projectId, datasetId), adminKeys.all].map((queryKey) =>
-          queryClient.invalidateQueries({ queryKey }),
-        ),
+        [
+          projectKeys.detail(projectId),
+          projectKeys.lists(),
+          projectKeys.dataset(projectId, variables.datasetId),
+          adminKeys.all,
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       );
     },
   });
 }
 
-export function usePatchPackageMutation(projectId: string, datasetId: string) {
+export function usePatchPackageMutation(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ versionId, body }: { versionId: string; body: PatchPackageRequest }) => {
+    mutationFn: async ({
+      datasetId,
+      versionId,
+      body,
+    }: {
+      datasetId: string;
+      versionId: string;
+      body: PatchPackageRequest;
+    }) => {
       try {
         return await fetchDatasets.patchPackage(projectId, datasetId, versionId, body);
       } catch (error) {
@@ -132,19 +114,22 @@ export function usePatchPackageMutation(projectId: string, datasetId: string) {
       }
     },
     retry: false,
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
       await Promise.all(
-        [projectKeys.detail(projectId), projectKeys.dataset(projectId, datasetId), adminKeys.all].map((queryKey) =>
-          queryClient.invalidateQueries({ queryKey }),
-        ),
+        [
+          projectKeys.detail(projectId),
+          projectKeys.lists(),
+          projectKeys.dataset(projectId, variables.datasetId),
+          adminKeys.all,
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       );
     },
     onError: (error) => {
       if (isPackageRouteUnavailable(error)) {
-        toast.info("Data Packages are not available on this server yet.");
+        toast.info(formatPackageError(error));
         return;
       }
-      toast.error(error instanceof Error ? error.message : "Could not update the package.");
+      toast.error(formatPackageError(error, "Could not update the package."));
     },
   });
 }

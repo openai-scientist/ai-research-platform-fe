@@ -11,7 +11,33 @@ export type PackageLayout = (typeof PACKAGE_LAYOUTS)[number];
 export const PACKAGE_EXPORT_FORMATS = ["datapackage", "croissant", "datacite", "dcat-us"] as const;
 export type PackageExportFormat = (typeof PACKAGE_EXPORT_FORMATS)[number];
 
+/** BE-1 limit: at most 19 resources so `datapackage.json` fits within the 20-member ZIP limit. */
+export const MAX_PACKAGE_RESOURCES = 19;
+
 export const TABULAR_FORMATS = new Set(["csv", "tsv", "xlsx", "xls", "sav", "zsav", "dta", "parquet"]);
+
+export const PACKAGE_ERROR_CODES = [
+  "PACKAGE_NO_TABLE",
+  "PACKAGE_NO_PRIMARY",
+  "PACKAGE_TWO_PRIMARY",
+  "PACKAGE_TOO_MANY_RESOURCES",
+  "RESOURCE_NAME_TAKEN",
+  "PACKAGE_IN_USE",
+  "PACKAGE_INTEGRITY_ERROR",
+] as const;
+export type PackageErrorCode = (typeof PACKAGE_ERROR_CODES)[number];
+
+/** Plain-English messages keyed by backend `error.code` for BE-1 Data Package errors. */
+export const PACKAGE_ERROR_MESSAGES: Record<PackageErrorCode, string> = {
+  PACKAGE_NO_TABLE: "A package needs at least one tabular file (such as CSV, Excel, SPSS, or Stata).",
+  PACKAGE_NO_PRIMARY: "Choose exactly one resource as the primary table.",
+  PACKAGE_TWO_PRIMARY:
+    "Only one resource can be the primary table. Change the other primary tables to Stack, Lookup, or Aside.",
+  PACKAGE_TOO_MANY_RESOURCES: `A package can contain at most ${MAX_PACKAGE_RESOURCES} files.`,
+  RESOURCE_NAME_TAKEN: "Two files in this package have the same resource name. Rename one before uploading.",
+  PACKAGE_IN_USE: "This package version is already in use and cannot be edited. Upload a new version instead.",
+  PACKAGE_INTEGRITY_ERROR: "Export stopped because a stored file does not match the package's recorded integrity hash.",
+};
 
 export const packageResourceRoleSchema = z.enum(PACKAGE_RESOURCE_ROLES);
 export const packageLayoutSchema = z.enum(PACKAGE_LAYOUTS);
@@ -49,8 +75,9 @@ export const packageTableSchema = z
 export type PackageTableSchema = z.infer<typeof packageTableSchema>;
 
 /**
- * Defensive resource schema matching `dataset_version_resources` from the Data Package plan.
- * Accepts either `bytes` or `size_bytes` and normalizes missing optional fields safely.
+ * Resource schema matching BE-1 `GET /versions/{version_id}`:
+ * `{name, path, format, mediatype, bytes, sha256, md5, row_count, column_names, schema, role, key, position}`.
+ * `row_count`, `column_names`, and `schema` may be null for non-table files.
  */
 const rawPackageResourceSchema = z
   .object({
@@ -197,11 +224,36 @@ export const packageDescriptorSchema = z
 
 export type PackageDescriptor = z.output<typeof packageDescriptorSchema>;
 
+function stringFromDetails(
+  details: Record<string, unknown> | null | undefined,
+  keys: readonly string[],
+): string | null {
+  if (!details) return null;
+  for (const key of keys) {
+    const val = details[key];
+    if (typeof val === "string" && val.trim()) return val.trim();
+  }
+  return null;
+}
+
+function stringListFromDetails(details: Record<string, unknown> | null | undefined, keys: readonly string[]): string[] {
+  if (!details) return [];
+  for (const key of keys) {
+    const val = details[key];
+    if (Array.isArray(val)) {
+      const items = val.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+      if (items.length > 0) return items;
+    }
+  }
+  return [];
+}
+
 export const combineRefusalSchema = z
   .object({
     reason: z.string().optional(),
     code: z.string().optional(),
     resource: z.string().nullable().optional(),
+    label: z.string().nullable().optional(),
     file: z.string().nullable().optional(),
     column: z.string().nullable().optional(),
     key: z.string().nullable().optional(),
@@ -210,20 +262,44 @@ export const combineRefusalSchema = z
     details: z.record(z.string(), z.unknown()).nullable().optional(),
   })
   .passthrough()
-  .transform((raw) => ({
-    reason: raw.reason ?? raw.code ?? "combine_refused",
-    resource: raw.resource ?? raw.file ?? null,
-    column: raw.column ?? raw.key ?? null,
-    columns: raw.columns ?? [],
-    message: raw.message ?? null,
-    details: raw.details ?? null,
-  }));
+  .transform((raw) => {
+    const details = raw.details ?? null;
+    const resource =
+      raw.resource ??
+      raw.label ??
+      raw.file ??
+      stringFromDetails(details, ["label", "resource", "file", "table", "lookup", "stack"]);
+    const columnsFromDetails = stringListFromDetails(details, [
+      "columns",
+      "clashing_columns",
+      "missing_columns",
+      "extra_columns",
+      "diff_columns",
+      "mismatched_columns",
+    ]);
+    const columns = raw.columns && raw.columns.length > 0 ? raw.columns : columnsFromDetails;
+    const column: string | null =
+      raw.column ??
+      raw.key ??
+      stringFromDetails(details, ["key", "column", "field", "source_column"]) ??
+      columns.at(0) ??
+      null;
+    return {
+      reason: raw.reason ?? raw.code ?? "combine_refused",
+      resource: resource ?? null,
+      column,
+      columns,
+      message: raw.message ?? null,
+      details,
+    };
+  });
 
 export type CombineRefusal = z.output<typeof combineRefusalSchema>;
 
 export const combineContributionSchema = z
   .object({
     resource: z.string().optional(),
+    label: z.string().optional(),
     name: z.string().optional(),
     role: packageResourceRoleSchema.optional(),
     rows_added: z.number().int().nonnegative().nullable().optional(),
@@ -232,9 +308,9 @@ export const combineContributionSchema = z
     key: z.string().nullable().optional(),
     matched_rows: z.number().int().nonnegative().nullable().optional(),
     matches: z.number().int().nonnegative().nullable().optional(),
+    unmatched_rows: z.number().int().nonnegative().nullable().optional(),
     missed_rows: z.number().int().nonnegative().nullable().optional(),
     misses: z.number().int().nonnegative().nullable().optional(),
-    unmatched_rows: z.number().int().nonnegative().nullable().optional(),
     lookup_misses: z.number().int().nonnegative().nullable().optional(),
     columns_added: z
       .union([z.array(z.string()), z.number().int().nonnegative()])
@@ -244,25 +320,55 @@ export const combineContributionSchema = z
   .passthrough()
   .transform((raw) => {
     let columnsAdded: number | null = null;
-    if (Array.isArray(raw.columns_added)) columnsAdded = raw.columns_added.length;
-    else if (typeof raw.columns_added === "number") columnsAdded = raw.columns_added;
+    let columnsAddedNames: string[] = [];
+    if (Array.isArray(raw.columns_added)) {
+      columnsAddedNames = raw.columns_added;
+      columnsAdded = raw.columns_added.length;
+    } else if (typeof raw.columns_added === "number") {
+      columnsAdded = raw.columns_added;
+    }
     return {
-      resource: raw.resource ?? raw.name ?? "resource",
+      resource: raw.label ?? raw.resource ?? raw.name ?? "resource",
       role: raw.role ?? ("aside" as PackageResourceRole),
       rows_added: raw.rows_added ?? raw.rows ?? raw.row_count ?? 0,
       key: raw.key ?? null,
       matched_rows: raw.matched_rows ?? raw.matches ?? null,
-      missed_rows: raw.missed_rows ?? raw.misses ?? raw.unmatched_rows ?? raw.lookup_misses ?? null,
+      missed_rows: raw.unmatched_rows ?? raw.missed_rows ?? raw.misses ?? raw.lookup_misses ?? null,
       columns_added: columnsAdded,
+      columns_added_names: columnsAddedNames,
     };
   });
 
 export type CombineContribution = z.output<typeof combineContributionSchema>;
 
+const combinePrimarySchema = z
+  .object({
+    label: z.string(),
+    rows: z.number().int().nonnegative(),
+  })
+  .passthrough();
+
+/**
+ * Matches BE-1 `GET /versions/{version_id}` `combine` payload:
+ * - OK: `{status: "ok", primary: {label, rows}, parts, rows, columns}`
+ *   (stack parts: `{role, label, rows}`; lookup parts also have `{key, matched_rows, unmatched_rows, columns_added}`)
+ * - Refused: `{status: "refused", reason, message, details}`
+ */
 export const combineReportSchema = z
   .object({
     status: z.enum(["ok", "ready", "refused", "pending"]).optional(),
     ok: z.boolean().optional(),
+    primary: combinePrimarySchema.nullable().optional(),
+    parts: z.array(combineContributionSchema).nullable().optional(),
+    rows: z.number().int().nonnegative().nullable().optional(),
+    columns: z
+      .union([z.array(z.string()), z.number().int().nonnegative()])
+      .nullable()
+      .optional(),
+    reason: z.string().nullable().optional(),
+    message: z.string().nullable().optional(),
+    details: z.record(z.string(), z.unknown()).nullable().optional(),
+    // Defensive aliases for alternate/local preview shapes.
     total_rows: z.number().int().nonnegative().nullable().optional(),
     combined_rows: z.number().int().nonnegative().nullable().optional(),
     row_count: z.number().int().nonnegative().nullable().optional(),
@@ -279,16 +385,53 @@ export const combineReportSchema = z
   })
   .passthrough()
   .transform((raw) => {
-    const refusals = raw.refusals ?? raw.errors ?? [];
-    const contributions = raw.contributions ?? raw.files ?? raw.resources ?? [];
+    const listRefusals = raw.refusals ?? raw.errors ?? [];
+    let refusals = listRefusals;
+    if (refusals.length === 0 && (raw.status === "refused" || raw.ok === false || raw.reason)) {
+      const topRefusal = combineRefusalSchema.parse({
+        reason: raw.reason ?? "combine_refused",
+        message: raw.message ?? null,
+        details: raw.details ?? null,
+      });
+      refusals = [topRefusal];
+    }
+
+    let contributions: CombineContribution[] = [];
+    if (raw.primary || raw.parts) {
+      if (raw.primary) {
+        contributions.push({
+          resource: raw.primary.label,
+          role: "primary",
+          rows_added: raw.primary.rows,
+          key: null,
+          matched_rows: null,
+          missed_rows: null,
+          columns_added: null,
+          columns_added_names: [],
+        });
+      }
+      if (raw.parts) {
+        contributions = [...contributions, ...raw.parts];
+      }
+    } else {
+      contributions = raw.contributions ?? raw.files ?? raw.resources ?? [];
+    }
+
+    let totalColumns: number | null = raw.total_columns ?? raw.combined_columns ?? raw.column_count ?? null;
+    if (totalColumns === null) {
+      if (Array.isArray(raw.columns)) totalColumns = raw.columns.length;
+      else if (typeof raw.columns === "number") totalColumns = raw.columns;
+    }
+
     let normalizedStatus: "ok" | "refused" | "pending" = "ok";
     if (raw.status === "refused" || raw.ok === false || refusals.length > 0) normalizedStatus = "refused";
     else if (raw.status === "pending") normalizedStatus = "pending";
+
     return {
       status: normalizedStatus,
-      total_rows: raw.total_rows ?? raw.combined_rows ?? raw.row_count ?? null,
-      total_columns: raw.total_columns ?? raw.combined_columns ?? raw.column_count ?? null,
-      primary_resource: raw.primary_resource ?? null,
+      total_rows: raw.rows ?? raw.total_rows ?? raw.combined_rows ?? raw.row_count ?? null,
+      total_columns: totalColumns,
+      primary_resource: raw.primary?.label ?? raw.primary_resource ?? null,
       contributions,
       refusals,
       approximate: Boolean(raw.approximate),
@@ -306,6 +449,7 @@ export const packageVersionDetailSchema = z
     size_bytes: z.number().nonnegative().default(0),
     sha256: z.string().default(""),
     package_sha256: z.string().nullable().optional(),
+    descriptor_key: z.string().nullable().optional(),
     row_count: z.number().int().nonnegative().default(0),
     column_names: z.array(z.string()).default([]),
     created_by_user_id: z.string().default(""),
@@ -327,6 +471,7 @@ export const packageVersionDetailSchema = z
       size_bytes: raw.size_bytes,
       sha256: raw.sha256,
       package_sha256: raw.package_sha256 ?? (raw.sha256 || null),
+      descriptor_key: raw.descriptor_key ?? null,
       row_count: raw.row_count,
       column_names: raw.column_names,
       created_by_user_id: raw.created_by_user_id,
@@ -359,7 +504,7 @@ export const resourcePreviewDataSchema = z
 
 export type ResourcePreviewData = z.output<typeof resourcePreviewDataSchema>;
 
-/** Request payload for `PATCH .../versions/{vid}/package`. */
+/** Request payload for `PATCH /versions/{version_id}/package`. */
 export interface PatchPackageResourceInput {
   name: string;
   role: PackageResourceRole;
@@ -376,16 +521,21 @@ export interface PackageMetadataFormState {
 }
 
 export interface PatchPackageMetadataInput {
+  name?: string | null;
   title?: string | null;
   description?: string | null;
-  licenses?: { name: string }[];
-  contributors?: { title: string; roles: string[] }[];
+  version?: string | null;
+  licenses?: { name: string; title?: string; path?: string | null }[];
+  contributors?: { title: string; roles?: string[]; email?: string | null }[];
   keywords?: string[];
+  sources?: { title?: string; path?: string | null }[];
+  homepage?: string | null;
   doi?: string | null;
+  "logos:relations"?: unknown;
 }
 
 export interface PatchPackageRequest {
-  resources: PatchPackageResourceInput[];
+  resources?: PatchPackageResourceInput[];
   metadata?: PatchPackageMetadataInput;
 }
 
@@ -442,6 +592,34 @@ export function getPackageFileCount(
 /** Defensive 404/405 check: older backends without BE-1 package routes report 404 or 405. */
 export function isPackageRouteUnavailable(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 404 || error.status === 405);
+}
+
+/**
+ * Formats an API error from any BE-1 package route into plain English.
+ * Branches on `error.code` (and `error.reason` for combine refusals) rather than message text.
+ */
+export function formatPackageError(error: unknown, fallback = "Something went wrong. Please try again."): string {
+  if (error instanceof ApiError) {
+    if (isPackageRouteUnavailable(error)) {
+      return "Data Packages are not available on this server yet.";
+    }
+    if (error.code in PACKAGE_ERROR_MESSAGES) {
+      return PACKAGE_ERROR_MESSAGES[error.code as PackageErrorCode];
+    }
+    if (error.reason) {
+      return formatCombineRefusal({
+        reason: error.reason,
+        resource: null,
+        column: null,
+        columns: [],
+        message: error.message || null,
+        details: null,
+      });
+    }
+    if (error.message?.trim()) return error.message;
+  }
+  if (error instanceof Error && error.message.trim()) return error.message;
+  return fallback;
 }
 
 /** Parses a `GET .../versions/{vid}` payload defensively with Zod; returns null if malformed. */
@@ -513,6 +691,7 @@ export interface RoleValidationIssue {
     | "PACKAGE_NO_TABLE"
     | "PACKAGE_NO_PRIMARY"
     | "PACKAGE_TWO_PRIMARY"
+    | "PACKAGE_TOO_MANY_RESOURCES"
     | "LOOKUP_KEY_REQUIRED"
     | "LOOKUP_KEY_MISSING"
     | "NON_TABULAR_COMBINED";
@@ -527,6 +706,7 @@ export interface RoleValidationResult {
 
 /**
  * Validates Data Package resource roles before sending to the backend:
+ * - At most 19 resources (so the exported ZIP fits the 20-member limit with `datapackage.json`)
  * - At least one resource must be tabular
  * - Exactly one resource must have role `primary`
  * - Every `lookup` resource must specify a join `key` present in both tables (when columns are known)
@@ -542,11 +722,18 @@ export function validatePackageRoles(resources: readonly RoleValidationResource[
     return { valid: false, issues };
   }
 
+  if (resources.length > MAX_PACKAGE_RESOURCES) {
+    issues.push({
+      code: "PACKAGE_TOO_MANY_RESOURCES",
+      message: PACKAGE_ERROR_MESSAGES.PACKAGE_TOO_MANY_RESOURCES,
+    });
+  }
+
   const hasTabular = resources.some((item) => !item.format || isTabularFormat(item.format));
   if (!hasTabular) {
     issues.push({
       code: "PACKAGE_NO_TABLE",
-      message: "A package needs at least one tabular file (such as CSV, Excel, SPSS, or Stata).",
+      message: PACKAGE_ERROR_MESSAGES.PACKAGE_NO_TABLE,
     });
   }
 
@@ -554,7 +741,7 @@ export function validatePackageRoles(resources: readonly RoleValidationResource[
   if (primaries.length === 0) {
     issues.push({
       code: "PACKAGE_NO_PRIMARY",
-      message: "Choose exactly one resource as the primary table.",
+      message: PACKAGE_ERROR_MESSAGES.PACKAGE_NO_PRIMARY,
     });
   } else if (primaries.length > 1) {
     issues.push({
@@ -634,7 +821,7 @@ export function formatCombineRefusal(refusal: CombineRefusal): string {
     case "source_column_taken":
       return column
         ? `A table already has a "${column}" column, which clashes with the source column added when stacking.`
-        : `A table already uses the reserved source column name needed when stacking files.`;
+        : "A table already uses the reserved source column name needed when stacking files.";
 
     case "column_clash":
       return columnsList
@@ -644,11 +831,17 @@ export function formatCombineRefusal(refusal: CombineRefusal): string {
     case "package_no_table":
     case "no_primary":
     case "package_no_primary":
-      return "Choose one tabular file as the primary table so the package can be combined.";
+      return PACKAGE_ERROR_MESSAGES.PACKAGE_NO_PRIMARY;
 
     case "package_two_primary":
     case "two_primary":
-      return "Only one resource can be the primary table. Change the other primary tables to Stack, Lookup, or Aside.";
+      return PACKAGE_ERROR_MESSAGES.PACKAGE_TWO_PRIMARY;
+
+    case "package_in_use":
+      return PACKAGE_ERROR_MESSAGES.PACKAGE_IN_USE;
+
+    case "package_integrity_error":
+      return PACKAGE_ERROR_MESSAGES.PACKAGE_INTEGRITY_ERROR;
 
     default:
       if (refusal.message?.trim()) return refusal.message.trim();
@@ -732,6 +925,7 @@ export function buildLocalCombinePreview(resources: readonly DraftCombineResourc
     matched_rows: null,
     missed_rows: null,
     columns_added: primary.column_names.length,
+    columns_added_names: [...primary.column_names],
   });
 
   if (hasStacks && combinedColumns.has("_source")) {
@@ -757,6 +951,7 @@ export function buildLocalCombinePreview(resources: readonly DraftCombineResourc
         matched_rows: null,
         missed_rows: null,
         columns_added: 0,
+        columns_added_names: [],
       });
       continue;
     }
@@ -790,6 +985,7 @@ export function buildLocalCombinePreview(resources: readonly DraftCombineResourc
         matched_rows: null,
         missed_rows: null,
         columns_added: 0,
+        columns_added_names: [],
       });
       continue;
     }
@@ -814,7 +1010,6 @@ export function buildLocalCombinePreview(resources: readonly DraftCombineResourc
         });
       }
 
-      // Check non-key column clashes against already-combined columns.
       if (item.column_names.length > 0 && combinedColumns.size > 0) {
         const clashes = item.column_names.filter((col) => col !== key && combinedColumns.has(col));
         if (clashes.length > 0) {
@@ -829,7 +1024,6 @@ export function buildLocalCombinePreview(resources: readonly DraftCombineResourc
         }
       }
 
-      // Check uniqueness of the join key in the lookup sample and count sample matches/misses.
       let matchedRows: number | null = null;
       let missedRows: number | null = null;
       if (key && lookupKeyIdx >= 0 && item.sample_rows) {
@@ -876,6 +1070,7 @@ export function buildLocalCombinePreview(resources: readonly DraftCombineResourc
         matched_rows: matchedRows,
         missed_rows: missedRows,
         columns_added: addedCols.length,
+        columns_added_names: addedCols,
       });
     }
   }

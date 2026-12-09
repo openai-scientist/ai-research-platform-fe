@@ -150,6 +150,11 @@ export function DatasetPackageCombineReport({
                   "text-muted-foreground tabular-nums",
                   item.missed_rows !== null && item.missed_rows > 0 && "text-amber-800 dark:text-amber-300",
                 )}
+                title={
+                  item.columns_added_names && item.columns_added_names.length > 0
+                    ? `Columns added: ${item.columns_added_names.join(", ")}`
+                    : undefined
+                }
               >
                 {contributionSummary(item)}
               </span>

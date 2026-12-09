@@ -13,11 +13,14 @@ import { respond, success } from "../test-utils";
 import {
   buildLocalCombinePreview,
   formatCombineRefusal,
+  formatPackageError,
   getPackageFileCount,
   isPackageRouteUnavailable,
   isPackageVersion,
+  MAX_PACKAGE_RESOURCES,
   metadataFormFromDescriptor,
   metadataPayloadFromForm,
+  PACKAGE_ERROR_MESSAGES,
   parsePackageVersionDetail,
   parseResourcePreviewData,
   sharedColumnsForLookup,
@@ -80,14 +83,25 @@ describe("validatePackageRoles", () => {
     expect(result.issues.some((issue) => issue.code === "NON_TABULAR_COMBINED")).toBe(true);
   });
 
-  it("rejects packages with no tabular resources at all", () => {
-    const result = validatePackageRoles([{ name: "notes", role: "aside", format: "pdf", column_names: [] }]);
-    expect(result.valid).toBe(false);
-    expect(result.issues.some((issue) => issue.code === "PACKAGE_NO_TABLE")).toBe(true);
+  it("rejects packages with no tabular resources or more than 19 resources", () => {
+    const noTable = validatePackageRoles([{ name: "notes", role: "aside", format: "pdf", column_names: [] }]);
+    expect(noTable.valid).toBe(false);
+    expect(noTable.issues.some((issue) => issue.code === "PACKAGE_NO_TABLE")).toBe(true);
+
+    const tooMany = validatePackageRoles(
+      Array.from({ length: MAX_PACKAGE_RESOURCES + 1 }, (_, idx) => ({
+        name: `file_${idx}`,
+        role: idx === 0 ? ("primary" as const) : ("aside" as const),
+        format: "csv",
+        column_names: ["id"],
+      })),
+    );
+    expect(tooMany.valid).toBe(false);
+    expect(tooMany.issues.some((issue) => issue.code === "PACKAGE_TOO_MANY_RESOURCES")).toBe(true);
   });
 });
 
-describe("formatCombineRefusal", () => {
+describe("formatCombineRefusal and formatPackageError", () => {
   it("explains duplicate lookup keys in plain words", () => {
     const text = formatCombineRefusal({
       reason: "lookup_key_not_unique",
@@ -157,7 +171,29 @@ describe("formatCombineRefusal", () => {
     ).toContain("region appears in both stores.csv and another combined table");
   });
 
-  it("falls back to backend message for unknown reasons", () => {
+  it("maps BE-1 PACKAGE_* error codes and ApiError.reason to plain-words messages", () => {
+    expect(formatPackageError(new ApiError(409, "PACKAGE_IN_USE", "raw"))).toBe(PACKAGE_ERROR_MESSAGES.PACKAGE_IN_USE);
+    expect(formatPackageError(new ApiError(409, "PACKAGE_INTEGRITY_ERROR", "raw"))).toBe(
+      PACKAGE_ERROR_MESSAGES.PACKAGE_INTEGRITY_ERROR,
+    );
+    expect(formatPackageError(new ApiError(400, "PACKAGE_TWO_PRIMARY", "raw"))).toBe(
+      PACKAGE_ERROR_MESSAGES.PACKAGE_TWO_PRIMARY,
+    );
+    expect(formatPackageError(new ApiError(400, "PACKAGE_NO_TABLE", "raw"))).toBe(
+      PACKAGE_ERROR_MESSAGES.PACKAGE_NO_TABLE,
+    );
+    expect(formatPackageError(new ApiError(409, "RESOURCE_NAME_TAKEN", "raw"))).toBe(
+      PACKAGE_ERROR_MESSAGES.RESOURCE_NAME_TAKEN,
+    );
+    expect(formatPackageError(new ApiError(404, "NOT_FOUND", "Not found"))).toBe(
+      "Data Packages are not available on this server yet.",
+    );
+    expect(
+      formatPackageError(new ApiError(422, "COMBINE_REFUSED", "raw", [], null, null, "stack_types_differ")),
+    ).toContain("column types that differ from the primary table");
+  });
+
+  it("falls back to backend message for unknown refusal reasons", () => {
     expect(
       formatCombineRefusal({
         reason: "custom_refusal",
@@ -232,6 +268,7 @@ describe("buildLocalCombinePreview", () => {
       matched_rows: 2,
       missed_rows: 1,
       columns_added: 1,
+      columns_added_names: ["region"],
     });
   });
 
@@ -272,102 +309,235 @@ describe("buildLocalCombinePreview", () => {
   });
 });
 
-describe("schema parsing & defensive helpers", () => {
-  it("parses canonical Data Package version details and normalizes alternative backend shapes", () => {
+describe("schema parsing & BE-1 handoff shapes", () => {
+  it("parses exact BE-1 GET /versions/{id} OK shape with primary, parts, rows, and columns", () => {
     const detail = parsePackageVersionDetail({
-      id: "ver-1",
+      id: "ver-ok",
       dataset_id: "ds-1",
       version_number: 2,
       original_filename: "retail-package.zip",
       size_bytes: 20480,
       sha256: "a".repeat(64),
       package_sha256: "b".repeat(64),
-      row_count: 1500,
-      column_names: ["order_id", "store_id", "region"],
+      descriptor_key: `projects/p1/datasets/ds-1/2/descriptors/${"b".repeat(64)}.json`,
+      row_count: 1650,
+      column_names: ["order_id", "store_id", "amount", "region", "city"],
       created_by_user_id: "u-1",
       created_at: "2026-06-01T00:00:00Z",
       layout: "package",
       descriptor: {
         title: "Retail Panel",
         description: "Multi-year orders with store lookup.",
-        license: "CC-BY-4.0",
-        creators: ["Ada Lovelace", { title: "Grace Hopper", roles: ["author"] }],
+        licenses: [{ name: "CC-BY-4.0" }],
+        contributors: [{ title: "Ada Lovelace", roles: ["author"] }],
         keywords: ["retail", "panel"],
         doi: "10.5281/zenodo.99999",
       },
       resources: [
         {
+          name: "orders_2024",
+          path: "resources/orders_2024.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 12000,
+          sha256: "c".repeat(64),
+          md5: null,
+          row_count: 1200,
+          column_names: ["order_id", "store_id", "amount"],
+          schema: { fields: [{ name: "order_id", type: "integer" }] },
+          role: "primary",
+          key: null,
+          position: 0,
+        },
+        {
+          name: "orders_2025",
+          path: "resources/orders_2025.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 4500,
+          sha256: "d".repeat(64),
+          md5: null,
+          row_count: 450,
+          column_names: ["order_id", "store_id", "amount"],
+          schema: null,
+          role: "stack",
+          key: null,
+          position: 1,
+        },
+        {
+          name: "stores",
+          path: "resources/stores.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 2048,
+          sha256: "e".repeat(64),
+          md5: "f".repeat(32),
+          row_count: 42,
+          column_names: ["store_id", "region", "city"],
+          schema: null,
+          role: "lookup",
+          key: "store_id",
+          position: 2,
+        },
+        {
+          name: "codebook",
+          path: "resources/codebook.pdf",
+          format: "pdf",
+          mediatype: "application/pdf",
+          bytes: 1932,
+          sha256: "1".repeat(64),
+          md5: null,
+          row_count: null,
+          column_names: null,
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 3,
+        },
+      ],
+      combine: {
+        status: "ok",
+        primary: { label: "orders_2024", rows: 1200 },
+        parts: [
+          { role: "stack", label: "orders_2025", rows: 450 },
+          {
+            role: "lookup",
+            label: "stores",
+            rows: 42,
+            key: "store_id",
+            matched_rows: 1620,
+            unmatched_rows: 30,
+            columns_added: ["region", "city"],
+          },
+        ],
+        rows: 1650,
+        columns: ["order_id", "store_id", "amount", "region", "city"],
+      },
+    });
+
+    expect(detail).not.toBeNull();
+    expect(detail?.package_sha256).toBe("b".repeat(64));
+    expect(detail?.descriptor_key).toContain("/descriptors/");
+    expect(detail?.resource_count).toBe(4);
+    expect(detail?.resources[3]?.row_count).toBeNull();
+    expect(detail?.resources[3]?.column_names).toEqual([]);
+    expect(detail?.combine?.status).toBe("ok");
+    expect(detail?.combine?.total_rows).toBe(1650);
+    expect(detail?.combine?.total_columns).toBe(5);
+    expect(detail?.combine?.primary_resource).toBe("orders_2024");
+    expect(detail?.combine?.contributions).toEqual([
+      {
+        resource: "orders_2024",
+        role: "primary",
+        rows_added: 1200,
+        key: null,
+        matched_rows: null,
+        missed_rows: null,
+        columns_added: null,
+        columns_added_names: [],
+      },
+      {
+        resource: "orders_2025",
+        role: "stack",
+        rows_added: 450,
+        key: null,
+        matched_rows: null,
+        missed_rows: null,
+        columns_added: null,
+        columns_added_names: [],
+      },
+      {
+        resource: "stores",
+        role: "lookup",
+        rows_added: 42,
+        key: "store_id",
+        matched_rows: 1620,
+        missed_rows: 30,
+        columns_added: 2,
+        columns_added_names: ["region", "city"],
+      },
+    ]);
+
+    const form = metadataFormFromDescriptor(detail?.descriptor);
+    expect(form.license).toBe("CC-BY-4.0");
+    expect(form.creators).toBe("Ada Lovelace");
+    expect(metadataPayloadFromForm(form)).toEqual({
+      title: "Retail Panel",
+      description: "Multi-year orders with store lookup.",
+      licenses: [{ name: "CC-BY-4.0" }],
+      contributors: [{ title: "Ada Lovelace", roles: ["author"] }],
+      keywords: ["retail", "panel"],
+      doi: "10.5281/zenodo.99999",
+    });
+  });
+
+  it("parses exact BE-1 GET /versions/{id} REFUSED combine shape with reason, message, and details", () => {
+    const detail = parsePackageVersionDetail({
+      id: "ver-refused",
+      dataset_id: "ds-1",
+      version_number: 3,
+      layout: "package",
+      package_sha256: "f".repeat(64),
+      descriptor: { title: "Bad Join" },
+      resources: [
+        {
           name: "orders",
           path: "resources/orders.csv",
           format: "csv",
-          size_bytes: 12000,
-          sha256: "c".repeat(64),
-          row_count: 1500,
-          column_names: ["order_id", "store_id"],
+          bytes: 100,
+          sha256: "a".repeat(64),
           role: "primary",
           position: 0,
         },
         {
           name: "stores",
           path: "resources/stores.csv",
-          bytes: 2048,
-          sha256: "d".repeat(64),
-          md5: "e".repeat(32),
-          row_count: 42,
-          schema: {
-            fields: [
-              { name: "store_id", type: "string" },
-              { name: "region", type: "string" },
-            ],
-          },
+          format: "csv",
+          bytes: 50,
+          sha256: "b".repeat(64),
           role: "lookup",
           key: "store_id",
           position: 1,
         },
       ],
       combine: {
-        ok: false,
-        combined_rows: 1500,
-        combined_columns: 3,
-        files: [
-          { name: "orders", role: "primary", rows: 1500 },
-          { name: "stores", role: "lookup", key: "store_id", matches: 1480, lookup_misses: 20 },
-        ],
-        errors: [{ code: "lookup_key_not_unique", file: "stores.csv", key: "store_id" }],
+        status: "refused",
+        reason: "lookup_key_not_unique",
+        message: "Duplicate key in lookup table",
+        details: { label: "stores.csv", key: "store_id", duplicate_count: 3 },
       },
     });
 
-    expect(detail).not.toBeNull();
-    expect(detail?.package_sha256).toBe("b".repeat(64));
-    expect(detail?.resource_count).toBe(2);
-    expect(detail?.resources[0]?.bytes).toBe(12000);
-    expect(detail?.resources[1]?.format).toBe("csv");
-    expect(detail?.resources[1]?.column_names).toEqual(["store_id", "region"]);
-    expect(detail?.descriptor?.licenses).toEqual([{ name: "CC-BY-4.0", title: "CC-BY-4.0", path: null }]);
-    expect(detail?.descriptor?.contributors.map((item) => item.title)).toEqual(["Ada Lovelace", "Grace Hopper"]);
     expect(detail?.combine?.status).toBe("refused");
-    expect(detail?.combine?.contributions[1]?.missed_rows).toBe(20);
-    const firstRefusal = detail?.combine?.refusals[0];
-    expect(firstRefusal).toBeDefined();
-    if (firstRefusal) {
-      expect(formatCombineRefusal(firstRefusal)).toBe("store_id repeats in stores.csv, so the join would copy rows.");
+    expect(detail?.combine?.refusals).toHaveLength(1);
+    const refusal = detail?.combine?.refusals[0];
+    expect(refusal).toBeDefined();
+    if (refusal) {
+      expect(formatCombineRefusal(refusal)).toBe("store_id repeats in stores.csv, so the join would copy rows.");
     }
+  });
 
-    const form = metadataFormFromDescriptor(detail?.descriptor);
-    expect(form.license).toBe("CC-BY-4.0");
-    expect(form.creators).toBe("Ada Lovelace, Grace Hopper");
-    expect(form.keywords).toBe("retail, panel");
-    expect(metadataPayloadFromForm(form)).toEqual({
-      title: "Retail Panel",
-      description: "Multi-year orders with store lookup.",
-      licenses: [{ name: "CC-BY-4.0" }],
-      contributors: [
-        { title: "Ada Lovelace", roles: ["author"] },
-        { title: "Grace Hopper", roles: ["author"] },
-      ],
-      keywords: ["retail", "panel"],
-      doi: "10.5281/zenodo.99999",
+  it("parses POST /versions/package 201 shape without resources or combine", () => {
+    const created = parsePackageVersionDetail({
+      id: "ver-201",
+      dataset_id: "ds-1",
+      version_number: 2,
+      original_filename: "bundle.zip",
+      size_bytes: 4096,
+      sha256: "a".repeat(64),
+      row_count: 100,
+      column_names: ["id"],
+      created_by_user_id: "u-1",
+      created_at: "2026-06-01T00:00:00Z",
+      layout: "package",
+      descriptor: { title: "Uploaded Bundle", resources: [{ name: "orders" }, { name: "stores" }] },
+      package_sha256: "b".repeat(64),
     });
+
+    expect(created).not.toBeNull();
+    expect(created?.resources).toEqual([]);
+    expect(created?.combine).toBeNull();
+    expect(created?.resource_count).toBe(2);
   });
 
   it("returns null on malformed version detail or preview payloads", () => {
@@ -407,7 +577,7 @@ describe("schema parsing & defensive helpers", () => {
   });
 });
 
-describe("fetchDatasets package endpoints", () => {
+describe("fetchDatasets BE-1 package endpoints", () => {
   const send = vi.fn();
 
   beforeEach(() => {
@@ -415,16 +585,30 @@ describe("fetchDatasets package endpoints", () => {
     vi.spyOn(apiService, "request").mockImplementation(send);
   });
 
-  it("calls the planned BE-1 package endpoints with encoded IDs", async () => {
+  it("calls all 5 exact BE-1 routes with encoded IDs", async () => {
     const config = {} as InternalAxiosRequestConfig;
     const versionPayload = {
       id: "v/1",
       dataset_id: "d/1",
-      version_number: 1,
+      version_number: 2,
       layout: "package",
+      package_sha256: "a".repeat(64),
+      descriptor: { title: "Pkg" },
       resources: [],
     };
     send.mockResolvedValue(respond(config, success(versionPayload)));
+
+    const fileA = new File(["a,b\n1,2\n"], "a.csv", { type: "text/csv" });
+    const fileB = new File(["b,c\n2,3\n"], "b.csv", { type: "text/csv" });
+    await fetchDatasets.createPackageVersion("p 1", "d/1", [fileA, fileB]);
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        method: "POST",
+        url: "/projects/p%201/datasets/d%2F1/versions/package",
+      }),
+    );
+    const uploadedForm = send.mock.calls.at(-1)?.[0]?.data as FormData;
+    expect(uploadedForm.getAll("files")).toHaveLength(2);
 
     await fetchDatasets.getVersionDetail("p 1", "d/1", "v/1");
     expect(send).toHaveBeenLastCalledWith(
@@ -435,28 +619,40 @@ describe("fetchDatasets package endpoints", () => {
     );
 
     await fetchDatasets.patchPackage("p 1", "d/1", "v/1", {
-      resources: [{ name: "orders", role: "primary" }],
+      resources: [{ name: "orders", role: "primary", key: null }],
+      metadata: { title: "Updated" },
     });
     expect(send).toHaveBeenLastCalledWith(
       expect.objectContaining({
         method: "PATCH",
         url: "/projects/p%201/datasets/d%2F1/versions/v%2F1/package",
-        data: { resources: [{ name: "orders", role: "primary" }] },
+        data: { resources: [{ name: "orders", role: "primary", key: null }], metadata: { title: "Updated" } },
       }),
     );
 
     send.mockResolvedValueOnce(
       respond(
         config,
-        success({ columns: ["id"], rows: [["1"]], truncated: false, masking_applied: false, masked_cells: 0 }),
+        success({
+          dataset_id: "d/1",
+          version_id: "v/1",
+          columns: ["id"],
+          rows: [["1"]],
+          truncated: false,
+          masking_applied: false,
+          masked_cells: 0,
+          masking_available: false,
+          detection_status: "ready",
+          classification_stored: false,
+        }),
       ),
     );
-    await fetchDatasets.previewResource("p 1", "d/1", "v/1", "stores/main", undefined, true);
+    await fetchDatasets.previewResource("p 1", "d/1", "v/1", "stores/main");
     expect(send).toHaveBeenLastCalledWith(
       expect.objectContaining({
         method: "GET",
         url: "/projects/p%201/datasets/d%2F1/versions/v%2F1/resources/stores%2Fmain/preview",
-        params: { limit: 100, reveal: true },
+        params: { limit: 100, reveal: false },
       }),
     );
 

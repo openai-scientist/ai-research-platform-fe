@@ -226,6 +226,7 @@ function fallbackDetailFromVersion(version: DatasetVersionItem): PackageVersionD
     size_bytes: version.size_bytes,
     sha256: version.sha256,
     package_sha256: version.package_sha256 ?? (version.sha256 || null),
+    descriptor_key: version.descriptor_key ?? null,
     row_count: version.row_count,
     column_names: version.column_names,
     created_by_user_id: version.created_by_user_id,

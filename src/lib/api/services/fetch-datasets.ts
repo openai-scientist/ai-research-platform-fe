@@ -56,6 +56,8 @@ interface DatasetVersionFields {
   layout?: PackageLayout;
   /** Canonical SHA-256 of the package descriptor including all resource hashes. */
   package_sha256?: string | null;
+  /** Storage key of the current write-once descriptor JSON. */
+  descriptor_key?: string | null;
   /** Number of files inside a package version, when returned on list summaries. */
   resource_count?: number | null;
   descriptor?: PackageDescriptor | null;
@@ -126,12 +128,6 @@ export interface CreateDatasetRequest {
   name: string;
   description?: string;
   file: File;
-}
-
-export interface CreateDatasetPackageRequest {
-  name: string;
-  description?: string;
-  files: File[];
 }
 
 export type PackageVersionDetailResponse = ApiResult<PackageVersionDetail>;
@@ -380,23 +376,6 @@ export const fetchDatasets = {
     );
     return response.data;
   },
-  /** Creates a new dataset whose first version is a Frictionless Data Package (multiple files or one zip). */
-  createPackage: async (
-    projectId: string,
-    data: CreateDatasetPackageRequest,
-    onProgress?: (progress: number) => void,
-  ): Promise<DatasetUploadResponse> => {
-    const form = new FormData();
-    form.append("name", data.name);
-    if (data.description !== undefined) form.append("description", data.description);
-    for (const file of data.files) form.append("files", file);
-    const response = await apiService.upload<DatasetUploadResponse>(
-      `${datasetsPath(projectId)}/package`,
-      form,
-      onProgress,
-    );
-    return response.data;
-  },
   /** Adds a new Data Package version (multiple files or one zip) to an existing dataset. */
   createPackageVersion: async (
     projectId: string,
@@ -444,7 +423,7 @@ export const fetchDatasets = {
     if (!parsed) throw new Error("Unexpected Data Package version response from server.");
     return { ...response.data, data: parsed };
   },
-  /** Loads a masked preview grid for one resource inside a package version. */
+  /** Loads a masked preview grid for one resource inside a package version (`limit` 1–500). */
   previewResource: async (
     projectId: string,
     datasetId: string,
@@ -452,10 +431,11 @@ export const fetchDatasets = {
     resourceName: string,
     signal?: AbortSignal,
     reveal = false,
+    limit = 100,
   ): Promise<ResourcePreviewResponse> => {
     const response = await apiService.get<ApiResult<unknown>>(
       `${versionPath(projectId, datasetId, versionId)}/resources/${encodeURIComponent(resourceName)}/preview`,
-      { limit: 100, ...(reveal ? { reveal: true } : {}) },
+      { limit, reveal },
       { signal },
     );
     const parsed = parseResourcePreviewData(response.data.data);
