@@ -72,6 +72,11 @@ export interface PendingExploreStep {
   question: string;
 }
 
+export interface ExploreLoadConfirmation {
+  id: string;
+  text: string;
+}
+
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
 /** Question rows: a compact warm tint, not a card. */
@@ -372,6 +377,7 @@ export function ExploreThreadRail({
   selectedStepId,
   pending,
   busy,
+  loadConfirmations = [],
   onOpenAddData,
   onSelectSource,
   onSelectThread,
@@ -394,6 +400,7 @@ export function ExploreThreadRail({
   selectedStepId: string | null;
   pending: PendingExploreStep | null;
   busy: boolean;
+  loadConfirmations?: readonly ExploreLoadConfirmation[];
   onOpenAddData: () => void;
   onSelectSource: () => void;
   onSelectThread: (id: string) => void;
@@ -417,6 +424,7 @@ export function ExploreThreadRail({
   }, [steps, pending, selectedStepId, threadId]);
 
   const hasRows = rows.length > 0;
+  const hasConfirmations = loadConfirmations.length > 0;
   const currentLabel = threadLabel(current, steps[0]?.question);
   const hasBrokenSource = resolvedSources.some((entry) => !entry.source?.readable || entry.source.sealed_in.length > 1);
 
@@ -640,7 +648,7 @@ export function ExploreThreadRail({
             {/* Source node listing the thread's datasets */}
             <RailNode
               lane={0}
-              line={{ from: "mid", to: hasRows || loading ? "edge" : "none", dark: false }}
+              line={{ from: "mid", to: hasRows || hasConfirmations || loading ? "edge" : "none", dark: false }}
               icon={
                 <IconDot tone={hasBrokenSource ? "error" : undefined}>
                   <Database className="size-3" aria-hidden="true" />
@@ -649,6 +657,26 @@ export function ExploreThreadRail({
             >
               {sourceNodeBody}
             </RailNode>
+
+            {loadConfirmations.map((confirmation, index) => (
+              <RailNode
+                key={confirmation.id}
+                lane={0}
+                line={{
+                  from: "edge",
+                  to: hasRows || loading || index < loadConfirmations.length - 1 ? "edge" : "mid",
+                  dark: false,
+                }}
+                icon={
+                  <span className="grid size-5 place-items-center rounded-full bg-background text-emerald-600 ring-1 ring-emerald-500/40 dark:text-emerald-400">
+                    <Check className="size-3" aria-hidden="true" />
+                  </span>
+                }
+                className="py-1"
+              >
+                <p className="explore-message-enter text-muted-foreground text-xs leading-snug">{confirmation.text}</p>
+              </RailNode>
+            ))}
 
             {loading && (
               <div role="status" aria-label="Loading thread" className="flex flex-col gap-2 pt-2 pl-8">

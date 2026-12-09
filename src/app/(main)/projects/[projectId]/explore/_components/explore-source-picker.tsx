@@ -1,398 +1,639 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 
+import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { AlertTriangle, ArrowUpRight, ChevronRight, Database, Lock, Search } from "lucide-react";
+import {
+  ArrowUpRight,
+  CalendarDays,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Database,
+  Lock,
+  Search,
+  Table2,
+  X,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 
+import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
 import { datasetDetailHref, datasetsListHref } from "../../workspaces/_components/data-studio/data-studio-errors";
 import {
-  canSaveSourceSelection,
-  type FilteredExploreSourceGroup,
+  allGroupVersions,
+  type ExploreSourceGroup,
   filterExploreSourceGroups,
-  formatSourceDimensions,
-  getSourceDisabledReason,
+  formatSourceUnreadableReason,
+  formatTableDimensionsLine,
   getSourceSealInfo,
   groupExploreSources,
+  inferPreviewColumnMark,
+  isSourceSelectable,
+  isTableLimitReached,
   MAX_EXPLORE_SOURCES,
-  toggleSourceSelection,
+  resolveInitialGroupVersionId,
 } from "./explore-model";
+import type { ColumnMark } from "./thread-tree";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
+const REDACTED = "[REDACTED]";
+const MASKED_LABEL = "Hidden to protect personal data";
+const SAMPLE_ROW_LIMIT = 5;
+const numberFormat = new Intl.NumberFormat("en-US");
 
-function SourceVersionRow({
+function PreviewTypeMark({ mark }: { mark: ColumnMark }) {
+  if (mark === "date") {
+    return <CalendarDays className="size-3 shrink-0 text-muted-foreground" aria-label="date" />;
+  }
+  return <span className="shrink-0 font-mono font-normal text-[10px] text-muted-foreground">{mark}</span>;
+}
+
+function MaskedPreviewCell() {
+  return (
+    <span
+      title={MASKED_LABEL}
+      className="inline-flex select-none items-center rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground tracking-[0.2em]"
+    >
+      <span aria-hidden="true">••••••</span>
+      <span className="sr-only">{MASKED_LABEL}</span>
+    </span>
+  );
+}
+
+/**
+ * Expandable sample panel under one inline table preview item:
+ * - Unsealed versions: columns with inferred type marks + first 5 masked preview rows (`reveal = false`).
+ * - Sealed versions: columns only (never fetches raw rows) + seal explanation.
+ */
+function TablePreviewSample({
   projectId,
   source,
-  selectedVersionIds,
-  disabled,
-  compact = false,
-  onChange,
+  cachedColumns,
 }: {
   projectId: string;
   source: ExploreSource;
-  selectedVersionIds: readonly string[];
-  disabled: boolean;
-  compact?: boolean;
-  onChange: (nextVersionIds: string[]) => void;
+  cachedColumns?: readonly string[];
 }) {
-  const checked = selectedVersionIds.includes(source.version_id);
-  const disabledReason = getSourceDisabledReason(source, selectedVersionIds);
+  const isSealed = source.sealed_in.length > 0;
   const sealInfo = getSourceSealInfo(source);
-  const dimensions = formatSourceDimensions(source);
-  const isLockedByLimit = disabledReason !== null && !checked;
-  const rowDisabled = disabled ? true : isLockedByLimit;
-  const checkboxId = `explore-source-${source.version_id}`;
-  const showUploadLink = source.reason === "DATASET_FILE_MISSING" || source.reason === "PARENT_UNREADABLE";
 
-  let rowTone = "bg-card ring-border hover:bg-accent/40";
-  if (checked) rowTone = "bg-sky-500/8 ring-sky-500/50 dark:bg-sky-400/10";
-  else if (rowDisabled) rowTone = "bg-muted/40 opacity-80 ring-border";
+  // Unsealed only: reuse the shared masked preview hook from the data sheet.
+  const preview = useDatasetVersionPreview(projectId, source.dataset_id, source.version_id, !isSealed);
+
+  // Sealed (or fallback): fetch version column names lazily if not already cached.
+  const versionsQuery = useQuery({
+    queryKey: ["projects", "detail", projectId, "explore-version-columns", source.dataset_id],
+    queryFn: async ({ signal }) =>
+      (await fetchDatasets.getVersions(projectId, source.dataset_id, { limit: 100 }, signal)).data,
+    enabled: Boolean(projectId && source.dataset_id) && isSealed && (!cachedColumns || cachedColumns.length === 0),
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+  });
+
+  const sealedColumns = useMemo(() => {
+    if (cachedColumns && cachedColumns.length > 0) return cachedColumns;
+    const match = versionsQuery.data?.find((item) => item.id === source.version_id);
+    return match?.column_names ?? [];
+  }, [cachedColumns, source.version_id, versionsQuery.data]);
+
+  if (isSealed) {
+    let sealedBody: ReactNode;
+    if (versionsQuery.isLoading && sealedColumns.length === 0) {
+      sealedBody = (
+        <div role="status" aria-label="Loading columns" className="flex flex-wrap gap-1.5">
+          <Skeleton className="h-5 w-16 rounded" />
+          <Skeleton className="h-5 w-20 rounded" />
+          <Skeleton className="h-5 w-14 rounded" />
+        </div>
+      );
+    } else if (sealedColumns.length > 0) {
+      sealedBody = (
+        <div className="flex flex-wrap gap-1">
+          {sealedColumns.map((col) => (
+            <span
+              key={col}
+              className="inline-flex items-center gap-1 rounded bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground ring-1 ring-border/80"
+            >
+              {col}
+            </span>
+          ))}
+        </div>
+      );
+    } else {
+      sealedBody = (
+        <p className="text-[11px] text-muted-foreground">
+          {source.columns > 0
+            ? `${numberFormat.format(source.columns)} ${source.columns === 1 ? "column" : "columns"} (names unavailable)`
+            : "No column metadata available."}
+        </p>
+      );
+    }
+
+    return (
+      <div className="mt-2 flex flex-col gap-1.5 rounded-lg bg-muted/30 px-2.5 py-2 ring-1 ring-border/70">
+        {sealedBody}
+        <p className="text-[11px] text-muted-foreground leading-snug">
+          Columns only
+          {sealInfo.kind === "sealed_one"
+            ? ` · sealed in ${sealInfo.workspace.workspace_name} (only exploration rows are read when asking).`
+            : " · rows hidden for sealed versions."}
+        </p>
+      </div>
+    );
+  }
+
+  if (preview.loading) {
+    return (
+      <div
+        role="status"
+        aria-label="Loading table preview"
+        className="mt-2 flex flex-col gap-1.5 rounded-lg bg-muted/30 p-2.5 ring-1 ring-border/70"
+      >
+        <Skeleton className="h-4 w-3/4 rounded" />
+        <Skeleton className="h-4 w-full rounded" />
+        <Skeleton className="h-4 w-5/6 rounded" />
+      </div>
+    );
+  }
+
+  const columns = preview.data?.columns ?? [];
+  const sampleRows = (preview.data?.rows ?? []).slice(0, SAMPLE_ROW_LIMIT);
+
+  if (columns.length === 0) {
+    if (cachedColumns && cachedColumns.length > 0) {
+      return (
+        <div className="mt-2 flex flex-wrap gap-1 rounded-lg bg-muted/30 px-2.5 py-2 ring-1 ring-border/70">
+          {cachedColumns.map((col) => (
+            <span
+              key={col}
+              className="rounded bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground ring-1 ring-border/80"
+            >
+              {col}
+            </span>
+          ))}
+        </div>
+      );
+    }
+    return (
+      <p className="mt-2 rounded-lg bg-muted/30 px-2.5 py-2 text-[11px] text-muted-foreground ring-1 ring-border/70">
+        Preview is not available for this version.
+      </p>
+    );
+  }
+
+  const marks = columns.map((_col, index) => inferPreviewColumnMark(sampleRows, index));
 
   return (
-    <div
-      className={cn(
-        "flex items-start gap-2.5 text-left transition-colors",
-        compact ? "rounded-md px-2.5 py-2 ring-1" : "rounded-lg p-2.5 ring-1",
-        rowTone,
-      )}
-    >
-      <Checkbox
-        id={checkboxId}
-        checked={checked}
-        disabled={rowDisabled}
-        onCheckedChange={() => {
-          if (disabled) return;
-          onChange(toggleSourceSelection(selectedVersionIds, source));
-        }}
-        className="mt-0.5 shrink-0"
-      />
-
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {!compact ? (
-            <label
-              htmlFor={checkboxId}
-              className={cn(
-                "min-w-0 truncate font-medium text-foreground text-xs",
-                rowDisabled ? "cursor-not-allowed" : "cursor-pointer",
-              )}
-              title={source.dataset_name}
-            >
-              {source.dataset_name}
-            </label>
-          ) : null}
-          <label
-            htmlFor={checkboxId}
-            className={cn(
-              "shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground",
-              rowDisabled ? "cursor-not-allowed" : "cursor-pointer",
-              compact && "font-medium text-foreground",
+    <div className="mt-2 flex flex-col overflow-hidden rounded-lg bg-card ring-1 ring-border/80">
+      <div className="max-w-full overflow-x-auto">
+        <table className="w-auto min-w-full border-separate border-spacing-0 text-xs">
+          <thead className="bg-muted/40">
+            <tr>
+              {columns.map((col, idx) => (
+                <th
+                  key={col}
+                  scope="col"
+                  className="h-7 whitespace-nowrap border-b px-2.5 text-left font-medium text-[11px] text-foreground"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <PreviewTypeMark mark={marks[idx]} />
+                    <span>{col}</span>
+                  </span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {sampleRows.length === 0 ? (
+              <tr>
+                <td colSpan={columns.length} className="px-2.5 py-2 text-muted-foreground text-xs">
+                  No preview rows available.
+                </td>
+              </tr>
+            ) : (
+              sampleRows.map((row, rowIndex) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: preview sample rows have no stable key
+                <tr key={rowIndex} className="hover:bg-muted/30">
+                  {columns.map((col, colIndex) => {
+                    const cell = row[colIndex] ?? "";
+                    const right = marks[colIndex] === "#" || marks[colIndex] === "1.2";
+                    return (
+                      <td
+                        key={col}
+                        className={cn(
+                          "h-7 max-w-44 truncate whitespace-nowrap border-b px-2.5 text-[11px] text-foreground/90",
+                          rowIndex === sampleRows.length - 1 && "border-b-0",
+                          right && "text-right font-mono tabular-nums",
+                        )}
+                        title={cell === REDACTED ? MASKED_LABEL : cell}
+                      >
+                        {cell === REDACTED ? <MaskedPreviewCell /> : cell}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))
             )}
-          >
-            {source.version_label}
-          </label>
-          {dimensions && (
-            <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{dimensions}</span>
-          )}
-          {!source.readable && (
-            <Badge variant="destructive" className="h-5 gap-1 px-1.5 text-[10.5px]">
-              <AlertTriangle className="size-3" aria-hidden="true" />
-              Unreadable
-            </Badge>
-          )}
-          {source.readable && sealInfo.kind === "sealed_one" && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge variant="secondary" className="h-5 gap-1 px-1.5 font-normal text-[10.5px]">
-                  <Lock className="size-3" aria-hidden="true" />
-                  {sealInfo.badge}
-                </Badge>
-              </TooltipTrigger>
-              <TooltipContent side="top" className="max-w-xs">
-                {sealInfo.explanation}
-              </TooltipContent>
-            </Tooltip>
-          )}
-          {source.readable && sealInfo.kind === "sealed_several" && (
-            <Badge variant="outline" className="h-5 gap-1 border-destructive/40 px-1.5 text-[10.5px] text-destructive">
-              <Lock className="size-3" aria-hidden="true" />
-              {sealInfo.badge}
-            </Badge>
-          )}
-        </div>
-
-        {source.readable && sealInfo.kind === "sealed_one" && (
-          <p className="text-[11px] text-muted-foreground leading-snug">{sealInfo.explanation}</p>
-        )}
-
-        {disabledReason && (
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-destructive leading-snug">
-            <span>{disabledReason}</span>
-            {showUploadLink && (
-              <Link
-                href={datasetDetailHref(projectId, source.dataset_id)}
-                className={cn(
-                  "inline-flex items-center gap-0.5 font-medium underline underline-offset-2 hover:text-destructive/80",
-                  FOCUS,
-                )}
-              >
-                Upload again
-                <ArrowUpRight className="size-3" aria-hidden="true" />
-              </Link>
-            )}
-          </div>
-        )}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/25 px-2.5 py-1 text-[10.5px] text-muted-foreground">
+        <span>
+          Showing {sampleRows.length}
+          {typeof source.rows === "number" ? ` of ${numberFormat.format(source.rows)}` : ""}{" "}
+          {sampleRows.length === 1 ? "row" : "rows"}
+          {preview.data?.masking_applied ? " · personal values masked" : ""}
+        </span>
       </div>
     </div>
   );
 }
 
-function SourceGroupItem({
+/**
+ * One Data Formulator-style inline table preview for a single dataset:
+ * - Table icon, dataset name, quiet version dropdown (when multiple versions exist), seal badge + tooltip
+ * - `N rows · M cols` line + collapsed-by-default `Show preview` toggle
+ * - Per-item `Load table` secondary button -> green `✓ Loaded` (swaps to `Remove` on hover/focus)
+ * - Unreadable / multi-sealed versions stay greyed with reason + `Upload again` link and no Load button
+ */
+export function InlineTablePreviewItem({
   projectId,
   group,
-  selectedVersionIds,
-  disabled,
-  onChange,
+  loadedVersionIds,
+  canAsk,
+  busyVersionId = null,
+  busy = false,
+  compact = false,
+  columnsByVersion,
+  onLoadVersion,
+  onRemoveVersion,
 }: {
   projectId: string;
-  group: FilteredExploreSourceGroup;
-  selectedVersionIds: readonly string[];
-  disabled: boolean;
-  onChange: (nextVersionIds: string[]) => void;
+  group: ExploreSourceGroup;
+  loadedVersionIds: readonly string[];
+  canAsk: boolean;
+  busyVersionId?: string | null;
+  busy?: boolean;
+  compact?: boolean;
+  columnsByVersion?: ReadonlyMap<string, readonly string[]>;
+  onLoadVersion: (source: ExploreSource) => Promise<void> | void;
+  onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
 }) {
-  const hasSelectedOther = group.others.some((other) => selectedVersionIds.includes(other.version_id));
-  const [manualOpen, setManualOpen] = useState(false);
-  const open = manualOpen || hasSelectedOther || group.autoExpandOthers;
+  const versions = useMemo(() => allGroupVersions(group), [group]);
+  const [selectedVersionId, setSelectedVersionId] = useState<string>(() =>
+    resolveInitialGroupVersionId(group, loadedVersionIds),
+  );
+  const [previewOpen, setPreviewOpen] = useState(false);
+
+  // Keep selected version valid if the group's version list changes.
+  useEffect(() => {
+    if (!versions.some((v) => v.version_id === selectedVersionId)) {
+      setSelectedVersionId(resolveInitialGroupVersionId(group, loadedVersionIds));
+    }
+  }, [group, loadedVersionIds, selectedVersionId, versions]);
+
+  const activeVersion = versions.find((v) => v.version_id === selectedVersionId) ?? group.primary;
+  const isLoaded = loadedVersionIds.includes(activeVersion.version_id);
+  const selectable = isSourceSelectable(activeVersion);
+  const sealInfo = getSourceSealInfo(activeVersion);
+  const dimsLine = formatTableDimensionsLine(activeVersion);
+  const limitReached = isTableLimitReached(loadedVersionIds);
+  const isItemBusy = busyVersionId === activeVersion.version_id;
+  const showUploadLink =
+    !activeVersion.readable &&
+    (activeVersion.reason === "DATASET_FILE_MISSING" || activeVersion.reason === "PARENT_UNREADABLE");
+
+  let unavailableReason: string | null = null;
+  if (!activeVersion.readable) {
+    unavailableReason = formatSourceUnreadableReason(activeVersion.reason);
+  } else if (sealInfo.kind === "sealed_several") {
+    unavailableReason = sealInfo.explanation;
+  }
 
   return (
-    <div className="flex flex-col gap-1">
-      <SourceVersionRow
-        projectId={projectId}
-        source={group.primary}
-        selectedVersionIds={selectedVersionIds}
-        disabled={disabled}
-        onChange={onChange}
-      />
+    <div className={cn("flex flex-col", compact ? "py-2" : "py-2.5")}>
+      <div className="flex items-start justify-between gap-3">
+        <div className={cn("flex min-w-0 flex-1 items-start gap-2.5", !selectable && "opacity-65")}>
+          <Table2
+            className={cn("mt-0.5 shrink-0 text-muted-foreground", compact ? "size-3.5" : "size-4")}
+            aria-hidden="true"
+          />
 
-      {group.others.length > 0 && (
-        <Collapsible open={open} onOpenChange={setManualOpen} className="pl-5">
-          <CollapsibleTrigger
-            type="button"
-            className={cn(
-              "inline-flex cursor-pointer items-center gap-1 rounded-sm px-1 py-0.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground",
-              FOCUS,
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span
+                className={cn("min-w-0 truncate font-medium text-foreground", compact ? "text-xs" : "text-sm")}
+                title={activeVersion.dataset_name}
+              >
+                {activeVersion.dataset_name}
+              </span>
+
+              {versions.length > 1 ? (
+                <Select
+                  value={activeVersion.version_id}
+                  onValueChange={(nextId) => {
+                    setSelectedVersionId(nextId);
+                    setPreviewOpen(false);
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={`Version for ${activeVersion.dataset_name}`}
+                    className="h-5.5 gap-1 border-0 bg-muted/60 px-1.5 py-0 font-mono text-[10.5px] text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper" align="start">
+                    <SelectGroup>
+                      {versions.map((version) => (
+                        <SelectItem key={version.version_id} value={version.version_id} className="text-xs">
+                          <span className="font-mono text-[11px]">{version.version_label}</span>
+                          {loadedVersionIds.includes(version.version_id) && (
+                            <span className="ml-1.5 text-[10.5px] text-emerald-700 dark:text-emerald-400">loaded</span>
+                          )}
+                          {!version.readable && (
+                            <span className="ml-1.5 text-[10.5px] text-muted-foreground">(unreadable)</span>
+                          )}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              ) : (
+                <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
+                  {activeVersion.version_label}
+                </span>
+              )}
+
+              {activeVersion.readable && sealInfo.kind === "sealed_one" && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Badge variant="secondary" className="h-5 gap-1 px-1.5 font-normal text-[10.5px]">
+                      <Lock className="size-3" aria-hidden="true" />
+                      {sealInfo.badge}
+                    </Badge>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="max-w-xs">
+                    {sealInfo.explanation}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+
+              {activeVersion.readable && sealInfo.kind === "sealed_several" && (
+                <Badge
+                  variant="outline"
+                  className="h-5 gap-1 border-destructive/40 px-1.5 font-normal text-[10.5px] text-destructive"
+                >
+                  <Lock className="size-3" aria-hidden="true" />
+                  {sealInfo.badge}
+                </Badge>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
+              {dimsLine && <span className="tabular-nums">{dimsLine}</span>}
+              {activeVersion.readable && (
+                <button
+                  type="button"
+                  aria-expanded={previewOpen}
+                  onClick={() => setPreviewOpen((prev) => !prev)}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-0.5 rounded-sm text-[11.5px] text-muted-foreground transition-colors hover:text-foreground",
+                    FOCUS,
+                  )}
+                >
+                  {previewOpen ? (
+                    <ChevronDown className="size-3" aria-hidden="true" />
+                  ) : (
+                    <ChevronRight className="size-3" aria-hidden="true" />
+                  )}
+                  <span>{previewOpen ? "Hide preview" : "Show preview"}</span>
+                </button>
+              )}
+            </div>
+
+            {unavailableReason && (
+              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11.5px] text-muted-foreground leading-snug">
+                <span>{unavailableReason}</span>
+                {showUploadLink && (
+                  <Link
+                    href={datasetDetailHref(projectId, activeVersion.dataset_id)}
+                    className={cn(
+                      "inline-flex items-center gap-0.5 font-medium text-foreground underline underline-offset-2 hover:text-foreground/80",
+                      FOCUS,
+                    )}
+                  >
+                    Upload again
+                    <ArrowUpRight className="size-3" aria-hidden="true" />
+                  </Link>
+                )}
+              </div>
             )}
-          >
-            <ChevronRight
-              className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")}
-              aria-hidden="true"
-            />
-            <span>Other versions ({group.others.length})</span>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="mt-1 flex flex-col gap-1">
-            {group.others.map((other) => (
-              <SourceVersionRow
-                key={other.version_id}
-                projectId={projectId}
-                source={other}
-                selectedVersionIds={selectedVersionIds}
-                disabled={disabled}
-                compact
-                onChange={onChange}
-              />
-            ))}
-          </CollapsibleContent>
-        </Collapsible>
+          </div>
+        </div>
+
+        {/* Right action: per-item Load table -> green ✓ Loaded (hover: Remove). Hidden when unreadable/multi-sealed. */}
+        {canAsk && selectable && (
+          <div className="shrink-0 pt-0.5">
+            {isLoaded ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                aria-label={`Remove ${activeVersion.dataset_name}`}
+                onClick={() => void onRemoveVersion(activeVersion)}
+                className="group/loaded h-7 whitespace-nowrap bg-emerald-500/10 px-2.5 font-medium text-emerald-700 text-xs hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive dark:text-emerald-400"
+              >
+                {isItemBusy ? (
+                  <>
+                    <Spinner data-icon="inline-start" />
+                    <span>Removing</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1 group-hover/loaded:hidden group-focus-visible/loaded:hidden">
+                      <Check className="size-3.5" aria-hidden="true" />
+                      Loaded
+                    </span>
+                    <span className="hidden items-center gap-1 group-hover/loaded:inline-flex group-focus-visible/loaded:inline-flex">
+                      <X className="size-3.5" aria-hidden="true" />
+                      Remove
+                    </span>
+                  </>
+                )}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={busy ? true : limitReached}
+                onClick={() => void onLoadVersion(activeVersion)}
+                className="h-7 whitespace-nowrap px-2.5 text-xs"
+              >
+                {isItemBusy && <Spinner data-icon="inline-start" />}
+                Load table
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {previewOpen && activeVersion.readable && (
+        <div className={compact ? "pl-6" : "pl-6.5"}>
+          <TablePreviewSample
+            projectId={projectId}
+            source={activeVersion}
+            cachedColumns={columnsByVersion?.get(activeVersion.version_id)}
+          />
+        </div>
       )}
     </div>
   );
 }
 
 /**
- * Searchable picker over `GET /explore/sources` grouped by dataset:
- * - Shows each dataset's latest readable version first and places remaining versions (e.g. raw/intake siblings
- *   or older uploads) under a collapsible "Other versions" disclosure.
- * - Lists platform-stored versions only (local-storage versions are omitted by the backend).
- * - Shows rows × cols, unreadable reasons (with "Upload again" link), "Sealed in <workspace>" badge explaining
- *   exploration-only reads + recorded looks, and disables versions sealed in several workspaces with the reason.
+ * Shared Data Formulator-style dataset picker list used across:
+ * - Assistant messages in the Explore chat (`compact = false`)
+ * - Composer `@` mention popover (`compact = true`, `filterQuery` controlled)
+ * - Composer Paperclip popover (`compact = true`, `searchable = true`)
+ *
+ * One light inline preview per dataset, no checkboxes, no outer bordered list box,
+ * hairline dividers between datasets, and an inline 5-table limit note shown only when reached.
  */
-export function ExploreSourcePickerList({
+export function ExploreTablePickerList({
   projectId,
   sources,
   loading,
-  selectedVersionIds,
-  disabled = false,
-  maxHeightClass = "max-h-72",
-  onChange,
+  loadedVersionIds,
+  canAsk,
+  busyVersionId = null,
+  busy = false,
+  compact = false,
+  searchable = false,
+  filterQuery,
+  maxHeightClass,
+  columnsByVersion,
+  onLoadVersion,
+  onRemoveVersion,
 }: {
   projectId: string;
   sources: readonly ExploreSource[];
   loading: boolean;
-  selectedVersionIds: readonly string[];
-  disabled?: boolean;
+  loadedVersionIds: readonly string[];
+  canAsk: boolean;
+  busyVersionId?: string | null;
+  busy?: boolean;
+  compact?: boolean;
+  searchable?: boolean;
+  filterQuery?: string;
   maxHeightClass?: string;
-  onChange: (nextVersionIds: string[]) => void;
+  columnsByVersion?: ReadonlyMap<string, readonly string[]>;
+  onLoadVersion: (source: ExploreSource) => Promise<void> | void;
+  onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
 }) {
-  const [query, setQuery] = useState("");
+  const [internalQuery, setInternalQuery] = useState("");
+  const effectiveQuery = filterQuery ?? internalQuery;
+
   const groups = useMemo(() => groupExploreSources(sources), [sources]);
-  const filteredGroups = useMemo(() => filterExploreSourceGroups(groups, query), [groups, query]);
+  const filteredGroups = useMemo(() => filterExploreSourceGroups(groups, effectiveQuery), [groups, effectiveQuery]);
+  const limitReached = isTableLimitReached(loadedVersionIds);
 
   return (
     <TooltipProvider>
-      <div className="flex flex-col gap-2.5">
-        <div className="flex items-center gap-2">
-          <InputGroup className="flex-1">
+      <div className="flex flex-col gap-2">
+        {searchable && (
+          <InputGroup>
             <InputGroupAddon align="inline-start">
               <Search aria-hidden="true" />
             </InputGroupAddon>
             <InputGroupInput
               type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search datasets or versions…"
+              value={internalQuery}
+              onChange={(event) => setInternalQuery(event.target.value)}
+              placeholder="Search datasets…"
               aria-label="Search datasets"
             />
           </InputGroup>
-          <Badge variant="secondary" className="shrink-0 font-mono tabular-nums">
-            {selectedVersionIds.length} / {MAX_EXPLORE_SOURCES}
-          </Badge>
-        </div>
+        )}
 
-        <div className={cn("flex flex-col gap-2 overflow-y-auto overscroll-contain pr-0.5", maxHeightClass)}>
-          {loading && (
-            <div role="status" aria-label="Loading datasets" className="flex flex-col gap-2 py-1">
-              <Skeleton className="h-14 w-full rounded-lg" />
-              <Skeleton className="h-14 w-full rounded-lg" />
-              <Skeleton className="h-14 w-full rounded-lg" />
-            </div>
-          )}
+        {loading && (
+          <div role="status" aria-label="Loading datasets" className="flex flex-col gap-2 py-1">
+            <Skeleton className="h-10 w-full rounded-md" />
+            <Skeleton className="h-10 w-full rounded-md" />
+          </div>
+        )}
 
-          {!loading && sources.length === 0 && (
-            <Empty className="rounded-xl border bg-card p-6">
-              <EmptyHeader>
-                <Database className="size-6 text-muted-foreground" aria-hidden="true" />
-                <EmptyTitle>No platform datasets available</EmptyTitle>
-                <EmptyDescription className="text-xs">
-                  Upload or import a dataset to platform storage in the project library first, then return here to
-                  explore it.
-                </EmptyDescription>
-              </EmptyHeader>
-              <Button asChild size="sm" variant="outline">
-                <Link href={datasetsListHref(projectId)}>
-                  Open Datasets
-                  <ArrowUpRight data-icon="inline-end" />
-                </Link>
-              </Button>
-            </Empty>
-          )}
+        {!loading && sources.length === 0 && (
+          <Empty className="border-0 bg-transparent p-4">
+            <EmptyHeader>
+              <Database className="size-5 text-muted-foreground" aria-hidden="true" />
+              <EmptyTitle className="text-sm">No platform datasets available</EmptyTitle>
+              <EmptyDescription className="text-xs">
+                Upload or import a dataset to platform storage in the project library first, then return here to explore
+                it.
+              </EmptyDescription>
+            </EmptyHeader>
+            <Button asChild size="sm" variant="outline">
+              <Link href={datasetsListHref(projectId)}>
+                Open Datasets
+                <ArrowUpRight data-icon="inline-end" />
+              </Link>
+            </Button>
+          </Empty>
+        )}
 
-          {!loading && sources.length > 0 && filteredGroups.length === 0 && (
-            <p className="rounded-lg border border-dashed px-3 py-5 text-center text-muted-foreground text-xs">
-              No dataset versions match &ldquo;{query.trim()}&rdquo;.
-            </p>
-          )}
+        {!loading && sources.length > 0 && filteredGroups.length === 0 && (
+          <p className="py-4 text-center text-muted-foreground text-xs">
+            No datasets match &ldquo;{effectiveQuery.trim()}&rdquo;.
+          </p>
+        )}
 
-          {!loading &&
-            filteredGroups.map((group) => (
-              <SourceGroupItem
+        {!loading && filteredGroups.length > 0 && (
+          <div
+            className={cn(
+              "flex flex-col divide-y divide-border/70",
+              maxHeightClass && `overflow-y-auto overscroll-contain pr-1 ${maxHeightClass}`,
+            )}
+          >
+            {filteredGroups.map((group) => (
+              <InlineTablePreviewItem
                 key={group.datasetId}
                 projectId={projectId}
                 group={group}
-                selectedVersionIds={selectedVersionIds}
-                disabled={disabled}
-                onChange={onChange}
+                loadedVersionIds={loadedVersionIds}
+                canAsk={canAsk}
+                busyVersionId={busyVersionId}
+                busy={busy}
+                compact={compact}
+                columnsByVersion={columnsByVersion}
+                onLoadVersion={onLoadVersion}
+                onRemoveVersion={onRemoveVersion}
               />
             ))}
-        </div>
+          </div>
+        )}
+
+        {limitReached && (
+          <p className="text-[11.5px] text-muted-foreground leading-snug">
+            Limit of {MAX_EXPLORE_SOURCES} tables reached for this session. Remove a table to load another.
+          </p>
+        )}
       </div>
     </TooltipProvider>
-  );
-}
-
-/** Modal picker opened from "Add data" in the thread rail to attach 1–5 dataset versions. */
-export function ExploreSourcePickerDialog({
-  projectId,
-  open,
-  sources,
-  loading,
-  initialSelectedIds,
-  saving = false,
-  onOpenChange,
-  onSave,
-}: {
-  projectId: string;
-  open: boolean;
-  sources: readonly ExploreSource[];
-  loading: boolean;
-  initialSelectedIds: readonly string[];
-  saving?: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSave: (versionIds: string[]) => Promise<void> | void;
-}) {
-  const [draft, setDraft] = useState<string[]>([...initialSelectedIds]);
-
-  useEffect(() => {
-    if (open) {
-      setDraft([...initialSelectedIds]);
-    }
-  }, [open, initialSelectedIds]);
-
-  const validation = useMemo(() => canSaveSourceSelection(draft, sources), [draft, sources]);
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Choose datasets for this session</DialogTitle>
-          <DialogDescription>
-            Pick 1 to {MAX_EXPLORE_SOURCES} platform-stored dataset versions. Sealed versions read only their
-            exploration rows and record each answer as a look.
-          </DialogDescription>
-        </DialogHeader>
-
-        <ExploreSourcePickerList
-          projectId={projectId}
-          sources={sources}
-          loading={loading}
-          selectedVersionIds={draft}
-          disabled={saving}
-          maxHeightClass="max-h-80"
-          onChange={setDraft}
-        />
-
-        {!validation.ok && validation.reason && <p className="text-muted-foreground text-xs">{validation.reason}</p>}
-
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button type="button" disabled={!validation.ok || saving} onClick={() => void onSave(draft)}>
-            {saving && <Spinner data-icon="inline-start" />}
-            Apply datasets
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

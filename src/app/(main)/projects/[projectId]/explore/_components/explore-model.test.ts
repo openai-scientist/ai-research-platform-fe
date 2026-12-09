@@ -11,7 +11,7 @@ import { describeStudioError } from "../../workspaces/_components/data-studio/da
 import { availableChartKinds, chartEncodingChips, planChart, withChartKind } from "./ask-chart-spec";
 import { ExploreComposer } from "./explore-composer";
 import { ExploreDataPanel } from "./explore-data-panel";
-import { ExploreEntryView, InlineChatSourcePicker } from "./explore-entry-view";
+import { ExploreEntryView } from "./explore-entry-view";
 import { ExploreHeader } from "./explore-header";
 import {
   applySourceMentionToDraft,
@@ -24,20 +24,25 @@ import {
   filterExploreSourceGroups,
   filterExploreSources,
   formatExploreContextLabel,
+  formatLoadedConfirmation,
   formatSessionHeaderLabel,
   formatSessionTime,
   formatSourceDimensions,
   formatSourceUnreadableReason,
   formatStepRailSummary,
   formatStepSubtitle,
+  formatTableDimensionsLine,
   formatThreadSourceMeta,
   getSourceDisabledReason,
   getSourceSealInfo,
   groupExploreSources,
+  inferPreviewColumnMark,
   isExploreAccessDenied,
   isSourceSelectable,
+  isTableLimitReached,
   MAX_EXPLORE_SOURCES,
   resolveExploreLayoutState,
+  resolveInitialGroupVersionId,
   resolveThreadSources,
   sessionLabel,
   sessionMeta,
@@ -46,7 +51,7 @@ import {
   summarizeStepTables,
   toggleSourceSelection,
 } from "./explore-model";
-import { ExploreSourcePickerList } from "./explore-source-picker";
+import { ExploreTablePickerList } from "./explore-source-picker";
 import { ExploreAccessDenied } from "./explore-studio";
 import { ExploreThreadRail } from "./explore-thread-rail";
 import { exploreUrl } from "./explore-url";
@@ -473,7 +478,7 @@ describe("step helpers, thread chain, and composer reasons", () => {
 });
 
 describe("Explore UI rendering", () => {
-  it("renders ExploreSourcePickerList with sealed badge, multi-sealed disabled reason, and Upload again link", () => {
+  it("renders ExploreTablePickerList with one preview per dataset, version dropdown, Load/Loaded actions, Show preview, seal badge, and unreadable link", () => {
     const sources: ExploreSource[] = [
       makeSource({
         dataset_id: "ds-1",
@@ -497,6 +502,16 @@ describe("Explore UI rendering", () => {
       }),
       makeSource({
         dataset_id: "ds-2",
+        version_id: "v-unloaded",
+        dataset_name: "StudentPerformanceFactors",
+        version_label: "intake v1",
+        source_kind: "intake",
+        rows: 6607,
+        columns: 20,
+        sealed_in: [],
+      }),
+      makeSource({
+        dataset_id: "ds-3",
         version_id: "v-multi",
         dataset_name: "Shared Data",
         version_label: "raw v1",
@@ -518,23 +533,47 @@ describe("Explore UI rendering", () => {
     ];
 
     const html = renderToStaticMarkup(
-      createElement(ExploreSourcePickerList, {
+      createElement(ExploreTablePickerList, {
         projectId: "proj-1",
         sources,
         loading: false,
-        selectedVersionIds: ["v-ok"],
-        onChange: () => undefined,
+        loadedVersionIds: ["v-ok"],
+        canAsk: true,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
       }),
     );
 
+    expect(html).toContain("Wine Sealed");
+    expect(html).toContain("178 rows · 14 cols");
     expect(html).toContain("Sealed in Study A");
-    expect(html).toContain("recorded as a look");
-    expect(html).toContain("Other versions (1)");
+    expect(html).toContain("Loaded");
+    expect(html).toContain("Remove");
+    expect(html).toContain("StudentPerformanceFactors");
+    expect(html).toContain("6,607 rows · 20 cols");
+    expect(html).toContain("Load table");
+    expect(html).toContain("Show preview");
+    expect(html).not.toContain("Other versions");
+    expect(html).not.toContain('role="checkbox"');
+    expect(html).not.toContain("Limit of 5 tables reached");
     expect(html).toContain("Sealed in 2 workspaces");
     expect(html).toContain("Study A, Study B");
-    expect(html).toContain("Unreadable");
     expect(html).toContain("Upload again");
     expect(html).toContain("/projects/proj-1/datasets/ds-9");
+
+    // 5-table limit inline note appears only when reached
+    const limitHtml = renderToStaticMarkup(
+      createElement(ExploreTablePickerList, {
+        projectId: "proj-1",
+        sources,
+        loading: false,
+        loadedVersionIds: ["v1", "v2", "v3", "v4", "v5"],
+        canAsk: true,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+      }),
+    );
+    expect(limitHtml).toContain("Limit of 5 tables reached");
 
     const deniedHtml = renderToStaticMarkup(createElement(ExploreAccessDenied));
     expect(deniedHtml).toContain("You do not have access to the datasets");
@@ -805,14 +844,15 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
         sourcesError: null,
         turns: [],
         canAsk: true,
-        saving: false,
         onErrorAction: () => undefined,
         onShowDatasets: () => undefined,
         onCompareDatasets: () => undefined,
         onWhatCanIAsk: () => undefined,
-        onLoadSources: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
         composer: createElement(ExploreComposer, {
           variant: "entry",
+          projectId: "proj-1",
           contextLabel: "No datasets selected",
           hasSelectedStep: false,
           selectedStepNumber: null,
@@ -824,7 +864,8 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
           error: null,
           onClearContext: () => undefined,
           onErrorAction: () => undefined,
-          onOpenSourcePicker: () => undefined,
+          onLoadVersion: () => undefined,
+          onRemoveVersion: () => undefined,
           onTabPrompt: () => undefined,
           onIdeaClick: () => undefined,
           onSubmit: () => undefined,
@@ -858,23 +899,38 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
         reason: "DATASET_FILE_MISSING",
       }),
     ];
-    const chatPickerHtml = renderToStaticMarkup(
-      createElement(InlineChatSourcePicker, {
+    const chatTurnHtml = renderToStaticMarkup(
+      createElement(ExploreEntryView, {
         projectId: "proj-1",
         sources: chatSources,
-        loading: false,
+        sourcesLoading: false,
+        sourcesError: null,
+        loadedVersionIds: [],
+        turns: [
+          {
+            id: "t-1",
+            userPrompt: "Show me the datasets in this project",
+            kind: "sources",
+            assistantText: "Here are the datasets available in this project:",
+          },
+        ],
         canAsk: true,
-        saving: false,
-        initialSelectedIds: ["v-1"],
-        onLoadSources: () => undefined,
+        onErrorAction: () => undefined,
+        onShowDatasets: () => undefined,
+        onCompareDatasets: () => undefined,
+        onWhatCanIAsk: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        composer: null,
       }),
     );
-    expect(chatPickerHtml).toContain("UCI Wine");
-    expect(chatPickerHtml).toContain("178 × 14");
-    expect(chatPickerHtml).toContain("Sealed in Wine Study");
-    expect(chatPickerHtml).toContain("Broken CSV");
-    expect(chatPickerHtml).toContain("Unreadable");
-    expect(chatPickerHtml).toContain("Load into session");
+    expect(chatTurnHtml).toContain("UCI Wine");
+    expect(chatTurnHtml).toContain("178 rows · 14 cols");
+    expect(chatTurnHtml).toContain("Sealed in Wine Study");
+    expect(chatTurnHtml).toContain("Load table");
+    expect(chatTurnHtml).toContain("Show preview");
+    expect(chatTurnHtml).toContain("Broken CSV");
+    expect(chatTurnHtml).toContain("Upload again");
 
     const dataPanelHtml = renderToStaticMarkup(
       createElement(ExploreDataPanel, {
@@ -892,5 +948,32 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(dataPanelHtml).toContain("1 table");
     expect(dataPanelHtml).toContain("UCI Wine");
     expect(dataPanelHtml).toContain("Sealed in Wine Study");
+
+    // Inline table preview helpers: dimensions, confirmation line, initial version, limit, preview column type marks
+    expect(formatTableDimensionsLine({ rows: 6607, columns: 20 })).toBe("6,607 rows · 20 cols");
+    expect(
+      formatLoadedConfirmation(makeSource({ dataset_name: "StudentPerformanceFactors", rows: 6607, columns: 20 })),
+    ).toBe("Loaded StudentPerformanceFactors · 6,607 rows · 20 cols");
+    expect(isTableLimitReached(["v1", "v2", "v3", "v4"])).toBe(false);
+    expect(isTableLimitReached(["v1", "v2", "v3", "v4", "v5"])).toBe(true);
+    const grouped = groupExploreSources([
+      makeSource({ dataset_id: "ds-a", version_id: "a-intake", version_label: "intake v1" }),
+      makeSource({ dataset_id: "ds-a", version_id: "a-raw", version_label: "raw v1" }),
+    ]);
+    expect(resolveInitialGroupVersionId(grouped[0], [])).toBe("a-intake");
+    expect(resolveInitialGroupVersionId(grouped[0], ["a-raw"])).toBe("a-raw");
+    expect(
+      inferPreviewColumnMark(
+        [
+          ["10", "3.14", "true", "2026-01-01", "[REDACTED]"],
+          ["20", "2.5", "false", "2026-01-02", "Alice"],
+        ],
+        0,
+      ),
+    ).toBe("#");
+    expect(inferPreviewColumnMark([["3.14"], ["2.5"]], 0)).toBe("1.2");
+    expect(inferPreviewColumnMark([["true"], ["false"]], 0)).toBe("T/F");
+    expect(inferPreviewColumnMark([["2026-01-01"], ["2026-01-02"]], 0)).toBe("date");
+    expect(inferPreviewColumnMark([["[REDACTED]"], ["Alice"]], 0)).toBe("Abc");
   });
 });

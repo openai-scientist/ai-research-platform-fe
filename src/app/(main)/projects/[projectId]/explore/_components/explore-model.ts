@@ -14,7 +14,7 @@ import {
   isNumericType,
 } from "../../workspaces/_components/data-studio/studio-model";
 import { encodedField } from "./ask-chart-spec";
-import { buildStepTree, goalText, type StepNode } from "./thread-tree";
+import { buildStepTree, type ColumnMark, goalText, type StepNode } from "./thread-tree";
 
 export const MIN_EXPLORE_SOURCES = 1;
 export const MAX_EXPLORE_SOURCES = 5;
@@ -904,4 +904,66 @@ export function sessionExportFileName(title: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 40);
   return `${slug || "analysis-session"}.json`;
+}
+
+/** Formats `"6,607 rows · 20 cols"` for inline table preview headers and load confirmations. */
+export function formatTableDimensionsLine(source: { rows: number | null; columns: number | null }): string | null {
+  const parts: string[] = [];
+  if (typeof source.rows === "number" && Number.isFinite(source.rows)) {
+    parts.push(`${numberFormat.format(source.rows)} ${source.rows === 1 ? "row" : "rows"}`);
+  }
+  if (typeof source.columns === "number" && Number.isFinite(source.columns)) {
+    parts.push(`${numberFormat.format(source.columns)} ${source.columns === 1 ? "col" : "cols"}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/** One-line assistant confirmation after loading a table: `"Loaded StudentPerformanceFactors · 6,607 rows · 20 cols"`. */
+export function formatLoadedConfirmation(source: Pick<ExploreSource, "dataset_name" | "rows" | "columns">): string {
+  const name = source.dataset_name.trim() || "dataset";
+  const dims = formatTableDimensionsLine(source);
+  return dims ? `Loaded ${name} · ${dims}` : `Loaded ${name}`;
+}
+
+/** Returns all versions of a grouped dataset with the primary (latest readable) version first. */
+export function allGroupVersions(group: ExploreSourceGroup): ExploreSource[] {
+  return [group.primary, ...group.others];
+}
+
+/** Picks the initially selected version for a dataset row: an already-loaded version if present, else `group.primary`. */
+export function resolveInitialGroupVersionId(group: ExploreSourceGroup, loadedVersionIds: readonly string[]): string {
+  const loadedSet = new Set(loadedVersionIds);
+  const loaded = allGroupVersions(group).find((version) => loadedSet.has(version.version_id));
+  return loaded ? loaded.version_id : group.primary.version_id;
+}
+
+/** True when the session has already reached the 5-table limit. */
+export function isTableLimitReached(loadedVersionIds: readonly string[]): boolean {
+  return loadedVersionIds.length >= MAX_EXPLORE_SOURCES;
+}
+
+const PREVIEW_REDACTED = "[REDACTED]";
+const PREVIEW_INT = /^-?\d+$/;
+const PREVIEW_FLOAT = /^-?\d+(\.\d+)?$/;
+const PREVIEW_BOOL = /^(true|false)$/i;
+const PREVIEW_ISO_DATE = /^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?)?/;
+
+/** Infers a compact column type mark (`#`, `1.2`, `T/F`, `date`, `Abc`) from masked CSV preview cell strings. */
+export function inferPreviewColumnMark(rows: readonly (readonly string[])[], colIndex: number): ColumnMark {
+  const values: string[] = [];
+  for (const row of rows) {
+    const raw = row[colIndex];
+    if (raw === undefined || raw === null) continue;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === PREVIEW_REDACTED) continue;
+    const lower = trimmed.toLowerCase();
+    if (lower === "na" || lower === "n/a" || lower === "nan" || lower === "null" || lower === "none") continue;
+    values.push(trimmed);
+  }
+  if (values.length === 0) return "Abc";
+  if (values.every((v) => PREVIEW_BOOL.test(v))) return "T/F";
+  if (values.every((v) => PREVIEW_INT.test(v))) return "#";
+  if (values.every((v) => PREVIEW_FLOAT.test(v))) return "1.2";
+  if (values.every((v) => PREVIEW_ISO_DATE.test(v) && !Number.isNaN(Date.parse(v)))) return "date";
+  return "Abc";
 }

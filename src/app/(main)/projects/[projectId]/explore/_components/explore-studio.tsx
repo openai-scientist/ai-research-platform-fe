@@ -50,10 +50,8 @@ import {
   buildThreadChain,
   deriveExploreComposerReason,
   formatExploreContextLabel,
-  groupExploreSources,
+  formatLoadedConfirmation,
   isExploreAccessDenied,
-  isSourceSelectable,
-  MAX_EXPLORE_SOURCES,
   resolveExploreLayoutState,
   resolveThreadSources,
   sessionExportFileName,
@@ -61,8 +59,7 @@ import {
   stepTitle,
   toggleSourceSelection,
 } from "./explore-model";
-import { ExploreSourcePickerDialog } from "./explore-source-picker";
-import { ExploreThreadRail, type PendingExploreStep } from "./explore-thread-rail";
+import { type ExploreLoadConfirmation, ExploreThreadRail, type PendingExploreStep } from "./explore-thread-rail";
 import { StepResult } from "./step-result";
 import { canFollowUpStep, resolveFollowUpStep } from "./thread-tree";
 
@@ -316,9 +313,11 @@ export function ExploreStudio({
   const [ideasOpen, setIdeasOpen] = useState(false);
   const [pending, setPending] = useState<PendingExploreStep | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyVersionId, setBusyVersionId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [mobileWorkspaceOpen, setMobileWorkspaceOpen] = useState(false);
   const [entryTurns, setEntryTurns] = useState<EntryChatTurn[]>([]);
+  const [loadConfirmations, setLoadConfirmations] = useState<ExploreLoadConfirmation[]>([]);
   const [askError, setAskError] = useState<StudioInlineError | null>(null);
   const [editRequest, setEditRequest] = useState<{ id: number; text: string } | null>(null);
   const askAbortRef = useRef<AbortController | null>(null);
@@ -375,6 +374,7 @@ export function ExploreStudio({
       setCreatingNewSession(startNewSession);
       setSessionId(nextSessionId);
       setEntryTurns([]);
+      setLoadConfirmations([]);
       if (startNewSession) {
         setDraftVersionIds([]);
         setDraftCreatedAt(new Date().toISOString());
@@ -434,13 +434,21 @@ export function ExploreStudio({
     [projectId, queryClient],
   );
 
-  const handleSaveSessionSources = async (versionIds: string[]) => {
-    if (!canAsk || versionIds.length === 0) return;
+  const updateSessionVersionIds = async (
+    nextVersionIds: string[],
+    options: { versionId: string; confirmation?: string },
+  ) => {
+    if (!canAsk) return;
     setAskError(null);
     setBusy(true);
+    setBusyVersionId(options.versionId);
     try {
       if (!activeSessionId) {
-        const created = (await fetchExplore.createSession(projectId, { dataset_version_ids: versionIds })).data;
+        if (nextVersionIds.length === 0) {
+          setDraftVersionIds([]);
+          return;
+        }
+        const created = (await fetchExplore.createSession(projectId, { dataset_version_ids: nextVersionIds })).data;
         queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
           created,
           ...(prev ?? []).filter((s) => s.id !== created.id),
@@ -455,13 +463,17 @@ export function ExploreStudio({
         setThreadId(null);
         setDraftVersionIds([]);
         setEntryTurns([]);
+        if (options.confirmation) {
+          turnSeqRef.current += 1;
+          const confirmationText = options.confirmation;
+          setLoadConfirmations((prev) => [...prev, { id: `load-${turnSeqRef.current}`, text: confirmationText }]);
+        }
         await invalidateExploreCaches(created.id, null);
-        setPickerOpen(false);
         return;
       }
 
       const updated = (
-        await fetchExplore.updateSession(projectId, activeSessionId, { dataset_version_ids: versionIds })
+        await fetchExplore.updateSession(projectId, activeSessionId, { dataset_version_ids: nextVersionIds })
       ).data;
       queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) =>
         prev ? prev.map((s) => (s.id === updated.id ? updated : s)) : prev,
@@ -469,9 +481,15 @@ export function ExploreStudio({
       queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, activeSessionId), (prev) =>
         prev ? { ...prev, session: updated } : prev,
       );
-      setEntryTurns([]);
+      if (nextVersionIds.length > 0) {
+        setEntryTurns([]);
+      }
+      if (options.confirmation) {
+        turnSeqRef.current += 1;
+        const confirmationText = options.confirmation;
+        setLoadConfirmations((prev) => [...prev, { id: `load-${turnSeqRef.current}`, text: confirmationText }]);
+      }
       await invalidateExploreCaches(activeSessionId, activeThreadId);
-      setPickerOpen(false);
     } catch (error) {
       setAskError(
         describeStudioError(error, {
@@ -480,18 +498,26 @@ export function ExploreStudio({
           datasetId: errorDatasetId,
         }),
       );
-      setPickerOpen(false);
     } finally {
       setBusy(false);
+      setBusyVersionId(null);
     }
   };
 
-  const handleQuickAddSource = (source: ExploreSource) => {
+  const handleLoadVersion = async (source: ExploreSource) => {
     if (!canAsk || activeVersionIds.includes(source.version_id)) return;
     const nextIds = toggleSourceSelection(activeVersionIds, source);
-    if (nextIds.length > activeVersionIds.length) {
-      void handleSaveSessionSources(nextIds);
-    }
+    if (nextIds.length <= activeVersionIds.length) return;
+    await updateSessionVersionIds(nextIds, {
+      versionId: source.version_id,
+      confirmation: formatLoadedConfirmation(source),
+    });
+  };
+
+  const handleRemoveVersion = async (source: ExploreSource) => {
+    if (!canAsk || !activeVersionIds.includes(source.version_id)) return;
+    const nextIds = activeVersionIds.filter((id) => id !== source.version_id);
+    await updateSessionVersionIds(nextIds, { versionId: source.version_id });
   };
 
   const appendEntryTurn = useCallback((turn: Omit<EntryChatTurn, "id">) => {
@@ -544,24 +570,13 @@ export function ExploreStudio({
         return;
       }
 
-      const lower = trimmed.toLowerCase();
-      const matched = groupExploreSources(sources)
-        .map((group) => group.primary)
-        .filter((src) => isSourceSelectable(src) && lower.includes(src.dataset_name.toLowerCase()))
-        .slice(0, MAX_EXPLORE_SOURCES)
-        .map((src) => src.version_id);
-
       appendEntryTurn({
         userPrompt: trimmed,
         kind: "sources",
-        assistantText:
-          matched.length > 0
-            ? "I matched these datasets from your request. Confirm below to load them into this session:"
-            : "Choose one or more datasets from this project to load into this session first:",
-        preselectedVersionIds: matched,
+        assistantText: "Load one or more tables from this project to get started:",
       });
     },
-    [appendEntryTurn, sources],
+    [appendEntryTurn],
   );
 
   const ask = async (question: string, options?: { parentId?: string | null }) => {
@@ -883,17 +898,22 @@ export function ExploreStudio({
           sources={sources}
           sourcesLoading={sourcesQuery.isPending}
           sourcesError={sourcesError}
+          loadedVersionIds={activeVersionIds}
+          columnsByVersion={columnsByVersion}
           turns={entryTurns}
           canAsk={canAsk}
-          saving={busy}
+          busyVersionId={busyVersionId}
+          busy={busy}
           onErrorAction={handleErrorAction}
           onShowDatasets={handleShowDatasets}
           onCompareDatasets={handleCompareDatasets}
           onWhatCanIAsk={handleWhatCanIAsk}
-          onLoadSources={handleSaveSessionSources}
+          onLoadVersion={handleLoadVersion}
+          onRemoveVersion={handleRemoveVersion}
           composer={
             <ExploreComposer
               variant="entry"
+              projectId={projectId}
               contextLabel={contextLabel}
               hasSelectedStep={false}
               selectedStepNumber={null}
@@ -904,11 +924,18 @@ export function ExploreStudio({
               reason={entryComposerReason}
               error={askError}
               sources={sources}
+              sourcesLoading={sourcesQuery.isPending}
               loadedVersionIds={activeVersionIds}
+              columnsByVersion={columnsByVersion}
+              busyVersionId={busyVersionId}
+              pickerBusy={busy}
+              pickerOpen={pickerOpen}
+              onPickerOpenChange={setPickerOpen}
+              canAsk={canAsk}
               onClearContext={() => undefined}
               onErrorAction={handleErrorAction}
-              onOpenSourcePicker={canAsk ? () => setPickerOpen(true) : undefined}
-              onQuickAddSource={canAsk ? handleQuickAddSource : undefined}
+              onLoadVersion={canAsk ? handleLoadVersion : undefined}
+              onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
               onTabPrompt={handleTabPrompt}
               onIdeaClick={handleWhatCanIAsk}
               onSubmit={handleEntrySubmit}
@@ -943,7 +970,11 @@ export function ExploreStudio({
             selectedStepId={selectedStep?.id ?? null}
             pending={pending}
             busy={busy}
-            onOpenAddData={() => setPickerOpen(true)}
+            loadConfirmations={loadConfirmations}
+            onOpenAddData={() => {
+              setMobileWorkspaceOpen(false);
+              setPickerOpen(true);
+            }}
             onSelectSource={() => setSelectedStepId(null)}
             onSelectThread={(nextId) => resetThreadSelection(nextId, false)}
             onNewThread={() => resetThreadSelection(null, true)}
@@ -980,6 +1011,7 @@ export function ExploreStudio({
             composer={
               <ExploreComposer
                 variant="rail"
+                projectId={projectId}
                 contextLabel={contextLabel}
                 hasSelectedStep={Boolean(selectedStep)}
                 selectedStepNumber={selectedChainItem?.number ?? null}
@@ -994,12 +1026,19 @@ export function ExploreStudio({
                 error={askError}
                 editRequest={editRequest}
                 sources={sources}
+                sourcesLoading={sourcesQuery.isPending}
                 loadedVersionIds={activeVersionIds}
+                columnsByVersion={columnsByVersion}
+                busyVersionId={busyVersionId}
+                pickerBusy={busy}
+                pickerOpen={pickerOpen}
+                onPickerOpenChange={setPickerOpen}
+                canAsk={canAsk}
                 ideaActive={showFollowUps}
                 onClearContext={() => setSelectedStepId(null)}
                 onErrorAction={handleErrorAction}
-                onOpenSourcePicker={canAsk ? () => setPickerOpen(true) : undefined}
-                onQuickAddSource={canAsk ? handleQuickAddSource : undefined}
+                onLoadVersion={canAsk ? handleLoadVersion : undefined}
+                onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
                 onNewThread={canAsk ? () => resetThreadSelection(null, true) : undefined}
                 onIdeaClick={() => {
                   if (selectedStep) setFollowHidden((hidden) => !hidden);
@@ -1025,19 +1064,6 @@ export function ExploreStudio({
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{workspaceContent}</div>
         </SheetContent>
       </Sheet>
-
-      {canAsk && (
-        <ExploreSourcePickerDialog
-          projectId={projectId}
-          open={pickerOpen}
-          sources={sources}
-          loading={sourcesQuery.isPending}
-          initialSelectedIds={activeVersionIds}
-          saving={busy}
-          onOpenChange={setPickerOpen}
-          onSave={handleSaveSessionSources}
-        />
-      )}
     </section>
   );
 }
