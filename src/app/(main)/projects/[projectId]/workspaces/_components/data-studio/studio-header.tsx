@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { cn } from "cn";
-import { ArrowLeft, Check, ChevronDown, Lock, LockOpen, Maximize2, Minimize2, Plus } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Lock, LockOpen, Maximize2, Minimize2, Plus, Square } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -16,58 +16,88 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { AGENT_MODE_META, AGENT_MODES, type AgentMode } from "@/lib/api/services/dsw";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, WORKSPACE_KINDS } from "@/lib/api/services/fetch-workspaces";
 
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
-import { type SealControlState, type StudioStatus, type StudioStatusKind, workspaceLabel } from "./studio-model";
-import type { StudioMode } from "./workflow/types";
+import { PhaseChipPopover } from "./phase-chip-popover";
+import { type SealControlState, workspaceLabel } from "./studio-model";
+import type { UnifiedStudioStatus } from "./timeline-reducer";
+import type { DerivedPhaseState, WorkflowPhaseNumber } from "./workflow/types";
 
-const STATUS_DOT: Record<StudioStatusKind, string> = {
-  no_data: "bg-muted-foreground/60",
-  checking: "bg-sky-500",
-  working: "bg-sky-500",
-  ready: "bg-emerald-500",
-  needs_you: "bg-amber-500",
+const STATUS_STYLE: Record<UnifiedStudioStatus["kind"], { pill: string; dot: string }> = {
+  no_data: {
+    pill: "bg-muted text-muted-foreground",
+    dot: "bg-muted-foreground/60",
+  },
+  checking: {
+    pill: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+    dot: "bg-sky-500",
+  },
+  starting: {
+    pill: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+    dot: "bg-sky-500",
+  },
+  working: {
+    pill: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+    dot: "bg-sky-500",
+  },
+  needs_you: {
+    pill: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+    dot: "bg-amber-500",
+  },
+  paused: {
+    pill: "bg-muted text-foreground/80",
+    dot: "bg-muted-foreground",
+  },
+  done: {
+    pill: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+    dot: "bg-emerald-500",
+  },
+  ready: {
+    pill: "bg-muted text-muted-foreground",
+    dot: "bg-emerald-500",
+  },
 };
 
-const STATUS_TEXT: Record<StudioStatusKind, string> = {
-  no_data: "text-muted-foreground",
-  checking: "text-sky-700 dark:text-sky-300",
-  working: "text-sky-700 dark:text-sky-300",
-  ready: "text-muted-foreground",
-  needs_you: "text-amber-800 dark:text-amber-300",
-};
-
-/** Quiet status: a small dot and text, no filled pill. */
-export function StudioStatusDot({ status, className }: { status: StudioStatus; className?: string }) {
+export function StudioStatusBadge({ status, className }: { status: UnifiedStudioStatus; className?: string }) {
+  const tone = STATUS_STYLE[status.kind];
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs",
-        STATUS_TEXT[status.kind],
+        "inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 font-medium text-xs",
+        tone.pill,
         className,
       )}
     >
-      <PulseDot className={STATUS_DOT[status.kind]} pulse={status.pulse} />
+      <PulseDot className={tone.dot} pulse={status.pulse} />
       {status.label}
     </span>
   );
 }
 
 /**
- * Studio header (44px): icon back button, `DATA-1 ▾` switcher, muted workspace name, status dot,
- * quiet Seal button with tooltip, and Full-screen toggle (`Maximize2` / `Minimize2`).
+ * Unified single-row Studio header:
+ * back, `DATA-n ▾` switcher, workspace name, phase chip popover (`02 Understand ●●●●●●●● n/8 ▾`),
+ * live status badge, Pause/Stop (cancel running turn), involvement mode Select, seal chip,
+ * and full-screen toggle.
  */
 export function StudioHeader({
   projectId,
   workspace,
   workspaces,
-  mode,
-  onModeChange,
+  activePhase,
+  phaseStates,
+  onSelectPhase,
   status,
+  turnRunning = false,
+  stoppingTurn = false,
+  onStopTurn,
+  agentMode,
+  onAgentModeChange,
   sealControl,
   onOpenSeal,
   fullScreen = false,
@@ -78,9 +108,15 @@ export function StudioHeader({
   projectId: string;
   workspace: ProjectWorkspace;
   workspaces: readonly ProjectWorkspace[];
-  mode?: StudioMode;
-  onModeChange?: (mode: StudioMode) => void;
-  status?: StudioStatus;
+  activePhase?: WorkflowPhaseNumber;
+  phaseStates?: readonly DerivedPhaseState[];
+  onSelectPhase?: (phase: WorkflowPhaseNumber) => void;
+  status?: UnifiedStudioStatus;
+  turnRunning?: boolean;
+  stoppingTurn?: boolean;
+  onStopTurn?: () => void;
+  agentMode?: AgentMode;
+  onAgentModeChange?: (mode: AgentMode) => void;
   sealControl?: SealControlState;
   onOpenSeal?: () => void;
   fullScreen?: boolean;
@@ -98,7 +134,7 @@ export function StudioHeader({
   })).filter((group) => group.items.length > 0);
 
   return (
-    <header className="flex h-11 shrink-0 items-center gap-1.5 border-b bg-background px-2 sm:px-3">
+    <header className="flex h-12 shrink-0 items-center gap-1.5 overflow-x-auto border-b bg-background px-2 sm:gap-2 sm:px-3">
       <TooltipProvider>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -111,7 +147,7 @@ export function StudioHeader({
           <TooltipContent side="bottom">Workspaces</TooltipContent>
         </Tooltip>
 
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -163,37 +199,69 @@ export function StudioHeader({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <span className="hidden min-w-0 truncate text-muted-foreground text-sm sm:inline" title={workspace.name}>
+          <span
+            className="hidden min-w-0 max-w-36 truncate text-muted-foreground text-sm xl:inline"
+            title={workspace.name}
+          >
             {workspace.name}
           </span>
-        </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          {mode && onModeChange && (
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              spacing={0}
-              value={mode}
-              onValueChange={(value) => {
-                if (value === "workflow" || value === "explore") {
-                  onModeChange(value);
-                }
-              }}
-              aria-label="Data studio mode"
-              className="shrink-0"
-            >
-              <ToggleGroupItem value="workflow" className="h-7 whitespace-nowrap px-2.5 text-xs">
-                Workflow
-              </ToggleGroupItem>
-              <ToggleGroupItem value="explore" className="h-7 whitespace-nowrap px-2.5 text-xs">
-                Explore
-              </ToggleGroupItem>
-            </ToggleGroup>
+          {activePhase && phaseStates && onSelectPhase && (
+            <>
+              <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border sm:inline-block" />
+              <PhaseChipPopover activePhase={activePhase} states={phaseStates} onSelectPhase={onSelectPhase} />
+            </>
           )}
 
-          {status && <StudioStatusDot status={status} className="hidden md:inline-flex" />}
+          {status && <StudioStatusBadge status={status} className="hidden md:inline-flex" />}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {turnRunning && canWrite && onStopTurn && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={stoppingTurn}
+              onClick={onStopTurn}
+              className="h-7 whitespace-nowrap text-xs"
+            >
+              <Square data-icon="inline-start" className="size-3 fill-current" />
+              Stop
+            </Button>
+          )}
+
+          {agentMode && onAgentModeChange && (
+            <Select
+              value={agentMode}
+              disabled={!canWrite}
+              onValueChange={(value) => {
+                if (value === "guided" || value === "together" || value === "auto") {
+                  onAgentModeChange(value);
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label="Involvement mode"
+                className="h-7 shrink-0 whitespace-nowrap px-2 text-xs"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end" position="popper" className="min-w-56">
+                {AGENT_MODES.map((modeKey) => (
+                  <SelectItem key={modeKey} value={modeKey} className="py-1.5 text-xs">
+                    <span className="flex flex-col">
+                      <span className="font-medium text-foreground">{AGENT_MODE_META[modeKey].label}</span>
+                      <span className="max-w-52 whitespace-normal text-[11px] text-muted-foreground">
+                        {AGENT_MODE_META[modeKey].description}
+                      </span>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
 
           {sealControl && (
             <Tooltip>
@@ -205,7 +273,7 @@ export function StudioHeader({
                     size="xs"
                     disabled={!sealControl.clickable}
                     onClick={() => sealControl.clickable && onOpenSeal?.()}
-                    className="whitespace-nowrap font-normal text-muted-foreground hover:text-foreground disabled:opacity-100"
+                    className="h-7 whitespace-nowrap font-normal text-muted-foreground text-xs hover:text-foreground disabled:opacity-100"
                   >
                     {sealControl.tone === "idle" ? (
                       <LockOpen data-icon="inline-start" aria-hidden="true" />

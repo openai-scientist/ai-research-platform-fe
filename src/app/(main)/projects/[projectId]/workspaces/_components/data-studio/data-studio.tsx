@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { AlertCircle, Check, X } from "lucide-react";
+import { AlertCircle, ArrowDown, Check, Play, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,15 +17,16 @@ import {
   dataProgressKey,
   dataSchemaKey,
   isDatasetFileMissingError,
+  threadKey,
   threadsKey,
   useDataHandoffQuery,
   useDataProgressQuery,
-  useThreadQuery,
   useThreadsQuery,
   useWorkspaceDatasetInfo,
   useWorkspaceSchemaQuery,
 } from "@/hooks/use-data-studio";
 import { invalidateDswWorkspace, useDswHandoffQuery, useDswProgressQuery } from "@/hooks/use-dsw-workflow";
+import { useWorkspaceAgent } from "@/hooks/use-workspace-agent";
 import { type DataJob, fetchDataAsk, formatJobErrorMessage, jobErrorCode } from "@/lib/api/services/fetch-data-ask";
 import { type DataStep, fetchDataThreads } from "@/lib/api/services/fetch-data-threads";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
@@ -48,29 +49,27 @@ import { StudioErrorAlert } from "./studio-error-alert";
 import { StudioHeader } from "./studio-header";
 import {
   buildFollowUpSuggestions,
-  buildTableSuggestions,
   buildThreadChain,
-  deriveComposerReason,
   deriveSealControl,
   deriveStudioPhase,
-  deriveStudioStatus,
-  formatSourceReadLabel,
   isStudioBroken,
   stepTitle,
 } from "./studio-model";
-import { type PendingStep, ThreadRail } from "./thread-rail";
-import { canFollowUpStep, resolveFollowUpStep } from "./thread-tree";
-import { defaultWorkflowPhase } from "./workflow/phase-status";
-import type { StudioMode, WorkflowPhaseNumber } from "./workflow/types";
-import { WorkflowShell } from "./workflow/workflow-shell";
+import { canFollowUpStep } from "./thread-tree";
 import {
-  buildStudioSearchParams,
-  parseStudioMode,
-  parseWorkflowPhase,
-  readWorkspaceModePreference,
-  resolveStudioMode,
-  writeWorkspaceModePreference,
-} from "./workflow/workflow-url";
+  type CanvasSelection,
+  type ComposerTarget,
+  computeFollowState,
+  deriveUnifiedComposerReason,
+  deriveUnifiedStudioStatus,
+  findLatestCanvasSelection,
+  mergeTimelineWithExplore,
+} from "./timeline-reducer";
+import { deriveAllPhaseStatuses, PHASE_META_BY_NUMBER, parseWorkflowPhase } from "./workflow/phase-status";
+import { PHASE_COMPONENTS } from "./workflow/phases";
+import { WorkflowSceneHeader } from "./workflow/scene-header";
+import type { WorkflowPhaseNumber } from "./workflow/types";
+import { type PendingExploreAsk, WorkspaceTimeline } from "./workspace-timeline";
 
 const CHECK_ITEMS: { key: string; title: string }[] = [
   { key: "read", title: "Reading the file" },
@@ -103,22 +102,21 @@ const EMPTY_SOURCES: { key: AddDataTab; tag: string; title: string; text: string
 export function DataStudioSkeleton() {
   return (
     <div role="status" className="flex min-h-0 flex-1 flex-col bg-background" aria-label="Loading data studio">
-      <div className="flex h-11 shrink-0 items-center gap-3 border-b px-3">
-        <Skeleton className="h-7 w-28" />
-        <Skeleton className="h-6 w-20" />
-        <Skeleton className="h-5 w-40" />
-        <Skeleton className="ml-auto h-6 w-20 rounded-full" />
+      <div className="flex h-12 shrink-0 items-center gap-3 border-b px-3">
+        <Skeleton className="h-7 w-24" />
+        <Skeleton className="h-7 w-40 rounded-lg" />
+        <Skeleton className="h-6 w-24 rounded-full" />
+        <Skeleton className="ml-auto h-7 w-24 rounded-lg" />
       </div>
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div className="flex flex-1 flex-col gap-4 bg-muted/30 p-6">
-          <Skeleton className="h-8 w-56" />
-          <Skeleton className="h-64 w-full rounded-xl" />
+        <div className="flex flex-1 flex-col gap-4 bg-muted/25 p-6">
+          <Skeleton className="h-14 w-full max-w-2xl" />
+          <Skeleton className="h-56 w-full rounded-xl" />
         </div>
-        <div className="flex w-full flex-col gap-3 border-t p-3.5 lg:w-[24.5rem] lg:border-t-0 lg:border-l">
+        <div className="flex w-full flex-col gap-3 border-t p-3.5 lg:w-[25rem] lg:border-t-0 lg:border-l">
           <Skeleton className="h-8 w-full rounded-lg" />
-          <Skeleton className="h-9 w-full rounded-md" />
           <Skeleton className="h-24 w-full flex-1 rounded-lg" />
-          <Skeleton className="h-20 w-full rounded-xl" />
+          <Skeleton className="h-24 w-full rounded-xl" />
         </div>
       </div>
     </div>
@@ -126,9 +124,13 @@ export function DataStudioSkeleton() {
 }
 
 /**
- * Two-pane Data studio: wide Result area on the left (tabs, chart, table / rows-hidden notice),
- * Data Formulator thread rail + follow-ups + pinned composer on the right, header with Seal button
- * and optional Full-screen toggle, and a source info Popover on the thread source node.
+ * Unified Data studio:
+ * - Single-row header with workspace switcher, phase chip popover (`02 Understand ●●●●●●●● n/8 ▾`),
+ *   status badge, Stop turn button, involvement mode Select, Seal chip, and Full-screen toggle.
+ * - Left canvas showing the selected phase artifact (from the 8 DSW phase screens) or a selected
+ *   Data Formulator Explore result, auto-following the agent with a floating "Follow the agent" button.
+ * - Right ~400px workspace timeline rail with live streamed records, ask_researcher / approval cards,
+ *   interleaved Explore Q&A, and a dual-target composer (`Data agent` | `Explore`).
  */
 export function DataStudio({
   project,
@@ -151,8 +153,6 @@ export function DataStudio({
 }) {
   const projectId = project.id;
   const queryClient = useQueryClient();
-  const router = useRouter();
-  const pathname = usePathname();
   const searchParams = useSearchParams();
 
   const progress = useDataProgressQuery(projectId, workspace.id);
@@ -162,78 +162,8 @@ export function DataStudio({
 
   const dswProgress = useDswProgressQuery(projectId, workspace.id, true);
   const dswHandoff = useDswHandoffQuery(projectId, workspace.id, checked && !progressBroken);
-
   const handoff = useDataHandoffQuery(projectId, workspace.id, checked && !progressBroken);
   const datasetInfo = useWorkspaceDatasetInfo(projectId, handoff.data, checked && !progressBroken);
-  const threads = useThreadsQuery(projectId, workspace.id);
-
-  // Mode ("workflow" | "explore") and Workflow phase (1..8) synced with URL & localStorage
-  const urlMode = parseStudioMode(searchParams.get("mode"));
-  const urlPhase = parseWorkflowPhase(searchParams.get("phase"));
-  const [studioMode, setStudioMode] = useState<StudioMode>(() =>
-    resolveStudioMode({ urlMode, storedMode: readWorkspaceModePreference(workspace.id) }),
-  );
-  const [selectedPhase, setSelectedPhase] = useState<WorkflowPhaseNumber>(() => urlPhase ?? 1);
-  const phaseInitializedRef = useRef(urlPhase !== null);
-
-  useEffect(() => {
-    if (urlMode && urlMode !== studioMode) {
-      setStudioMode(urlMode);
-      writeWorkspaceModePreference(workspace.id, urlMode);
-    }
-  }, [studioMode, urlMode, workspace.id]);
-
-  useEffect(() => {
-    if (urlPhase && urlPhase !== selectedPhase) {
-      setSelectedPhase(urlPhase);
-      phaseInitializedRef.current = true;
-    }
-  }, [selectedPhase, urlPhase]);
-
-  useEffect(() => {
-    if (!phaseInitializedRef.current && dswProgress.data) {
-      setSelectedPhase(defaultWorkflowPhase(dswProgress.data));
-      phaseInitializedRef.current = true;
-    }
-  }, [dswProgress.data]);
-
-  const syncUrl = useCallback(
-    (nextMode: StudioMode, nextPhase: WorkflowPhaseNumber) => {
-      const nextSearch = buildStudioSearchParams(searchParams, {
-        mode: nextMode,
-        phase: nextMode === "workflow" ? nextPhase : null,
-      });
-      const currentSearch = searchParams.toString();
-      if (nextSearch !== currentSearch) {
-        router.replace(nextSearch ? `${pathname}?${nextSearch}` : pathname, { scroll: false });
-      }
-    },
-    [pathname, router, searchParams],
-  );
-
-  const handleModeChange = useCallback(
-    (nextMode: StudioMode) => {
-      setStudioMode(nextMode);
-      writeWorkspaceModePreference(workspace.id, nextMode);
-      syncUrl(nextMode, selectedPhase);
-    },
-    [selectedPhase, syncUrl, workspace.id],
-  );
-
-  const handleSelectPhase = useCallback(
-    (nextPhase: WorkflowPhaseNumber) => {
-      setSelectedPhase(nextPhase);
-      phaseInitializedRef.current = true;
-      syncUrl("workflow", nextPhase);
-    },
-    [syncUrl],
-  );
-
-  // Reflect the active mode (and phase in workflow mode) in the URL once data is loaded so the view is linkable.
-  useEffect(() => {
-    if (!checked || urlMode !== null) return;
-    syncUrl(studioMode, selectedPhase);
-  }, [checked, selectedPhase, studioMode, syncUrl, urlMode]);
 
   // Dialog states
   const [addDataDialog, setAddDataDialog] = useState<{ open: boolean; tab: AddDataTab }>({
@@ -252,21 +182,55 @@ export function DataStudio({
   const loadedVersionId = checkingSelection?.versionId ?? handoff.data?.platformVersionId ?? null;
   const schemaQuery = useWorkspaceSchemaQuery(projectId, workspace.id, loadedVersionId, checked);
 
-  // Thread & result state
-  const [threadId, setThreadId] = useState<string | null>(null);
-  const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
-  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
-  const [followHidden, setFollowHidden] = useState(false);
-  const [pending, setPending] = useState<PendingStep | null>(null);
-  const [threadBusy, setThreadBusy] = useState(false);
+  // Live workspace agent session & SSE Study Record timeline
+  const agent = useWorkspaceAgent({
+    projectId,
+    workspaceId: workspace.id,
+    enabled: !progress.isPending,
+    canWrite,
+  });
+
+  // Data Formulator Explore threads & steps (interleaved into the unified timeline by time)
+  const threadsQuery = useThreadsQuery(projectId, workspace.id);
+  const threadList = threadsQuery.data ?? [];
+  const threadDetailQueries = useQueries({
+    queries: threadList.map((t) => ({
+      queryKey: threadKey(projectId, workspace.id, t.id),
+      queryFn: async ({ signal }: { signal: AbortSignal }) =>
+        (await fetchDataThreads.get(projectId, workspace.id, t.id, signal)).data,
+      enabled: Boolean(projectId && workspace.id && t.id),
+      refetchOnWindowFocus: false as const,
+    })),
+  });
+
+  const allExploreSteps = useMemo(() => {
+    const collected: DataStep[] = [];
+    for (const q of threadDetailQueries) {
+      if (q.data?.steps) collected.push(...q.data.steps);
+    }
+    return collected;
+  }, [threadDetailQueries]);
+
+  const exploreStepById = useMemo(() => new Map(allExploreSteps.map((step) => [step.id, step])), [allExploreSteps]);
+  const exploreChainById = useMemo(
+    () => new Map(buildThreadChain(allExploreSteps).map((item) => [item.step.id, item])),
+    [allExploreSteps],
+  );
+
+  // Explore ask state
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [followUpStepId, setFollowUpStepId] = useState<string | null>(null);
+  const [followUpsHidden, setFollowUpsHidden] = useState(false);
+  const [pendingExplore, setPendingExplore] = useState<PendingExploreAsk | null>(null);
   const [askError, setAskError] = useState<StudioInlineError | null>(null);
   const [editRequest, setEditRequest] = useState<{ id: number; text: string } | null>(null);
   const askAbortRef = useRef<AbortController | null>(null);
 
-  const threadList = threads.data ?? [];
   useEffect(() => {
-    if (threadId === null && threadList.length > 0) setThreadId(threadList[0].id);
-  }, [threadId, threadList]);
+    if (activeThreadId === null && threadList.length > 0) {
+      setActiveThreadId(threadList[0].id);
+    }
+  }, [activeThreadId, threadList]);
 
   useEffect(() => {
     return () => {
@@ -275,12 +239,31 @@ export function DataStudio({
     };
   }, []);
 
-  const thread = useThreadQuery(projectId, workspace.id, threadId);
-  const steps = useMemo(() => thread.data?.steps ?? [], [thread.data]);
-  const chain = useMemo(() => buildThreadChain(steps), [steps]);
-  const chainById = useMemo(() => new Map(chain.map((item) => [item.step.id, item])), [chain]);
-  const selectedStep = useMemo(() => resolveFollowUpStep(steps, selectedStepId), [steps, selectedStepId]);
-  const selectedChainItem = selectedStep ? (chainById.get(selectedStep.id) ?? null) : null;
+  // Dual-target composer & mobile pane toggle (< lg)
+  const [composerTarget, setComposerTarget] = useState<ComposerTarget>("agent");
+  const [mobilePane, setMobilePane] = useState<"canvas" | "timeline">("canvas");
+
+  // Selection & auto-follow state
+  const urlPhase = parseWorkflowPhase(searchParams.get("phase"));
+  const [following, setFollowing] = useState<boolean>(() => urlPhase === null);
+  const [manualSelection, setManualSelection] = useState<CanvasSelection | null>(() =>
+    urlPhase ? { kind: "phase", phase: urlPhase } : null,
+  );
+
+  const mergedTimelineItems = useMemo(
+    () => mergeTimelineWithExplore(agent.timeline.items, allExploreSteps),
+    [agent.timeline.items, allExploreSteps],
+  );
+
+  const latestSelection = useMemo(
+    () => findLatestCanvasSelection(mergedTimelineItems, dswProgress.data),
+    [dswProgress.data, mergedTimelineItems],
+  );
+
+  const { effective: effectiveSelection, showFollowButton } = useMemo(
+    () => computeFollowState({ following, manualSelection, latestSelection }),
+    [following, latestSelection, manualSelection],
+  );
 
   const isChecking = checkingSelection !== null;
   const broken = useMemo(
@@ -295,45 +278,63 @@ export function DataStudio({
       }),
     [progress.error, handoff.error, schemaQuery.error, checksError?.code, askError?.code, isChecking],
   );
-  const phase = deriveStudioPhase({ checked, checking: isChecking, broken });
+  const studioPhase = deriveStudioPhase({ checked, checking: isChecking, broken });
 
-  const status = deriveStudioStatus({ phase, working: pending !== null, broken });
+  const phaseStates = useMemo(() => deriveAllPhaseStatuses(dswProgress.data), [dswProgress.data]);
+  const allPhasesDone = phaseStates.length === 8 && phaseStates.every((st) => st.status === "done");
+  const hasPendingApproval = agent.timeline.pendingCallIds.length > 0;
+  const turnRunning = agent.timeline.turnStatus === "working" || agent.timeline.turnStatus === "starting";
+
+  const status = deriveUnifiedStudioStatus({
+    phase: studioPhase,
+    broken,
+    turnStatus: agent.timeline.turnStatus,
+    hasPendingApproval,
+    exploreWorking: pendingExplore !== null,
+    allPhasesDone,
+  });
+
   const sealControl = deriveSealControl({
-    phase,
+    phase: studioPhase,
     broken,
     canWrite,
     sealStatus: progress.data?.sealStatus ?? "not_sealed",
   });
-  const composerReason = deriveComposerReason({ phase, broken, canWrite });
 
-  const openAddData = (tab: AddDataTab = "library") => {
+  const composerReason = deriveUnifiedComposerReason({
+    phase: studioPhase,
+    broken,
+    canWrite,
+    target: composerTarget,
+    hasPendingApproval,
+    agentModelUnavailable: agent.error?.code === "AGENT_UNAVAILABLE",
+    formulatorUnavailable: askError?.code === "FORMULATOR_OFF",
+  });
+
+  const openAddData = useCallback((tab: AddDataTab = "library") => {
     setAddDataDialog({ open: true, tab });
-  };
+  }, []);
 
-  const resetThreadView = (nextThreadId: string | null) => {
-    setThreadId(nextThreadId);
-    setSelectedStepId(null);
-    setOpenTabIds([]);
-    setFollowHidden(false);
-    setAskError(null);
-  };
+  const handleSelectPhase = useCallback((phaseNumber: WorkflowPhaseNumber, sourceId?: string) => {
+    setManualSelection({ kind: "phase", phase: phaseNumber, sourceId });
+    setFollowing(false);
+    setMobilePane("canvas");
+  }, []);
 
-  const openStep = (step: DataStep) => {
+  const handleSelectExploreStep = useCallback((step: DataStep) => {
     if (!canFollowUpStep(step)) return;
-    setSelectedStepId(step.id);
-    setOpenTabIds((current) => (current.includes(step.id) ? current : [...current, step.id]));
-    setFollowHidden(false);
-  };
+    setManualSelection({ kind: "explore", stepId: step.id, threadId: step.thread_id });
+    setFollowing(false);
+    setFollowUpStepId(step.id);
+    setFollowUpsHidden(false);
+    setActiveThreadId(step.thread_id);
+    setMobilePane("canvas");
+  }, []);
 
-  const closeTab = (id: string) => {
-    setOpenTabIds((current) => {
-      const next = current.filter((item) => item !== id);
-      if (selectedStepId === id) {
-        setSelectedStepId(next[next.length - 1] ?? null);
-      }
-      return next;
-    });
-  };
+  const handleFollowAgent = useCallback(() => {
+    setFollowing(true);
+    setManualSelection(null);
+  }, []);
 
   const runChecksForSelection = async (selection: LoadWorkspaceSelection) => {
     checksAbortRef.current?.abort();
@@ -345,8 +346,6 @@ export function DataStudio({
     setCheckingJob(null);
     setChecksError(null);
     setAskError(null);
-    setSelectedStepId(null);
-    setOpenTabIds([]);
 
     try {
       const { data: createdJob } = await fetchDataAsk.runChecks(projectId, workspace.id, {
@@ -396,30 +395,35 @@ export function DataStudio({
     }
   };
 
-  const ask = async (question: string, options?: { parentId?: string | null }) => {
+  const askExplore = async (question: string, options?: { parentId?: string | null }) => {
     const trimmed = question.trim();
-    if (!trimmed || !canWrite || phase !== "ready" || broken) return;
+    if (!trimmed || !canWrite || studioPhase !== "ready" || broken) return;
 
     const controller = new AbortController();
     askAbortRef.current = controller;
-    const parentId = options && "parentId" in options ? (options.parentId ?? null) : (selectedStep?.id ?? null);
-    setPending({ parentId, question: trimmed });
+    const parentId = options && "parentId" in options ? (options.parentId ?? null) : followUpStepId;
+    setPendingExplore({ parentId, question: trimmed });
     setAskError(null);
-    setFollowHidden(true);
+    setFollowUpsHidden(true);
 
     try {
-      let id = threadId;
-      if (!id) {
-        id = (await fetchDataThreads.create(projectId, workspace.id)).data.id;
-        setThreadId(id);
+      let tid = activeThreadId;
+      if (!tid) {
+        tid = (await fetchDataThreads.create(projectId, workspace.id)).data.id;
+        setActiveThreadId(tid);
       }
-      const step = (await fetchDataThreads.ask(projectId, workspace.id, id, trimmed, parentId, controller.signal)).data;
+      const step = (await fetchDataThreads.ask(projectId, workspace.id, tid, trimmed, parentId, controller.signal))
+        .data;
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) }),
+        queryClient.invalidateQueries({ queryKey: threadKey(projectId, workspace.id, tid) }),
         queryClient.invalidateQueries({ queryKey: dataProgressKey(projectId, workspace.id) }),
       ]);
       if (canFollowUpStep(step)) {
-        openStep(step);
+        setFollowUpStepId(step.id);
+        setFollowUpsHidden(false);
+        setManualSelection({ kind: "explore", stepId: step.id, threadId: step.thread_id });
+        setFollowing(false);
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -433,26 +437,27 @@ export function DataStudio({
         }),
       );
     } finally {
-      setPending(null);
+      setPendingExplore(null);
     }
   };
 
-  const stopAsk = () => {
+  const stopExploreAsk = () => {
     askAbortRef.current?.abort();
-    setPending(null);
+    setPendingExplore(null);
     void queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) });
   };
 
-  const handleErrorAction = (action: StudioErrorAction, source: "checks" | "ask") => {
+  const handleErrorAction = (action: StudioErrorAction, source: "checks" | "ask" | "agent") => {
     if (source === "checks") setChecksError(null);
-    else setAskError(null);
+    else if (source === "ask") setAskError(null);
+    else agent.clearError();
 
     if (action.kind === "choose_data") {
       openAddData("library");
     } else if (action.kind === "open_seal") {
       setSealOpen(true);
     } else if (action.kind === "clear_parent") {
-      setSelectedStepId(null);
+      setFollowUpStepId(null);
     } else if (action.kind === "retry" && source === "checks" && lastAttemptedSelection) {
       void runChecksForSelection(lastAttemptedSelection);
     }
@@ -471,63 +476,6 @@ export function DataStudio({
   const activeRowCount = checkingSelection?.rowCount ?? schemaQuery.data?.rows ?? datasetInfo.data?.rows ?? null;
   const activeColumnCount =
     checkingSelection?.columnCount ?? schemaQuery.data?.column_count ?? datasetInfo.data?.columns ?? null;
-
-  const latestOkStep = selectedStep ?? [...steps].reverse().find((step) => canFollowUpStep(step)) ?? null;
-  const readLabel = formatSourceReadLabel({
-    sealed,
-    tableRows: activeRowCount,
-    latestStep: latestOkStep,
-  });
-
-  const checksFinished = checkingJob?.status === "finished";
-  const checkProgressLabel = checksFinished ? "Checks passed" : "Checking…";
-
-  const openTabs = openTabIds.flatMap((id) => {
-    const item = chainById.get(id);
-    return item && canFollowUpStep(item.step) ? [item] : [];
-  });
-
-  const resultTabs = (
-    <div role="tablist" aria-label="Open results" className="flex min-w-0 items-center gap-1 overflow-x-auto">
-      {openTabs.map((item) => {
-        const active = item.step.id === selectedStep?.id;
-        return (
-          <div
-            key={item.step.id}
-            className={cn(
-              "inline-flex h-7 shrink-0 items-center gap-1 rounded-md pr-1 pl-2.5 text-xs transition-colors",
-              active
-                ? "bg-muted font-medium text-foreground"
-                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-            )}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => openStep(item.step)}
-              className="max-w-44 truncate whitespace-nowrap text-left outline-none focus-visible:underline"
-            >
-              {item.title}
-            </button>
-            <button
-              type="button"
-              aria-label={`Close ${item.title}`}
-              onClick={() => closeTab(item.step.id)}
-              className="inline-flex size-4.5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-            >
-              <X className="size-3" />
-            </button>
-          </div>
-        );
-      })}
-    </div>
-  );
-
-  const tableSuggestions = buildTableSuggestions(schemaColumns);
-  const followUpSuggestions = selectedStep ? buildFollowUpSuggestions(selectedStep, schemaColumns) : [];
-  const showFollowUps =
-    phase === "ready" && Boolean(selectedStep) && !followHidden && !broken && pending === null && canWrite;
 
   let resolvedDatasetInfo = datasetInfo.data
     ? {
@@ -550,15 +498,71 @@ export function DataStudio({
     };
   }
 
+  const checksFinished = checkingJob?.status === "finished";
+  const activePhaseNumber: WorkflowPhaseNumber =
+    effectiveSelection.kind === "phase" ? effectiveSelection.phase : (agent.timeline.currentPhase ?? 1);
+  const selectedPhaseMeta = PHASE_META_BY_NUMBER[activePhaseNumber];
+  const selectedPhaseState = phaseStates[activePhaseNumber - 1];
+  const selectedPhaseItem = dswProgress.data?.phases.find((item) => item.key === selectedPhaseMeta.key) ?? null;
+  const PhaseComponent = PHASE_COMPONENTS[activePhaseNumber];
+
+  const selectedExploreStep =
+    effectiveSelection.kind === "explore" ? (exploreStepById.get(effectiveSelection.stepId) ?? null) : null;
+  const selectedExploreChain = selectedExploreStep ? (exploreChainById.get(selectedExploreStep.id) ?? null) : null;
+
+  const followUpStep = followUpStepId ? (exploreStepById.get(followUpStepId) ?? null) : null;
+  const followUpChain = followUpStep ? (exploreChainById.get(followUpStep.id) ?? null) : null;
+  const followUpSuggestions = followUpStep ? buildFollowUpSuggestions(followUpStep, schemaColumns) : [];
+
+  const activeComposerError = composerTarget === "agent" ? agent.error : askError;
+  const activeComposerRunning = composerTarget === "agent" ? turnRunning || agent.busyAction : pendingExplore !== null;
+
+  const composer = (
+    <StudioComposer
+      target={composerTarget}
+      onTargetChange={setComposerTarget}
+      datasetLabel={datasetRailLabel}
+      selectedStepTitle={followUpStep ? stepTitle(followUpStep) : null}
+      selectedStepNumber={followUpChain?.number ?? null}
+      followUps={followUpSuggestions}
+      showFollowUps={Boolean(followUpStep) && !followUpsHidden && !broken && pendingExplore === null && canWrite}
+      onHideFollowUps={() => setFollowUpsHidden(true)}
+      running={activeComposerRunning}
+      canQueueWhileRunning={composerTarget === "agent" && turnRunning}
+      reason={composerReason}
+      error={activeComposerError}
+      editRequest={editRequest}
+      onClearContext={() => setFollowUpStepId(null)}
+      onErrorAction={(action) => handleErrorAction(action, composerTarget === "agent" ? "agent" : "ask")}
+      onSubmit={(text) => {
+        if (composerTarget === "agent") {
+          void agent.sendText(text);
+        } else {
+          void askExplore(text);
+        }
+      }}
+      onStop={() => {
+        if (composerTarget === "agent") void agent.cancelTurn();
+        else stopExploreAsk();
+      }}
+    />
+  );
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background" style={affectTheme}>
       <StudioHeader
         projectId={projectId}
         workspace={workspace}
         workspaces={workspaces}
-        mode={studioMode}
-        onModeChange={handleModeChange}
+        activePhase={studioPhase === "ready" && !broken ? activePhaseNumber : undefined}
+        phaseStates={studioPhase === "ready" && !broken ? phaseStates : undefined}
+        onSelectPhase={(phaseNumber) => handleSelectPhase(phaseNumber)}
         status={status}
+        turnRunning={turnRunning}
+        stoppingTurn={agent.busyAction}
+        onStopTurn={() => void agent.cancelTurn()}
+        agentMode={agent.mode}
+        onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
         sealControl={sealControl}
         onOpenSeal={() => setSealOpen(true)}
         fullScreen={fullScreen}
@@ -567,321 +571,345 @@ export function DataStudio({
         onNewDataWorkspace={onNewDataWorkspace}
       />
 
-      {phase === "ready" && studioMode === "workflow" ? (
-        <WorkflowShell
-          project={project}
-          workspace={workspace}
-          canWrite={canWrite}
-          progress={dswProgress.data}
-          progressLoading={dswProgress.isPending}
-          broken={broken}
-          brokenMessage={progress.error instanceof ApiError && progress.error.message ? progress.error.message : null}
-          checksError={checksError}
-          onChecksErrorAction={(action) => {
-            if (action.kind === "choose_data") openAddData("library");
-            else if (action.kind === "open_seal") setSealOpen(true);
-            else if (action.kind === "retry" && lastAttemptedSelection) {
-              void runChecksForSelection(lastAttemptedSelection);
-            }
-          }}
-          selectedPhase={selectedPhase}
-          onSelectPhase={handleSelectPhase}
-          handoff={dswHandoff.data}
-          handoffLoading={dswHandoff.isPending}
-          datasetInfo={resolvedDatasetInfo}
-          datasetInfoLoading={!checkingSelection && (handoff.isPending || datasetInfo.isPending)}
-          schema={schemaQuery.data}
-          schemaLoading={checked && (handoff.isPending || schemaQuery.isPending)}
-          onOpenAddData={openAddData}
-          onOpenSeal={() => setSealOpen(true)}
-          onRunChecks={runChecksForSelection}
-          checkingJob={checkingJob}
-          isChecking={isChecking}
-        />
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-          {/* LEFT (wide): Empty / Checking / Result area */}
-          <main aria-label="Result" className="flex min-h-[22rem] min-w-0 flex-1 flex-col bg-muted/30 lg:min-h-0">
-            {/* EMPTY */}
-            {phase === "empty" && (
-              <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 py-8">
-                {checksError && (
-                  <div className="w-full max-w-xl">
-                    <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
-                  </div>
-                )}
-
-                <div className="flex max-w-md flex-col gap-1.5 text-center">
-                  <h1 className="font-semibold text-foreground text-xl tracking-tight">Load data to start exploring</h1>
-                  <p className="text-muted-foreground text-sm leading-relaxed">
-                    Pick one table for this workspace. It is checked on its own, then you can ask Data Formulator about
-                    it.
-                  </p>
-                </div>
-
-                <div className="grid w-full max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
-                  {EMPTY_SOURCES.map((source) => (
-                    <button
-                      key={source.key}
-                      type="button"
-                      disabled={!canWrite}
-                      onClick={() => openAddData(source.key)}
-                      className="flex flex-col items-start gap-2 rounded-xl bg-card p-4 text-left shadow-2xs ring-1 ring-foreground/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 enabled:cursor-pointer enabled:hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <span className="grid size-8 place-items-center rounded-lg bg-muted font-mono font-semibold text-[11px] text-muted-foreground">
-                        {source.tag}
-                      </span>
-                      <b className="font-semibold text-foreground text-sm">{source.title}</b>
-                      <span className="text-muted-foreground text-xs leading-relaxed">{source.text}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+      {/* Narrow-viewport switcher (< lg) so 390–500px viewports stay clean with zero horizontal scroll */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5 lg:hidden">
+        <fieldset aria-label="Studio pane" className="inline-flex border-0 rounded-lg bg-muted p-0.5">
+          <button
+            type="button"
+            aria-pressed={mobilePane === "canvas"}
+            onClick={() => setMobilePane("canvas")}
+            className={cn(
+              "h-6.5 cursor-pointer whitespace-nowrap rounded-md px-2.5 text-xs transition-colors",
+              mobilePane === "canvas"
+                ? "bg-background font-medium text-foreground shadow-2xs"
+                : "text-muted-foreground",
             )}
-
-            {/* CHECKING */}
-            {phase === "checking" && (
-              <div className="flex flex-1 items-center justify-center px-6 py-8">
-                <div className="flex w-full max-w-md flex-col gap-3.5">
-                  <div className="flex flex-col gap-1">
-                    <b className="font-semibold text-base text-foreground">Checking {activeDatasetName}</b>
-                    <span className="text-muted-foreground text-xs">
-                      A few seconds. You can write your first question meanwhile.
-                    </span>
-                  </div>
-
-                  <ul className="flex flex-col divide-y rounded-xl bg-card px-3.5 py-1 shadow-2xs ring-1 ring-foreground/10">
-                    {CHECK_ITEMS.map((item) => (
-                      <li
-                        key={item.key}
-                        className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2.5 py-2.5 text-xs"
-                      >
-                        <span
-                          className={cn(
-                            "grid size-5.5 place-items-center rounded-full font-bold text-[11px]",
-                            checksFinished
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : "bg-sky-500/15 text-sky-700 dark:text-sky-300",
-                          )}
-                        >
-                          {checksFinished ? (
-                            <Check className="size-3" strokeWidth={3} />
-                          ) : (
-                            <Spinner className="size-3" />
-                          )}
-                        </span>
-                        <span className="flex min-w-0 items-center justify-between gap-2">
-                          <span className="truncate font-medium text-foreground">{item.title}</span>
-                          <span className="shrink-0 text-muted-foreground text-xs">
-                            {checksFinished ? "done" : "Checking…"}
-                          </span>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
+          >
+            Canvas
+          </button>
+          <button
+            type="button"
+            aria-pressed={mobilePane === "timeline"}
+            onClick={() => setMobilePane("timeline")}
+            className={cn(
+              "inline-flex h-6.5 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs transition-colors",
+              mobilePane === "timeline"
+                ? "bg-background font-medium text-foreground shadow-2xs"
+                : "text-muted-foreground",
             )}
-
-            {/* READY */}
-            {phase === "ready" && (
+          >
+            <span>Timeline</span>
+            {hasPendingApproval && (
               <>
-                {checksError && (
-                  <div className="px-4 pt-4 sm:px-6">
-                    <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
-                  </div>
-                )}
-
-                {selectedStep && selectedChainItem && (
-                  <StepResult
-                    key={selectedStep.id}
-                    step={selectedStep}
-                    stepNumber={selectedChainItem.number}
-                    parentNumber={selectedChainItem.parentNumber}
-                    tabs={resultTabs}
-                    schemaColumns={schemaColumns}
-                    canWrite={canWrite}
-                    askDisabled={broken || pending !== null}
-                    onAskSuggestion={(suggestion) => void ask(suggestion, { parentId: selectedStep.id })}
-                  />
-                )}
-                {(!selectedStep || !selectedChainItem) && broken && (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 py-8 text-center">
-                    <span className="grid size-10 place-items-center rounded-full bg-destructive/10 text-destructive ring-1 ring-destructive/30">
-                      <AlertCircle className="size-5" aria-hidden="true" />
-                    </span>
-                    <b className="font-semibold text-base text-foreground">File missing</b>
-                    <p className="max-w-md text-muted-foreground text-xs leading-relaxed">
-                      {progress.error instanceof ApiError && progress.error.message
-                        ? progress.error.message
-                        : "The file of this dataset version is no longer in storage; upload it again."}
-                    </p>
-                    <div className="flex flex-wrap items-center justify-center gap-2">
-                      <Button asChild size="sm" variant="destructive">
-                        <Link
-                          href={
-                            datasetInfo.data?.datasetId
-                              ? datasetDetailHref(projectId, datasetInfo.data.datasetId)
-                              : datasetsListHref(projectId)
-                          }
-                        >
-                          Upload again
-                        </Link>
-                      </Button>
-                      {canWrite && (
-                        <Button type="button" size="sm" variant="outline" onClick={() => openAddData("library")}>
-                          Change data
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                )}
-                {(!selectedStep || !selectedChainItem) && !broken && (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 py-8 text-center">
-                    <b className="font-semibold text-base text-foreground">Ask about {activeDatasetName}</b>
-                    <p className="max-w-sm text-muted-foreground text-xs leading-relaxed">
-                      Data Formulator writes the code, runs it on the table and shows the answer here as a chart and a
-                      table.
-                    </p>
-                    <div className="flex max-w-lg flex-wrap justify-center gap-2">
-                      {tableSuggestions.map((suggestion) => (
-                        <Button
-                          key={suggestion}
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={!canWrite || broken || pending !== null}
-                          onClick={() => void ask(suggestion, { parentId: null })}
-                          className="h-auto whitespace-normal rounded-full bg-card px-3 py-1.5 font-normal text-xs"
-                        >
-                          {suggestion}
-                        </Button>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                <span className="size-2 rounded-full bg-amber-500" aria-hidden="true" />
+                <span className="sr-only">Needs your answer</span>
               </>
             )}
-          </main>
+          </button>
+        </fieldset>
+        <span className="truncate text-muted-foreground text-xs">{status.label}</span>
+      </div>
 
-          {/* RIGHT (392-416px): Data Formulator thread rail + follow-ups + pinned composer */}
-          <ThreadRail
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* LEFT CANVAS: Phase screens as artifacts + Data Formulator Explore results */}
+        <main
+          aria-label="Selected artifact"
+          className={cn(
+            "relative min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-muted/20",
+            mobilePane === "canvas" ? "flex" : "hidden lg:flex",
+          )}
+        >
+          {/* EMPTY */}
+          {studioPhase === "empty" && (
+            <div className="flex flex-1 flex-col items-center justify-center gap-5 overflow-y-auto px-6 py-8">
+              {checksError && (
+                <div className="w-full max-w-xl">
+                  <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
+                </div>
+              )}
+
+              <div className="flex max-w-md flex-col gap-1.5 text-center">
+                <h1 className="font-semibold text-foreground text-xl tracking-tight">Load data to begin</h1>
+                <p className="text-muted-foreground text-sm leading-relaxed">
+                  Pick one table for this workspace. Once checked, start the data agent to work through all 8 phases or
+                  explore directly.
+                </p>
+              </div>
+
+              <div className="grid w-full max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
+                {EMPTY_SOURCES.map((source) => (
+                  <button
+                    key={source.key}
+                    type="button"
+                    disabled={!canWrite}
+                    onClick={() => openAddData(source.key)}
+                    className="flex flex-col items-start gap-2 rounded-xl bg-card p-4 text-left shadow-2xs ring-1 ring-foreground/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 enabled:cursor-pointer enabled:hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <span className="grid size-8 place-items-center rounded-lg bg-muted font-mono font-semibold text-[11px] text-muted-foreground">
+                      {source.tag}
+                    </span>
+                    <b className="font-semibold text-foreground text-sm">{source.title}</b>
+                    <span className="text-muted-foreground text-xs leading-relaxed">{source.text}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* CHECKING */}
+          {studioPhase === "checking" && (
+            <div className="flex flex-1 items-center justify-center overflow-y-auto px-6 py-8">
+              <div className="flex w-full max-w-md flex-col gap-3.5">
+                <div className="flex flex-col gap-1">
+                  <b className="font-semibold text-base text-foreground">Checking {activeDatasetName}</b>
+                  <span className="text-muted-foreground text-xs">
+                    Running deterministic intake checks. This takes a few seconds.
+                  </span>
+                </div>
+
+                <ul className="flex flex-col divide-y rounded-xl bg-card px-3.5 py-1 shadow-2xs ring-1 ring-foreground/10">
+                  {CHECK_ITEMS.map((item) => (
+                    <li
+                      key={item.key}
+                      className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2.5 py-2.5 text-xs"
+                    >
+                      <span
+                        className={cn(
+                          "grid size-5.5 place-items-center rounded-full font-bold text-[11px]",
+                          checksFinished
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : "bg-sky-500/15 text-sky-700 dark:text-sky-300",
+                        )}
+                      >
+                        {checksFinished ? <Check className="size-3" strokeWidth={3} /> : <Spinner className="size-3" />}
+                      </span>
+                      <span className="flex min-w-0 items-center justify-between gap-2">
+                        <span className="truncate font-medium text-foreground">{item.title}</span>
+                        <span className="shrink-0 text-muted-foreground text-xs">
+                          {checksFinished ? "done" : "Checking…"}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+
+          {/* BROKEN FILE */}
+          {studioPhase === "ready" && broken && (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 py-8 text-center">
+              <span className="grid size-10 place-items-center rounded-full bg-destructive/10 text-destructive ring-1 ring-destructive/30">
+                <AlertCircle className="size-5" aria-hidden="true" />
+              </span>
+              <b className="font-semibold text-base text-foreground">Dataset file missing</b>
+              <p className="max-w-md text-muted-foreground text-xs leading-relaxed">
+                {progress.error instanceof ApiError && progress.error.message
+                  ? progress.error.message
+                  : "The file of this dataset version is no longer in storage; upload it again."}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button asChild size="sm" variant="destructive">
+                  <Link
+                    href={
+                      datasetInfo.data?.datasetId
+                        ? datasetDetailHref(projectId, datasetInfo.data.datasetId)
+                        : datasetsListHref(projectId)
+                    }
+                  >
+                    Upload again
+                  </Link>
+                </Button>
+                {canWrite && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => openAddData("library")}>
+                    Change data
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* READY: EXPLORE RESULT VIEW */}
+          {studioPhase === "ready" && !broken && selectedExploreStep && selectedExploreChain && (
+            <StepResult
+              key={selectedExploreStep.id}
+              step={selectedExploreStep}
+              stepNumber={selectedExploreChain.number}
+              parentNumber={selectedExploreChain.parentNumber}
+              tabs={
+                <div className="flex items-center gap-2">
+                  <span className="rounded bg-sky-500/12 px-2 py-0.5 font-mono font-medium text-[11px] text-sky-700 dark:text-sky-300">
+                    Explore · {selectedExploreChain.number}
+                  </span>
+                  <span className="truncate text-muted-foreground text-xs">{selectedExploreChain.title}</span>
+                </div>
+              }
+              schemaColumns={schemaColumns}
+              canWrite={canWrite}
+              askDisabled={broken || pendingExplore !== null}
+              onAskSuggestion={(suggestion) => {
+                setComposerTarget("explore");
+                void askExplore(suggestion, { parentId: selectedExploreStep.id });
+              }}
+            />
+          )}
+
+          {/* READY: WORKFLOW PHASE ARTIFACT VIEW */}
+          {studioPhase === "ready" && !broken && !selectedExploreStep && (
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-5 px-4 py-5 pb-16 sm:px-6">
+                {checksError && (
+                  <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
+                )}
+
+                {!agent.timeline.hasAgentActivity && !turnRunning && canWrite && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-card px-4 py-3 shadow-2xs ring-1 ring-sky-500/30">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sky-500/12 text-sky-700 dark:text-sky-300">
+                        <Sparkles className="size-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-foreground text-sm">Ready to run the data stage</p>
+                        <p className="text-muted-foreground text-xs">
+                          Start the data agent to work through phases 01–08 and ask whenever a decision is yours.
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={agent.busyAction}
+                      onClick={() => void agent.startAgent()}
+                      className="shrink-0 whitespace-nowrap"
+                    >
+                      {agent.busyAction ? <Spinner className="size-3.5" /> : <Play className="size-3.5" />}
+                      Start the data agent
+                    </Button>
+                  </div>
+                )}
+
+                {dswProgress.isPending && !dswProgress.data ? (
+                  <div role="status" aria-label="Loading phase" className="flex flex-col gap-4">
+                    <Skeleton className="h-16 w-full max-w-2xl" />
+                    <Skeleton className="h-44 w-full rounded-xl" />
+                    <Skeleton className="h-44 w-full rounded-xl" />
+                  </div>
+                ) : dswProgress.data ? (
+                  <>
+                    <WorkflowSceneHeader
+                      meta={selectedPhaseMeta}
+                      state={selectedPhaseState}
+                      goalOverride={selectedPhaseItem?.goal}
+                    />
+                    <PhaseComponent
+                      project={project}
+                      workspace={workspace}
+                      canWrite={canWrite}
+                      progress={dswProgress.data}
+                      phaseItem={selectedPhaseItem}
+                      phaseState={selectedPhaseState}
+                      handoff={dswHandoff.data}
+                      handoffLoading={dswHandoff.isPending}
+                      datasetInfo={resolvedDatasetInfo}
+                      datasetInfoLoading={!checkingSelection && (handoff.isPending || datasetInfo.isPending)}
+                      schema={schemaQuery.data}
+                      schemaLoading={checked && (handoff.isPending || schemaQuery.isPending)}
+                      onSelectPhase={(phaseNumber) => handleSelectPhase(phaseNumber)}
+                      onOpenAddData={openAddData}
+                      onOpenSeal={() => setSealOpen(true)}
+                      onRunChecks={runChecksForSelection}
+                      checkingJob={checkingJob}
+                      isChecking={isChecking}
+                    />
+                  </>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          {/* Floating "Follow the agent" pill when looking at an older artifact/phase */}
+          {studioPhase === "ready" && !broken && showFollowButton && (
+            <div className="pointer-events-none absolute right-0 bottom-4 left-0 z-20 flex justify-center">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleFollowAgent}
+                className="pointer-events-auto h-8 rounded-full bg-background/95 px-3.5 text-xs shadow-md backdrop-blur"
+              >
+                <ArrowDown data-icon="inline-start" className="size-3.5" />
+                Follow the agent
+              </Button>
+            </div>
+          )}
+        </main>
+
+        {/* RIGHT TIMELINE (~400px) */}
+        <div
+          className={cn(
+            "min-h-0 flex-col",
+            mobilePane === "timeline" ? "flex w-full flex-1 lg:w-auto lg:flex-none" : "hidden lg:flex",
+          )}
+        >
+          <WorkspaceTimeline
+            projectId={projectId}
             userId={userId}
-            phase={phase}
-            datasetLabel={datasetRailLabel}
-            readLabel={readLabel}
-            checkProgressLabel={checkProgressLabel}
-            sourceInfo={{
-              projectId,
-              datasetInfo: resolvedDatasetInfo,
-              datasetLoading: !checkingSelection && (handoff.isPending || datasetInfo.isPending),
-              columns: schemaColumns,
-              columnsLoading: checked && (handoff.isPending || schemaQuery.isPending),
-              outcome: progress.data?.outcome ?? null,
-              broken,
-            }}
-            threads={threadList}
-            threadId={threadId}
-            steps={steps}
-            loading={threads.isPending || (threadId !== null && thread.isPending)}
+            studioPhase={studioPhase}
+            items={mergedTimelineItems}
+            streaming={agent.timeline.streaming}
+            turnStatus={agent.timeline.turnStatus}
+            activeActor={agent.timeline.activeActor}
+            streamStatus={agent.streamStatus}
+            selection={effectiveSelection}
+            pendingExplore={pendingExplore}
             canWrite={canWrite}
-            selectedStepId={selectedStep?.id ?? null}
-            pending={pending}
-            busy={threadBusy}
-            onOpenAddData={() => openAddData("library")}
-            onSelectSource={() => setSelectedStepId(null)}
-            onSelectThread={resetThreadView}
-            onNewThread={async () => {
-              setThreadBusy(true);
-              setAskError(null);
-              try {
-                const created = (await fetchDataThreads.create(projectId, workspace.id)).data;
-                await queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) });
-                resetThreadView(created.id);
-              } catch (error) {
-                setAskError(describeStudioError(error, { phase: "ask", projectId, checked, sealed }));
-              } finally {
-                setThreadBusy(false);
-              }
+            busyAgentAction={agent.busyAction}
+            submittingCallId={agent.submittingCallId}
+            allPhasesDone={allPhasesDone}
+            hasAgentActivity={agent.timeline.hasAgentActivity}
+            onStartAgent={() => void agent.startAgent()}
+            onSelectPhaseCard={(phaseNumber, sourceId) => handleSelectPhase(phaseNumber, sourceId)}
+            onSelectExploreStep={handleSelectExploreStep}
+            onRetryExploreStep={(step) => {
+              setComposerTarget("explore");
+              void askExplore(step.question, { parentId: step.parent_step_id });
             }}
-            onRenameThread={async (id, nextTitle) => {
-              setThreadBusy(true);
-              try {
-                await fetchDataThreads.rename(projectId, workspace.id, id, nextTitle);
-                await queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) });
-              } finally {
-                setThreadBusy(false);
-              }
+            onEditExploreStep={(step) => {
+              setComposerTarget("explore");
+              setFollowUpStepId(step.parent_step_id);
+              setEditRequest({ id: Date.now(), text: step.question });
             }}
-            onDeleteThread={async (id) => {
-              setThreadBusy(true);
-              setAskError(null);
-              try {
-                await fetchDataThreads.remove(projectId, workspace.id, id);
-                await queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) });
-                if (id === threadId) resetThreadView(null);
-              } catch (error) {
-                setAskError(describeStudioError(error, { phase: "ask", projectId, checked, sealed }));
-              } finally {
-                setThreadBusy(false);
-              }
-            }}
-            onSelectStep={openStep}
-            onRetryStep={(failedStep) => void ask(failedStep.question, { parentId: failedStep.parent_step_id })}
-            onEditStep={(failedStep) => {
-              setSelectedStepId(failedStep.parent_step_id);
-              setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: failedStep.question }));
-            }}
-            composer={
-              <StudioComposer
-                datasetLabel={activeDatasetName}
-                selectedStepTitle={selectedStep ? stepTitle(selectedStep) : null}
-                selectedStepNumber={selectedChainItem?.number ?? null}
-                followUps={followUpSuggestions}
-                showFollowUps={showFollowUps}
-                onHideFollowUps={() => setFollowHidden(true)}
-                running={pending !== null}
-                reason={composerReason}
-                error={askError}
-                editRequest={editRequest}
-                onClearContext={() => setSelectedStepId(null)}
-                onErrorAction={(action) => handleErrorAction(action, "ask")}
-                onSubmit={(question) => void ask(question)}
-                onStop={stopAsk}
-              />
-            }
+            onAnswerAsk={(callId, payload) => void agent.answerAsk(callId, payload)}
+            onDecideApproval={(input) => void agent.decideApproval(input)}
+            composer={composer}
           />
         </div>
-      )}
+      </div>
 
-      {/* Add data dialog */}
-      {canWrite && (
-        <AddDataDialog
-          project={project}
-          workspaceId={workspace.id}
-          userId={userId}
-          canWrite={canWrite}
-          initialTab={addDataDialog.tab}
-          open={addDataDialog.open}
-          onOpenChange={(open) => setAddDataDialog((prev) => ({ ...prev, open }))}
-          onLoad={(selection) => void runChecksForSelection(selection)}
-        />
-      )}
+      <AddDataDialog
+        project={project}
+        workspaceId={workspace.id}
+        userId={userId}
+        canWrite={canWrite}
+        open={addDataDialog.open}
+        initialTab={addDataDialog.tab}
+        onOpenChange={(open) => setAddDataDialog((current) => ({ ...current, open }))}
+        onLoad={(selection) => {
+          void runChecksForSelection(selection);
+        }}
+      />
 
-      {/* Seal dialog */}
-      {canWrite && (
-        <SealDialog
-          projectId={projectId}
-          workspaceId={workspace.id}
-          datasetId={datasetInfo.data?.datasetId ?? null}
-          rowCount={activeRowCount}
-          currentOutcome={progress.data?.outcome ?? null}
-          columns={schemaColumns}
-          open={sealOpen}
-          onOpenChange={setSealOpen}
-          onChooseData={() => openAddData("library")}
-        />
-      )}
+      <SealDialog
+        projectId={projectId}
+        workspaceId={workspace.id}
+        datasetId={datasetInfo.data?.datasetId ?? null}
+        rowCount={activeRowCount}
+        currentOutcome={progress.data?.outcome ?? null}
+        columns={schemaColumns}
+        open={sealOpen}
+        onOpenChange={setSealOpen}
+        onChooseData={() => openAddData("library")}
+      />
     </div>
   );
 }

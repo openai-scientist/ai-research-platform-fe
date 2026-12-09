@@ -11,8 +11,6 @@ import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 
 import type { AddDataTab, LoadWorkspaceSelection } from "../add-data-dialog";
 
-export type StudioMode = "workflow" | "explore";
-
 export type WorkflowPhaseNumber = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export type WorkflowPhaseKey =

@@ -11,12 +11,13 @@ import { Spinner } from "@/components/ui/spinner";
 import type { StudioErrorAction, StudioInlineError } from "./data-studio-errors";
 import { StudioErrorAlert } from "./studio-error-alert";
 import type { ComposerReason } from "./studio-model";
+import type { ComposerTarget } from "./timeline-reducer";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
 /**
- * The Follow-ups box: a few "→ suggestion" lines in a small box with a tail pointing down at the composer card it is
- * attached to. Choosing one asks it of the selected result.
+ * The Follow-ups box: a few "→ suggestion" lines attached on top of the composer when following up
+ * on a Data Formulator Explore result.
  */
 function FollowUpsBox({
   suggestions,
@@ -30,7 +31,7 @@ function FollowUpsBox({
   return (
     <section
       aria-label="Follow-ups"
-      className="relative mb-2.5 rounded-lg bg-card px-2.5 py-1.5 shadow-2xs ring-1 ring-border"
+      className="relative mb-2 rounded-lg bg-card px-2.5 py-1.5 shadow-2xs ring-1 ring-border"
     >
       <div className="flex items-center justify-between">
         <h3 className="font-semibold text-[11px] text-muted-foreground uppercase tracking-wider">Follow-ups</h3>
@@ -70,11 +71,14 @@ function FollowUpsBox({
 }
 
 /**
- * The composer pinned at the bottom of the thread rail: the Follow-ups box attached on top, then one rounded card
- * holding the selected-table chip, an auto-growing input, and a line with the hint and the round send button. Shows
- * at most one reason when asking is blocked.
+ * Composer pinned at the bottom of the workspace timeline with two targets:
+ * - "Data agent": starts a turn when idle (`POST /sessions/{sid}/turns`) or queues a message while running (`POST /sessions/{sid}/messages`).
+ * - "Explore": asks Data Formulator on the side branch (`POST /data/threads/{tid}/ask`).
+ * Shows at most one blocking reason at a time and renders errors inline via `StudioErrorAlert`.
  */
 export function StudioComposer({
+  target = "explore",
+  onTargetChange,
   datasetLabel,
   selectedStepTitle,
   selectedStepNumber,
@@ -82,6 +86,7 @@ export function StudioComposer({
   showFollowUps,
   onHideFollowUps,
   running,
+  canQueueWhileRunning = false,
   reason,
   error,
   editRequest,
@@ -90,6 +95,8 @@ export function StudioComposer({
   onSubmit,
   onStop,
 }: {
+  target?: ComposerTarget;
+  onTargetChange?: (target: ComposerTarget) => void;
   datasetLabel: string;
   selectedStepTitle: string | null;
   selectedStepNumber: string | null;
@@ -97,12 +104,14 @@ export function StudioComposer({
   showFollowUps: boolean;
   onHideFollowUps: () => void;
   running: boolean;
+  /** True for "Data agent" while a turn runs: messages are queued via POST /messages. */
+  canQueueWhileRunning?: boolean;
   reason: ComposerReason | null;
   error: StudioInlineError | null;
   editRequest?: { id: number; text: string } | null;
   onClearContext: () => void;
   onErrorAction: (action: StudioErrorAction) => void;
-  onSubmit: (question: string) => void;
+  onSubmit: (text: string) => void;
   onStop: () => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -127,9 +136,12 @@ export function StudioComposer({
     el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [draft]);
 
-  const blockedByError = error?.code === "FORMULATOR_OFF";
+  const isExplore = target === "explore";
+  const blockedByError =
+    (isExplore && error?.code === "FORMULATOR_OFF") || (!isExplore && error?.code === "AGENT_UNAVAILABLE");
   const blocked = Boolean(reason) || blockedByError;
-  const sendDisabled = blocked || !draft.trim() || running;
+  const inputDisabled = blocked || (running && !canQueueWhileRunning);
+  const sendDisabled = inputDisabled || !draft.trim();
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -140,26 +152,68 @@ export function StudioComposer({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const question = draft.trim();
-    if (!question || blocked || running) return;
+    const text = draft.trim();
+    if (!text || inputDisabled) return;
     setDraft("");
-    onSubmit(question);
+    onSubmit(text);
   };
 
   const ctxLabel = selectedStepTitle ?? `${datasetLabel} · whole table`;
-  const hint = selectedStepNumber ? `Follow-up on ${selectedStepNumber}` : "New question on the whole table";
-  const followUpsVisible = showFollowUps && Boolean(selectedStepNumber) && followUps.length > 0 && !blocked && !running;
+  const hint = isExplore
+    ? selectedStepNumber
+      ? `Explore · follow-up on ${selectedStepNumber}`
+      : "Explore · answers only, never raw rows · outside the workflow"
+    : running && canQueueWhileRunning
+      ? "Turn running · your message will be delivered before the next model call"
+      : "Data agent · works through the phases, stops when a decision is yours";
 
-  let placeholder = "Ask questions or describe what to explore";
+  const followUpsVisible =
+    isExplore && showFollowUps && Boolean(selectedStepNumber) && followUps.length > 0 && !blocked && !running;
+
+  let placeholder = isExplore
+    ? "Ask Data Formulator about the data…"
+    : running && canQueueWhileRunning
+      ? "Send a note while the data agent works…"
+      : "Tell the data agent what to do, or ask why…";
   if (reason) placeholder = reason.text;
-  else if (blockedByError) placeholder = "Asking is not available right now.";
+  else if (blockedByError)
+    placeholder = isExplore ? "Asking is not available right now." : "No agent model configured.";
 
   return (
-    <div className="flex flex-col px-3 pt-2 pb-3">
-      {error && (
-        <div className="mb-2">
-          <StudioErrorAlert error={error} onAction={onErrorAction} />
-        </div>
+    <div className="flex flex-col gap-2 border-t bg-background px-3 pt-2.5 pb-3">
+      {error && <StudioErrorAlert error={error} onAction={onErrorAction} />}
+
+      {onTargetChange && (
+        <fieldset aria-label="Who to ask" className="inline-flex w-fit items-center border-0 rounded-lg bg-muted p-0.5">
+          <button
+            type="button"
+            aria-pressed={target === "agent"}
+            onClick={() => onTargetChange("agent")}
+            className={cn(
+              "h-6.5 cursor-pointer whitespace-nowrap rounded-md px-2.5 text-xs transition-colors",
+              FOCUS,
+              target === "agent"
+                ? "bg-background font-medium text-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            Data agent
+          </button>
+          <button
+            type="button"
+            aria-pressed={target === "explore"}
+            onClick={() => onTargetChange("explore")}
+            className={cn(
+              "h-6.5 cursor-pointer whitespace-nowrap rounded-md px-2.5 text-xs transition-colors",
+              FOCUS,
+              target === "explore"
+                ? "bg-background font-medium text-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            Explore
+          </button>
+        </fieldset>
       )}
 
       {followUpsVisible && <FollowUpsBox suggestions={followUps} onPick={onSubmit} onHide={onHideFollowUps} />}
@@ -167,11 +221,11 @@ export function StudioComposer({
       <form
         onSubmit={submit}
         className={cn(
-          "flex flex-col gap-1.5 rounded-2xl bg-background px-3 pt-2.5 pb-2 shadow-2xs ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/60",
+          "flex flex-col gap-1.5 rounded-xl bg-background px-3 pt-2.5 pb-2 shadow-2xs ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/60",
           blocked && "bg-muted/30",
         )}
       >
-        {!blocked && (
+        {isExplore && !blocked && (
           <span className="inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-md bg-sky-500/10 px-1.5 text-foreground text-xs ring-1 ring-sky-500/20 dark:bg-sky-400/10">
             <Table2 className="size-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
             <span className="truncate" title={ctxLabel}>
@@ -194,13 +248,13 @@ export function StudioComposer({
         )}
 
         <label className="block">
-          <span className="sr-only">Question</span>
+          <span className="sr-only">{isExplore ? "Question" : "Message"}</span>
           <textarea
             ref={inputRef}
             rows={1}
             value={draft}
             maxLength={4000}
-            disabled={blocked || running}
+            disabled={inputDisabled}
             placeholder={placeholder}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
@@ -209,14 +263,14 @@ export function StudioComposer({
         </label>
 
         <div className="flex min-w-0 items-center justify-between gap-2">
-          {running ? (
+          {running && !canQueueWhileRunning ? (
             <Button
               type="button"
               size="xs"
               variant="ghost"
               aria-label="Stop"
               onClick={onStop}
-              className="text-muted-foreground"
+              className="whitespace-nowrap text-muted-foreground"
             >
               <Square data-icon="inline-start" className="fill-current" />
               Stop
@@ -227,11 +281,11 @@ export function StudioComposer({
           <Button
             type="submit"
             size="icon-sm"
-            aria-label={running ? "Running" : "Ask"}
+            aria-label={running && !canQueueWhileRunning ? "Running" : isExplore ? "Ask" : "Send"}
             disabled={sendDisabled}
             className="size-7 shrink-0 rounded-full"
           >
-            {running ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
+            {running && !canQueueWhileRunning ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
           </Button>
         </div>
       </form>

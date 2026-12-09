@@ -5,16 +5,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { matchWorkspaceDatasetVersion } from "@/hooks/use-data-studio";
-import type { DataStep, DataThread } from "@/lib/api/services/fetch-data-threads";
+import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 import { ApiError } from "@/types/api";
 
 import { describeStudioError } from "./data-studio-errors";
 import { StepResult } from "./step-result";
 import { StudioComposer } from "./studio-composer";
-import { ThreadRail } from "./thread-rail";
+import { mergeTimelineWithExplore } from "./timeline-reducer";
+import { WorkspaceTimeline } from "./workspace-timeline";
 
-/** Renders a component under a fresh QueryClient (the rail reads project members). */
+/** Renders a component under a fresh QueryClient (the timeline reads project members for user avatars). */
 function withQueryClient<P extends object>(type: ComponentType<P>, props: P) {
   return createElement(QueryClientProvider, { client: new QueryClient() }, createElement(type, props));
 }
@@ -85,6 +86,23 @@ describe("describeStudioError", () => {
     expect(off.code).toBe("FORMULATOR_OFF");
     expect(off.message).toBe("Data Formulator has no model on this server.");
     expect(off.actions).toEqual([{ kind: "retry", label: "Check again" }]);
+  });
+
+  it("handles data agent chat error codes inline with backend message", () => {
+    const unavailable = describeStudioError(
+      new ApiError(503, "AGENT_UNAVAILABLE", "The agent model is not configured"),
+      { phase: "agent", projectId: "p1" },
+    );
+    expect(unavailable.code).toBe("AGENT_UNAVAILABLE");
+    expect(unavailable.title).toBe("No agent model configured");
+    expect(unavailable.message).toBe("The agent model is not configured");
+
+    const prediction = describeStudioError(
+      new ApiError(422, "PREDICTION_REQUIRED", "State a prediction before approving: c1"),
+      { phase: "agent", projectId: "p1" },
+    );
+    expect(prediction.code).toBe("PREDICTION_REQUIRED");
+    expect(prediction.title).toBe("Prediction required");
   });
 
   it("handles schema preview 404/409/422 errors and 409 OUTCOME_REQUIRED", () => {
@@ -161,19 +179,39 @@ describe("matchWorkspaceDatasetVersion", () => {
 });
 
 describe("Data studio UI rendering", () => {
-  it("renders ThreadRail with source info trigger, branches, rows_hidden summary, error retry, and running state", () => {
-    const threads: DataThread[] = [
-      { id: "t1", title: "Thread 1", created_at: "2026-01-01", created_by: "u", step_count: 4, last_step_at: null },
-    ];
-    const baseStep = (
-      id: string,
-      parent: string | null,
-      status: "ok" | "error" = "ok",
-      overrides: Partial<DataStep> = {},
-    ): DataStep => ({
+  it("renders WorkspaceTimeline with Start the data agent CTA when ready and empty, and interleaved Explore steps", () => {
+    const startHtml = renderToStaticMarkup(
+      withQueryClient(WorkspaceTimeline, {
+        projectId: "proj-1",
+        userId: "u1",
+        studioPhase: "ready",
+        items: [],
+        streaming: null,
+        turnStatus: "idle",
+        activeActor: null,
+        streamStatus: "live",
+        selection: { kind: "phase", phase: 1 },
+        pendingExplore: null,
+        canWrite: true,
+        busyAgentAction: false,
+        submittingCallId: null,
+        allPhasesDone: false,
+        hasAgentActivity: false,
+        onStartAgent: () => undefined,
+        onSelectPhaseCard: () => undefined,
+        onSelectExploreStep: () => undefined,
+        onRetryExploreStep: () => undefined,
+        onAnswerAsk: () => undefined,
+        onDecideApproval: () => undefined,
+        composer: null,
+      }),
+    );
+    expect(startHtml).toContain("Start the data agent");
+
+    const baseStep = (id: string, status: "ok" | "error" = "ok", overrides: Partial<DataStep> = {}): DataStep => ({
       id,
       thread_id: "t1",
-      parent_step_id: parent,
+      parent_step_id: null,
       question: `Question ${id}`,
       status,
       message: status === "error" ? "Column foo does not exist" : null,
@@ -188,81 +226,63 @@ describe("Data studio UI rendering", () => {
       with_outcome: true,
       label: "khám phá",
       df_version: "0.7.0",
-      created_at: "2026-01-01",
+      created_at: "2026-01-01T00:00:00Z",
       created_by: "u",
       ...overrides,
     });
-    const steps = [
-      baseStep("s1", null, "ok"),
-      baseStep("s2", "s1", "ok", { rows: [], rows_hidden: true, row_count: 178 }),
-      baseStep("s3", "s1", "error"),
-    ];
+    const merged = mergeTimelineWithExplore(
+      [],
+      [
+        baseStep("s1", "ok"),
+        baseStep("s2", "ok", { rows: [], rows_hidden: true, row_count: 178 }),
+        baseStep("s3", "error"),
+      ],
+    );
 
     const html = renderToStaticMarkup(
-      withQueryClient(ThreadRail, {
-        phase: "ready",
-        datasetLabel: "UCI Wine · v1",
-        readLabel: "exploration · 800 rows",
-        checkProgressLabel: "Checking…",
-        sourceInfo: {
-          projectId: "proj-1",
-          datasetInfo: {
-            datasetId: "ds-1",
-            versionId: "ver-1",
-            datasetName: "UCI Wine",
-            versionNumber: 1,
-            filename: "wine.csv",
-            sourceType: "upload",
-            rows: 178,
-            columns: 14,
-            positiveClass: null,
-          },
-          datasetLoading: false,
-          columns: [
-            { name: "class", type: "text" },
-            { name: "malic_acid", type: "number" },
-          ],
-          columnsLoading: false,
-          outcome: "malic_acid",
-          broken: false,
-        },
-        threads,
-        threadId: "t1",
-        steps,
-        loading: false,
+      withQueryClient(WorkspaceTimeline, {
+        projectId: "proj-1",
+        userId: "u1",
+        studioPhase: "ready",
+        items: merged,
+        streaming: { turnId: "t1", actor: "agent", text: "Checking columns…", createdAt: "2026-01-01T00:00:05Z" },
+        turnStatus: "working",
+        activeActor: "agent",
+        streamStatus: "live",
+        selection: { kind: "explore", stepId: "s1", threadId: "t1" },
+        pendingExplore: { parentId: null, question: "Group by age" },
         canWrite: true,
-        selectedStepId: "s1",
-        pending: { parentId: null, question: "Group by age" },
-        busy: false,
-        onOpenAddData: () => undefined,
-        onSelectSource: () => undefined,
-        onSelectThread: () => undefined,
-        onNewThread: () => undefined,
-        onRenameThread: async () => undefined,
-        onDeleteThread: async () => undefined,
-        onSelectStep: () => undefined,
-        onRetryStep: () => undefined,
+        busyAgentAction: false,
+        submittingCallId: null,
+        allPhasesDone: false,
+        hasAgentActivity: true,
+        onStartAgent: () => undefined,
+        onSelectPhaseCard: () => undefined,
+        onSelectExploreStep: () => undefined,
+        onRetryExploreStep: () => undefined,
+        onEditExploreStep: () => undefined,
+        onAnswerAsk: () => undefined,
+        onDecideApproval: () => undefined,
         composer: null,
       }),
     );
 
-    expect(html).toContain("Thread 1");
-    expect(html).toContain("UCI Wine · v1");
-    expect(html).toContain("Dataset details and columns");
-    expect(html).toContain("branch");
+    expect(html).toContain("Data agent");
     expect(html).toContain("Table · a, b");
-    expect(html).not.toContain("Answer");
-    expect(html).not.toContain("0 qs");
     expect(html).toContain("12 rows × 2 cols");
     expect(html).toContain("178 rows · table hidden");
     expect(html).toContain("Column foo does not exist");
     expect(html).toContain("Retry");
+    expect(html).toContain("Edit");
+    expect(html).toContain("Checking columns…");
     expect(html).toContain("Reading the columns…");
   });
 
-  it("renders StudioComposer with one blocked reason or context chip + inline error alert", () => {
+  it("renders StudioComposer with dual target switch, one blocked reason, or context chip + inline error alert", () => {
     const blockedHtml = renderToStaticMarkup(
       createElement(StudioComposer, {
+        target: "agent",
+        onTargetChange: () => undefined,
         datasetLabel: "UCI Wine",
         selectedStepTitle: null,
         selectedStepNumber: null,
@@ -278,6 +298,8 @@ describe("Data studio UI rendering", () => {
         onStop: () => undefined,
       }),
     );
+    expect(blockedHtml).toContain("Data agent");
+    expect(blockedHtml).toContain("Explore");
     expect(blockedHtml.match(/Add data first\./g)).toHaveLength(1);
 
     const err = describeStudioError(
@@ -286,6 +308,8 @@ describe("Data studio UI rendering", () => {
     );
     const errorHtml = renderToStaticMarkup(
       createElement(StudioComposer, {
+        target: "explore",
+        onTargetChange: () => undefined,
         datasetLabel: "UCI Wine",
         selectedStepTitle: "Wines per class",
         selectedStepNumber: "Q1",
@@ -425,129 +449,5 @@ describe("Data studio UI rendering", () => {
     expect(hiddenChartHtml).toContain("Chart encoding controls");
     expect(hiddenChartHtml).toContain('aria-label="X axis column"');
     expect(hiddenChartHtml).toContain("disabled");
-  });
-
-  it("renders ThreadRail broken source node and ordinary no-table error step with Retry and Edit", () => {
-    const noTableMsg = "Data Formulator returned no table for this question. Check the column names: class, alcohol";
-    const okStep: DataStep = {
-      id: "s-ok",
-      thread_id: "t1",
-      parent_step_id: null,
-      question: "Average alcohol by class",
-      status: "ok",
-      message: null,
-      code: null,
-      rows: [{ class: "1", alcohol: 13.7 }],
-      row_count: 1,
-      columns: ["class", "alcohol"],
-      chart: null,
-      refined_goal: null,
-      part: "all",
-      rows_read: 178,
-      with_outcome: false,
-      label: null,
-      df_version: "0.7.0",
-      created_at: "2026-01-01",
-      created_by: "u",
-    };
-    const errorStep: DataStep = {
-      ...okStep,
-      id: "s-err",
-      parent_step_id: "s-ok",
-      question: "Plot unknown_col",
-      status: "error",
-      message: noTableMsg,
-      rows: [],
-      row_count: 0,
-      columns: [],
-    };
-    const thread: DataThread = {
-      id: "t1",
-      title: "Wine",
-      created_at: "2026-01-01",
-      created_by: "u",
-      step_count: 2,
-      last_step_at: "2026-01-01",
-    };
-
-    const brokenRailHtml = renderToStaticMarkup(
-      withQueryClient(ThreadRail, {
-        phase: "ready",
-        datasetLabel: "Wine · v1",
-        readLabel: "178 rows",
-        checkProgressLabel: "Checking…",
-        sourceInfo: {
-          projectId: "proj-1",
-          datasetInfo: undefined,
-          datasetLoading: false,
-          columns: [],
-          columnsLoading: false,
-          outcome: null,
-          broken: true,
-        },
-        threads: [thread],
-        threadId: "t1",
-        steps: [okStep],
-        loading: false,
-        canWrite: true,
-        selectedStepId: "s-ok",
-        pending: null,
-        busy: false,
-        onOpenAddData: () => undefined,
-        onSelectSource: () => undefined,
-        onSelectThread: () => undefined,
-        onNewThread: () => undefined,
-        onRenameThread: async () => undefined,
-        onDeleteThread: async () => undefined,
-        onSelectStep: () => undefined,
-        onRetryStep: () => undefined,
-        onEditStep: () => undefined,
-        composer: null,
-      }),
-    );
-
-    expect(brokenRailHtml).toContain("File missing");
-    expect(brokenRailHtml).toContain("Average alcohol by class");
-
-    const errorRailHtml = renderToStaticMarkup(
-      withQueryClient(ThreadRail, {
-        phase: "ready",
-        datasetLabel: "Wine · v1",
-        readLabel: "178 rows",
-        checkProgressLabel: "Checking…",
-        sourceInfo: {
-          projectId: "proj-1",
-          datasetInfo: undefined,
-          datasetLoading: false,
-          columns: [],
-          columnsLoading: false,
-          outcome: null,
-          broken: false,
-        },
-        threads: [thread],
-        threadId: "t1",
-        steps: [okStep, errorStep],
-        loading: false,
-        canWrite: true,
-        selectedStepId: "s-ok",
-        pending: null,
-        busy: false,
-        onOpenAddData: () => undefined,
-        onSelectSource: () => undefined,
-        onSelectThread: () => undefined,
-        onNewThread: () => undefined,
-        onRenameThread: async () => undefined,
-        onDeleteThread: async () => undefined,
-        onSelectStep: () => undefined,
-        onRetryStep: () => undefined,
-        onEditStep: () => undefined,
-        composer: null,
-      }),
-    );
-
-    expect(errorRailHtml).toContain(noTableMsg);
-    expect(errorRailHtml).toContain("Retry");
-    expect(errorRailHtml).toContain("Edit");
-    expect(errorRailHtml).not.toContain("File missing");
   });
 });
