@@ -6,10 +6,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ChartColumnBig, ChevronDown, Download, History, Pencil, ShieldAlert, Trash2 } from "lucide-react";
+import { ChartColumnBig, ChevronDown, Download, History, Package, Pencil, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { Badge } from "@/components/ui/badge";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -30,13 +31,16 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { showConnectionError, useAllDataConnections, useDatasetsByConnection } from "@/hooks/use-data-connections";
+import { useExportPackageMutation } from "@/hooks/use-dataset-packages";
 import { useDatasetDetailQuery, useUpdateDatasetMutation } from "@/hooks/use-datasets-query";
 import { useExploreSourcesQuery } from "@/hooks/use-explore";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, connectionKeys, projectKeys } from "@/lib/api/query-keys";
+import { getPackageFileCount, isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
 import { fetchDataConnections, isGoogleConnection } from "@/lib/api/services/fetch-data-connections";
 import {
   connectionOrigin,
@@ -52,10 +56,13 @@ import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connec
 import { useDatasetApproval } from "./dataset-approval";
 import { timeAgo } from "./dataset-format";
 import { DatasetHistory } from "./dataset-history";
+import { PackageBadge } from "./dataset-package-badge";
+import { DatasetPackageView } from "./dataset-package-view";
 import { PersonalColumnsButton } from "./dataset-personal-columns";
 import { DatasetSourceIcon } from "./dataset-source-icon";
 import { DatasetPreview, UploadVersionButton } from "./dataset-versions";
 import { MemberByline } from "./member-byline";
+import { saveProjectFile } from "./project-file-download";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { DatasetBodySkeleton } from "./workspace-skeletons";
 import { ListState, perform, type WorkspaceProps } from "./workspace-ui";
@@ -119,6 +126,7 @@ function DatasetEditDialog({
 
 /** Where a version came from, in a word or two. */
 function sourceLabel(version: DatasetVersionItem) {
+  if (isPackageVersion(version)) return "Data package";
   if (version.source_type === "connection") return CONNECTION_PROVIDERS[version.source.connection_kind].label;
   return version.source_type === "upload" ? "CSV upload" : "Public data";
 }
@@ -165,9 +173,26 @@ export function DatasetDetails({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [personalOpen, setPersonalOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [packageEditOpen, setPackageEditOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const exportPackage = useExportPackageMutation(project.id, datasetId);
   // An older version picked in the history, or else the latest.
   const shown = viewing ?? latest ?? null;
+  const shownIsPackage = isPackageVersion(shown);
+  const shownFileCount = getPackageFileCount(shown);
+
+  async function handleExportDataPackage() {
+    if (!dataset || !shown) return;
+    try {
+      const download = await exportPackage.mutateAsync({ versionId: shown.id, format: "datapackage" });
+      saveProjectFile(download, `${dataset.name}-v${shown.version_number}-datapackage.zip`);
+      toast.success("Data Package exported", { description: `${dataset.name} (v${shown.version_number})` });
+    } catch (error) {
+      toast.error("Couldn't export Data Package", {
+        description: error instanceof Error ? error.message : "Please try again.",
+      });
+    }
+  }
   // The source of the last dataset imported from it can go with it, for whoever may delete the source.
   const connections = useAllDataConnections(canWrite ? project.id : "");
   const byConnection = useDatasetsByConnection(canWrite ? project.id : "");
@@ -252,9 +277,10 @@ export function DatasetDetails({
         <>
           <header className="flex min-w-0 flex-col gap-3">
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-3">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
                 <DatasetSourceIcon dataset={dataset} large />
                 <h1 className="min-w-0 break-words font-heading font-semibold text-xl">{dataset.name}</h1>
+                {shownIsPackage && <PackageBadge count={shownFileCount} />}
               </div>
               <div className="flex max-w-full flex-wrap items-center gap-2">
                 {exploreAction &&
@@ -279,6 +305,48 @@ export function DatasetDetails({
                     </Tooltip>
                   ))}
                 <DatasetConnectionActions dataset={dataset} projectId={project.id} canWrite={canWrite} />
+                {shownIsPackage && shown && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" disabled={exportPackage.isPending}>
+                        {exportPackage.isPending ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <Download data-icon="inline-start" />
+                        )}
+                        Export
+                        <ChevronDown data-icon="inline-end" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-64">
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem onSelect={() => void handleExportDataPackage()}>
+                          <Package />
+                          <span>Data Package (.zip)</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem disabled className="justify-between gap-3">
+                          <span>Croissant (JSON-LD)</span>
+                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                            Coming soon
+                          </Badge>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled className="justify-between gap-3">
+                          <span>DataCite (JSON)</span>
+                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                            Coming soon
+                          </Badge>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled className="justify-between gap-3">
+                          <span>DCAT-US 3.0 (JSON)</span>
+                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                            Coming soon
+                          </Badge>
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="outline">
@@ -288,12 +356,18 @@ export function DatasetDetails({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="min-w-56">
                     <DropdownMenuGroup>
-                      {shown && (
+                      {shown && !shownIsPackage && (
                         <DropdownMenuItem asChild>
                           <a href={fetchDatasets.getVersionDownloadUrl(project.id, dataset.id, shown.id)}>
                             <Download />
                             {shown.id === latest?.id ? "Download CSV" : `Download v${shown.version_number}`}
                           </a>
+                        </DropdownMenuItem>
+                      )}
+                      {shownIsPackage && canWrite && (
+                        <DropdownMenuItem onSelect={() => setPackageEditOpen(true)}>
+                          <Package />
+                          Edit package roles &amp; metadata
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
@@ -383,12 +457,25 @@ export function DatasetDetails({
           {latest?.source_type === "connection" && <DatasetConnectionSource dataset={dataset} />}
           {approval.banner}
           {approval.dialogs}
-          <DatasetPreview
-            dataset={dataset}
-            projectId={project.id}
-            version={shown}
-            onShowLatest={() => setViewing(null)}
-          />
+          {shown && shownIsPackage ? (
+            <DatasetPackageView
+              key={shown.id}
+              dataset={dataset}
+              projectId={project.id}
+              version={shown}
+              canWrite={canWrite}
+              onShowLatest={() => setViewing(null)}
+              editOpen={packageEditOpen}
+              onEditOpenChange={setPackageEditOpen}
+            />
+          ) : (
+            <DatasetPreview
+              dataset={dataset}
+              projectId={project.id}
+              version={shown}
+              onShowLatest={() => setViewing(null)}
+            />
+          )}
           <DatasetHistory
             dataset={dataset}
             projectId={project.id}

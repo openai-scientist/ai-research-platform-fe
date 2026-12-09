@@ -4,6 +4,18 @@ import { connectionRequest } from "../connection-runtime";
 import apiService from "../core";
 import { downloadUrl, projectPath, requestDownload } from "../request";
 import type { FileDownload, ListParams } from "../types";
+import {
+  type CombineReport,
+  type PackageDescriptor,
+  type PackageExportFormat,
+  type PackageLayout,
+  type PackageResource,
+  type PackageVersionDetail,
+  type PatchPackageRequest,
+  parsePackageVersionDetail,
+  parseResourcePreviewData,
+  type ResourcePreviewData,
+} from "./dataset-package-schemas";
 import type { ConnectionProviderId, ConnectionSource } from "./fetch-data-connections";
 
 /** What a version read from a data connection keeps about that connection, as it was then. */
@@ -40,6 +52,15 @@ interface DatasetVersionFields {
   column_names: string[];
   created_by_user_id: string;
   created_at: string;
+  /** `"file"` (default) for single-file versions, `"package"` for Frictionless Data Package versions. */
+  layout?: PackageLayout;
+  /** Canonical SHA-256 of the package descriptor including all resource hashes. */
+  package_sha256?: string | null;
+  /** Number of files inside a package version, when returned on list summaries. */
+  resource_count?: number | null;
+  descriptor?: PackageDescriptor | null;
+  resources?: PackageResource[] | null;
+  combine?: CombineReport | null;
 }
 
 /**
@@ -106,6 +127,15 @@ export interface CreateDatasetRequest {
   description?: string;
   file: File;
 }
+
+export interface CreateDatasetPackageRequest {
+  name: string;
+  description?: string;
+  files: File[];
+}
+
+export type PackageVersionDetailResponse = ApiResult<PackageVersionDetail>;
+export type ResourcePreviewResponse = ApiResult<ResourcePreviewData>;
 
 export interface UpdateDatasetRequest {
   name?: string;
@@ -181,6 +211,14 @@ const datasetPath = (projectId: string, datasetId: string) =>
   `${datasetsPath(projectId)}/${encodeURIComponent(datasetId)}`;
 const versionDownloadPath = (projectId: string, datasetId: string, versionId: string) =>
   `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}/download`;
+const versionPath = (projectId: string, datasetId: string, versionId: string) =>
+  `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}`;
+const versionExportPath = (
+  projectId: string,
+  datasetId: string,
+  versionId: string,
+  format: PackageExportFormat = "datapackage",
+) => `${versionPath(projectId, datasetId, versionId)}/export?format=${encodeURIComponent(format)}`;
 
 export const fetchDatasets = {
   importConnection: (projectId: string, input: ImportConnectionDatasetRequest): Promise<DatasetUploadResponse> =>
@@ -342,4 +380,100 @@ export const fetchDatasets = {
     );
     return response.data;
   },
+  /** Creates a new dataset whose first version is a Frictionless Data Package (multiple files or one zip). */
+  createPackage: async (
+    projectId: string,
+    data: CreateDatasetPackageRequest,
+    onProgress?: (progress: number) => void,
+  ): Promise<DatasetUploadResponse> => {
+    const form = new FormData();
+    form.append("name", data.name);
+    if (data.description !== undefined) form.append("description", data.description);
+    for (const file of data.files) form.append("files", file);
+    const response = await apiService.upload<DatasetUploadResponse>(
+      `${datasetsPath(projectId)}/package`,
+      form,
+      onProgress,
+    );
+    return response.data;
+  },
+  /** Adds a new Data Package version (multiple files or one zip) to an existing dataset. */
+  createPackageVersion: async (
+    projectId: string,
+    datasetId: string,
+    files: File[],
+    onProgress?: (progress: number) => void,
+  ): Promise<PackageVersionDetailResponse> => {
+    const form = new FormData();
+    for (const file of files) form.append("files", file);
+    const response = await apiService.upload<ApiResult<unknown>>(
+      `${datasetPath(projectId, datasetId)}/versions/package`,
+      form,
+      onProgress,
+    );
+    const parsed = parsePackageVersionDetail(response.data.data);
+    if (!parsed) throw new Error("Unexpected Data Package version response from server.");
+    return { ...response.data, data: parsed };
+  },
+  /** Updates resource roles, lookup keys, and Data Package metadata on an unused package version. */
+  patchPackage: async (
+    projectId: string,
+    datasetId: string,
+    versionId: string,
+    body: PatchPackageRequest,
+  ): Promise<PackageVersionDetailResponse> => {
+    const response = await apiService.patch<ApiResult<unknown>>(
+      `${versionPath(projectId, datasetId, versionId)}/package`,
+      body,
+    );
+    const parsed = parsePackageVersionDetail(response.data.data);
+    if (!parsed) throw new Error("Unexpected Data Package version response from server.");
+    return { ...response.data, data: parsed };
+  },
+  /** Loads a version with its Data Package descriptor, resources list, and combine report. */
+  getVersionDetail: async (
+    projectId: string,
+    datasetId: string,
+    versionId: string,
+    signal?: AbortSignal,
+  ): Promise<PackageVersionDetailResponse> => {
+    const response = await apiService.get<ApiResult<unknown>>(versionPath(projectId, datasetId, versionId), undefined, {
+      signal,
+    });
+    const parsed = parsePackageVersionDetail(response.data.data);
+    if (!parsed) throw new Error("Unexpected Data Package version response from server.");
+    return { ...response.data, data: parsed };
+  },
+  /** Loads a masked preview grid for one resource inside a package version. */
+  previewResource: async (
+    projectId: string,
+    datasetId: string,
+    versionId: string,
+    resourceName: string,
+    signal?: AbortSignal,
+    reveal = false,
+  ): Promise<ResourcePreviewResponse> => {
+    const response = await apiService.get<ApiResult<unknown>>(
+      `${versionPath(projectId, datasetId, versionId)}/resources/${encodeURIComponent(resourceName)}/preview`,
+      { limit: 100, ...(reveal ? { reveal: true } : {}) },
+      { signal },
+    );
+    const parsed = parseResourcePreviewData(response.data.data);
+    if (!parsed) throw new Error("Unexpected resource preview response from server.");
+    return { ...response.data, data: parsed };
+  },
+  /** Exports a package version in a supported standard format (`datapackage` zip in BE-1). */
+  exportVersion: (
+    projectId: string,
+    datasetId: string,
+    versionId: string,
+    format: PackageExportFormat = "datapackage",
+    signal?: AbortSignal,
+  ): Promise<FileDownload> => requestDownload(versionExportPath(projectId, datasetId, versionId, format), signal),
+  getVersionExportUrl: (
+    projectId: string,
+    datasetId: string,
+    versionId: string,
+    format: PackageExportFormat = "datapackage",
+  ): string => downloadUrl(versionExportPath(projectId, datasetId, versionId, format)),
 };

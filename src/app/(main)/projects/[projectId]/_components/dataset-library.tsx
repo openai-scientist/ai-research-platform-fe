@@ -23,6 +23,7 @@ import { useExploreSourcesQuery } from "@/hooks/use-explore";
 import { useMembersQuery } from "@/hooks/use-members-query";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
+import { getPackageFileCount, isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { getInitials } from "@/lib/utils";
@@ -31,6 +32,7 @@ import { ApiError } from "@/types/api";
 import { resolveDatasetExploreAction } from "../explore/_components/explore-url";
 import { ApprovalBadge } from "./dataset-approval";
 import { formatSize, timeAgo } from "./dataset-format";
+import { PackageBadge } from "./dataset-package-badge";
 import { DatasetSourceIcon } from "./dataset-source-icon";
 import { RoleBadge } from "./member-badges";
 import { saveProjectFile } from "./project-file-download";
@@ -189,7 +191,17 @@ export function DatasetLibrary({
       const version = dataset.latest_version;
       if (!version) continue;
       try {
-        saveProjectFile(await fetchDatasets.downloadVersion(projectId, dataset.id, version.id), `${dataset.name}.csv`);
+        if (isPackageVersion(version)) {
+          saveProjectFile(
+            await fetchDatasets.exportVersion(projectId, dataset.id, version.id, "datapackage"),
+            `${dataset.name}-datapackage.zip`,
+          );
+        } else {
+          saveProjectFile(
+            await fetchDatasets.downloadVersion(projectId, dataset.id, version.id),
+            `${dataset.name}.csv`,
+          );
+        }
       } catch (error) {
         toast.error(`Couldn't download ${dataset.name}`, {
           description: error instanceof Error ? error.message : "Please try again.",
@@ -399,14 +411,17 @@ export function DatasetLibrary({
                       <DatasetSourceIcon dataset={dataset} />
                     </span>
                     <div className="flex min-w-0 flex-col">
-                      <Link
-                        prefetch={false}
-                        href={details}
-                        className="truncate font-medium underline-offset-4 hover:underline"
-                        title={dataset.name}
-                      >
-                        {dataset.name}
-                      </Link>
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <Link
+                          prefetch={false}
+                          href={details}
+                          className="truncate font-medium underline-offset-4 hover:underline"
+                          title={dataset.name}
+                        >
+                          {dataset.name}
+                        </Link>
+                        {version && isPackageVersion(version) && <PackageBadge count={getPackageFileCount(version)} />}
+                      </div>
                       <ApprovalBadge dataset={dataset} className="mt-0.5 self-start" />
                       {(uploader(dataset) || dataset.description?.trim()) && (
                         <span
@@ -475,7 +490,7 @@ export function DatasetLibrary({
                       <ChartColumnBig />
                     </RowAction>
                     <RowAction
-                      label="Download CSV"
+                      label={version && isPackageVersion(version) ? "Export Data Package (.zip)" : "Download CSV"}
                       disabled={!version || busy}
                       onClick={() => void download([dataset])}
                     >

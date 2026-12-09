@@ -1,20 +1,22 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff, Package } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
+import { usePackageFeatureAvailable } from "@/hooks/use-dataset-packages";
 import { useCreateDatasetVersionMutation } from "@/hooks/use-datasets-query";
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
-import { describeDatasetFileTypes } from "@/lib/dataset-file";
+import { datasetFileAccept, describeDatasetFileTypes } from "@/lib/dataset-file";
 
 import { CsvFileInput } from "./csv-file-input";
 import { DatasetCsvPreview } from "./dataset-csv-preview";
 import { timeAgo } from "./dataset-format";
+import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { ListState, perform, validateDatasetFile } from "./workspace-ui";
 
@@ -22,50 +24,94 @@ import { ListState, perform, validateDatasetFile } from "./workspace-ui";
 export function UploadVersionButton({ dataset, projectId }: { dataset: DatasetItem; projectId: string }) {
   const upload = useCreateDatasetVersionMutation(projectId, dataset.id);
   const fileTypes = useDatasetFileTypes(projectId);
+  const packageAvailable = usePackageFeatureAvailable();
+  const [dialogOpen, setDialogOpen] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [fileKey, setFileKey] = useState(0);
+  const [packageFiles, setPackageFiles] = useState<File[]>([]);
+  const [packageBuilderOpen, setPackageBuilderOpen] = useState(false);
+  const packageInputRef = useRef<HTMLInputElement>(null);
   const next = (dataset.latest_version?.version_number ?? 0) + 1;
+  const packageAccept = `${datasetFileAccept(fileTypes.types)},.zip,application/zip`;
 
   return (
-    <WorkspaceFormDialog
-      title="Upload new version"
-      description={`Adds the file as v${next} of ${dataset.name}. Earlier versions are kept.`}
-      submitLabel={`Upload as v${next}`}
-      triggerLabel="Upload new version"
-      triggerVariant="default"
-      pending={upload.isPending}
-      disabled={!fileTypes.ready || !fileTypes.types.length}
-      noValidate
-      onSubmit={async (event) => {
-        event.preventDefault();
-        if (!fileTypes.ready || !validateDatasetFile(file, fileTypes.types)) return;
-        if (
-          await perform(() => upload.mutateAsync(file), { title: `Uploaded as v${next}`, description: dataset.name })
-        ) {
-          setFile(null);
-          setFileKey((key) => key + 1);
-          return true;
-        }
-      }}
-    >
-      <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="dataset-version-file">Dataset file</FieldLabel>
-          <CsvFileInput
-            key={fileKey}
-            id="dataset-version-file"
-            file={file}
-            onChange={setFile}
-            disabled={upload.isPending || !fileTypes.ready || !fileTypes.types.length}
-            types={fileTypes.types}
-          />
-          <FieldDescription>
-            {describeDatasetFileTypes(fileTypes.types)} files with a header row, up to 50 MiB. Excel uses the first
-            sheet.
-          </FieldDescription>
-        </Field>
-      </FieldGroup>
-    </WorkspaceFormDialog>
+    <>
+      <WorkspaceFormDialog
+        title="Upload new version"
+        description={`Adds the file as v${next} of ${dataset.name}. Earlier versions are kept.`}
+        submitLabel={`Upload as v${next}`}
+        triggerLabel="Upload new version"
+        triggerVariant="default"
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        pending={upload.isPending}
+        disabled={!fileTypes.ready || !fileTypes.types.length}
+        noValidate
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (!fileTypes.ready || !validateDatasetFile(file, fileTypes.types)) return;
+          if (
+            await perform(() => upload.mutateAsync(file), { title: `Uploaded as v${next}`, description: dataset.name })
+          ) {
+            setFile(null);
+            setFileKey((key) => key + 1);
+            return true;
+          }
+        }}
+      >
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="dataset-version-file">Dataset file</FieldLabel>
+            <CsvFileInput
+              key={fileKey}
+              id="dataset-version-file"
+              file={file}
+              onChange={setFile}
+              disabled={upload.isPending || !fileTypes.ready || !fileTypes.types.length}
+              types={fileTypes.types}
+            />
+            <FieldDescription>
+              {describeDatasetFileTypes(fileTypes.types)} files with a header row, up to 50 MiB. Excel uses the first
+              sheet.
+            </FieldDescription>
+          </Field>
+          {packageAvailable && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/25 px-3 py-2.5 text-xs">
+              <span className="text-muted-foreground">Have multiple files or a .zip archive?</span>
+              <input
+                ref={packageInputRef}
+                type="file"
+                multiple
+                accept={packageAccept}
+                className="hidden"
+                onChange={(event) => {
+                  const picked = Array.from(event.target.files ?? []);
+                  event.target.value = "";
+                  if (!picked.length) return;
+                  setDialogOpen(false);
+                  setPackageFiles(picked);
+                  setPackageBuilderOpen(true);
+                }}
+              />
+              <Button type="button" variant="outline" size="sm" onClick={() => packageInputRef.current?.click()}>
+                <Package data-icon="inline-start" />
+                Create a package
+              </Button>
+            </div>
+          )}
+        </FieldGroup>
+      </WorkspaceFormDialog>
+      {packageAvailable && (
+        <DatasetPackageBuilderDialog
+          open={packageBuilderOpen}
+          onOpenChange={setPackageBuilderOpen}
+          projectId={projectId}
+          datasetId={dataset.id}
+          datasetName={dataset.name}
+          initialFiles={packageFiles}
+        />
+      )}
+    </>
   );
 }
 

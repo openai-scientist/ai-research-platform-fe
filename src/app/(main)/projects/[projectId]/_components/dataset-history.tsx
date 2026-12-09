@@ -15,12 +15,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDatasetVersionUsageQuery, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
+import { getPackageFileCount, isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 
 import { resolveVersionExploreAction } from "../explore/_components/explore-url";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { formatSize, timeAgo } from "./dataset-format";
+import { PackageBadge } from "./dataset-package-badge";
 import { VersionHash, VersionRuns, VersionUploader } from "./dataset-version-integrity";
 import { LoadMore } from "./workspace-ui";
 
@@ -141,8 +143,9 @@ export function DatasetHistory({
                       )}
                     />
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
-                      <div className="flex items-baseline gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium font-mono text-sm">v{version.version_number}</span>
+                        {isPackageVersion(version) && <PackageBadge count={getPackageFileCount(version)} />}
                         {latest && <span className="text-muted-foreground text-xs">Latest</span>}
                         {viewing && !latest && <span className="text-muted-foreground text-xs">In preview</span>}
                         <time
@@ -165,7 +168,7 @@ export function DatasetHistory({
                         userId={version.created_by_user_id}
                         createdAt={version.created_at}
                       />
-                      <VersionHash hash={version.sha256} />
+                      <VersionHash hash={version.package_sha256 ?? version.sha256} />
                       <VersionRuns projectId={projectId} usage={usageOf(version.id)} />
                       {delta.length > 0 && (
                         <ul className="mt-0.5 flex flex-wrap gap-1" aria-label="Changes from the version before">
@@ -219,9 +222,15 @@ export function DatasetHistory({
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuItem asChild>
-                          <a href={fetchDatasets.getVersionDownloadUrl(projectId, dataset.id, version.id)}>
+                          <a
+                            href={
+                              isPackageVersion(version)
+                                ? fetchDatasets.getVersionExportUrl(projectId, dataset.id, version.id, "datapackage")
+                                : fetchDatasets.getVersionDownloadUrl(projectId, dataset.id, version.id)
+                            }
+                          >
                             <Download />
-                            Download CSV
+                            {isPackageVersion(version) ? "Export package (.zip)" : "Download CSV"}
                           </a>
                         </DropdownMenuItem>
                       </DropdownMenuContent>

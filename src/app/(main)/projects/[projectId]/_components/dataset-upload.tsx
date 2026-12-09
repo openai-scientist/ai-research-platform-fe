@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useRouter } from "next/navigation";
+
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Check, FileSpreadsheet, FileUp, Plug, RotateCw, Upload, X } from "lucide-react";
+import { Check, FileSpreadsheet, FileUp, Package, Plug, RotateCw, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +14,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Progress } from "@/components/ui/progress";
 import { useAllDataConnections } from "@/hooks/use-data-connections";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
+import { usePackageFeatureAvailable } from "@/hooks/use-dataset-packages";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import { connectionProvider } from "@/lib/api/services/fetch-data-connections";
 import { type DatasetUploadOutcome, fetchDatasets } from "@/lib/api/services/fetch-datasets";
@@ -19,6 +22,8 @@ import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } fro
 
 import { ConnectionLogo } from "./data-connections/connection-display";
 import { formatSize } from "./dataset-format";
+import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
+import { isZipFile } from "./dataset-package-inspect";
 import { useWindowFileDrop } from "./use-window-file-drop";
 
 type QueuedUpload = {
@@ -50,10 +55,16 @@ export function DatasetUpload({
   /** Opens the choice of a saved data connection to import from. */
   onImport: () => void;
 }) {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const fileTypes = useDatasetFileTypes(projectId);
-  const accept = datasetFileAccept(fileTypes.types);
-  const canDrop = fileTypes.ready && fileTypes.types.length > 0 && !dragDisabled;
+  const packageAvailable = usePackageFeatureAvailable();
+  const baseAccept = datasetFileAccept(fileTypes.types);
+  const accept = packageAvailable ? `${baseAccept},.zip,application/zip` : baseAccept;
+  const [pendingPackageFiles, setPendingPackageFiles] = useState<File[]>([]);
+  const [builderFiles, setBuilderFiles] = useState<File[]>([]);
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const canDrop = fileTypes.ready && fileTypes.types.length > 0 && !dragDisabled && !builderOpen;
   const connections = useAllDataConnections(projectId).data ?? [];
   const input = useRef<HTMLInputElement>(null);
   const [uploads, setUploads] = useState<QueuedUpload[]>([]);
@@ -128,24 +139,46 @@ export function DatasetUpload({
     })();
   }, [uploads, projectId, queryClient, patch]);
 
-  const add = useCallback(
-    (files: FileList | null) => {
-      if (!fileTypes.ready || !files?.length) return;
+  const queueSingleFiles = useCallback(
+    (files: readonly File[]) => {
       const accepted: QueuedUpload[] = [];
-      for (const file of Array.from(files)) {
+      for (const file of files) {
         const reason = datasetFileRejection(file, fileTypes.types);
         if (reason) toast.error(reason, { description: file.name });
         else accepted.push({ id: crypto.randomUUID(), file, progress: 0, status: "queued" });
       }
       if (accepted.length) setUploads((list) => [...list, ...accepted]);
     },
-    [fileTypes.ready, fileTypes.types],
+    [fileTypes.types],
   );
+
+  const add = useCallback(
+    (files: FileList | null) => {
+      if (!fileTypes.ready || !files?.length) return;
+      const list = Array.from(files);
+      const isSingleZip = list.length === 1 && isZipFile(list[0]);
+      // Single non-zip file stays exactly as today: upload immediately as a single dataset.
+      if (packageAvailable && (list.length > 1 || isSingleZip)) {
+        setPendingPackageFiles(list);
+        return;
+      }
+      queueSingleFiles(list);
+    },
+    [fileTypes.ready, packageAvailable, queueSingleFiles],
+  );
+
+  useEffect(() => {
+    if (!packageAvailable && pendingPackageFiles.length > 0) {
+      setPendingPackageFiles([]);
+    }
+  }, [packageAvailable, pendingPackageFiles.length]);
 
   const dragging = useWindowFileDrop({ enabled: canDrop, onDropFiles: add });
 
   const shownConnections = connections.filter((connection) => connection.kind !== "google").slice(0, 3);
   const acceptedTypesLabel = describeDatasetFileTypes(fileTypes.types);
+  const canUploadPendingSeparately =
+    pendingPackageFiles.length > 1 && pendingPackageFiles.some((file) => !isZipFile(file));
 
   return (
     <>
@@ -204,11 +237,72 @@ export function DatasetUpload({
                 )}
               </span>
               <span className="text-muted-foreground text-xs">
-                {acceptedTypesLabel} files · up to 50 MiB · existing names follow the project's version/copy policy
+                {acceptedTypesLabel} files · up to 50 MiB
+                {packageAvailable
+                  ? " · drop several files or a .zip to create a Data Package"
+                  : " · existing names follow the project's version/copy policy"}
               </span>
             </span>
           </button>
         </div>
+        {packageAvailable && pendingPackageFiles.length > 0 && (
+          <div className="flex flex-col gap-3 border-t bg-muted/25 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                <Package className="size-4" aria-hidden="true" />
+              </span>
+              <div className="flex min-w-0 flex-col">
+                <span className="font-medium text-sm">
+                  {pendingPackageFiles.length === 1
+                    ? `${pendingPackageFiles[0].name} ready to pack`
+                    : `${pendingPackageFiles.length} files selected`}
+                </span>
+                <span className="truncate text-muted-foreground text-xs">
+                  {pendingPackageFiles.length === 1
+                    ? "Create a Data Package from this archive to assign table roles and metadata."
+                    : pendingPackageFiles.map((file) => file.name).join(", ")}
+                </span>
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setBuilderFiles(pendingPackageFiles);
+                  setPendingPackageFiles([]);
+                  setBuilderOpen(true);
+                }}
+              >
+                <Package data-icon="inline-start" />
+                Create a package
+              </Button>
+              {canUploadPendingSeparately && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const separate = pendingPackageFiles;
+                    setPendingPackageFiles([]);
+                    queueSingleFiles(separate);
+                  }}
+                >
+                  Upload separately
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Dismiss selected files"
+                onClick={() => setPendingPackageFiles([])}
+              >
+                <X />
+              </Button>
+            </div>
+          </div>
+        )}
         {uploads.length > 0 && (
           <ul className="flex flex-col divide-y border-t" aria-label="Uploads">
             {uploads.map((item) => (
@@ -300,9 +394,23 @@ export function DatasetUpload({
               <Upload />
             </EmptyMedia>
             <EmptyTitle>Drop files to upload</EmptyTitle>
-            <EmptyDescription>{acceptedTypesLabel} files · Up to 50 MiB per file.</EmptyDescription>
+            <EmptyDescription>
+              {acceptedTypesLabel} files · Up to 50 MiB per file.
+              {packageAvailable && " Multiple files or a .zip can be combined into a Data Package."}
+            </EmptyDescription>
           </EmptyHeader>
         </Empty>
+      )}
+      {packageAvailable && (
+        <DatasetPackageBuilderDialog
+          open={builderOpen}
+          onOpenChange={setBuilderOpen}
+          projectId={projectId}
+          initialFiles={builderFiles}
+          onSuccess={({ datasetId }) => {
+            router.push(`/projects/${projectId}/datasets/${datasetId}`);
+          }}
+        />
       )}
     </>
   );
