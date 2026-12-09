@@ -1,6 +1,8 @@
 "use client";
 
-import { useApiMutation, useApiQuery } from "@/hooks/use-api";
+import { useQueries } from "@tanstack/react-query";
+
+import { shouldRetryApiQuery, useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { workspacesKey } from "@/hooks/use-workspaces-query";
 import {
@@ -12,6 +14,8 @@ import {
 } from "@/lib/api/services/fetch-data-ask";
 import { fetchDataThreads } from "@/lib/api/services/fetch-data-threads";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
+import { ApiError } from "@/types/api";
 
 export const dataProgressKey = (projectId: string, workspaceId: string) =>
   [...workspacesKey(projectId), workspaceId, "progress"] as const;
@@ -28,13 +32,79 @@ export const threadKey = (projectId: string, workspaceId: string, threadId: stri
 
 const SILENT_WORKSPACE_CODES = ["DATA_REFUSED", "NOT_SEALED", "DATASET_FILE_MISSING", "PARENT_UNREADABLE"] as const;
 
+export const WORKSPACE_PROGRESS_POLL_MS = 30_000;
+
+/** True when a workspace data request failed with 409 `DATASET_FILE_MISSING`. */
+export function isDatasetFileMissingError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "DATASET_FILE_MISSING";
+}
+
+/** Never retries 409 `DATASET_FILE_MISSING` (or other 4xx errors). */
+export function shouldRetryProgressQuery(failureCount: number, error: Error): boolean {
+  if (isDatasetFileMissingError(error)) return false;
+  return shouldRetryApiQuery(failureCount, error);
+}
+
+/** Stops polling a workspace's progress once it returns 409 `DATASET_FILE_MISSING` or any 4xx error. */
+export function workspaceProgressRefetchInterval(
+  error: Error | null,
+  intervalMs: number | false = WORKSPACE_PROGRESS_POLL_MS,
+): number | false {
+  if (intervalMs === false) return false;
+  if (isDatasetFileMissingError(error)) return false;
+  if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
+  return intervalMs;
+}
+
+/** Shared React Query options for polling a single Data workspace's progress without toasting errors. */
+export function buildWorkspaceProgressPollOptions(projectId: string, workspaceId: string) {
+  return {
+    queryKey: dataProgressKey(projectId, workspaceId),
+    queryFn: async ({ signal }: { signal: AbortSignal }) =>
+      workspaceState((await fetchDataAsk.getProgress(projectId, workspaceId, signal)).data),
+    enabled: typeof window !== "undefined" && Boolean(projectId && workspaceId),
+    retry: shouldRetryProgressQuery,
+    refetchInterval: (query: { state: { error: Error | null } }) => workspaceProgressRefetchInterval(query.state.error),
+    refetchOnWindowFocus: false as const,
+    refetchOnReconnect: (query: { state: { error: Error | null } }) => !isDatasetFileMissingError(query.state.error),
+  };
+}
+
 /** Where a data workspace stands: whether checks ran, and whether it is sealed. */
 export function useDataProgressQuery(projectId: string, workspaceId: string) {
   return useApiQuery(
     dataProgressKey(projectId, workspaceId),
     async (signal) => workspaceState((await fetchDataAsk.getProgress(projectId, workspaceId, signal)).data),
-    { enabled: Boolean(projectId && workspaceId) },
+    {
+      enabled: Boolean(projectId && workspaceId),
+      silentErrorCodes: SILENT_WORKSPACE_CODES,
+      retry: shouldRetryProgressQuery,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: (query) => !isDatasetFileMissingError(query.state.error),
+    },
   );
+}
+
+/**
+ * Polls `/data/progress` per Data workspace without toasting errors.
+ * Returns the set of workspace IDs whose progress responded with 409 `DATASET_FILE_MISSING`.
+ */
+export function useWorkspacesFileMissing(
+  projectId: string,
+  workspaces: readonly Pick<ProjectWorkspace, "id" | "kind">[],
+): ReadonlySet<string> {
+  const dataWorkspaces = workspaces.filter((workspace) => workspace.kind === "data");
+  const results = useQueries({
+    queries: dataWorkspaces.map((workspace) => buildWorkspaceProgressPollOptions(projectId, workspace.id)),
+  });
+
+  const missing = new Set<string>();
+  results.forEach((result, index) => {
+    if (isDatasetFileMissingError(result.error)) {
+      missing.add(dataWorkspaces[index].id);
+    }
+  });
+  return missing;
 }
 
 /** The column profile; read only once checks ran, as before there is no table. */

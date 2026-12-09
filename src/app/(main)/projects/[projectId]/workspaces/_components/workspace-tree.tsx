@@ -30,6 +30,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useWorkspacesFileMissing } from "@/hooks/use-data-studio";
 import { useWorkspacesQuery } from "@/hooks/use-workspaces-query";
 import {
   type ProjectWorkspace,
@@ -61,11 +62,13 @@ function WorkspaceSubItem({
   href,
   isActive,
   name,
+  fileMissing,
   onNavigate,
 }: {
   readonly href: string;
   readonly isActive: boolean;
   readonly name: string;
+  readonly fileMissing: boolean;
   readonly onNavigate: () => void;
 }) {
   const labelRef = useRef<HTMLSpanElement>(null);
@@ -88,9 +91,14 @@ function WorkspaceSubItem({
               onPointerEnter={checkTruncation}
               onFocus={checkTruncation}
             >
-              <span ref={labelRef} className="truncate">
+              <span ref={labelRef} className="min-w-0 flex-1 truncate">
                 {name}
               </span>
+              {fileMissing && (
+                <Badge variant="destructive" className="h-4 shrink-0 px-1.5 text-[10px]">
+                  File missing
+                </Badge>
+              )}
             </Link>
           </SidebarMenuSubButton>
         </TooltipTrigger>
@@ -107,11 +115,13 @@ function CollapsedStageMenuItems({
   isPending,
   projectId,
   pathname,
+  fileMissingIds,
 }: {
   readonly items: readonly ProjectWorkspace[];
   readonly isPending: boolean;
   readonly projectId: string;
   readonly pathname: string;
+  readonly fileMissingIds: ReadonlySet<string>;
 }) {
   if (isPending) {
     return <DropdownMenuItem disabled>Loading workspaces...</DropdownMenuItem>;
@@ -125,6 +135,7 @@ function CollapsedStageMenuItems({
       {items.map((workspace) => {
         const url = workspaceUrl(projectId, workspace.id);
         const active = isWorkspacePathActive(pathname, projectId, workspace.id);
+        const fileMissing = fileMissingIds.has(workspace.id);
         return (
           <DropdownMenuItem key={workspace.id} asChild>
             <Link
@@ -133,7 +144,12 @@ function CollapsedStageMenuItems({
               aria-current={active ? "page" : undefined}
               className={cn("flex items-center gap-2", active && "bg-accent font-medium")}
             >
-              <span className="truncate">{workspace.name}</span>
+              <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+              {fileMissing && (
+                <Badge variant="destructive" className="h-4 shrink-0 px-1.5 text-[10px]">
+                  File missing
+                </Badge>
+              )}
             </Link>
           </DropdownMenuItem>
         );
@@ -149,6 +165,7 @@ function ExpandedStageSubItems({
   projectId,
   pathname,
   canWrite,
+  fileMissingIds,
   onCreate,
   onNavigate,
 }: {
@@ -158,6 +175,7 @@ function ExpandedStageSubItems({
   readonly projectId: string;
   readonly pathname: string;
   readonly canWrite: boolean;
+  readonly fileMissingIds: ReadonlySet<string>;
   readonly onCreate: (kind: WorkspaceKind) => void;
   readonly onNavigate: () => void;
 }) {
@@ -196,6 +214,7 @@ function ExpandedStageSubItems({
           href={workspaceUrl(projectId, workspace.id)}
           isActive={isWorkspacePathActive(pathname, projectId, workspace.id)}
           name={workspace.name}
+          fileMissing={fileMissingIds.has(workspace.id)}
           onNavigate={onNavigate}
         />
       ))}
@@ -211,6 +230,7 @@ function CollapsedStageItem({
   pathname,
   canWrite,
   isPending,
+  fileMissingIds,
   onCreate,
 }: {
   readonly kind: WorkspaceKind;
@@ -220,6 +240,7 @@ function CollapsedStageItem({
   readonly pathname: string;
   readonly canWrite: boolean;
   readonly isPending: boolean;
+  readonly fileMissingIds: ReadonlySet<string>;
   readonly onCreate: (kind: WorkspaceKind) => void;
 }) {
   const Icon = WORKSPACE_KIND_ICONS[kind];
@@ -250,7 +271,13 @@ function CollapsedStageItem({
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
-            <CollapsedStageMenuItems items={items} isPending={isPending} projectId={projectId} pathname={pathname} />
+            <CollapsedStageMenuItems
+              items={items}
+              isPending={isPending}
+              projectId={projectId}
+              pathname={pathname}
+              fileMissingIds={fileMissingIds}
+            />
           </DropdownMenuGroup>
           {canWrite && (
             <>
@@ -277,6 +304,7 @@ function ExpandedStageItem({
   pathname,
   canWrite,
   isPending,
+  fileMissingIds,
   onOpenChange,
   onCreate,
   onNavigate,
@@ -288,6 +316,7 @@ function ExpandedStageItem({
   readonly pathname: string;
   readonly canWrite: boolean;
   readonly isPending: boolean;
+  readonly fileMissingIds: ReadonlySet<string>;
   readonly onOpenChange: (kind: WorkspaceKind, open: boolean) => void;
   readonly onCreate: (kind: WorkspaceKind) => void;
   readonly onNavigate: () => void;
@@ -345,6 +374,7 @@ function ExpandedStageItem({
               projectId={projectId}
               pathname={pathname}
               canWrite={canWrite}
+              fileMissingIds={fileMissingIds}
               onCreate={onCreate}
               onNavigate={onNavigate}
             />
@@ -361,6 +391,8 @@ export function WorkspaceTree({ projectId, canWrite }: { projectId: string; canW
   const { state, isMobile, setOpenMobile } = useSidebar();
   const isCollapsedDesktop = state === "collapsed" && !isMobile;
   const query = useWorkspacesQuery(projectId);
+  const workspaces = query.data ?? [];
+  const fileMissingIds = useWorkspacesFileMissing(projectId, workspaces);
   const [creating, setCreating] = useState<WorkspaceKind | null>(null);
   const [openOverrides, setOpenOverrides] = useState<WorkspaceTreeOpenOverrides>({});
 
@@ -368,7 +400,7 @@ export function WorkspaceTree({ projectId, canWrite }: { projectId: string; canW
     setOpenOverrides(readWorkspaceTreeOpenState(projectId));
   }, [projectId]);
 
-  const grouped = useMemo(() => groupWorkspacesByKind(query.data ?? []), [query.data]);
+  const grouped = useMemo(() => groupWorkspacesByKind(workspaces), [workspaces]);
   const openGroups = useMemo(() => resolveOpenGroups(grouped, openOverrides), [grouped, openOverrides]);
 
   const handleOpenChange = (kind: WorkspaceKind, nextOpen: boolean) => {
@@ -398,6 +430,7 @@ export function WorkspaceTree({ projectId, canWrite }: { projectId: string; canW
             pathname={pathname}
             canWrite={canWrite}
             isPending={query.isPending}
+            fileMissingIds={fileMissingIds}
             onCreate={setCreating}
           />
         ) : (
@@ -410,6 +443,7 @@ export function WorkspaceTree({ projectId, canWrite }: { projectId: string; canW
             pathname={pathname}
             canWrite={canWrite}
             isPending={query.isPending}
+            fileMissingIds={fileMissingIds}
             onOpenChange={handleOpenChange}
             onCreate={setCreating}
             onNavigate={handleNavigate}

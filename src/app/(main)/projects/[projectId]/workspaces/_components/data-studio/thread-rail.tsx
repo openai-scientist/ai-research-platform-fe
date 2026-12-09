@@ -158,13 +158,15 @@ function ResultNodeBody({
 function ErrorNodeBody({
   step,
   canWrite,
-  running,
+  disabled,
   onRetry,
+  onEdit,
 }: {
   step: DataStep;
   canWrite: boolean;
-  running: boolean;
+  disabled: boolean;
   onRetry: (step: DataStep) => void;
+  onEdit?: (step: DataStep) => void;
 }) {
   return (
     <div className="flex flex-col gap-2 rounded-lg bg-destructive/10 px-2.5 py-2 text-destructive text-xs leading-relaxed ring-1 ring-destructive/30">
@@ -172,16 +174,30 @@ function ErrorNodeBody({
         {step.message && step.message.length > 0 ? step.message : "The code Data Formulator wrote failed to run."}
       </span>
       {canWrite && (
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          disabled={running}
-          onClick={() => onRetry(step)}
-          className="w-fit border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
-        >
-          Retry
-        </Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={disabled}
+            onClick={() => onRetry(step)}
+            className="w-fit border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
+          >
+            Retry
+          </Button>
+          {onEdit && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => onEdit(step)}
+              className="w-fit text-destructive hover:bg-destructive/10 hover:text-destructive"
+            >
+              Edit
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -192,11 +208,12 @@ function StepNodes({
   item,
   selected,
   canWrite,
-  running,
+  actionDisabled,
   projectId,
   userId,
   onSelect,
   onRetry,
+  onEdit,
 }: {
   projectId: string;
   /** The signed-in member: the asker of the running question, which has no author yet. */
@@ -205,9 +222,10 @@ function StepNodes({
   item: ThreadChainItem | undefined;
   selected: boolean;
   canWrite: boolean;
-  running: boolean;
+  actionDisabled: boolean;
   onSelect: (step: DataStep) => void;
   onRetry: (step: DataStep) => void;
+  onEdit?: (step: DataStep) => void;
 }) {
   const { step } = row;
   const pending = step.id === PENDING_STEP_ID;
@@ -218,7 +236,9 @@ function StepNodes({
   if (pending) {
     body = <WorkingNode />;
   } else if (failed) {
-    body = <ErrorNodeBody step={step} canWrite={canWrite} running={running} onRetry={onRetry} />;
+    body = (
+      <ErrorNodeBody step={step} canWrite={canWrite} disabled={actionDisabled} onRetry={onRetry} onEdit={onEdit} />
+    );
   } else if (item) {
     body = <ResultNodeBody item={item} selected={selected} onSelect={() => onSelect(step)} />;
   }
@@ -360,6 +380,7 @@ export function ThreadRail({
   onDeleteThread,
   onSelectStep,
   onRetryStep,
+  onEditStep,
   composer,
   userId,
 }: {
@@ -386,6 +407,7 @@ export function ThreadRail({
   onDeleteThread: (id: string) => Promise<void>;
   onSelectStep: (step: DataStep) => void;
   onRetryStep: (step: DataStep) => void;
+  onEditStep?: (step: DataStep) => void;
   composer: ReactNode;
 }) {
   const current = threads.find((thread) => thread.id === threadId);
@@ -445,6 +467,12 @@ export function ThreadRail({
   };
 
   const sourceSelected = selectedStepId === null;
+  let sourceButtonTone = sourceSelected ? "bg-muted ring-foreground/20" : "bg-card ring-border hover:bg-muted/50";
+  if (sourceInfo.broken) {
+    sourceButtonTone = sourceSelected
+      ? "bg-destructive/15 ring-destructive/60"
+      : "bg-destructive/10 ring-destructive/40 hover:bg-destructive/15";
+  }
 
   return (
     <TooltipProvider>
@@ -459,7 +487,7 @@ export function ThreadRail({
             currentLabel={currentLabel}
             stepCount={steps.length}
             canWrite={canWrite}
-            creatable={!busy && phase === "ready"}
+            creatable={!busy && phase === "ready" && !sourceInfo.broken}
             disabled={threads.length === 0 && phase === "empty"}
             onSelectThread={onSelectThread}
             onNewThread={onNewThread}
@@ -472,7 +500,7 @@ export function ThreadRail({
               size="icon-sm"
               aria-label="New thread"
               title="New thread"
-              disabled={busy || phase !== "ready"}
+              disabled={busy || phase !== "ready" || sourceInfo.broken}
               onClick={onNewThread}
               className="size-7 shrink-0"
             >
@@ -518,7 +546,7 @@ export function ThreadRail({
               lane={0}
               line={{ from: "mid", to: hasRows || loading ? "edge" : "none", dark: false }}
               icon={
-                <IconDot>
+                <IconDot tone={sourceInfo.broken ? "error" : undefined}>
                   <Database className="size-3" aria-hidden="true" />
                 </IconDot>
               }
@@ -571,11 +599,15 @@ export function ThreadRail({
                     className={cn(
                       "flex min-w-0 flex-1 flex-col rounded-md px-2 py-1 text-left ring-1 transition-colors",
                       FOCUS,
-                      sourceSelected ? "bg-muted ring-foreground/20" : "bg-card ring-border hover:bg-muted/50",
+                      sourceButtonTone,
                     )}
                   >
                     <span className="truncate font-medium text-[13px] text-foreground">{datasetLabel}</span>
-                    <span className="truncate text-muted-foreground text-xs">{readLabel}</span>
+                    {sourceInfo.broken ? (
+                      <span className="truncate font-medium text-destructive text-xs">File missing</span>
+                    ) : (
+                      <span className="truncate text-muted-foreground text-xs">{readLabel}</span>
+                    )}
                   </button>
                   <SourceInfoPopover
                     phase={phase}
@@ -609,11 +641,12 @@ export function ThreadRail({
                   item={chainById.get(row.step.id)}
                   selected={selectedStepId === row.step.id}
                   canWrite={canWrite}
-                  running={pending !== null}
+                  actionDisabled={pending !== null || sourceInfo.broken}
                   projectId={sourceInfo.projectId}
                   userId={userId}
                   onSelect={onSelectStep}
                   onRetry={onRetryStep}
+                  onEdit={onEditStep}
                 />
               ))}
           </div>

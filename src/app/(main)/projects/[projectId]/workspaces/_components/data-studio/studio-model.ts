@@ -1,6 +1,7 @@
 import type { SchemaColumn, SealStatus } from "@/lib/api/services/fetch-data-ask";
 import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
+import { ApiError } from "@/types/api";
 
 import { encodedField } from "./ask-chart-spec";
 import { buildStepTree, goalText, type StepNode } from "./thread-tree";
@@ -150,10 +151,27 @@ export function workspaceLabel(
   return `${prefix}-${number}`;
 }
 
-/** Derives the coarse studio phase from workspace progress and an active checks job. */
-export function deriveStudioPhase(input: { checked: boolean; checking: boolean }): StudioPhase {
+/** True when any studio query or error state indicates 409 `DATASET_FILE_MISSING`. */
+export function isStudioBroken(input: {
+  progressError?: unknown;
+  handoffError?: unknown;
+  schemaError?: unknown;
+  checksErrorCode?: string | null;
+  askErrorCode?: string | null;
+  checking?: boolean;
+}): boolean {
+  if (input.checking) return false;
+  const errors = [input.progressError, input.handoffError, input.schemaError];
+  if (errors.some((error) => error instanceof ApiError && error.code === "DATASET_FILE_MISSING")) {
+    return true;
+  }
+  return input.checksErrorCode === "DATASET_FILE_MISSING" || input.askErrorCode === "DATASET_FILE_MISSING";
+}
+
+/** Derives the coarse studio phase from workspace progress, active checks job, and broken file state. */
+export function deriveStudioPhase(input: { checked: boolean; checking: boolean; broken?: boolean }): StudioPhase {
   if (input.checking) return "checking";
-  return input.checked ? "ready" : "empty";
+  return input.checked || input.broken ? "ready" : "empty";
 }
 
 /** Derives the header StatusPill from studio phase, running ask, and broken dataset state. */

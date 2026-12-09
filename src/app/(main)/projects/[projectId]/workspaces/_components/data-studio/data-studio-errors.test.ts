@@ -426,4 +426,128 @@ describe("Data studio UI rendering", () => {
     expect(hiddenChartHtml).toContain('aria-label="X axis column"');
     expect(hiddenChartHtml).toContain("disabled");
   });
+
+  it("renders ThreadRail broken source node and ordinary no-table error step with Retry and Edit", () => {
+    const noTableMsg = "Data Formulator returned no table for this question. Check the column names: class, alcohol";
+    const okStep: DataStep = {
+      id: "s-ok",
+      thread_id: "t1",
+      parent_step_id: null,
+      question: "Average alcohol by class",
+      status: "ok",
+      message: null,
+      code: null,
+      rows: [{ class: "1", alcohol: 13.7 }],
+      row_count: 1,
+      columns: ["class", "alcohol"],
+      chart: null,
+      refined_goal: null,
+      part: "all",
+      rows_read: 178,
+      with_outcome: false,
+      label: null,
+      df_version: "0.7.0",
+      created_at: "2026-01-01",
+      created_by: "u",
+    };
+    const errorStep: DataStep = {
+      ...okStep,
+      id: "s-err",
+      parent_step_id: "s-ok",
+      question: "Plot unknown_col",
+      status: "error",
+      message: noTableMsg,
+      rows: [],
+      row_count: 0,
+      columns: [],
+    };
+    const thread: DataThread = {
+      id: "t1",
+      title: "Wine",
+      created_at: "2026-01-01",
+      created_by: "u",
+      step_count: 2,
+      last_step_at: "2026-01-01",
+    };
+
+    const brokenRailHtml = renderToStaticMarkup(
+      withQueryClient(ThreadRail, {
+        phase: "ready",
+        datasetLabel: "Wine · v1",
+        readLabel: "178 rows",
+        checkProgressLabel: "Checking…",
+        sourceInfo: {
+          projectId: "proj-1",
+          datasetInfo: undefined,
+          datasetLoading: false,
+          columns: [],
+          columnsLoading: false,
+          outcome: null,
+          broken: true,
+        },
+        threads: [thread],
+        threadId: "t1",
+        steps: [okStep],
+        loading: false,
+        canWrite: true,
+        selectedStepId: "s-ok",
+        pending: null,
+        busy: false,
+        onOpenAddData: () => undefined,
+        onSelectSource: () => undefined,
+        onSelectThread: () => undefined,
+        onNewThread: () => undefined,
+        onRenameThread: async () => undefined,
+        onDeleteThread: async () => undefined,
+        onSelectStep: () => undefined,
+        onRetryStep: () => undefined,
+        onEditStep: () => undefined,
+        composer: null,
+      }),
+    );
+
+    expect(brokenRailHtml).toContain("File missing");
+    expect(brokenRailHtml).toContain("Average alcohol by class");
+
+    const errorRailHtml = renderToStaticMarkup(
+      withQueryClient(ThreadRail, {
+        phase: "ready",
+        datasetLabel: "Wine · v1",
+        readLabel: "178 rows",
+        checkProgressLabel: "Checking…",
+        sourceInfo: {
+          projectId: "proj-1",
+          datasetInfo: undefined,
+          datasetLoading: false,
+          columns: [],
+          columnsLoading: false,
+          outcome: null,
+          broken: false,
+        },
+        threads: [thread],
+        threadId: "t1",
+        steps: [okStep, errorStep],
+        loading: false,
+        canWrite: true,
+        selectedStepId: "s-ok",
+        pending: null,
+        busy: false,
+        onOpenAddData: () => undefined,
+        onSelectSource: () => undefined,
+        onSelectThread: () => undefined,
+        onNewThread: () => undefined,
+        onRenameThread: async () => undefined,
+        onDeleteThread: async () => undefined,
+        onSelectStep: () => undefined,
+        onRetryStep: () => undefined,
+        onEditStep: () => undefined,
+        composer: null,
+      }),
+    );
+
+    expect(errorRailHtml).toContain(noTableMsg);
+    expect(errorRailHtml).toContain("Retry");
+    expect(errorRailHtml).toContain("Edit");
+    expect(errorRailHtml).not.toContain("File missing");
+  });
 });

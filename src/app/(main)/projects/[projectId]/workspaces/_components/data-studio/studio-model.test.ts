@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { formatJobErrorMessage, isBareExceptionName, jobErrorCode } from "@/lib/api/services/fetch-data-ask";
 import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
+import { ApiError } from "@/types/api";
 
 import { availableChartKinds, chartEncodingChips, planChart, withChartKind } from "./ask-chart-spec";
 import {
@@ -18,6 +19,7 @@ import {
   formatStepRailSummary,
   formatStepSubtitle,
   isNumericType,
+  isStudioBroken,
   readFullScreenPreference,
   stepExplanation,
   stepTitle,
@@ -86,11 +88,38 @@ describe("workspaceLabel", () => {
 });
 
 describe("status and seal control derivation", () => {
-  it("derives studio phase from checked and checking flags", () => {
+  it("derives studio phase from checked, checking, and broken file state", () => {
     expect(deriveStudioPhase({ checked: false, checking: false })).toBe("empty");
     expect(deriveStudioPhase({ checked: false, checking: true })).toBe("checking");
     expect(deriveStudioPhase({ checked: true, checking: true })).toBe("checking");
     expect(deriveStudioPhase({ checked: true, checking: false })).toBe("ready");
+    expect(deriveStudioPhase({ checked: false, checking: false, broken: true })).toBe("ready");
+  });
+
+  it("maps 409 DATASET_FILE_MISSING from progress to broken Needs-you state with composer reason", () => {
+    const progress409 = new ApiError(
+      409,
+      "DATASET_FILE_MISSING",
+      "The file of this dataset version is no longer in storage; upload it again.",
+    );
+
+    expect(isStudioBroken({ progressError: progress409 })).toBe(true);
+    expect(isStudioBroken({ progressError: progress409, checking: true })).toBe(false);
+    expect(isStudioBroken({ progressError: new ApiError(500, "INTERNAL_ERROR", "boom") })).toBe(false);
+    expect(isStudioBroken({ askErrorCode: "DATASET_FILE_MISSING" })).toBe(true);
+
+    const broken = isStudioBroken({ progressError: progress409 });
+    const phase = deriveStudioPhase({ checked: false, checking: false, broken });
+    expect(phase).toBe("ready");
+    expect(deriveStudioStatus({ phase, working: false, broken })).toEqual({
+      kind: "needs_you",
+      label: "Needs you",
+      pulse: true,
+    });
+    expect(deriveComposerReason({ phase, broken, canWrite: true })).toEqual({
+      text: "The dataset file is missing. Upload it again to keep asking.",
+      tone: "error",
+    });
   });
 
   it("derives header status pill with proper precedence", () => {

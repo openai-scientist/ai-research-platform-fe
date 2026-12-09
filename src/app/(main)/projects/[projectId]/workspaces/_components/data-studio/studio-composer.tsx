@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
 import { ArrowRight, ArrowUp, Square, Table2, X } from "lucide-react";
@@ -84,6 +84,7 @@ export function StudioComposer({
   running,
   reason,
   error,
+  editRequest,
   onClearContext,
   onErrorAction,
   onSubmit,
@@ -98,6 +99,7 @@ export function StudioComposer({
   running: boolean;
   reason: ComposerReason | null;
   error: StudioInlineError | null;
+  editRequest?: { id: number; text: string } | null;
   onClearContext: () => void;
   onErrorAction: (action: StudioErrorAction) => void;
   onSubmit: (question: string) => void;
@@ -105,6 +107,17 @@ export function StudioComposer({
 }) {
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!editRequest) return;
+    setDraft(editRequest.text);
+    const el = inputRef.current;
+    if (el) {
+      el.focus();
+      const end = editRequest.text.length;
+      el.setSelectionRange(end, end);
+    }
+  }, [editRequest]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure whenever the draft changes
   useLayoutEffect(() => {

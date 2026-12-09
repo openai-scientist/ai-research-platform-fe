@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useWorkspacesFileMissing } from "@/hooks/use-data-studio";
 import { useWorkspacesQuery } from "@/hooks/use-workspaces-query";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import {
@@ -30,7 +31,15 @@ import { CreateWorkspaceDialog } from "./create-workspace-dialog";
 import { useCanWrite } from "./use-can-write";
 import { workspaceUrl } from "./workspace-links";
 
-function WorkspaceCard({ projectId, workspace }: { projectId: string; workspace: ProjectWorkspace }) {
+function WorkspaceCard({
+  projectId,
+  workspace,
+  fileMissing,
+}: {
+  projectId: string;
+  workspace: ProjectWorkspace;
+  fileMissing: boolean;
+}) {
   const info = isWorkspaceKind(workspace.kind) ? WORKSPACE_KIND_INFO[workspace.kind] : null;
   return (
     <Link
@@ -38,7 +47,10 @@ function WorkspaceCard({ projectId, workspace }: { projectId: string; workspace:
       className="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-4 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
     >
       <div className="flex items-center justify-between gap-2">
-        <Badge variant="secondary">{info?.label ?? workspace.kind}</Badge>
+        <div className="flex items-center gap-1.5">
+          <Badge variant="secondary">{info?.label ?? workspace.kind}</Badge>
+          {fileMissing && <Badge variant="destructive">File missing</Badge>}
+        </div>
         <span className="text-muted-foreground text-xs">{info?.stage}</span>
       </div>
       <p className="truncate font-medium">{workspace.name}</p>
@@ -55,6 +67,7 @@ export function WorkspacesPage({ project }: { project: ProjectItem }) {
 
   const needle = filter.trim().toLowerCase();
   const all = query.data ?? [];
+  const fileMissingIds = useWorkspacesFileMissing(project.id, all);
   const shown = all.filter((item) => item.name.toLowerCase().includes(needle));
 
   return (
@@ -125,7 +138,12 @@ export function WorkspacesPage({ project }: { project: ProjectItem }) {
               </h2>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {items.map((item) => (
-                  <WorkspaceCard key={item.id} projectId={project.id} workspace={item} />
+                  <WorkspaceCard
+                    key={item.id}
+                    projectId={project.id}
+                    workspace={item}
+                    fileMissing={fileMissingIds.has(item.id)}
+                  />
                 ))}
               </div>
             </section>

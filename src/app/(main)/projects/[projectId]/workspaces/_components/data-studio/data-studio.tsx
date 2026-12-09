@@ -2,9 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import Link from "next/link";
+
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Check, X } from "lucide-react";
+import { AlertCircle, Check, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -13,6 +15,7 @@ import {
   dataHandoffKey,
   dataProgressKey,
   dataSchemaKey,
+  isDatasetFileMissingError,
   threadsKey,
   useDataHandoffQuery,
   useDataProgressQuery,
@@ -29,7 +32,13 @@ import { ApiError } from "@/types/api";
 
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./add-data-dialog";
 import { affectTheme } from "./affect-theme";
-import { describeStudioError, type StudioErrorAction, type StudioInlineError } from "./data-studio-errors";
+import {
+  datasetDetailHref,
+  datasetsListHref,
+  describeStudioError,
+  type StudioErrorAction,
+  type StudioInlineError,
+} from "./data-studio-errors";
 import { SealDialog } from "./seal-dialog";
 import { StepResult } from "./step-result";
 import { StudioComposer } from "./studio-composer";
@@ -44,6 +53,7 @@ import {
   deriveStudioPhase,
   deriveStudioStatus,
   formatSourceReadLabel,
+  isStudioBroken,
   stepTitle,
 } from "./studio-model";
 import { type PendingStep, ThreadRail } from "./thread-rail";
@@ -130,11 +140,12 @@ export function DataStudio({
   const queryClient = useQueryClient();
 
   const progress = useDataProgressQuery(projectId, workspace.id);
+  const progressBroken = isDatasetFileMissingError(progress.error);
   const checked = progress.data?.checked ?? false;
   const sealed = progress.data?.sealed ?? false;
 
-  const handoff = useDataHandoffQuery(projectId, workspace.id, checked);
-  const datasetInfo = useWorkspaceDatasetInfo(projectId, handoff.data, checked);
+  const handoff = useDataHandoffQuery(projectId, workspace.id, checked && !progressBroken);
+  const datasetInfo = useWorkspaceDatasetInfo(projectId, handoff.data, checked && !progressBroken);
   const threads = useThreadsQuery(projectId, workspace.id);
 
   // Dialog states
@@ -162,6 +173,7 @@ export function DataStudio({
   const [pending, setPending] = useState<PendingStep | null>(null);
   const [threadBusy, setThreadBusy] = useState(false);
   const [askError, setAskError] = useState<StudioInlineError | null>(null);
+  const [editRequest, setEditRequest] = useState<{ id: number; text: string } | null>(null);
   const askAbortRef = useRef<AbortController | null>(null);
 
   const threadList = threads.data ?? [];
@@ -184,17 +196,19 @@ export function DataStudio({
   const selectedChainItem = selectedStep ? (chainById.get(selectedStep.id) ?? null) : null;
 
   const isChecking = checkingSelection !== null;
-  const phase = deriveStudioPhase({ checked, checking: isChecking });
-
-  const broken = useMemo(() => {
-    const codes = [
-      checksError?.code,
-      askError?.code,
-      handoff.error instanceof ApiError ? handoff.error.code : null,
-      schemaQuery.error instanceof ApiError ? schemaQuery.error.code : null,
-    ];
-    return codes.includes("DATASET_FILE_MISSING");
-  }, [checksError, askError, handoff.error, schemaQuery.error]);
+  const broken = useMemo(
+    () =>
+      isStudioBroken({
+        progressError: progress.error,
+        handoffError: handoff.error,
+        schemaError: schemaQuery.error,
+        checksErrorCode: checksError?.code,
+        askErrorCode: askError?.code,
+        checking: isChecking,
+      }),
+    [progress.error, handoff.error, schemaQuery.error, checksError?.code, askError?.code, isChecking],
+  );
+  const phase = deriveStudioPhase({ checked, checking: isChecking, broken });
 
   const status = deriveStudioStatus({ phase, working: pending !== null, broken });
   const sealControl = deriveSealControl({
@@ -552,7 +566,7 @@ export function DataStudio({
                 </div>
               )}
 
-              {selectedStep && selectedChainItem ? (
+              {selectedStep && selectedChainItem && (
                 <StepResult
                   key={selectedStep.id}
                   step={selectedStep}
@@ -564,7 +578,39 @@ export function DataStudio({
                   askDisabled={broken || pending !== null}
                   onAskSuggestion={(suggestion) => void ask(suggestion, { parentId: selectedStep.id })}
                 />
-              ) : (
+              )}
+              {(!selectedStep || !selectedChainItem) && broken && (
+                <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 py-8 text-center">
+                  <span className="grid size-10 place-items-center rounded-full bg-destructive/10 text-destructive ring-1 ring-destructive/30">
+                    <AlertCircle className="size-5" aria-hidden="true" />
+                  </span>
+                  <b className="font-semibold text-base text-foreground">File missing</b>
+                  <p className="max-w-md text-muted-foreground text-xs leading-relaxed">
+                    {progress.error instanceof ApiError && progress.error.message
+                      ? progress.error.message
+                      : "The file of this dataset version is no longer in storage; upload it again."}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button asChild size="sm" variant="destructive">
+                      <Link
+                        href={
+                          datasetInfo.data?.datasetId
+                            ? datasetDetailHref(projectId, datasetInfo.data.datasetId)
+                            : datasetsListHref(projectId)
+                        }
+                      >
+                        Upload again
+                      </Link>
+                    </Button>
+                    {canWrite && (
+                      <Button type="button" size="sm" variant="outline" onClick={() => openAddData("library")}>
+                        Change data
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {(!selectedStep || !selectedChainItem) && !broken && (
                 <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 py-8 text-center">
                   <b className="font-semibold text-base text-foreground">Ask about {activeDatasetName}</b>
                   <p className="max-w-sm text-muted-foreground text-xs leading-relaxed">
@@ -656,6 +702,10 @@ export function DataStudio({
           }}
           onSelectStep={openStep}
           onRetryStep={(failedStep) => void ask(failedStep.question, { parentId: failedStep.parent_step_id })}
+          onEditStep={(failedStep) => {
+            setSelectedStepId(failedStep.parent_step_id);
+            setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: failedStep.question }));
+          }}
           composer={
             <StudioComposer
               datasetLabel={activeDatasetName}
@@ -667,6 +717,7 @@ export function DataStudio({
               running={pending !== null}
               reason={composerReason}
               error={askError}
+              editRequest={editRequest}
               onClearContext={() => setSelectedStepId(null)}
               onErrorAction={(action) => handleErrorAction(action, "ask")}
               onSubmit={(question) => void ask(question)}
