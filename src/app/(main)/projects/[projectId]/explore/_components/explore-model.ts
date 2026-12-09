@@ -8,7 +8,6 @@ import {
   isNumericType,
 } from "../../workspaces/_components/data-studio/studio-model";
 import { encodedField } from "./ask-chart-spec";
-import { relativeTime } from "./rail-model";
 import { buildStepTree, type ColumnMark, goalText, type StepNode } from "./thread-tree";
 
 export const MIN_EXPLORE_SOURCES = 1;
@@ -29,6 +28,9 @@ export interface ResolvedThreadSource {
 export interface PendingExploreStep {
   parentId: string | null;
   question: string;
+  requestId: string;
+  startedAtMs: number;
+  stopping?: boolean;
 }
 
 export interface ExploreLoadConfirmation {
@@ -774,6 +776,26 @@ export function filterExploreSessions<T extends Pick<ExploreSession, "title" | "
     const firstQ = session.first_question?.trim().toLowerCase();
     return Boolean(firstQ?.includes(needle));
   });
+}
+
+const RELATIVE = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 31_536_000],
+  ["month", 2_592_000],
+  ["week", 604_800],
+  ["day", 86_400],
+  ["hour", 3_600],
+  ["minute", 60],
+];
+
+/** "5 minutes ago", "yesterday", "just now"; empty when the date cannot be read. */
+export function relativeTime(iso: string, now: number = Date.now()): string {
+  const seconds = (new Date(iso).getTime() - now) / 1000;
+  if (Number.isNaN(seconds)) return "";
+  for (const [unit, size] of RELATIVE_UNITS) {
+    if (Math.abs(seconds) >= size) return RELATIVE.format(Math.round(seconds / size), unit);
+  }
+  return "just now";
 }
 
 /** Compact metadata line for each row in the Sessions popover: relative time + `n questions`. */

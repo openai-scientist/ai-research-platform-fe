@@ -12,16 +12,20 @@ import {
 } from "react";
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { Upload } from "lucide-react";
+import { Database, PanelRight, Table2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import {
   exploreKeys,
+  useExploreSessionDataQuery,
   useExploreSessionQuery,
   useExploreSessionsQuery,
   useExploreSourcesQuery,
@@ -52,7 +56,9 @@ import {
 import { useCanWrite } from "../../workspaces/_components/use-can-write";
 import { ExploreAccessDenied } from "./explore-access-denied";
 import { describeExploreAskError, isRecoverableAskDrop, recoverAskAfterDrop } from "./explore-ask-recovery";
+import { type ExploreAskFailure, ExploreChat, type ExploreStoppedTurn } from "./explore-chat";
 import { ExploreComposer } from "./explore-composer";
+import { ExploreDetailPanel } from "./explore-detail-panel";
 import { type EntryChatTurn, ExploreEntryView } from "./explore-entry-view";
 import {
   createConnectionIngestJob,
@@ -63,7 +69,6 @@ import {
   resolveIngestSessionCapacity,
   transitionIngestJob,
 } from "./explore-ingest";
-import { type ExploreAskFailure, ExploreLeftPane } from "./explore-left-pane";
 import {
   buildExploreStarterQuestions,
   buildFollowUpSuggestions,
@@ -72,30 +77,52 @@ import {
   type ExploreLoadConfirmation,
   formatExploreContextLabel,
   formatLoadedConfirmation,
+  formatSessionHeaderLabel,
   isExploreAccessDenied,
   type PendingExploreStep,
-  resolveExploreLayoutState,
   resolveThreadSources,
+  sessionLabel,
   stepTitle,
   toggleSourceSelection,
 } from "./explore-model";
-import { ExploreSessionControls } from "./explore-session-controls";
 import {
-  clampExploreSplitRatio,
-  EXPLORE_LEFT_MAX_RATIO,
-  EXPLORE_LEFT_MIN_RATIO,
-  EXPLORE_SPLIT_DEFAULT_RATIO,
-  readStoredSplitRatio,
-  toExploreSplitCssWidth,
-  writeStoredSplitRatio,
-} from "./explore-split";
+  clampExplorePanelWidth,
+  closeExplorePanel,
+  EXPLORE_PANEL_DEFAULT_PX,
+  EXPLORE_PANEL_MIN_PX,
+  type ExplorePanelState,
+  type ExplorePanelTab,
+  INITIAL_EXPLORE_PANEL_STATE,
+  openDataPanel,
+  openResultPanel,
+  openSourcesPanel,
+  readStoredPanelWidth,
+  setPanelTab,
+  writeStoredPanelWidth,
+} from "./explore-panel";
+import { ExploreSessionControls } from "./explore-session-controls";
+import { cancelAskWithFallback, generateAskRequestId, isAskCancelledError } from "./explore-timer";
 import { stripExploreBootstrapQuery } from "./explore-url";
-import { ExploreViewerPane, type ViewerTabItem } from "./explore-viewer-pane";
 import { canFollowUpStep } from "./thread-tree";
 
 import "./explore.css";
 
 export { ExploreAccessDenied };
+
+function useIsBelowMd(): boolean {
+  const [belowMd, setBelowMd] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 767px)");
+    const update = () => setBelowMd(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  return belowMd;
+}
 
 export function ExploreStudioSkeleton() {
   return (
@@ -108,21 +135,18 @@ export function ExploreStudioSkeleton() {
         <Skeleton className="size-12 rounded-2xl" />
         <Skeleton className="h-6 w-44" />
         <Skeleton className="h-4 w-72" />
-        <Skeleton className="mt-4 h-24 w-full max-w-[620px] rounded-2xl" />
+        <Skeleton className="mt-4 h-24 w-full max-w-[680px] rounded-2xl" />
       </div>
     </div>
   );
 }
 
 /**
- * Project Explore page: one session = one conversation.
- * - Quiet corner session controls: truncated session title (tooltip with time), 'Sessions' popover, and '+' New session
- * - Entry state (no data loaded): centred empty prompt + centred bottom composer with inline table previews
- * - Loaded state (two-pane layout):
- *   - LEFT pane (~half width): corner session controls, collapsible `WORKSPACE` tree, starter questions (before first
- *     question), unified conversation chain with inline `WorkingNode` loading state and branches, and floating composer.
- *   - RIGHT pane (~half width): closable viewer tabs for opened charts/results (`StepResult`) and source tables,
- *     or one quiet line ("Select a table or a chart to open it here") when empty.
+ * Julius-style Project Explore page: one session = one conversation.
+ * - Top bar: current session title top-left, Data/Sources panel triggers + corner History popover & '+' top-right
+ * - Empty session: centred entry with composer, loaded source chips, and starter questions
+ * - Active session: centred conversation stream (max ~760px) when no panel is open; narrows cleanly to the left
+ *   when the resizable right panel (Result / Data / Sources) opens (full-screen Sheet below md)
  */
 export function ExploreStudio({
   project,
@@ -140,6 +164,7 @@ export function ExploreStudio({
   const accessDeniedByContext = access.context?.permissions.can_read_raw_datasets === false;
   const canReadDatasets = !accessDeniedByContext;
   const canAsk = canWrite && canReadDatasets;
+  const isBelowMd = useIsBelowMd();
 
   const sourcesQuery = useExploreSourcesQuery(projectId, canReadDatasets);
   const sessionsQuery = useExploreSessionsQuery(projectId, canReadDatasets);
@@ -147,7 +172,7 @@ export function ExploreStudio({
   const sources = sourcesQuery.data ?? [];
   const sessionList = sessionsQuery.data ?? [];
 
-  // Draft session mode is active only when arriving via ?version=<id> before the session is persisted.
+  // Draft session mode is active only when arriving via ?load=<id> before the session is persisted.
   const [creatingNewSession, setCreatingNewSession] = useState<boolean>(() => Boolean(initialVersionId));
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [draftVersionIds, setDraftVersionIds] = useState<string[]>(() => (initialVersionId ? [initialVersionId] : []));
@@ -157,7 +182,7 @@ export function ExploreStudio({
     setDraftCreatedAt((current) => current || new Date().toISOString());
   }, []);
 
-  // Pick the most recent session automatically on initial load unless starting a draft ?version session.
+  // Pick the most recent session automatically on initial load unless starting a draft ?load session.
   useEffect(() => {
     if (creatingNewSession) return;
     if (sessionId === null && sessionList.length > 0) {
@@ -191,18 +216,34 @@ export function ExploreStudio({
     };
   }, [activeSessionId, sessionDetailQuery.data?.steps]);
 
-  const datasetAccessDenied = isExploreAccessDenied({
-    canReadRawDatasets: access.context?.permissions.can_read_raw_datasets,
-    errors: [sourcesQuery.error, sessionsQuery.error, sessionDetailQuery.error],
-  });
-
   const activeVersionIds = useMemo(
     () => (currentSession ? currentSession.dataset_version_ids : draftVersionIds),
     [currentSession, draftVersionIds],
   );
+  const hasLoadedData = activeVersionIds.length > 0;
 
-  const layoutState = resolveExploreLayoutState(activeVersionIds);
-  const hasLoadedData = layoutState === "loaded";
+  // Right detail panel state (Result / Data / Sources) + persisted resizable width
+  const [panel, setPanel] = useState<ExplorePanelState>(INITIAL_EXPLORE_PANEL_STATE);
+  const [panelWidth, setPanelWidth] = useState<number>(EXPLORE_PANEL_DEFAULT_PX);
+  const workspaceContainerRef = useRef<HTMLDivElement>(null);
+  const panelWidthRef = useRef<number>(EXPLORE_PANEL_DEFAULT_PX);
+  panelWidthRef.current = panelWidth;
+
+  useEffect(() => {
+    const containerWidth = workspaceContainerRef.current?.getBoundingClientRect().width;
+    setPanelWidth(readStoredPanelWidth(undefined, containerWidth));
+  }, []);
+
+  const sessionDataQuery = useExploreSessionDataQuery(
+    projectId,
+    activeSessionId,
+    canReadDatasets && Boolean(activeSessionId) && hasLoadedData && panel.open,
+  );
+
+  const datasetAccessDenied = isExploreAccessDenied({
+    canReadRawDatasets: access.context?.permissions.can_read_raw_datasets,
+    errors: [sourcesQuery.error, sessionsQuery.error, sessionDetailQuery.error, sessionDataQuery.error],
+  });
 
   // Enrich column names from the project datasets library because GET /explore/sources returns column counts only.
   const datasetsQuery = useDatasetsQuery(
@@ -297,17 +338,14 @@ export function ExploreStudio({
     return list;
   }, [starterInputs]);
 
-  // Right-pane closable tabs (steps + source tables), follow-up context, pending ask, and mobile Sheet
-  const [viewerTabs, setViewerTabs] = useState<ViewerTabItem[]>([]);
-  const [activeTab, setActiveTab] = useState<ViewerTabItem | null>(null);
-  const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
+  // Follow-up context (`parent_step_id`), pending ask, stopped turn, ingest jobs, and composer focus
+  const [followUpStepId, setFollowUpStepId] = useState<string | null>(null);
   const [followHidden, setFollowHidden] = useState(false);
   const [ideasOpen, setIdeasOpen] = useState(false);
   const [pending, setPending] = useState<PendingExploreStep | null>(null);
+  const [stoppedTurn, setStoppedTurn] = useState<ExploreStoppedTurn | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyVersionId, setBusyVersionId] = useState<string | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [mobileViewerOpen, setMobileViewerOpen] = useState(false);
   const [entryTurns, setEntryTurns] = useState<EntryChatTurn[]>([]);
   const [loadConfirmations, setLoadConfirmations] = useState<ExploreLoadConfirmation[]>([]);
   const [ingestJobs, setIngestJobs] = useState<ExploreIngestJob[]>([]);
@@ -316,10 +354,17 @@ export function ExploreStudio({
   const [askError, setAskError] = useState<StudioInlineError | null>(null);
   const [askFailure, setAskFailure] = useState<ExploreAskFailure | null>(null);
   const [editRequest, setEditRequest] = useState<{ id: number; text: string } | null>(null);
-  const [splitRatio, setSplitRatio] = useState<number>(EXPLORE_SPLIT_DEFAULT_RATIO);
-  const splitContainerRef = useRef<HTMLDivElement>(null);
-  const splitRatioRef = useRef<number>(EXPLORE_SPLIT_DEFAULT_RATIO);
+  const [composerFocusToken, setComposerFocusToken] = useState(0);
+
   const askAbortRef = useRef<AbortController | null>(null);
+  const cancelRequestedRef = useRef(false);
+  const cancelFallbackTimerRef = useRef<number | null>(null);
+  const activeAskRef = useRef<{
+    sessionId: string | null;
+    requestId: string;
+    question: string;
+    parentId: string | null;
+  } | null>(null);
   const ingestAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const turnSeqRef = useRef(0);
@@ -329,16 +374,17 @@ export function ExploreStudio({
 
   activeSessionIdRef.current = activeSessionId;
   activeVersionIdsRef.current = activeVersionIds;
-  splitRatioRef.current = splitRatio;
 
-  useEffect(() => {
-    const stored = readStoredSplitRatio();
-    setSplitRatio(stored);
+  const clearCancelFallbackTimer = useCallback(() => {
+    if (cancelFallbackTimerRef.current !== null) {
+      window.clearTimeout(cancelFallbackTimerRef.current);
+      cancelFallbackTimerRef.current = null;
+    }
   }, []);
 
-  const handleResizePointerDown = useCallback((event: ReactPointerEvent<HTMLHRElement>) => {
+  const handlePanelResizePointerDown = useCallback((event: ReactPointerEvent<HTMLHRElement>) => {
     if (event.button !== 0) return;
-    const container = splitContainerRef.current;
+    const container = workspaceContainerRef.current;
     if (!container) return;
     event.preventDefault();
     const target = event.currentTarget;
@@ -347,9 +393,10 @@ export function ExploreStudio({
     const updateFromClientX = (clientX: number) => {
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0) return;
-      const next = clampExploreSplitRatio((clientX - rect.left) / rect.width, rect.width);
-      splitRatioRef.current = next;
-      setSplitRatio(next);
+      const desired = rect.right - clientX;
+      const next = clampExplorePanelWidth(desired, rect.width);
+      panelWidthRef.current = next;
+      setPanelWidth(next);
     };
 
     const onPointerMove = (moveEvent: PointerEvent) => {
@@ -359,7 +406,8 @@ export function ExploreStudio({
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerEnd);
       window.removeEventListener("pointercancel", onPointerEnd);
-      writeStoredSplitRatio(splitRatioRef.current);
+      const rect = container.getBoundingClientRect();
+      writeStoredPanelWidth(panelWidthRef.current, undefined, rect.width);
     };
 
     window.addEventListener("pointermove", onPointerMove);
@@ -367,28 +415,29 @@ export function ExploreStudio({
     window.addEventListener("pointercancel", onPointerEnd);
   }, []);
 
-  const handleResizeReset = useCallback(() => {
-    const reset = writeStoredSplitRatio(EXPLORE_SPLIT_DEFAULT_RATIO);
-    setSplitRatio(reset);
+  const handlePanelResizeReset = useCallback(() => {
+    const containerWidth = workspaceContainerRef.current?.getBoundingClientRect().width;
+    const reset = writeStoredPanelWidth(EXPLORE_PANEL_DEFAULT_PX, undefined, containerWidth);
+    setPanelWidth(reset);
   }, []);
 
-  const handleResizeKeyDown = useCallback((event: ReactKeyboardEvent<HTMLHRElement>) => {
-    const containerWidth = splitContainerRef.current?.getBoundingClientRect().width;
+  const handlePanelResizeKeyDown = useCallback((event: ReactKeyboardEvent<HTMLHRElement>) => {
+    const containerWidth = workspaceContainerRef.current?.getBoundingClientRect().width;
     let next: number | null = null;
     if (event.key === "ArrowLeft") {
-      next = clampExploreSplitRatio(splitRatioRef.current - 0.03, containerWidth);
+      next = clampExplorePanelWidth(panelWidthRef.current + 32, containerWidth);
     } else if (event.key === "ArrowRight") {
-      next = clampExploreSplitRatio(splitRatioRef.current + 0.03, containerWidth);
+      next = clampExplorePanelWidth(panelWidthRef.current - 32, containerWidth);
     } else if (event.key === "Home") {
-      next = clampExploreSplitRatio(EXPLORE_LEFT_MIN_RATIO, containerWidth);
+      next = clampExplorePanelWidth(EXPLORE_PANEL_MIN_PX, containerWidth);
     } else if (event.key === "End") {
-      next = clampExploreSplitRatio(EXPLORE_LEFT_MAX_RATIO, containerWidth);
+      next = clampExplorePanelWidth(containerWidth ?? 900, containerWidth);
     } else if (event.key === "Enter" || event.key === "0") {
-      next = EXPLORE_SPLIT_DEFAULT_RATIO;
+      next = clampExplorePanelWidth(EXPLORE_PANEL_DEFAULT_PX, containerWidth);
     }
     if (next === null) return;
     event.preventDefault();
-    setSplitRatio(writeStoredSplitRatio(next));
+    setPanelWidth(writeStoredPanelWidth(next, undefined, containerWidth));
   }, []);
 
   const fileTypes = useDatasetFileTypes(projectId);
@@ -400,10 +449,11 @@ export function ExploreStudio({
     const controller = new AbortController();
     ingestAbortRef.current = controller;
     return () => {
+      clearCancelFallbackTimer();
       askAbortRef.current?.abort();
       controller.abort();
     };
-  }, []);
+  }, [clearCancelFallbackTimer]);
 
   // One-shot ?load=<version_id> bootstrap: strip the query param immediately and create a new session with that version.
   useEffect(() => {
@@ -457,103 +507,75 @@ export function ExploreStudio({
     };
   }, [access.context, canAsk, initialVersionId, projectId, queryClient]);
 
-  useEffect(() => {
-    if (!hasLoadedData) {
-      setMobileViewerOpen(false);
-    }
-  }, [hasLoadedData]);
-
-  // Auto-open the latest answered step in the right viewer once when opening an existing session with steps.
-  const autoOpenedSessionRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!activeSessionId || autoOpenedSessionRef.current === activeSessionId) return;
-    if (stepsLoading) return;
-
-    autoOpenedSessionRef.current = activeSessionId;
-    const latestOk = [...sessionSteps].reverse().find((step) => canFollowUpStep(step)) ?? null;
-    if (latestOk) {
-      const tab: ViewerTabItem = { kind: "step", id: latestOk.id };
-      setViewerTabs([tab]);
-      setActiveTab(tab);
-      setSelectedStepId(latestOk.id);
-    }
-  }, [activeSessionId, sessionSteps, stepsLoading]);
-
-  const selectedStep = useMemo(() => {
-    if (!selectedStepId) return null;
-    const found = stepsById.get(selectedStepId) ?? null;
+  const followUpStep = useMemo(() => {
+    if (!followUpStepId) return null;
+    const found = stepsById.get(followUpStepId) ?? null;
     return canFollowUpStep(found) ? found : null;
-  }, [selectedStepId, stepsById]);
-  const selectedChainItem = selectedStep ? (chainById.get(selectedStep.id) ?? null) : null;
+  }, [followUpStepId, stepsById]);
+  const followUpChainItem = followUpStep ? (chainById.get(followUpStep.id) ?? null) : null;
 
-  const resetSessionView = useCallback((nextSessionId: string | null, startNewSession = false) => {
-    setCreatingNewSession(startNewSession);
-    setSessionId(nextSessionId);
-    setViewerTabs([]);
-    setActiveTab(null);
-    setSelectedStepId(null);
-    setFollowHidden(false);
-    setIdeasOpen(false);
-    setAskError(null);
-    setAskFailure(null);
-    setEntryTurns([]);
-    setLoadConfirmations([]);
-    setIngestJobs([]);
-    autoOpenedSessionRef.current = null;
-    if (startNewSession) {
-      setDraftVersionIds([]);
-      setDraftCreatedAt(new Date().toISOString());
-    }
-  }, []);
+  const panelStep = useMemo(() => {
+    if (!panel.stepId) return null;
+    const found = stepsById.get(panel.stepId) ?? null;
+    return canFollowUpStep(found) ? found : null;
+  }, [panel.stepId, stepsById]);
+  const panelChainItem = panelStep ? (chainById.get(panelStep.id) ?? null) : null;
 
-  const openStepTab = useCallback((step: ExploreStep) => {
-    if (!canFollowUpStep(step)) return;
-    const nextTab: ViewerTabItem = { kind: "step", id: step.id };
-    setSelectedStepId(step.id);
-    setFollowHidden(false);
-    setIdeasOpen(false);
-    setActiveTab(nextTab);
-    setViewerTabs((current) =>
-      current.some((item) => item.kind === "step" && item.id === step.id) ? current : [...current, nextTab],
-    );
-    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
-      setMobileViewerOpen(true);
-    }
-  }, []);
-
-  const openTableTab = useCallback((versionId: string) => {
-    const nextTab: ViewerTabItem = { kind: "table", id: versionId };
-    setActiveTab(nextTab);
-    setViewerTabs((current) =>
-      current.some((item) => item.kind === "table" && item.id === versionId) ? current : [...current, nextTab],
-    );
-    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
-      setMobileViewerOpen(true);
-    }
-  }, []);
-
-  const selectViewerTab = useCallback((tab: ViewerTabItem) => {
-    setActiveTab(tab);
-    if (tab.kind === "step") {
-      setSelectedStepId(tab.id);
+  const resetSessionView = useCallback(
+    (nextSessionId: string | null, startNewSession = false) => {
+      clearCancelFallbackTimer();
+      askAbortRef.current?.abort();
+      cancelRequestedRef.current = false;
+      activeAskRef.current = null;
+      setCreatingNewSession(startNewSession);
+      setSessionId(nextSessionId);
+      setPanel(INITIAL_EXPLORE_PANEL_STATE);
+      setFollowUpStepId(null);
       setFollowHidden(false);
-    }
+      setIdeasOpen(false);
+      setPending(null);
+      setStoppedTurn(null);
+      setAskError(null);
+      setAskFailure(null);
+      setEntryTurns([]);
+      setLoadConfirmations([]);
+      setIngestJobs([]);
+      if (startNewSession) {
+        setDraftVersionIds([]);
+        setDraftCreatedAt(new Date().toISOString());
+      }
+    },
+    [clearCancelFallbackTimer],
+  );
+
+  const handleOpenStepResult = useCallback((step: ExploreStep) => {
+    if (!canFollowUpStep(step)) return;
+    setPanel((current) => openResultPanel(current, step.id));
   }, []);
 
-  const closeViewerTab = useCallback(
-    (tab: ViewerTabItem) => {
-      setViewerTabs((current) => {
-        const next = current.filter((item) => !(item.kind === tab.kind && item.id === tab.id));
-        if (activeTab?.kind === tab.kind && activeTab.id === tab.id) {
-          const fallback = next[next.length - 1] ?? null;
-          setActiveTab(fallback);
-          setSelectedStepId(fallback?.kind === "step" ? fallback.id : null);
-        }
-        return next;
-      });
-    },
-    [activeTab],
-  );
+  const handleAskAboutStep = useCallback((step: ExploreStep) => {
+    if (!canFollowUpStep(step)) return;
+    setFollowUpStepId(step.id);
+    setFollowHidden(false);
+    setIdeasOpen(false);
+    setComposerFocusToken((n) => n + 1);
+  }, []);
+
+  const handleOpenDataTab = useCallback((versionId?: string) => {
+    setPanel((current) => openDataPanel(current, versionId ?? null));
+  }, []);
+
+  const handleOpenSourcesTab = useCallback(() => {
+    setPanel((current) => openSourcesPanel(current));
+  }, []);
+
+  const handlePanelTabChange = useCallback((tab: ExplorePanelTab) => {
+    setPanel((current) => setPanelTab(current, tab));
+  }, []);
+
+  const handleClosePanel = useCallback(() => {
+    setPanel((current) => closeExplorePanel(current));
+  }, []);
 
   const errorDatasetId = useMemo(() => {
     const missingSource = activeSources.find(
@@ -568,13 +590,14 @@ export function ExploreStudio({
       const jobs: Promise<unknown>[] = [queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) })];
       if (sid) {
         jobs.push(queryClient.invalidateQueries({ queryKey: exploreKeys.session(projectId, sid) }));
+        jobs.push(queryClient.invalidateQueries({ queryKey: exploreKeys.sessionData(projectId, sid) }));
       }
       await Promise.all(jobs);
     },
     [projectId, queryClient],
   );
 
-  /** Creates a new empty session and opens its entry state. */
+  /** Creates a new empty session and opens its centred entry state. */
   const handleCreateNewSession = async () => {
     if (!canAsk) return;
     setAskError(null);
@@ -685,7 +708,9 @@ export function ExploreStudio({
   const handleRemoveVersion = async (source: ExploreSource) => {
     if (!canAsk || !activeVersionIds.includes(source.version_id)) return;
     const nextIds = activeVersionIds.filter((id) => id !== source.version_id);
-    closeViewerTab({ kind: "table", id: source.version_id });
+    if (panel.dataVersionId === source.version_id) {
+      setPanel((current) => ({ ...current, dataVersionId: null }));
+    }
     await updateSessionVersionIds(nextIds, { versionId: source.version_id });
   };
 
@@ -963,19 +988,27 @@ export function ExploreStudio({
     const trimmed = question.trim();
     if (!trimmed || !canAsk || activeVersionIds.length === 0) return;
 
+    clearCancelFallbackTimer();
     askAbortRef.current?.abort();
     const controller = new AbortController();
     askAbortRef.current = controller;
+    cancelRequestedRef.current = false;
 
-    const parentId = options && "parentId" in options ? (options.parentId ?? null) : (selectedStep?.id ?? null);
+    const parentId = options && "parentId" in options ? (options.parentId ?? null) : (followUpStep?.id ?? null);
+    const requestId = generateAskRequestId();
+    const startedAtMs = Date.now();
     const knownStepIds = new Set(sessionSteps.map((s) => s.id));
-    setPending({ parentId, question: trimmed });
+
+    let sid = activeSessionId;
+    activeAskRef.current = { sessionId: sid, requestId, question: trimmed, parentId };
+    setPending({ parentId, question: trimmed, requestId, startedAtMs, stopping: false });
+    setStoppedTurn(null);
     setAskError(null);
     setAskFailure(null);
     setFollowHidden(true);
     setIdeasOpen(false);
+    setEntryTurns([]);
 
-    let sid = activeSessionId;
     try {
       if (!sid) {
         const createdSession = (
@@ -985,6 +1018,9 @@ export function ExploreStudio({
         ).data;
         if (controller.signal.aborted) return;
         sid = createdSession.id;
+        if (activeAskRef.current) {
+          activeAskRef.current.sessionId = sid;
+        }
         queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
           createdSession,
           ...(prev ?? []).filter((s) => s.id !== createdSession.id),
@@ -999,16 +1035,31 @@ export function ExploreStudio({
       }
 
       const step = (
-        await fetchExplore.ask(projectId, sid, { question: trimmed, parent_step_id: parentId }, controller.signal)
+        await fetchExplore.ask(
+          projectId,
+          sid,
+          { question: trimmed, parent_step_id: parentId, request_id: requestId },
+          controller.signal,
+        )
       ).data;
       if (controller.signal.aborted) return;
 
       await invalidateExploreCaches(sid);
 
+      // Keep the panel closed by default so the answer sits in the centred column; if the panel
+      // is already open on Result, update it to the freshly answered step.
       if (canFollowUpStep(step)) {
-        openStepTab(step);
+        setPanel((current) => (current.open && current.tab === "result" ? openResultPanel(current, step.id) : current));
       }
     } catch (error) {
+      if (isAskCancelledError(error) || (controller.signal.aborted && cancelRequestedRef.current)) {
+        setStoppedTurn({ question: trimmed, parentId });
+        if (sid) {
+          void invalidateExploreCaches(sid);
+        }
+        return;
+      }
+
       if (controller.signal.aborted) return;
 
       // On timeout / proxy / network drop, refetch the session first: the backend often completes
@@ -1022,7 +1073,12 @@ export function ExploreStudio({
           parentStepId: parentId,
           signal: controller.signal,
         });
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) {
+          if (cancelRequestedRef.current) {
+            setStoppedTurn({ question: trimmed, parentId });
+          }
+          return;
+        }
         if (recovered) {
           queryClient.setQueryData<ExploreSessionDetail>(
             exploreKeys.session(projectId, targetSessionId),
@@ -1030,7 +1086,9 @@ export function ExploreStudio({
           );
           await invalidateExploreCaches(targetSessionId);
           if (canFollowUpStep(recovered.step)) {
-            openStepTab(recovered.step);
+            setPanel((current) =>
+              current.open && current.tab === "result" ? openResultPanel(current, recovered.step.id) : current,
+            );
           }
           return;
         }
@@ -1046,14 +1104,45 @@ export function ExploreStudio({
         }),
       });
     } finally {
+      clearCancelFallbackTimer();
+      activeAskRef.current = null;
       setPending(null);
     }
   };
 
   const stopAsk = () => {
-    askAbortRef.current?.abort();
-    setPending(null);
-    void invalidateExploreCaches(activeSessionId);
+    const active = activeAskRef.current;
+    if (!active || !pending) return;
+
+    cancelRequestedRef.current = true;
+    setPending((current) => (current ? { ...current, stopping: true } : current));
+
+    if (!active.sessionId) {
+      askAbortRef.current?.abort();
+      setStoppedTurn({ question: active.question, parentId: active.parentId });
+      setPending(null);
+      return;
+    }
+
+    const targetSessionId = active.sessionId;
+    const targetRequestId = active.requestId;
+
+    void cancelAskWithFallback({
+      cancelRequest: async () => (await fetchExplore.cancelAsk(projectId, targetSessionId, targetRequestId)).data,
+      abortClient: () => {
+        askAbortRef.current?.abort();
+      },
+    }).then((outcome) => {
+      if (outcome === "server_cancelled") {
+        // Safety net: if the backend accepted cancel but the in-flight /ask socket lingers, abort client-side.
+        clearCancelFallbackTimer();
+        cancelFallbackTimerRef.current = window.setTimeout(() => {
+          if (activeAskRef.current?.requestId === targetRequestId) {
+            askAbortRef.current?.abort();
+          }
+        }, 2500);
+      }
+    });
   };
 
   const handleErrorAction = (action: StudioErrorAction) => {
@@ -1061,9 +1150,9 @@ export function ExploreStudio({
     setAskError(null);
     setAskFailure(null);
     if (action.kind === "choose_data") {
-      setPickerOpen(true);
+      handleOpenSourcesTab();
     } else if (action.kind === "clear_parent") {
-      setSelectedStepId(null);
+      setFollowUpStepId(null);
     } else if (action.kind === "retry") {
       if (action.label === "Try again" && failedAsk?.question) {
         void ask(failedAsk.question, { parentId: failedAsk.parentId });
@@ -1071,6 +1160,9 @@ export function ExploreStudio({
       }
       void queryClient.invalidateQueries({ queryKey: exploreKeys.sources(projectId) });
       void queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
+      if (activeSessionId) {
+        void queryClient.invalidateQueries({ queryKey: exploreKeys.sessionData(projectId, activeSessionId) });
+      }
     }
   };
 
@@ -1111,6 +1203,11 @@ export function ExploreStudio({
     [projectId, sourcesQuery.error],
   );
 
+  const sessionDataError = useMemo(
+    () => (sessionDataQuery.error ? describeStudioError(sessionDataQuery.error, { phase: "ask", projectId }) : null),
+    [projectId, sessionDataQuery.error],
+  );
+
   const loadedAskFailure: ExploreAskFailure | null =
     askFailure ?? (askError ? { question: null, parentId: null, error: askError } : null);
 
@@ -1118,9 +1215,9 @@ export function ExploreStudio({
 
   const entryComposerReason = deriveExploreComposerReason({
     canAsk,
-    selectedCount: 1,
-    hasUnreadableSelected: false,
-    hasMultiSealedSelected: false,
+    selectedCount: hasLoadedData ? activeVersionIds.length : 1,
+    hasUnreadableSelected: hasLoadedData ? hasUnreadableSelected : false,
+    hasMultiSealedSelected: hasLoadedData ? hasMultiSealedSelected : false,
     formulatorUnavailable,
   });
 
@@ -1132,16 +1229,26 @@ export function ExploreStudio({
     formulatorUnavailable,
   });
 
-  const contextLabel = formatExploreContextLabel(activeSources, selectedStep ? stepTitle(selectedStep) : null);
+  const contextLabel = formatExploreContextLabel(activeSources, followUpStep ? stepTitle(followUpStep) : null);
   const starterQuestions = useMemo(() => buildExploreStarterQuestions(starterInputs), [starterInputs]);
   const followUpSuggestions = useMemo(
-    () => (selectedStep ? buildFollowUpSuggestions(selectedStep, schemaColumns) : starterQuestions),
-    [selectedStep, schemaColumns, starterQuestions],
+    () => (followUpStep ? buildFollowUpSuggestions(followUpStep, schemaColumns) : starterQuestions),
+    [followUpStep, schemaColumns, starterQuestions],
   );
   const showFollowUps =
-    pending === null && canAsk && !loadedComposerReason && (selectedStep ? !followHidden : ideasOpen);
+    pending === null && canAsk && !loadedComposerReason && (followUpStep ? !followHidden : ideasOpen);
 
-  const focusedTableVersionId = activeTab?.kind === "table" ? activeTab.id : null;
+  const showConversation =
+    hasLoadedData &&
+    (sessionSteps.length > 0 || pending !== null || stoppedTurn !== null || loadedAskFailure !== null || stepsLoading);
+
+  const headerTitle = sessionLabel(currentSession, sessionSteps[0]?.question ?? null);
+  const headerTooltip = formatSessionHeaderLabel(
+    currentSession,
+    draftCreatedAt,
+    undefined,
+    sessionSteps[0]?.question ?? null,
+  );
 
   if (datasetAccessDenied) {
     return <ExploreAccessDenied />;
@@ -1151,41 +1258,44 @@ export function ExploreStudio({
     return <ExploreStudioSkeleton />;
   }
 
-  const viewerPane = (
-    <ExploreViewerPane
+  const detailPanel = (
+    <ExploreDetailPanel
       projectId={projectId}
-      tabs={viewerTabs}
-      activeTab={activeTab}
-      stepsById={stepsById}
-      chainById={chainById}
-      sourcesByVersion={sourcesByVersion}
-      columnsByVersion={columnsByVersion}
+      activeTab={panel.tab}
+      onTabChange={handlePanelTabChange}
+      onClose={handleClosePanel}
+      step={panelStep}
+      chainItem={panelChainItem}
       schemaColumns={schemaColumns}
+      sessionData={sessionDataQuery.data}
+      sessionDataLoading={sessionDataQuery.isPending}
+      sessionDataError={sessionDataError}
+      selectedDataVersionId={panel.dataVersionId}
+      onSelectDataVersionId={(versionId) => setPanel((current) => ({ ...current, dataVersionId: versionId }))}
+      sources={sources}
+      sourcesByVersion={sourcesByVersion}
+      sourcesLoading={sourcesQuery.isPending}
       sourcesError={sourcesError}
+      loadedVersionIds={activeVersionIds}
+      columnsByVersion={columnsByVersion}
+      ingestJobs={ingestJobs}
       canAsk={canAsk}
+      canUploadFiles={canUploadFiles}
+      acceptedTypesLabel={acceptedTypesLabel}
+      busyVersionId={busyVersionId}
+      busy={busy}
       askDisabled={pending !== null || Boolean(loadedComposerReason)}
-      onSelectTab={selectViewerTab}
-      onCloseTab={closeViewerTab}
       onErrorAction={handleErrorAction}
       onAskQuestion={(question, parentStepId) => {
-        setMobileViewerOpen(false);
+        if (isBelowMd) handleClosePanel();
         void ask(question, { parentId: parentStepId });
       }}
-    />
-  );
-
-  const sessionControls = (
-    <ExploreSessionControls
-      sessions={sessionList}
-      currentSession={currentSession}
-      currentFirstQuestion={sessionSteps[0]?.question ?? null}
-      draftCreatedAt={draftCreatedAt}
-      canAsk={canAsk}
-      busy={busy || pending !== null}
-      onSelectSession={(nextId) => resetSessionView(nextId, false)}
-      onNewSession={() => void handleCreateNewSession()}
-      onRenameSession={handleRenameSession}
-      onDeleteSession={handleDeleteSession}
+      onLoadVersion={handleLoadVersion}
+      onRemoveVersion={handleRemoveVersion}
+      onUploadFile={canUploadFiles ? openFilePicker : undefined}
+      onImportFromConnection={canAsk ? openConnectionImport : undefined}
+      onRetryIngest={handleRetryIngest}
+      onDismissIngest={handleDismissIngest}
     />
   );
 
@@ -1212,175 +1322,257 @@ export function ExploreStudio({
         />
       )}
 
-      {!hasLoadedData ? (
-        <ExploreEntryView
-          projectId={projectId}
-          sources={sources}
-          sourcesLoading={sourcesQuery.isPending}
-          sourcesError={sourcesError}
-          loadedVersionIds={activeVersionIds}
-          columnsByVersion={columnsByVersion}
-          turns={entryTurns}
-          ingestJobs={ingestJobs}
-          canAsk={canAsk}
-          busyVersionId={busyVersionId}
-          busy={busy}
-          onErrorAction={handleErrorAction}
-          onShowDatasets={handleShowDatasets}
-          onCompareDatasets={handleCompareDatasets}
-          onWhatCanIAsk={handleWhatCanIAsk}
-          onUploadFile={canUploadFiles ? openFilePicker : undefined}
-          onImportFromConnection={canAsk ? openConnectionImport : undefined}
-          onRetryIngest={handleRetryIngest}
-          onDismissIngest={handleDismissIngest}
-          onLoadVersion={handleLoadVersion}
-          onRemoveVersion={handleRemoveVersion}
-          sessionControls={sessionControls}
-          composer={
-            <ExploreComposer
-              variant="entry"
+      {/* Julius-style top bar: session title top-left, Data/Sources panel triggers + corner History & '+' top-right */}
+      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background px-3 sm:px-4">
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <h1 className="min-w-0 max-w-[55%] truncate font-medium text-foreground text-sm sm:max-w-[26rem]">
+                {headerTitle}
+              </h1>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" align="start">
+              {headerTooltip}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            variant={panel.open && panel.tab === "data" ? "secondary" : "ghost"}
+            size="xs"
+            onClick={() => handleOpenDataTab()}
+            aria-label="Open Data explorer"
+            className="h-7 gap-1.5 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
+          >
+            <Table2 data-icon="inline-start" />
+            <span className="hidden sm:inline">Data</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant={panel.open && panel.tab === "sources" ? "secondary" : "ghost"}
+            size="xs"
+            onClick={handleOpenSourcesTab}
+            aria-label="Open Sources"
+            className="h-7 gap-1.5 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
+          >
+            <Database data-icon="inline-start" />
+            <span className="hidden sm:inline">Sources</span>
+            {activeVersionIds.length > 0 && (
+              <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
+                {activeVersionIds.length}
+              </Badge>
+            )}
+          </Button>
+
+          {panelStep && !panel.open && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Open Result panel"
+              title="Open Result panel"
+              onClick={() => handleOpenStepResult(panelStep)}
+              className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+            >
+              <PanelRight />
+            </Button>
+          )}
+
+          <ExploreSessionControls
+            sessions={sessionList}
+            currentSession={currentSession}
+            currentFirstQuestion={sessionSteps[0]?.question ?? null}
+            draftCreatedAt={draftCreatedAt}
+            canAsk={canAsk}
+            busy={busy || pending !== null}
+            showTitle={false}
+            onSelectSession={(nextId) => resetSessionView(nextId, false)}
+            onNewSession={() => void handleCreateNewSession()}
+            onRenameSession={handleRenameSession}
+            onDeleteSession={handleDeleteSession}
+          />
+        </div>
+      </header>
+
+      {/* Main Julius workspace: centred chat when panel is closed; left chat + resizable right panel when open */}
+      <div ref={workspaceContainerRef} className="flex min-h-0 w-full min-w-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {!showConversation ? (
+            <ExploreEntryView
               projectId={projectId}
-              contextLabel={contextLabel}
-              hasSelectedStep={false}
-              selectedStepNumber={null}
-              followUps={[]}
-              showFollowUps={false}
-              onHideFollowUps={() => undefined}
-              running={busy}
-              reason={entryComposerReason}
-              error={askError}
               sources={sources}
+              resolvedSources={resolvedSources}
               sourcesLoading={sourcesQuery.isPending}
+              sourcesError={sourcesError}
               loadedVersionIds={activeVersionIds}
               columnsByVersion={columnsByVersion}
-              busyVersionId={busyVersionId}
-              pickerBusy={busy}
-              pickerOpen={pickerOpen}
-              onPickerOpenChange={setPickerOpen}
+              turns={entryTurns}
+              loadConfirmations={loadConfirmations}
+              ingestJobs={ingestJobs}
+              starterQuestions={starterQuestions}
               canAsk={canAsk}
-              onClearContext={() => undefined}
+              askDisabled={busy || Boolean(loadedComposerReason)}
+              busyVersionId={busyVersionId}
+              busy={busy}
               onErrorAction={handleErrorAction}
-              onLoadVersion={canAsk ? handleLoadVersion : undefined}
-              onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
+              onShowDatasets={handleShowDatasets}
+              onCompareDatasets={handleCompareDatasets}
+              onWhatCanIAsk={handleWhatCanIAsk}
+              onAskStarter={(question) => void ask(question, { parentId: null })}
+              onOpenDataTab={(versionId) => handleOpenDataTab(versionId)}
+              onOpenSourcesTab={handleOpenSourcesTab}
               onUploadFile={canUploadFiles ? openFilePicker : undefined}
               onImportFromConnection={canAsk ? openConnectionImport : undefined}
-              onTabPrompt={handleTabPrompt}
-              onIdeaClick={handleWhatCanIAsk}
-              onSubmit={handleEntrySubmit}
-              onStop={() => undefined}
+              onRetryIngest={handleRetryIngest}
+              onDismissIngest={handleDismissIngest}
+              onLoadVersion={handleLoadVersion}
+              onRemoveVersion={handleRemoveVersion}
+              composer={
+                <ExploreComposer
+                  variant="entry"
+                  projectId={projectId}
+                  contextLabel={contextLabel}
+                  hasSelectedStep={false}
+                  selectedStepNumber={null}
+                  followUps={[]}
+                  showFollowUps={false}
+                  onHideFollowUps={() => undefined}
+                  running={busy && !hasLoadedData}
+                  reason={entryComposerReason}
+                  error={askError}
+                  sources={sources}
+                  sourcesLoading={sourcesQuery.isPending}
+                  loadedVersionIds={activeVersionIds}
+                  columnsByVersion={columnsByVersion}
+                  busyVersionId={busyVersionId}
+                  pickerBusy={busy}
+                  canAsk={canAsk}
+                  onOpenSources={handleOpenSourcesTab}
+                  onClearContext={() => undefined}
+                  onErrorAction={handleErrorAction}
+                  onLoadVersion={canAsk ? handleLoadVersion : undefined}
+                  onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
+                  onUploadFile={canUploadFiles ? openFilePicker : undefined}
+                  onImportFromConnection={canAsk ? openConnectionImport : undefined}
+                  onTabPrompt={!hasLoadedData ? handleTabPrompt : undefined}
+                  onIdeaClick={!hasLoadedData ? handleWhatCanIAsk : undefined}
+                  onSubmit={(text) => {
+                    if (hasLoadedData) {
+                      void ask(text, { parentId: null });
+                    } else {
+                      handleEntrySubmit(text);
+                    }
+                  }}
+                  onStop={() => undefined}
+                />
+              }
             />
-          }
-        />
-      ) : (
-        <div
-          ref={splitContainerRef}
-          className="explore-workspace-enter flex min-h-0 w-full min-w-0 flex-1 overflow-hidden"
-        >
-          <ExploreLeftPane
-            style={{ "--explore-left-width": toExploreSplitCssWidth(splitRatio) } as CSSProperties}
-            projectId={projectId}
-            userId={userId}
-            resolvedSources={resolvedSources}
-            columnsByVersion={columnsByVersion}
-            focusedTableVersionId={focusedTableVersionId}
-            steps={sessionSteps}
-            stepsLoading={stepsLoading}
-            selectedStepId={selectedStep?.id ?? null}
-            pending={pending}
-            askFailure={loadedAskFailure}
-            loadConfirmations={loadConfirmations}
-            ingestJobs={ingestJobs}
-            starterQuestions={starterQuestions}
-            canAsk={canAsk}
-            busy={busy}
-            askDisabled={pending !== null || Boolean(loadedComposerReason)}
-            hasBrokenSource={hasBrokenSource}
-            onOpenTableTab={openTableTab}
-            onAddMoreData={() => setPickerOpen(true)}
-            onRemoveVersion={handleRemoveVersion}
-            onSelectStep={openStepTab}
-            onNewRootQuestion={() => setSelectedStepId(null)}
-            onAskStarter={(question) => void ask(question, { parentId: null })}
-            onRetryStep={(failedStep) => void ask(failedStep.question, { parentId: failedStep.parent_step_id })}
-            onEditStep={(failedStep) => {
-              setSelectedStepId(failedStep.parent_step_id);
-              setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: failedStep.question }));
-            }}
-            onAskErrorAction={handleErrorAction}
-            onDismissAskFailure={() => {
-              setAskError(null);
-              setAskFailure(null);
-            }}
-            onRetryIngest={handleRetryIngest}
-            onDismissIngest={handleDismissIngest}
-            openTabCount={viewerTabs.length}
-            onOpenMobileViewer={() => setMobileViewerOpen(true)}
-            sessionControls={sessionControls}
-            composer={
-              <ExploreComposer
-                variant="floating"
-                projectId={projectId}
-                contextLabel={contextLabel}
-                hasSelectedStep={Boolean(selectedStep)}
-                selectedStepNumber={selectedChainItem?.number ?? null}
-                followUps={followUpSuggestions}
-                showFollowUps={showFollowUps}
-                onHideFollowUps={() => {
-                  if (selectedStep) setFollowHidden(true);
-                  else setIdeasOpen(false);
-                }}
-                running={pending !== null}
-                reason={loadedComposerReason}
-                error={null}
-                editRequest={editRequest}
-                sources={sources}
-                sourcesLoading={sourcesQuery.isPending}
-                loadedVersionIds={activeVersionIds}
-                columnsByVersion={columnsByVersion}
-                busyVersionId={busyVersionId}
-                pickerBusy={busy}
-                pickerOpen={pickerOpen}
-                onPickerOpenChange={setPickerOpen}
-                canAsk={canAsk}
-                ideaActive={showFollowUps}
-                onClearContext={() => setSelectedStepId(null)}
-                onErrorAction={handleErrorAction}
-                onLoadVersion={canAsk ? handleLoadVersion : undefined}
-                onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
-                onUploadFile={canUploadFiles ? openFilePicker : undefined}
-                onImportFromConnection={canAsk ? openConnectionImport : undefined}
-                onIdeaClick={() => {
-                  if (selectedStep) setFollowHidden((hidden) => !hidden);
-                  else setIdeasOpen((open) => !open);
-                }}
-                onSubmit={(question) => void ask(question)}
-                onStop={stopAsk}
-              />
-            }
-          />
-
-          <hr
-            tabIndex={0}
-            aria-orientation="vertical"
-            aria-label="Resize workspace and viewer panes"
-            aria-valuemin={Math.round(EXPLORE_LEFT_MIN_RATIO * 100)}
-            aria-valuemax={Math.round(EXPLORE_LEFT_MAX_RATIO * 100)}
-            aria-valuenow={Math.round(splitRatio * 100)}
-            title="Drag to resize · Double-click to reset"
-            onPointerDown={handleResizePointerDown}
-            onDoubleClick={handleResizeReset}
-            onKeyDown={handleResizeKeyDown}
-            className="relative m-0 hidden h-full w-1.5 shrink-0 cursor-col-resize select-none items-center justify-center border-0 bg-transparent outline-none after:block after:h-full after:w-px after:bg-border after:transition-colors hover:bg-primary/10 hover:after:bg-primary/60 focus-visible:bg-primary/15 focus-visible:after:bg-primary lg:flex"
-          />
-
-          <main
-            aria-label="Explore viewer"
-            className="hidden min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-muted/20 lg:flex"
-          >
-            {viewerPane}
-          </main>
+          ) : (
+            <ExploreChat
+              projectId={projectId}
+              userId={userId}
+              steps={sessionSteps}
+              stepsLoading={stepsLoading}
+              openedStepId={panel.tab === "result" ? panel.stepId : null}
+              panelOpen={panel.open}
+              pending={pending}
+              stoppedTurn={stoppedTurn}
+              askFailure={loadedAskFailure}
+              loadConfirmations={loadConfirmations}
+              ingestJobs={ingestJobs}
+              canAsk={canAsk}
+              askDisabled={pending !== null || Boolean(loadedComposerReason)}
+              hasBrokenSource={hasBrokenSource}
+              onOpenStep={handleOpenStepResult}
+              onAskAboutStep={handleAskAboutStep}
+              onRetryStep={(failedStep) => void ask(failedStep.question, { parentId: failedStep.parent_step_id })}
+              onEditStep={(failedStep) => {
+                setFollowUpStepId(failedStep.parent_step_id);
+                setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: failedStep.question }));
+              }}
+              onAskErrorAction={handleErrorAction}
+              onDismissAskFailure={() => {
+                setAskError(null);
+                setAskFailure(null);
+              }}
+              onRetryIngest={handleRetryIngest}
+              onDismissIngest={handleDismissIngest}
+              composer={
+                <ExploreComposer
+                  variant="floating"
+                  projectId={projectId}
+                  contextLabel={contextLabel}
+                  hasSelectedStep={Boolean(followUpStep)}
+                  selectedStepNumber={followUpChainItem?.number ?? null}
+                  followUps={followUpSuggestions}
+                  showFollowUps={showFollowUps}
+                  onHideFollowUps={() => {
+                    if (followUpStep) setFollowHidden(true);
+                    else setIdeasOpen(false);
+                  }}
+                  running={pending !== null}
+                  runningStartedAtMs={pending?.startedAtMs ?? null}
+                  stopping={pending?.stopping ?? false}
+                  reason={loadedComposerReason}
+                  error={null}
+                  editRequest={editRequest}
+                  focusToken={composerFocusToken}
+                  sources={sources}
+                  sourcesLoading={sourcesQuery.isPending}
+                  loadedVersionIds={activeVersionIds}
+                  columnsByVersion={columnsByVersion}
+                  busyVersionId={busyVersionId}
+                  pickerBusy={busy}
+                  canAsk={canAsk}
+                  ideaActive={showFollowUps}
+                  onOpenSources={handleOpenSourcesTab}
+                  onClearContext={() => setFollowUpStepId(null)}
+                  onErrorAction={handleErrorAction}
+                  onLoadVersion={canAsk ? handleLoadVersion : undefined}
+                  onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
+                  onUploadFile={canUploadFiles ? openFilePicker : undefined}
+                  onImportFromConnection={canAsk ? openConnectionImport : undefined}
+                  onIdeaClick={() => {
+                    if (followUpStep) setFollowHidden((hidden) => !hidden);
+                    else setIdeasOpen((open) => !open);
+                  }}
+                  onSubmit={(question) => void ask(question)}
+                  onStop={stopAsk}
+                />
+              }
+            />
+          )}
         </div>
-      )}
+
+        {/* Desktop resizable right panel (md+) */}
+        {panel.open && !isBelowMd && (
+          <>
+            <hr
+              tabIndex={0}
+              aria-orientation="vertical"
+              aria-label="Resize right panel"
+              aria-valuemin={EXPLORE_PANEL_MIN_PX}
+              aria-valuemax={1200}
+              aria-valuenow={panelWidth}
+              title="Drag to resize · Double-click to reset"
+              onPointerDown={handlePanelResizePointerDown}
+              onDoubleClick={handlePanelResizeReset}
+              onKeyDown={handlePanelResizeKeyDown}
+              className="relative m-0 hidden h-full w-1.5 shrink-0 cursor-col-resize select-none items-center justify-center border-0 bg-transparent outline-none after:block after:h-full after:w-px after:bg-border after:transition-colors hover:bg-primary/10 hover:after:bg-primary/60 focus-visible:bg-primary/15 focus-visible:after:bg-primary md:flex"
+            />
+            <aside
+              aria-label="Explore detail panel"
+              style={{ "--explore-panel-width": `${panelWidth}px` } as CSSProperties}
+              className="explore-detail-panel explore-panel-enter hidden min-h-0 min-w-0 flex-col overflow-hidden bg-background md:flex"
+            >
+              {detailPanel}
+            </aside>
+          </>
+        )}
+      </div>
 
       {canUploadFiles && draggingFiles && (
         <Empty
@@ -1412,13 +1604,23 @@ export function ExploreStudio({
         />
       )}
 
-      <Sheet open={mobileViewerOpen} onOpenChange={setMobileViewerOpen}>
-        <SheetContent side="right" className="flex w-[min(94vw,42rem)] flex-col gap-0 p-0 sm:max-w-2xl">
-          <SheetHeader className="border-b px-4 py-3">
-            <SheetTitle className="text-sm">Viewer</SheetTitle>
-            <SheetDescription className="sr-only">Active result chart, table, and source data viewer.</SheetDescription>
-          </SheetHeader>
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{viewerPane}</div>
+      {/* Below md: full-screen Sheet for the right panel */}
+      <Sheet
+        open={panel.open && isBelowMd}
+        onOpenChange={(open) => {
+          if (!open) handleClosePanel();
+        }}
+      >
+        <SheetContent
+          side="right"
+          showCloseButton={false}
+          className="inset-0 flex h-dvh w-screen max-w-none flex-col gap-0 border-l-0 p-0 sm:max-w-none"
+        >
+          <SheetTitle className="sr-only">Explore detail panel</SheetTitle>
+          <SheetDescription className="sr-only">
+            Inspect result charts, loaded session data, and sources.
+          </SheetDescription>
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{detailPanel}</div>
         </SheetContent>
       </Sheet>
     </section>

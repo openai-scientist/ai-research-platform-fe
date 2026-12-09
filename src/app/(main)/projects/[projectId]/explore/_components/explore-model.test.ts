@@ -10,9 +10,10 @@ import { ApiError } from "@/types/api";
 import { describeStudioError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { availableChartKinds, chartEncodingChips, planChart, withChartKind } from "./ask-chart-spec";
 import { ExploreAccessDenied } from "./explore-access-denied";
+import { ExploreChat } from "./explore-chat";
 import { ExploreComposer } from "./explore-composer";
+import { ExploreDetailPanel } from "./explore-detail-panel";
 import { ExploreEntryView } from "./explore-entry-view";
-import { ExploreLeftPane } from "./explore-left-pane";
 import {
   applySourceMentionToDraft,
   buildExploreStarterQuestions,
@@ -57,7 +58,6 @@ import {
 import { ExploreSessionControls, ExploreSessionList } from "./explore-session-controls";
 import { ExploreTablePickerList } from "./explore-source-picker";
 import { exploreUrl } from "./explore-url";
-import { ExploreViewerPane } from "./explore-viewer-pane";
 import { StepResult } from "./step-result";
 import { columnMark } from "./thread-tree";
 
@@ -636,6 +636,7 @@ describe("Explore UI rendering", () => {
         showFollowUps: false,
         onHideFollowUps: () => undefined,
         running: true,
+        runningStartedAtMs: Date.now() - 22_000,
         reason: null,
         error: null,
         onClearContext: () => undefined,
@@ -644,103 +645,90 @@ describe("Explore UI rendering", () => {
         onStop: () => undefined,
       }),
     );
-    expect(workingFloatingHtml).not.toContain("Agent is working…");
-    expect(workingFloatingHtml).not.toContain("thinking…");
+    expect(workingFloatingHtml).toContain("Working");
     expect(workingFloatingHtml).toContain('aria-label="Stop"');
+    expect(workingFloatingHtml).not.toContain("Agent is working…");
   });
 
-  it("renders ExploreLeftPane with WORKSPACE tree, starter questions when empty, unified conversation chain with inline WorkingNode, and no thread headers", () => {
-    const src = makeSource({
-      version_id: "ver-1",
-      dataset_name: "UCI Wine",
-      version_label: "v2",
-      rows: 178,
-      columns: 14,
-      sealed_in: [{ workspace_id: "w1", workspace_name: "Wine Study" }],
-    });
+  it("renders ExploreChat with Worked duration, collapsible code, result card, actions, Running 1 step loader, and Stopped notice", () => {
     const step1 = makeStep("s1", null, {
       question: "Average alcohol by class",
+      duration_ms: 22_000,
+      code: "df.groupby('class')['alcohol'].mean()",
+      explanation: "Class 1 leads at 13.74%.\n- Class 2 averages 12.28%.",
       tables: [
         { dataset_version_id: "ver-1", name: "UCI Wine", part: "exploration", rows_read: 142, with_outcome: true },
       ],
     });
-    const step2 = makeStep("s2", "s1", {
+    const legacyStep = makeStep("s2", "s1", {
       question: "Sort descending",
+      duration_ms: null,
+      code: null,
     });
 
-    const startersHtml = renderToStaticMarkup(
-      withQueryClient(ExploreLeftPane, {
+    const chatHtml = renderToStaticMarkup(
+      withQueryClient(ExploreChat, {
         projectId: "proj-1",
         userId: "u1",
-        resolvedSources: [{ versionId: "ver-1", source: src }],
-        columnsByVersion: new Map([["ver-1", ["class", "alcohol"]]]),
-        focusedTableVersionId: null,
-        steps: [],
+        steps: [step1, legacyStep],
         stepsLoading: false,
-        selectedStepId: null,
-        pending: null,
+        openedStepId: "s1",
+        panelOpen: true,
+        pending: {
+          parentId: "s1",
+          question: "Compare flavanoids across classes",
+          requestId: "req-1",
+          startedAtMs: Date.now() - 5_000,
+        },
+        stoppedTurn: null,
         loadConfirmations: [{ id: "c-1", text: "Loaded UCI Wine · 178 rows · 14 cols" }],
-        starterQuestions: ["How many rows are in each class?", "Compare alcohol across class"],
         canAsk: true,
-        busy: false,
-        askDisabled: false,
-        hasBrokenSource: false,
-        onOpenTableTab: () => undefined,
-        onAddMoreData: () => undefined,
-        onRemoveVersion: () => undefined,
-        onSelectStep: () => undefined,
-        onNewRootQuestion: () => undefined,
-        onAskStarter: () => undefined,
-        onRetryStep: () => undefined,
-        onEditStep: () => undefined,
-        composer: null,
-      }),
-    );
-
-    expect(startersHtml).toContain("Workspace");
-    expect(startersHtml).toContain("Add more data");
-    expect(startersHtml).toContain("UCI Wine");
-    expect(startersHtml).toContain("Sealed in Wine Study");
-    expect(startersHtml).toContain("Loaded UCI Wine · 178 rows · 14 cols");
-    expect(startersHtml).toContain("Try asking about your data");
-    expect(startersHtml).toContain("How many rows are in each class?");
-    expect(startersHtml).not.toContain("Thread - 1");
-
-    const runningHtml = renderToStaticMarkup(
-      withQueryClient(ExploreLeftPane, {
-        projectId: "proj-1",
-        userId: "u1",
-        resolvedSources: [{ versionId: "ver-1", source: src }],
-        columnsByVersion: new Map([["ver-1", ["class", "alcohol"]]]),
-        focusedTableVersionId: null,
-        steps: [step1, step2],
-        stepsLoading: false,
-        selectedStepId: "s1",
-        pending: { parentId: "s1", question: "Compare flavanoids across classes" },
-        loadConfirmations: [],
-        starterQuestions: ["How many rows are in each class?"],
-        canAsk: true,
-        busy: false,
         askDisabled: true,
         hasBrokenSource: false,
-        onOpenTableTab: () => undefined,
-        onAddMoreData: () => undefined,
-        onRemoveVersion: () => undefined,
-        onSelectStep: () => undefined,
-        onNewRootQuestion: () => undefined,
-        onAskStarter: () => undefined,
+        onOpenStep: () => undefined,
+        onAskAboutStep: () => undefined,
         onRetryStep: () => undefined,
         onEditStep: () => undefined,
         composer: null,
       }),
     );
 
-    expect(runningHtml).toContain("Average alcohol by class");
-    expect(runningHtml).toContain("Sort descending");
-    expect(runningHtml).toContain("Compare flavanoids across classes");
-    expect(runningHtml).toContain("Reading the columns…");
-    expect(runningHtml).not.toContain("Thread - 1");
-    expect(runningHtml).not.toContain("The AI model is busy…");
+    expect(chatHtml).toContain("Average alcohol by class");
+    expect(chatHtml).toContain("Worked 0:22");
+    expect(chatHtml).toContain("Ask about this");
+    expect(chatHtml).toContain("Copy");
+    expect(chatHtml).toContain("Opened");
+    expect(chatHtml).toContain("Sort descending");
+    expect(chatHtml).toContain("Follow-up to Q1");
+    expect(chatHtml).toContain("Compare flavanoids across classes");
+    expect(chatHtml).toContain("Running 1 step");
+    expect(chatHtml).toContain("Reading the columns…");
+    expect(chatHtml).not.toContain("Thread - 1");
+
+    const stoppedHtml = renderToStaticMarkup(
+      withQueryClient(ExploreChat, {
+        projectId: "proj-1",
+        userId: "u1",
+        steps: [legacyStep],
+        stepsLoading: false,
+        openedStepId: null,
+        panelOpen: false,
+        pending: null,
+        stoppedTurn: { question: "Heavy query", parentId: null },
+        canAsk: true,
+        askDisabled: false,
+        hasBrokenSource: false,
+        onOpenStep: () => undefined,
+        onAskAboutStep: () => undefined,
+        onRetryStep: () => undefined,
+        onEditStep: () => undefined,
+        composer: null,
+      }),
+    );
+    expect(stoppedHtml).toContain("Heavy query");
+    expect(stoppedHtml).toContain("Stopped");
+    // Legacy step with duration_ms=null and code=null hides the Worked line defensively
+    expect(stoppedHtml).not.toContain("Worked ");
   });
 
   it("renders StepResult with explanation, encoding shelf, and rows_hidden notice", () => {
@@ -863,7 +851,7 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(inline.actions[0]).toEqual({ kind: "choose_data", label: "Choose data" });
   });
 
-  it("renders ExploreSessionControls, ExploreSessionList (with >8 search threshold & inline actions), ExploreEntryView, and ExploreViewerPane", () => {
+  it("renders ExploreSessionControls, ExploreSessionList (with >8 search threshold & inline actions), ExploreEntryView, and ExploreDetailPanel", () => {
     const session: ExploreSession = {
       id: "sess-1",
       title: "",
@@ -1025,12 +1013,45 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
         }),
       }),
     );
-    expect(entryEmptyHtml).toContain("No data here yet");
-    expect(entryEmptyHtml).toContain("Ask below to load a dataset from this project");
+    expect(entryEmptyHtml).toContain("Start exploring your data");
     expect(entryEmptyHtml).toContain("Show me the datasets in this project");
     expect(entryEmptyHtml).toContain("Compare two datasets side by side");
     expect(entryEmptyHtml).toContain("What can I ask?");
-    expect(entryEmptyHtml).toContain("Press Tab to ask what data are available to load");
+
+    const loadedSource = makeSource({
+      dataset_id: "ds-1",
+      dataset_name: "UCI Wine",
+      version_id: "v-1",
+      version_label: "intake v1",
+      rows: 178,
+      columns: 14,
+      sealed_in: [{ workspace_id: "w-1", workspace_name: "Wine Study" }],
+    });
+    const entryWithLoadedSourcesHtml = renderToStaticMarkup(
+      createElement(ExploreEntryView, {
+        projectId: "proj-1",
+        sources: [loadedSource],
+        resolvedSources: [{ versionId: "v-1", source: loadedSource }],
+        sourcesLoading: false,
+        sourcesError: null,
+        loadedVersionIds: ["v-1"],
+        turns: [],
+        starterQuestions: ["How many rows are in each class?", "Compare alcohol across class"],
+        canAsk: true,
+        onErrorAction: () => undefined,
+        onShowDatasets: () => undefined,
+        onCompareDatasets: () => undefined,
+        onWhatCanIAsk: () => undefined,
+        onAskStarter: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        composer: null,
+      }),
+    );
+    expect(entryWithLoadedSourcesHtml).toContain("What would you like to explore?");
+    expect(entryWithLoadedSourcesHtml).toContain("UCI Wine");
+    expect(entryWithLoadedSourcesHtml).toContain("How many rows are in each class?");
+    expect(entryWithLoadedSourcesHtml).toContain("Add data");
 
     const chatSources = [
       makeSource({
@@ -1086,75 +1107,121 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
 
     const viewerStep = makeStep("s-view", null, { explanation: "Alcohol peaks in class 1." });
     const viewerChain = buildThreadChain([viewerStep]);
-    const viewerHtml = renderToStaticMarkup(
-      withQueryClient(ExploreViewerPane, {
-        projectId: "proj-1",
-        tabs: [
-          { kind: "table", id: "v-1" },
-          { kind: "step", id: "s-view" },
+    const panelBaseProps = {
+      projectId: "proj-1",
+      onTabChange: () => undefined,
+      onClose: () => undefined,
+      step: viewerStep,
+      chainItem: viewerChain[0],
+      schemaColumns: [{ name: "class", type: "text" }],
+      sessionData: {
+        status: "ready" as const,
+        tables: [
+          {
+            dataset_version_id: "v-1",
+            dataset_name: "UCI Wine",
+            table: "wine",
+            row_count: 142,
+            part: "exploration" as const,
+            columns: [
+              { name: "alcohol", dtype: "float64", hidden: false },
+              { name: "target", dtype: "int64", hidden: true },
+            ],
+            preview: [{ alcohol: 13.74 }],
+            error: null,
+          },
         ],
-        activeTab: { kind: "step", id: "s-view" },
-        stepsById: new Map([[viewerStep.id, viewerStep]]),
-        chainById: new Map([[viewerChain[0].step.id, viewerChain[0]]]),
-        sourcesByVersion: new Map([["v-1", chatSources[0]]]),
-        columnsByVersion: new Map([["v-1", ["class", "alcohol", "malic_acid"]]]),
-        schemaColumns: [{ name: "class", type: "text" }],
-        sourcesError: null,
-        canAsk: true,
-        askDisabled: false,
-        onSelectTab: () => undefined,
-        onCloseTab: () => undefined,
-        onErrorAction: () => undefined,
-        onAskQuestion: () => undefined,
-      }),
-    );
-    expect(viewerHtml).toContain("UCI Wine");
-    expect(viewerHtml).toContain("avg by cls");
-    expect(viewerHtml.replace(/<[^>]+>/g, "")).toContain("Alcohol peaks in class 1.");
+      },
+      sessionDataLoading: false,
+      sessionDataError: null,
+      selectedDataVersionId: "v-1",
+      onSelectDataVersionId: () => undefined,
+      sources: chatSources,
+      sourcesByVersion: new Map([
+        ["v-1", chatSources[0]],
+        ["v-2", chatSources[1]],
+      ]),
+      sourcesLoading: false,
+      sourcesError: null,
+      loadedVersionIds: ["v-1"],
+      columnsByVersion: new Map([["v-1", ["class", "alcohol", "malic_acid"]]]),
+      canAsk: true,
+      canUploadFiles: true,
+      acceptedTypesLabel: "CSV, Parquet",
+      onErrorAction: () => undefined,
+      onAskQuestion: () => undefined,
+      onLoadVersion: () => undefined,
+      onRemoveVersion: () => undefined,
+    };
 
-    const emptyViewerHtml = renderToStaticMarkup(
-      withQueryClient(ExploreViewerPane, {
-        projectId: "proj-1",
-        tabs: [],
-        activeTab: null,
-        stepsById: new Map(),
-        chainById: new Map(),
-        sourcesByVersion: new Map(),
-        columnsByVersion: new Map(),
-        schemaColumns: [],
-        sourcesError: null,
-        canAsk: true,
-        askDisabled: false,
-        onSelectTab: () => undefined,
-        onCloseTab: () => undefined,
-        onErrorAction: () => undefined,
-        onAskQuestion: () => undefined,
+    const resultPanelHtml = renderToStaticMarkup(
+      withQueryClient(ExploreDetailPanel, {
+        ...panelBaseProps,
+        activeTab: "result",
       }),
     );
-    expect(emptyViewerHtml).toContain("Select a table or a chart to open it here");
+    expect(resultPanelHtml).toContain("Result");
+    expect(resultPanelHtml).toContain("Data");
+    expect(resultPanelHtml).toContain("Sources");
+    expect(resultPanelHtml).toContain("avg by cls");
+    expect(resultPanelHtml.replace(/<[^>]+>/g, "")).toContain("Alcohol peaks in class 1.");
 
-    const sealedTableViewerHtml = renderToStaticMarkup(
-      withQueryClient(ExploreViewerPane, {
-        projectId: "proj-1",
-        tabs: [{ kind: "table", id: "v-1" }],
-        activeTab: { kind: "table", id: "v-1" },
-        stepsById: new Map(),
-        chainById: new Map(),
-        sourcesByVersion: new Map([["v-1", chatSources[0]]]),
-        columnsByVersion: new Map([["v-1", ["class", "alcohol", "malic_acid"]]]),
-        schemaColumns: [],
-        sourcesError: null,
-        canAsk: true,
-        askDisabled: false,
-        onSelectTab: () => undefined,
-        onCloseTab: () => undefined,
-        onErrorAction: () => undefined,
-        onAskQuestion: () => undefined,
+    const dataPanelHtml = renderToStaticMarkup(
+      withQueryClient(ExploreDetailPanel, {
+        ...panelBaseProps,
+        activeTab: "data",
       }),
     );
-    expect(sealedTableViewerHtml).toContain("Sealed in Wine Study");
-    expect(sealedTableViewerHtml).toContain("Columns (3)");
-    expect(sealedTableViewerHtml).toContain("malic_acid");
+    expect(dataPanelHtml).toContain("UCI Wine");
+    expect(dataPanelHtml).toContain("Exploration part");
+    expect(dataPanelHtml).toContain("float64");
+    expect(dataPanelHtml).toContain("target");
+    expect(dataPanelHtml).toContain("1 hidden outcome");
+    expect(dataPanelHtml).toContain("13.74");
+
+    const unavailableDataHtml = renderToStaticMarkup(
+      withQueryClient(ExploreDetailPanel, {
+        ...panelBaseProps,
+        activeTab: "data",
+        sessionData: { status: "unavailable", tables: [] },
+      }),
+    );
+    expect(unavailableDataHtml).toContain("Data preview not available yet");
+
+    const errorTableDataHtml = renderToStaticMarkup(
+      withQueryClient(ExploreDetailPanel, {
+        ...panelBaseProps,
+        activeTab: "data",
+        selectedDataVersionId: "v-2",
+        sessionData: {
+          status: "ready",
+          tables: [
+            {
+              dataset_version_id: "v-2",
+              dataset_name: "Broken CSV",
+              table: "broken",
+              row_count: null,
+              part: "all",
+              columns: [],
+              preview: [],
+              error: "DATASET_FILE_MISSING",
+            },
+          ],
+        },
+      }),
+    );
+    expect(errorTableDataHtml).toContain("Dataset file missing");
+    expect(errorTableDataHtml).toContain("Upload again");
+
+    const sourcesPanelHtml = renderToStaticMarkup(
+      withQueryClient(ExploreDetailPanel, {
+        ...panelBaseProps,
+        activeTab: "sources",
+      }),
+    );
+    expect(sourcesPanelHtml).toContain("Session sources");
+    expect(sourcesPanelHtml).toContain("1 of 5 datasets loaded in this session");
+    expect(sourcesPanelHtml).toContain("UCI Wine");
 
     // Inline table preview helpers: dimensions, confirmation line, initial version, limit, preview column type marks
     expect(formatTableDimensionsLine({ rows: 6607, columns: 20 })).toBe("6,607 rows · 20 cols");

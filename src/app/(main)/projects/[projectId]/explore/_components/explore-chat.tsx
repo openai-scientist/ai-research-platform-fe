@@ -1,0 +1,696 @@
+"use client";
+
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+
+import { cn } from "cn";
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUpRight,
+  BarChart2,
+  BarChart3,
+  Check,
+  ChevronRight,
+  Clock,
+  Code2,
+  Copy,
+  CornerDownRight,
+  EyeOff,
+  PanelRightOpen,
+  Square,
+  Table2,
+} from "lucide-react";
+
+import { CodeBlock } from "@/components/affectui/code-block";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { ExploreStep } from "@/lib/api/services/fetch-explore";
+
+import { AskerAvatar } from "../../workspaces/_components/data-studio/asker-avatar";
+import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
+import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
+import { planChart } from "./ask-chart-spec";
+import { ChartThumb } from "./chart-thumb";
+import { formatResultCell, inferColumnPercentMode, parseExplanation } from "./explore-format";
+import type { ExploreIngestJob } from "./explore-ingest";
+import { ExploreIngestList } from "./explore-ingest-list";
+import {
+  buildThreadChain,
+  type ExploreLoadConfirmation,
+  formatStepRailSummary,
+  type PendingExploreStep,
+  summarizeStepTables,
+  type ThreadChainItem,
+} from "./explore-model";
+import { FormattedRichText } from "./explore-rich-text";
+import { formatWorkedLabel } from "./explore-timer";
+import { WorkingNode } from "./working-node";
+
+import "../../workspaces/_components/data-studio/rail.css";
+
+export interface ExploreAskFailure {
+  question: string | null;
+  parentId: string | null;
+  error: StudioInlineError;
+}
+
+export interface ExploreStoppedTurn {
+  question: string;
+  parentId: string | null;
+}
+
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
+const MINI_TABLE_ROWS = 3;
+const MINI_TABLE_COLS = 4;
+
+/** User question bubble aligned to the right with the member's avatar. */
+function UserQuestionBubble({
+  projectId,
+  userId,
+  question,
+  parentNumber,
+}: {
+  projectId: string;
+  userId?: string;
+  question: string;
+  parentNumber?: string | null;
+}) {
+  return (
+    <div className="flex items-end justify-end gap-2">
+      <div className="flex max-w-[85%] flex-col items-end gap-1">
+        {parentNumber && (
+          <span className="inline-flex items-center gap-1 px-1 text-[11px] text-muted-foreground">
+            <CornerDownRight className="size-3" aria-hidden="true" />
+            <span>Follow-up to {parentNumber}</span>
+          </span>
+        )}
+        <div className="wrap-break-word rounded-2xl bg-muted px-3.5 py-2 text-foreground text-sm leading-relaxed">
+          {question}
+        </div>
+      </div>
+      <div className="mb-1 shrink-0">
+        <AskerAvatar projectId={projectId} userId={userId} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Compact `"Worked 0:22"` / step line above an answer:
+ * - Defensively hides the timing text when `duration_ms` is null/absent (legacy rows)
+ * - Collapsible to show generated Python code when `code` is present
+ */
+function StepWorkSummary({ durationMs, code }: { durationMs?: number | null; code: string | null }) {
+  const [open, setOpen] = useState(false);
+  const workedLabel = formatWorkedLabel(durationMs);
+  const hasCode = Boolean(code && code.trim().length > 0);
+
+  if (!workedLabel && !hasCode) return null;
+
+  if (!hasCode) {
+    return (
+      <div className="inline-flex w-fit items-center gap-1.5 text-muted-foreground text-xs">
+        <Clock className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="tabular-nums">{workedLabel}</span>
+      </div>
+    );
+  }
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="flex min-w-0 flex-col gap-2">
+      <CollapsibleTrigger asChild>
+        <button
+          type="button"
+          className={cn(
+            "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
+            FOCUS,
+          )}
+        >
+          <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="tabular-nums">{workedLabel ? `${workedLabel} · Code` : "Generated code"}</span>
+          <ChevronRight
+            className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
+            aria-hidden="true"
+          />
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>{code && <CodeBlock code={code} language="python" maxHeight={260} />}</CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/** Compact mini table preview rendered inside a result card when the step has rows and no chart. */
+function ResultMiniTable({ step }: { step: ExploreStep }) {
+  const cols = step.columns.slice(0, MINI_TABLE_COLS);
+  const previewRows = step.rows.slice(0, MINI_TABLE_ROWS);
+  const extraCols = Math.max(0, step.columns.length - cols.length);
+
+  const percentModes = useMemo(
+    () =>
+      Object.fromEntries(
+        cols.map((col) => [
+          col,
+          inferColumnPercentMode(
+            col,
+            previewRows.map((row) => row[col]),
+          ),
+        ]),
+      ),
+    [cols, previewRows],
+  );
+
+  if (cols.length === 0 || previewRows.length === 0) return null;
+
+  return (
+    <div className="overflow-hidden border-t bg-background/60">
+      <table className="w-full border-collapse text-xs">
+        <thead>
+          <tr className="border-b bg-muted/30">
+            {cols.map((col) => (
+              <th
+                key={col}
+                scope="col"
+                className="max-w-32 truncate px-2.5 py-1.5 text-left font-medium text-[11px] text-muted-foreground"
+              >
+                {col}
+              </th>
+            ))}
+            {extraCols > 0 && (
+              <th scope="col" className="px-2 py-1.5 text-right font-normal text-[10.5px] text-muted-foreground">
+                +{extraCols}
+              </th>
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          {previewRows.map((row, rowIndex) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: preview rows have no stable id
+            <tr key={rowIndex} className="border-b last:border-b-0">
+              {cols.map((col) => {
+                const cell = formatResultCell(row[col], { columnName: col, percentMode: percentModes[col] });
+                return (
+                  <td
+                    key={col}
+                    className="max-w-32 truncate px-2.5 py-1.5 font-mono text-[11px] text-foreground/90 tabular-nums"
+                  >
+                    {cell.display}
+                  </td>
+                );
+              })}
+              {extraCols > 0 && <td className="px-2 py-1.5 text-right text-[10.5px] text-muted-foreground">…</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** Inline clickable artifact / result card in the Julius conversation stream. */
+function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; opened: boolean; onOpen: () => void }) {
+  const { step } = item;
+  const plan = useMemo(() => planChart(step.chart, step.columns, step.rows), [step.chart, step.columns, step.rows]);
+  const tableSummary = summarizeStepTables(step);
+  const summaryLine = formatStepRailSummary(step);
+  const hasMiniTable = !plan && !step.rows_hidden && step.rows.length > 0 && step.columns.length > 0;
+  let thumbNode: ReactNode = <Table2 className="size-4 text-muted-foreground" aria-hidden="true" />;
+  if (plan) {
+    thumbNode = <ChartThumb plan={plan} />;
+  } else if (step.rows_hidden) {
+    thumbNode = <EyeOff className="size-4 text-muted-foreground" aria-hidden="true" />;
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-pressed={opened}
+      aria-label={`Open result ${item.number}: ${item.title}`}
+      className={cn(
+        "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl bg-card text-left ring-1 transition-all",
+        FOCUS,
+        opened ? "shadow-xs ring-2 ring-primary/65" : "ring-border hover:bg-accent/20 hover:ring-foreground/25",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-3 px-3.5 py-2.5">
+        <span className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted/45 px-1 text-primary ring-1 ring-border/70">
+          {thumbNode}
+        </span>
+
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate font-medium text-foreground text-sm" title={item.title}>
+              {item.title}
+            </span>
+            {plan && (
+              <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 font-normal text-[10px] capitalize">
+                <BarChart3 className="mr-0.5 size-2.5" aria-hidden="true" />
+                {plan.kind}
+              </Badge>
+            )}
+          </span>
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
+            <span className="truncate tabular-nums">{summaryLine}</span>
+            {tableSummary.anyExploration && (
+              <span className="shrink-0 rounded bg-muted px-1.5 py-px font-mono text-[10px] text-foreground/80 ring-1 ring-border">
+                exploration
+              </span>
+            )}
+          </span>
+        </span>
+
+        <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground text-xs transition-colors group-hover/card:text-foreground">
+          <span className="hidden sm:inline">{opened ? "Opened" : "Open"}</span>
+          <ArrowUpRight className="size-3.5" aria-hidden="true" />
+        </span>
+      </div>
+
+      {hasMiniTable && <ResultMiniTable step={step} />}
+    </button>
+  );
+}
+
+/** Markdown lead + bullets explanation block rendered using existing `explore-rich-text`. */
+function AnswerExplanation({ text }: { text: string }) {
+  const parsed = useMemo(() => parseExplanation(text), [text]);
+  if (!parsed.lead) return null;
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5 text-foreground/90 text-sm leading-relaxed">
+      <p className="text-foreground">
+        <FormattedRichText text={parsed.lead} />
+      </p>
+      {parsed.bullets.length > 0 && (
+        <ul className="flex list-disc flex-col gap-1 pl-5 marker:text-muted-foreground/70">
+          {parsed.bullets.map((bullet, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: static parsed bullet order
+            <li key={index} className="min-w-0">
+              <FormattedRichText text={bullet} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Compact action row under a completed answer: Copy, Ask about this, Open. */
+function AnswerActions({
+  item,
+  canAsk,
+  askDisabled,
+  onAskAbout,
+  onOpen,
+}: {
+  item: ThreadChainItem;
+  canAsk: boolean;
+  askDisabled: boolean;
+  onAskAbout: () => void;
+  onOpen: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const handleCopy = () => {
+    const parts = [item.title, item.takeaway].filter((value): value is string => Boolean(value?.trim()));
+    const text = parts.join("\n\n") || item.step.question;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(() => setCopied(true));
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        onClick={handleCopy}
+        className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+      >
+        {copied ? (
+          <Check data-icon="inline-start" className="text-emerald-600 dark:text-emerald-400" />
+        ) : (
+          <Copy data-icon="inline-start" />
+        )}
+        <span>{copied ? "Copied" : "Copy"}</span>
+      </Button>
+
+      {canAsk && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          disabled={askDisabled}
+          onClick={onAskAbout}
+          className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+        >
+          <CornerDownRight data-icon="inline-start" />
+          <span>Ask about this</span>
+        </Button>
+      )}
+
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
+        onClick={onOpen}
+        className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+      >
+        <PanelRightOpen data-icon="inline-start" />
+        <span>Open</span>
+      </Button>
+    </div>
+  );
+}
+
+/** Pending assistant block while asking: "Running 1 step" -> "Generating code" + existing WorkingNode loader. */
+function PendingAnswerBlock({ startedAtMs }: { startedAtMs: number }) {
+  const [showGenerating, setShowGenerating] = useState(false);
+
+  useEffect(() => {
+    const elapsed = Date.now() - startedAtMs;
+    if (elapsed >= 900) {
+      setShowGenerating(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowGenerating(true), Math.max(0, 900 - elapsed));
+    return () => window.clearTimeout(timer);
+  }, [startedAtMs]);
+
+  return (
+    <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
+      <div className="flex flex-col gap-1 text-muted-foreground text-xs">
+        <div className="flex items-center gap-2">
+          <BarChart2 className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Running 1 step</span>
+        </div>
+        {showGenerating && (
+          <div className="explore-message-enter flex items-center gap-2 text-foreground/85">
+            <Code2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>Generating code</span>
+          </div>
+        )}
+      </div>
+      <WorkingNode />
+    </div>
+  );
+}
+
+/**
+ * Julius-style conversation column:
+ * - Centred (max ~760px) when no right panel is open; narrows cleanly to the left column when open
+ * - Question bubbles with user's avatar, compact collapsible "Worked m:ss" / code line, clickable result card,
+ *   Markdown lead + bullets explanation, and Copy / Ask about this / Open actions
+ * - Pending state with "Running 1 step" -> "Generating code" + existing WorkingNode loader
+ * - Quiet "Stopped" notice when cancelled (no error card), error cards in flow for real failures
+ */
+export function ExploreChat({
+  projectId,
+  userId,
+  steps,
+  stepsLoading,
+  openedStepId,
+  panelOpen,
+  pending,
+  stoppedTurn = null,
+  askFailure = null,
+  loadConfirmations = [],
+  ingestJobs = [],
+  canAsk,
+  askDisabled,
+  hasBrokenSource,
+  onOpenStep,
+  onAskAboutStep,
+  onRetryStep,
+  onEditStep,
+  onAskErrorAction,
+  onDismissAskFailure,
+  onRetryIngest,
+  onDismissIngest,
+  composer,
+}: {
+  projectId: string;
+  userId?: string;
+  steps: readonly ExploreStep[];
+  stepsLoading: boolean;
+  openedStepId: string | null;
+  panelOpen: boolean;
+  pending: PendingExploreStep | null;
+  stoppedTurn?: ExploreStoppedTurn | null;
+  askFailure?: ExploreAskFailure | null;
+  loadConfirmations?: readonly ExploreLoadConfirmation[];
+  ingestJobs?: readonly ExploreIngestJob[];
+  canAsk: boolean;
+  askDisabled: boolean;
+  hasBrokenSource: boolean;
+  onOpenStep: (step: ExploreStep) => void;
+  onAskAboutStep: (step: ExploreStep) => void;
+  onRetryStep: (step: ExploreStep) => void;
+  onEditStep: (step: ExploreStep) => void;
+  onAskErrorAction?: (action: StudioErrorAction) => void;
+  onDismissAskFailure?: () => void;
+  onRetryIngest?: (job: ExploreIngestJob) => void;
+  onDismissIngest?: (jobId: string) => void;
+  composer: ReactNode;
+}) {
+  const chain = useMemo(() => buildThreadChain(steps), [steps]);
+  const numberById = useMemo(() => new Map(chain.map((item) => [item.step.id, item.number])), [chain]);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const followingRef = useRef(true);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+
+  const lastStepId = steps[steps.length - 1]?.id ?? null;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: follow stream on new steps, pending state, stopped turn, or errors
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && followingRef.current) {
+      el.scrollTo({ top: el.scrollHeight });
+    }
+  }, [steps.length, lastStepId, pending?.requestId, stoppedTurn?.question, askFailure, ingestJobs.length]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: always re-anchor when a new ask begins
+  useLayoutEffect(() => {
+    if (pending) {
+      followingRef.current = true;
+      setShowScrollBottom(false);
+    }
+  }, [pending?.requestId]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const isNearBottom = distFromBottom < 64;
+    followingRef.current = isNearBottom;
+    setShowScrollBottom(!isNearBottom && el.scrollHeight > el.clientHeight + 120);
+  };
+
+  const scrollToBottom = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    followingRef.current = true;
+    setShowScrollBottom(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
+
+  const columnWidthClass = panelOpen ? "max-w-[760px]" : "max-w-[760px]";
+
+  return (
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-5 pb-8 sm:px-6"
+      >
+        <div className={cn("mx-auto flex w-full min-w-0 flex-col gap-6", columnWidthClass)}>
+          {loadConfirmations.length > 0 && (
+            <div className="flex flex-col gap-1">
+              {loadConfirmations.map((item) => (
+                <div
+                  key={item.id}
+                  className="explore-message-enter flex items-center gap-1.5 text-muted-foreground text-xs"
+                >
+                  <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <span className="truncate">{item.text}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {ingestJobs.length > 0 && (
+            <ExploreIngestList
+              jobs={ingestJobs}
+              onRetry={onRetryIngest ?? (() => undefined)}
+              onDismiss={onDismissIngest ?? (() => undefined)}
+            />
+          )}
+
+          {stepsLoading && steps.length === 0 && (
+            <div role="status" aria-label="Loading conversation" className="flex flex-col gap-3">
+              <Skeleton className="ml-auto h-9 w-2/3 rounded-2xl" />
+              <Skeleton className="h-24 w-full rounded-xl" />
+              <Skeleton className="h-4 w-5/6 rounded" />
+            </div>
+          )}
+
+          {chain.map((item) => {
+            const { step } = item;
+            const failed = step.status === "error";
+            const isOpened = panelOpen && openedStepId === step.id;
+
+            return (
+              <article key={step.id} className="explore-message-enter flex min-w-0 flex-col gap-3">
+                <UserQuestionBubble
+                  projectId={projectId}
+                  userId={step.created_by || userId}
+                  question={step.question}
+                  parentNumber={item.parentNumber}
+                />
+
+                {failed ? (
+                  <div
+                    role="alert"
+                    className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-destructive/10 px-3.5 py-3 text-destructive text-xs leading-relaxed ring-1 ring-destructive/30"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 flex-1">
+                        {step.message && step.message.length > 0
+                          ? step.message
+                          : "The code Data Formulator wrote failed to run."}
+                      </span>
+                    </div>
+                    {canAsk && (
+                      <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={askDisabled || hasBrokenSource}
+                          onClick={() => onRetryStep(step)}
+                          className="h-6 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          Retry
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={askDisabled || hasBrokenSource}
+                          onClick={() => onEditStep(step)}
+                          className="h-6 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          Edit
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex min-w-0 flex-col gap-2.5">
+                    <StepWorkSummary durationMs={step.duration_ms} code={step.code} />
+
+                    <ResultArtifactCard item={item} opened={isOpened} onOpen={() => onOpenStep(step)} />
+
+                    {item.takeaway && <AnswerExplanation text={item.takeaway} />}
+
+                    <AnswerActions
+                      item={item}
+                      canAsk={canAsk}
+                      askDisabled={askDisabled || hasBrokenSource}
+                      onAskAbout={() => onAskAboutStep(step)}
+                      onOpen={() => onOpenStep(step)}
+                    />
+                  </div>
+                )}
+              </article>
+            );
+          })}
+
+          {pending && (
+            <div className="explore-message-enter flex min-w-0 flex-col gap-3">
+              <UserQuestionBubble
+                projectId={projectId}
+                userId={userId}
+                question={pending.question}
+                parentNumber={pending.parentId ? (numberById.get(pending.parentId) ?? null) : null}
+              />
+              <PendingAnswerBlock startedAtMs={pending.startedAtMs} />
+            </div>
+          )}
+
+          {stoppedTurn && !pending && (
+            <div className="explore-message-enter flex min-w-0 flex-col gap-2">
+              <UserQuestionBubble
+                projectId={projectId}
+                userId={userId}
+                question={stoppedTurn.question}
+                parentNumber={stoppedTurn.parentId ? (numberById.get(stoppedTurn.parentId) ?? null) : null}
+              />
+              <div
+                role="status"
+                className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-1 text-muted-foreground text-xs"
+              >
+                <Square className="size-2.5 fill-current" aria-hidden="true" />
+                <span>Stopped</span>
+              </div>
+            </div>
+          )}
+
+          {askFailure && !pending && (
+            <div className="explore-message-enter flex min-w-0 flex-col gap-2.5">
+              {askFailure.question && (
+                <UserQuestionBubble
+                  projectId={projectId}
+                  userId={userId}
+                  question={askFailure.question}
+                  parentNumber={askFailure.parentId ? (numberById.get(askFailure.parentId) ?? null) : null}
+                />
+              )}
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <StudioErrorAlert error={askFailure.error} onAction={onAskErrorAction} />
+                {onDismissAskFailure && !askFailure.error.actions.some((a) => a.label === "Dismiss") && (
+                  <button
+                    type="button"
+                    onClick={onDismissAskFailure}
+                    className={cn(
+                      "w-fit cursor-pointer rounded-xs px-1 text-muted-foreground text-xs hover:text-foreground",
+                      FOCUS,
+                    )}
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {showScrollBottom && (
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="secondary"
+          aria-label="Scroll to latest"
+          onClick={scrollToBottom}
+          className="absolute bottom-28 left-1/2 z-10 -translate-x-1/2 rounded-full border shadow-sm"
+        >
+          <ArrowDown className="size-4" />
+        </Button>
+      )}
+
+      <div className="shrink-0 bg-background/95 px-4 pt-2 pb-4 backdrop-blur-xs sm:px-6">
+        <div className={cn("mx-auto w-full", columnWidthClass)}>{composer}</div>
+      </div>
+    </div>
+  );
+}

@@ -91,7 +91,7 @@ export function StepResult({
   step,
   stepNumber,
   parentNumber,
-  tabs,
+  tabs = null,
   schemaColumns = [],
   canWrite = false,
   askDisabled = false,
@@ -100,7 +100,7 @@ export function StepResult({
   step: ExploreStep;
   stepNumber: string;
   parentNumber: string | null;
-  tabs: ReactNode;
+  tabs?: ReactNode;
   schemaColumns?: readonly SchemaColumn[];
   canWrite?: boolean;
   askDisabled?: boolean;
@@ -242,8 +242,14 @@ export function StepResult({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-background px-2">
-        <div className="min-w-0 flex-1">{tabs}</div>
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b bg-background px-3">
+        <div className="min-w-0 flex-1">
+          {tabs ?? (
+            <span className="block truncate font-medium text-foreground text-xs" title={title}>
+              {title}
+            </span>
+          )}
+        </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {!activePlan && suggestedEncoding && (
             <Button

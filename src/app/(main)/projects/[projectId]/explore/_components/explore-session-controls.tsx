@@ -252,6 +252,8 @@ export interface ExploreSessionControlsProps {
   draftCreatedAt: string;
   canAsk: boolean;
   busy: boolean;
+  /** Whether to render the truncated title inline beside the History/+ buttons. Defaults to true. */
+  showTitle?: boolean;
   onSelectSession: (sessionId: string) => void;
   onNewSession: () => void;
   onRenameSession: (sessionId: string, title: string) => Promise<void>;
@@ -269,6 +271,7 @@ export function ExploreSessionControls({
   draftCreatedAt,
   canAsk,
   busy,
+  showTitle = true,
   onSelectSession,
   onNewSession,
   onRenameSession,
@@ -341,14 +344,16 @@ export function ExploreSessionControls({
   return (
     <TooltipProvider>
       <div className="flex min-w-0 items-center gap-1">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="min-w-0 max-w-[11rem] cursor-default truncate px-1 text-muted-foreground text-xs sm:max-w-[14rem]">
-              {displayTitle}
-            </span>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">{titleTooltip}</TooltipContent>
-        </Tooltip>
+        {showTitle && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="min-w-0 max-w-[11rem] cursor-default truncate px-1 text-muted-foreground text-xs sm:max-w-[14rem]">
+                {displayTitle}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{titleTooltip}</TooltipContent>
+          </Tooltip>
+        )}
 
         <Popover open={popoverOpen} onOpenChange={handlePopoverOpenChange}>
           <Tooltip>

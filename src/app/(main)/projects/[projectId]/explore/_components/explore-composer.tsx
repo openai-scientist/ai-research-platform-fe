@@ -3,18 +3,30 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, ArrowUp, Database, Lightbulb, Paperclip, Plug, Square, Table2, Upload, X } from "lucide-react";
+import {
+  ArrowRight,
+  ArrowUp,
+  CornerDownRight,
+  Database,
+  Lightbulb,
+  Paperclip,
+  Plug,
+  Square,
+  Table2,
+  Upload,
+  X,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Spinner } from "@/components/ui/spinner";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
@@ -22,6 +34,7 @@ import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studi
 import type { ComposerReason } from "../../workspaces/_components/data-studio/studio-model";
 import { applySourceMentionToDraft, detectComposerSourceMention } from "./explore-model";
 import { ExploreTablePickerList } from "./explore-source-picker";
+import { formatWorkingElapsed } from "./explore-timer";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
@@ -40,7 +53,7 @@ function FollowUpsBox({
   return (
     <section
       aria-label={heading}
-      className="relative mb-1 rounded-lg bg-card px-2.5 py-1.5 shadow-2xs ring-1 ring-border"
+      className="relative mb-1 rounded-xl bg-card px-2.5 py-1.5 shadow-2xs ring-1 ring-border"
     >
       <div className="flex items-center justify-between">
         <h3 className="font-semibold text-[11px] text-muted-foreground uppercase tracking-wider">{heading}</h3>
@@ -80,15 +93,15 @@ function FollowUpsBox({
 }
 
 /**
- * Data Formulator-style Explore composer used both centred in the entry state (`variant="entry"`)
- * and pinned at the bottom of the conversation rail (`variant="rail"`):
- * - Tab when empty asks what data are available to load (in entry state)
- * - Typing `@` or a dataset name opens the same compact inline table preview list above the composer
- * - Paperclip & tables counter open a Popover containing the same compact inline table preview list
- * - Context chip and follow-ups box when working inside a loaded session
+ * Julius-style Explore composer used both centred in the empty session view (`variant="entry"`)
+ * and pinned at the bottom of the conversation column (`variant="floating"`):
+ * - Integrated `"Working 0:22"` status strip + Stop button while an ask is running
+ * - Follow-up context chip when asking about a specific step (`parent_step_id`)
+ * - Typing `@` or a dataset name opens inline dataset suggestions
+ * - Paperclip & tables counter open Sources / dataset picker
  */
 export function ExploreComposer({
-  variant = "rail",
+  variant = "floating",
   projectId = "",
   contextLabel,
   hasSelectedStep,
@@ -97,9 +110,12 @@ export function ExploreComposer({
   showFollowUps,
   onHideFollowUps,
   running,
+  runningStartedAtMs = null,
+  stopping = false,
   reason,
   error,
   editRequest,
+  focusToken = 0,
   sources = [],
   sourcesLoading = false,
   loadedVersionIds = [],
@@ -110,6 +126,7 @@ export function ExploreComposer({
   onPickerOpenChange,
   canAsk = true,
   ideaActive = false,
+  onOpenSources,
   onClearContext,
   onErrorAction,
   onLoadVersion,
@@ -130,9 +147,12 @@ export function ExploreComposer({
   showFollowUps: boolean;
   onHideFollowUps: () => void;
   running: boolean;
+  runningStartedAtMs?: number | null;
+  stopping?: boolean;
   reason: ComposerReason | null;
   error: StudioInlineError | null;
   editRequest?: { id: number; text: string } | null;
+  focusToken?: number;
   sources?: readonly ExploreSource[];
   sourcesLoading?: boolean;
   loadedVersionIds?: readonly string[];
@@ -143,6 +163,7 @@ export function ExploreComposer({
   onPickerOpenChange?: (open: boolean) => void;
   canAsk?: boolean;
   ideaActive?: boolean;
+  onOpenSources?: () => void;
   onClearContext: () => void;
   onErrorAction: (action: StudioErrorAction) => void;
   onLoadVersion?: (source: ExploreSource) => Promise<void> | void;
@@ -157,10 +178,18 @@ export function ExploreComposer({
   const [draft, setDraft] = useState("");
   const [dismissedForDraft, setDismissedForDraft] = useState<string | null>(null);
   const [localPickerOpen, setLocalPickerOpen] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => runningStartedAtMs ?? Date.now());
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const isPickerOpen = pickerOpen ?? localPickerOpen;
   const setPickerOpen = onPickerOpenChange ?? setLocalPickerOpen;
+
+  useEffect(() => {
+    if (!running || runningStartedAtMs === null) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [running, runningStartedAtMs]);
 
   useEffect(() => {
     if (!editRequest) return;
@@ -174,12 +203,17 @@ export function ExploreComposer({
     }
   }, [editRequest]);
 
+  useEffect(() => {
+    if (focusToken <= 0) return;
+    inputRef.current?.focus();
+  }, [focusToken]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure whenever the draft changes
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
   }, [draft]);
 
   const blockedByError = error?.code === "FORMULATOR_OFF";
@@ -238,14 +272,17 @@ export function ExploreComposer({
   const isFloating = variant === "floating";
   const followUpsHeading = selectedStepNumber ? "Follow-ups" : "Ideas";
   const followUpsVisible = showFollowUps && followUps.length > 0 && !blocked && !running;
+  const tableCount = loadedVersionIds.length;
+  const showWorkingStrip = running && runningStartedAtMs !== null;
+  const elapsedText = showWorkingStrip ? formatWorkingElapsed(runningStartedAtMs, nowMs) : null;
 
-  let placeholder = isEntry
-    ? "Press Tab to ask what data are available to load"
-    : "Ask about your data or type @ to add a table…";
+  let placeholder = "Ask a follow-up or a new question…";
+  if (isEntry) {
+    placeholder =
+      tableCount > 0 ? "Ask a question about your data…" : "Ask to load a dataset or type @ to pick a table…";
+  }
   if (reason) placeholder = reason.text;
   else if (blockedByError) placeholder = "Data Formulator is not available right now.";
-
-  const tableCount = loadedVersionIds.length;
 
   return (
     <div
@@ -312,86 +349,102 @@ export function ExploreComposer({
       <form
         onSubmit={submit}
         className={cn(
-          "flex flex-col gap-2 rounded-2xl bg-card px-3.5 pt-2.5 pb-2 ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/60",
+          "flex flex-col overflow-hidden rounded-2xl bg-card ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/60",
           isFloating ? "shadow-md" : "shadow-xs",
           blocked && "bg-muted/30",
         )}
       >
-        {!isEntry && !blocked && (
-          <span className="inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-md bg-sky-500/10 px-1.5 text-foreground text-xs ring-1 ring-sky-500/20 dark:bg-sky-400/10">
-            <Table2 className="size-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
-            <span className="truncate" title={contextLabel}>
-              {contextLabel}
+        {showWorkingStrip && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center justify-between gap-2 border-b bg-muted/35 px-3.5 py-1.5 text-xs"
+          >
+            <span className="flex items-center gap-2 font-medium text-muted-foreground">
+              <span className="relative flex size-2 shrink-0" aria-hidden="true">
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-60" />
+                <span className="relative inline-flex size-2 rounded-full bg-primary" />
+              </span>
+              <span>{stopping ? "Stopping…" : "Working"}</span>
             </span>
-            {hasSelectedStep && (
-              <button
-                type="button"
-                aria-label="New question on the whole table"
-                title="New question on the whole table"
-                onClick={onClearContext}
-                className={cn(
-                  "inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground",
-                  FOCUS,
-                )}
-              >
-                <X className="size-3" />
-              </button>
-            )}
-          </span>
+            <span className="font-mono text-muted-foreground text-xs tabular-nums">{elapsedText}</span>
+          </div>
         )}
 
-        <label className="block">
-          <span className="sr-only">Question</span>
-          <textarea
-            ref={inputRef}
-            rows={1}
-            value={draft}
-            maxLength={4000}
-            disabled={inputDisabled}
-            placeholder={placeholder}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              if (dismissedForDraft !== null) setDismissedForDraft(null);
-            }}
-            onKeyDown={onKeyDown}
-            className="block max-h-30 min-h-6 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-70"
-          />
-        </label>
+        <div className="flex flex-col gap-2 px-3.5 pt-2.5 pb-2">
+          {!isEntry && !blocked && (
+            <span
+              className={cn(
+                "inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-xs ring-1",
+                hasSelectedStep
+                  ? "bg-primary/10 text-foreground ring-primary/25"
+                  : "bg-muted/60 text-muted-foreground ring-border/70",
+              )}
+            >
+              {hasSelectedStep ? (
+                <CornerDownRight className="size-3 shrink-0 text-primary" aria-hidden="true" />
+              ) : (
+                <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              )}
+              <span className="truncate" title={contextLabel}>
+                {hasSelectedStep ? `Ask about: ${contextLabel}` : contextLabel}
+              </span>
+              {hasSelectedStep && (
+                <button
+                  type="button"
+                  aria-label="New question on the whole table"
+                  title="New question on the whole table"
+                  onClick={onClearContext}
+                  className={cn(
+                    "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground",
+                    FOCUS,
+                  )}
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </span>
+          )}
 
-        <div className="flex min-w-0 items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1">
-            {running ? (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                aria-label="Stop"
-                onClick={onStop}
-                className="h-7 whitespace-nowrap border border-destructive/25 bg-destructive/10 px-2.5 text-destructive hover:bg-destructive/20 hover:text-destructive"
-              >
-                <Square data-icon="inline-start" className="fill-current" />
-                Stop
-              </Button>
-            ) : (
-              <>
-                {hasPickerActions && onLoadVersion && onRemoveVersion && (
-                  <>
-                    {canAsk && (onUploadFile || onImportFromConnection) ? (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label="Add data"
-                            title="Add data"
-                            disabled={blocked}
-                            className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-                          >
-                            <Paperclip />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent side="top" align="start" className="min-w-56">
+          <label className="block">
+            <span className="sr-only">Question</span>
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={draft}
+              maxLength={4000}
+              disabled={inputDisabled}
+              placeholder={placeholder}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                if (dismissedForDraft !== null) setDismissedForDraft(null);
+              }}
+              onKeyDown={onKeyDown}
+              className="block max-h-35 min-h-6 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-70"
+            />
+          </label>
+
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1">
+              {!running && hasPickerActions && onLoadVersion && onRemoveVersion && (
+                <>
+                  {canAsk && (onUploadFile || onImportFromConnection) ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label="Add data"
+                          title="Add data"
+                          disabled={blocked}
+                          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                        >
+                          <Paperclip />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent side="top" align="start" className="min-w-56">
+                        <DropdownMenuGroup>
                           {onUploadFile && (
                             <DropdownMenuItem onSelect={onUploadFile}>
                               <Upload />
@@ -404,28 +457,54 @@ export function ExploreComposer({
                               Import from a connection
                             </DropdownMenuItem>
                           )}
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem onSelect={() => setPickerOpen(true)}>
+                        </DropdownMenuGroup>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuGroup>
+                          <DropdownMenuItem
+                            onSelect={() => {
+                              if (onOpenSources) onOpenSources();
+                              else setPickerOpen(true);
+                            }}
+                          >
                             <Database />
                             Choose from project datasets
                           </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    ) : (
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label="Attach datasets"
-                        title="Attach datasets"
-                        disabled={blocked}
-                        onClick={() => setPickerOpen(true)}
-                        className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-                      >
-                        <Paperclip />
-                      </Button>
-                    )}
+                        </DropdownMenuGroup>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="Attach datasets"
+                      title="Attach datasets"
+                      disabled={blocked}
+                      onClick={() => {
+                        if (onOpenSources) onOpenSources();
+                        else setPickerOpen(true);
+                      }}
+                      className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                    >
+                      <Paperclip />
+                    </Button>
+                  )}
 
+                  {onOpenSources ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={blocked}
+                      onClick={onOpenSources}
+                      className="h-7 gap-1 whitespace-nowrap px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
+                    >
+                      <Database data-icon="inline-start" />
+                      <span className="tabular-nums">
+                        {tableCount} {tableCount === 1 ? "table" : "tables"}
+                      </span>
+                    </Button>
+                  ) : (
                     <Popover open={isPickerOpen} onOpenChange={setPickerOpen}>
                       <PopoverTrigger asChild>
                         <Button
@@ -489,46 +568,61 @@ export function ExploreComposer({
                         />
                       </PopoverContent>
                     </Popover>
-                  </>
-                )}
+                  )}
+                </>
+              )}
 
-                {!hasPickerActions && !blocked && (
-                  <span className="min-w-0 truncate text-[11px] text-muted-foreground">
-                    {selectedStepNumber
-                      ? `Follow-up on ${selectedStepNumber}`
-                      : "Exploratory answers · outside every workflow"}
-                  </span>
-                )}
-              </>
-            )}
-          </div>
+              {!running && !hasPickerActions && !blocked && (
+                <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+                  {selectedStepNumber
+                    ? `Follow-up on ${selectedStepNumber}`
+                    : "Exploratory answers · outside every workflow"}
+                </span>
+              )}
+            </div>
 
-          <div className="flex shrink-0 items-center gap-1">
-            {onIdeaClick && !running && (
-              <Button
-                type="button"
-                size="icon-sm"
-                variant={ideaActive ? "secondary" : "ghost"}
-                aria-label="Prompt ideas"
-                title="Prompt ideas"
-                aria-pressed={ideaActive}
-                disabled={blocked}
-                onClick={onIdeaClick}
-                className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-              >
-                <Lightbulb />
-              </Button>
-            )}
+            <div className="flex shrink-0 items-center gap-1">
+              {onIdeaClick && !running && (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant={ideaActive ? "secondary" : "ghost"}
+                  aria-label="Prompt ideas"
+                  title="Prompt ideas"
+                  aria-pressed={ideaActive}
+                  disabled={blocked}
+                  onClick={onIdeaClick}
+                  className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                >
+                  <Lightbulb />
+                </Button>
+              )}
 
-            <Button
-              type="submit"
-              size="icon-sm"
-              aria-label={running ? "Running" : "Ask"}
-              disabled={sendDisabled}
-              className="size-7 shrink-0 rounded-full"
-            >
-              {running ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
-            </Button>
+              {running ? (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="default"
+                  aria-label="Stop"
+                  title="Stop"
+                  disabled={stopping}
+                  onClick={onStop}
+                  className="size-7 shrink-0 rounded-full"
+                >
+                  <Square className="size-3 fill-current" />
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  size="icon-sm"
+                  aria-label="Ask"
+                  disabled={sendDisabled}
+                  className="size-7 shrink-0 rounded-full"
+                >
+                  <ArrowUp className="size-4" />
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       </form>

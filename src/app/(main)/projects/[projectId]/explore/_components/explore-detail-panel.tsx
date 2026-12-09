@@ -1,0 +1,621 @@
+"use client";
+
+import { type ReactNode, useMemo } from "react";
+
+import Link from "next/link";
+
+import { cn } from "cn";
+import { AlertTriangle, ArrowUpRight, BarChart3, Database, Lock, Plug, Table2, Upload, X } from "lucide-react";
+
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import type { ExploreSessionDataState } from "@/hooks/use-explore";
+import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
+import type {
+  ExploreSessionDataColumn,
+  ExploreSessionDataTable,
+  ExploreSource,
+  ExploreStep,
+} from "@/lib/api/services/fetch-explore";
+
+import {
+  datasetDetailHref,
+  type StudioErrorAction,
+  type StudioInlineError,
+} from "../../workspaces/_components/data-studio/data-studio-errors";
+import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
+import { formatResultCell, inferColumnPercentMode } from "./explore-format";
+import type { ExploreIngestJob } from "./explore-ingest";
+import { ExploreIngestList } from "./explore-ingest-list";
+import { formatSourceUnreadableReason, MAX_EXPLORE_SOURCES, type ThreadChainItem } from "./explore-model";
+import type { ExplorePanelTab } from "./explore-panel";
+import { ExploreTablePickerList } from "./explore-source-picker";
+import { StepResult } from "./step-result";
+
+const numberFormat = new Intl.NumberFormat("en-US");
+const NUMERIC_DTYPE_RE = /(int|float|double|decimal|number|numeric|uint)/i;
+
+function isNumericDtype(dtype: string): boolean {
+  return NUMERIC_DTYPE_RE.test(dtype);
+}
+
+function nonEmpty(...values: readonly (string | null | undefined)[]): string | null {
+  for (const value of values) {
+    const trimmed = value?.trim();
+    if (trimmed) return trimmed;
+  }
+  return null;
+}
+
+function formatTableErrorCopy(table: ExploreSessionDataTable): { title: string; message: string } {
+  const customMessage = nonEmpty(table.error_message);
+  if (table.error === "SEALED_IN_SEVERAL") {
+    return {
+      title: "Sealed in several workspaces",
+      message:
+        customMessage ??
+        "This dataset version is sealed in multiple workspaces. Explore inside one of them or pick another version.",
+    };
+  }
+  if (table.error === "DATASET_FILE_MISSING") {
+    return {
+      title: "Dataset file missing",
+      message: customMessage ?? formatSourceUnreadableReason("DATASET_FILE_MISSING"),
+    };
+  }
+  return {
+    title: "Table unavailable",
+    message: customMessage ?? formatSourceUnreadableReason(table.error),
+  };
+}
+
+/** One loaded table's schema (columns with dtype + locked hidden outcomes) and preview grid (<= 50 rows). */
+function SessionDataTableView({
+  projectId,
+  table,
+  source,
+}: {
+  projectId: string;
+  table: ExploreSessionDataTable;
+  source?: ExploreSource;
+}) {
+  const displayName = nonEmpty(table.dataset_name, source?.dataset_name, table.table) ?? "Table";
+  const showAlias = Boolean(table.table && table.table !== displayName);
+  const hiddenColumns = useMemo(() => table.columns.filter((col) => col.hidden), [table.columns]);
+  const visibleColumns = useMemo<ExploreSessionDataColumn[]>(() => {
+    const nonHidden = table.columns.filter((col) => !col.hidden);
+    if (nonHidden.length > 0) return nonHidden;
+    if (table.preview.length > 0) {
+      return Object.keys(table.preview[0]).map((name) => ({ name, dtype: "", hidden: false }));
+    }
+    return [];
+  }, [table.columns, table.preview]);
+
+  const percentModes = useMemo(
+    () =>
+      Object.fromEntries(
+        visibleColumns.map((col) => [
+          col.name,
+          inferColumnPercentMode(
+            col.name,
+            table.preview.map((row) => row[col.name]),
+          ),
+        ]),
+      ),
+    [table.preview, visibleColumns],
+  );
+
+  if (table.error) {
+    const copy = formatTableErrorCopy(table);
+    const showUploadLink = source && (table.error === "DATASET_FILE_MISSING" || table.error === "PARENT_UNREADABLE");
+    return (
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Table2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <h3 className="font-semibold text-foreground text-sm">{displayName}</h3>
+          {showAlias && (
+            <span className="rounded bg-muted px-1.5 py-px font-mono text-[11px] text-muted-foreground">
+              {table.table}
+            </span>
+          )}
+        </div>
+        <Alert variant="destructive">
+          <AlertTriangle />
+          <AlertTitle>{copy.title}</AlertTitle>
+          <AlertDescription className="flex flex-col gap-2">
+            <span>{copy.message}</span>
+            {showUploadLink && (
+              <Button asChild size="xs" variant="outline" className="w-fit">
+                <Link href={datasetDetailHref(projectId, source.dataset_id)}>
+                  Upload again
+                  <ArrowUpRight data-icon="inline-end" />
+                </Link>
+              </Button>
+            )}
+          </AlertDescription>
+        </Alert>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-card px-3.5 py-2.5 ring-1 ring-border">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Table2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <h3 className="truncate font-semibold text-foreground text-sm">{displayName}</h3>
+          {showAlias && (
+            <span className="rounded bg-muted px-1.5 py-px font-mono text-[11px] text-muted-foreground">
+              {table.table}
+            </span>
+          )}
+          {table.part === "exploration" && (
+            <Badge variant="secondary" className="h-5 gap-1 px-1.5 font-normal text-[10.5px]">
+              <Lock className="size-2.5" aria-hidden="true" />
+              Exploration part
+            </Badge>
+          )}
+        </div>
+        <span className="text-muted-foreground text-xs tabular-nums">
+          {typeof table.row_count === "number" ? `${numberFormat.format(table.row_count)} rows` : "Row count unknown"}
+          {table.columns.length > 0 ? ` · ${table.columns.length} cols` : ""}
+        </span>
+      </div>
+
+      {table.columns.length > 0 && (
+        <section aria-label="Columns" className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium text-muted-foreground text-xs">Columns ({table.columns.length})</span>
+            {hiddenColumns.length > 0 && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                <Lock className="size-3" aria-hidden="true" />
+                <span>{hiddenColumns.length} hidden outcome</span>
+              </span>
+            )}
+          </div>
+          <TooltipProvider>
+            <div className="flex flex-wrap gap-1.5">
+              {table.columns.map((col) =>
+                col.hidden ? (
+                  <Tooltip key={col.name}>
+                    <TooltipTrigger asChild>
+                      <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-muted-foreground text-xs ring-1 ring-border">
+                        <Lock className="size-3 shrink-0" aria-hidden="true" />
+                        <span className="font-mono">{col.name}</span>
+                        {col.dtype && <span className="font-mono text-[10px] opacity-80">{col.dtype}</span>}
+                        <span className="sr-only">(locked outcome column)</span>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">
+                      Locked outcome column (omitted from preview on sealed exploration data)
+                    </TooltipContent>
+                  </Tooltip>
+                ) : (
+                  <span
+                    key={col.name}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-card px-2 py-1 text-foreground text-xs ring-1 ring-border"
+                  >
+                    <span className="font-mono">{col.name}</span>
+                    {col.dtype && <span className="font-mono text-[10px] text-muted-foreground">{col.dtype}</span>}
+                  </span>
+                ),
+              )}
+            </div>
+          </TooltipProvider>
+        </section>
+      )}
+
+      {visibleColumns.length > 0 && table.preview.length > 0 ? (
+        <div className="flex min-w-0 flex-col overflow-hidden rounded-xl bg-card ring-1 ring-border">
+          <div className="max-h-[28rem] min-w-0 overflow-auto">
+            <table className="w-auto min-w-full border-separate border-spacing-0 text-xs">
+              <thead className="sticky top-0 z-10 bg-card">
+                <tr>
+                  <th className="h-9 w-10 border-b px-3 text-center font-normal text-muted-foreground">#</th>
+                  {visibleColumns.map((col) => {
+                    const right = isNumericDtype(col.dtype) || (percentModes[col.name] ?? "none") !== "none";
+                    return (
+                      <th
+                        key={col.name}
+                        scope="col"
+                        className={cn(
+                          "h-9 whitespace-nowrap border-b px-3 font-medium text-foreground",
+                          right ? "text-right" : "text-left",
+                        )}
+                      >
+                        <span className={cn("inline-flex items-baseline gap-1.5", right && "flex-row-reverse")}>
+                          <span>{col.name}</span>
+                          {col.dtype && (
+                            <span className="font-mono font-normal text-[10px] text-muted-foreground">{col.dtype}</span>
+                          )}
+                        </span>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {table.preview.map((row, rowIndex) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: preview rows have no stable key
+                  <tr key={rowIndex} className="hover:bg-muted/40">
+                    <td className="h-8 border-b px-3 text-center text-muted-foreground tabular-nums">{rowIndex + 1}</td>
+                    {visibleColumns.map((col) => {
+                      const percentMode = percentModes[col.name] ?? "none";
+                      const cell = formatResultCell(row[col.name], { columnName: col.name, percentMode });
+                      const right = isNumericDtype(col.dtype) || percentMode !== "none";
+                      return (
+                        <td
+                          key={col.name}
+                          title={cell.exact ?? undefined}
+                          className={cn(
+                            "h-8 max-w-56 truncate whitespace-nowrap border-b px-3 text-foreground/90",
+                            right ? "text-right font-mono tabular-nums" : "text-left",
+                            cell.exact && "cursor-help",
+                          )}
+                        >
+                          {cell.display}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/35 px-3 py-2 text-[11px] text-muted-foreground">
+            <span className="tabular-nums">
+              Showing {numberFormat.format(table.preview.length)}
+              {typeof table.row_count === "number" ? ` of ${numberFormat.format(table.row_count)}` : ""} rows
+            </span>
+            {hiddenColumns.length > 0 && (
+              <span>
+                {hiddenColumns.length} locked {hiddenColumns.length === 1 ? "column" : "columns"} hidden
+              </span>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-xl bg-card px-4 py-6 text-center text-muted-foreground text-xs ring-1 ring-border">
+          No preview rows available for this table.
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Julius-style right detail panel (resizable on md+, full-screen Sheet below md):
+ * - Result: full chart with existing encoding shelf, result table, and Python code
+ * - Data: session's loaded tables from GET /sessions/{id}/data (columns with dtype, locked hidden outcomes, preview grid)
+ * - Sources: session datasets with add/remove, file upload/drop, and connection import
+ */
+export function ExploreDetailPanel({
+  projectId,
+  activeTab,
+  onTabChange,
+  onClose,
+  step,
+  chainItem,
+  schemaColumns,
+  sessionData,
+  sessionDataLoading,
+  sessionDataError,
+  selectedDataVersionId,
+  onSelectDataVersionId,
+  sources,
+  sourcesByVersion,
+  sourcesLoading,
+  sourcesError,
+  loadedVersionIds,
+  columnsByVersion,
+  ingestJobs = [],
+  canAsk,
+  canUploadFiles,
+  acceptedTypesLabel = "",
+  busyVersionId = null,
+  busy = false,
+  askDisabled = false,
+  onErrorAction,
+  onAskQuestion,
+  onLoadVersion,
+  onRemoveVersion,
+  onUploadFile,
+  onImportFromConnection,
+  onRetryIngest,
+  onDismissIngest,
+}: {
+  projectId: string;
+  activeTab: ExplorePanelTab;
+  onTabChange: (tab: ExplorePanelTab) => void;
+  onClose: () => void;
+  step: ExploreStep | null;
+  chainItem: ThreadChainItem | null;
+  schemaColumns: readonly SchemaColumn[];
+  sessionData: ExploreSessionDataState | undefined;
+  sessionDataLoading: boolean;
+  sessionDataError: StudioInlineError | null;
+  selectedDataVersionId: string | null;
+  onSelectDataVersionId: (versionId: string) => void;
+  sources: readonly ExploreSource[];
+  sourcesByVersion: ReadonlyMap<string, ExploreSource>;
+  sourcesLoading: boolean;
+  sourcesError: StudioInlineError | null;
+  loadedVersionIds: readonly string[];
+  columnsByVersion: ReadonlyMap<string, readonly string[]>;
+  ingestJobs?: readonly ExploreIngestJob[];
+  canAsk: boolean;
+  canUploadFiles: boolean;
+  acceptedTypesLabel?: string;
+  busyVersionId?: string | null;
+  busy?: boolean;
+  askDisabled?: boolean;
+  onErrorAction: (action: StudioErrorAction) => void;
+  onAskQuestion: (question: string, parentStepId: string | null) => void;
+  onLoadVersion: (source: ExploreSource) => Promise<void> | void;
+  onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
+  onUploadFile?: () => void;
+  onImportFromConnection?: () => void;
+  onRetryIngest?: (job: ExploreIngestJob) => void;
+  onDismissIngest?: (jobId: string) => void;
+}) {
+  const tables = sessionData?.tables ?? [];
+  const activeTable = useMemo(() => {
+    if (tables.length === 0) return null;
+    if (selectedDataVersionId) {
+      const matched = tables.find((item) => item.dataset_version_id === selectedDataVersionId);
+      if (matched) return matched;
+    }
+    return tables[0];
+  }, [selectedDataVersionId, tables]);
+
+  let dataBody: ReactNode;
+  if (loadedVersionIds.length === 0) {
+    dataBody = (
+      <Empty className="border-0 bg-transparent py-12">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Table2 />
+          </EmptyMedia>
+          <EmptyTitle>No tables loaded yet</EmptyTitle>
+          <EmptyDescription>Add one or more datasets in Sources to inspect their columns and rows.</EmptyDescription>
+        </EmptyHeader>
+        <Button type="button" size="sm" variant="outline" onClick={() => onTabChange("sources")}>
+          <Database data-icon="inline-start" />
+          Open Sources
+        </Button>
+      </Empty>
+    );
+  } else if (sessionDataLoading) {
+    dataBody = (
+      <div role="status" aria-label="Loading session data" className="flex flex-col gap-3">
+        <Skeleton className="h-10 w-full rounded-xl" />
+        <div className="flex flex-wrap gap-1.5">
+          <Skeleton className="h-6 w-20 rounded-md" />
+          <Skeleton className="h-6 w-24 rounded-md" />
+          <Skeleton className="h-6 w-16 rounded-md" />
+        </div>
+        <Skeleton className="h-56 w-full rounded-xl" />
+      </div>
+    );
+  } else if (sessionData?.status === "unavailable") {
+    dataBody = (
+      <Empty className="border-0 bg-transparent py-12">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Table2 />
+          </EmptyMedia>
+          <EmptyTitle>Data preview not available yet</EmptyTitle>
+          <EmptyDescription>
+            This server does not expose session data previews yet. You can still manage loaded datasets in Sources and
+            ask questions in the chat.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  } else if (sessionDataError) {
+    dataBody = <StudioErrorAlert error={sessionDataError} onAction={onErrorAction} />;
+  } else if (!activeTable) {
+    dataBody = (
+      <Empty className="border-0 bg-transparent py-12">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Table2 />
+          </EmptyMedia>
+          <EmptyTitle>No session tables returned</EmptyTitle>
+          <EmptyDescription>Load a dataset in Sources or refresh to view table previews.</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  } else {
+    dataBody = (
+      <div className="flex min-w-0 flex-col gap-4">
+        {tables.length > 1 && (
+          <fieldset className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0" aria-label="Session tables">
+            {tables.map((item) => {
+              const selected = item.dataset_version_id === activeTable.dataset_version_id;
+              const label =
+                item.dataset_name || sourcesByVersion.get(item.dataset_version_id)?.dataset_name || item.table;
+              return (
+                <Button
+                  key={item.dataset_version_id}
+                  type="button"
+                  size="xs"
+                  variant={selected ? "secondary" : "outline"}
+                  aria-pressed={selected}
+                  onClick={() => onSelectDataVersionId(item.dataset_version_id)}
+                  className="h-7 max-w-48 truncate whitespace-nowrap text-xs"
+                >
+                  <Table2 data-icon="inline-start" />
+                  <span className="truncate">{label}</span>
+                  {item.error && <AlertTriangle className="size-3 shrink-0 text-destructive" aria-hidden="true" />}
+                </Button>
+              );
+            })}
+          </fieldset>
+        )}
+
+        <SessionDataTableView
+          projectId={projectId}
+          table={activeTable}
+          source={sourcesByVersion.get(activeTable.dataset_version_id)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <Tabs
+      value={activeTab}
+      onValueChange={(value) => onTabChange(value as ExplorePanelTab)}
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden bg-muted/15"
+    >
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background px-3">
+        <TabsList variant="line" className="h-full gap-1 p-0">
+          <TabsTrigger value="result" className="h-full px-2.5 text-xs">
+            <BarChart3 data-icon="inline-start" />
+            Result
+          </TabsTrigger>
+          <TabsTrigger value="data" className="h-full px-2.5 text-xs">
+            <Table2 data-icon="inline-start" />
+            Data
+          </TabsTrigger>
+          <TabsTrigger value="sources" className="h-full px-2.5 text-xs">
+            <Database data-icon="inline-start" />
+            <span>Sources</span>
+            {loadedVersionIds.length > 0 && (
+              <Badge variant="secondary" className="ml-0.5 h-4 px-1 font-mono text-[10px] tabular-nums">
+                {loadedVersionIds.length}
+              </Badge>
+            )}
+          </TabsTrigger>
+        </TabsList>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Close panel"
+          title="Close panel"
+          onClick={onClose}
+          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+        >
+          <X />
+        </Button>
+      </div>
+
+      <TabsContent value="result" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {step && chainItem ? (
+          <StepResult
+            key={step.id}
+            step={step}
+            stepNumber={chainItem.number}
+            parentNumber={chainItem.parentNumber}
+            schemaColumns={schemaColumns}
+            canWrite={canAsk}
+            askDisabled={askDisabled}
+            onAskSuggestion={(suggestion) => onAskQuestion(suggestion, step.id)}
+          />
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6">
+            <Empty className="border-0 bg-transparent">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <BarChart3 />
+                </EmptyMedia>
+                <EmptyTitle>No result selected</EmptyTitle>
+                <EmptyDescription>
+                  Click any result card in the conversation to inspect its interactive chart, table, and Python code.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          </div>
+        )}
+      </TabsContent>
+
+      <TabsContent
+        value="data"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-4"
+      >
+        {dataBody}
+      </TabsContent>
+
+      <TabsContent
+        value="sources"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-4"
+      >
+        <div className="flex min-w-0 flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col gap-0.5">
+              <h3 className="font-semibold text-foreground text-sm">Session sources</h3>
+              <p className="text-muted-foreground text-xs tabular-nums">
+                {loadedVersionIds.length} of {MAX_EXPLORE_SOURCES} datasets loaded in this session
+              </p>
+            </div>
+          </div>
+
+          {sourcesError && <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />}
+
+          {canAsk && (canUploadFiles || onImportFromConnection) && (
+            <div className="flex flex-col gap-2.5 rounded-xl border border-border border-dashed bg-card px-3.5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="font-medium text-foreground text-xs">Add new data to this session</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {canUploadFiles && acceptedTypesLabel
+                      ? `Drop ${acceptedTypesLabel} files here or import from a connection.`
+                      : "Import a dataset from a connected data source."}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {canUploadFiles && onUploadFile && (
+                    <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onUploadFile}>
+                      <Upload data-icon="inline-start" />
+                      Upload file
+                    </Button>
+                  )}
+                  {onImportFromConnection && (
+                    <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onImportFromConnection}>
+                      <Plug data-icon="inline-start" />
+                      Connection
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {ingestJobs.length > 0 && (
+            <ExploreIngestList
+              jobs={ingestJobs}
+              onRetry={onRetryIngest ?? (() => undefined)}
+              onDismiss={onDismissIngest ?? (() => undefined)}
+            />
+          )}
+
+          <div className="rounded-xl bg-card p-3 ring-1 ring-border">
+            <ExploreTablePickerList
+              projectId={projectId}
+              sources={sources}
+              loading={sourcesLoading}
+              loadedVersionIds={loadedVersionIds}
+              canAsk={canAsk}
+              busyVersionId={busyVersionId}
+              busy={busy}
+              searchable
+              columnsByVersion={columnsByVersion}
+              onLoadVersion={onLoadVersion}
+              onRemoveVersion={onRemoveVersion}
+              onUploadFile={canUploadFiles ? onUploadFile : undefined}
+              onImportFromConnection={canAsk ? onImportFromConnection : undefined}
+            />
+          </div>
+        </div>
+      </TabsContent>
+    </Tabs>
+  );
+}

@@ -1,22 +1,7 @@
-/* Workspace slide-in transition when data is loaded into an Explore session. */
-
-.explore-workspace-enter {
-  animation: explore-slide-in-left 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-@keyframes explore-slide-in-left {
-  from {
-    opacity: 0;
-    transform: translateX(-24px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
+/* Subtle transitions for Julius-style Explore messages and right detail panel. */
 
 .explore-message-enter {
-  animation: explore-fade-up 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: explore-fade-up 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes explore-fade-up {
@@ -30,22 +15,32 @@
   }
 }
 
+.explore-panel-enter {
+  animation: explore-slide-in-right 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes explore-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .explore-workspace-enter,
-  .explore-message-enter {
+  .explore-message-enter,
+  .explore-panel-enter {
     animation: none;
   }
 }
 
-/*
- * Desktop split-pane width guard: keeps the left conversation/workspace pane at a
- * clamped width (default 45%, floor 360px, leaving at least 360px for the viewer)
- * with flex-shrink: 0 so wide tables/charts in the viewer can never squeeze it.
- */
-@media (min-width: 64rem) {
-  .explore-left-pane {
+@media (min-width: 48rem) {
+  .explore-detail-panel {
     flex: 0 0 auto;
-    width: var(--explore-left-width, clamp(360px, 45%, max(360px, calc(100% - 360px))));
+    width: var(--explore-panel-width, 540px);
     min-width: 360px;
   }
 }

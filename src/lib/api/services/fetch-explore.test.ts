@@ -3,7 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/types/api";
 
 import apiService from "../core";
-import { EXPLORE_ASK_TIMEOUT_MS, fetchExplore } from "./fetch-explore";
+import {
+  EXPLORE_ASK_TIMEOUT_MS,
+  exploreSessionDataTableSchema,
+  exploreStepSchema,
+  fetchExplore,
+} from "./fetch-explore";
 
 vi.mock("../core", () => ({
   default: {
@@ -213,5 +218,98 @@ describe("fetchExplore service", () => {
       status: 409,
       code: "SESSION_HAS_NO_DATA",
     });
+  });
+
+  it("sends request_id on ask, parses started_at/duration_ms, cancels via /ask/{request_id}/cancel, and fetches /sessions/{id}/data", async () => {
+    const timedStep = {
+      id: "step-timed",
+      session_id: "sess-1",
+      parent_step_id: null,
+      question: "Subscription rate by month",
+      status: "ok" as const,
+      message: null,
+      code: "df.groupby('month')['y'].mean()",
+      rows: [{ month: "may", rate: 0.067 }],
+      row_count: 1,
+      columns: ["month", "rate"],
+      chart: null,
+      explanation: "May has the lowest rate.",
+      refined_goal: null,
+      df_version: "0.7.0",
+      started_at: "2026-12-09T12:00:00Z",
+      duration_ms: 22_000,
+      created_at: "2026-12-09T12:00:22Z",
+      created_by: "u-1",
+    };
+
+    mockedApi.post.mockResolvedValueOnce({ data: { data: timedStep, meta: {} } } as never);
+    const asked = await fetchExplore.ask("proj-1", "sess-1", {
+      question: "Subscription rate by month",
+      request_id: "req-uuid-123",
+    });
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      "/projects/proj-1/explore/sessions/sess-1/ask",
+      { question: "Subscription rate by month", request_id: "req-uuid-123" },
+      { signal: undefined, timeout: EXPLORE_ASK_TIMEOUT_MS },
+    );
+    expect(asked.data.duration_ms).toBe(22_000);
+    expect(asked.data.started_at).toBe("2026-12-09T12:00:00Z");
+
+    // Legacy steps without timing fields still validate cleanly via zod
+    expect(
+      exploreStepSchema.safeParse({
+        ...timedStep,
+        started_at: null,
+        duration_ms: null,
+      }).success,
+    ).toBe(true);
+
+    mockedApi.post.mockResolvedValueOnce({ data: { data: { cancelled: true }, meta: {} } } as never);
+    const cancelled = await fetchExplore.cancelAsk("proj-1", "sess-1", "req-uuid-123");
+    expect(mockedApi.post).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-1/ask/req-uuid-123/cancel", {});
+    expect(cancelled.data).toEqual({ cancelled: true });
+
+    const tablesPayload = [
+      {
+        dataset_version_id: "ver-1",
+        dataset_name: "Bank Marketing",
+        table: "bank",
+        row_count: 36168,
+        part: "exploration",
+        columns: [
+          { name: "age", dtype: "int64", hidden: false },
+          { name: "y", dtype: "object", hidden: true },
+        ],
+        preview: [{ age: 42 }],
+      },
+      {
+        dataset_version_id: "ver-2",
+        dataset_name: "Multi Sealed",
+        table: "multi",
+        row_count: null,
+        part: "all",
+        columns: [],
+        preview: [],
+        error: "SEALED_IN_SEVERAL",
+      },
+    ];
+    mockedApi.get.mockResolvedValueOnce({ data: { data: tablesPayload, meta: {} } } as never);
+    const dataRes = await fetchExplore.getSessionData("proj-1", "sess-1");
+    expect(mockedApi.get).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-1/data", undefined, {
+      signal: undefined,
+    });
+    expect(dataRes.data).toHaveLength(2);
+    expect(dataRes.data[0].columns[1]).toEqual({ name: "y", dtype: "object", hidden: true });
+    expect(dataRes.data[1].error).toBe("SEALED_IN_SEVERAL");
+
+    // Per-table error payloads omitting columns/preview still parse defensively
+    const parsedErrTable = exploreSessionDataTableSchema.parse({
+      dataset_version_id: "ver-missing",
+      dataset_name: "Missing CSV",
+      error: "DATASET_FILE_MISSING",
+    });
+    expect(parsedErrTable.columns).toEqual([]);
+    expect(parsedErrTable.preview).toEqual([]);
+    expect(parsedErrTable.error).toBe("DATASET_FILE_MISSING");
   });
 });
