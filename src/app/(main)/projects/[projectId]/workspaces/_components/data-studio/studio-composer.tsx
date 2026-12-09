@@ -3,122 +3,178 @@
 import { type FormEvent, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowUp, GitBranch, Square, X } from "lucide-react";
+import { ArrowRight, ArrowUp, Square, Table2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 
 import type { StudioErrorAction, StudioInlineError } from "./data-studio-errors";
 import { StudioErrorAlert } from "./studio-error-alert";
+import type { ComposerReason } from "./studio-model";
 
 /**
- * The composer pinned at the bottom of the left column: asks a follow-up of the selected `ok` step,
- * or a fresh question of the workspace table. Shows at most one reason when disabled.
+ * The composer pinned at the bottom of the left thread rail, with an optional dismissible
+ * follow-ups box directly above it. Shows at most one reason when asking is blocked.
  */
 export function StudioComposer({
-  contextQuestion,
+  datasetLabel,
+  selectedStepTitle,
+  selectedStepNumber,
+  followUps,
+  showFollowUps,
+  onHideFollowUps,
   running,
-  disabledReason,
+  reason,
   error,
   onClearContext,
   onErrorAction,
   onSubmit,
   onStop,
 }: {
-  /** The question of the selected `ok` step; null when the workspace table is selected. */
-  contextQuestion: string | null;
+  datasetLabel: string;
+  selectedStepTitle: string | null;
+  selectedStepNumber: string | null;
+  followUps: readonly string[];
+  showFollowUps: boolean;
+  onHideFollowUps: () => void;
   running: boolean;
-  /** Shown as a single explanation above the input when asking is disabled (unless `error` is shown). */
-  disabledReason: string | null;
+  reason: ComposerReason | null;
   error: StudioInlineError | null;
   onClearContext: () => void;
   onErrorAction: (action: StudioErrorAction) => void;
   onSubmit: (question: string) => void;
   onStop: () => void;
 }) {
-  const [text, setText] = useState("");
+  const [draft, setDraft] = useState("");
   const blockedByError = error?.code === "FORMULATOR_OFF";
-  const disabled = Boolean(disabledReason) || blockedByError || running;
+  const blocked = Boolean(reason) || blockedByError;
+  const sendDisabled = blocked || !draft.trim() || running;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const question = text.trim();
-    if (!question || disabled) return;
-    setText("");
+    const question = draft.trim();
+    if (!question || blocked || running) return;
+    setDraft("");
     onSubmit(question);
   };
 
+  const ctxLabel = selectedStepTitle ?? `${datasetLabel} · whole table`;
+  let composerHint = "";
+  if (!blocked) {
+    composerHint = selectedStepNumber ? `Follow-up on ${selectedStepNumber}` : "New question on the whole table";
+  }
+
   return (
-    <form onSubmit={submit} className="flex flex-col gap-2">
-      {error ? (
-        <StudioErrorAlert error={error} onAction={onErrorAction} />
-      ) : (
-        disabledReason && (
-          <p className="rounded-lg border bg-muted/40 px-2.5 py-1.5 text-muted-foreground text-xs leading-snug">
-            {disabledReason}
-          </p>
-        )
-      )}
+    <div className="flex flex-col gap-2 px-3.5 pb-3.5">
+      {error && <StudioErrorAlert error={error} onAction={onErrorAction} />}
 
-      {contextQuestion && !running && (
-        <div className="flex items-center gap-1.5 rounded-lg border border-primary/25 bg-primary/5 px-2.5 py-1 text-xs">
-          <GitBranch className="size-3 shrink-0 text-primary" />
-          <span className="shrink-0 text-muted-foreground">Follow-up on</span>
-          <span className="min-w-0 flex-1 truncate font-medium text-foreground">{contextQuestion}</span>
-          <button
-            type="button"
-            onClick={onClearContext}
-            className="rounded-sm p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            <X className="size-3.5" />
-            <span className="sr-only">Ask about the workspace table instead</span>
-          </button>
+      {showFollowUps && selectedStepNumber && followUps.length > 0 && !blocked && !running && (
+        <div className="flex flex-col gap-1 rounded-lg bg-card px-3 py-2.5 shadow-sm ring-1 ring-foreground/10">
+          <div className="flex items-center justify-between gap-2 text-muted-foreground text-xs">
+            <span>Follow-ups on {selectedStepNumber}</span>
+            <button
+              type="button"
+              aria-label="Hide follow-ups"
+              onClick={onHideFollowUps}
+              className="inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+          <div className="flex flex-col">
+            {followUps.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                onClick={() => onSubmit(suggestion)}
+                className="flex items-center gap-1.5 rounded-md py-1 text-left text-foreground text-xs transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <ArrowRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="min-w-0 truncate">{suggestion}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
-      {running && (
-        <div className="flex items-center gap-1.5 px-1 text-muted-foreground text-xs" role="status">
-          <Spinner className="size-3" />
-          <span>Agent is working… writing Python code…</span>
-        </div>
-      )}
-
-      <div
+      <form
+        onSubmit={submit}
         className={cn(
-          "flex items-end gap-2 rounded-xl border bg-background p-1.5 shadow-2xs transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/30",
-          (Boolean(disabledReason) || blockedByError) && "opacity-60",
+          "flex flex-col rounded-xl bg-background ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/50",
+          blocked && "bg-muted/30",
         )}
       >
-        <textarea
-          value={text}
-          rows={2}
-          maxLength={4000}
-          disabled={disabled}
-          aria-label="Your question"
-          placeholder={
-            contextQuestion ? "Ask a follow-up on the selected result…" : "Ask a question about the workspace table…"
-          }
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-          }}
-          className="max-h-28 min-h-11 flex-1 resize-none bg-transparent px-2 py-1 text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
-        />
-        {running ? (
-          <Button type="button" size="icon-sm" variant="secondary" className="shrink-0 rounded-lg" onClick={onStop}>
-            <Square className="fill-current" />
-            <span className="sr-only">Stop</span>
-          </Button>
-        ) : (
-          <Button type="submit" size="icon-sm" className="shrink-0 rounded-lg" disabled={disabled || !text.trim()}>
-            <ArrowUp />
-            <span className="sr-only">Ask</span>
-          </Button>
-        )}
-      </div>
-    </form>
+        <div className="flex min-w-0 items-center gap-1.5 px-2.5 pt-2">
+          {reason && (
+            <span
+              className={cn(
+                "text-xs leading-snug",
+                reason.tone === "working" && "text-sky-700 dark:text-sky-300",
+                reason.tone === "error" && "text-destructive",
+                reason.tone === "muted" && "text-muted-foreground",
+              )}
+            >
+              {reason.text}
+            </span>
+          )}
+          {!reason && !blockedByError && (
+            <span className="inline-flex h-5.5 min-w-0 max-w-full items-center gap-1.5 rounded-md bg-muted px-1.5 text-foreground text-xs">
+              <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="truncate">{ctxLabel}</span>
+              {selectedStepTitle && (
+                <button
+                  type="button"
+                  aria-label="Ask about the whole table instead"
+                  onClick={onClearContext}
+                  className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </span>
+          )}
+        </div>
+
+        <div className="px-2.5 py-1">
+          <label className="block">
+            <span className="sr-only">Question</span>
+            <input
+              type="text"
+              value={draft}
+              maxLength={4000}
+              disabled={blocked || running}
+              placeholder="Ask questions or describe what to explore"
+              onChange={(event) => setDraft(event.target.value)}
+              className="h-8.5 w-full bg-transparent text-foreground text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
+            />
+          </label>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 px-2.5 pb-2">
+          <span className="truncate text-[11px] text-muted-foreground">{composerHint}</span>
+          {running ? (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="secondary"
+              aria-label="Stop"
+              onClick={onStop}
+              className="size-7.5 shrink-0 rounded-lg"
+            >
+              <Square className="size-3.5 fill-current" />
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              size="icon-sm"
+              aria-label="Ask"
+              disabled={sendDisabled}
+              className="size-7.5 shrink-0 rounded-lg"
+            >
+              <ArrowUp className="size-4" />
+            </Button>
+          )}
+        </div>
+      </form>
+    </div>
   );
 }

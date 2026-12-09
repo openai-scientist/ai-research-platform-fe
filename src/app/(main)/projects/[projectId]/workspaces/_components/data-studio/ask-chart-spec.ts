@@ -1,6 +1,11 @@
 import type { AskRow, FormulatorChart } from "@/lib/api/services/fetch-data-ask";
 
-export type ChartKind = "bar" | "line" | "area" | "scatter";
+export type ChartKind = "bar" | "line" | "area" | "scatter" | "dot";
+
+export interface ChartEncodingChip {
+  channel: string;
+  field: string;
+}
 
 export interface ChartSeries {
   /** The key this series' values sit under in each `data` row. */
@@ -49,6 +54,43 @@ function toNumber(value: unknown): number | null {
 }
 
 const toLabel = (value: unknown): string => (value === null || value === undefined ? "(empty)" : String(value));
+
+/** Lists the chart types the toolbar can switch to for a planned chart. */
+export function availableChartKinds(plan: ChartPlan): ChartKind[] {
+  if (plan.kind === "scatter") return ["scatter", "line"];
+  if (plan.kind === "line") return ["line", "bar", "dot"];
+  if (plan.kind === "area") return ["area", "bar", "line"];
+  return ["bar", "dot", "line"];
+}
+
+/** Human-readable short label for each switchable chart type. */
+export const CHART_KIND_LABEL: Record<ChartKind, string> = {
+  bar: "Bar",
+  dot: "Dot",
+  line: "Line",
+  area: "Area",
+  scatter: "Scatter",
+};
+
+/** Returns a new plan using a different mark kind when compatible. */
+export function withChartKind(plan: ChartPlan, kind: ChartKind): ChartPlan {
+  if (plan.kind === kind) return plan;
+  let stacked = false;
+  if (kind === "area") stacked = true;
+  else if (kind === "bar") stacked = plan.stacked;
+  return { ...plan, kind, stacked };
+}
+
+/** Extracts displayable `{ channel, field }` chips from a Data Formulator chart spec. */
+export function chartEncodingChips(chart: FormulatorChart | null | undefined): ChartEncodingChip[] {
+  if (!chart?.encodings) return [];
+  const chips: ChartEncodingChip[] = [];
+  for (const [channel, raw] of Object.entries(chart.encodings)) {
+    const field = encodedField(raw);
+    if (field) chips.push({ channel, field });
+  }
+  return chips;
+}
 
 /**
  * Turns a Data Formulator chart spec and the rows it describes into what recharts draws.

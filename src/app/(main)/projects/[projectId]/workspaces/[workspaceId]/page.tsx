@@ -14,5 +14,5 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
   if (!project) notFound();
   if (!getProjectAccess(project.my_role, project.status).canRead) redirect("/projects");
 
-  return <WorkspaceStudio project={project} workspaceId={workspaceId} />;
+  return <WorkspaceStudio project={project} userId={user.id} workspaceId={workspaceId} />;
 }

@@ -15,7 +15,7 @@ import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/
 
 export const dataProgressKey = (projectId: string, workspaceId: string) =>
   [...workspacesKey(projectId), workspaceId, "progress"] as const;
-const dictionaryKey = (projectId: string, workspaceId: string) =>
+export const dictionaryKey = (projectId: string, workspaceId: string) =>
   [...workspacesKey(projectId), workspaceId, "dictionary"] as const;
 export const dataHandoffKey = (projectId: string, workspaceId: string) =>
   [...workspacesKey(projectId), workspaceId, "handoff"] as const;
@@ -55,9 +55,11 @@ export function useDataHandoffQuery(projectId: string, workspaceId: string, enab
 
 export interface WorkspaceDatasetInfo {
   datasetId: string | null;
+  versionId: string | null;
   datasetName: string | null;
   versionNumber: number | null;
   filename: string | null;
+  sourceType: DatasetVersionItem["source_type"] | null;
   rows: number | null;
   columns: number | null;
   positiveClass: string | null;
@@ -68,10 +70,10 @@ export function matchWorkspaceDatasetVersion(
   datasets: readonly Pick<DatasetItem, "id" | "name" | "latest_version">[],
   olderVersions: ReadonlyMap<
     string,
-    readonly Pick<DatasetVersionItem, "id" | "version_number" | "original_filename">[]
+    readonly Pick<DatasetVersionItem, "id" | "version_number" | "original_filename" | "source_type">[]
   >,
   platformVersionId: string | null,
-): Pick<WorkspaceDatasetInfo, "datasetId" | "datasetName" | "versionNumber" | "filename"> | null {
+): Pick<WorkspaceDatasetInfo, "datasetId" | "datasetName" | "versionNumber" | "filename" | "sourceType"> | null {
   if (!platformVersionId) return null;
   for (const dataset of datasets) {
     if (dataset.latest_version?.id === platformVersionId) {
@@ -80,6 +82,7 @@ export function matchWorkspaceDatasetVersion(
         datasetName: dataset.name,
         versionNumber: dataset.latest_version.version_number,
         filename: dataset.latest_version.original_filename,
+        sourceType: dataset.latest_version.source_type ?? null,
       };
     }
   }
@@ -92,6 +95,7 @@ export function matchWorkspaceDatasetVersion(
         datasetName: dataset.name,
         versionNumber: hit.version_number,
         filename: hit.original_filename,
+        sourceType: hit.source_type ?? null,
       };
     }
   }
@@ -136,9 +140,11 @@ export function useWorkspaceDatasetInfo(
   return {
     data: {
       datasetId: matched?.datasetId ?? null,
+      versionId,
       datasetName: matched?.datasetName ?? null,
       versionNumber: matched?.versionNumber ?? null,
       filename: matched?.filename ?? null,
+      sourceType: matched?.sourceType ?? null,
       rows: handoff.rows,
       columns: handoff.columns,
       positiveClass: handoff.positiveClass,

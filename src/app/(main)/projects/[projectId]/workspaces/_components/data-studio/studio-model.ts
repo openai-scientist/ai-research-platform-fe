@@ -1,0 +1,409 @@
+import type { ColumnProfile } from "@/lib/api/services/fetch-data-ask";
+import type { DataStep } from "@/lib/api/services/fetch-data-threads";
+import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
+
+import { encodedField } from "./ask-chart-spec";
+import { buildStepTree, goalText, type StepNode } from "./thread-tree";
+
+export type StudioPhase = "empty" | "checking" | "ready";
+
+export type StudioStatusKind = "no_data" | "checking" | "ready" | "working" | "needs_you";
+
+export interface StudioStatus {
+  kind: StudioStatusKind;
+  label: string;
+  pulse: boolean;
+}
+
+export interface ComposerReason {
+  text: string;
+  tone: "muted" | "working" | "error";
+}
+
+export interface NowCardCopy {
+  title: string;
+  text: string;
+}
+
+export interface MiniBarItem {
+  label: string;
+  heightPct: number;
+}
+
+export interface ThreadChainItem {
+  step: DataStep;
+  number: string;
+  parentNumber: string | null;
+  depth: number;
+  /** True for the 2nd+ child under the same parent step. */
+  isBranch: boolean;
+  title: string;
+  narration: string;
+  takeaway: string | null;
+  miniBars: MiniBarItem[];
+}
+
+export interface StudioActivityItem {
+  id: string;
+  tag: string;
+  title: string;
+  detail: string;
+}
+
+const KIND_PREFIX: Record<string, string> = {
+  data: "DATA",
+  question: "QUESTION",
+  design: "DESIGN",
+  execution: "EXECUTION",
+};
+
+/** Mono prefix for a workspace kind (e.g. `data` -> `DATA`). */
+export function workspaceKindPrefix(kind: string): string {
+  const normalized = kind.trim().toLowerCase();
+  return KIND_PREFIX[normalized] ?? (normalized.toUpperCase() || "WS");
+}
+
+/**
+ * Computes `<KIND>-<n>` where `n` is the 1-based position of `workspace` among workspaces of the
+ * same kind in the exact order returned by the list API.
+ */
+export function workspaceLabel(
+  workspaces: readonly Pick<ProjectWorkspace, "id" | "kind">[],
+  workspace: Pick<ProjectWorkspace, "id" | "kind">,
+): string {
+  const prefix = workspaceKindPrefix(workspace.kind);
+  const sameKind = workspaces.filter((item) => item.kind === workspace.kind);
+  const index = sameKind.findIndex((item) => item.id === workspace.id);
+  const number = index >= 0 ? index + 1 : 1;
+  return `${prefix}-${number}`;
+}
+
+/** Derives the coarse studio phase from workspace progress and an active checks job. */
+export function deriveStudioPhase(input: { checked: boolean; checking: boolean }): StudioPhase {
+  if (input.checking) return "checking";
+  return input.checked ? "ready" : "empty";
+}
+
+/** Derives the header StatusPill from studio phase, running ask, and broken dataset state. */
+export function deriveStudioStatus(input: { phase: StudioPhase; working: boolean; broken: boolean }): StudioStatus {
+  if (input.broken) {
+    return { kind: "needs_you", label: "Needs you", pulse: true };
+  }
+  if (input.phase === "checking") {
+    return { kind: "checking", label: "Checking", pulse: true };
+  }
+  if (input.working) {
+    return { kind: "working", label: "Working", pulse: true };
+  }
+  if (input.phase === "empty") {
+    return { kind: "no_data", label: "No data", pulse: false };
+  }
+  return { kind: "ready", label: "Ready", pulse: false };
+}
+
+/**
+ * Returns the single disabled reason shown in the composer when asking is blocked, or `null` when
+ * the composer is open. Always yields at most one reason.
+ */
+export function deriveComposerReason(input: {
+  phase: StudioPhase;
+  broken: boolean;
+  canWrite: boolean;
+}): ComposerReason | null {
+  if (input.phase === "empty") {
+    return input.canWrite
+      ? { text: "Add data first.", tone: "muted" }
+      : { text: "No data yet. You have read-only access.", tone: "muted" };
+  }
+  if (input.phase === "checking") {
+    return { text: "Checks are running · asking opens in a moment.", tone: "working" };
+  }
+  if (input.broken) {
+    return { text: "The dataset file is missing. Upload it again to keep asking.", tone: "error" };
+  }
+  if (!input.canWrite) {
+    return { text: "You have read-only access.", tone: "muted" };
+  }
+  return null;
+}
+
+/** Extracts an optional one-line takeaway from a step when the API provides one. */
+export function stepTakeaway(step: Pick<DataStep, "refined_goal">): string | null {
+  const goal = step.refined_goal;
+  if (!goal || typeof goal !== "object") return null;
+  for (const key of ["takeaway", "summary", "insight", "answer", "conclusion"]) {
+    const value = goal[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+/** Short display title for a result step (tabs, rail node, composer context chip). */
+export function stepTitle(step: Pick<DataStep, "question" | "refined_goal" | "chart">): string {
+  const goal = step.refined_goal;
+  if (goal && typeof goal === "object") {
+    for (const key of ["title", "short_title", "display_title"]) {
+      const value = goal[key];
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+  }
+  if (step.chart?.config && typeof step.chart.config.title === "string" && step.chart.config.title.trim()) {
+    return step.chart.config.title.trim();
+  }
+  const clean = step.question.replace(/[?]+$/, "").trim();
+  return clean.length > 52 ? `${clean.slice(0, 51)}…` : clean || "Result";
+}
+
+function stepNarration(step: Pick<DataStep, "status" | "question" | "refined_goal">): string {
+  if (step.status === "error") {
+    return goalText(step.refined_goal) ?? "Trying to answer with Python on the table.";
+  }
+  const goal = goalText(step.refined_goal);
+  if (goal && goal !== step.question) return goal;
+  return "Ran Python on the table.";
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+/** Builds up to 8 scaled mini-bar heights from a step's primary numeric measure column. */
+export function buildMiniBars(step: Pick<DataStep, "columns" | "rows" | "chart">): MiniBarItem[] {
+  if (step.rows.length === 0 || step.columns.length === 0) return [];
+  const sample = step.rows.slice(0, 8);
+  const encodedY = encodedField(step.chart?.encodings?.y);
+  const encodedX = encodedField(step.chart?.encodings?.x);
+  const isStrictNumber = (col: string) =>
+    sample.every((row) => typeof row[col] === "number" && Number.isFinite(row[col]));
+  const isParsableNumber = (col: string) => sample.every((row) => toFiniteNumber(row[col]) !== null);
+
+  let numericCol: string | undefined;
+  if (encodedY && step.columns.includes(encodedY) && isParsableNumber(encodedY)) {
+    numericCol = encodedY;
+  } else {
+    numericCol = step.columns.find(isStrictNumber) ?? step.columns.find(isParsableNumber);
+  }
+  if (!numericCol) return [];
+
+  const labelCol =
+    (encodedX && encodedX !== numericCol && step.columns.includes(encodedX) ? encodedX : null) ??
+    step.columns.find((col) => col !== numericCol) ??
+    numericCol;
+  const values = sample.map((row) => Math.abs(toFiniteNumber(row[numericCol]) ?? 0));
+  const max = Math.max(...values, 0);
+  if (max <= 0) return [];
+  return sample.map((row, idx) => ({
+    label: String(row[labelCol] ?? idx + 1),
+    heightPct: Math.max(14, Math.round((values[idx] / max) * 100)),
+  }));
+}
+
+/**
+ * Turns a thread's chronological steps into a depth-first rail chain with `Q1`..`Qn` numbering,
+ * parent references, indentation depth, and `isBranch` on the 2nd+ sibling under any parent.
+ */
+export function buildThreadChain(steps: readonly DataStep[]): ThreadChainItem[] {
+  const numberById = new Map<string, string>();
+  steps.forEach((step, index) => {
+    numberById.set(step.id, `Q${index + 1}`);
+  });
+
+  const roots = buildStepTree(steps);
+  const chain: ThreadChainItem[] = [];
+
+  const visit = (nodes: readonly StepNode[], parentNumber: string | null) => {
+    nodes.forEach((node, siblingIndex) => {
+      const number = numberById.get(node.step.id) ?? `Q${chain.length + 1}`;
+      chain.push({
+        step: node.step,
+        number,
+        parentNumber,
+        depth: node.depth,
+        isBranch: node.depth > 0 && siblingIndex > 0,
+        title: stepTitle(node.step),
+        narration: stepNarration(node.step),
+        takeaway: stepTakeaway(node.step),
+        miniBars: node.step.status === "ok" ? buildMiniBars(node.step) : [],
+      });
+      visit(node.children, number);
+    });
+  };
+
+  visit(roots, null);
+  return chain;
+}
+
+/** Derives the title and body text of the right aside's Now card. */
+export function deriveNowCard(input: {
+  phase: StudioPhase;
+  broken: boolean;
+  working: boolean;
+  selectedStep: DataStep | null;
+  selectedStepNumber: string | null;
+}): NowCardCopy {
+  if (input.broken) {
+    return {
+      title: "Waiting for the dataset file",
+      text: "Upload the file again; nothing can be asked until then.",
+    };
+  }
+  if (input.phase === "empty") {
+    return {
+      title: "Waiting for data",
+      text: "Add a dataset from the project, a file, or a connection.",
+    };
+  }
+  if (input.phase === "checking") {
+    return {
+      title: "Checking the table",
+      text: "Reading the file, column types, missing values and duplicates.",
+    };
+  }
+  if (input.working) {
+    return {
+      title: "Writing Python code…",
+      text: "Data Formulator is turning the question into code and running it.",
+    };
+  }
+  if (input.selectedStep && input.selectedStepNumber) {
+    return {
+      title: `${input.selectedStepNumber} answered`,
+      text:
+        stepTakeaway(input.selectedStep) ?? goalText(input.selectedStep.refined_goal) ?? input.selectedStep.question,
+    };
+  }
+  return {
+    title: "Ready for a question",
+    text: "Ask about the whole table to start a thread.",
+  };
+}
+
+/** Builds the chronological-reverse activity feed for the right aside's Activity tab. */
+export function buildStudioActivity(input: {
+  phase: StudioPhase;
+  broken: boolean;
+  sealed: boolean;
+  datasetLabel: string | null;
+  sourceOriginLabel: string;
+  steps: readonly DataStep[];
+  pendingQuestion: string | null;
+}): StudioActivityItem[] {
+  const items: StudioActivityItem[] = [];
+  if (input.pendingQuestion) {
+    const nextNum = `Q${input.steps.length + 1}`;
+    items.push({
+      id: "pending",
+      tag: nextNum,
+      title: `${nextNum} is running`,
+      detail: input.pendingQuestion,
+    });
+  }
+
+  for (let i = input.steps.length - 1; i >= 0; i--) {
+    const step = input.steps[i];
+    const num = `Q${i + 1}`;
+    items.push({
+      id: step.id,
+      tag: num,
+      title: step.status === "error" ? `${num} could not be answered` : `${num} answered`,
+      detail: step.question,
+    });
+  }
+
+  if (input.phase !== "empty") {
+    if (input.sealed) {
+      items.push({
+        id: "sealed",
+        tag: "SL",
+        title: "Sealed",
+        detail: "Confirmation rows set aside",
+      });
+    }
+    if (input.broken) {
+      items.push({
+        id: "checks-broken",
+        tag: "CK",
+        title: "Checks stopped",
+        detail: "Dataset file missing",
+      });
+    } else {
+      items.push({
+        id: "checks",
+        tag: "CK",
+        title: input.phase === "checking" ? "Checks running" : "Checks passed",
+        detail: "Ran on their own after loading",
+      });
+    }
+    if (input.datasetLabel) {
+      items.push({
+        id: "loaded",
+        tag: "DS",
+        title: `Loaded ${input.datasetLabel}`,
+        detail: input.sourceOriginLabel,
+      });
+    }
+  }
+
+  return items;
+}
+
+/** Short monospace column-type mark shown in schema grids and the aside COLUMNS list. */
+export function formatColumnTypeMark(type: string | null | undefined): string {
+  if (!type) return "col";
+  const lower = type.toLowerCase();
+  if (/int|float|double|decimal|num|real|bigint|smallint/.test(lower)) return "1.2";
+  if (/bool/.test(lower)) return "T/F";
+  if (/date|time|timestamp/.test(lower)) return "Dat";
+  if (/str|char|text|cat|obj|enum|utf/.test(lower)) return "Abc";
+  return type.slice(0, 3);
+}
+
+/** Generates starter questions for the whole table based on known columns. */
+export function buildTableSuggestions(columns: readonly ColumnProfile[]): string[] {
+  if (columns.length === 0) {
+    return [
+      "Summarize the main columns and row counts",
+      "Check which columns have missing values",
+      "Show the distribution of the primary grouping column",
+    ];
+  }
+  const cat = columns.find((col) => formatColumnTypeMark(col.type) === "Abc") ?? columns[0];
+  const nums = columns.filter((col) => col.name !== cat.name && formatColumnTypeMark(col.type) === "1.2");
+  const num1 = nums[0] ?? columns[1] ?? columns[0];
+  const num2 = nums[1] ?? columns[2];
+
+  const list = [`How many rows are in each ${cat.name}?`];
+  if (num1 && num1.name !== cat.name) {
+    list.push(`Average ${num1.name} by ${cat.name}`);
+  } else {
+    list.push(`Show summary statistics across all columns`);
+  }
+  if (num2 && num2.name !== cat.name) {
+    list.push(`Compare ${num2.name} across ${cat.name}`);
+  } else {
+    list.push(`Show the top 10 values of ${cat.name}`);
+  }
+  return list;
+}
+
+/** Generates contextual follow-up suggestions for a selected `ok` step. */
+export function buildFollowUpSuggestions(step: DataStep, columns: readonly ColumnProfile[]): string[] {
+  const goal = step.refined_goal;
+  if (goal && typeof goal === "object" && Array.isArray(goal.follow_ups)) {
+    const fromApi = goal.follow_ups.filter(
+      (item): item is string => typeof item === "string" && item.trim().length > 0,
+    );
+    if (fromApi.length > 0) return fromApi.slice(0, 3);
+  }
+  const extraCol = columns.find((col) => !step.columns.includes(col.name));
+  return [
+    "Sort this from high to low",
+    "Show it as a share of the total",
+    extraCol ? `Break this down by ${extraCol.name}` : "Show the top 10 rows",
+  ];
+}

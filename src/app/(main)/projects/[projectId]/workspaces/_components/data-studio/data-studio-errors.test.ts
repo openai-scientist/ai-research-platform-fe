@@ -1,6 +1,5 @@
 import { createElement } from "react";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -9,12 +8,10 @@ import type { DataStep, DataThread } from "@/lib/api/services/fetch-data-threads
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 import { ApiError } from "@/types/api";
 
-import { ColumnsTab, columnRoleTone } from "./columns-tab";
 import { describeStudioError } from "./data-studio-errors";
-import { DataWorkspaceSetup } from "./data-workspace-setup";
+import { StudioAside } from "./studio-aside";
 import { StudioComposer } from "./studio-composer";
-import { ThreadPanel } from "./thread-panel";
-import { WorkspacePanel } from "./workspace-panel";
+import { ThreadRail } from "./thread-rail";
 
 describe("describeStudioError", () => {
   it("preserves 409 DATASET_FILE_MISSING message and links Upload again to the dataset", () => {
@@ -85,7 +82,7 @@ describe("describeStudioError", () => {
   });
 });
 
-describe("matchWorkspaceDatasetVersion & columnRoleTone", () => {
+describe("matchWorkspaceDatasetVersion", () => {
   const version = (id: string, num: number): DatasetVersionItem => ({
     id,
     dataset_id: "ds-1",
@@ -113,60 +110,21 @@ describe("matchWorkspaceDatasetVersion & columnRoleTone", () => {
       datasetName: "Bank Marketing",
       versionNumber: 2,
       filename: "v2.csv",
+      sourceType: "upload",
     });
     expect(matchWorkspaceDatasetVersion([dataset], new Map([["ds-1", [version("ver-1", 1)]]]), "ver-1")).toEqual({
       datasetId: "ds-1",
       datasetName: "Bank Marketing",
       versionNumber: 1,
       filename: "v1.csv",
+      sourceType: "upload",
     });
     expect(matchWorkspaceDatasetVersion([dataset], new Map(), null)).toBeNull();
-  });
-
-  it("classifies column roles", () => {
-    expect(columnRoleTone("outcome")).toBe("outcome");
-    expect(columnRoleTone("time")).toBe("structural");
-    expect(columnRoleTone("measure")).toBe("default");
-    expect(columnRoleTone(null)).toBeNull();
   });
 });
 
 describe("Data studio UI rendering", () => {
-  it("renders WorkspacePanel summary card with dataset+version, badges, and treeitem source node", () => {
-    const html = renderToStaticMarkup(
-      createElement(WorkspacePanel, {
-        projectId: "proj-1",
-        state: { checked: true, sealed: true, sealStatus: "exploratory", outcome: "y" },
-        datasetInfo: {
-          datasetId: "ds-1",
-          datasetName: "Clinical Survey",
-          versionNumber: 3,
-          filename: "survey.csv",
-          rows: 1200,
-          columns: 8,
-          positiveClass: "yes",
-        },
-        columnCount: 8,
-        loading: false,
-        canWrite: true,
-        selected: true,
-        onSelect: () => undefined,
-        onPrepareData: () => undefined,
-        onPrepareSeal: () => undefined,
-      }),
-    );
-    expect(html).toContain("Clinical Survey");
-    expect(html).toContain("v3");
-    expect(html).toContain("y = yes");
-    expect(html).toContain("1,200 rows");
-    expect(html).toContain("Checked");
-    expect(html).toContain("Exploratory");
-    expect(html).toContain('role="treeitem"');
-    expect(html).toContain("Workspace table");
-    expect(html).toContain("8 cols");
-  });
-
-  it("renders ThreadPanel step chain, branches, pending state, and non-selectable error steps", () => {
+  it("renders ThreadRail with source node, branches, error retry, and running state", () => {
     const threads: DataThread[] = [
       { id: "t1", title: "Thread 1", created_at: "2026-01-01", created_by: "u", step_count: 3, last_step_at: null },
     ];
@@ -178,7 +136,7 @@ describe("Data studio UI rendering", () => {
       status,
       message: status === "error" ? "Column foo does not exist" : null,
       code: "df.head()",
-      rows: [{ a: 1 }],
+      rows: [{ a: "1", b: 12 }],
       row_count: 12,
       columns: ["a", "b"],
       chart: null,
@@ -194,7 +152,11 @@ describe("Data studio UI rendering", () => {
     const steps = [baseStep("s1", null, "ok"), baseStep("s2", "s1", "ok"), baseStep("s3", "s1", "error")];
 
     const html = renderToStaticMarkup(
-      createElement(ThreadPanel, {
+      createElement(ThreadRail, {
+        phase: "ready",
+        datasetLabel: "UCI Wine · v1",
+        readLabel: "exploration part",
+        checkProgressLabel: "checking 4/4",
         threads,
         threadId: "t1",
         steps,
@@ -203,28 +165,39 @@ describe("Data studio UI rendering", () => {
         selectedStepId: "s1",
         pending: { parentId: null, question: "Group by age" },
         busy: false,
+        onOpenAddData: () => undefined,
+        onSelectSource: () => undefined,
         onSelectThread: () => undefined,
         onNewThread: () => undefined,
-        onRename: async () => undefined,
-        onDelete: async () => undefined,
+        onRenameThread: async () => undefined,
+        onDeleteThread: async () => undefined,
         onSelectStep: () => undefined,
+        onRetryStep: () => undefined,
+        composer: null,
       }),
     );
 
     expect(html).toContain("Thread 1");
-    expect(html).toContain("2 branches");
-    expect(html).toContain("12 rows · 2 cols");
-    expect(html).toContain("khám phá");
+    expect(html).toContain("UCI Wine · v1");
+    expect(html).toContain("exploration part");
+    expect(html).toContain("branch");
+    expect(html).toContain("12 rows · 2 columns · exploration");
     expect(html).toContain("Column foo does not exist");
-    expect(html).toContain("writing Python code…");
+    expect(html).toContain("Retry");
+    expect(html).toContain("Writing Python code…");
   });
 
-  it("renders StudioComposer with a single disabled message or inline error alert", () => {
-    const disabledHtml = renderToStaticMarkup(
+  it("renders StudioComposer with one blocked reason or context chip + inline error alert", () => {
+    const blockedHtml = renderToStaticMarkup(
       createElement(StudioComposer, {
-        contextQuestion: null,
+        datasetLabel: "UCI Wine",
+        selectedStepTitle: null,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
         running: false,
-        disabledReason: "Read-only access",
+        reason: { text: "Add data first.", tone: "muted" },
         error: null,
         onClearContext: () => undefined,
         onErrorAction: () => undefined,
@@ -232,7 +205,7 @@ describe("Data studio UI rendering", () => {
         onStop: () => undefined,
       }),
     );
-    expect(disabledHtml.match(/Read-only access/g)).toHaveLength(1);
+    expect(blockedHtml.match(/Add data first\./g)).toHaveLength(1);
 
     const err = describeStudioError(
       new ApiError(503, "FORMULATOR_OFF", "Data Formulator is not available on this server."),
@@ -240,9 +213,14 @@ describe("Data studio UI rendering", () => {
     );
     const errorHtml = renderToStaticMarkup(
       createElement(StudioComposer, {
-        contextQuestion: null,
+        datasetLabel: "UCI Wine",
+        selectedStepTitle: "Wines per class",
+        selectedStepNumber: "Q1",
+        followUps: ["Sort this from high to low"],
+        showFollowUps: true,
+        onHideFollowUps: () => undefined,
         running: false,
-        disabledReason: "Read-only access",
+        reason: null,
         error: err,
         onClearContext: () => undefined,
         onErrorAction: () => undefined,
@@ -250,79 +228,69 @@ describe("Data studio UI rendering", () => {
         onStop: () => undefined,
       }),
     );
+    expect(errorHtml).toContain("FORMULATOR_OFF");
     expect(errorHtml).toContain("Data Formulator is not available on this server.");
     expect(errorHtml).toContain("Check again");
-    expect(errorHtml).not.toContain("Read-only access");
   });
 
-  it("renders ColumnsTab dictionary fields and a one-line hint when empty", () => {
-    const emptyHtml = renderToStaticMarkup(createElement(ColumnsTab, { columns: [], loading: false }));
-    expect(emptyHtml).toContain("No column descriptions yet");
-
-    const tableHtml = renderToStaticMarkup(
-      createElement(ColumnsTab, {
-        loading: false,
+  it("renders StudioAside Data tab with Now card, SOURCE card, COLUMNS, and no raw rows note", () => {
+    const html = renderToStaticMarkup(
+      createElement(StudioAside, {
+        projectId: "proj-1",
+        phase: "ready",
+        broken: false,
+        state: { checked: true, sealed: false, sealStatus: "not_sealed", outcome: "malic_acid" },
+        datasetInfo: {
+          datasetId: "ds-1",
+          versionId: "ver-1",
+          datasetName: "C05 UCI Wine",
+          versionNumber: 1,
+          filename: "wine.csv",
+          sourceType: "upload",
+          rows: 178,
+          columns: 14,
+          positiveClass: null,
+        },
+        datasetLoading: false,
         columns: [
           {
-            name: "age",
-            role: "measure",
-            meaning: "Patient age at baseline",
-            unit: "years",
-            source: "có nguồn",
-            sourced: true,
-            type: null,
+            name: "class",
+            role: "feature",
+            meaning: null,
+            unit: null,
+            source: null,
+            sourced: false,
+            type: "string",
             missing: null,
           },
           {
-            name: "y",
+            name: "malic_acid",
             role: "outcome",
-            meaning: "Subscribed to term deposit",
+            meaning: null,
             unit: null,
-            source: "chưa có nguồn",
+            source: null,
             sourced: false,
-            type: null,
+            type: "float64",
             missing: null,
           },
         ],
+        columnsLoading: false,
+        checkProgressLabel: "checking 4/4",
+        nowCard: { title: "Ready for a question", text: "Ask about the whole table to start a thread." },
+        activity: [{ id: "1", tag: "DS", title: "Loaded C05 UCI Wine v1", detail: "From project datasets" }],
+        canWrite: true,
+        onOpenAddData: () => undefined,
+        onOpenSeal: () => undefined,
       }),
     );
-    expect(tableHtml).toContain("Patient age at baseline");
-    expect(tableHtml).toContain("years");
-    expect(tableHtml).toContain("có nguồn");
-    expect(tableHtml).toContain("outcome");
-    expect(tableHtml).toContain("raw source rows are never shown");
-    expect(tableHtml).not.toContain(">Type<");
-    expect(tableHtml).not.toContain(">Missing<");
-  });
 
-  it("renders DataWorkspaceSetup 3-step stepper for writers and read-only card for readers", () => {
-    const workspace = { id: "ws-1", project_id: "proj-1", kind: "data", name: "Intake", last_seq: 0 };
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const writerHtml = renderToStaticMarkup(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(DataWorkspaceSetup, {
-          projectId: "proj-1",
-          workspace,
-          canWrite: true,
-          onReady: () => undefined,
-        }),
-      ),
-    );
-    expect(writerHtml).toContain("Choose data");
-    expect(writerHtml).toContain("Run checks");
-    expect(writerHtml).toContain("Seal or skip");
-
-    const readerHtml = renderToStaticMarkup(
-      createElement(DataWorkspaceSetup, {
-        projectId: "proj-1",
-        workspace,
-        canWrite: false,
-        onReady: () => undefined,
-      }),
-    );
-    expect(readerHtml).toContain("Workspace not set up yet");
-    expect(readerHtml).toContain("read-only access");
+    expect(html).toContain("Ready for a question");
+    expect(html).toContain("C05 UCI Wine");
+    expect(html).toContain("178 rows · 14 columns");
+    expect(html).toContain("Checks passed");
+    expect(html).toContain("Not sealed · Seal…");
+    expect(html).toContain("malic_acid");
+    expect(html).toContain("outcome");
+    expect(html).toContain("Raw rows are never shown in this studio.");
   });
 });

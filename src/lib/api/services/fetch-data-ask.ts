@@ -1,6 +1,7 @@
 import type { ApiResult } from "@/types/api";
 
 import apiService from "../core";
+import { type DatasetVersionItem, fetchDatasets } from "./fetch-datasets";
 import { dataWorkspacePath } from "./fetch-workspaces";
 
 /** Data Formulator's chart spec: which mark to draw and which column feeds each channel. */
@@ -14,24 +15,48 @@ export type AskRow = Record<string, unknown>;
 
 export type SealMethod = "none" | "random" | "tail_by_order" | "by_time" | "by_group";
 
+export interface DataJobStepProgress {
+  key: string;
+  title: string;
+  status: "waiting" | "running" | "done" | "failed";
+  detail?: string | null;
+}
+
 export interface DataJob {
   id: string;
   kind: string;
-  status: "queued" | "finished" | "failed";
+  status: "queued" | "running" | "finished" | "failed";
   result?: unknown;
   error?: unknown;
+  progress?: unknown;
+  steps?: unknown;
 }
 
 export interface ChecksRequest {
   dataset_version_id: string;
   outcome: string | null;
-  positive: string | null;
+  positive?: string | null;
 }
 
 export interface SealRequest {
   method: SealMethod;
   fraction: number;
   columns: string[];
+  outcome?: string | null;
+}
+
+export interface SchemaColumn {
+  name: string;
+  type: string | null;
+}
+
+export interface DatasetVersionSchema {
+  versionId: string;
+  rowCount: number | null;
+  columns: SchemaColumn[];
+  fileMissing: boolean;
+  errorCode: string | null;
+  errorMessage: string | null;
 }
 
 /** One of the phases `progress` lists: `exit` holds its conditions, the other keys are counts the phase rests on. */
@@ -95,6 +120,15 @@ export function workspaceState(progress: DataProgress | null | undefined): DataW
   };
 }
 
+/** The backend error code of a failed job, if present. */
+export function jobErrorCode(job: Pick<DataJob, "error">): string | null {
+  const { error } = job;
+  if (error && typeof error === "object" && "code" in error && typeof error.code === "string" && error.code) {
+    return error.code;
+  }
+  return null;
+}
+
 /** The reason a job failed, as text: the backend sends a string or an object with a `message`. */
 export function jobErrorMessage(job: Pick<DataJob, "error">): string {
   const { error } = job;
@@ -105,18 +139,133 @@ export function jobErrorMessage(job: Pick<DataJob, "error">): string {
   return "The job failed. Please try again.";
 }
 
+/**
+ * Reads structured step progress from a checks job when the backend supplies it.
+ * Returns `null` when the backend job payload only has `{ id, kind, status }`.
+ */
+export function parseChecksJobSteps(
+  job: Pick<DataJob, "steps" | "progress"> | null | undefined,
+): DataJobStepProgress[] | null {
+  if (!job) return null;
+  let rawSteps: unknown[] | null = null;
+  if (Array.isArray(job.steps)) {
+    rawSteps = job.steps;
+  } else if (job.progress && typeof job.progress === "object") {
+    const nested = (job.progress as { steps?: unknown }).steps;
+    if (Array.isArray(nested)) rawSteps = nested;
+  }
+  if (!rawSteps || rawSteps.length === 0) return null;
+
+  const parsed: DataJobStepProgress[] = [];
+  for (let i = 0; i < rawSteps.length; i++) {
+    const item = rawSteps[i];
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const title = text(rec.title) ?? text(rec.label) ?? text(rec.name);
+    if (!title) continue;
+    const rawStatus = (text(rec.status) ?? "waiting").toLowerCase();
+    let status: DataJobStepProgress["status"] = "waiting";
+    if (rawStatus === "done" || rawStatus === "completed" || rawStatus === "finished" || rawStatus === "ok") {
+      status = "done";
+    } else if (rawStatus === "running" || rawStatus === "in_progress" || rawStatus === "active") {
+      status = "running";
+    } else if (rawStatus === "failed" || rawStatus === "error") {
+      status = "failed";
+    }
+    parsed.push({
+      key: text(rec.key) ?? `step-${i}`,
+      title,
+      status,
+      detail: text(rec.detail) ?? text(rec.summary),
+    });
+  }
+  return parsed.length > 0 ? parsed : null;
+}
+
 const JOB_POLL_MS = 1500;
 
 const dataPath = (projectId: string, workspaceId: string) => dataWorkspacePath(projectId, workspaceId);
 
 export const fetchDataAsk = {
   runChecks: async (projectId: string, workspaceId: string, body: ChecksRequest): Promise<ApiResult<DataJob>> => {
-    const response = await apiService.post<ApiResult<DataJob>>(`${dataPath(projectId, workspaceId)}/checks`, body);
+    const response = await apiService.post<ApiResult<DataJob>>(`${dataPath(projectId, workspaceId)}/checks`, {
+      dataset_version_id: body.dataset_version_id,
+      outcome: body.outcome,
+      positive: body.positive ?? null,
+    });
     return response.data;
   },
   seal: async (projectId: string, workspaceId: string, body: SealRequest): Promise<ApiResult<DataJob>> => {
     const response = await apiService.post<ApiResult<DataJob>>(`${dataPath(projectId, workspaceId)}/seal`, body);
     return response.data;
+  },
+  /**
+   * Declares the outcome column on an already-checked workspace before sealing.
+   * TODO(backend-outcome-route): Wire directly to the dedicated declare-outcome endpoint once the backend
+   * worker publishes its route and payload shape (e.g. `PATCH .../data/outcome`). Until then, re-runs
+   * `POST .../data/checks` with the loaded `dataset_version_id` and chosen `outcome`.
+   */
+  declareOutcome: async (
+    projectId: string,
+    workspaceId: string,
+    outcome: string,
+    datasetVersionId: string | null,
+    signal?: AbortSignal,
+  ): Promise<DataJob | null> => {
+    if (!datasetVersionId) return null;
+    const { data: job } = await fetchDataAsk.runChecks(projectId, workspaceId, {
+      dataset_version_id: datasetVersionId,
+      outcome,
+      positive: null,
+    });
+    return fetchDataAsk.waitForJob(projectId, workspaceId, job.id, signal);
+  },
+  /**
+   * Reads schema-only metadata (column names, types, row count, storage status) for a dataset version.
+   * Never requests raw rows.
+   * TODO(backend-schema-preview): Wire to the backend's dataset-version schema-preview route once published
+   * so column types and storage file availability come directly from the server.
+   */
+  getVersionSchema: async (
+    projectId: string,
+    datasetId: string,
+    versionId: string,
+    knownVersion?: DatasetVersionItem | null,
+    signal?: AbortSignal,
+  ): Promise<DatasetVersionSchema> => {
+    let version = knownVersion ?? null;
+    if (!version || version.id !== versionId) {
+      const list = await fetchDatasets.getVersions(projectId, datasetId, { limit: 100 }, signal);
+      version = list.data.find((item) => item.id === versionId) ?? null;
+    }
+    if (!version) {
+      return {
+        versionId,
+        rowCount: null,
+        columns: [],
+        fileMissing: true,
+        errorCode: "DATASET_VERSION_NOT_FOUND",
+        errorMessage: "This dataset version could not be found.",
+      };
+    }
+    if (version.storage === "local") {
+      return {
+        versionId: version.id,
+        rowCount: version.row_count,
+        columns: version.column_names.map((name) => ({ name, type: null })),
+        fileMissing: true,
+        errorCode: "PLATFORM_STORAGE_REQUIRED",
+        errorMessage: "This version is stored locally and not on platform storage.",
+      };
+    }
+    return {
+      versionId: version.id,
+      rowCount: version.row_count,
+      columns: version.column_names.map((name) => ({ name, type: null })),
+      fileMissing: false,
+      errorCode: null,
+      errorMessage: null,
+    };
   },
   getJob: async (
     projectId: string,
@@ -143,11 +292,18 @@ export const fetchDataAsk = {
     );
     return response.data;
   },
-  /** Polls a job every 1.5 s until it is no longer queued; an aborted signal stops it with the abort error. */
-  waitForJob: async (projectId: string, workspaceId: string, jobId: string, signal?: AbortSignal): Promise<DataJob> => {
+  /** Polls a job every 1.5 s until finished or failed; calls `onUpdate` on each poll. */
+  waitForJob: async (
+    projectId: string,
+    workspaceId: string,
+    jobId: string,
+    signal?: AbortSignal,
+    onUpdate?: (job: DataJob) => void,
+  ): Promise<DataJob> => {
     for (;;) {
       const { data } = await fetchDataAsk.getJob(projectId, workspaceId, jobId, signal);
-      if (data.status !== "queued") return data;
+      onUpdate?.(data);
+      if (data.status !== "queued" && data.status !== "running") return data;
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(resolve, JOB_POLL_MS);
         signal?.addEventListener(

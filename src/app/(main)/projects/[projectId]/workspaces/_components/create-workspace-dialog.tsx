@@ -15,21 +15,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useCreateWorkspaceMutation } from "@/hooks/use-workspaces-query";
-import {
-  isWorkspaceKind,
-  WORKSPACE_KIND_INFO,
-  WORKSPACE_KINDS,
-  type WorkspaceKind,
-} from "@/lib/api/services/fetch-workspaces";
+import { WORKSPACE_KIND_INFO, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 
 import { workspaceUrl } from "./workspace-links";
 
-/** Names a new workspace of one stage and opens it. The kind is fixed when it was chosen before the dialog. */
+/** Names a new workspace (name-only) and opens its studio directly. Defaults to kind `data`. */
 export function CreateWorkspaceDialog({
   projectId,
   kind: fixedKind,
@@ -43,9 +37,9 @@ export function CreateWorkspaceDialog({
 }) {
   const router = useRouter();
   const create = useCreateWorkspaceMutation(projectId);
-  const [kind, setKind] = useState<WorkspaceKind>(fixedKind ?? "data");
   const [name, setName] = useState("");
-  const chosen = fixedKind ?? kind;
+  const chosen: WorkspaceKind = fixedKind ?? "data";
+  const label = WORKSPACE_KIND_INFO[chosen].label;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -67,44 +61,34 @@ export function CreateWorkspaceDialog({
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
-            <DialogTitle>
-              {fixedKind ? `New ${WORKSPACE_KIND_INFO[fixedKind].label} workspace` : "New workspace"}
-            </DialogTitle>
-            <DialogDescription>A workspace is one stage of this study, with a studio of its own.</DialogDescription>
+            <DialogTitle>{`New ${label} workspace`}</DialogTitle>
+            <DialogDescription>
+              {chosen === "data"
+                ? "Name it and open it. You add the data inside the workspace."
+                : "Name it and open it."}
+            </DialogDescription>
           </DialogHeader>
-          {!fixedKind && (
+          <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="new-workspace-kind">Stage</FieldLabel>
-              <Select value={kind} onValueChange={(value) => isWorkspaceKind(value) && setKind(value)}>
-                <SelectTrigger id="new-workspace-kind" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {WORKSPACE_KINDS.map((item) => (
-                    <SelectItem key={item} value={item}>
-                      {WORKSPACE_KIND_INFO[item].label} · {WORKSPACE_KIND_INFO[item].stage}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FieldDescription>{WORKSPACE_KIND_INFO[kind].description}</FieldDescription>
+              <FieldLabel htmlFor="new-workspace-name">Name</FieldLabel>
+              <Input
+                id="new-workspace-name"
+                value={name}
+                maxLength={120}
+                autoComplete="off"
+                autoFocus
+                placeholder={chosen === "data" ? "Wine exploration" : `${label} workspace`}
+                onChange={(event) => setName(event.target.value)}
+              />
             </Field>
-          )}
-          <Field>
-            <FieldLabel htmlFor="new-workspace-name">Name</FieldLabel>
-            <Input
-              id="new-workspace-name"
-              value={name}
-              maxLength={120}
-              autoComplete="off"
-              placeholder={`${WORKSPACE_KIND_INFO[chosen].label} workspace`}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </Field>
+          </FieldGroup>
           <DialogFooter>
-            <Button type="submit" disabled={create.isPending}>
+            <Button type="button" variant="outline" disabled={create.isPending} onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={create.isPending || !name.trim()}>
               {create.isPending && <Spinner data-icon="inline-start" />}
-              Create
+              Create and open
             </Button>
           </DialogFooter>
         </form>

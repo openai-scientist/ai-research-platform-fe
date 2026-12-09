@@ -79,6 +79,24 @@ export function AskChart({ plan }: { plan: ChartPlan }) {
           ))}
         </BarChart>
       );
+    if (plan.kind === "dot")
+      return (
+        <LineChart data={plan.data} accessibilityLayer>
+          {axes}
+          {plan.series.map((series, index) => (
+            <Line
+              key={series.key}
+              dataKey={series.key}
+              name={series.label}
+              stroke="transparent"
+              strokeWidth={0}
+              dot={{ r: 5, fill: seriesColor(index), strokeWidth: 0 }}
+              activeDot={{ r: 6, fill: seriesColor(index) }}
+              isAnimationActive={false}
+            />
+          ))}
+        </LineChart>
+      );
     if (plan.kind === "line")
       return (
         <LineChart data={plan.data} accessibilityLayer>

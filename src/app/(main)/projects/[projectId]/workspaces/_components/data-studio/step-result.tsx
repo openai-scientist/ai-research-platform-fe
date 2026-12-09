@@ -2,20 +2,26 @@
 
 import { useMemo, useState } from "react";
 
-import { ChevronRight, Download, Search } from "lucide-react";
+import { Code2, Download } from "lucide-react";
 import { toast } from "sonner";
 
 import { CodeBlock } from "@/components/affectui/code-block";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 
 import { AskChart } from "./ask-chart";
-import { planChart } from "./ask-chart-spec";
-import { columnKind, csvFileName, filterRows, goalText, toCsv } from "./thread-tree";
+import {
+  availableChartKinds,
+  CHART_KIND_LABEL,
+  type ChartKind,
+  chartEncodingChips,
+  planChart,
+  withChartKind,
+} from "./ask-chart-spec";
+import { stepTitle } from "./studio-model";
+import { columnKind, csvFileName, toCsv } from "./thread-tree";
 
 const count = new Intl.NumberFormat("en-US");
 
@@ -26,8 +32,8 @@ function formatCell(value: unknown): string {
   return String(value);
 }
 
-function downloadCsv(step: DataStep, rows: DataStep["rows"]) {
-  const blob = new Blob([toCsv(step.columns, rows)], { type: "text/csv;charset=utf-8" });
+function downloadCsv(step: DataStep) {
+  const blob = new Blob([toCsv(step.columns, step.rows)], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -37,72 +43,155 @@ function downloadCsv(step: DataStep, rows: DataStep["rows"]) {
   toast.success("CSV downloaded", { description: link.download });
 }
 
-/** One step's answer in the right panel: header, table, chart and the code behind them. */
-export function StepResult({ step }: { step: DataStep }) {
-  const [search, setSearch] = useState("");
+/**
+ * One selected step's result in the centre area:
+ * toolbar (chart type switch, Code toggle, CSV download), chart card with encodings,
+ * optional Python code block, and typed result table with row numbers.
+ */
+export function StepResult({
+  step,
+  stepNumber,
+  parentNumber,
+}: {
+  step: DataStep;
+  stepNumber: string;
+  parentNumber: string | null;
+}) {
   const [codeOpen, setCodeOpen] = useState(false);
-  const plan = useMemo(() => planChart(step.chart, step.columns, step.rows), [step]);
-  const rows = useMemo(() => filterRows(step.rows, step.columns, search), [step, search]);
+  const basePlan = useMemo(() => planChart(step.chart, step.columns, step.rows), [step]);
+  const [chartOverride, setChartOverride] = useState<ChartKind | null>(null);
+
+  const chartKinds = useMemo(() => (basePlan ? availableChartKinds(basePlan) : []), [basePlan]);
+  const activeKind = chartOverride && chartKinds.includes(chartOverride) ? chartOverride : (basePlan?.kind ?? null);
+  const activePlan = useMemo(
+    () => (basePlan && activeKind ? withChartKind(basePlan, activeKind) : basePlan),
+    [basePlan, activeKind],
+  );
+  const encodings = useMemo(() => chartEncodingChips(step.chart), [step.chart]);
   const kinds = useMemo(
     () => Object.fromEntries(step.columns.map((column) => [column, columnKind(column, step.rows)])),
     [step],
   );
+
+  const title = stepTitle(step);
+  const isExplore = step.with_outcome || step.part === "exploration";
+  let rowsReadText = "whole table";
+  if (isExplore) rowsReadText = "exploration part";
+  else if (step.rows_read > 0) rowsReadText = `all ${count.format(step.rows_read)} rows read`;
+  const subtitle = [stepNumber, parentNumber ? `follows up ${parentNumber}` : null, rowsReadText]
+    .filter(Boolean)
+    .join(" · ");
   const total = step.row_count ?? step.rows.length;
-  const goal = goalText(step.refined_goal);
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-col gap-1.5">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <h2 className="wrap-break-word min-w-0 font-medium text-base">{step.question}</h2>
-          <Button variant="outline" size="sm" disabled={rows.length === 0} onClick={() => downloadCsv(step, rows)}>
+    <div className="flex min-w-0 flex-col gap-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        {activePlan && activeKind && chartKinds.length > 1 ? (
+          <ToggleGroup
+            type="single"
+            value={activeKind}
+            onValueChange={(value) => {
+              if (value) setChartOverride(value as ChartKind);
+            }}
+            variant="outline"
+            size="sm"
+            spacing={0}
+            aria-label="Chart type"
+          >
+            {chartKinds.map((kind) => (
+              <ToggleGroupItem key={kind} value={kind} className="whitespace-nowrap px-3 text-xs">
+                {CHART_KIND_LABEL[kind]}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        ) : (
+          <div />
+        )}
+
+        <div className="flex items-center gap-1.5">
+          {step.code && (
+            <Button
+              type="button"
+              variant={codeOpen ? "secondary" : "outline"}
+              size="sm"
+              aria-pressed={codeOpen}
+              onClick={() => setCodeOpen((open) => !open)}
+            >
+              <Code2 data-icon="inline-start" />
+              Code
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={step.rows.length === 0}
+            onClick={() => downloadCsv(step)}
+          >
             <Download data-icon="inline-start" />
-            Download CSV
+            CSV
           </Button>
         </div>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
-          <span>
-            {count.format(total)} rows · {step.columns.length} columns
-          </span>
-          <span aria-hidden>·</span>
-          <span>{step.part === "all" ? "All rows, without the outcome column" : "Exploration rows only"}</span>
-          {step.with_outcome && step.label && <Badge variant="secondary">{step.label}</Badge>}
-        </div>
-        {goal && goal !== step.question && <p className="text-muted-foreground text-sm">{goal}</p>}
       </div>
 
-      {step.chart &&
-        (plan ? (
-          <div className="rounded-xl border bg-card p-3">
-            <AskChart plan={plan} />
+      {activePlan ? (
+        <figure className="flex flex-col gap-3.5 rounded-xl bg-card px-5 py-4.5 shadow-2xs ring-1 ring-foreground/10">
+          <figcaption className="flex flex-col gap-0.5 text-center">
+            <b className="font-semibold text-foreground text-sm sm:text-base">{title}</b>
+            <span className="text-muted-foreground text-xs">{subtitle}</span>
+          </figcaption>
+
+          <AskChart plan={activePlan} />
+
+          {(encodings.length > 0 || isExplore) && (
+            <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+              {encodings.map((chip) => (
+                <span
+                  key={`${chip.channel}:${chip.field}`}
+                  className="inline-flex h-6.5 items-center gap-1.5 rounded-md bg-muted px-2"
+                >
+                  <span className="text-muted-foreground">{chip.channel}</span>
+                  <b className="font-medium font-mono text-foreground">{chip.field}</b>
+                </span>
+              ))}
+              {isExplore && (
+                <span className="inline-flex h-6.5 items-center rounded-full bg-emerald-500/12 px-2.5 font-medium text-emerald-700 dark:text-emerald-300">
+                  Exploration part
+                </span>
+              )}
+            </div>
+          )}
+        </figure>
+      ) : (
+        <div className="flex flex-col gap-1 rounded-xl bg-card px-4 py-3 shadow-2xs ring-1 ring-foreground/10">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <b className="font-semibold text-foreground text-sm">{title}</b>
+            {isExplore && (
+              <span className="inline-flex h-6 items-center rounded-full bg-emerald-500/12 px-2.5 font-medium text-emerald-700 text-xs dark:text-emerald-300">
+                Exploration part
+              </span>
+            )}
           </div>
-        ) : (
-          <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground text-xs">
-            This chart type is not supported yet.
-          </p>
-        ))}
+          <span className="text-muted-foreground text-xs">{subtitle}</span>
+        </div>
+      )}
+
+      {codeOpen && step.code && <CodeBlock code={step.code} language="python" maxHeight={360} />}
 
       {step.rows.length > 0 ? (
-        <div className="flex min-w-0 flex-col gap-2">
-          <div className="relative max-w-xs">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search in table"
-              aria-label="Search in table"
-              className="pl-8"
-            />
-          </div>
-          <div className="max-h-96 min-w-0 overflow-auto rounded-md border">
+        <div className="overflow-hidden rounded-xl bg-card shadow-2xs ring-1 ring-foreground/10">
+          <div className="max-h-96 min-w-0 overflow-auto">
             <Table>
               <TableHeader className="sticky top-0 bg-card">
                 <TableRow>
-                  <TableHead className="w-10 text-right text-muted-foreground">#</TableHead>
+                  <TableHead className="w-10 text-center text-muted-foreground">#</TableHead>
                   {step.columns.map((column) => (
-                    <TableHead key={column} className="whitespace-nowrap">
-                      <span className="mr-1.5 font-normal text-muted-foreground text-xs">
-                        {kinds[column] === "number" ? "123" : "Aa"}
+                    <TableHead
+                      key={column}
+                      className={kinds[column] === "number" ? "whitespace-nowrap text-right" : "whitespace-nowrap"}
+                    >
+                      <span className="mr-1.5 font-mono font-normal text-[10px] text-muted-foreground">
+                        {kinds[column] === "number" ? "1.2" : "Abc"}
                       </span>
                       {column}
                     </TableHead>
@@ -110,14 +199,20 @@ export function StepResult({ step }: { step: DataStep }) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((row, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: result rows have no identity of their own
+                {step.rows.map((row, index) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: result rows have no stable key
                   <TableRow key={index}>
-                    <TableCell className="text-right text-muted-foreground text-xs tabular-nums">{index + 1}</TableCell>
+                    <TableCell className="text-center text-muted-foreground text-xs tabular-nums">
+                      {index + 1}
+                    </TableCell>
                     {step.columns.map((column) => (
                       <TableCell
                         key={column}
-                        className={kinds[column] === "number" ? "whitespace-nowrap tabular-nums" : "whitespace-nowrap"}
+                        className={
+                          kinds[column] === "number"
+                            ? "whitespace-nowrap text-right font-mono text-xs tabular-nums"
+                            : "whitespace-nowrap text-xs"
+                        }
                       >
                         {formatCell(row[column])}
                       </TableCell>
@@ -127,27 +222,14 @@ export function StepResult({ step }: { step: DataStep }) {
               </TableBody>
             </Table>
           </div>
-          <p className="text-muted-foreground text-xs">
-            {count.format(rows.length)} / {count.format(total)} rows
-            {total > step.rows.length && ` (the first ${count.format(step.rows.length)} are shown)`}
-          </p>
+          <div className="border-t bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+            {count.format(step.rows.length)} of {count.format(total)} rows
+          </div>
         </div>
       ) : (
-        <p className="text-muted-foreground text-sm">The query returned no rows.</p>
-      )}
-
-      {step.code && (
-        <Collapsible open={codeOpen} onOpenChange={setCodeOpen} className="flex flex-col gap-2">
-          <CollapsibleTrigger className="flex w-fit items-center gap-1 rounded-sm text-muted-foreground text-xs outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50">
-            <ChevronRight
-              className={codeOpen ? "size-3.5 rotate-90 transition-transform" : "size-3.5 transition-transform"}
-            />
-            {codeOpen ? "Hide code" : "Show code"}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <CodeBlock code={step.code} language="python" maxHeight={360} />
-          </CollapsibleContent>
-        </Collapsible>
+        <div className="rounded-xl bg-card px-4 py-6 text-center text-muted-foreground text-sm ring-1 ring-foreground/10">
+          The query returned no rows.
+        </div>
       )}
     </div>
   );

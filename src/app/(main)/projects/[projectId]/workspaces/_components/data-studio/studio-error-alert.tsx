@@ -19,7 +19,14 @@ export function StudioErrorAlert({
   return (
     <Alert variant="destructive" className="border-destructive/40 bg-destructive/5">
       <AlertCircle />
-      <AlertTitle>{error.title}</AlertTitle>
+      <AlertTitle className="flex flex-wrap items-center gap-2">
+        <span>{error.title}</span>
+        {error.code && (
+          <code className="rounded bg-destructive/15 px-1.5 py-0.5 font-mono font-normal text-[10px] text-destructive">
+            {error.code}
+          </code>
+        )}
+      </AlertTitle>
       <AlertDescription className="flex flex-col gap-2">
         <p className="text-foreground/90 text-xs leading-relaxed">{error.message}</p>
         {error.actions.length > 0 && (
