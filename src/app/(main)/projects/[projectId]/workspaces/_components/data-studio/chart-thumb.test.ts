@@ -20,9 +20,17 @@ describe("thumbShapes", () => {
     expect(heights[0]).toBeGreaterThan(heights[2]);
   });
 
-  it("draws a line or an area as a single shape and a dot chart as dots", () => {
-    expect(thumbShapes(plan("Line Chart") ?? (null as never)).map((shape) => shape.kind)).toEqual(["line"]);
-    expect(thumbShapes(plan("Area Chart") ?? (null as never)).map((shape) => shape.kind)).toEqual(["area"]);
+  it("draws a line or an area as a single shape over an ordered x", () => {
+    // A categorical x falls back to bars (see planChart); a line needs an ordered (numeric) x.
+    const years = [
+      { year: 1990, n: 10 },
+      { year: 1991, n: 20 },
+      { year: 1992, n: 5 },
+    ];
+    const ordered = (chart_type: string) =>
+      planChart({ chart_type, encodings: { x: "year", y: "n" } }, ["year", "n"], years) ?? (null as never);
+    expect(thumbShapes(ordered("Line Chart")).map((shape) => shape.kind)).toEqual(["line"]);
+    expect(thumbShapes(ordered("Area Chart")).map((shape) => shape.kind)).toEqual(["area"]);
   });
 
   it("draws nothing when the measure has no numbers", () => {

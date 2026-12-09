@@ -6,6 +6,7 @@ import { cn } from "cn";
 import { ArrowDown, Check, Play, ShieldAlert, Sparkles, Table2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import type { WorkspaceStreamStatus } from "@/lib/api/services/dsw";
 import type { DataStep } from "@/lib/api/services/fetch-data-threads";
@@ -304,13 +305,8 @@ export function WorkspaceTimeline({
   const [scrolledUp, setScrolledUp] = useState(false);
 
   const isWorking = turnStatus === "working" || turnStatus === "starting";
-  const effectiveTeamActive = isWorking
-    ? activeActor === "critic"
-      ? "critic"
-      : activeActor === "steward"
-        ? "steward"
-        : "agent"
-    : null;
+  const latestActor = activeActor ?? (isWorking ? "agent" : (items[items.length - 1]?.actor ?? "steward"));
+  const effectiveTeamActive = latestActor === "critic" ? "critic" : latestActor === "steward" ? "steward" : "agent";
 
   const lastKey = `${items.length}:${items[items.length - 1]?.id ?? ""}:${streaming?.text.length ?? 0}:${pendingExplore ? "1" : "0"}`;
 
@@ -352,7 +348,7 @@ export function WorkspaceTimeline({
   return (
     <section
       aria-label="Workspace timeline"
-      className="relative flex min-h-0 w-full flex-1 flex-col bg-background lg:w-[25rem] lg:flex-none lg:border-l xl:w-[26rem]"
+      className="relative flex h-full min-h-0 w-full flex-1 flex-col bg-background lg:w-[25rem] lg:flex-none lg:border-l xl:w-[26rem]"
     >
       {/* Team header row */}
       <div className="flex shrink-0 items-center gap-1 border-b px-3 py-2">
@@ -400,10 +396,15 @@ export function WorkspaceTimeline({
         className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3.5"
       >
         {studioPhase === "empty" && items.length === 0 && (
-          <div className="rounded-xl border border-dashed bg-muted/30 p-3.5 text-muted-foreground text-xs leading-relaxed">
-            Choose a dataset on the left or describe what you need below to ask the data agent to search OpenML and UCI.
-            Once loaded, the agent works through all 9 phases here and pauses whenever a decision is yours.
-          </div>
+          <Empty className="min-h-full rounded-none border-0 bg-transparent p-6">
+            <EmptyHeader>
+              <EmptyTitle>No dataset selected</EmptyTitle>
+              <EmptyDescription className="max-w-xs text-xs">
+                Choose a dataset on the left or describe what you need below. The data agent&apos;s work will appear
+                here.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         )}
 
         {studioPhase === "checking" && items.length === 0 && (

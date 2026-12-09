@@ -669,34 +669,37 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
       "agent_message", // 10:02 agent reply
     ]);
   });
+
+  it("keeps Study Record seq order when timestamps arrive out of order", () => {
+    let state = INITIAL_TIMELINE_STATE;
+    state = reduceStudyRecord(
+      state,
+      makeRecord(1, "turn.started", { text: "First record" }, { created_at: "2026-12-09T10:02:00Z" }),
+    );
+    state = reduceStudyRecord(
+      state,
+      makeRecord(2, "message.done", { text: "Second record" }, { created_at: "2026-12-09T10:00:00Z" }),
+    );
+
+    const merged = mergeTimelineWithExplore([...state.items].reverse(), []);
+
+    expect(merged.map((item) => item.seq)).toEqual([1, 2]);
+    expect(merged.map((item) => item.kind)).toEqual(["user_message", "agent_message"]);
+  });
 });
 
 describe("header phase summary, follow / selection logic, and unified status/composer guards", () => {
-  it("derives n/9 done count and current phase from /data/progress and reconciles lag from phase.entered", () => {
+  it("derives the current phase and done count only from /data/progress", () => {
     const progress = makeNinePhaseProgress();
     // choose (done) + survey (done) = 2/9; intake is current
-    const summary = deriveHeaderPhaseSummary({
-      progress,
-      phaseEnteredKey: null,
-      timelineCurrentPhase: null,
-    });
+    const summary = deriveHeaderPhaseSummary(progress);
     expect(summary.totalCount).toBe(9);
     expect(summary.doneCount).toBe(2);
     expect(summary.currentPhase).toBe("intake");
     expect(summary.states.find((s) => s.key === "intake")?.isCurrent).toBe(true);
 
-    // When progress lags behind a fresh phase.entered("treat"), chip + popover both show Treat in progress
-    const lagging = deriveHeaderPhaseSummary({
-      progress,
-      phaseEnteredKey: "treat",
-      timelineCurrentPhase: "treat",
-    });
-    expect(lagging.currentPhase).toBe("treat");
-    expect(lagging.states.find((s) => s.key === "treat")).toMatchObject({
-      isCurrent: true,
-      status: "in_progress",
-    });
-    expect(lagging.states.find((s) => s.key === "intake")?.isCurrent).toBe(false);
+    expect(summary.states.find((s) => s.key === "intake")?.isCurrent).toBe(true);
+    expect(summary.states.find((s) => s.key === "treat")?.isCurrent).toBe(false);
   });
 
   it("hides 'Follow the agent' when agent is idle and user deliberately opens an Explore result, and shows it only when agent works or produces a newer artifact", () => {

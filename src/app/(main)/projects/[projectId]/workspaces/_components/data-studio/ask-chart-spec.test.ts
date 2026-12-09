@@ -46,9 +46,9 @@ describe("planChart", () => {
     expect(plan?.data[1]).toEqual({ g: "b", mean_v: 2 });
   });
 
-  it("splits by color into one series per group", () => {
+  it("fits a categorical X column to bars even when Formulator suggests a line", () => {
     const plan = planChart({ chart_type: "Line Chart", encodings: { x: "g", y: "mean_v", color: "k" } }, columns, rows);
-    expect(plan?.kind).toBe("line");
+    expect(plan?.kind).toBe("bar");
     expect(plan?.series.map((s) => s.label)).toEqual(["x", "y"]);
     expect(plan?.data).toEqual([
       { g: "a", s0: 1.5, s1: 3 },
@@ -56,13 +56,14 @@ describe("planChart", () => {
     ]);
   });
 
-  it("maps scatter and area, and stacks an area", () => {
+  it("maps scatter and fits categorical area suggestions to bars", () => {
     expect(
       planChart({ chart_type: "Scatter Plot", encodings: { x: "mean_v", y: "mean_v" } }, columns, rows)?.kind,
     ).toBe("scatter");
-    expect(planChart({ chart_type: "Area Chart", encodings: { x: "g", y: "mean_v" } }, columns, rows)?.stacked).toBe(
-      true,
-    );
+    expect(planChart({ chart_type: "Area Chart", encodings: { x: "g", y: "mean_v" } }, columns, rows)).toMatchObject({
+      kind: "bar",
+      stacked: false,
+    });
     expect(
       planChart({ chart_type: "Stacked Bar Chart", encodings: { x: "g", y: "mean_v" } }, columns, rows)?.stacked,
     ).toBe(true);

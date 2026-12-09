@@ -15,7 +15,6 @@ import {
   deriveAllPhaseStatuses,
   isWorkflowPhaseKey,
   PHASE_META_BY_KEY,
-  PHASE_NUMBER_BY_KEY,
 } from "./workflow/phase-status";
 import type { CatalogueCandidate, ChooseArtifactsState, DerivedPhaseState, WorkflowPhaseKey } from "./workflow/types";
 
@@ -1725,7 +1724,8 @@ export function mergeTimelineWithExplore(
   recordItems: readonly TimelineItem[],
   exploreSteps: readonly DataStep[],
 ): TimelineItem[] {
-  if (exploreSteps.length === 0) return [...recordItems];
+  const sortedRecords = [...recordItems].sort((a, b) => a.seq - b.seq);
+  if (exploreSteps.length === 0) return sortedRecords;
 
   const sortedSteps = [...exploreSteps].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   const numberById = new Map<string, string>();
@@ -1758,21 +1758,25 @@ export function mergeTimelineWithExplore(
     });
   });
 
-  type Tagged = { item: TimelineItem; ts: number; order: number };
+  type Tagged = { item: TimelineItem; ts: number; order: number; seq: number };
+  let lastRecordTime = 0;
+  const orderedRecords = sortedRecords.map((item, idx) => {
+    const createdAt = Date.parse(item.createdAt);
+    const recordTime = Number.isFinite(createdAt) ? Math.max(lastRecordTime, createdAt) : lastRecordTime;
+    lastRecordTime = recordTime;
+    return { item, ts: recordTime, order: idx, seq: item.seq };
+  });
   const merged: Tagged[] = [
-    ...recordItems.map((item, idx) => ({
-      item,
-      ts: Number.isFinite(Date.parse(item.createdAt)) ? Date.parse(item.createdAt) : 0,
-      order: idx,
-    })),
+    ...orderedRecords,
     ...exploreItems.map((item, idx) => ({
       item,
       ts: Number.isFinite(Date.parse(item.createdAt)) ? Date.parse(item.createdAt) : 0,
-      order: recordItems.length + idx,
+      order: sortedRecords.length + idx,
+      seq: item.seq,
     })),
   ];
 
-  merged.sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.order - b.order));
+  merged.sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.seq !== b.seq ? a.seq - b.seq : a.order - b.order));
   return merged.map((entry) => entry.item);
 }
 
@@ -1808,31 +1812,11 @@ export interface HeaderPhaseSummary {
 
 /**
  * Single source of truth for the header phase chip (`02 Intake ●●●●●●●●● n/9 ▾`) and its popover.
- * Derives all 9 phase states, exit conditions, and done count from `GET /data/progress`, and reconciles
- * any temporary refetch lag using the latest `phase.entered` or live agent record phase.
+ * Derives the current phase, all 9 phase states, exit conditions, and done count from `GET /data/progress`.
  */
-export function deriveHeaderPhaseSummary(input: {
-  progress: DataProgressResponse | null | undefined;
-  phaseEnteredKey: WorkflowPhaseKey | null;
-  timelineCurrentPhase: WorkflowPhaseKey | null;
-}): HeaderPhaseSummary {
-  const baseStates = deriveAllPhaseStatuses(input.progress);
-  const backendCurrent = defaultWorkflowPhase(input.progress);
-
-  let currentPhase: WorkflowPhaseKey = backendCurrent;
-  if (input.phaseEnteredKey) {
-    currentPhase = input.phaseEnteredKey;
-  } else if (
-    input.timelineCurrentPhase &&
-    PHASE_NUMBER_BY_KEY[input.timelineCurrentPhase] > PHASE_NUMBER_BY_KEY[backendCurrent]
-  ) {
-    const candidateState = baseStates.find((st) => st.key === input.timelineCurrentPhase);
-    if (candidateState && candidateState.status === "not_started") {
-      currentPhase = input.timelineCurrentPhase;
-    }
-  }
-
-  const states = baseStates.map((st) => {
+export function deriveHeaderPhaseSummary(progress: DataProgressResponse | null | undefined): HeaderPhaseSummary {
+  const currentPhase = defaultWorkflowPhase(progress);
+  const states = deriveAllPhaseStatuses(progress).map((st) => {
     const isCurrent = st.key === currentPhase;
     if (isCurrent && st.status === "not_started") {
       return {

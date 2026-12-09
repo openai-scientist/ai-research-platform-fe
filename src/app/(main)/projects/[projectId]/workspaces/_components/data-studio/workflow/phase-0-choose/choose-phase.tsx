@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { ArrowRight, CheckCircle2, Database, ExternalLink, Search, Sparkles, Upload } from "lucide-react";
+import { ArrowRight, CheckCircle2, Database, ExternalLink, Plug, Search, Sparkles, Upload } from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -20,25 +20,21 @@ const numFmt = new Intl.NumberFormat("en-US");
 
 const ADD_DATA_SOURCES: readonly {
   key: AddDataTab;
-  tag: string;
   title: string;
   description: string;
 }[] = [
   {
     key: "library",
-    tag: "DS",
     title: "Project datasets",
     description: "Use a dataset version already stored in this project.",
   },
   {
     key: "upload",
-    tag: "UP",
     title: "Upload a file",
     description: "CSV or Excel; saved to the project library as well.",
   },
   {
     key: "connection",
-    tag: "DB",
     title: "From a connection",
     description: "Google Sheets, BigQuery, PostgreSQL, or MySQL.",
   },
@@ -239,10 +235,7 @@ export function ChoosePhase({
             <Database className="size-4 text-muted-foreground" aria-hidden="true" />
             <span>{checked ? "Load a different table" : "Choose a dataset directly"}</span>
           </CardTitle>
-          <CardDescription>
-            Pick one table from this project, upload a file, or pull from a data connection. Platform intake runs the
-            check suite before analysis begins.
-          </CardDescription>
+          <CardDescription>Load a dataset from this project, upload a file, or connect a source.</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -254,8 +247,14 @@ export function ChoosePhase({
                 onClick={() => onOpenAddData(source.key)}
                 className="flex flex-col items-start gap-2 rounded-xl bg-background p-3.5 text-left ring-1 ring-border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 enabled:cursor-pointer enabled:hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <span className="grid size-7 place-items-center rounded-lg bg-muted font-mono font-semibold text-[11px] text-muted-foreground">
-                  {source.tag}
+                <span className="grid size-7 place-items-center rounded-lg bg-muted text-muted-foreground">
+                  {source.key === "library" ? (
+                    <Database className="size-4" aria-hidden="true" />
+                  ) : source.key === "upload" ? (
+                    <Upload className="size-4" aria-hidden="true" />
+                  ) : (
+                    <Plug className="size-4" aria-hidden="true" />
+                  )}
                 </span>
                 <b className="font-semibold text-foreground text-sm">{source.title}</b>
                 <span className="text-muted-foreground text-xs leading-relaxed">{source.description}</span>
@@ -270,12 +269,8 @@ export function ChoosePhase({
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-sm">
             <Search className="size-4 text-sky-600 dark:text-sky-400" aria-hidden="true" />
-            <span>Describe what you need (public catalogues)</span>
+            <span>Describe what you need</span>
           </CardTitle>
-          <CardDescription>
-            The data agent searches OpenML and UCI, scores candidates against your criteria, and waits for your choice
-            before downloading through platform intake.
-          </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <form onSubmit={handleDescribeSubmit} className="flex flex-col gap-2 sm:flex-row">
@@ -294,9 +289,13 @@ export function ChoosePhase({
               className="h-9 shrink-0 whitespace-nowrap text-xs"
             >
               {agentBusy ? <Spinner className="size-3.5" /> : <Sparkles className="size-3.5" />}
-              Search with agent
+              Search with the data agent
             </Button>
           </form>
+
+          <CardDescription>
+            The data agent compares public datasets on OpenML and UCI, then asks before loading one.
+          </CardDescription>
 
           {!canWrite && (
             <p className="text-muted-foreground text-xs">

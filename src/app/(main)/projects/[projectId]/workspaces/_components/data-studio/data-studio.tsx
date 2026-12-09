@@ -268,15 +268,7 @@ export function DataStudio({
   );
   const studioPhase = deriveStudioPhase({ checked, checking: isChecking, broken });
 
-  const headerPhaseSummary = useMemo(
-    () =>
-      deriveHeaderPhaseSummary({
-        progress: dswProgress.data,
-        phaseEnteredKey: agent.timeline.phaseEnteredKey,
-        timelineCurrentPhase: agent.timeline.currentPhase,
-      }),
-    [agent.timeline.currentPhase, agent.timeline.phaseEnteredKey, dswProgress.data],
-  );
+  const headerPhaseSummary = useMemo(() => deriveHeaderPhaseSummary(dswProgress.data), [dswProgress.data]);
   const phaseStates = headerPhaseSummary.states;
   const allPhasesDone =
     headerPhaseSummary.totalCount > 0 && headerPhaseSummary.doneCount === headerPhaseSummary.totalCount;
@@ -888,7 +880,7 @@ export function DataStudio({
         <div
           className={cn(
             "min-h-0 flex-col",
-            mobilePane === "timeline" ? "flex w-full flex-1 lg:w-auto lg:flex-none" : "hidden lg:flex",
+            mobilePane === "timeline" ? "flex h-full w-full flex-1 lg:w-auto lg:flex-none" : "hidden h-full lg:flex",
           )}
         >
           <WorkspaceTimeline

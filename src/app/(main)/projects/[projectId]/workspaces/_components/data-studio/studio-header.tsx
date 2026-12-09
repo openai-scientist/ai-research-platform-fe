@@ -152,7 +152,7 @@ export function StudioHeader({
                 </Link>
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="bottom">Workspaces</TooltipContent>
+            <TooltipContent side="top">Workspaces</TooltipContent>
           </Tooltip>
 
           <DropdownMenu>
@@ -170,7 +170,7 @@ export function StudioHeader({
                   </Button>
                 </DropdownMenuTrigger>
               </TooltipTrigger>
-              <TooltipContent side="bottom">{workspace.name}</TooltipContent>
+              <TooltipContent side="top">{workspace.name}</TooltipContent>
             </Tooltip>
             <DropdownMenuContent align="start" className="min-w-64">
               {grouped.map((group, groupIndex) => (
@@ -212,7 +212,7 @@ export function StudioHeader({
           </DropdownMenu>
 
           <span
-            className="hidden min-w-0 max-w-32 truncate text-muted-foreground text-sm 2xl:inline"
+            className="hidden min-w-0 max-w-32 truncate text-muted-foreground text-sm md:inline-block"
             title={workspace.name}
           >
             {workspace.name}
@@ -251,7 +251,7 @@ export function StudioHeader({
                   <span className="hidden xl:inline">Stop</span>
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">Stop running turn</TooltipContent>
+              <TooltipContent side="top">Stop running turn</TooltipContent>
             </Tooltip>
           )}
 
@@ -275,7 +275,7 @@ export function StudioHeader({
                     <SelectValue>{AGENT_MODE_META[agentMode].label}</SelectValue>
                   </SelectTrigger>
                 </TooltipTrigger>
-                <TooltipContent side="bottom" className="max-w-xs">
+                <TooltipContent side="top" className="max-w-xs">
                   <span className="font-medium">{AGENT_MODE_META[agentMode].label}:</span>{" "}
                   {AGENT_MODE_META[agentMode].description}
                 </TooltipContent>
@@ -317,7 +317,7 @@ export function StudioHeader({
                   </Button>
                 </span>
               </TooltipTrigger>
-              <TooltipContent side="bottom" className="max-w-xs">
+              <TooltipContent side="top" className="max-w-xs">
                 {sealControl.tooltip}
               </TooltipContent>
             </Tooltip>
@@ -338,7 +338,7 @@ export function StudioHeader({
                   {fullScreen ? <Minimize2 /> : <Maximize2 />}
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">{fullScreen ? "Exit full screen (Esc)" : "Full screen"}</TooltipContent>
+              <TooltipContent side="top">{fullScreen ? "Exit full screen (Esc)" : "Full screen"}</TooltipContent>
             </Tooltip>
           )}
         </div>

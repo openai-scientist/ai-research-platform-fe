@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, Check, FileText, Flag, Lock } from "lucide-react";
+import { Check, Lock } from "lucide-react";
 
 import { PulseDot } from "../../../../_components/run-studio/run-bits";
 import { TOTAL_WORKFLOW_PHASES } from "./phase-status";
@@ -58,8 +58,7 @@ export function WorkflowStatusPill({ status, className }: { status: WorkflowPhas
 }
 
 /**
- * Research-run style scene header for every DSW Workflow phase:
- * `01/09 · Title · one-sentence goal from /progress · Reads → Writes chips · Status pill`.
+ * Compact scene header shared by every DSW Workflow phase.
  */
 export function WorkflowSceneHeader({
   meta,
@@ -72,61 +71,30 @@ export function WorkflowSceneHeader({
   goalOverride?: string | null;
   actions?: ReactNode;
 }) {
-  const isDone = state.status === "done";
-  const isWorking = state.status === "in_progress";
-  const isNeedsYou = state.status === "needs_you";
-
-  let writesIcon = <FileText className="size-3" aria-hidden="true" />;
-  if (isDone) writesIcon = <Check className="size-3" aria-hidden="true" />;
-  else if (isNeedsYou) writesIcon = <Flag className="size-3" aria-hidden="true" />;
+  const isChoose = state.key === "choose";
+  const title = isChoose ? "Choose the data" : state.title || meta.title;
+  const sentence = isChoose
+    ? "Choose a dataset version for this workspace."
+    : goalOverride?.trim() || state.goal || meta.purpose;
 
   return (
-    <header className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3.5 gap-y-2 border-b pb-3.5 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+    <header className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-3 border-b pb-4">
       <span className="pt-1 font-mono text-muted-foreground text-xs">
         {String(state.phase).padStart(2, "0")}/{String(TOTAL_WORKFLOW_PHASES).padStart(2, "0")}
       </span>
 
       <div className="min-w-0">
-        <h2 className="flex min-w-0 flex-wrap items-center gap-2 font-semibold text-lg tracking-tight">
-          <span>{state.title || meta.title}</span>
-          {state.isCurrent && (
-            <span className="inline-flex h-5 items-center rounded-md bg-muted px-1.5 font-mono font-normal text-[10px] text-muted-foreground">
-              Current phase
-            </span>
-          )}
-        </h2>
+        <h2 className="font-semibold text-lg tracking-tight">{title}</h2>
+        <p className="mt-1 max-w-[68ch] text-muted-foreground text-sm leading-relaxed">{sentence}</p>
 
-        <p className="mt-1 max-w-[68ch] text-muted-foreground text-sm leading-relaxed">
-          {goalOverride?.trim() || state.goal || meta.purpose}
-        </p>
-
-        <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
-          <span className="text-muted-foreground">Reads</span>
-          <span className="inline-flex h-6 items-center rounded-md bg-muted px-2 text-foreground/80">{meta.reads}</span>
-          <ArrowRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
-          <span className="text-muted-foreground">Writes</span>
-          <span
-            className={cn(
-              "inline-flex h-6 items-center gap-1 rounded-md border px-2 transition-colors",
-              isDone && "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300",
-              isWorking && "border-sky-500/50 text-foreground",
-              isNeedsYou && "border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200",
-              !isDone && !isWorking && !isNeedsYou && "border-foreground/20 border-dashed text-muted-foreground",
-            )}
-          >
-            {writesIcon}
-            <span>{meta.writes}</span>
-          </span>
-        </div>
-
-        {state.unmetExits.length > 0 && !isDone && (
-          <p className="mt-2 text-[11.5px] text-muted-foreground">
-            <span className="font-medium text-foreground/80">Still needed:</span> {state.unmetExits.join("; ")}
+        {state.unmetExits.length > 0 && state.status !== "done" && (
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            <span className="font-medium">Still needed:</span> {state.unmetExits.join("; ")}
           </p>
         )}
       </div>
 
-      <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-2 sm:col-start-3 sm:justify-end sm:pt-0.5">
+      <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 pt-0.5">
         <WorkflowStatusPill status={state.status} />
         {actions}
       </div>

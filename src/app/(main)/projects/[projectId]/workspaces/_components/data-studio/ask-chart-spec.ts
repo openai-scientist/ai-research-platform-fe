@@ -223,14 +223,18 @@ export function encodingFromChart(
   const color = encodedField(chart.encodings.color);
   if (!x || !y) return null;
 
+  const xInfo = analyzeChartColumns(effectiveColumns, effectiveRows).find((info) => info.name === x);
+  const fittedKind =
+    (kind === "line" || kind === "area") && xInfo && !xInfo.isNumeric && xInfo.mark !== "date" ? "bar" : kind;
+
   const encoding: ChartEncoding = {
-    kind,
+    kind: fittedKind,
     x,
     y,
     color,
     aggregate: "none",
     sort: "none",
-    stacked: /stack/i.test(chart.chart_type) || kind === "area",
+    stacked: /stack/i.test(chart.chart_type) || fittedKind === "area",
   };
 
   return buildChartSpec(effectiveColumns, effectiveRows, encoding) ? encoding : null;
