@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { ChartColumnBig, Download, MoreHorizontal } from "lucide-react";
 
@@ -14,9 +15,20 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { packageVersionDetailQueryKey } from "@/hooks/use-dataset-packages";
 import { useDatasetVersionUsageQuery, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
-import { getPackageFileCount, isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
-import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import {
+  formatPackageVersionLabel,
+  getPackageFileCount,
+  isPackageVersion,
+  mergeVersionDetail,
+} from "@/lib/api/services/dataset-package-schemas";
+import {
+  type DatasetItem,
+  type DatasetVersionItem,
+  fetchDatasets,
+  type PackageVersionDetailResponse,
+} from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 
 import { resolveVersionExploreAction } from "../explore/_components/explore-url";
@@ -44,6 +56,7 @@ function changes(version: DatasetVersionItem, previous?: DatasetVersionItem) {
 }
 
 function source(version: DatasetVersionItem) {
+  if (isPackageVersion(version)) return formatPackageVersionLabel(getPackageFileCount(version));
   const origin = version.source_type === "connection" ? version.source : null;
   return origin
     ? `Read from ${origin.connection_name} (${CONNECTION_PROVIDERS[origin.connection_kind].label})`
@@ -57,6 +70,7 @@ export function DatasetHistory({
   open,
   onOpenChange,
   viewingId,
+  resolvedLatest,
   exploreSources,
   canReadDatasets = true,
   onView,
@@ -66,10 +80,12 @@ export function DatasetHistory({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   viewingId: string | undefined;
+  resolvedLatest?: DatasetVersionItem | null;
   exploreSources?: readonly ExploreSource[];
   canReadDatasets?: boolean;
   onView: (version: DatasetVersionItem) => void;
 }) {
+  const queryClient = useQueryClient();
   const query = useInfiniteDatasetVersions(projectId, dataset.id, { enabled: open });
   const versions = query.versions;
   const usage = useDatasetVersionUsageQuery(projectId, dataset.id, { enabled: open });
@@ -101,7 +117,15 @@ export function DatasetHistory({
             </Button>
           )}
           <ol className="flex flex-col">
-            {versions.map((version, index) => {
+            {versions.map((rawVersion, index) => {
+              const cachedDetail = queryClient.getQueryData<PackageVersionDetailResponse>(
+                packageVersionDetailQueryKey(projectId, dataset.id, rawVersion.id),
+              )?.data;
+              const withLatest =
+                resolvedLatest && resolvedLatest.id === rawVersion.id
+                  ? (mergeVersionDetail(rawVersion, resolvedLatest) ?? rawVersion)
+                  : rawVersion;
+              const version = mergeVersionDetail(withLatest, cachedDetail) ?? withLatest;
               const viewing = version.id === viewingId;
               const latest = version.id === latestId;
               const delta = changes(version, versions[index + 1]);

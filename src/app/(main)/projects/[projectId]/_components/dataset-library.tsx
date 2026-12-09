@@ -29,6 +29,7 @@ import {
   getPackageFileCount,
   isPackageRouteUnavailable,
   isPackageVersion,
+  partitionBulkDownloadItems,
 } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
@@ -168,17 +169,37 @@ export function DatasetLibrary({
     });
 
   async function download(items: DatasetItem[]) {
-    const files = items.filter((dataset) => dataset.latest_version);
-    setDownloading(new Set(files.map((dataset) => dataset.id)));
-    if (files.length > 1) {
+    const withVersion = items.filter((dataset) => dataset.latest_version);
+    const { files: fileItems, packages: packageItems } = partitionBulkDownloadItems(withVersion);
+
+    // Bulk download skips Data Packages on the backend: notify the user and only bulk-download single-file datasets.
+    if (withVersion.length > 1 && packageItems.length > 0) {
+      if (fileItems.length === 0) {
+        toast.info("Bulk download skips Data Packages", {
+          description: "Export each Data Package (.zip) from its row action or dataset page.",
+        });
+        return;
+      }
+      const skippedLabel =
+        packageItems.length === 1
+          ? `"${packageItems[0].name}" is a Data Package and was skipped.`
+          : `${packageItems.length} Data Packages were skipped.`;
+      toast.info("Bulk download skips Data Packages", {
+        description: `${skippedLabel} Export packages (.zip) individually.`,
+      });
+    }
+
+    const targets = withVersion.length > 1 ? fileItems : withVersion;
+    setDownloading(new Set(targets.map((dataset) => dataset.id)));
+    if (targets.length > 1) {
       // One request and one file: browsers drop downloads started back to back.
       try {
         saveProjectFile(
           await fetchDatasets.bulkDownload(
             projectId,
-            files.map((dataset) => dataset.id),
+            targets.map((dataset) => dataset.id),
           ),
-          `datasets-${files.length}.zip`,
+          `datasets-${targets.length}.zip`,
         );
         setDownloading(new Set());
         return;
@@ -186,14 +207,14 @@ export function DatasetLibrary({
         // A backend without the zip route answers 405: fall through to one file at a time.
         if (!isBulkUnsupported(error)) {
           toast.error("Couldn't download the datasets", {
-            description: error instanceof Error ? error.message : "Please try again.",
+            description: formatPackageError(error, "Please try again."),
           });
           setDownloading(new Set());
           return;
         }
       }
     }
-    for (const [index, dataset] of files.entries()) {
+    for (const [index, dataset] of targets.entries()) {
       const version = dataset.latest_version;
       if (!version) continue;
       try {
@@ -213,8 +234,11 @@ export function DatasetLibrary({
           markPackageFeatureUnavailable();
         }
         let description = "Please try again.";
-        if (isPackageVersion(version)) description = formatPackageError(error);
-        else if (error instanceof Error) description = error.message;
+        if (isPackageVersion(version) || (error instanceof ApiError && error.code === "USE_PACKAGE_EXPORT")) {
+          description = formatPackageError(error);
+        } else if (error instanceof Error) {
+          description = error.message;
+        }
         toast.error(`Couldn't download ${dataset.name}`, { description });
       }
       setDownloading((current) => {
@@ -223,7 +247,7 @@ export function DatasetLibrary({
         return next;
       });
       // Browsers drop downloads started back to back.
-      if (index < files.length - 1) await pause(400);
+      if (index < targets.length - 1) await pause(400);
     }
   }
 

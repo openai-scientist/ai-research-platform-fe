@@ -43,6 +43,7 @@ export const exploreSourceSchema = z.object({
   reason: z.string().nullable(),
   sealed_in: z.array(exploreSourceSealSchema),
   layout: z.string().nullable().optional(),
+  resource_count: z.number().int().nonnegative().nullable().optional(),
   resources: z.array(exploreSourceResourceSchema).nullable().optional(),
 });
 
@@ -64,6 +65,8 @@ export interface ExploreSource {
   sealed_in: ExploreSourceSeal[];
   /** `"file"` (or absent) for single-table uploads, `"package"` for multi-resource Data Packages. */
   layout?: ExploreSourceLayout | null;
+  /** Number of resources in the version (`1` for a single file, or the package's resource count). */
+  resource_count?: number | null;
   /** Tabular resources inside a Data Package version; absent/null for plain single-file versions. */
   resources?: ExploreSourceResource[] | null;
 }

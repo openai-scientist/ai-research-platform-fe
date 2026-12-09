@@ -48,6 +48,10 @@ export function usePackageFeatureAvailable(): boolean {
   return useSyncExternalStore(subscribeAvailability, getAvailabilitySnapshot, () => true);
 }
 
+export function packageVersionDetailQueryKey(projectId: string, datasetId: string, versionId: string | undefined) {
+  return [...projectKeys.dataset(projectId, datasetId), "package-version", versionId] as const;
+}
+
 export function usePackageVersionDetailQuery(
   projectId: string,
   datasetId: string,
@@ -55,7 +59,7 @@ export function usePackageVersionDetailQuery(
   enabled: boolean,
 ) {
   return useQuery<PackageVersionDetailResponse, Error>({
-    queryKey: [...projectKeys.dataset(projectId, datasetId), "package-version", versionId],
+    queryKey: packageVersionDetailQueryKey(projectId, datasetId, versionId),
     queryFn: async ({ signal }) => {
       try {
         return await fetchDatasets.getVersionDetail(projectId, datasetId, versionId as string, signal);

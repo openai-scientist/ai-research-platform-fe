@@ -14,19 +14,26 @@ import {
   buildLocalCombinePreview,
   formatCombineRefusal,
   formatPackageError,
+  formatPackageVersionLabel,
+  formatVersionSourceLabel,
   getPackageFileCount,
+  hasExplicitVersionLayout,
   isPackageRouteUnavailable,
   isPackageVersion,
   MAX_PACKAGE_RESOURCES,
+  mergeVersionDetail,
   metadataFormFromDescriptor,
   metadataPayloadFromForm,
+  needsVersionLayoutFallback,
   PACKAGE_ERROR_MESSAGES,
   parsePackageVersionDetail,
   parseResourcePreviewData,
+  partitionBulkDownloadItems,
+  resolveVersionPreviewFlow,
   sharedColumnsForLookup,
   validatePackageRoles,
 } from "./dataset-package-schemas";
-import { fetchDatasets } from "./fetch-datasets";
+import { type DatasetVersionItem, fetchDatasets } from "./fetch-datasets";
 
 describe("validatePackageRoles", () => {
   it("accepts a valid package with one primary, stacks, lookups with shared keys, and aside files", () => {
@@ -184,6 +191,15 @@ describe("formatCombineRefusal and formatPackageError", () => {
     );
     expect(formatPackageError(new ApiError(409, "RESOURCE_NAME_TAKEN", "raw"))).toBe(
       PACKAGE_ERROR_MESSAGES.RESOURCE_NAME_TAKEN,
+    );
+    expect(formatPackageError(new ApiError(409, "USE_PACKAGE_EXPORT", "raw"))).toBe(
+      PACKAGE_ERROR_MESSAGES.USE_PACKAGE_EXPORT,
+    );
+    expect(formatPackageError(new ApiError(409, "PACKAGE_NOT_SUPPORTED", "raw"))).toBe(
+      PACKAGE_ERROR_MESSAGES.PACKAGE_NOT_SUPPORTED,
+    );
+    expect(formatPackageError(new ApiError(409, "DATASET_FILE_MISSING", "raw"))).toBe(
+      PACKAGE_ERROR_MESSAGES.DATASET_FILE_MISSING,
     );
     expect(formatPackageError(new ApiError(404, "NOT_FOUND", "Not found"))).toBe(
       "Data Packages are not available on this server yet.",
@@ -547,12 +563,42 @@ describe("schema parsing & BE-1 handoff shapes", () => {
 
   it("detects package versions, file counts, shared columns, and 404/405 feature availability", () => {
     expect(isPackageVersion({ layout: "package" })).toBe(true);
+    expect(isPackageVersion({ layout: "package", resource_count: 1 })).toBe(true);
     expect(isPackageVersion({ layout: "file" })).toBe(false);
+    expect(isPackageVersion({ layout: "file", resource_count: 1 })).toBe(false);
+    expect(isPackageVersion({ layout: "file", resource_count: 4, package_sha256: "a".repeat(64) })).toBe(false);
+    expect(isPackageVersion({ resource_count: 1 })).toBe(false);
+    expect(isPackageVersion({ resource_count: 2 })).toBe(true);
+    expect(isPackageVersion({ package_sha256: "a".repeat(64) })).toBe(true);
+    expect(isPackageVersion({})).toBe(false);
     expect(isPackageVersion(null)).toBe(false);
+
+    expect(hasExplicitVersionLayout({ layout: "package" })).toBe(true);
+    expect(hasExplicitVersionLayout({ layout: "file" })).toBe(true);
+    expect(hasExplicitVersionLayout({ layout: null })).toBe(false);
+    expect(hasExplicitVersionLayout({})).toBe(false);
+
+    expect(needsVersionLayoutFallback({ layout: "file", resource_count: 1 })).toBe(false);
+    expect(needsVersionLayoutFallback({ layout: "package", resource_count: 2 })).toBe(false);
+    expect(needsVersionLayoutFallback({ resource_count: 2 })).toBe(false);
+    expect(needsVersionLayoutFallback({ resource_count: 1 })).toBe(true);
+    expect(needsVersionLayoutFallback({})).toBe(true);
+    expect(needsVersionLayoutFallback({ layout: null })).toBe(true);
+    expect(needsVersionLayoutFallback(null)).toBe(false);
 
     expect(getPackageFileCount({ layout: "package", resource_count: 4 })).toBe(4);
     expect(getPackageFileCount({ layout: "package", resources: [{}, {}] })).toBe(2);
+    expect(getPackageFileCount({ layout: "file", resource_count: 1 })).toBeNull();
     expect(getPackageFileCount({ layout: "file", resource_count: 4 })).toBeNull();
+
+    const partitioned = partitionBulkDownloadItems([
+      { id: "d1", latest_version: { layout: "file", resource_count: 1 } },
+      { id: "d2", latest_version: { layout: "package", resource_count: 2 } },
+      { id: "d3", latest_version: { layout: "file", resource_count: 1 } },
+      { id: "d4", latest_version: null },
+    ]);
+    expect(partitioned.files.map((item) => item.id)).toEqual(["d1", "d3"]);
+    expect(partitioned.packages.map((item) => item.id)).toEqual(["d2"]);
 
     expect(sharedColumnsForLookup(["a", "b", "c"], ["c", "d", "a"])).toEqual(["a", "c"]);
 
@@ -560,6 +606,219 @@ describe("schema parsing & BE-1 handoff shapes", () => {
     expect(isPackageRouteUnavailable(new ApiError(405, "METHOD_NOT_ALLOWED", "Method not allowed"))).toBe(true);
     expect(isPackageRouteUnavailable(new ApiError(409, "PACKAGE_IN_USE", "In use"))).toBe(false);
     expect(isPackageRouteUnavailable(new Error("boom"))).toBe(false);
+  });
+
+  it("parses GET /versions/{id} payloads for ordinary file versions without falsely marking them as packages", () => {
+    const explicitFile = parsePackageVersionDetail({
+      id: "ver-file-1",
+      dataset_id: "ds-1",
+      version_number: 1,
+      original_filename: "qa-base.csv",
+      size_bytes: 68,
+      sha256: "a".repeat(64),
+      row_count: 3,
+      column_names: ["id", "value"],
+      created_by_user_id: "u-1",
+      created_at: "2026-12-10T00:00:00Z",
+      layout: "file",
+    });
+    expect(explicitFile).not.toBeNull();
+    expect(explicitFile?.layout).toBe("file");
+    expect(explicitFile?.resource_count).toBeNull();
+    expect(explicitFile?.package_sha256).toBeNull();
+    expect(isPackageVersion(explicitFile)).toBe(false);
+
+    const legacyFileWithoutLayout = parsePackageVersionDetail({
+      id: "ver-file-2",
+      dataset_id: "ds-1",
+      version_number: 1,
+      original_filename: "legacy.csv",
+      size_bytes: 128,
+      sha256: "b".repeat(64),
+      row_count: 5,
+      column_names: ["id"],
+      layout: null,
+    });
+    expect(legacyFileWithoutLayout).not.toBeNull();
+    expect(legacyFileWithoutLayout?.layout).toBe("file");
+    expect(isPackageVersion(legacyFileWithoutLayout)).toBe(false);
+  });
+
+  it("formats version source labels for file, connection, public, and package versions", () => {
+    expect(formatPackageVersionLabel(2)).toBe("Data package · 2 files");
+    expect(formatPackageVersionLabel(1)).toBe("Data package · 1 file");
+    expect(formatPackageVersionLabel(null)).toBe("Data package");
+    expect(formatPackageVersionLabel(0)).toBe("Data package");
+
+    expect(
+      formatVersionSourceLabel({
+        layout: "package",
+        resource_count: 2,
+        source_type: "upload",
+      }),
+    ).toBe("Data package · 2 files");
+    expect(
+      formatVersionSourceLabel({
+        layout: "package",
+        resources: [{ name: "qa_main" }, { name: "qa_lookup" }, { name: "notes" }],
+        source_type: "upload",
+      }),
+    ).toBe("Data package · 3 files");
+    expect(
+      formatVersionSourceLabel({
+        layout: "package",
+        resource_count: null,
+        source_type: "upload",
+      }),
+    ).toBe("Data package");
+    expect(
+      formatVersionSourceLabel({
+        layout: "file",
+        source_type: "upload",
+      }),
+    ).toBe("CSV upload");
+    expect(
+      formatVersionSourceLabel({
+        layout: "file",
+        source_type: "public",
+      }),
+    ).toBe("Public data");
+    expect(
+      formatVersionSourceLabel(
+        {
+          layout: "file",
+          source_type: "connection",
+          source: { connection_kind: "postgres" },
+        },
+        (kind) => (kind === "postgres" ? "PostgreSQL" : undefined),
+      ),
+    ).toBe("PostgreSQL");
+  });
+
+  it("routes file vs package preview flows and uses GET /versions/{id} fallback when layout is absent", () => {
+    const baseVersion: DatasetVersionItem = {
+      id: "ver-3",
+      dataset_id: "ds-1",
+      version_number: 3,
+      original_filename: "datapackage.json",
+      size_bytes: 968,
+      sha256: "3".repeat(64),
+      row_count: 3,
+      column_names: ["id", "x", "y", "z"],
+      created_by_user_id: "u-1",
+      created_at: "2026-12-10T03:29:00Z",
+      source_type: "upload",
+      source: null,
+    };
+
+    // 1. Explicit layout from updated backend: no fallback needed.
+    expect(
+      resolveVersionPreviewFlow({
+        version: { ...baseVersion, layout: "file" },
+        detailPending: true,
+      }),
+    ).toBe("file");
+    expect(
+      resolveVersionPreviewFlow({
+        version: { ...baseVersion, layout: "package", resource_count: 2 },
+        detailPending: true,
+      }),
+    ).toBe("package");
+    // Even if detail fails for a known package, never fall back to ordinary CSV preview.
+    expect(
+      resolveVersionPreviewFlow({
+        version: { ...baseVersion, layout: "package", resource_count: 2 },
+        detailFailed: true,
+      }),
+    ).toBe("package");
+
+    // 2. Absent layout (QA-03 older backend): wait in "resolving" while GET /versions/{id} is pending.
+    expect(needsVersionLayoutFallback(baseVersion)).toBe(true);
+    expect(
+      resolveVersionPreviewFlow({
+        version: baseVersion,
+        detailPending: true,
+        packageFeatureAvailable: true,
+      }),
+    ).toBe("resolving");
+
+    // 3. Fallback resolves as package: merges layout, count, and resources; switches to package flow.
+    const packageDetail = parsePackageVersionDetail({
+      id: "ver-3",
+      dataset_id: "ds-1",
+      version_number: 3,
+      layout: "package",
+      package_sha256: "9".repeat(64),
+      resources: [
+        { name: "qa-main", path: "resources/qa-main.csv", format: "csv", bytes: 200, role: "primary", position: 0 },
+        {
+          name: "qa-lookup",
+          path: "resources/qa-lookup.csv",
+          format: "csv",
+          bytes: 120,
+          role: "lookup",
+          key: "id",
+          position: 1,
+        },
+      ],
+    });
+    expect(packageDetail).not.toBeNull();
+    expect(
+      resolveVersionPreviewFlow({
+        version: baseVersion,
+        detail: packageDetail,
+        detailPending: false,
+      }),
+    ).toBe("package");
+
+    const enrichedPackage = mergeVersionDetail(baseVersion, packageDetail);
+    expect(isPackageVersion(enrichedPackage)).toBe(true);
+    expect(getPackageFileCount(enrichedPackage)).toBe(2);
+    expect(enrichedPackage ? formatVersionSourceLabel(enrichedPackage) : "").toBe("Data package · 2 files");
+    expect(enrichedPackage?.resources?.map((item) => [item.name, item.role])).toEqual([
+      ["qa-main", "primary"],
+      ["qa-lookup", "lookup"],
+    ]);
+
+    // 4. Fallback resolves as file: merges layout "file" and switches to file preview flow.
+    const fileDetail = parsePackageVersionDetail({
+      id: "ver-3",
+      dataset_id: "ds-1",
+      version_number: 3,
+      layout: "file",
+    });
+    expect(
+      resolveVersionPreviewFlow({
+        version: baseVersion,
+        detail: fileDetail,
+        detailPending: false,
+      }),
+    ).toBe("file");
+    const enrichedFile = mergeVersionDetail(baseVersion, fileDetail);
+    expect(isPackageVersion(enrichedFile)).toBe(false);
+    expect(enrichedFile ? formatVersionSourceLabel(enrichedFile) : "").toBe("CSV upload");
+
+    // 5. Fallback fails (e.g. 404/405 on legacy backend) or feature unavailable: falls back to file flow.
+    expect(
+      resolveVersionPreviewFlow({
+        version: baseVersion,
+        detailFailed: true,
+        packageFeatureAvailable: true,
+      }),
+    ).toBe("file");
+    expect(
+      resolveVersionPreviewFlow({
+        version: baseVersion,
+        detailPending: true,
+        packageFeatureAvailable: false,
+      }),
+    ).toBe("file");
+
+    // 6. Null version and mismatched IDs.
+    expect(resolveVersionPreviewFlow({ version: null })).toBe("empty");
+    if (packageDetail) {
+      expect(mergeVersionDetail(baseVersion, { ...packageDetail, id: "ver-other" })).toBe(baseVersion);
+    }
   });
 
   it("generates unique resource slugs, package names, and detects zip files", () => {

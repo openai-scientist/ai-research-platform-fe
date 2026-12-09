@@ -18,6 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { showConnectionError, useConnectionAccess, useInfiniteDataConnections } from "@/hooks/use-data-connections";
 import { collectPages } from "@/lib/api/infinite-pagination";
 import { projectKeys } from "@/lib/api/query-keys";
+import { formatVersionSourceLabel } from "@/lib/api/services/dataset-package-schemas";
 import {
   type ConnectionSource,
   connectionProvider,
@@ -43,7 +44,7 @@ import { TIME_SERIES_AGGREGATES, TIME_SERIES_BUCKETS } from "./time-series-sourc
 
 export function DatasetVersionOrigin({ version, compact = false }: { version: DatasetVersionItem; compact?: boolean }) {
   const origin = version.source_type === "connection" ? version.source : null;
-  if (!origin) return <span className="text-muted-foreground text-xs">CSV upload</span>;
+  if (!origin) return <span className="text-muted-foreground text-xs">{formatVersionSourceLabel(version)}</span>;
   return (
     <div className={cn("flex min-w-0 gap-1 text-xs", compact ? "flex-wrap items-baseline gap-x-2" : "flex-col")}>
       <span className="min-w-0 break-words">

@@ -53,7 +53,7 @@ interface DatasetVersionFields {
   created_by_user_id: string;
   created_at: string;
   /** `"file"` (default) for single-file versions, `"package"` for Frictionless Data Package versions. */
-  layout?: PackageLayout;
+  layout?: PackageLayout | null;
   /** Canonical SHA-256 of the package descriptor including all resource hashes. */
   package_sha256?: string | null;
   /** Storage key of the current write-once descriptor JSON. */
@@ -158,6 +158,8 @@ export type DatasetUploadResponse = DatasetDetailResponse & {
 export interface DatasetPreviewData {
   dataset_id: string;
   version_id: string;
+  /** Resource name when the ordinary preview endpoint returned a package's primary resource. */
+  resource?: string;
   columns: string[];
   rows: string[][];
   truncated: boolean;

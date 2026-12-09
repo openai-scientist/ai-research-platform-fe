@@ -143,6 +143,15 @@ describe("describeStudioError", () => {
     );
     expect(outcomeRequired.code).toBe("OUTCOME_REQUIRED");
     expect(outcomeRequired.message).toContain("Choose the outcome column before sealing");
+
+    const packageNotSupported = describeStudioError(
+      new ApiError(409, "PACKAGE_NOT_SUPPORTED", "Opening a Workspace from a Data Package is not supported yet."),
+      { phase: "checks", projectId: "p1", datasetId: "d1" },
+    );
+    expect(packageNotSupported.code).toBe("PACKAGE_NOT_SUPPORTED");
+    expect(packageNotSupported.title).toBe("Data packages not supported yet");
+    expect(packageNotSupported.message).toContain("not supported yet");
+    expect(packageNotSupported.actions).toEqual([{ kind: "choose_data", label: "Choose another version" }]);
   });
 });
 

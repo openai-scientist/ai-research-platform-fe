@@ -25,7 +25,13 @@ export const dataHandoffKey = (projectId: string, workspaceId: string) =>
 export const dataSchemaKey = (projectId: string, workspaceId: string, versionId: string | null) =>
   [...workspacesKey(projectId), workspaceId, "schema", versionId ?? ""] as const;
 
-const SILENT_WORKSPACE_CODES = ["DATA_REFUSED", "NOT_SEALED", "DATASET_FILE_MISSING", "PARENT_UNREADABLE"] as const;
+const SILENT_WORKSPACE_CODES = [
+  "DATA_REFUSED",
+  "NOT_SEALED",
+  "DATASET_FILE_MISSING",
+  "PARENT_UNREADABLE",
+  "PACKAGE_NOT_SUPPORTED",
+] as const;
 
 export const WORKSPACE_PROGRESS_POLL_MS = 30_000;
 

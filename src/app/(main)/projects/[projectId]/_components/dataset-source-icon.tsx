@@ -2,7 +2,7 @@ import { cn } from "cn";
 import { FileSpreadsheet, Globe, Package } from "lucide-react";
 
 import { isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
-import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
+import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 
 import { ConnectionLogo } from "./data-connections/connection-display";
 
@@ -10,8 +10,16 @@ import { ConnectionLogo } from "./data-connections/connection-display";
  * The provider's logo for data read from a connection, a globe for a public repository, a package
  * icon for a multi-file Data Package, and a sheet icon for a single uploaded file.
  */
-export function DatasetSourceIcon({ dataset, large = false }: { dataset: DatasetItem; large?: boolean }) {
-  const version = dataset.latest_version;
+export function DatasetSourceIcon({
+  dataset,
+  version: versionOverride,
+  large = false,
+}: {
+  dataset: DatasetItem;
+  version?: DatasetVersionItem | null;
+  large?: boolean;
+}) {
+  const version = versionOverride ?? dataset.latest_version;
   const size = large ? "size-7" : "size-5";
   if (isPackageVersion(version)) {
     return <Package aria-label="Data package" className={cn("shrink-0 text-sky-600 dark:text-sky-400", size)} />;

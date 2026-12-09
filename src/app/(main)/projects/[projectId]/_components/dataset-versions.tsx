@@ -10,6 +10,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { usePackageFeatureAvailable } from "@/hooks/use-dataset-packages";
 import { useCreateDatasetVersionMutation } from "@/hooks/use-datasets-query";
+import { isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 import { datasetFileAccept, describeDatasetFileTypes } from "@/lib/dataset-file";
 
@@ -135,6 +136,8 @@ export function DatasetPreview({
   useEffect(() => setRevealed(false), [versionId]);
   if (!version)
     return <ListState pending={false} failed={false} empty title="Dataset versions" retry={() => undefined} />;
+  // Package versions use DatasetPackageView and per-resource preview, never the ordinary CSV preview.
+  if (isPackageVersion(version)) return null;
   const older = version.id !== dataset.latest_version?.id;
   return (
     <section aria-label={`Preview of version ${version.version_number}`} className="flex min-w-0 flex-col gap-2">

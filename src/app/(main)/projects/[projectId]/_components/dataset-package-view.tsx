@@ -20,12 +20,14 @@ import { usePackageVersionDetailQuery } from "@/hooks/use-dataset-packages";
 import { useDatasetAccessRefresh, useProjectAccess } from "@/hooks/use-project-access";
 import { projectKeys } from "@/lib/api/query-keys";
 import {
+  formatPackageError,
   isPackageRouteUnavailable,
   isTabularFormat,
   type PackageResource,
   type PackageVersionDetail,
 } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { ApiError } from "@/types/api";
 
 import { formatSize, timeAgo } from "./dataset-format";
 import { ResourceRoleBadge } from "./dataset-package-badge";
@@ -33,7 +35,6 @@ import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
 import { DatasetPackageCombineReport } from "./dataset-package-combine-report";
 import { DatasetPackageRelations } from "./dataset-package-relations";
 import { shortHash, VersionHash } from "./dataset-version-integrity";
-import { DatasetPreview } from "./dataset-versions";
 import { ListState } from "./workspace-ui";
 
 const REDACTED = "[REDACTED]";
@@ -117,16 +118,29 @@ function PackageResourcePreviewGrid({
     {
       enabled: canRead && tabular,
       gcTime: 0,
-      silentErrorCodes: ["NOT_FOUND", "UNSUPPORTED_MEDIA_TYPE"],
+      silentErrorCodes: ["NOT_FOUND", "UNSUPPORTED_MEDIA_TYPE", "DATASET_FILE_MISSING"],
     },
   );
   useDatasetAccessRefresh(projectId, query.error);
+
+  const missingFileError =
+    query.error instanceof ApiError && query.error.code === "DATASET_FILE_MISSING" ? query.error : null;
+  useEffect(() => {
+    if (!missingFileError) return;
+    toast.error(formatPackageError(missingFileError), {
+      id: `package-resource-missing:${versionId}:${resource.name}`,
+    });
+  }, [missingFileError, resource.name, versionId]);
 
   const preview = !query.isError && canRead ? query.data?.data : undefined;
   const maskingAvailable = Boolean(preview?.masking_available);
   useEffect(() => {
     onMaskingAvailable(maskingAvailable);
   }, [maskingAvailable, onMaskingAvailable]);
+
+  if (!access.context && access.isPending) {
+    return <Skeleton className="h-48 w-full rounded-lg" />;
+  }
 
   if (!canRead) {
     return (
@@ -290,9 +304,16 @@ export function DatasetPackageView({
     setMaskingAvailable(false);
   }, [activeKey]);
 
-  // If backend doesn't have the BE-1 version detail endpoint yet (404/405), fall back gracefully.
+  // Never fall back to ordinary CSV preview for a Data Package version.
   if (detailQuery.isError && isPackageRouteUnavailable(detailQuery.error) && !detail) {
-    return <DatasetPreview dataset={dataset} projectId={projectId} version={version} onShowLatest={onShowLatest} />;
+    return (
+      <Empty className="border border-dashed py-8">
+        <EmptyHeader>
+          <EmptyTitle>Data Package details unavailable</EmptyTitle>
+          <EmptyDescription>{formatPackageError(detailQuery.error)}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
   }
 
   if (detailQuery.isPending && !detail) {

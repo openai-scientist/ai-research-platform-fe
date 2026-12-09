@@ -24,6 +24,9 @@ export const PACKAGE_ERROR_CODES = [
   "RESOURCE_NAME_TAKEN",
   "PACKAGE_IN_USE",
   "PACKAGE_INTEGRITY_ERROR",
+  "USE_PACKAGE_EXPORT",
+  "PACKAGE_NOT_SUPPORTED",
+  "DATASET_FILE_MISSING",
 ] as const;
 export type PackageErrorCode = (typeof PACKAGE_ERROR_CODES)[number];
 
@@ -37,6 +40,10 @@ export const PACKAGE_ERROR_MESSAGES: Record<PackageErrorCode, string> = {
   RESOURCE_NAME_TAKEN: "Two files in this package have the same resource name. Rename one before uploading.",
   PACKAGE_IN_USE: "This package version is already in use and cannot be edited. Upload a new version instead.",
   PACKAGE_INTEGRITY_ERROR: "Export stopped because a stored file does not match the package's recorded integrity hash.",
+  USE_PACKAGE_EXPORT: "This version is a Data Package. Use Export to download the package (.zip).",
+  PACKAGE_NOT_SUPPORTED:
+    "Opening a Data Workspace from a Data Package is not supported yet. Choose a single-file version instead.",
+  DATASET_FILE_MISSING: "This package file is missing from storage. Upload the package again.",
 };
 
 export const packageResourceRoleSchema = z.enum(PACKAGE_RESOURCE_ROLES);
@@ -445,16 +452,16 @@ export const packageVersionDetailSchema = z
     id: z.string(),
     dataset_id: z.string(),
     version_number: z.number().int().nonnegative(),
-    original_filename: z.string().default("datapackage.zip"),
-    size_bytes: z.number().nonnegative().default(0),
-    sha256: z.string().default(""),
+    original_filename: z.string().nullable().optional(),
+    size_bytes: z.number().nonnegative().nullable().optional(),
+    sha256: z.string().nullable().optional(),
     package_sha256: z.string().nullable().optional(),
     descriptor_key: z.string().nullable().optional(),
-    row_count: z.number().int().nonnegative().default(0),
-    column_names: z.array(z.string()).default([]),
-    created_by_user_id: z.string().default(""),
-    created_at: z.string().default(""),
-    layout: packageLayoutSchema.optional().default("package"),
+    row_count: z.number().int().nonnegative().nullable().optional(),
+    column_names: z.array(z.string()).nullable().optional(),
+    created_by_user_id: z.string().nullable().optional(),
+    created_at: z.string().nullable().optional(),
+    layout: packageLayoutSchema.nullable().optional(),
     resource_count: z.number().int().nonnegative().nullable().optional(),
     descriptor: packageDescriptorSchema.nullable().optional(),
     resources: z.array(packageResourceSchema).nullable().optional(),
@@ -463,21 +470,35 @@ export const packageVersionDetailSchema = z
   .passthrough()
   .transform((raw) => {
     const resources = raw.resources ?? [];
+    const inferredLayout: PackageLayout =
+      raw.layout ??
+      (raw.package_sha256 ||
+      raw.descriptor_key ||
+      raw.descriptor ||
+      raw.combine ||
+      resources.length > 0 ||
+      (typeof raw.resource_count === "number" && raw.resource_count > 1)
+        ? "package"
+        : "file");
+    const sha256 = raw.sha256 ?? "";
     return {
       id: raw.id,
       dataset_id: raw.dataset_id,
       version_number: raw.version_number,
-      original_filename: raw.original_filename,
-      size_bytes: raw.size_bytes,
-      sha256: raw.sha256,
-      package_sha256: raw.package_sha256 ?? (raw.sha256 || null),
+      original_filename: raw.original_filename ?? "datapackage.zip",
+      size_bytes: raw.size_bytes ?? 0,
+      sha256,
+      package_sha256: raw.package_sha256 ?? (inferredLayout === "package" && sha256 ? sha256 : null),
       descriptor_key: raw.descriptor_key ?? null,
-      row_count: raw.row_count,
-      column_names: raw.column_names,
-      created_by_user_id: raw.created_by_user_id,
-      created_at: raw.created_at,
-      layout: raw.layout,
-      resource_count: raw.resource_count ?? (resources.length || raw.descriptor?.resource_count || null),
+      row_count: raw.row_count ?? 0,
+      column_names: raw.column_names ?? [],
+      created_by_user_id: raw.created_by_user_id ?? "",
+      created_at: raw.created_at ?? "",
+      layout: inferredLayout,
+      resource_count:
+        inferredLayout === "package"
+          ? (raw.resource_count ?? (resources.length || raw.descriptor?.resource_count || null))
+          : null,
       descriptor: raw.descriptor ?? null,
       resources,
       combine: raw.combine ?? null,
@@ -560,23 +581,63 @@ export function isTabularFormat(format: string): boolean {
   return TABULAR_FORMATS.has(format.toLowerCase());
 }
 
-/** True when a version record represents a Data Package rather than a single file. */
-export function isPackageVersion(version: { layout?: string | null } | null | undefined): boolean {
-  return version?.layout === "package";
+export interface VersionPackageLike {
+  layout?: string | null;
+  resource_count?: number | null;
+  resources?: readonly unknown[] | null;
+  descriptor?: { resource_count?: number | null; resources?: readonly unknown[] | null } | null;
+  package_sha256?: string | null;
+  descriptor_key?: string | null;
+}
+
+/** True when the version item explicitly declares its layout (`"file"` or `"package"`). */
+export function hasExplicitVersionLayout(version: { layout?: string | null } | null | undefined): boolean {
+  return version?.layout === "file" || version?.layout === "package";
+}
+
+/**
+ * True when a version record represents a Data Package rather than a single file.
+ * Trusts an explicit `layout` (`"package"` vs `"file"`), and falls back to package-only
+ * metadata fields when `layout` is absent.
+ */
+export function isPackageVersion(version: VersionPackageLike | null | undefined): boolean {
+  if (!version) return false;
+  if (version.layout === "package") return true;
+  if (version.layout === "file") return false;
+  return (
+    Boolean(version.package_sha256) ||
+    Boolean(version.descriptor_key) ||
+    (Array.isArray(version.resources) && version.resources.length > 0) ||
+    (typeof version.resource_count === "number" && version.resource_count > 1)
+  );
+}
+
+/** Splits datasets with a latest version into single-file datasets (bulk-downloadable) and Data Packages (skipped by bulk download). */
+export function partitionBulkDownloadItems<T extends { latest_version: VersionPackageLike | null }>(
+  items: readonly T[],
+): { files: T[]; packages: T[] } {
+  const files: T[] = [];
+  const packages: T[] = [];
+  for (const item of items) {
+    if (!item.latest_version) continue;
+    if (isPackageVersion(item.latest_version)) packages.push(item);
+    else files.push(item);
+  }
+  return { files, packages };
+}
+
+/**
+ * True when a version item lacks an explicit `layout` and has no package-only fields,
+ * so the caller should fetch `GET /versions/{id}` before choosing file vs package UI/preview.
+ */
+export function needsVersionLayoutFallback(version: VersionPackageLike | null | undefined): boolean {
+  if (!version) return false;
+  if (hasExplicitVersionLayout(version)) return false;
+  return !isPackageVersion(version);
 }
 
 /** Returns the number of files in a package version when known, else null. */
-export function getPackageFileCount(
-  version:
-    | {
-        layout?: string | null;
-        resource_count?: number | null;
-        resources?: readonly unknown[] | null;
-        descriptor?: { resource_count?: number | null; resources?: readonly unknown[] | null } | null;
-      }
-    | null
-    | undefined,
-): number | null {
+export function getPackageFileCount(version: VersionPackageLike | null | undefined): number | null {
   if (!isPackageVersion(version)) return null;
   if (typeof version?.resource_count === "number" && version.resource_count > 0) return version.resource_count;
   if (Array.isArray(version?.resources) && version.resources.length > 0) return version.resources.length;
@@ -587,6 +648,114 @@ export function getPackageFileCount(
     return version.descriptor.resources.length;
   }
   return null;
+}
+
+/** Formats `"Data package · N files"` (singular `"1 file"`) or `"Data package"` when file count is unknown. */
+export function formatPackageVersionLabel(count: number | null): string {
+  if (count !== null && count > 0) {
+    return `Data package · ${count.toLocaleString("en-US")} ${count === 1 ? "file" : "files"}`;
+  }
+  return "Data package";
+}
+
+export interface VersionSourceLabelInput extends VersionPackageLike {
+  source_type?: "upload" | "connection" | "public" | string | null;
+  source?: object | null;
+}
+
+/**
+ * Formats the short source label for a dataset version:
+ * - Package versions: `"Data package · N files"` (or `"Data package"` when count is absent)
+ * - Connection versions: provider label resolved by `connectionLabel`, or `"Connection"`
+ * - Single-file uploads: `"CSV upload"`
+ * - Public repository imports: `"Public data"`
+ */
+export function formatVersionSourceLabel(
+  version: VersionSourceLabelInput,
+  connectionLabel?: (kind: string) => string | undefined,
+): string {
+  if (isPackageVersion(version)) {
+    return formatPackageVersionLabel(getPackageFileCount(version));
+  }
+  if (version.source_type === "connection") {
+    const kind =
+      version.source && "connection_kind" in version.source && typeof version.source.connection_kind === "string"
+        ? version.source.connection_kind
+        : "";
+    return (kind && connectionLabel?.(kind)) || "Connection";
+  }
+  return version.source_type === "upload" ? "CSV upload" : "Public data";
+}
+
+export type VersionPreviewFlow = "empty" | "resolving" | "package" | "file";
+
+export interface ResolveVersionFlowInput {
+  version: VersionPackageLike | null | undefined;
+  detail?: PackageVersionDetail | null;
+  detailPending?: boolean;
+  detailFailed?: boolean;
+  packageFeatureAvailable?: boolean;
+}
+
+/**
+ * Decides which preview flow the dataset detail page should run for a version:
+ * - `"empty"` when there is no version yet
+ * - `"package"` when the version (or its fetched detail) is a Data Package — never calls ordinary CSV preview
+ * - `"resolving"` when `layout` is absent and the fallback `GET /versions/{id}` check is still in flight
+ * - `"file"` when `layout === "file"` or when the fallback finished/unavailable without indicating a package
+ */
+export function resolveVersionPreviewFlow({
+  version,
+  detail,
+  detailPending = false,
+  detailFailed = false,
+  packageFeatureAvailable = true,
+}: ResolveVersionFlowInput): VersionPreviewFlow {
+  if (!version) return "empty";
+  if (isPackageVersion(version) || (detail != null && isPackageVersion(detail))) {
+    return "package";
+  }
+  if (needsVersionLayoutFallback(version) && packageFeatureAvailable && !detail && !detailFailed && detailPending) {
+    return "resolving";
+  }
+  return "file";
+}
+
+/**
+ * Merges `GET /versions/{id}` detail fields (or a resolved version record) into a summary version item
+ * so labels, badges, and package views see the resolved `layout`, `resource_count`, and resources.
+ */
+export function mergeVersionDetail<
+  T extends VersionPackageLike & {
+    id: string;
+    combine?: CombineReport | null;
+  },
+>(
+  version: T | null | undefined,
+  detail:
+    | (VersionPackageLike & {
+        id: string;
+        combine?: CombineReport | null;
+      })
+    | null
+    | undefined,
+): T | null {
+  if (!version) return null;
+  if (!detail || detail.id !== version.id) return version;
+  const layout = detail.layout ?? version.layout;
+  const resources =
+    Array.isArray(detail.resources) && detail.resources.length > 0 ? detail.resources : (version.resources ?? null);
+  const resourceCount = detail.resource_count ?? version.resource_count ?? (resources?.length || null);
+  return {
+    ...version,
+    ...(layout ? { layout } : {}),
+    resource_count: layout === "file" ? null : resourceCount,
+    package_sha256: detail.package_sha256 ?? version.package_sha256 ?? null,
+    descriptor_key: detail.descriptor_key ?? version.descriptor_key ?? null,
+    descriptor: detail.descriptor ?? version.descriptor ?? null,
+    resources,
+    combine: detail.combine ?? version.combine ?? null,
+  };
 }
 
 /** Defensive 404/405 check: older backends without BE-1 package routes report 404 or 405. */

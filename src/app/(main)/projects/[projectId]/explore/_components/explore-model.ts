@@ -129,10 +129,13 @@ export function getExploreSourceResources(
 
 /** Number of tables one dataset version loads into a session (1 per package resource, 1 for a single file). */
 export function getExploreSourceTableCount(
-  source: Partial<Pick<ExploreSource, "layout" | "resources">> | null | undefined,
+  source: Partial<Pick<ExploreSource, "layout" | "resource_count" | "resources">> | null | undefined,
 ): number {
   const resources = getExploreSourceResources(source);
   if (resources.length > 0) return resources.length;
+  if (isPackageExploreSource(source) && typeof source?.resource_count === "number" && source.resource_count > 0) {
+    return source.resource_count;
+  }
   return 1;
 }
 

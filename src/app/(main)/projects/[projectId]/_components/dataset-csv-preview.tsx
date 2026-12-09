@@ -21,6 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useApiQuery } from "@/hooks/use-api";
 import { useDatasetAccessRefresh, useProjectAccess } from "@/hooks/use-project-access";
 import { projectKeys } from "@/lib/api/query-keys";
+import { isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 
 import { ListState } from "./workspace-ui";
@@ -79,6 +80,7 @@ export function DatasetCsvPreview({
   const open = controlledOpen ?? localOpen;
   const access = useProjectAccess(projectId);
   const canRead = Boolean(access.context?.permissions.can_read_raw_datasets);
+  const isPackage = isPackageVersion(version);
   const changeOpen = (value: boolean) => {
     if (!value) setRevealed(false);
     setLocalOpen(value);
@@ -94,16 +96,16 @@ export function DatasetCsvPreview({
       revealed,
     ],
     (signal) => fetchDatasets.preview(projectId, datasetId, version.id, signal, revealed),
-    { enabled: canRead && (inline ? true : open), gcTime: 0 },
+    { enabled: canRead && !isPackage && (inline ? true : open), gcTime: 0 },
   );
   useDatasetAccessRefresh(projectId, query.error);
-  const preview = !query.isError && canRead ? query.data?.data : undefined;
+  const preview = !query.isError && canRead && !isPackage ? query.data?.data : undefined;
   const maskingAvailable = Boolean(preview?.masking_available);
   useEffect(() => {
     onMaskingAvailable?.(maskingAvailable);
   }, [maskingAvailable, onMaskingAvailable]);
   const rows = preview ? [preview.columns.slice(0, 50), ...preview.rows] : [];
-  if (!canRead) return null;
+  if (!canRead || isPackage) return null;
 
   const content = (
     <div className="flex min-h-0 min-w-0 flex-col gap-3">

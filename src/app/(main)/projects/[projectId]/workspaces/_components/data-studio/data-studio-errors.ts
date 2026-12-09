@@ -168,6 +168,17 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
         actions: [{ kind: "choose_data", label: "Choose another version" }],
       };
 
+    case "PACKAGE_NOT_SUPPORTED":
+      return {
+        code,
+        title: "Data packages not supported yet",
+        message:
+          error instanceof Error && error.message.trim()
+            ? message
+            : "Opening a Data Workspace from a Data Package is not supported yet. Choose a single-file version instead.",
+        actions: [{ kind: "choose_data", label: "Choose another version" }],
+      };
+
     case "PARENT_NOT_ANSWERED":
       return {
         code,
