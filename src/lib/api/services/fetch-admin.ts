@@ -149,7 +149,7 @@ export interface ModelProfile {
   updated_at: string;
 }
 
-export type ModelRole = "stage" | "review";
+export type ModelRole = "stage" | "review" | "explore";
 
 /** `null` for a role that has no model yet. */
 export type ModelProfiles = Record<ModelRole, ModelProfile | null>;
@@ -257,8 +257,16 @@ export const fetchAdmin = {
     return response.data;
   },
   getModels: async (signal?: AbortSignal): Promise<ApiResult<ModelProfiles>> => {
-    const response = await apiService.get<ApiResult<ModelProfiles>>("/admin/models", undefined, { signal });
-    return response.data;
+    const response = await apiService.get<ApiResult<Partial<ModelProfiles>>>("/admin/models", undefined, { signal });
+    const raw = response.data.data;
+    return {
+      ...response.data,
+      data: {
+        stage: raw.stage ?? null,
+        review: raw.review ?? null,
+        explore: raw.explore ?? null,
+      },
+    };
   },
   getProviderMetrics: async (signal?: AbortSignal): Promise<ProviderMetrics | null> => {
     try {

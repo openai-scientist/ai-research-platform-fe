@@ -284,7 +284,11 @@ function ProviderCard({
                 <li key={row.key} className="flex items-center gap-3 border-b px-4 py-2.5 text-sm last:border-b-0">
                   <span className="w-14 shrink-0 text-muted-foreground text-xs">{row.label}</span>
                   <span className="min-w-0 flex-1 truncate font-mono" title={row.model ?? undefined}>
-                    {row.model ?? <span className="font-sans text-muted-foreground">Not configured</span>}
+                    {row.model ?? (
+                      <span className="font-sans text-muted-foreground">
+                        {row.key === "explore" ? "Uses Stage model" : "Not configured"}
+                      </span>
+                    )}
                   </span>
                   {row.missingKey && (
                     <span className="shrink-0 text-amber-700 text-xs dark:text-amber-400">No key</span>
@@ -363,7 +367,11 @@ function ProviderCard({
                       >
                         {row.folded
                           ? "Other"
-                          : (row.model ?? <span className="text-muted-foreground">Not configured</span>)}
+                          : (row.model ?? (
+                              <span className="text-muted-foreground">
+                                {row.key === "explore" ? "Uses Stage model" : "Not configured"}
+                              </span>
+                            ))}
                       </span>
                       <span className="flex items-center gap-1.5 text-muted-foreground text-xs">
                         <span>{row.folded ? row.model : row.label}</span>
@@ -395,6 +403,7 @@ export function ProviderOverview() {
   const metricsLoading = metricsQuery.isPending;
   const profiles = Object.values(models.data ?? {}).filter((profile) => profile !== null);
   const ready = profiles.filter((profile) => profile.has_api_key).length;
+  const requiredReady = Boolean(models.data?.stage?.has_api_key && models.data?.review?.has_api_key);
   const failureRate = metrics?.failure_rate;
   const requestsToday = metrics?.requests_today;
 
@@ -434,7 +443,7 @@ export function ProviderOverview() {
       label: "Model roles ready",
       value: `${ready} / ${RUN_MODEL_ROLES.length}`,
       caption: "Saved with a key",
-      tone: ready === RUN_MODEL_ROLES.length ? "emerald" : "amber",
+      tone: requiredReady ? "emerald" : "amber",
       loading: models.isPending,
     },
   ];
