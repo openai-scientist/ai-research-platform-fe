@@ -159,7 +159,7 @@ function SourceTableViewer({
     );
   } else if (previewColumns.length > 0) {
     body = (
-      <div className={`flex w-fit max-w-full flex-col overflow-hidden ${CARD}`}>
+      <div className={`flex w-fit min-w-0 max-w-full flex-col overflow-hidden ${CARD}`}>
         <div className="max-h-[30rem] min-w-0 overflow-auto">
           <table className="w-auto min-w-full border-separate border-spacing-0 text-sm">
             <thead className="sticky top-0 z-10 bg-card">
@@ -241,12 +241,12 @@ function SourceTableViewer({
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-background px-2">
         <div className="min-w-0 flex-1">{tabs}</div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto" role="tabpanel">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden" role="tabpanel">
         <div className="mx-auto flex w-full min-w-0 max-w-[960px] flex-col gap-4 px-4 py-6 sm:px-6">
           <div className={`flex flex-col gap-1 px-4 py-3 ${CARD}`}>
             <div className="flex flex-wrap items-center gap-2">
@@ -396,7 +396,7 @@ export function ExploreViewerPane({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-muted/20">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-muted/20">
       {tabs.length > 0 && <div className="flex h-10 shrink-0 items-center border-b bg-background px-2">{tabBar}</div>}
 
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-6 py-10 text-center">

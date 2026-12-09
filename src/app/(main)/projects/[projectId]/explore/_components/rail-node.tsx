@@ -43,7 +43,7 @@ export function RailNode({
   const ownBottom = line.to === "mid" ? "50%" : 0;
 
   return (
-    <div className={cn("relative py-1", className)} style={style}>
+    <div className={cn("relative min-w-0 py-1", className)} style={style}>
       {guides.map(
         (guide, index) =>
           guide.open && (

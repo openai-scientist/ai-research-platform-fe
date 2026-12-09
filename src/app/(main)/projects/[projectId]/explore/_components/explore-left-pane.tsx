@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
 
@@ -26,10 +26,16 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import type { ExploreSource, ExploreStep } from "@/lib/api/services/fetch-explore";
 
 import { AskerAvatar } from "../../workspaces/_components/data-studio/asker-avatar";
-import { datasetDetailHref } from "../../workspaces/_components/data-studio/data-studio-errors";
+import {
+  datasetDetailHref,
+  type StudioErrorAction,
+  type StudioInlineError,
+} from "../../workspaces/_components/data-studio/data-studio-errors";
+import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import { planChart } from "./ask-chart-spec";
 import { ChartThumb } from "./chart-thumb";
 import { ExploreAgentAvatar } from "./explore-agent-avatar";
+import { flattenExplanationForChain, parseExplanation } from "./explore-format";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
 import {
@@ -44,11 +50,18 @@ import {
   summarizeStepTables,
   type ThreadChainItem,
 } from "./explore-model";
+import { FormattedRichText } from "./explore-rich-text";
 import { buildRailLayout, PENDING_STEP_ID, pendingStep, type RailRow } from "./rail-model";
 import { RailNode } from "./rail-node";
 import { WorkingNode } from "./working-node";
 
 import "../../workspaces/_components/data-studio/rail.css";
+
+export interface ExploreAskFailure {
+  question: string | null;
+  parentId: string | null;
+  error: StudioInlineError;
+}
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 const QUESTION_ROW =
@@ -89,7 +102,7 @@ function WorkspaceTableTree({
   };
 
   return (
-    <section aria-label="Workspace tables" className="flex flex-col pb-3">
+    <section aria-label="Workspace tables" className="flex min-w-0 flex-col pb-3">
       <div className="flex items-center justify-between gap-2 py-1">
         <button
           type="button"
@@ -125,7 +138,7 @@ function WorkspaceTableTree({
       </div>
 
       {expanded && (
-        <div className="mt-1 ml-2 flex flex-col border-border/80 border-l pl-3">
+        <div className="mt-1 ml-2 flex min-w-0 flex-col border-border/80 border-l pl-3">
           {resolvedSources.map(({ versionId, source }) => {
             if (!source) {
               return (
@@ -148,7 +161,7 @@ function WorkspaceTableTree({
               !source.readable && (source.reason === "DATASET_FILE_MISSING" || source.reason === "PARENT_UNREADABLE");
 
             return (
-              <div key={versionId} className="my-0.5 flex flex-col">
+              <div key={versionId} className="my-0.5 flex min-w-0 flex-col">
                 <div
                   className={cn(
                     "group/ws-row flex items-center gap-1.5 rounded-md px-2 py-1.5 transition-colors",
@@ -296,6 +309,70 @@ function WorkspaceTableTree({
   );
 }
 
+/** Explanation under a result card in the chain: clamped to 3 lines with a 'Show more' / 'Show less' toggle. */
+function ClampedChainExplanation({ text }: { readonly text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  const clampRef = useRef<HTMLParagraphElement>(null);
+
+  const flatSummary = useMemo(() => flattenExplanationForChain(text), [text]);
+  const parsed = useMemo(() => parseExplanation(text), [text]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when text changes or collapses
+  useLayoutEffect(() => {
+    if (expanded) return;
+    const el = clampRef.current;
+    if (!el) return;
+    const measure = () => {
+      setOverflows(el.scrollHeight > el.clientHeight + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [flatSummary, expanded]);
+
+  if (!flatSummary) return null;
+
+  return (
+    <div className="flex min-w-0 max-w-md flex-col gap-1 px-0.5">
+      {expanded && parsed.bullets.length > 0 ? (
+        <div className="flex min-w-0 flex-col gap-1 text-foreground/85 text-xs leading-snug">
+          <p className="font-medium text-foreground">
+            <FormattedRichText text={parsed.lead} />
+          </p>
+          <ul className="flex list-disc flex-col gap-0.5 pl-4 marker:text-muted-foreground/70">
+            {parsed.bullets.map((bullet, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: static parsed bullet order
+              <li key={index} className="min-w-0">
+                <FormattedRichText text={bullet} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p
+          ref={clampRef}
+          className={cn("min-w-0 text-foreground/80 text-xs leading-snug", !expanded && "line-clamp-3")}
+        >
+          <FormattedRichText text={flatSummary} />
+        </p>
+      )}
+      {(overflows || expanded) && (
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className={cn("w-fit cursor-pointer rounded-xs font-medium text-[11px] text-primary hover:underline", FOCUS)}
+        >
+          {expanded ? "Show less" : "Show more"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** One result card in the session conversation chain with a real chart thumbnail and takeaway. */
 function ResultStepCard({
   item,
@@ -311,7 +388,7 @@ function ResultStepCard({
   const tableSummary = summarizeStepTables(step);
 
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1">
       <button
         type="button"
         onClick={onSelect}
@@ -345,7 +422,7 @@ function ResultStepCard({
           </span>
         </span>
       </button>
-      {item.takeaway && <p className="max-w-md px-0.5 text-foreground/80 text-xs leading-snug">{item.takeaway}</p>}
+      {item.takeaway && <ClampedChainExplanation text={item.takeaway} />}
     </div>
   );
 }
@@ -476,6 +553,7 @@ export function ExploreLeftPane({
   stepsLoading,
   selectedStepId,
   pending,
+  askFailure = null,
   loadConfirmations,
   ingestJobs = [],
   starterQuestions,
@@ -491,12 +569,15 @@ export function ExploreLeftPane({
   onAskStarter,
   onRetryStep,
   onEditStep,
+  onAskErrorAction,
+  onDismissAskFailure,
   onRetryIngest,
   onDismissIngest,
   openTabCount = 0,
   onOpenMobileViewer,
   sessionControls,
   composer,
+  style,
 }: {
   projectId: string;
   userId?: string;
@@ -507,6 +588,7 @@ export function ExploreLeftPane({
   stepsLoading: boolean;
   selectedStepId: string | null;
   pending: PendingExploreStep | null;
+  askFailure?: ExploreAskFailure | null;
   loadConfirmations: readonly ExploreLoadConfirmation[];
   ingestJobs?: readonly ExploreIngestJob[];
   starterQuestions: readonly string[];
@@ -522,12 +604,15 @@ export function ExploreLeftPane({
   onAskStarter: (question: string) => void;
   onRetryStep: (step: ExploreStep) => void;
   onEditStep: (step: ExploreStep) => void;
+  onAskErrorAction?: (action: StudioErrorAction) => void;
+  onDismissAskFailure?: () => void;
   onRetryIngest?: (job: ExploreIngestJob) => void;
   onDismissIngest?: (jobId: string) => void;
   openTabCount?: number;
   onOpenMobileViewer?: () => void;
   sessionControls?: ReactNode;
   composer: ReactNode;
+  style?: CSSProperties;
 }) {
   const chainById = useMemo(() => new Map(buildThreadChain(steps).map((item) => [item.step.id, item])), [steps]);
   const rows = useMemo(() => {
@@ -539,11 +624,11 @@ export function ExploreLeftPane({
   const following = useRef(true);
   const lastId = rows[rows.length - 1]?.step.id;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll smoothly when a new step or WorkingNode lands
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll smoothly when a new step, WorkingNode, or error card lands
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && following.current) el.scrollTo({ top: el.scrollHeight });
-  }, [rows.length, lastId, stepsLoading]);
+  }, [rows.length, lastId, stepsLoading, askFailure]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: always re-anchor when a new question starts running
   useLayoutEffect(() => {
@@ -559,7 +644,10 @@ export function ExploreLeftPane({
 
   return (
     <TooltipProvider>
-      <div className="relative flex min-h-0 w-full flex-1 flex-col bg-background lg:w-[48%] lg:flex-none lg:border-r xl:w-[46%]">
+      <div
+        style={style}
+        className="explore-left-pane relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      >
         {(sessionControls || onOpenMobileViewer) && (
           <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2 pb-0.5 sm:px-4">
             {onOpenMobileViewer ? (
@@ -589,9 +677,9 @@ export function ExploreLeftPane({
         <div
           ref={scrollRef}
           onScroll={onScroll}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1 pb-44"
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-1 pb-6"
         >
-          <div className="mx-auto flex w-full max-w-[640px] flex-col gap-2">
+          <div className="mx-auto flex w-full min-w-0 max-w-[640px] flex-col gap-2">
             <WorkspaceTableTree
               projectId={projectId}
               resolvedSources={resolvedSources}
@@ -664,8 +752,8 @@ export function ExploreLeftPane({
             )}
 
             {/* Single unified session conversation chain */}
-            {hasRows && (
-              <div className="flex flex-col border-t pt-3">
+            {(hasRows || askFailure) && (
+              <div className="flex min-w-0 flex-col border-t pt-3">
                 {rows.map((row) => (
                   <SessionStepNodes
                     key={row.step.id}
@@ -681,6 +769,46 @@ export function ExploreLeftPane({
                     onEdit={onEditStep}
                   />
                 ))}
+
+                {askFailure && (
+                  <>
+                    {askFailure.question && (
+                      <RailNode
+                        lane={0}
+                        line={{ from: hasRows ? "edge" : "mid", to: "edge", dark: false }}
+                        icon={<AskerAvatar projectId={projectId} userId={userId} />}
+                        className="py-1.5"
+                      >
+                        <div className={QUESTION_ROW}>{askFailure.question}</div>
+                      </RailNode>
+                    )}
+                    <RailNode
+                      lane={0}
+                      line={{ from: askFailure.question || hasRows ? "edge" : "mid", to: "mid", dark: false }}
+                      icon={
+                        <span className="grid size-5 place-items-center rounded-md bg-background text-destructive ring-1 ring-destructive/40">
+                          <AlertCircle className="size-3" aria-hidden="true" />
+                        </span>
+                      }
+                    >
+                      <div className="flex min-w-0 max-w-md flex-col gap-1.5">
+                        <StudioErrorAlert error={askFailure.error} onAction={onAskErrorAction} />
+                        {onDismissAskFailure && !askFailure.error.actions.some((a) => a.label === "Dismiss") && (
+                          <button
+                            type="button"
+                            onClick={onDismissAskFailure}
+                            className={cn(
+                              "w-fit cursor-pointer rounded-xs px-1 text-[11px] text-muted-foreground hover:text-foreground",
+                              FOCUS,
+                            )}
+                          >
+                            Dismiss
+                          </button>
+                        )}
+                      </div>
+                    </RailNode>
+                  </>
+                )}
 
                 {canAsk && selectedStepId && !pending && (
                   <div className="pt-2 pl-8">
@@ -701,9 +829,9 @@ export function ExploreLeftPane({
           </div>
         </div>
 
-        {/* Floating centred composer docked at the bottom of the left pane */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-background via-background/95 to-transparent px-4 pt-6 pb-3">
-          <div className="pointer-events-auto mx-auto w-full max-w-[600px]">{composer}</div>
+        {/* Composer docked in normal flex flow at the bottom of the left pane so it never overlaps the chain */}
+        <div className="shrink-0 border-border/60 border-t bg-background px-4 pt-2.5 pb-3">
+          <div className="mx-auto w-full min-w-0 max-w-[600px]">{composer}</div>
         </div>
       </div>
     </TooltipProvider>

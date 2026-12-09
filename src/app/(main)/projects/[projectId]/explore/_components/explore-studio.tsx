@@ -1,6 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Upload } from "lucide-react";
@@ -42,6 +51,7 @@ import {
 } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { useCanWrite } from "../../workspaces/_components/use-can-write";
 import { ExploreAccessDenied } from "./explore-access-denied";
+import { describeExploreAskError, isRecoverableAskDrop, recoverAskAfterDrop } from "./explore-ask-recovery";
 import { ExploreComposer } from "./explore-composer";
 import { type EntryChatTurn, ExploreEntryView } from "./explore-entry-view";
 import {
@@ -53,7 +63,7 @@ import {
   resolveIngestSessionCapacity,
   transitionIngestJob,
 } from "./explore-ingest";
-import { ExploreLeftPane } from "./explore-left-pane";
+import { type ExploreAskFailure, ExploreLeftPane } from "./explore-left-pane";
 import {
   buildExploreStarterQuestions,
   buildFollowUpSuggestions,
@@ -70,6 +80,15 @@ import {
   toggleSourceSelection,
 } from "./explore-model";
 import { ExploreSessionControls } from "./explore-session-controls";
+import {
+  clampExploreSplitRatio,
+  EXPLORE_LEFT_MAX_RATIO,
+  EXPLORE_LEFT_MIN_RATIO,
+  EXPLORE_SPLIT_DEFAULT_RATIO,
+  readStoredSplitRatio,
+  toExploreSplitCssWidth,
+  writeStoredSplitRatio,
+} from "./explore-split";
 import { stripExploreBootstrapQuery } from "./explore-url";
 import { ExploreViewerPane, type ViewerTabItem } from "./explore-viewer-pane";
 import { canFollowUpStep } from "./thread-tree";
@@ -295,7 +314,11 @@ export function ExploreStudio({
   const [connectionImportOpen, setConnectionImportOpen] = useState(false);
   const [connectionImportBusy, setConnectionImportBusy] = useState(false);
   const [askError, setAskError] = useState<StudioInlineError | null>(null);
+  const [askFailure, setAskFailure] = useState<ExploreAskFailure | null>(null);
   const [editRequest, setEditRequest] = useState<{ id: number; text: string } | null>(null);
+  const [splitRatio, setSplitRatio] = useState<number>(EXPLORE_SPLIT_DEFAULT_RATIO);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const splitRatioRef = useRef<number>(EXPLORE_SPLIT_DEFAULT_RATIO);
   const askAbortRef = useRef<AbortController | null>(null);
   const ingestAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -306,6 +329,67 @@ export function ExploreStudio({
 
   activeSessionIdRef.current = activeSessionId;
   activeVersionIdsRef.current = activeVersionIds;
+  splitRatioRef.current = splitRatio;
+
+  useEffect(() => {
+    const stored = readStoredSplitRatio();
+    setSplitRatio(stored);
+  }, []);
+
+  const handleResizePointerDown = useCallback((event: ReactPointerEvent<HTMLHRElement>) => {
+    if (event.button !== 0) return;
+    const container = splitContainerRef.current;
+    if (!container) return;
+    event.preventDefault();
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+
+    const updateFromClientX = (clientX: number) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const next = clampExploreSplitRatio((clientX - rect.left) / rect.width, rect.width);
+      splitRatioRef.current = next;
+      setSplitRatio(next);
+    };
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      updateFromClientX(moveEvent.clientX);
+    };
+    const onPointerEnd = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+      writeStoredSplitRatio(splitRatioRef.current);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerEnd);
+    window.addEventListener("pointercancel", onPointerEnd);
+  }, []);
+
+  const handleResizeReset = useCallback(() => {
+    const reset = writeStoredSplitRatio(EXPLORE_SPLIT_DEFAULT_RATIO);
+    setSplitRatio(reset);
+  }, []);
+
+  const handleResizeKeyDown = useCallback((event: ReactKeyboardEvent<HTMLHRElement>) => {
+    const containerWidth = splitContainerRef.current?.getBoundingClientRect().width;
+    let next: number | null = null;
+    if (event.key === "ArrowLeft") {
+      next = clampExploreSplitRatio(splitRatioRef.current - 0.03, containerWidth);
+    } else if (event.key === "ArrowRight") {
+      next = clampExploreSplitRatio(splitRatioRef.current + 0.03, containerWidth);
+    } else if (event.key === "Home") {
+      next = clampExploreSplitRatio(EXPLORE_LEFT_MIN_RATIO, containerWidth);
+    } else if (event.key === "End") {
+      next = clampExploreSplitRatio(EXPLORE_LEFT_MAX_RATIO, containerWidth);
+    } else if (event.key === "Enter" || event.key === "0") {
+      next = EXPLORE_SPLIT_DEFAULT_RATIO;
+    }
+    if (next === null) return;
+    event.preventDefault();
+    setSplitRatio(writeStoredSplitRatio(next));
+  }, []);
 
   const fileTypes = useDatasetFileTypes(projectId);
   const fileAccept = datasetFileAccept(fileTypes.types);
@@ -411,6 +495,7 @@ export function ExploreStudio({
     setFollowHidden(false);
     setIdeasOpen(false);
     setAskError(null);
+    setAskFailure(null);
     setEntryTurns([]);
     setLoadConfirmations([]);
     setIngestJobs([]);
@@ -883,14 +968,15 @@ export function ExploreStudio({
     askAbortRef.current = controller;
 
     const parentId = options && "parentId" in options ? (options.parentId ?? null) : (selectedStep?.id ?? null);
+    const knownStepIds = new Set(sessionSteps.map((s) => s.id));
     setPending({ parentId, question: trimmed });
     setAskError(null);
+    setAskFailure(null);
     setFollowHidden(true);
     setIdeasOpen(false);
 
+    let sid = activeSessionId;
     try {
-      let sid = activeSessionId;
-
       if (!sid) {
         const createdSession = (
           await fetchExplore.createSession(projectId, {
@@ -924,13 +1010,41 @@ export function ExploreStudio({
       }
     } catch (error) {
       if (controller.signal.aborted) return;
-      setAskError(
-        describeStudioError(error, {
+
+      // On timeout / proxy / network drop, refetch the session first: the backend often completes
+      // slow model-gateway asks cleanly even after a proxy drop.
+      if (sid && isRecoverableAskDrop(error)) {
+        const targetSessionId = sid;
+        const recovered = await recoverAskAfterDrop({
+          fetchSession: async (signal) => (await fetchExplore.getSession(projectId, targetSessionId, signal)).data,
+          knownStepIds,
+          question: trimmed,
+          parentStepId: parentId,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        if (recovered) {
+          queryClient.setQueryData<ExploreSessionDetail>(
+            exploreKeys.session(projectId, targetSessionId),
+            recovered.detail,
+          );
+          await invalidateExploreCaches(targetSessionId);
+          if (canFollowUpStep(recovered.step)) {
+            openStepTab(recovered.step);
+          }
+          return;
+        }
+      }
+
+      setAskFailure({
+        question: trimmed,
+        parentId,
+        error: describeExploreAskError(error, {
           phase: "ask",
           projectId,
           datasetId: errorDatasetId,
         }),
-      );
+      });
     } finally {
       setPending(null);
     }
@@ -943,12 +1057,18 @@ export function ExploreStudio({
   };
 
   const handleErrorAction = (action: StudioErrorAction) => {
+    const failedAsk = askFailure;
     setAskError(null);
+    setAskFailure(null);
     if (action.kind === "choose_data") {
       setPickerOpen(true);
     } else if (action.kind === "clear_parent") {
       setSelectedStepId(null);
     } else if (action.kind === "retry") {
+      if (action.label === "Try again" && failedAsk?.question) {
+        void ask(failedAsk.question, { parentId: failedAsk.parentId });
+        return;
+      }
       void queryClient.invalidateQueries({ queryKey: exploreKeys.sources(projectId) });
       void queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
     }
@@ -991,12 +1111,17 @@ export function ExploreStudio({
     [projectId, sourcesQuery.error],
   );
 
+  const loadedAskFailure: ExploreAskFailure | null =
+    askFailure ?? (askError ? { question: null, parentId: null, error: askError } : null);
+
+  const formulatorUnavailable = askError?.code === "FORMULATOR_OFF" || askFailure?.error.code === "FORMULATOR_OFF";
+
   const entryComposerReason = deriveExploreComposerReason({
     canAsk,
     selectedCount: 1,
     hasUnreadableSelected: false,
     hasMultiSealedSelected: false,
-    formulatorUnavailable: askError?.code === "FORMULATOR_OFF",
+    formulatorUnavailable,
   });
 
   const loadedComposerReason = deriveExploreComposerReason({
@@ -1004,7 +1129,7 @@ export function ExploreStudio({
     selectedCount: activeVersionIds.length,
     hasUnreadableSelected,
     hasMultiSealedSelected,
-    formulatorUnavailable: askError?.code === "FORMULATOR_OFF",
+    formulatorUnavailable,
   });
 
   const contextLabel = formatExploreContextLabel(activeSources, selectedStep ? stepTitle(selectedStep) : null);
@@ -1147,8 +1272,12 @@ export function ExploreStudio({
           }
         />
       ) : (
-        <div className="explore-workspace-enter flex min-h-0 flex-1 overflow-hidden">
+        <div
+          ref={splitContainerRef}
+          className="explore-workspace-enter flex min-h-0 w-full min-w-0 flex-1 overflow-hidden"
+        >
           <ExploreLeftPane
+            style={{ "--explore-left-width": toExploreSplitCssWidth(splitRatio) } as CSSProperties}
             projectId={projectId}
             userId={userId}
             resolvedSources={resolvedSources}
@@ -1158,6 +1287,7 @@ export function ExploreStudio({
             stepsLoading={stepsLoading}
             selectedStepId={selectedStep?.id ?? null}
             pending={pending}
+            askFailure={loadedAskFailure}
             loadConfirmations={loadConfirmations}
             ingestJobs={ingestJobs}
             starterQuestions={starterQuestions}
@@ -1175,6 +1305,11 @@ export function ExploreStudio({
             onEditStep={(failedStep) => {
               setSelectedStepId(failedStep.parent_step_id);
               setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: failedStep.question }));
+            }}
+            onAskErrorAction={handleErrorAction}
+            onDismissAskFailure={() => {
+              setAskError(null);
+              setAskFailure(null);
             }}
             onRetryIngest={handleRetryIngest}
             onDismissIngest={handleDismissIngest}
@@ -1196,7 +1331,7 @@ export function ExploreStudio({
                 }}
                 running={pending !== null}
                 reason={loadedComposerReason}
-                error={askError}
+                error={null}
                 editRequest={editRequest}
                 sources={sources}
                 sourcesLoading={sourcesQuery.isPending}
@@ -1224,7 +1359,24 @@ export function ExploreStudio({
             }
           />
 
-          <main aria-label="Explore viewer" className="hidden min-h-0 min-w-0 flex-1 flex-col bg-muted/20 lg:flex">
+          <hr
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label="Resize workspace and viewer panes"
+            aria-valuemin={Math.round(EXPLORE_LEFT_MIN_RATIO * 100)}
+            aria-valuemax={Math.round(EXPLORE_LEFT_MAX_RATIO * 100)}
+            aria-valuenow={Math.round(splitRatio * 100)}
+            title="Drag to resize · Double-click to reset"
+            onPointerDown={handleResizePointerDown}
+            onDoubleClick={handleResizeReset}
+            onKeyDown={handleResizeKeyDown}
+            className="relative m-0 hidden h-full w-1.5 shrink-0 cursor-col-resize select-none items-center justify-center border-0 bg-transparent outline-none after:block after:h-full after:w-px after:bg-border after:transition-colors hover:bg-primary/10 hover:after:bg-primary/60 focus-visible:bg-primary/15 focus-visible:after:bg-primary lg:flex"
+          />
+
+          <main
+            aria-label="Explore viewer"
+            className="hidden min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-muted/20 lg:flex"
+          >
             {viewerPane}
           </main>
         </div>

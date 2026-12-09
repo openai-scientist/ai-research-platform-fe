@@ -95,6 +95,9 @@ export interface AskExploreInput {
   parent_step_id?: string | null;
 }
 
+/** Minimum client timeout for slow Explore `/ask` model-gateway runs (must stay >= 180 s). */
+export const EXPLORE_ASK_TIMEOUT_MS = 240_000;
+
 const explorePath = (projectId: string) => `${projectPath(projectId)}/explore`;
 const sourcesPath = (projectId: string) => `${explorePath(projectId)}/sources`;
 const sessionsPath = (projectId: string) => `${explorePath(projectId)}/sessions`;
@@ -151,7 +154,7 @@ export const fetchExplore = {
         input.parent_step_id
           ? { question: input.question, parent_step_id: input.parent_step_id }
           : { question: input.question },
-        { signal, timeout: 180_000 },
+        { signal, timeout: EXPLORE_ASK_TIMEOUT_MS },
       )
     ).data,
 };

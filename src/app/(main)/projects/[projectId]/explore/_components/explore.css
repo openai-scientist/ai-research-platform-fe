@@ -36,3 +36,16 @@
     animation: none;
   }
 }
+
+/*
+ * Desktop split-pane width guard: keeps the left conversation/workspace pane at a
+ * clamped width (default 45%, floor 360px, leaving at least 360px for the viewer)
+ * with flex-shrink: 0 so wide tables/charts in the viewer can never squeeze it.
+ */
+@media (min-width: 64rem) {
+  .explore-left-pane {
+    flex: 0 0 auto;
+    width: var(--explore-left-width, clamp(360px, 45%, max(360px, calc(100% - 360px))));
+    min-width: 360px;
+  }
+}

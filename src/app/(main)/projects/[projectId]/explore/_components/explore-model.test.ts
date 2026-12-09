@@ -784,7 +784,7 @@ describe("Explore UI rendering", () => {
       }),
     );
     expect(chartHtml).toContain("Explanation");
-    expect(chartHtml).toContain("Class 1 has the highest average alcohol.");
+    expect(chartHtml.replace(/<[^>]+>/g, "")).toContain("Class 1 has the highest average alcohol.");
     expect(chartHtml).toContain("Chart encoding controls");
     expect(chartHtml).toContain("PNG");
   });
@@ -1110,7 +1110,7 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     );
     expect(viewerHtml).toContain("UCI Wine");
     expect(viewerHtml).toContain("avg by cls");
-    expect(viewerHtml).toContain("Alcohol peaks in class 1.");
+    expect(viewerHtml.replace(/<[^>]+>/g, "")).toContain("Alcohol peaks in class 1.");
 
     const emptyViewerHtml = renderToStaticMarkup(
       withQueryClient(ExploreViewerPane, {

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/types/api";
 
 import apiService from "../core";
-import { fetchExplore } from "./fetch-explore";
+import { EXPLORE_ASK_TIMEOUT_MS, fetchExplore } from "./fetch-explore";
 
 vi.mock("../core", () => ({
   default: {
@@ -191,7 +191,7 @@ describe("fetchExplore service", () => {
     expect(mockedApi.post).toHaveBeenCalledWith(
       "/projects/proj-1/explore/sessions/sess-1/ask",
       { question: "y by job?" },
-      { signal: undefined, timeout: 180_000 },
+      { signal: undefined, timeout: EXPLORE_ASK_TIMEOUT_MS },
     );
     expect(first.data.session_id).toBe("sess-1");
     expect(first.data.tables).toHaveLength(1);
@@ -203,7 +203,7 @@ describe("fetchExplore service", () => {
     expect(mockedApi.post).toHaveBeenCalledWith(
       "/projects/proj-1/explore/sessions/sess-1/ask",
       { question: "Sort descending", parent_step_id: "step-1" },
-      { signal: undefined, timeout: 180_000 },
+      { signal: undefined, timeout: EXPLORE_ASK_TIMEOUT_MS },
     );
   });
 

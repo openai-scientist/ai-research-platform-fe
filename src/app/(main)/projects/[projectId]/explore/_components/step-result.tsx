@@ -23,6 +23,7 @@ import {
   writeChartEncoding,
 } from "./ask-chart-spec";
 import { ChartEncodingShelf } from "./chart-encoding-shelf";
+import { type ColumnPercentMode, formatResultCell, inferColumnPercentMode, parseExplanation } from "./explore-format";
 import {
   buildRowsHiddenSuggestions,
   formatStepSubtitle,
@@ -30,6 +31,7 @@ import {
   stepTitle,
   summarizeStepTables,
 } from "./explore-model";
+import { FormattedRichText } from "./explore-rich-text";
 import { type ColumnMark, csvFileName, toCsv } from "./thread-tree";
 
 const CARD = "rounded-xl bg-card shadow-2xs ring-1 ring-foreground/10";
@@ -40,13 +42,6 @@ function TypeMark({ mark }: { mark: ColumnMark }) {
 }
 
 const count = new Intl.NumberFormat("en-US");
-
-function formatCell(value: unknown): string {
-  if (value === null || value === undefined) return "";
-  if (typeof value === "number") return Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(6)));
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
-}
 
 function pngFileName(question: string): string {
   return csvFileName(question).replace(/\.csv$/i, ".png");
@@ -64,10 +59,25 @@ function downloadCsv(step: ExploreStep) {
 }
 
 function ExplanationBlock({ text }: { readonly text: string }) {
+  const parsed = useMemo(() => parseExplanation(text), [text]);
+  if (!parsed.lead) return null;
+
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex min-w-0 flex-col gap-2">
       <span className="font-medium text-[11px] text-muted-foreground">Explanation</span>
-      <p className="text-foreground text-sm leading-relaxed">{text}</p>
+      <p className="font-medium text-[15px] text-foreground leading-snug">
+        <FormattedRichText text={parsed.lead} />
+      </p>
+      {parsed.bullets.length > 0 && (
+        <ul className="flex list-disc flex-col gap-1.5 pl-4.5 text-foreground/90 text-sm leading-relaxed marker:text-muted-foreground/70">
+          {parsed.bullets.map((bullet, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: static parsed bullet order
+            <li key={index} className="min-w-0">
+              <FormattedRichText text={bullet} />
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -184,6 +194,19 @@ export function StepResult({
     () => Object.fromEntries(columnInfos.map((info) => [info.name, info.mark])) as Record<string, ColumnMark>,
     [columnInfos],
   );
+  const percentModes = useMemo(
+    () =>
+      Object.fromEntries(
+        step.columns.map((column) => [
+          column,
+          inferColumnPercentMode(
+            column,
+            step.rows.map((row) => row[column]),
+          ),
+        ]),
+      ) as Record<string, ColumnPercentMode>,
+    [step.columns, step.rows],
+  );
 
   const title = stepTitle(step);
   const explanation = stepExplanation(step);
@@ -218,7 +241,7 @@ export function StepResult({
   );
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b bg-background px-2">
         <div className="min-w-0 flex-1">{tabs}</div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -274,10 +297,10 @@ export function StepResult({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto" role="tabpanel">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden" role="tabpanel">
         <div className="mx-auto flex w-full min-w-0 max-w-[960px] flex-col gap-4 px-4 py-6 sm:px-6">
           {activePlan ? (
-            <figure className={`flex flex-col gap-3 p-4 ${CARD}`}>
+            <figure className={`flex min-w-0 flex-col gap-3 p-4 ${CARD}`}>
               <figcaption className="flex flex-col gap-1">
                 <b className="font-semibold text-foreground text-sm">{title}</b>
                 {subtitleRow}
@@ -294,7 +317,7 @@ export function StepResult({
                   onReset={handleResetEncoding}
                 />
               )}
-              <div ref={chartCaptureRef} className="rounded-lg bg-card pt-1">
+              <div ref={chartCaptureRef} className="min-w-0 overflow-hidden rounded-lg bg-card pt-1">
                 <AskChart plan={activePlan} />
               </div>
             </figure>
@@ -342,7 +365,7 @@ export function StepResult({
           )}
 
           {!rowsHidden && step.rows.length > 0 && (
-            <div className={`flex w-fit max-w-full flex-col overflow-hidden ${CARD}`}>
+            <div className={`flex w-fit min-w-0 max-w-full flex-col overflow-hidden ${CARD}`}>
               <div className="max-h-96 min-w-0 overflow-auto">
                 <table className="w-auto min-w-full border-separate border-spacing-0 text-sm">
                   <thead className="sticky top-0 z-10 bg-card">
@@ -377,13 +400,16 @@ export function StepResult({
                         </td>
                         {step.columns.map((column) => {
                           const mark = marks[column];
-                          const right = mark === "#" || mark === "1.2";
+                          const percentMode = percentModes[column] ?? "none";
+                          const cell = formatResultCell(row[column], { columnName: column, percentMode });
+                          const right = mark === "#" || mark === "1.2" || percentMode !== "none";
                           return (
                             <td
                               key={column}
-                              className={`h-9 whitespace-nowrap border-b px-3 text-xs ${right ? "text-right font-mono tabular-nums" : "text-left"}`}
+                              title={cell.exact ?? undefined}
+                              className={`h-9 whitespace-nowrap border-b px-3 text-xs ${right ? "text-right font-mono tabular-nums" : "text-left"} ${cell.exact ? "cursor-help" : ""}`}
                             >
-                              {formatCell(row[column])}
+                              {cell.display}
                             </td>
                           );
                         })}
