@@ -42,6 +42,7 @@ import {
 } from "./data-studio-errors";
 import { SealDialog } from "./seal-dialog";
 import { DataSheetCanvas } from "./sheet/data-sheet-canvas";
+import { useDataSheetWorkspace } from "./sheet/use-data-sheet-workspace";
 import { StepResult } from "./step-result";
 import { StudioComposer } from "./studio-composer";
 import { StudioErrorAlert } from "./studio-error-alert";
@@ -138,7 +139,6 @@ export function DataStudio({
   const projectId = project.id;
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
-  const canvasRef = useRef<HTMLElement>(null);
 
   const progress = useDataProgressQuery(projectId, workspace.id);
   const progressBroken = isDatasetFileMissingError(progress.error);
@@ -356,9 +356,93 @@ export function DataStudio({
     setDetachedAtSeq(null);
   }, []);
 
-  const focusSheet = useCallback(() => {
-    canvasRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, []);
+  const handleOpenSeal = useCallback(() => setSealOpen(true), []);
+  const handleAnswerAsk = useCallback(
+    (
+      callId: string,
+      payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
+    ) => {
+      void agent.answerAsk(callId, payload);
+    },
+    [agent],
+  );
+  const handleDecideApproval = useCallback(
+    (input: { callId: string; approve: boolean; prediction?: string; rejectReason?: string }) => {
+      void agent.decideApproval(input);
+    },
+    [agent],
+  );
+
+  const activeRowCount = checkingSelection?.rowCount ?? schemaQuery.data?.rows ?? datasetInfo.data?.rows ?? null;
+  const activeColumnCount =
+    checkingSelection?.columnCount ?? schemaQuery.data?.column_count ?? datasetInfo.data?.columns ?? null;
+
+  const resolvedDatasetInfo = useMemo(() => {
+    if (checkingSelection) {
+      return {
+        datasetId: checkingSelection.datasetId,
+        versionId: checkingSelection.versionId,
+        datasetName: checkingSelection.datasetName,
+        versionNumber: checkingSelection.versionNumber,
+        filename: null,
+        sourceType: checkingSelection.sourceType,
+        rows: activeRowCount,
+        columns: activeColumnCount,
+        positiveClass: null,
+      };
+    }
+    if (!datasetInfo.data) return undefined;
+    return {
+      ...datasetInfo.data,
+      rows: activeRowCount,
+      columns: activeColumnCount,
+    };
+  }, [activeColumnCount, activeRowCount, checkingSelection, datasetInfo.data]);
+
+  const viewingPhaseKey: WorkflowPhaseKey | null =
+    effectiveSelection.kind === "phase" ? effectiveSelection.phase : null;
+  const activePhaseKey: WorkflowPhaseKey =
+    studioPhase === "empty"
+      ? "choose"
+      : studioPhase === "checking"
+        ? "intake"
+        : (viewingPhaseKey ?? headerPhaseSummary.currentPhase);
+
+  const selectedExploreStep =
+    effectiveSelection.kind === "explore" ? (exploreStepById.get(effectiveSelection.stepId) ?? null) : null;
+  const selectedExploreChain = selectedExploreStep ? (exploreChainById.get(selectedExploreStep.id) ?? null) : null;
+
+  const showChooseView =
+    studioPhase === "empty" ||
+    (studioPhase === "ready" && !broken && !selectedExploreStep && activePhaseKey === "choose");
+  const showSheetView =
+    !broken &&
+    !selectedExploreStep &&
+    (studioPhase === "checking" || (studioPhase === "ready" && activePhaseKey !== "choose"));
+
+  // Shared controller connecting the left Data Sheet with the right-rail Decision Card
+  const sheetController = useDataSheetWorkspace({
+    project,
+    workspace,
+    canWrite,
+    sheetActive: !progress.isPending && showSheetView,
+    activePhase: activePhaseKey,
+    isChecking,
+    agentWorking: turnRunning,
+    progress: dswProgress.data ?? EMPTY_PROGRESS_FALLBACK,
+    handoff: dswHandoff.data,
+    handoffLoading: dswHandoff.isPending,
+    datasetInfo: resolvedDatasetInfo,
+    schema: schemaQuery.data,
+    openAsk,
+    openApproval,
+    submittingCallId: agent.submittingCallId,
+    onAnswerAsk: handleAnswerAsk,
+    onDecideApproval: handleDecideApproval,
+    onSelectPhase: handleSelectPhase,
+    onOpenAddData: openAddData,
+    onOpenSeal: handleOpenSeal,
+  });
 
   const runChecksForSelection = async (selection: LoadWorkspaceSelection) => {
     checksAbortRef.current?.abort();
@@ -498,39 +582,7 @@ export function DataStudio({
   const activeVersionNum = checkingSelection?.versionNumber ?? datasetInfo.data?.versionNumber ?? null;
   const datasetRailLabel =
     activeVersionNum !== null ? `${activeDatasetName} · v${activeVersionNum}` : activeDatasetName;
-  const activeRowCount = checkingSelection?.rowCount ?? schemaQuery.data?.rows ?? datasetInfo.data?.rows ?? null;
-  const activeColumnCount =
-    checkingSelection?.columnCount ?? schemaQuery.data?.column_count ?? datasetInfo.data?.columns ?? null;
 
-  let resolvedDatasetInfo = datasetInfo.data
-    ? {
-        ...datasetInfo.data,
-        rows: activeRowCount,
-        columns: activeColumnCount,
-      }
-    : undefined;
-  if (checkingSelection) {
-    resolvedDatasetInfo = {
-      datasetId: checkingSelection.datasetId,
-      versionId: checkingSelection.versionId,
-      datasetName: checkingSelection.datasetName,
-      versionNumber: checkingSelection.versionNumber,
-      filename: null,
-      sourceType: checkingSelection.sourceType,
-      rows: activeRowCount,
-      columns: activeColumnCount,
-      positiveClass: null,
-    };
-  }
-
-  const viewingPhaseKey: WorkflowPhaseKey | null =
-    effectiveSelection.kind === "phase" ? effectiveSelection.phase : null;
-  const activePhaseKey: WorkflowPhaseKey =
-    studioPhase === "empty"
-      ? "choose"
-      : studioPhase === "checking"
-        ? "intake"
-        : (viewingPhaseKey ?? headerPhaseSummary.currentPhase);
   const selectedPhaseState = phaseStates.find((st) => st.key === activePhaseKey) ?? phaseStates[0];
   const selectedPhaseItem = dswProgress.data?.phases.find((item) => item.key === activePhaseKey) ?? null;
   const fallbackEmptyProgress = dswProgress.data ?? EMPTY_PROGRESS_FALLBACK;
@@ -539,38 +591,13 @@ export function DataStudio({
       ? PHASE_META_BY_KEY[agent.timeline.latestAgentArtifact.selection.phase]
       : null;
 
-  const selectedExploreStep =
-    effectiveSelection.kind === "explore" ? (exploreStepById.get(effectiveSelection.stepId) ?? null) : null;
-  const selectedExploreChain = selectedExploreStep ? (exploreChainById.get(selectedExploreStep.id) ?? null) : null;
-
   const followUpStep = followUpStepId ? (exploreStepById.get(followUpStepId) ?? null) : null;
   const followUpChain = followUpStep ? (exploreChainById.get(followUpStep.id) ?? null) : null;
   const followUpSuggestions = followUpStep ? buildFollowUpSuggestions(followUpStep, schemaColumns) : [];
 
   const activeComposerError = composerTarget === "agent" ? agent.error : askError;
   const activeComposerRunning = composerTarget === "agent" ? turnRunning || agent.busyAction : pendingExplore !== null;
-  const showChooseView =
-    studioPhase === "empty" ||
-    (studioPhase === "ready" && !broken && !selectedExploreStep && activePhaseKey === "choose");
-  const showSheetView =
-    !broken &&
-    !selectedExploreStep &&
-    (studioPhase === "checking" || (studioPhase === "ready" && activePhaseKey !== "choose"));
-
-  // Reminder text for the right timeline while a decision is open on the sheet
-  let sheetDecisionReminder: string | null = null;
-  if (showSheetView) {
-    if (openAsk) {
-      const who = openAsk.actor === "steward" ? "Steward" : openAsk.actor === "critic" ? "Critic" : "Data agent";
-      sheetDecisionReminder = `${who} asks you`;
-    } else if (openApproval) {
-      const who =
-        openApproval.actor === "steward" ? "Steward" : openApproval.actor === "critic" ? "Critic" : "Data agent";
-      sheetDecisionReminder = `${who} asks for approval`;
-    } else if (studioPhase === "ready" && activePhaseKey === "intake" && !sealed) {
-      sheetDecisionReminder = "Steward asks you · Intake";
-    }
-  }
+  const railDecision = !broken && !selectedExploreStep ? sheetController.dockedDecision : null;
 
   const composer = (
     <StudioComposer
@@ -584,7 +611,7 @@ export function DataStudio({
       onHideFollowUps={() => setFollowUpsHidden(true)}
       running={activeComposerRunning}
       canQueueWhileRunning={composerTarget === "agent" && turnRunning}
-      hasOpenDecision={composerTarget === "agent" && openAsk !== null}
+      hasOpenDecision={composerTarget === "agent" && railDecision !== null}
       reason={composerReason}
       error={activeComposerError}
       editRequest={editRequest}
@@ -637,7 +664,6 @@ export function DataStudio({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         {/* LEFT / TOP CANVAS: Choose (Studio2) | Data Sheet (Studio4) | Explore Result */}
         <main
-          ref={canvasRef}
           aria-label="Data sheet canvas"
           className="relative flex min-h-[26rem] min-w-0 flex-none flex-col overflow-hidden bg-muted/20 lg:min-h-0 lg:flex-1"
         >
@@ -748,7 +774,7 @@ export function DataStudio({
             />
           )}
 
-          {/* PHASES 02–09 & CHECKING: SHARED DATA SHEET + DOCKED DECISION PANEL */}
+          {/* PHASES 02–09 & CHECKING: SHARED DATA SHEET */}
           {showSheetView && (
             <>
               {checksError && (
@@ -756,27 +782,7 @@ export function DataStudio({
                   <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
                 </div>
               )}
-              <DataSheetCanvas
-                project={project}
-                workspace={workspace}
-                canWrite={canWrite}
-                activePhase={activePhaseKey}
-                isChecking={isChecking}
-                agentWorking={turnRunning}
-                progress={dswProgress.data ?? EMPTY_PROGRESS_FALLBACK}
-                handoff={dswHandoff.data}
-                handoffLoading={dswHandoff.isPending}
-                datasetInfo={resolvedDatasetInfo}
-                schema={schemaQuery.data}
-                openAsk={openAsk}
-                openApproval={openApproval}
-                submittingCallId={agent.submittingCallId}
-                onAnswerAsk={(callId, payload) => void agent.answerAsk(callId, payload)}
-                onDecideApproval={(input) => void agent.decideApproval(input)}
-                onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
-                onOpenAddData={openAddData}
-                onOpenSeal={() => setSealOpen(true)}
-              />
+              <DataSheetCanvas controller={sheetController} />
             </>
           )}
 
@@ -820,9 +826,8 @@ export function DataStudio({
             submittingCallId={agent.submittingCallId}
             allPhasesDone={allPhasesDone}
             hasAgentActivity={agent.timeline.hasAgentActivity}
-            decisionsLiveOnSheet={showSheetView}
-            sheetDecisionReminder={sheetDecisionReminder}
-            onFocusSheet={focusSheet}
+            activeDecision={railDecision}
+            onHoverPreview={sheetController.setHoverPreview}
             onStartAgent={() => void agent.startAgent()}
             onSelectPhaseCard={(phaseKey, sourceId) => handleSelectPhase(phaseKey, sourceId)}
             onSelectExploreStep={handleSelectExploreStep}

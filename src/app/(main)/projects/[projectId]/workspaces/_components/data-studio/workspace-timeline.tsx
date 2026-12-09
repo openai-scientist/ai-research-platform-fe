@@ -3,7 +3,7 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowDown, ArrowLeft, Check, Play, ShieldAlert, Sparkles, Table2, X } from "lucide-react";
+import { ArrowDown, Check, Play, ShieldAlert, Sparkles, Table2, X } from "lucide-react";
 
 import { ThinkingLoader } from "@/components/affectui/thinking-loader";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,8 @@ import { planChart } from "./ask-chart-spec";
 import { AskResearcherCard } from "./ask-researcher-card";
 import { AskerAvatar } from "./asker-avatar";
 import { ChartThumb } from "./chart-thumb";
+import { type DockedDecisionSpec, SheetDecisionPanel } from "./sheet/sheet-decision-panel";
+import type { SheetHoverPreview } from "./sheet/sheet-model";
 import { formatStepRailSummary, type StudioPhase, stepTakeaway, stepTitle } from "./studio-model";
 import type {
   AgentTurnStatus,
@@ -273,13 +275,15 @@ function ExploreResultCard({
   );
 }
 
+const noopHoverPreview = () => undefined;
+
 /**
- * Right-side (~400px) unified workspace timeline in affectUI style (Studio4):
+ * Right-side (~400px) unified workspace timeline in affectUI style:
  * - Team header row (Steward / Data agent / Critic)
  * - Grouped affectUI ToolCallGroups ("Using tools…" -> "✓ Used N tools · 5.1s")
  * - affectUI ThinkingLoader with shimmering phase labels -> "✓ Worked for Ns"
  * - Streamed agent text, green "✓ You chose …" resolved rows, interleaved Explore results
- * - Amber reminder "<agent> asks you · answer on the sheet ←" above composer while a decision is open
+ * - AffectUI Decision Card docked directly above the composer (hover/focus previews on the sheet)
  */
 export function WorkspaceTimeline({
   projectId,
@@ -297,9 +301,8 @@ export function WorkspaceTimeline({
   submittingCallId,
   allPhasesDone,
   hasAgentActivity,
-  decisionsLiveOnSheet = true,
-  sheetDecisionReminder = null,
-  onFocusSheet,
+  activeDecision = null,
+  onHoverPreview,
   onStartAgent,
   onSelectPhaseCard,
   onSelectExploreStep,
@@ -324,11 +327,10 @@ export function WorkspaceTimeline({
   submittingCallId: string | null;
   allPhasesDone: boolean;
   hasAgentActivity: boolean;
-  /** When true, open decisions dock on the left Data Sheet and the rail stays concise. */
-  decisionsLiveOnSheet?: boolean;
-  /** Optional amber reminder label shown above the composer (e.g. "Steward asks you · Intake"). */
-  sheetDecisionReminder?: string | null;
-  onFocusSheet?: () => void;
+  /** Active decision card docked directly above the composer in this rail. */
+  activeDecision?: DockedDecisionSpec | null;
+  /** Links option hover/focus in the rail Decision Card to live previews on the left Data Sheet. */
+  onHoverPreview?: (preview: SheetHoverPreview | null) => void;
   onStartAgent: () => void;
   onSelectPhaseCard: (phase: WorkflowPhaseKey, sourceId: string) => void;
   onSelectExploreStep: (step: DataStep) => void;
@@ -351,22 +353,6 @@ export function WorkspaceTimeline({
 
   const groupedEntries = useMemo(() => groupTimelineEntries(items), [items]);
   const selectedSourceId = selection?.kind === "phase" ? selection.sourceId : null;
-
-  // Derive open decision reminder from items if not explicitly provided
-  const resolvedReminder = useMemo(() => {
-    if (sheetDecisionReminder) return sheetDecisionReminder;
-    if (!decisionsLiveOnSheet) return null;
-    const openItem = [...items]
-      .reverse()
-      .find(
-        (item) =>
-          (item.kind === "ask_question" && item.state === "open") ||
-          (item.kind === "approval_request" && item.state === "open"),
-      );
-    if (!openItem) return null;
-    const actorName = ACTOR_STYLE[openItem.actor]?.name ?? "Data agent";
-    return `${actorName} asks you`;
-  }, [decisionsLiveOnSheet, items, sheetDecisionReminder]);
 
   const lastKey = `${items.length}:${items[items.length - 1]?.id ?? ""}:${streaming?.text.length ?? 0}:${pendingExplore ? "1" : "0"}`;
 
@@ -449,227 +435,214 @@ export function WorkspaceTimeline({
         </span>
       </div>
 
-      {/* Scrollable timeline rail */}
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3.5"
-      >
-        {studioPhase === "empty" && items.length === 0 && (
-          <Empty className="min-h-full rounded-none border-0 bg-transparent p-6">
-            <EmptyHeader>
-              <EmptyTitle>No dataset selected</EmptyTitle>
-              <EmptyDescription className="max-w-xs text-xs">
-                Choose a dataset on the left or describe what you need below. The data agent&apos;s work will appear
-                here.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )}
+      {/* Scrollable timeline rail + jump-to-latest button */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3.5"
+        >
+          {studioPhase === "empty" && items.length === 0 && (
+            <Empty className="min-h-full rounded-none border-0 bg-transparent p-6">
+              <EmptyHeader>
+                <EmptyTitle>No dataset selected</EmptyTitle>
+                <EmptyDescription className="max-w-xs text-xs">
+                  Choose a dataset on the left or describe what you need below. The data agent&apos;s work will appear
+                  here.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )}
 
-        {studioPhase === "checking" && items.length === 0 && (
-          <div className="flex items-center gap-2 rounded-xl bg-sky-500/10 p-3 text-sky-700 text-xs ring-1 ring-sky-500/20 dark:text-sky-300">
-            <ThinkingLoader
-              variant="plain"
-              size="sm"
-              phases={["Reading the file…", "Scanning columns and gaps…", "Fingerprinting the table…"]}
-            />
-          </div>
-        )}
-
-        {studioPhase === "ready" && !hasAgentActivity && items.length === 0 && !pendingExplore && (
-          <div className="flex flex-col gap-2.5 rounded-xl bg-card p-3.5 shadow-2xs ring-1 ring-foreground/10">
-            <div className="flex items-center gap-2">
-              <span className="grid size-7 place-items-center rounded-lg bg-sky-500/12 text-sky-700 dark:text-sky-300">
-                <Sparkles className="size-3.5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <p className="font-semibold text-foreground text-xs">Dataset ready for the data agent</p>
-                <p className="text-[11.5px] text-muted-foreground">
-                  The agent works through all 9 phases and stops whenever a call is yours.
-                </p>
-              </div>
-            </div>
-            {canWrite ? (
-              <Button
-                type="button"
+          {studioPhase === "checking" && items.length === 0 && (
+            <div className="flex items-center gap-2 rounded-xl bg-sky-500/10 p-3 text-sky-700 text-xs ring-1 ring-sky-500/20 dark:text-sky-300">
+              <ThinkingLoader
+                variant="plain"
                 size="sm"
-                disabled={busyAgentAction}
-                onClick={onStartAgent}
-                className="w-fit whitespace-nowrap text-xs"
-              >
-                {busyAgentAction ? <Spinner className="size-3.5" /> : <Play className="size-3.5" />}
-                Start the data agent
-              </Button>
-            ) : (
-              <p className="text-[11.5px] text-muted-foreground">
-                Read-only access: a project writer can start the data agent.
-              </p>
-            )}
-          </div>
-        )}
+                phases={["Reading the file…", "Scanning columns and gaps…", "Fingerprinting the table…"]}
+              />
+            </div>
+          )}
 
-        {(groupedEntries.length > 0 || streaming !== null || isWorking || pendingExplore !== null || allPhasesDone) && (
-          <div className="relative flex flex-col gap-3.5 pb-4">
-            <span aria-hidden="true" className="absolute top-2 bottom-2 left-[11px] w-px bg-border" />
+          {studioPhase === "ready" && !hasAgentActivity && items.length === 0 && !pendingExplore && (
+            <div className="flex flex-col gap-2.5 rounded-xl bg-card p-3.5 shadow-2xs ring-1 ring-foreground/10">
+              <div className="flex items-center gap-2">
+                <span className="grid size-7 place-items-center rounded-lg bg-sky-500/12 text-sky-700 dark:text-sky-300">
+                  <Sparkles className="size-3.5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="font-semibold text-foreground text-xs">Dataset ready for the data agent</p>
+                  <p className="text-[11.5px] text-muted-foreground">
+                    The agent works through all 9 phases and stops whenever a call is yours.
+                  </p>
+                </div>
+              </div>
+              {canWrite ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busyAgentAction}
+                  onClick={onStartAgent}
+                  className="w-fit whitespace-nowrap text-xs"
+                >
+                  {busyAgentAction ? <Spinner className="size-3.5" /> : <Play className="size-3.5" />}
+                  Start the data agent
+                </Button>
+              ) : (
+                <p className="text-[11.5px] text-muted-foreground">
+                  Read-only access: a project writer can start the data agent.
+                </p>
+              )}
+            </div>
+          )}
 
-            {groupedEntries.map((entry) => {
-              if (entry.kind === "tool_group") {
-                const actorMeta = ACTOR_STYLE[entry.actor];
+          {(groupedEntries.length > 0 ||
+            streaming !== null ||
+            isWorking ||
+            pendingExplore !== null ||
+            allPhasesDone) && (
+            <div className="relative flex flex-col gap-3.5 pb-4">
+              <span aria-hidden="true" className="absolute top-2 bottom-2 left-[11px] w-px bg-border" />
+
+              {groupedEntries.map((entry) => {
+                if (entry.kind === "tool_group") {
+                  const actorMeta = ACTOR_STYLE[entry.actor];
+                  return (
+                    <div
+                      key={entry.id}
+                      className="ds-land relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5"
+                    >
+                      <ActorDot actor={entry.actor} projectId={projectId} userId={userId} />
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <span className={cn("font-semibold", actorMeta.text)}>{actorMeta.name}</span>
+                          <PhasePill phase={entry.phase} />
+                        </div>
+                        <ToolCallGroup
+                          tools={entry.tools}
+                          selectedSourceId={selectedSourceId}
+                          onSelectPhaseCard={onSelectPhaseCard}
+                        />
+                      </div>
+                    </div>
+                  );
+                }
+
+                const { item } = entry;
+                const selected = isItemSelected(item);
+                const actorMeta = ACTOR_STYLE[item.actor];
+                const isAsk = item.kind === "ask_question";
+                const isApproval = item.kind === "approval_request";
+                const isOpenDecision = (isAsk && item.state === "open") || (isApproval && item.state === "open");
+                const isResolvedAsk = isAsk && item.state === "answered";
+                const isResolvedApproval = isApproval && item.state !== "open";
+
+                // Open ask/approval rendered in the docked Decision Card directly above the composer
+                if (isOpenDecision && activeDecision && activeDecision.id === item.callId) {
+                  return null;
+                }
+
+                // Resolved decisions show as "You" with green Studio4 pill row
+                const displayActor: TimelineActor = isResolvedAsk || isResolvedApproval ? "you" : item.actor;
+                const displayActorMeta = ACTOR_STYLE[displayActor];
+                const headerWho = isOpenDecision ? `${actorMeta.name} asks you` : displayActorMeta.name;
+
                 return (
                   <div
-                    key={entry.id}
+                    key={item.id}
                     className="ds-land relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5"
                   >
-                    <ActorDot actor={entry.actor} projectId={projectId} userId={userId} />
+                    <ActorDot
+                      actor={displayActor}
+                      questionIcon={isOpenDecision}
+                      projectId={projectId}
+                      userId={userId}
+                    />
+
                     <div className="flex min-w-0 flex-col gap-1.5">
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <span className={cn("font-semibold", actorMeta.text)}>{actorMeta.name}</span>
-                        <PhasePill phase={entry.phase} />
-                      </div>
-                      <ToolCallGroup
-                        tools={entry.tools}
-                        selectedSourceId={selectedSourceId}
-                        onSelectPhaseCard={onSelectPhaseCard}
-                      />
-                    </div>
-                  </div>
-                );
-              }
-
-              const { item } = entry;
-              const selected = isItemSelected(item);
-              const actorMeta = ACTOR_STYLE[item.actor];
-              const isAsk = item.kind === "ask_question";
-              const isApproval = item.kind === "approval_request";
-              const isOpenDecision = (isAsk && item.state === "open") || (isApproval && item.state === "open");
-              const isResolvedAsk = isAsk && item.state === "answered";
-              const isResolvedApproval = isApproval && item.state !== "open";
-
-              // Resolved decisions show as "You" with green Studio4 pill row
-              const displayActor: TimelineActor = isResolvedAsk || isResolvedApproval ? "you" : item.actor;
-              const displayActorMeta = ACTOR_STYLE[displayActor];
-              const headerWho = isOpenDecision ? `${actorMeta.name} asks you` : displayActorMeta.name;
-
-              return (
-                <div key={item.id} className="ds-land relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5">
-                  <ActorDot actor={displayActor} questionIcon={isOpenDecision} projectId={projectId} userId={userId} />
-
-                  <div className="flex min-w-0 flex-col gap-1.5">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <span
-                        className={cn(
-                          "font-semibold",
-                          isOpenDecision ? "text-amber-800 dark:text-amber-300" : displayActorMeta.text,
-                        )}
-                      >
-                        {headerWho}
-                      </span>
-                      {item.kind === "user_message" ? (
-                        <PhasePill tag={item.tag} />
-                      ) : item.kind === "explore_result" ? (
-                        <PhasePill tag="Explore" />
-                      ) : (
-                        <PhasePill phase={item.phase} />
-                      )}
-                      {item.kind === "user_message" && item.queued && (
-                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-800 dark:text-amber-300">
-                          queued
-                        </span>
-                      )}
-                      {item.kind === "agent_message" && item.claim && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                          {item.claim}
-                        </span>
-                      )}
-                    </div>
-
-                    {item.kind === "user_message" && (
-                      <div className="w-fit max-w-full rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[13px] text-foreground leading-relaxed dark:bg-amber-400/12">
-                        {item.text}
-                      </div>
-                    )}
-
-                    {item.kind === "agent_message" && (
-                      <div className="whitespace-pre-wrap break-words text-[13px] text-foreground/90 leading-relaxed">
-                        {item.text}
-                      </div>
-                    )}
-
-                    {/* Resolved Ask -> Studio4 green "✓ You chose …" row */}
-                    {isResolvedAsk && (
-                      <div className="flex items-start gap-2 rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-emerald-900 text-xs ring-1 ring-emerald-500/25 dark:text-emerald-200">
-                        <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                        <span className="min-w-0 leading-snug">
-                          <b className="font-semibold">{formatResolvedAskSummary(item)}</b>
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Open Ask -> compact sheet pointer when on sheet, full card fallback on Choose */}
-                    {isAsk &&
-                      item.state === "open" &&
-                      (decisionsLiveOnSheet ? (
-                        <div className="flex flex-col gap-1.5 rounded-lg bg-amber-500/10 px-2.5 py-2 text-xs ring-1 ring-amber-500/35">
-                          <p className="font-medium text-foreground leading-snug">{item.question}</p>
-                          {onFocusSheet && (
-                            <button
-                              type="button"
-                              onClick={onFocusSheet}
-                              className="inline-flex w-fit cursor-pointer items-center gap-1 font-medium text-[11.5px] text-amber-800 underline-offset-2 hover:underline dark:text-amber-300"
-                            >
-                              <ArrowLeft className="size-3" aria-hidden="true" />
-                              Answer on the sheet
-                            </button>
+                        <span
+                          className={cn(
+                            "font-semibold",
+                            isOpenDecision ? "text-amber-800 dark:text-amber-300" : displayActorMeta.text,
                           )}
+                        >
+                          {headerWho}
+                        </span>
+                        {item.kind === "user_message" ? (
+                          <PhasePill tag={item.tag} />
+                        ) : item.kind === "explore_result" ? (
+                          <PhasePill tag="Explore" />
+                        ) : (
+                          <PhasePill phase={item.phase} />
+                        )}
+                        {item.kind === "user_message" && item.queued && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-800 dark:text-amber-300">
+                            queued
+                          </span>
+                        )}
+                        {item.kind === "agent_message" && item.claim && (
+                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            {item.claim}
+                          </span>
+                        )}
+                      </div>
+
+                      {item.kind === "user_message" && (
+                        <div className="w-fit max-w-full rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[13px] text-foreground leading-relaxed dark:bg-amber-400/12">
+                          {item.text}
                         </div>
-                      ) : (
+                      )}
+
+                      {item.kind === "agent_message" && (
+                        <div className="whitespace-pre-wrap break-words text-[13px] text-foreground/90 leading-relaxed">
+                          {item.text}
+                        </div>
+                      )}
+
+                      {/* Resolved Ask -> Studio4 green "✓ You chose …" row */}
+                      {isResolvedAsk && (
+                        <div className="flex items-start gap-2 rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-emerald-900 text-xs ring-1 ring-emerald-500/25 dark:text-emerald-200">
+                          <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                          <span className="min-w-0 leading-snug">
+                            <b className="font-semibold">{formatResolvedAskSummary(item)}</b>
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Open Ask fallback (only when not docked in the Decision Card above the composer) */}
+                      {isAsk && item.state === "open" && (
                         <AskResearcherCard
                           item={item}
                           canWrite={canWrite}
                           submitting={submittingCallId === item.callId}
                           onAnswer={onAnswerAsk}
                         />
-                      ))}
+                      )}
 
-                    {/* Resolved Approval -> green or destructive compact pill */}
-                    {isResolvedApproval && (
-                      <div
-                        className={cn(
-                          "flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-xs ring-1",
-                          item.state === "approved"
-                            ? "bg-emerald-500/10 text-emerald-900 ring-emerald-500/25 dark:text-emerald-200"
-                            : "bg-destructive/10 text-destructive ring-destructive/30",
-                        )}
-                      >
-                        {item.state === "approved" ? (
-                          <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <X className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="min-w-0 font-medium leading-snug">{formatResolvedApprovalSummary(item)}</span>
-                      </div>
-                    )}
-
-                    {/* Open Approval -> compact sheet pointer when on sheet, full card fallback otherwise */}
-                    {isApproval &&
-                      item.state === "open" &&
-                      (decisionsLiveOnSheet ? (
-                        <div className="flex flex-col gap-1.5 rounded-lg bg-amber-500/10 px-2.5 py-2 text-xs ring-1 ring-amber-500/35">
-                          <p className="font-medium text-foreground leading-snug">{item.title}</p>
-                          {item.why && <p className="text-[11.5px] text-muted-foreground leading-snug">{item.why}</p>}
-                          {onFocusSheet && (
-                            <button
-                              type="button"
-                              onClick={onFocusSheet}
-                              className="inline-flex w-fit cursor-pointer items-center gap-1 font-medium text-[11.5px] text-amber-800 underline-offset-2 hover:underline dark:text-amber-300"
-                            >
-                              <ArrowLeft className="size-3" aria-hidden="true" />
-                              Review &amp; decide on the sheet
-                            </button>
+                      {/* Resolved Approval -> green or destructive compact pill */}
+                      {isResolvedApproval && (
+                        <div
+                          className={cn(
+                            "flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-xs ring-1",
+                            item.state === "approved"
+                              ? "bg-emerald-500/10 text-emerald-900 ring-emerald-500/25 dark:text-emerald-200"
+                              : "bg-destructive/10 text-destructive ring-destructive/30",
                           )}
+                        >
+                          {item.state === "approved" ? (
+                            <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <X className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="min-w-0 font-medium leading-snug">
+                            {formatResolvedApprovalSummary(item)}
+                          </span>
                         </div>
-                      ) : (
+                      )}
+
+                      {/* Open Approval fallback (only when not docked in the Decision Card above the composer) */}
+                      {isApproval && item.state === "open" && (
                         <ApprovalRequestCard
                           item={item}
                           canWrite={canWrite}
@@ -677,177 +650,175 @@ export function WorkspaceTimeline({
                           onDecide={onDecideApproval}
                           onOpenPhase={onSelectPhaseCard}
                         />
-                      ))}
+                      )}
 
-                    {item.kind === "critic_card" && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectPhaseCard(item.artifactPhase, item.id)}
-                        aria-pressed={selected}
-                        className={cn(
-                          "flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                          selected
-                            ? "bg-violet-500/12 ring-[1.5px] ring-violet-500/70"
-                            : "bg-card ring-1 ring-violet-500/25 hover:bg-violet-500/8",
-                        )}
-                      >
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="truncate font-medium text-[13px] text-foreground">{item.title}</span>
-                          <span className="shrink-0 font-medium text-[11px] text-violet-700 dark:text-violet-300">
-                            Open
-                          </span>
-                        </span>
-                        <span className="text-[11.5px] text-muted-foreground">{item.subtitle}</span>
-                      </button>
-                    )}
-
-                    {item.kind === "system_job" && <SystemJobRow item={item} onSelectPhaseCard={onSelectPhaseCard} />}
-
-                    {item.kind === "decision_note" && (
-                      <div
-                        className={cn(
-                          "flex flex-col gap-0.5 rounded-lg px-2.5 py-1.5 text-xs ring-1",
-                          item.tone === "positive" &&
-                            "bg-emerald-500/10 text-emerald-900 ring-emerald-500/25 dark:text-emerald-200",
-                          item.tone === "warning" &&
-                            "bg-amber-500/10 text-amber-900 ring-amber-500/25 dark:text-amber-200",
-                          item.tone === "error" && "bg-destructive/10 text-destructive ring-destructive/30",
-                          item.tone === "muted" && "bg-muted/60 text-foreground/85 ring-border",
-                        )}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="flex items-center gap-1.5 font-medium">
-                            {item.tone === "positive" && <Check className="size-3 shrink-0" aria-hidden="true" />}
-                            {item.tone === "error" && <ShieldAlert className="size-3 shrink-0" aria-hidden="true" />}
-                            <span>{item.title}</span>
-                          </span>
-                          {item.artifactPhase && (
-                            <button
-                              type="button"
-                              onClick={() => onSelectPhaseCard(item.artifactPhase as WorkflowPhaseKey, item.id)}
-                              className="shrink-0 cursor-pointer font-medium text-[11px] text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
-                            >
-                              Open
-                            </button>
+                      {item.kind === "critic_card" && (
+                        <button
+                          type="button"
+                          onClick={() => onSelectPhaseCard(item.artifactPhase, item.id)}
+                          aria-pressed={selected}
+                          className={cn(
+                            "flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                            selected
+                              ? "bg-violet-500/12 ring-[1.5px] ring-violet-500/70"
+                              : "bg-card ring-1 ring-violet-500/25 hover:bg-violet-500/8",
                           )}
+                        >
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="truncate font-medium text-[13px] text-foreground">{item.title}</span>
+                            <span className="shrink-0 font-medium text-[11px] text-violet-700 dark:text-violet-300">
+                              Open
+                            </span>
+                          </span>
+                          <span className="text-[11.5px] text-muted-foreground">{item.subtitle}</span>
+                        </button>
+                      )}
+
+                      {item.kind === "system_job" && <SystemJobRow item={item} onSelectPhaseCard={onSelectPhaseCard} />}
+
+                      {item.kind === "decision_note" && (
+                        <div
+                          className={cn(
+                            "flex flex-col gap-0.5 rounded-lg px-2.5 py-1.5 text-xs ring-1",
+                            item.tone === "positive" &&
+                              "bg-emerald-500/10 text-emerald-900 ring-emerald-500/25 dark:text-emerald-200",
+                            item.tone === "warning" &&
+                              "bg-amber-500/10 text-amber-900 ring-amber-500/25 dark:text-amber-200",
+                            item.tone === "error" && "bg-destructive/10 text-destructive ring-destructive/30",
+                            item.tone === "muted" && "bg-muted/60 text-foreground/85 ring-border",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 font-medium">
+                              {item.tone === "positive" && <Check className="size-3 shrink-0" aria-hidden="true" />}
+                              {item.tone === "error" && <ShieldAlert className="size-3 shrink-0" aria-hidden="true" />}
+                              <span>{item.title}</span>
+                            </span>
+                            {item.artifactPhase && (
+                              <button
+                                type="button"
+                                onClick={() => onSelectPhaseCard(item.artifactPhase as WorkflowPhaseKey, item.id)}
+                                className="shrink-0 cursor-pointer font-medium text-[11px] text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
+                              >
+                                Open
+                              </button>
+                            )}
+                          </div>
+                          {item.detail && <span className="text-[11.5px] opacity-85">{item.detail}</span>}
                         </div>
-                        {item.detail && <span className="text-[11.5px] opacity-85">{item.detail}</span>}
-                      </div>
-                    )}
+                      )}
 
-                    {item.kind === "explore_result" && (
-                      <ExploreResultCard
-                        item={item}
-                        selected={selected}
-                        canWrite={canWrite}
-                        actionDisabled={pendingExplore !== null}
-                        onSelect={onSelectExploreStep}
-                        onRetry={onRetryExploreStep}
-                        onEdit={onEditExploreStep}
-                      />
-                    )}
+                      {item.kind === "explore_result" && (
+                        <ExploreResultCard
+                          item={item}
+                          selected={selected}
+                          canWrite={canWrite}
+                          actionDisabled={pendingExplore !== null}
+                          onSelect={onSelectExploreStep}
+                          onRetry={onRetryExploreStep}
+                          onEdit={onEditExploreStep}
+                        />
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
 
-            {/* Live streaming agent message */}
-            {streaming && (
-              <div className="relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5">
-                <ActorDot actor={streaming.actor} projectId={projectId} userId={userId} />
-                <div className="flex min-w-0 flex-col gap-1">
-                  <span className={cn("font-semibold text-[11px]", ACTOR_STYLE[streaming.actor].text)}>
-                    {ACTOR_STYLE[streaming.actor].name}
-                  </span>
-                  <div className="whitespace-pre-wrap break-words text-[13px] text-foreground/90 leading-relaxed">
-                    {streaming.text}
-                    <Caret />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* affectUI Thinking Loader while working without streaming text */}
-            {isWorking && !streaming && (
-              <div className="relative grid grid-cols-[24px_minmax(0,1fr)] items-center gap-2.5">
-                <ActorDot actor={effectiveTeamActive ?? "agent"} projectId={projectId} userId={userId} />
-                <div className="min-w-0">
-                  <ThinkingLoader
-                    variant="plain"
-                    size="sm"
-                    phases={
-                      turnStatus === "starting" ? ["Starting the data agent…", ...THINKING_PHASES] : THINKING_PHASES
-                    }
-                    done={false}
-                    doneLabel={(s) => `Worked for ${s}s`}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Pending Explore ask */}
-            {pendingExplore && (
-              <>
+              {/* Live streaming agent message */}
+              {streaming && (
                 <div className="relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5">
-                  <ActorDot actor="you" projectId={projectId} userId={userId} />
+                  <ActorDot actor={streaming.actor} projectId={projectId} userId={userId} />
                   <div className="flex min-w-0 flex-col gap-1">
-                    <div className="flex items-center gap-1.5 text-[11px]">
-                      <span className={cn("font-semibold", ACTOR_STYLE.you.text)}>You</span>
-                      <PhasePill tag="Explore" />
-                    </div>
-                    <div className="w-fit max-w-full rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[13px] text-foreground leading-relaxed dark:bg-amber-400/12">
-                      {pendingExplore.question}
+                    <span className={cn("font-semibold text-[11px]", ACTOR_STYLE[streaming.actor].text)}>
+                      {ACTOR_STYLE[streaming.actor].name}
+                    </span>
+                    <div className="whitespace-pre-wrap break-words text-[13px] text-foreground/90 leading-relaxed">
+                      {streaming.text}
+                      <Caret />
                     </div>
                   </div>
                 </div>
-                <div className="relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5">
-                  <ActorDot actor="formulator" projectId={projectId} userId={userId} />
-                  <WorkingNode />
-                </div>
-              </>
-            )}
+              )}
 
-            {/* All 9 phases done */}
-            {allPhasesDone && !isWorking && (
-              <div className="ml-8.5 flex flex-col gap-1 rounded-xl bg-emerald-500/10 p-3 text-emerald-900 ring-1 ring-emerald-500/30 dark:text-emerald-200">
-                <b className="font-semibold text-xs">Data stage handed off</b>
-                <span className="text-xs opacity-90">
-                  All 9 phases are complete. Review any phase from the header switcher or explore further below.
-                </span>
-              </div>
-            )}
+              {/* affectUI Thinking Loader while working without streaming text */}
+              {isWorking && !streaming && (
+                <div className="relative grid grid-cols-[24px_minmax(0,1fr)] items-center gap-2.5">
+                  <ActorDot actor={effectiveTeamActive ?? "agent"} projectId={projectId} userId={userId} />
+                  <div className="min-w-0">
+                    <ThinkingLoader
+                      variant="plain"
+                      size="sm"
+                      phases={
+                        turnStatus === "starting" ? ["Starting the data agent…", ...THINKING_PHASES] : THINKING_PHASES
+                      }
+                      done={false}
+                      doneLabel={(s) => `Worked for ${s}s`}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Pending Explore ask */}
+              {pendingExplore && (
+                <>
+                  <div className="relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5">
+                    <ActorDot actor="you" projectId={projectId} userId={userId} />
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <div className="flex items-center gap-1.5 text-[11px]">
+                        <span className={cn("font-semibold", ACTOR_STYLE.you.text)}>You</span>
+                        <PhasePill tag="Explore" />
+                      </div>
+                      <div className="w-fit max-w-full rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[13px] text-foreground leading-relaxed dark:bg-amber-400/12">
+                        {pendingExplore.question}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5">
+                    <ActorDot actor="formulator" projectId={projectId} userId={userId} />
+                    <WorkingNode />
+                  </div>
+                </>
+              )}
+
+              {/* All 9 phases done */}
+              {allPhasesDone && !isWorking && (
+                <div className="ml-8.5 flex flex-col gap-1 rounded-xl bg-emerald-500/10 p-3 text-emerald-900 ring-1 ring-emerald-500/30 dark:text-emerald-200">
+                  <b className="font-semibold text-xs">Data stage handed off</b>
+                  <span className="text-xs opacity-90">
+                    All 9 phases are complete. Review any phase from the header switcher or explore further below.
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Jump to latest button when scrolled up */}
+        {scrolledUp && (
+          <div className="pointer-events-none absolute right-0 bottom-3 left-0 flex justify-center">
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              onClick={jumpToLatest}
+              className="pointer-events-auto rounded-full shadow-md ring-1 ring-border"
+            >
+              <ArrowDown data-icon="inline-start" className="size-3" />
+              Jump to latest
+            </Button>
           </div>
         )}
       </div>
 
-      {/* Jump to latest button when scrolled up */}
-      {scrolledUp && (
-        <div className="pointer-events-none absolute right-0 bottom-36 left-0 flex justify-center">
-          <Button
-            type="button"
-            size="xs"
-            variant="secondary"
-            onClick={jumpToLatest}
-            className="pointer-events-auto rounded-full shadow-md ring-1 ring-border"
-          >
-            <ArrowDown data-icon="inline-start" className="size-3" />
-            Jump to latest
-          </Button>
+      {/* AffectUI Decision Card docked directly above the composer */}
+      {activeDecision && (
+        <div className="shrink-0 border-t border-border/70 bg-background/95 px-3 pt-2.5 pb-2">
+          <SheetDecisionPanel
+            decision={activeDecision}
+            canWrite={canWrite}
+            onHoverPreview={onHoverPreview ?? noopHoverPreview}
+          />
         </div>
-      )}
-
-      {/* Studio4 amber reminder while a decision is open on the sheet */}
-      {resolvedReminder && (
-        <button
-          type="button"
-          onClick={onFocusSheet}
-          className="ds-land mx-3 mb-2 flex shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-amber-500/12 px-3 py-2 text-left text-amber-900 text-xs ring-1 ring-amber-500/35 transition-colors hover:bg-amber-500/18 dark:text-amber-200"
-        >
-          <span className="ds-pulse-dot size-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
-          <span className="min-w-0 truncate">
-            <b className="font-semibold">{resolvedReminder}</b> · answer on the sheet ←
-          </span>
-        </button>
       )}
 
       <div className="shrink-0">{composer}</div>

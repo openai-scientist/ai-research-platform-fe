@@ -1,13 +1,20 @@
+import { createElement } from "react";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { FindingItem, StepItem } from "@/lib/api/services/dsw";
+import type { FindingCard, FindingItem, StepItem } from "@/lib/api/services/dsw";
 
 import { deriveUnifiedComposerReason, type TimelineItem } from "../timeline-reducer";
 import { formatToolDuration, groupTimelineEntries } from "../tool-call-group";
+import { WorkspaceTimeline } from "../workspace-timeline";
 import {
   computeColumnSparkline,
   computeTreatDiff,
+  dedupeDecisionContext,
   deriveDiagnoseHoverPreview,
+  deriveFindingDecisionCopy,
   deriveHoverPreviewFromAskOption,
   deriveSealHoverPreview,
   deriveSheetCells,
@@ -429,5 +436,185 @@ describe("affectUI timeline grouping & composer free-text answers", () => {
         formulatorUnavailable: false,
       }),
     ).toBeNull();
+  });
+});
+
+describe("decision copy deduplication, finding-kind phrasing & rail Decision Card", () => {
+  it("suppresses duplicate context matching the question and falls through to distinct explanation", () => {
+    const sentence = "22.9% of the rows of Tutoring_Sessions (1,513 of 6,607 rows) sit at its lowest value.";
+    expect(dedupeDecisionContext(sentence, sentence, sentence)).toBeNull();
+    expect(dedupeDecisionContext(sentence, `  ${sentence}  `, "Check whether 0 means no tutoring.")).toBe(
+      "Check whether 0 means no tutoring.",
+    );
+  });
+
+  it("phrases a tailored question and real-values options for a floor/lowest-value pile-up without repeating context", () => {
+    const observed = "22.9% of the rows of Tutoring_Sessions (1,513 of 6,607 rows) sit at its lowest value.";
+    const finding = sampleFinding({
+      id: "f-floor",
+      kind: "floor_ceiling",
+      check: "floor_ceiling",
+      columns: ["Tutoring_Sessions"],
+      statistics: { min: 0 },
+    });
+    const card: FindingCard = {
+      id: "f-floor",
+      kind: "floor_ceiling",
+      columns: ["Tutoring_Sessions"],
+      observed,
+      numbers: { share: 0.229, count: 1513, total: 6607 },
+      readings: null,
+      status: "unknown",
+      status_basis: "default",
+      explanation: { short: observed, paragraph: observed, technical: { text: "", sources: [] } },
+      missing: {},
+    };
+
+    const copy = deriveFindingDecisionCopy({
+      finding,
+      card,
+      previewColumnValues: ["0", "2", "0", "4"],
+    });
+
+    expect(copy.question).toBe("Is a value of 0 in Tutoring_Sessions real, or a placeholder?");
+    expect(copy.context).toBe(observed);
+    expect(copy.options.map((o) => `${o.label} · ${o.consequence}`)).toEqual([
+      "An error · fix it in Treat",
+      "Real values · keep them",
+      "Not sure · record a limitation",
+    ]);
+  });
+
+  it("keeps missingness gap wording for missing-cell findings", () => {
+    const finding = sampleFinding({
+      id: "f-miss",
+      kind: "missing",
+      check: "missing",
+      columns: ["Teacher_Quality"],
+    });
+    const copy = deriveFindingDecisionCopy({ finding, card: null });
+    expect(copy.question).toBe("Why are values missing in Teacher_Quality?");
+    expect(copy.options[1]).toMatchObject({
+      status: "signal",
+      label: "It means something",
+      consequence: "keep the gap as a signal",
+    });
+  });
+
+  it("highlights lowest-value pile-up cells on the sheet and previews fix without overwriting real values with Missing", () => {
+    const floorFinding = sampleFinding({
+      id: "f-floor-2",
+      kind: "floor_ceiling",
+      check: "floor_ceiling",
+      columns: ["Tutoring_Sessions"],
+      statistics: {},
+    });
+    const base = {
+      columns: ["Hours_Studied", "Tutoring_Sessions"],
+      rows: [
+        ["10", "0"],
+        ["12", "3"],
+        ["8", "0"],
+      ],
+      mode: deriveSheetMode("diagnose"),
+      declaredOutcome: null,
+      outcomeUnlocked: false,
+      findings: [floorFinding],
+      dictionary: [],
+      constraints: [],
+      scannedColumns: 2,
+      scanningColumnIndex: null,
+      landedRows: 3,
+      focusedColumn: "Tutoring_Sessions",
+    };
+
+    const hoverError = deriveSheetCells({
+      ...base,
+      hoverPreview: deriveDiagnoseHoverPreview("Tutoring_Sessions", "error", "floor_ceiling"),
+    });
+    expect(hoverError.rows[0].cells[1]).toMatchObject({ tone: "odd", outlined: true, displayValue: "fix" });
+    expect(hoverError.rows[1].cells[1]).toMatchObject({ tone: "focus", outlined: false, displayValue: "3" });
+
+    const hoverReal = deriveSheetCells({
+      ...base,
+      hoverPreview: deriveDiagnoseHoverPreview("Tutoring_Sessions", "signal", "floor_ceiling"),
+    });
+    expect(hoverReal.rows[0].cells[1]).toMatchObject({ tone: "odd", outlined: true, displayValue: "0" });
+  });
+
+  it("renders the Decision Card docked in the right rail above the composer without sheet reminders or duplicate ask cards", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const openAskItem: TimelineItem = {
+      id: "ask-1",
+      seq: 1,
+      createdAt: "2026-12-09T10:00:00Z",
+      actor: "agent",
+      phase: "diagnose",
+      kind: "ask_question",
+      callId: "call-1",
+      question: "Is a value of 0 in Tutoring_Sessions real, or a placeholder?",
+      questionKind: "finding",
+      contextSeen: "22.9% of the rows of Tutoring_Sessions (1,513 of 6,607 rows) sit at its lowest value.",
+      contextRefs: [],
+      explanation: null,
+      safeDefault: null,
+      options: [
+        { label: "An error", consequence: "fix it in Treat", recommended: false },
+        { label: "Real values", consequence: "keep them", recommended: true },
+      ],
+      responses: ["choose", "answer"],
+      state: "open",
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: qc },
+        createElement(WorkspaceTimeline, {
+          projectId: "p1",
+          userId: "u1",
+          studioPhase: "ready",
+          items: [openAskItem],
+          streaming: null,
+          turnStatus: "waiting_approval",
+          activeActor: "agent",
+          streamStatus: "live",
+          selection: { kind: "phase", phase: "diagnose" },
+          pendingExplore: null,
+          canWrite: true,
+          busyAgentAction: false,
+          submittingCallId: null,
+          allPhasesDone: false,
+          hasAgentActivity: true,
+          activeDecision: {
+            id: "call-1",
+            kicker: "Data agent asks you · Diagnose",
+            counter: "1 of 3",
+            question: openAskItem.question,
+            context: openAskItem.contextSeen,
+            options: [
+              { id: "o1", label: "An error", consequence: "fix it in Treat", onPick: () => undefined },
+              { id: "o2", label: "Real values", consequence: "keep them", recommended: true, onPick: () => undefined },
+            ],
+          },
+          onStartAgent: () => undefined,
+          onSelectPhaseCard: () => undefined,
+          onSelectExploreStep: () => undefined,
+          onRetryExploreStep: () => undefined,
+          onAnswerAsk: () => undefined,
+          onDecideApproval: () => undefined,
+          composer: createElement("div", { "data-testid": "composer" }, "Composer slot"),
+        }),
+      ),
+    );
+
+    expect(html).toContain("Data agent asks you · Diagnose");
+    expect(html).toContain("1 of 3");
+    expect(html).toContain("recommended");
+    expect(html).not.toContain("answer on the sheet");
+    // Question appears once (in the docked rail card), not duplicated in the scrollable stream
+    expect(html.split(openAskItem.question).length - 1).toBe(1);
+    // Decision card sits before the composer slot
+    expect(html.indexOf("Data agent asks you · Diagnose")).toBeLessThan(html.indexOf("Composer slot"));
   });
 });

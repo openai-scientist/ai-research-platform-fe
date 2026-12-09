@@ -7,7 +7,7 @@ import { Flag } from "lucide-react";
 
 import { Spinner } from "@/components/ui/spinner";
 
-import { resolveDecisionKeyAction, type SheetHoverPreview } from "./sheet-model";
+import { dedupeDecisionContext, resolveDecisionKeyAction, type SheetHoverPreview } from "./sheet-model";
 
 export interface DockedDecisionOption {
   id: string;
@@ -42,8 +42,9 @@ export interface DockedDecisionSpec {
 }
 
 /**
- * Frosted decision card docked at the bottom of the Data Sheet (Studio4 layout).
- * Supports hovering any option to preview its effect live on the sheet and pressing keys 1–3 to pick.
+ * AffectUI-style Decision Card docked directly above the composer in the right chat rail.
+ * Hovering or focusing any option previews its effect live on the left Data Sheet;
+ * keys 1–3 pick when focus is not inside a text field, and Escape clears hover preview.
  */
 export function SheetDecisionPanel({
   decision,
@@ -55,6 +56,7 @@ export function SheetDecisionPanel({
   onHoverPreview: (preview: SheetHoverPreview | null) => void;
 }) {
   const { options, submitting = false } = decision;
+  const distinctContext = dedupeDecisionContext(decision.question, decision.context);
 
   useEffect(() => {
     if (!canWrite || submitting || options.length === 0) return;
@@ -92,52 +94,46 @@ export function SheetDecisionPanel({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [canWrite, onHoverPreview, options, submitting]);
 
-  const gridColsClass =
-    options.length === 1
-      ? "grid-cols-1"
-      : options.length === 2
-        ? "grid-cols-1 sm:grid-cols-2"
-        : "grid-cols-1 sm:grid-cols-3";
-
-  const defaultHint =
-    options.length > 1 ? `hover to preview on the sheet · 1–${Math.min(options.length, 9)}` : "hover to preview";
+  const shortcutHint =
+    options.length > 1
+      ? `Keys 1–${Math.min(options.length, 9)} · hover to preview`
+      : options.length === 1
+        ? "Key 1 · hover to preview"
+        : null;
 
   return (
-    <div
-      role="dialog"
+    <section
       aria-label="Your decision"
-      className="ds-land absolute inset-x-3 bottom-3 z-30 flex flex-col gap-2.5 rounded-2xl bg-card/95 p-3.5 shadow-xl ring-1 ring-amber-500/60 backdrop-blur-md sm:p-4 dark:bg-card/95 dark:ring-amber-400/55"
+      className="ds-land flex max-h-[55vh] flex-col gap-2.5 overflow-y-auto overscroll-contain rounded-xl bg-card p-3 shadow-sm ring-1 ring-amber-500/60 dark:ring-amber-400/55"
     >
-      <div className="flex items-center justify-between gap-3 text-[11.5px] text-amber-800 dark:text-amber-300">
+      {/* Kicker row: ⚑ <agent> asks you · <phase> + n of N */}
+      <div className="flex items-center justify-between gap-2 text-[11.5px] text-amber-800 dark:text-amber-300">
         <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold">
           <Flag className="size-3 shrink-0" aria-hidden="true" />
           <span className="truncate">{decision.kicker}</span>
         </span>
-        {decision.counter && <span className="shrink-0 text-muted-foreground">{decision.counter}</span>}
-      </div>
-
-      <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-4">
-        <div className="min-w-0">
-          <p className="font-semibold text-[15px] text-foreground leading-snug tracking-[-0.01em]">
-            {decision.question}
-          </p>
-          {decision.context && (
-            <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">{decision.context}</p>
-          )}
-        </div>
-        {canWrite && options.length > 0 && (
-          <span className="hidden whitespace-nowrap text-[11px] text-muted-foreground sm:inline">
-            {decision.hint ?? defaultHint}
+        {decision.counter && (
+          <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+            {decision.counter}
           </span>
         )}
       </div>
 
+      {/* Question + non-duplicate context */}
+      <div className="min-w-0">
+        <p className="font-semibold text-[13.5px] text-foreground leading-snug tracking-[-0.01em]">
+          {decision.question}
+        </p>
+        {distinctContext && <p className="mt-1 text-muted-foreground text-xs leading-relaxed">{distinctContext}</p>}
+      </div>
+
+      {/* Optional impact metrics */}
       {decision.metrics && decision.metrics.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {decision.metrics.map((metric) => (
             <span
               key={metric.label}
-              className="inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-[11px] ring-1 ring-border/70"
+              className="inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-0.5 text-[11px] ring-1 ring-border/70"
             >
               <span className="text-muted-foreground">{metric.label}</span>
               <span className="font-mono font-semibold text-foreground tabular-nums">{metric.value}</span>
@@ -148,8 +144,9 @@ export function SheetDecisionPanel({
 
       {decision.extraControls}
 
+      {/* Vertical numbered options list (1–3+) */}
       {options.length > 0 && (
-        <div className={cn("grid gap-2", gridColsClass)}>
+        <div className="flex flex-col gap-1.5">
           {options.map((opt, idx) => {
             const isDisabled = opt.disabled ? true : !canWrite || submitting;
             return (
@@ -175,7 +172,7 @@ export function SheetDecisionPanel({
                 }}
                 onBlur={() => onHoverPreview(null)}
                 className={cn(
-                  "flex min-w-0 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                  "flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
                   opt.disabled
                     ? "cursor-not-allowed border border-dashed border-border bg-muted/40 opacity-55"
                     : !canWrite || submitting
@@ -185,12 +182,12 @@ export function SheetDecisionPanel({
                         : "cursor-pointer border border-border bg-background hover:border-amber-500/50 hover:bg-amber-500/[0.06]",
                 )}
               >
-                <span className="grid size-5 shrink-0 place-items-center rounded-md bg-muted font-mono text-[11px] text-muted-foreground">
+                <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded bg-muted font-mono text-[11px] text-muted-foreground">
                   {submitting && idx === 0 ? <Spinner className="size-3" /> : idx + 1}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex flex-wrap items-center gap-1.5 font-medium text-[13px] text-foreground leading-tight">
-                    <span className="truncate">{opt.label}</span>
+                    <span>{opt.label}</span>
                     {opt.recommended && (
                       <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-emerald-500/15 px-1.5 font-semibold text-[10px] text-emerald-700 dark:text-emerald-300">
                         recommended
@@ -198,9 +195,7 @@ export function SheetDecisionPanel({
                     )}
                   </span>
                   {opt.consequence && (
-                    <span className="line-clamp-2 text-[11.5px] text-muted-foreground leading-snug">
-                      {opt.consequence}
-                    </span>
+                    <span className="text-[11.5px] text-muted-foreground leading-snug">{opt.consequence}</span>
                   )}
                 </span>
               </button>
@@ -209,17 +204,23 @@ export function SheetDecisionPanel({
         </div>
       )}
 
+      {/* Footer: read-only notice OR utility actions + subtle keyboard hint */}
       {!canWrite ? (
         <p className="text-[11.5px] text-muted-foreground">
           Read-only access: a project writer needs to make this decision.
         </p>
       ) : (
-        decision.footerActions && (
+        (decision.footerActions || shortcutHint) && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-            {decision.footerActions}
+            <div className="flex flex-wrap items-center gap-1.5">{decision.footerActions}</div>
+            {shortcutHint && (
+              <span className="ml-auto whitespace-nowrap text-[10.5px] text-muted-foreground">
+                {decision.hint ?? shortcutHint}
+              </span>
+            )}
           </div>
         )
       )}
-    </div>
+    </section>
   );
 }

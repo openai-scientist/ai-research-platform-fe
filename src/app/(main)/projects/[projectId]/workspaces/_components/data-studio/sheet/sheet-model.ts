@@ -1,6 +1,7 @@
 import type {
   ColumnMeaningItem,
   ColumnRole,
+  FindingCard,
   FindingItem,
   FindingStatus,
   HandedConstraint,
@@ -10,6 +11,7 @@ import type {
 } from "@/lib/api/services/dsw";
 
 import { cellKey, isBlankCell, MAX_PREVIEW_ROWS } from "../../../../_components/dataset-sheet-utils";
+import { formatFindingKind } from "../workflow/phase-4-diagnose/diagnose-model";
 import type { ImpactSummary } from "../workflow/phase-5-treat/treat-model";
 import type { WorkflowPhaseKey } from "../workflow/types";
 
@@ -193,12 +195,334 @@ export function deriveSealHoverPreview(
   return { kind: "seal", method, fraction: safeFrac, explorationRows, confirmationRows };
 }
 
+const MISSING_FINDING_KINDS = new Set(["missing", "missing_word", "co_missing", "little_mcar"]);
+const PILEUP_FINDING_KINDS = new Set(["floor_ceiling", "zero_inflation", "zero_at_end", "end_code"]);
+const OUTLIER_FINDING_KINDS = new Set(["out_of_range", "extreme_values", "mcd", "isolation_forest"]);
+const DUPLICATE_FINDING_KINDS = new Set(["exact_duplicates", "repeated_configuration"]);
+const SPARSE_FINDING_KINDS = new Set(["sparse_levels", "rare_event"]);
+
+function normalizeSentence(text: string): string {
+  return text
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[.?!]+$/, "")
+    .toLowerCase();
+}
+
+/**
+ * Picks the first non-empty context/explanation line that is meaningfully different from the question,
+ * preventing the Decision Card from repeating the exact same sentence as both question and context.
+ */
+export function dedupeDecisionContext(
+  question: string | null | undefined,
+  ...candidates: (string | null | undefined)[]
+): string | null {
+  const normalizedQ = question ? normalizeSentence(question) : "";
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (!trimmed) continue;
+    const normalizedC = normalizeSentence(trimmed);
+    if (!normalizedC) continue;
+    if (normalizedQ && (normalizedC === normalizedQ || normalizedQ.includes(normalizedC))) {
+      continue;
+    }
+    return trimmed;
+  }
+  return null;
+}
+
+function extractBoundaryValue(
+  finding: FindingItem,
+  card: FindingCard | null,
+  previewColumnValues?: readonly (string | undefined)[],
+): { value: string | null; side: "lowest" | "highest" | "sentinel" } {
+  const stats = finding.statistics ?? {};
+  const numbers = card?.numbers ?? {};
+  const params = finding.params ?? {};
+  const observed = (card?.observed ?? "").toLowerCase();
+
+  const rawSide = String(stats.side ?? stats.end ?? numbers.side ?? "").toLowerCase();
+  const isHighest =
+    rawSide === "ceiling" ||
+    rawSide === "high" ||
+    rawSide === "max" ||
+    rawSide === "upper" ||
+    observed.includes("highest value") ||
+    observed.includes("ceiling");
+
+  const directCandidates = [
+    stats.value,
+    stats.boundary,
+    stats.end_value,
+    isHighest ? stats.max : stats.min,
+    isHighest ? stats.ceiling : stats.floor,
+    numbers.value,
+    numbers.boundary,
+    isHighest ? numbers.max : numbers.min,
+    isHighest ? numbers.ceiling : numbers.floor,
+    isHighest ? numbers.highest : numbers.lowest,
+    params.value,
+  ];
+  for (const candidate of directCandidates) {
+    if (typeof candidate === "number" && Number.isFinite(candidate)) {
+      return {
+        value: String(candidate),
+        side: finding.kind === "end_code" ? "sentinel" : isHighest ? "highest" : "lowest",
+      };
+    }
+    if (typeof candidate === "string" && candidate.trim()) {
+      return {
+        value: candidate.trim(),
+        side: finding.kind === "end_code" ? "sentinel" : isHighest ? "highest" : "lowest",
+      };
+    }
+  }
+
+  if (finding.kind === "zero_inflation" || finding.kind === "zero_at_end") {
+    return { value: "0", side: "lowest" };
+  }
+
+  if (finding.kind === "floor_ceiling" && previewColumnValues && previewColumnValues.length > 0) {
+    const nums = previewColumnValues
+      .filter((v): v is string => !isBlankCell(v))
+      .map((v) => Number(v))
+      .filter((n) => Number.isFinite(n));
+    if (nums.length > 0) {
+      const val = isHighest ? Math.max(...nums) : Math.min(...nums);
+      return { value: String(val), side: isHighest ? "highest" : "lowest" };
+    }
+  }
+
+  return {
+    value: null,
+    side: finding.kind === "end_code" ? "sentinel" : isHighest ? "highest" : "lowest",
+  };
+}
+
+export interface FindingClassificationOptionCopy {
+  status: FindingStatus;
+  label: string;
+  consequence: string;
+  reason: string;
+}
+
+export interface FindingDecisionCopy {
+  question: string;
+  context: string | null;
+  options: [FindingClassificationOptionCopy, FindingClassificationOptionCopy, FindingClassificationOptionCopy];
+}
+
+/**
+ * Derives non-duplicated question, context, and finding-kind-appropriate classification options
+ * for Phase 05 Diagnose cards when a finding has no explicit backend question string.
+ */
+export function deriveFindingDecisionCopy(input: {
+  finding: FindingItem;
+  card: FindingCard | null;
+  previewColumnValues?: readonly (string | undefined)[];
+}): FindingDecisionCopy {
+  const { finding, card, previewColumnValues } = input;
+  const col = finding.columns[0] ?? null;
+  const kind = finding.kind;
+  const kindLabel = formatFindingKind(kind);
+
+  const observedTrimmed = card?.observed?.trim() ?? "";
+  const explicitQuestion = observedTrimmed.endsWith("?") ? observedTrimmed : null;
+
+  let question = explicitQuestion ?? "";
+  if (!question) {
+    if (PILEUP_FINDING_KINDS.has(kind)) {
+      const { value, side } = extractBoundaryValue(finding, card, previewColumnValues);
+      if (col && value !== null) {
+        question = `Is a value of ${value} in ${col} real, or a placeholder?`;
+      } else if (col && side === "highest") {
+        question = `Are the values piled up at the highest end of ${col} real, or a cap?`;
+      } else if (col) {
+        question = `Are the values piled up at the lowest end of ${col} real, or a placeholder?`;
+      } else {
+        question = "Are these repeated boundary values real, or placeholders?";
+      }
+    } else if (kind === "missing_word") {
+      question = col
+        ? `Are the placeholder words in ${col} missing values, or real categories?`
+        : "Are these placeholder words missing values, or real categories?";
+    } else if (MISSING_FINDING_KINDS.has(kind)) {
+      question = col
+        ? `Why are values missing in ${col}?`
+        : "Are these missing values data errors, or meaningful gaps?";
+    } else if (OUTLIER_FINDING_KINDS.has(kind)) {
+      question = col
+        ? `Are the extreme values in ${col} data errors, or real observations?`
+        : "Are these extreme rows data errors, or real observations?";
+    } else if (DUPLICATE_FINDING_KINDS.has(kind)) {
+      question = "Are these duplicate rows recording errors, or valid repeated entries?";
+    } else if (kind === "mixed_types") {
+      question = col
+        ? `Should mixed values in ${col} be standardized, or kept as recorded?`
+        : "Should these mixed values be standardized, or kept as recorded?";
+    } else if (kind === "rounding") {
+      question = col
+        ? `Is the digit rounding in ${col} a recording artifact, or expected?`
+        : "Is this digit rounding a recording artifact, or expected?";
+    } else if (SPARSE_FINDING_KINDS.has(kind)) {
+      question = col
+        ? `Are the rare values in ${col} errors, or real categories?`
+        : "Are these rare values errors, or real categories?";
+    } else {
+      question = col
+        ? `Is the ${kindLabel.toLowerCase()} in ${col} a data error, or a real pattern?`
+        : `Is this ${kindLabel.toLowerCase()} a data error, or a real pattern?`;
+    }
+  }
+
+  const context = dedupeDecisionContext(
+    question,
+    explicitQuestion ? null : card?.observed,
+    card?.explanation.short,
+    "Only you know how the data was collected. Your answer decides what Treat does.",
+  );
+
+  let options: [FindingClassificationOptionCopy, FindingClassificationOptionCopy, FindingClassificationOptionCopy];
+  if (MISSING_FINDING_KINDS.has(kind)) {
+    options = [
+      {
+        status: "error",
+        label: "An error",
+        consequence: "fix it in Treat",
+        reason: "Classified as data error from the sheet review.",
+      },
+      {
+        status: "signal",
+        label: "It means something",
+        consequence: "keep the gap as a signal",
+        reason: "Classified as meaningful missingness from the sheet review.",
+      },
+      {
+        status: "unknown",
+        label: "Not sure",
+        consequence: "record a limitation",
+        reason: "Origin unknown; keep on record as a limitation.",
+      },
+    ];
+  } else if (PILEUP_FINDING_KINDS.has(kind)) {
+    options = [
+      {
+        status: "error",
+        label: "An error",
+        consequence: "fix it in Treat",
+        reason: "Classified boundary pile-up as placeholder/error from the sheet review.",
+      },
+      {
+        status: "signal",
+        label: "Real values",
+        consequence: "keep them",
+        reason: "Classified boundary values as real observations from the sheet review.",
+      },
+      {
+        status: "unknown",
+        label: "Not sure",
+        consequence: "record a limitation",
+        reason: "Origin unknown; keep on record as a limitation.",
+      },
+    ];
+  } else if (OUTLIER_FINDING_KINDS.has(kind)) {
+    options = [
+      {
+        status: "error",
+        label: "An error",
+        consequence: "fix or clip in Treat",
+        reason: "Classified extreme values as data errors from the sheet review.",
+      },
+      {
+        status: "signal",
+        label: "Real values",
+        consequence: "keep them",
+        reason: "Classified extreme values as real observations from the sheet review.",
+      },
+      {
+        status: "unknown",
+        label: "Not sure",
+        consequence: "record a limitation",
+        reason: "Origin unknown; keep on record as a limitation.",
+      },
+    ];
+  } else if (DUPLICATE_FINDING_KINDS.has(kind)) {
+    options = [
+      {
+        status: "error",
+        label: "An error",
+        consequence: "deduplicate in Treat",
+        reason: "Classified duplicates as recording errors from the sheet review.",
+      },
+      {
+        status: "signal",
+        label: "Real repeats",
+        consequence: "keep all rows",
+        reason: "Classified repeated rows as valid entries from the sheet review.",
+      },
+      {
+        status: "unknown",
+        label: "Not sure",
+        consequence: "record a limitation",
+        reason: "Origin unknown; keep on record as a limitation.",
+      },
+    ];
+  } else if (SPARSE_FINDING_KINDS.has(kind)) {
+    options = [
+      {
+        status: "error",
+        label: "An error",
+        consequence: "fix it in Treat",
+        reason: "Classified rare values as errors from the sheet review.",
+      },
+      {
+        status: "signal",
+        label: "Real categories",
+        consequence: "keep them",
+        reason: "Classified rare categories as real from the sheet review.",
+      },
+      {
+        status: "unknown",
+        label: "Not sure",
+        consequence: "record a limitation",
+        reason: "Origin unknown; keep on record as a limitation.",
+      },
+    ];
+  } else {
+    options = [
+      {
+        status: "error",
+        label: "An error",
+        consequence: "fix it in Treat",
+        reason: "Classified as data error from the sheet review.",
+      },
+      {
+        status: "signal",
+        label: "Real pattern",
+        consequence: "keep as is",
+        reason: "Classified as real signal from the sheet review.",
+      },
+      {
+        status: "unknown",
+        label: "Not sure",
+        consequence: "record a limitation",
+        reason: "Origin unknown; keep on record as a limitation.",
+      },
+    ];
+  }
+
+  return { question, context, options };
+}
+
 /** Derives a Diagnose hover preview for a column & classification choice. */
 export function deriveDiagnoseHoverPreview(
   column: string,
   classification: FindingStatus,
+  findingKind?: string | null,
 ): Extract<SheetHoverPreview, { kind: "diagnose" }> {
-  const cellPreviewText = classification === "error" ? "fix" : classification === "signal" ? "Missing" : null;
+  const isMissingKind = !findingKind || MISSING_FINDING_KINDS.has(findingKind);
+  const cellPreviewText =
+    classification === "error" ? "fix" : classification === "signal" && isMissingKind ? "Missing" : null;
   return { kind: "diagnose", column, classification, cellPreviewText };
 }
 
@@ -231,11 +555,18 @@ export function deriveHoverPreviewFromAskOption(input: {
   }
 
   // Diagnose options on a target column
-  if (input.targetColumn && (input.phase === "diagnose" || /error|signal|limitation|fix it|not sure/.test(text))) {
-    if (/\berror\b|fix in treat|fix it/.test(text)) {
+  if (
+    input.targetColumn &&
+    (input.phase === "diagnose" ||
+      /error|signal|limitation|fix it|not sure|placeholder|real value|keep them/.test(text))
+  ) {
+    if (/\berror\b|fix in treat|fix it|placeholder/.test(text)) {
       return deriveDiagnoseHoverPreview(input.targetColumn, "error");
     }
-    if (/\bsignal\b|means something|keep.*category|keep as/.test(text)) {
+    if (/real value|real observation|real pattern|keep them|keep as is|keep all/.test(text)) {
+      return deriveDiagnoseHoverPreview(input.targetColumn, "signal", "floor_ceiling");
+    }
+    if (/\bsignal\b|means something|keep.*gap|keep.*category|keep as/.test(text)) {
       return deriveDiagnoseHoverPreview(input.targetColumn, "signal");
     }
     if (/unknown|not sure|limitation/.test(text)) {
@@ -662,6 +993,26 @@ function findOddCellsFromFindings(
             oddCells.set(cellKey(r, col), "Zero inflation");
           }
         }
+      } else if (finding.kind === "floor_ceiling") {
+        const colValues = rows.map((r) => r[cIdx]);
+        const { value: boundaryVal, side } = extractBoundaryValue(finding, null, colValues);
+        if (boundaryVal !== null) {
+          const boundaryNum = Number(boundaryVal);
+          for (let r = 0; r < rows.length; r++) {
+            const raw = rows[r]?.[cIdx];
+            if (
+              !isBlankCell(raw) &&
+              (raw === boundaryVal || (Number.isFinite(boundaryNum) && Number(raw) === boundaryNum))
+            ) {
+              oddCells.set(
+                cellKey(r, col),
+                side === "highest"
+                  ? `Piled up at highest value (${boundaryVal})`
+                  : `Piled up at lowest value (${boundaryVal})`,
+              );
+            }
+          }
+        }
       }
     }
   }
@@ -966,13 +1317,17 @@ export function deriveSheetCells(input: DeriveSheetInput): {
       }
 
       if (oddNote) {
+        const hoverText =
+          input.hoverPreview?.kind === "diagnose" && input.hoverPreview.column === colName
+            ? input.hoverPreview.cellPreviewText
+            : null;
         return {
           column: colName,
-          displayValue: raw ?? "—",
+          displayValue: hoverText ?? raw ?? "—",
           tone: "odd",
           outlined: isFocused,
           numeric: typeInfo.numeric,
-          title: oddNote,
+          title: hoverText ? `Preview: ${hoverText}` : oddNote,
         };
       }
 
