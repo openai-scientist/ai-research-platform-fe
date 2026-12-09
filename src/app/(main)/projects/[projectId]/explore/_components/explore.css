@@ -32,7 +32,32 @@
 
 @media (prefers-reduced-motion: reduce) {
   .explore-workspace-enter,
-  .explore-message-enter {
+  .explore-message-enter,
+  .explore-working-bar::after {
     animation: none;
+  }
+}
+
+/* Indeterminate bottom progress bar on the floating composer while the agent is working. */
+.explore-working-bar {
+  overflow: hidden;
+}
+
+.explore-working-bar::after {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: var(--primary);
+  opacity: 0.55;
+  animation: explore-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes explore-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
   }
 }

@@ -31,6 +31,16 @@ export interface ResolvedThreadSource {
   source: ExploreSource | null;
 }
 
+export interface PendingExploreStep {
+  parentId: string | null;
+  question: string;
+}
+
+export interface ExploreLoadConfirmation {
+  id: string;
+  text: string;
+}
+
 export interface ExploreSourceGroup {
   datasetId: string;
   datasetName: string;

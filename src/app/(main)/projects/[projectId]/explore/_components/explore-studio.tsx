@@ -1,13 +1,11 @@
 "use client";
 
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { cn } from "cn";
-import { Lock, Sparkles, X } from "lucide-react";
+import { Lock } from "lucide-react";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,7 +15,6 @@ import {
   useExploreSessionQuery,
   useExploreSessionsQuery,
   useExploreSourcesQuery,
-  useExploreThreadQuery,
 } from "@/hooks/use-explore";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
@@ -37,31 +34,32 @@ import {
   type StudioErrorAction,
   type StudioInlineError,
 } from "../../workspaces/_components/data-studio/data-studio-errors";
-import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import { useCanWrite } from "../../workspaces/_components/use-can-write";
 import { ExploreComposer } from "./explore-composer";
-import { ExploreDataPanel } from "./explore-data-panel";
 import { type EntryChatTurn, ExploreEntryView } from "./explore-entry-view";
 import { ExploreHeader } from "./explore-header";
+import { ExploreLeftPane, type SessionThreadBlockData } from "./explore-left-pane";
 import {
   buildExploreStarterQuestions,
   buildFollowUpSuggestions,
   buildSessionExportPayload,
   buildThreadChain,
   deriveExploreComposerReason,
+  type ExploreLoadConfirmation,
   formatExploreContextLabel,
   formatLoadedConfirmation,
   isExploreAccessDenied,
+  type PendingExploreStep,
   resolveExploreLayoutState,
   resolveThreadSources,
   sessionExportFileName,
   sessionLabel,
   stepTitle,
+  type ThreadChainItem,
   toggleSourceSelection,
 } from "./explore-model";
-import { type ExploreLoadConfirmation, ExploreThreadRail, type PendingExploreStep } from "./explore-thread-rail";
-import { StepResult } from "./step-result";
-import { canFollowUpStep, resolveFollowUpStep } from "./thread-tree";
+import { ExploreViewerPane, type ViewerTabItem } from "./explore-viewer-pane";
+import { canFollowUpStep } from "./thread-tree";
 
 import "./explore.css";
 
@@ -106,13 +104,16 @@ export function ExploreStudioSkeleton() {
 }
 
 /**
- * Project Explore page styled after Microsoft Data Formulator:
- * - Slim top bar: `Explore / Analysis session · 17:19 9 Dec ▾` session switcher + Export
- * - Entry state (no data loaded): centred empty prompt + centred composer (Tab / suggestions / @ / paperclip)
- * - Loaded state (1–5 dataset versions): workspace slides in from the left (session tables with expandable columns +
- *   current result view with chart/encoding shelf/Code/PNG/CSV/table/explanation/rows_hidden), while the conversation
- *   and thread rail occupy the right column.
- * - ~500px mobile: full-width chat/thread rail; workspace opens as a left-side Sheet.
+ * Project Explore page structured after Microsoft Data Formulator (commit 5477f0e):
+ * - Slim top bar: `Explore / Analysis session · HH:mm D MMM ▾` session switcher + Export
+ * - Entry state (no data loaded): centred empty prompt + centred bottom composer with inline table previews
+ * - Loaded state (two-pane layout, smooth transition):
+ *   - LEFT pane (~half width): collapsible `WORKSPACE` tree (loaded tables + `+ Add more data`), vertically stacked
+ *     `THREAD - 1`, `THREAD - 2` blocks with left vertical guide lines, question text, 2–4 column chart thumbnail
+ *     grids, expandable full step/branch chain, inline `"The AI model is busy…"` status, and a wide floating composer
+ *     centred at the bottom with `"Agent is working… thinking…"` + red Stop button while running.
+ *   - RIGHT pane (~half width): closable viewer tabs for opened charts/results (`StepResult`) and source tables.
+ * - ~500px mobile: left pane full width; right viewer opens in a right-side Sheet.
  */
 export function ExploreStudio({
   project,
@@ -148,7 +149,7 @@ export function ExploreStudio({
     setDraftCreatedAt((current) => current || new Date().toISOString());
   }, []);
 
-  // Threads live inside the active session.
+  // Active target thread for the floating composer.
   const [creatingNewThread, setCreatingNewThread] = useState<boolean>(false);
   const [threadId, setThreadId] = useState<string | null>(null);
 
@@ -172,33 +173,78 @@ export function ExploreStudio({
   const currentSession =
     sessionDetailQuery.data?.session ?? sessionList.find((item) => item.id === activeSessionId) ?? null;
 
-  const sessionThreads = useMemo(() => {
+  // Order session threads chronologically so THREAD - 1 stays Thread 1 as new threads are added below it.
+  const orderedSessionThreads = useMemo(() => {
     if (!activeSessionId) return [];
-    return sessionDetailQuery.data?.threads ?? [];
+    const list = sessionDetailQuery.data?.threads ?? [];
+    return [...list].sort((a, b) => a.created_at.localeCompare(b.created_at));
   }, [activeSessionId, sessionDetailQuery.data?.threads]);
 
-  // Pick the most recent thread inside the active session unless creating a new thread.
+  // Fetch steps for every thread in the active session so all threads render stacked with real chart thumbnails.
+  const threadDetailQueries = useQueries({
+    queries: orderedSessionThreads.map((thread) => ({
+      queryKey: exploreKeys.thread(projectId, thread.id),
+      queryFn: async ({ signal }: { signal: AbortSignal }) =>
+        (await fetchExplore.getThread(projectId, thread.id, signal)).data,
+      enabled: canReadDatasets && Boolean(projectId && thread.id),
+      refetchOnWindowFocus: false as const,
+    })),
+  });
+
+  const threadBlocks = useMemo<SessionThreadBlockData[]>(() => {
+    return orderedSessionThreads.map((thread, idx) => {
+      const detail = threadDetailQueries[idx];
+      return {
+        thread: detail?.data?.thread ?? thread,
+        index: idx + 1,
+        steps: detail?.data?.steps ?? [],
+        loading: detail?.isPending ?? false,
+      };
+    });
+  }, [orderedSessionThreads, threadDetailQueries]);
+
+  // Default composer target thread to the latest thread in the session unless creating a new thread.
   useEffect(() => {
     if (!activeSessionId || creatingNewThread) return;
-    if (threadId === null && sessionThreads.length > 0) {
-      setThreadId(sessionThreads[0].id);
+    if (threadId === null && orderedSessionThreads.length > 0) {
+      setThreadId(orderedSessionThreads[orderedSessionThreads.length - 1].id);
     } else if (
       threadId !== null &&
       sessionDetailQuery.isSuccess &&
-      !sessionThreads.some((item) => item.id === threadId)
+      !orderedSessionThreads.some((item) => item.id === threadId)
     ) {
-      setThreadId(sessionThreads[0]?.id ?? null);
+      setThreadId(orderedSessionThreads[orderedSessionThreads.length - 1]?.id ?? null);
     }
-  }, [activeSessionId, creatingNewThread, sessionDetailQuery.isSuccess, sessionThreads, threadId]);
+  }, [activeSessionId, creatingNewThread, orderedSessionThreads, sessionDetailQuery.isSuccess, threadId]);
 
   const activeThreadId = creatingNewThread || !activeSessionId ? null : threadId;
-  const threadQuery = useExploreThreadQuery(projectId, activeThreadId, canReadDatasets);
-  const currentThread = threadQuery.data?.thread ?? sessionThreads.find((item) => item.id === activeThreadId) ?? null;
-  const steps = activeThreadId ? (threadQuery.data?.steps ?? []) : [];
+
+  const { stepsById, chainById, threadIdByStepId } = useMemo(() => {
+    const stepMap = new Map<string, ExploreStep>();
+    const chainMap = new Map<string, ThreadChainItem>();
+    const ownerMap = new Map<string, string>();
+    for (const block of threadBlocks) {
+      const chain = buildThreadChain(block.steps);
+      for (const item of chain) {
+        stepMap.set(item.step.id, item.step);
+        chainMap.set(item.step.id, item);
+        ownerMap.set(item.step.id, block.thread.id);
+      }
+    }
+    return { stepsById: stepMap, chainById: chainMap, threadIdByStepId: ownerMap };
+  }, [threadBlocks]);
+
+  const activeThreadBlock = threadBlocks.find((block) => block.thread.id === activeThreadId) ?? null;
+  const activeThreadSteps = activeThreadBlock?.steps ?? [];
 
   const datasetAccessDenied = isExploreAccessDenied({
     canReadRawDatasets: access.context?.permissions.can_read_raw_datasets,
-    errors: [sourcesQuery.error, sessionsQuery.error, sessionDetailQuery.error, threadQuery.error],
+    errors: [
+      sourcesQuery.error,
+      sessionsQuery.error,
+      sessionDetailQuery.error,
+      ...threadDetailQueries.map((query) => query.error),
+    ],
   });
 
   // Active dataset_version_ids belong to the session (or draft when creating a new session).
@@ -276,8 +322,6 @@ export function ExploreStudio({
     return map;
   }, [activeVersionIds, latestColumnsByVersion, olderColumnsByVersion]);
 
-  const columnsLoading = datasetsQuery.isPending || olderVersionQueries.some((query) => query.isPending);
-
   const resolvedSources = useMemo(() => resolveThreadSources(activeVersionIds, sources), [activeVersionIds, sources]);
   const activeSources = useMemo(
     () => resolvedSources.flatMap((entry) => (entry.source ? [entry.source] : [])),
@@ -306,16 +350,18 @@ export function ExploreStudio({
     return list;
   }, [starterInputs]);
 
-  // Step selection, tabs, entry conversation turns, and mobile workspace Sheet
+  // Right-pane closable tabs (steps + source tables), follow-up context, pending ask, and mobile Sheet
+  const [viewerTabs, setViewerTabs] = useState<ViewerTabItem[]>([]);
+  const [activeTab, setActiveTab] = useState<ViewerTabItem | null>(null);
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
-  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
   const [followHidden, setFollowHidden] = useState(false);
   const [ideasOpen, setIdeasOpen] = useState(false);
   const [pending, setPending] = useState<PendingExploreStep | null>(null);
+  const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyVersionId, setBusyVersionId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [mobileWorkspaceOpen, setMobileWorkspaceOpen] = useState(false);
+  const [mobileViewerOpen, setMobileViewerOpen] = useState(false);
   const [entryTurns, setEntryTurns] = useState<EntryChatTurn[]>([]);
   const [loadConfirmations, setLoadConfirmations] = useState<ExploreLoadConfirmation[]>([]);
   const [askError, setAskError] = useState<StudioInlineError | null>(null);
@@ -331,81 +377,114 @@ export function ExploreStudio({
 
   useEffect(() => {
     if (!hasLoadedData) {
-      setMobileWorkspaceOpen(false);
+      setMobileViewerOpen(false);
     }
   }, [hasLoadedData]);
 
-  // Auto-select latest answered step when opening an existing thread with steps.
-  const prevLoadedThreadRef = useRef<string | null>(null);
+  // Auto-open the latest answered step in the right viewer once when loading an existing session.
+  const autoOpenedSessionRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!activeThreadId || !threadQuery.isSuccess) return;
-    if (prevLoadedThreadRef.current === activeThreadId) return;
-    prevLoadedThreadRef.current = activeThreadId;
-    const latestOk = [...steps].reverse().find((step) => canFollowUpStep(step)) ?? null;
-    if (latestOk) {
-      setSelectedStepId(latestOk.id);
-      setOpenTabIds([latestOk.id]);
-      setFollowHidden(false);
-    } else {
-      setSelectedStepId(null);
-      setOpenTabIds([]);
+    if (!activeSessionId || autoOpenedSessionRef.current === activeSessionId) return;
+    const allLoaded = threadBlocks.length > 0 && threadBlocks.every((block) => !block.loading);
+    if (!allLoaded) return;
+
+    let latestOk: { step: ExploreStep; threadId: string } | null = null;
+    for (const block of threadBlocks) {
+      for (const step of block.steps) {
+        if (!canFollowUpStep(step)) continue;
+        if (!latestOk || step.created_at.localeCompare(latestOk.step.created_at) >= 0) {
+          latestOk = { step, threadId: block.thread.id };
+        }
+      }
     }
-  }, [activeThreadId, steps, threadQuery.isSuccess]);
+    autoOpenedSessionRef.current = activeSessionId;
+    if (latestOk) {
+      const tab: ViewerTabItem = { kind: "step", id: latestOk.step.id, threadId: latestOk.threadId };
+      setViewerTabs([tab]);
+      setActiveTab(tab);
+      setSelectedStepId(latestOk.step.id);
+      setThreadId(latestOk.threadId);
+    }
+  }, [activeSessionId, threadBlocks]);
 
-  const chainItems = useMemo(() => buildThreadChain(steps), [steps]);
-  const chainById = useMemo(() => new Map(chainItems.map((item) => [item.step.id, item])), [chainItems]);
-
-  const selectedStep = useMemo(() => resolveFollowUpStep(steps, selectedStepId), [steps, selectedStepId]);
+  const selectedStep = useMemo(() => {
+    if (!selectedStepId) return null;
+    const found = stepsById.get(selectedStepId) ?? null;
+    return canFollowUpStep(found) ? found : null;
+  }, [selectedStepId, stepsById]);
   const selectedChainItem = selectedStep ? (chainById.get(selectedStep.id) ?? null) : null;
 
-  const resetThreadSelection = useCallback((nextThreadId: string | null, startNewThread = false) => {
-    setCreatingNewThread(startNewThread);
-    setThreadId(nextThreadId);
+  const resetSessionView = useCallback((nextSessionId: string | null, startNewSession = false) => {
+    setCreatingNewSession(startNewSession);
+    setSessionId(nextSessionId);
+    setCreatingNewThread(false);
+    setThreadId(null);
+    setViewerTabs([]);
+    setActiveTab(null);
     setSelectedStepId(null);
-    setOpenTabIds([]);
     setFollowHidden(false);
     setIdeasOpen(false);
     setAskError(null);
-    prevLoadedThreadRef.current = null;
-  }, []);
-
-  const resetSessionView = useCallback(
-    (nextSessionId: string | null, startNewSession = false) => {
-      setCreatingNewSession(startNewSession);
-      setSessionId(nextSessionId);
-      setEntryTurns([]);
-      setLoadConfirmations([]);
-      if (startNewSession) {
-        setDraftVersionIds([]);
-        setDraftCreatedAt(new Date().toISOString());
-      }
-      resetThreadSelection(null, false);
-    },
-    [resetThreadSelection],
-  );
-
-  const openStep = useCallback((step: ExploreStep) => {
-    if (!canFollowUpStep(step)) return;
-    setSelectedStepId(step.id);
-    setFollowHidden(false);
-    setIdeasOpen(false);
-    setOpenTabIds((current) => (current.includes(step.id) ? current : [...current, step.id]));
-    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
-      setMobileWorkspaceOpen(true);
+    setEntryTurns([]);
+    setLoadConfirmations([]);
+    autoOpenedSessionRef.current = null;
+    if (startNewSession) {
+      setDraftVersionIds([]);
+      setDraftCreatedAt(new Date().toISOString());
     }
   }, []);
 
-  const closeTab = useCallback(
-    (stepId: string) => {
-      setOpenTabIds((current) => {
-        const next = current.filter((id) => id !== stepId);
-        if (selectedStepId === stepId) {
-          setSelectedStepId(next[next.length - 1] ?? null);
+  const openStepTab = useCallback((step: ExploreStep, ownerThreadId: string) => {
+    if (!canFollowUpStep(step)) return;
+    const nextTab: ViewerTabItem = { kind: "step", id: step.id, threadId: ownerThreadId };
+    setCreatingNewThread(false);
+    setThreadId(ownerThreadId);
+    setSelectedStepId(step.id);
+    setFollowHidden(false);
+    setIdeasOpen(false);
+    setActiveTab(nextTab);
+    setViewerTabs((current) =>
+      current.some((item) => item.kind === "step" && item.id === step.id) ? current : [...current, nextTab],
+    );
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+      setMobileViewerOpen(true);
+    }
+  }, []);
+
+  const openTableTab = useCallback((versionId: string) => {
+    const nextTab: ViewerTabItem = { kind: "table", id: versionId };
+    setActiveTab(nextTab);
+    setViewerTabs((current) =>
+      current.some((item) => item.kind === "table" && item.id === versionId) ? current : [...current, nextTab],
+    );
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+      setMobileViewerOpen(true);
+    }
+  }, []);
+
+  const selectViewerTab = useCallback((tab: ViewerTabItem) => {
+    setActiveTab(tab);
+    if (tab.kind === "step") {
+      setCreatingNewThread(false);
+      setThreadId(tab.threadId);
+      setSelectedStepId(tab.id);
+      setFollowHidden(false);
+    }
+  }, []);
+
+  const closeViewerTab = useCallback(
+    (tab: ViewerTabItem) => {
+      setViewerTabs((current) => {
+        const next = current.filter((item) => !(item.kind === tab.kind && item.id === tab.id));
+        if (activeTab?.kind === tab.kind && activeTab.id === tab.id) {
+          const fallback = next[next.length - 1] ?? null;
+          setActiveTab(fallback);
+          setSelectedStepId(fallback?.kind === "step" ? fallback.id : null);
         }
         return next;
       });
     },
-    [selectedStepId],
+    [activeTab],
   );
 
   // Pick a relevant datasetId for "Upload again" links if a DATASET_FILE_MISSING / PARENT_UNREADABLE error occurs.
@@ -517,6 +596,8 @@ export function ExploreStudio({
   const handleRemoveVersion = async (source: ExploreSource) => {
     if (!canAsk || !activeVersionIds.includes(source.version_id)) return;
     const nextIds = activeVersionIds.filter((id) => id !== source.version_id);
+    // Close open table tab for the removed version if any
+    closeViewerTab({ kind: "table", id: source.version_id });
     await updateSessionVersionIds(nextIds, { versionId: source.version_id });
   };
 
@@ -579,7 +660,7 @@ export function ExploreStudio({
     [appendEntryTurn],
   );
 
-  const ask = async (question: string, options?: { parentId?: string | null }) => {
+  const ask = async (question: string, options?: { parentId?: string | null; targetThreadId?: string | null }) => {
     const trimmed = question.trim();
     if (!trimmed || !canAsk || activeVersionIds.length === 0) return;
 
@@ -588,14 +669,19 @@ export function ExploreStudio({
     askAbortRef.current = controller;
 
     const parentId = options && "parentId" in options ? (options.parentId ?? null) : (selectedStep?.id ?? null);
+    const parentOwner = parentId ? (threadIdByStepId.get(parentId) ?? null) : null;
+    const requestedThreadId =
+      options && "targetThreadId" in options ? options.targetThreadId : (parentOwner ?? activeThreadId);
+
     setPending({ parentId, question: trimmed });
+    setPendingThreadId(requestedThreadId ?? null);
     setAskError(null);
     setFollowHidden(true);
     setIdeasOpen(false);
 
     try {
       let sid = activeSessionId;
-      let tid = activeThreadId;
+      let tid = requestedThreadId ?? null;
 
       if (!sid) {
         const createdSession = (
@@ -613,9 +699,9 @@ export function ExploreStudio({
         const createdThread = (await fetchExplore.createSessionThread(projectId, sid)).data;
         if (controller.signal.aborted) return;
         tid = createdThread.id;
-        prevLoadedThreadRef.current = tid;
         setCreatingNewThread(false);
         setThreadId(tid);
+        setPendingThreadId(tid);
       }
 
       const step = (
@@ -626,9 +712,7 @@ export function ExploreStudio({
       await invalidateExploreCaches(sid, tid);
 
       if (canFollowUpStep(step)) {
-        setSelectedStepId(step.id);
-        setOpenTabIds((current) => (current.includes(step.id) ? current : [...current, step.id]));
-        setFollowHidden(false);
+        openStepTab(step, tid);
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -641,12 +725,14 @@ export function ExploreStudio({
       );
     } finally {
       setPending(null);
+      setPendingThreadId(null);
     }
   };
 
   const stopAsk = () => {
     askAbortRef.current?.abort();
     setPending(null);
+    setPendingThreadId(null);
     void invalidateExploreCaches(activeSessionId, activeThreadId);
   };
 
@@ -693,8 +779,8 @@ export function ExploreStudio({
       projectId,
       session: currentSession,
       sources: activeSources,
-      activeThread: currentThread,
-      steps,
+      activeThread: activeThreadBlock?.thread ?? null,
+      steps: activeThreadSteps,
     });
     const fileName = sessionExportFileName(sessionLabel(currentSession));
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
@@ -711,6 +797,7 @@ export function ExploreStudio({
   const hasMultiSealedSelected = resolvedSources.some(
     (entry) => entry.source !== null && entry.source.sealed_in.length > 1,
   );
+  const hasBrokenSource = hasUnreadableSelected || hasMultiSealedSelected;
 
   const sourcesError = useMemo(
     () => (sourcesQuery.error ? describeStudioError(sourcesQuery.error, { phase: "ask", projectId }) : null),
@@ -734,7 +821,14 @@ export function ExploreStudio({
     formulatorUnavailable: askError?.code === "FORMULATOR_OFF",
   });
 
-  const contextLabel = formatExploreContextLabel(activeSources, selectedStep ? stepTitle(selectedStep) : null);
+  let targetThreadLabel: string | null = null;
+  if (activeThreadBlock) targetThreadLabel = `Thread - ${activeThreadBlock.index}`;
+  else if (creatingNewThread) targetThreadLabel = `Thread - ${threadBlocks.length + 1}`;
+
+  const baseContextLabel = formatExploreContextLabel(activeSources, selectedStep ? stepTitle(selectedStep) : null);
+  const contextLabel =
+    selectedStep && targetThreadLabel ? `${targetThreadLabel} · ${baseContextLabel}` : baseContextLabel;
+
   const starterQuestions = useMemo(() => buildExploreStarterQuestions(starterInputs), [starterInputs]);
   const followUpSuggestions = useMemo(
     () => (selectedStep ? buildFollowUpSuggestions(selectedStep, schemaColumns) : starterQuestions),
@@ -743,47 +837,7 @@ export function ExploreStudio({
   const showFollowUps =
     pending === null && canAsk && !loadedComposerReason && (selectedStep ? !followHidden : ideasOpen);
 
-  const openTabs = openTabIds.flatMap((id) => {
-    const item = chainById.get(id);
-    return item && canFollowUpStep(item.step) ? [item] : [];
-  });
-
-  const resultTabs = (
-    <div role="tablist" aria-label="Open results" className="flex min-w-0 items-center gap-1 overflow-x-auto">
-      {openTabs.map((item) => {
-        const active = item.step.id === selectedStep?.id;
-        return (
-          <div
-            key={item.step.id}
-            className={cn(
-              "inline-flex h-7 shrink-0 items-center gap-1 rounded-md pr-1 pl-2.5 text-xs transition-colors",
-              active
-                ? "bg-muted font-medium text-foreground"
-                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-            )}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => openStep(item.step)}
-              className="max-w-44 cursor-pointer truncate whitespace-nowrap text-left outline-none focus-visible:underline"
-            >
-              {item.title}
-            </button>
-            <button
-              type="button"
-              aria-label={`Close ${item.title}`}
-              onClick={() => closeTab(item.step.id)}
-              className="inline-flex size-4.5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-            >
-              <X className="size-3" />
-            </button>
-          </div>
-        );
-      })}
-    </div>
-  );
+  const focusedTableVersionId = activeTab?.kind === "table" ? activeTab.id : null;
 
   if (datasetAccessDenied) {
     return <ExploreAccessDenied />;
@@ -793,81 +847,28 @@ export function ExploreStudio({
     return <ExploreStudioSkeleton />;
   }
 
-  const workspaceContent: ReactNode = (
-    <div className="flex min-h-0 flex-1 flex-col bg-muted/25">
-      <ExploreDataPanel
-        projectId={projectId}
-        resolvedSources={resolvedSources}
-        columnsByVersion={columnsByVersion}
-        columnsLoading={columnsLoading}
-        canAsk={canAsk}
-        busy={busy || pending !== null}
-        hasActiveResult={Boolean(selectedStep && selectedChainItem)}
-        onManageData={() => setPickerOpen(true)}
-      />
-
-      {selectedStep && selectedChainItem ? (
-        <StepResult
-          key={selectedStep.id}
-          step={selectedStep}
-          stepNumber={selectedChainItem.number}
-          parentNumber={selectedChainItem.parentNumber}
-          tabs={resultTabs}
-          schemaColumns={schemaColumns}
-          canWrite={canAsk}
-          askDisabled={pending !== null || Boolean(loadedComposerReason)}
-          onAskSuggestion={(suggestion) => {
-            setMobileWorkspaceOpen(false);
-            void ask(suggestion, { parentId: selectedStep.id });
-          }}
-        />
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background">
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-5 py-8 sm:px-8">
-            {sourcesError && <StudioErrorAlert error={sourcesError} onAction={handleErrorAction} />}
-
-            <div className="flex flex-col gap-1.5">
-              <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 font-medium text-[11px] text-muted-foreground">
-                <Sparkles className="size-3" aria-hidden="true" />
-                Ready to explore
-              </span>
-              <h2 className="font-semibold text-foreground text-lg tracking-tight">Ask anything about your data</h2>
-              <p className="max-w-[58ch] text-muted-foreground text-xs leading-relaxed">
-                Answers are exploratory and stay outside every workflow. Sealed versions read only their exploration
-                rows and record each answer as a study look.
-              </p>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <h3 className="font-medium text-muted-foreground text-xs">Starter questions</h3>
-              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                {starterQuestions.map((question) => (
-                  <Button
-                    key={question}
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!canAsk || Boolean(loadedComposerReason) || pending !== null}
-                    onClick={() => {
-                      setMobileWorkspaceOpen(false);
-                      void ask(question, { parentId: null });
-                    }}
-                    className="h-auto justify-start whitespace-normal rounded-xl bg-card px-3.5 py-2 text-left font-normal text-xs leading-snug"
-                  >
-                    {question}
-                  </Button>
-                ))}
-              </div>
-              {!canAsk && (
-                <p className="text-muted-foreground text-xs">
-                  You have read-only access. Switch between threads to review saved results.
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+  const viewerPane = (
+    <ExploreViewerPane
+      projectId={projectId}
+      tabs={viewerTabs}
+      activeTab={activeTab}
+      stepsById={stepsById}
+      chainById={chainById}
+      sourcesByVersion={sourcesByVersion}
+      columnsByVersion={columnsByVersion}
+      schemaColumns={schemaColumns}
+      starterQuestions={starterQuestions}
+      sourcesError={sourcesError}
+      canAsk={canAsk}
+      askDisabled={pending !== null || Boolean(loadedComposerReason)}
+      onSelectTab={selectViewerTab}
+      onCloseTab={closeViewerTab}
+      onErrorAction={handleErrorAction}
+      onAskQuestion={(question, parentStepId) => {
+        setMobileViewerOpen(false);
+        void ask(question, { parentId: parentStepId });
+      }}
+    />
   );
 
   return (
@@ -880,7 +881,7 @@ export function ExploreStudio({
         sessions={sessionList}
         currentSession={currentSession}
         draftCreatedAt={draftCreatedAt}
-        tableCount={resolvedSources.length}
+        openTabCount={viewerTabs.length}
         hasLoadedData={hasLoadedData}
         canAsk={canAsk}
         busy={busy || pending !== null}
@@ -888,7 +889,7 @@ export function ExploreStudio({
         onNewSession={() => resetSessionView(null, true)}
         onRenameSession={handleRenameSession}
         onDeleteSession={handleDeleteSession}
-        onOpenMobileWorkspace={() => setMobileWorkspaceOpen(true)}
+        onOpenMobileViewer={() => setMobileViewerOpen(true)}
         onExportSession={hasLoadedData ? handleExportSession : undefined}
       />
 
@@ -944,40 +945,40 @@ export function ExploreStudio({
           }
         />
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Desktop: Workspace slides in from the left when the session has data */}
-          <main
-            aria-label="Explore workspace"
-            className="explore-workspace-enter hidden min-h-0 min-w-0 flex-1 flex-col lg:flex"
-          >
-            {workspaceContent}
-          </main>
-
-          {/* Desktop right column / Mobile full-width conversation & thread rail */}
-          <ExploreThreadRail
+        <div className="explore-workspace-enter flex min-h-0 flex-1 overflow-hidden">
+          {/* LEFT PANE (~half width desktop, full width mobile): WORKSPACE tree + stacked THREADS + floating composer */}
+          <ExploreLeftPane
             projectId={projectId}
             userId={userId}
             resolvedSources={resolvedSources}
-            threads={sessionThreads}
-            threadId={activeThreadId}
-            steps={steps}
-            loading={
-              sessionsQuery.isPending ||
-              (activeSessionId !== null && sessionDetailQuery.isPending) ||
-              (activeThreadId !== null && threadQuery.isPending)
-            }
-            canAsk={canAsk}
+            columnsByVersion={columnsByVersion}
+            focusedTableVersionId={focusedTableVersionId}
+            threads={threadBlocks}
+            activeThreadId={activeThreadId}
+            creatingNewThread={creatingNewThread}
             selectedStepId={selectedStep?.id ?? null}
             pending={pending}
-            busy={busy}
+            pendingThreadId={pendingThreadId}
             loadConfirmations={loadConfirmations}
-            onOpenAddData={() => {
-              setMobileWorkspaceOpen(false);
-              setPickerOpen(true);
+            canAsk={canAsk}
+            busy={busy}
+            hasBrokenSource={hasBrokenSource}
+            onOpenTableTab={openTableTab}
+            onAddMoreData={() => setPickerOpen(true)}
+            onRemoveVersion={handleRemoveVersion}
+            onTargetThread={(nextThreadId) => {
+              setCreatingNewThread(false);
+              setThreadId(nextThreadId);
+              if (selectedStepId && threadIdByStepId.get(selectedStepId) !== nextThreadId) {
+                setSelectedStepId(null);
+              }
             }}
-            onSelectSource={() => setSelectedStepId(null)}
-            onSelectThread={(nextId) => resetThreadSelection(nextId, false)}
-            onNewThread={() => resetThreadSelection(null, true)}
+            onNewThread={() => {
+              setCreatingNewThread(true);
+              setSelectedStepId(null);
+              setIdeasOpen(false);
+            }}
+            onSelectStep={openStepTab}
             onRenameThread={async (id, nextTitle) => {
               setBusy(true);
               try {
@@ -993,8 +994,14 @@ export function ExploreStudio({
               try {
                 await fetchExplore.deleteThread(projectId, id);
                 await invalidateExploreCaches(activeSessionId, null);
+                setViewerTabs((current) => current.filter((tab) => !(tab.kind === "step" && tab.threadId === id)));
+                if (activeTab?.kind === "step" && activeTab.threadId === id) {
+                  setActiveTab(null);
+                  setSelectedStepId(null);
+                }
                 if (id === activeThreadId) {
-                  resetThreadSelection(null, false);
+                  setThreadId(null);
+                  setCreatingNewThread(false);
                 }
               } catch (error) {
                 setAskError(describeStudioError(error, { phase: "ask", projectId, datasetId: errorDatasetId }));
@@ -1002,15 +1009,18 @@ export function ExploreStudio({
                 setBusy(false);
               }
             }}
-            onSelectStep={openStep}
-            onRetryStep={(failedStep) => void ask(failedStep.question, { parentId: failedStep.parent_step_id })}
-            onEditStep={(failedStep) => {
+            onRetryStep={(failedStep, ownerThreadId) =>
+              void ask(failedStep.question, { parentId: failedStep.parent_step_id, targetThreadId: ownerThreadId })
+            }
+            onEditStep={(failedStep, ownerThreadId) => {
+              setCreatingNewThread(false);
+              setThreadId(ownerThreadId);
               setSelectedStepId(failedStep.parent_step_id);
               setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: failedStep.question }));
             }}
             composer={
               <ExploreComposer
-                variant="rail"
+                variant="floating"
                 projectId={projectId}
                 contextLabel={contextLabel}
                 hasSelectedStep={Boolean(selectedStep)}
@@ -1039,7 +1049,15 @@ export function ExploreStudio({
                 onErrorAction={handleErrorAction}
                 onLoadVersion={canAsk ? handleLoadVersion : undefined}
                 onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
-                onNewThread={canAsk ? () => resetThreadSelection(null, true) : undefined}
+                onNewThread={
+                  canAsk
+                    ? () => {
+                        setCreatingNewThread(true);
+                        setSelectedStepId(null);
+                        setIdeasOpen(false);
+                      }
+                    : undefined
+                }
                 onIdeaClick={() => {
                   if (selectedStep) setFollowHidden((hidden) => !hidden);
                   else setIdeasOpen((open) => !open);
@@ -1049,19 +1067,22 @@ export function ExploreStudio({
               />
             }
           />
+
+          {/* RIGHT PANE (~half width desktop): Closable Tabs Viewer (Chart / Table / Code / Explanation) */}
+          <main aria-label="Explore viewer" className="hidden min-h-0 min-w-0 flex-1 flex-col bg-muted/20 lg:flex">
+            {viewerPane}
+          </main>
         </div>
       )}
 
-      {/* Mobile (~500px): Workspace opens as a Sheet from the left */}
-      <Sheet open={mobileWorkspaceOpen} onOpenChange={setMobileWorkspaceOpen}>
-        <SheetContent side="left" className="flex w-[min(92vw,36rem)] flex-col gap-0 p-0 sm:max-w-xl">
+      {/* Mobile (~500px): Right viewer opens as a Sheet */}
+      <Sheet open={mobileViewerOpen} onOpenChange={setMobileViewerOpen}>
+        <SheetContent side="right" className="flex w-[min(94vw,42rem)] flex-col gap-0 p-0 sm:max-w-2xl">
           <SheetHeader className="border-b px-4 py-3">
-            <SheetTitle className="text-sm">Workspace</SheetTitle>
-            <SheetDescription className="sr-only">
-              Loaded datasets and active result for the current analysis session.
-            </SheetDescription>
+            <SheetTitle className="text-sm">Viewer</SheetTitle>
+            <SheetDescription className="sr-only">Active result chart, table, and source data viewer.</SheetDescription>
           </SheetHeader>
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{workspaceContent}</div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{viewerPane}</div>
         </SheetContent>
       </Sheet>
     </section>

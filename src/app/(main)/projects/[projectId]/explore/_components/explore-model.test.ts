@@ -10,9 +10,9 @@ import { ApiError } from "@/types/api";
 import { describeStudioError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { availableChartKinds, chartEncodingChips, planChart, withChartKind } from "./ask-chart-spec";
 import { ExploreComposer } from "./explore-composer";
-import { ExploreDataPanel } from "./explore-data-panel";
 import { ExploreEntryView } from "./explore-entry-view";
 import { ExploreHeader } from "./explore-header";
+import { ExploreLeftPane } from "./explore-left-pane";
 import {
   applySourceMentionToDraft,
   buildExploreStarterQuestions,
@@ -53,8 +53,8 @@ import {
 } from "./explore-model";
 import { ExploreTablePickerList } from "./explore-source-picker";
 import { ExploreAccessDenied } from "./explore-studio";
-import { ExploreThreadRail } from "./explore-thread-rail";
 import { exploreUrl } from "./explore-url";
+import { ExploreViewerPane } from "./explore-viewer-pane";
 import { StepResult } from "./step-result";
 import { columnMark } from "./thread-tree";
 
@@ -622,63 +622,120 @@ describe("Explore UI rendering", () => {
     );
     expect(activeHtml).toContain("FORMULATOR_OFF");
     expect(activeHtml).toContain("Data Formulator has no model configured.");
+
+    const workingFloatingHtml = renderToStaticMarkup(
+      createElement(ExploreComposer, {
+        variant: "floating",
+        contextLabel: "UCI Wine · whole table",
+        hasSelectedStep: false,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
+        running: true,
+        reason: null,
+        error: null,
+        onClearContext: () => undefined,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(workingFloatingHtml).toContain("Agent is working…");
+    expect(workingFloatingHtml).toContain("thinking…");
+    expect(workingFloatingHtml).toContain('aria-label="Stop"');
   });
 
-  it("renders ExploreThreadRail with source list, result thumbnail card, and Add data button", () => {
+  it("renders ExploreLeftPane with WORKSPACE tree, stacked THREAD - 1/2 blocks, chart thumbnail grid, inline running state, and load confirmation", () => {
     const src = makeSource({
       version_id: "ver-1",
       dataset_name: "UCI Wine",
       version_label: "v2",
       rows: 178,
+      columns: 14,
       sealed_in: [{ workspace_id: "w1", workspace_name: "Wine Study" }],
     });
-    const step = makeStep("s1", null, {
+    const step1 = makeStep("s1", null, {
       question: "Average alcohol by class",
       tables: [
         { dataset_version_id: "ver-1", name: "UCI Wine", part: "exploration", rows_read: 142, with_outcome: true },
       ],
     });
+    const step2 = makeStep("s2", "s1", {
+      question: "Sort descending",
+    });
 
     const html = renderToStaticMarkup(
-      withQueryClient(ExploreThreadRail, {
+      withQueryClient(ExploreLeftPane, {
         projectId: "proj-1",
         userId: "u1",
         resolvedSources: [{ versionId: "ver-1", source: src }],
+        columnsByVersion: new Map([["ver-1", ["class", "alcohol"]]]),
+        focusedTableVersionId: null,
         threads: [
           {
-            id: "t1",
-            title: "Alcohol analysis",
-            created_at: "2026-12-09T10:00:00Z",
-            created_by: "u1",
-            step_count: 1,
-            last_step_at: "2026-12-09T10:01:00Z",
-            dataset_version_ids: ["ver-1"],
+            thread: {
+              id: "t1",
+              session_id: "sess-1",
+              title: "Alcohol analysis",
+              created_at: "2026-12-09T10:00:00Z",
+              created_by: "u1",
+              step_count: 2,
+              last_step_at: "2026-12-09T10:02:00Z",
+            },
+            index: 1,
+            steps: [step1, step2],
+            loading: false,
+          },
+          {
+            thread: {
+              id: "t2",
+              session_id: "sess-1",
+              title: "Thread 2",
+              created_at: "2026-12-09T10:05:00Z",
+              created_by: "u1",
+              step_count: 0,
+              last_step_at: null,
+            },
+            index: 2,
+            steps: [],
+            loading: false,
           },
         ],
-        threadId: "t1",
-        steps: [step],
-        loading: false,
-        canAsk: true,
+        activeThreadId: "t2",
+        creatingNewThread: false,
         selectedStepId: "s1",
-        pending: null,
+        pending: { parentId: null, question: "Compare flavanoids across classes" },
+        pendingThreadId: "t2",
+        loadConfirmations: [{ id: "c-1", text: "Loaded UCI Wine · 178 rows · 14 cols" }],
+        canAsk: true,
         busy: false,
-        onOpenAddData: () => undefined,
-        onSelectSource: () => undefined,
-        onSelectThread: () => undefined,
+        hasBrokenSource: false,
+        onOpenTableTab: () => undefined,
+        onAddMoreData: () => undefined,
+        onRemoveVersion: () => undefined,
+        onTargetThread: () => undefined,
         onNewThread: () => undefined,
+        onSelectStep: () => undefined,
         onRenameThread: async () => undefined,
         onDeleteThread: async () => undefined,
-        onSelectStep: () => undefined,
         onRetryStep: () => undefined,
+        onEditStep: () => undefined,
         composer: null,
       }),
     );
 
-    expect(html).toContain("Alcohol analysis");
+    expect(html).toContain("Workspace");
+    expect(html).toContain("Add more data");
     expect(html).toContain("UCI Wine");
-    expect(html).toContain("v2 · 178 rows · exploration part");
-    expect(html).toContain("Add data");
+    expect(html).toContain("Sealed in Wine Study");
+    expect(html).toContain("Loaded UCI Wine · 178 rows · 14 cols");
+    expect(html).toContain("Thread - 1");
+    expect(html).toContain("Alcohol analysis");
     expect(html).toContain("Average alcohol by class");
+    expect(html).toContain("Expand (2 steps)");
+    expect(html).toContain("Thread - 2");
+    expect(html).toContain("The AI model is busy…");
   });
 
   it("renders StepResult with explanation, encoding shelf, and rows_hidden notice", () => {
@@ -819,7 +876,7 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
         sessions: [session],
         currentSession: session,
         draftCreatedAt: "2026-12-09T17:19:00Z",
-        tableCount: 1,
+        openTabCount: 2,
         hasLoadedData: true,
         canAsk: true,
         busy: false,
@@ -827,13 +884,13 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
         onNewSession: () => undefined,
         onRenameSession: async () => undefined,
         onDeleteSession: async () => undefined,
-        onOpenMobileWorkspace: () => undefined,
+        onOpenMobileViewer: () => undefined,
         onExportSession: () => undefined,
       }),
     );
     expect(headerHtml).toContain("Explore");
     expect(headerHtml).toContain("Analysis session");
-    expect(headerHtml).toContain("Workspace");
+    expect(headerHtml).toContain("Viewer");
     expect(headerHtml).toContain("Export");
 
     const entryEmptyHtml = renderToStaticMarkup(
@@ -932,22 +989,58 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(chatTurnHtml).toContain("Broken CSV");
     expect(chatTurnHtml).toContain("Upload again");
 
-    const dataPanelHtml = renderToStaticMarkup(
-      createElement(ExploreDataPanel, {
+    const viewerStep = makeStep("s-view", null, { explanation: "Alcohol peaks in class 1." });
+    const viewerChain = buildThreadChain([viewerStep]);
+    const viewerHtml = renderToStaticMarkup(
+      withQueryClient(ExploreViewerPane, {
         projectId: "proj-1",
-        resolvedSources: [{ versionId: "v-1", source: chatSources[0] }],
+        tabs: [
+          { kind: "table", id: "v-1" },
+          { kind: "step", id: "s-view", threadId: "t-1" },
+        ],
+        activeTab: { kind: "step", id: "s-view", threadId: "t-1" },
+        stepsById: new Map([[viewerStep.id, viewerStep]]),
+        chainById: new Map([[viewerChain[0].step.id, viewerChain[0]]]),
+        sourcesByVersion: new Map([["v-1", chatSources[0]]]),
         columnsByVersion: new Map([["v-1", ["class", "alcohol", "malic_acid"]]]),
-        columnsLoading: false,
+        schemaColumns: [{ name: "class", type: "text" }],
+        starterQuestions: ["How many rows are in each class?"],
+        sourcesError: null,
         canAsk: true,
-        busy: false,
-        hasActiveResult: false,
-        onManageData: () => undefined,
+        askDisabled: false,
+        onSelectTab: () => undefined,
+        onCloseTab: () => undefined,
+        onErrorAction: () => undefined,
+        onAskQuestion: () => undefined,
       }),
     );
-    expect(dataPanelHtml).toContain("Session data");
-    expect(dataPanelHtml).toContain("1 table");
-    expect(dataPanelHtml).toContain("UCI Wine");
-    expect(dataPanelHtml).toContain("Sealed in Wine Study");
+    expect(viewerHtml).toContain("UCI Wine");
+    expect(viewerHtml).toContain("avg by cls");
+    expect(viewerHtml).toContain("Alcohol peaks in class 1.");
+
+    const sealedTableViewerHtml = renderToStaticMarkup(
+      withQueryClient(ExploreViewerPane, {
+        projectId: "proj-1",
+        tabs: [{ kind: "table", id: "v-1" }],
+        activeTab: { kind: "table", id: "v-1" },
+        stepsById: new Map(),
+        chainById: new Map(),
+        sourcesByVersion: new Map([["v-1", chatSources[0]]]),
+        columnsByVersion: new Map([["v-1", ["class", "alcohol", "malic_acid"]]]),
+        schemaColumns: [],
+        starterQuestions: [],
+        sourcesError: null,
+        canAsk: true,
+        askDisabled: false,
+        onSelectTab: () => undefined,
+        onCloseTab: () => undefined,
+        onErrorAction: () => undefined,
+        onAskQuestion: () => undefined,
+      }),
+    );
+    expect(sealedTableViewerHtml).toContain("Sealed in Wine Study");
+    expect(sealedTableViewerHtml).toContain("Columns (3)");
+    expect(sealedTableViewerHtml).toContain("malic_acid");
 
     // Inline table preview helpers: dimensions, confirmation line, initial version, limit, preview column type marks
     expect(formatTableDimensionsLine({ rows: 6607, columns: 20 })).toBe("6,607 rows · 20 cols");

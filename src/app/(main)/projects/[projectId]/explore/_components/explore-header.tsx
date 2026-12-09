@@ -3,7 +3,7 @@
 import { type FormEvent, useState } from "react";
 
 import { cn } from "cn";
-import { Check, ChevronDown, Download, PanelLeft, Pencil, SquarePen, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Download, PanelRight, Pencil, SquarePen, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -35,7 +35,7 @@ export interface ExploreHeaderProps {
   sessions: readonly ExploreSession[];
   currentSession: ExploreSession | null;
   draftCreatedAt: string;
-  tableCount: number;
+  openTabCount: number;
   hasLoadedData: boolean;
   canAsk: boolean;
   busy: boolean;
@@ -43,7 +43,7 @@ export interface ExploreHeaderProps {
   onNewSession: () => void;
   onRenameSession: (sessionId: string, title: string) => Promise<void>;
   onDeleteSession: (sessionId: string) => Promise<void>;
-  onOpenMobileWorkspace: () => void;
+  onOpenMobileViewer: () => void;
   onExportSession?: () => void;
 }
 
@@ -56,7 +56,7 @@ export function ExploreHeader({
   sessions,
   currentSession,
   draftCreatedAt,
-  tableCount,
+  openTabCount,
   hasLoadedData,
   canAsk,
   busy,
@@ -64,7 +64,7 @@ export function ExploreHeader({
   onNewSession,
   onRenameSession,
   onDeleteSession,
-  onOpenMobileWorkspace,
+  onOpenMobileViewer,
   onExportSession,
 }: ExploreHeaderProps) {
   const [renaming, setRenaming] = useState(false);
@@ -169,14 +169,14 @@ export function ExploreHeader({
               type="button"
               variant="outline"
               size="sm"
-              onClick={onOpenMobileWorkspace}
+              onClick={onOpenMobileViewer}
               className="h-7 gap-1.5 whitespace-nowrap px-2 text-xs lg:hidden"
             >
-              <PanelLeft data-icon="inline-start" />
-              <span>Workspace</span>
-              {tableCount > 0 && (
+              <PanelRight data-icon="inline-start" />
+              <span>Viewer</span>
+              {openTabCount > 0 && (
                 <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
-                  {tableCount}
+                  {openTabCount}
                 </Badge>
               )}
             </Button>
