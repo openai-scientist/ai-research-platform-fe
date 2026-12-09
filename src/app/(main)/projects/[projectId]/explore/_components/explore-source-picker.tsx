@@ -14,8 +14,10 @@ import {
   ChevronRight,
   Database,
   Lock,
+  Plug,
   Search,
   Table2,
+  Upload,
   X,
 } from "lucide-react";
 
@@ -530,6 +532,8 @@ export function ExploreTablePickerList({
   columnsByVersion,
   onLoadVersion,
   onRemoveVersion,
+  onUploadFile,
+  onImportFromConnection,
 }: {
   projectId: string;
   sources: readonly ExploreSource[];
@@ -545,6 +549,8 @@ export function ExploreTablePickerList({
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
+  onUploadFile?: () => void;
+  onImportFromConnection?: () => void;
 }) {
   const [internalQuery, setInternalQuery] = useState("");
   const effectiveQuery = filterQuery ?? internalQuery;
@@ -584,16 +590,33 @@ export function ExploreTablePickerList({
               <Database className="size-5 text-muted-foreground" aria-hidden="true" />
               <EmptyTitle className="text-sm">No platform datasets available</EmptyTitle>
               <EmptyDescription className="text-xs">
-                Upload or import a dataset to platform storage in the project library first, then return here to explore
-                it.
+                {canAsk && (onUploadFile || onImportFromConnection)
+                  ? "Upload a file or import from a data connection to add a dataset and load it here."
+                  : "Upload or import a dataset to platform storage in the project library first, then return here to explore it."}
               </EmptyDescription>
             </EmptyHeader>
-            <Button asChild size="sm" variant="outline">
-              <Link href={datasetsListHref(projectId)}>
-                Open Datasets
-                <ArrowUpRight data-icon="inline-end" />
-              </Link>
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {canAsk && onUploadFile && (
+                <Button type="button" size="sm" variant="outline" onClick={onUploadFile}>
+                  <Upload data-icon="inline-start" />
+                  Upload a file
+                </Button>
+              )}
+              {canAsk && onImportFromConnection && (
+                <Button type="button" size="sm" variant="outline" onClick={onImportFromConnection}>
+                  <Plug data-icon="inline-start" />
+                  Import from a connection
+                </Button>
+              )}
+              {(!canAsk || (!onUploadFile && !onImportFromConnection)) && (
+                <Button asChild size="sm" variant="outline">
+                  <Link href={datasetsListHref(projectId)}>
+                    Open Datasets
+                    <ArrowUpRight data-icon="inline-end" />
+                  </Link>
+                </Button>
+              )}
+            </div>
           </Empty>
         )}
 
@@ -625,6 +648,37 @@ export function ExploreTablePickerList({
                 onRemoveVersion={onRemoveVersion}
               />
             ))}
+          </div>
+        )}
+
+        {canAsk && sources.length > 0 && (onUploadFile ?? onImportFromConnection) && (
+          <div className="flex flex-wrap items-center gap-1.5 border-border/70 border-t pt-2">
+            {onUploadFile && (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={busy}
+                onClick={onUploadFile}
+                className="h-7 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
+              >
+                <Upload data-icon="inline-start" />
+                Upload a file
+              </Button>
+            )}
+            {onImportFromConnection && (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={busy}
+                onClick={onImportFromConnection}
+                className="h-7 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
+              >
+                <Plug data-icon="inline-start" />
+                Import from a connection
+              </Button>
+            )}
           </div>
         )}
 

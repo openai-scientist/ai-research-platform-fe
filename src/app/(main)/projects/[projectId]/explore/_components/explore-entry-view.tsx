@@ -3,7 +3,7 @@
 import { type ReactNode, useEffect, useRef } from "react";
 
 import { cn } from "cn";
-import { Database, HelpCircle, Table2 } from "lucide-react";
+import { Database, HelpCircle, Plug, Table2, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
@@ -11,6 +11,8 @@ import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import { ExploreAgentAvatar } from "./explore-agent-avatar";
+import type { ExploreIngestJob } from "./explore-ingest";
+import { ExploreIngestList } from "./explore-ingest-list";
 import { MAX_EXPLORE_SOURCES } from "./explore-model";
 import { ExploreTablePickerList } from "./explore-source-picker";
 
@@ -39,6 +41,7 @@ export function ExploreEntryView({
   loadedVersionIds = [],
   columnsByVersion,
   turns,
+  ingestJobs = [],
   canAsk,
   busyVersionId = null,
   busy = false,
@@ -46,6 +49,10 @@ export function ExploreEntryView({
   onShowDatasets,
   onCompareDatasets,
   onWhatCanIAsk,
+  onUploadFile,
+  onImportFromConnection,
+  onRetryIngest,
+  onDismissIngest,
   onLoadVersion,
   onRemoveVersion,
   sessionControls,
@@ -58,6 +65,7 @@ export function ExploreEntryView({
   loadedVersionIds?: readonly string[];
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   turns: readonly EntryChatTurn[];
+  ingestJobs?: readonly ExploreIngestJob[];
   canAsk: boolean;
   busyVersionId?: string | null;
   busy?: boolean;
@@ -65,6 +73,10 @@ export function ExploreEntryView({
   onShowDatasets: () => void;
   onCompareDatasets: () => void;
   onWhatCanIAsk: () => void;
+  onUploadFile?: () => void;
+  onImportFromConnection?: () => void;
+  onRetryIngest?: (job: ExploreIngestJob) => void;
+  onDismissIngest?: (jobId: string) => void;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
   sessionControls?: ReactNode;
@@ -74,12 +86,12 @@ export function ExploreEntryView({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && turns.length > 0) {
+    if (el && (turns.length > 0 || ingestJobs.length > 0)) {
       el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     }
-  }, [turns.length]);
+  }, [ingestJobs.length, turns.length]);
 
-  const hasTurns = turns.length > 0;
+  const hasActivity = turns.length > 0 || ingestJobs.length > 0;
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-background">
@@ -90,7 +102,7 @@ export function ExploreEntryView({
       )}
 
       <div ref={scrollRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-        {!hasTurns ? (
+        {!hasActivity ? (
           <div className="mx-auto flex w-full max-w-[620px] flex-1 flex-col items-center justify-center gap-5 px-4 pt-12 pb-10 text-center">
             {sourcesError && (
               <div className="w-full text-left">
@@ -104,7 +116,9 @@ export function ExploreEntryView({
               <div className="flex flex-col items-center gap-1">
                 <h1 className="font-semibold text-foreground text-lg tracking-tight">No data here yet</h1>
                 <p className="max-w-md text-muted-foreground text-sm leading-relaxed">
-                  Ask below to load a dataset from this project. It will appear here when it is ready.
+                  {canAsk
+                    ? "Ask below to load a dataset from this project, or drop a file here. It will appear here when it is ready."
+                    : "Ask below to load a dataset from this project. It will appear here when it is ready."}
                 </p>
               </div>
             </div>
@@ -130,6 +144,35 @@ export function ExploreEntryView({
                 <Table2 data-icon="inline-start" className="text-muted-foreground" />
                 <span>Compare two datasets side by side</span>
               </Button>
+
+              {canAsk && (onUploadFile ?? onImportFromConnection) && (
+                <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
+                  {onUploadFile && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={onUploadFile}
+                      className="h-auto w-full justify-start gap-2 whitespace-normal rounded-xl bg-card px-3.5 py-2.5 text-left font-normal text-foreground text-xs hover:bg-accent/50"
+                    >
+                      <Upload data-icon="inline-start" className="text-muted-foreground" />
+                      <span>Upload a file</span>
+                    </Button>
+                  )}
+                  {onImportFromConnection && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={onImportFromConnection}
+                      className="h-auto w-full justify-start gap-2 whitespace-normal rounded-xl bg-card px-3.5 py-2.5 text-left font-normal text-foreground text-xs hover:bg-accent/50"
+                    >
+                      <Plug data-icon="inline-start" className="text-muted-foreground" />
+                      <span>Import from a connection</span>
+                    </Button>
+                  )}
+                </div>
+              )}
 
               <button
                 type="button"
@@ -179,6 +222,8 @@ export function ExploreEntryView({
                         columnsByVersion={columnsByVersion}
                         onLoadVersion={onLoadVersion}
                         onRemoveVersion={onRemoveVersion}
+                        onUploadFile={canAsk ? onUploadFile : undefined}
+                        onImportFromConnection={canAsk ? onImportFromConnection : undefined}
                       />
                     ) : (
                       <div className="flex flex-col gap-2 pt-1 text-muted-foreground text-xs leading-relaxed">
@@ -208,6 +253,14 @@ export function ExploreEntryView({
                 </div>
               </div>
             ))}
+
+            {ingestJobs.length > 0 && (
+              <ExploreIngestList
+                jobs={ingestJobs}
+                onRetry={onRetryIngest ?? (() => undefined)}
+                onDismiss={onDismissIngest ?? (() => undefined)}
+              />
+            )}
           </div>
         )}
       </div>

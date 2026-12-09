@@ -5,6 +5,7 @@ import { getAuthenticatedUser } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 
 import { ExploreStudio } from "./_components/explore-studio";
+import { parseExploreBootstrapVersionId } from "./_components/explore-url";
 
 export default async function Page({
   params,
@@ -21,8 +22,7 @@ export default async function Page({
   if (!project) notFound();
   if (!getProjectAccess(project.my_role, project.status).canRead) redirect("/projects");
 
-  const rawVersion = query.version;
-  const initialVersionId = typeof rawVersion === "string" && rawVersion.trim().length > 0 ? rawVersion.trim() : null;
+  const initialVersionId = parseExploreBootstrapVersionId(query);
 
   return <ExploreStudio project={project} userId={user.id} initialVersionId={initialVersionId} />;
 }

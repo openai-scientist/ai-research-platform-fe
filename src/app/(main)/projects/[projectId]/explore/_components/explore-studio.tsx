@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { Lock } from "lucide-react";
+import { Upload } from "lucide-react";
+import { toast } from "sonner";
 
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import {
   exploreKeys,
@@ -16,8 +18,9 @@ import {
   useExploreSourcesQuery,
 } from "@/hooks/use-explore";
 import { useProjectAccess } from "@/hooks/use-project-access";
+import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
-import { fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import {
   type ExploreSession,
   type ExploreSessionDetail,
@@ -26,7 +29,11 @@ import {
   fetchExplore,
 } from "@/lib/api/services/fetch-explore";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
+import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
 
+import { DatasetConnectionImport } from "../../_components/dataset-connection-import";
+import { datasetNameFor } from "../../_components/dataset-upload";
+import { useWindowFileDrop } from "../../_components/use-window-file-drop";
 import { affectTheme } from "../../workspaces/_components/data-studio/affect-theme";
 import {
   describeStudioError,
@@ -34,8 +41,18 @@ import {
   type StudioInlineError,
 } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { useCanWrite } from "../../workspaces/_components/use-can-write";
+import { ExploreAccessDenied } from "./explore-access-denied";
 import { ExploreComposer } from "./explore-composer";
 import { type EntryChatTurn, ExploreEntryView } from "./explore-entry-view";
+import {
+  createConnectionIngestJob,
+  createUploadIngestJob,
+  type ExploreIngestEvent,
+  type ExploreIngestJob,
+  pollReadableExploreSource,
+  resolveIngestSessionCapacity,
+  transitionIngestJob,
+} from "./explore-ingest";
 import { ExploreLeftPane } from "./explore-left-pane";
 import {
   buildExploreStarterQuestions,
@@ -53,29 +70,13 @@ import {
   toggleSourceSelection,
 } from "./explore-model";
 import { ExploreSessionControls } from "./explore-session-controls";
+import { stripExploreBootstrapQuery } from "./explore-url";
 import { ExploreViewerPane, type ViewerTabItem } from "./explore-viewer-pane";
 import { canFollowUpStep } from "./thread-tree";
 
 import "./explore.css";
 
-export function ExploreAccessDenied() {
-  return (
-    <section
-      aria-label="Explore datasets"
-      className="-m-4 flex min-h-[34rem] min-w-0 flex-1 items-center justify-center bg-background p-6 md:-m-6 lg:h-[calc(100dvh-3rem)]"
-    >
-      <Empty className="max-w-md border bg-card">
-        <EmptyHeader>
-          <Lock className="size-8 text-muted-foreground" aria-hidden="true" />
-          <EmptyTitle>You do not have access to the datasets</EmptyTitle>
-          <EmptyDescription>
-            Project Explore reads the project&apos;s datasets, which are hidden from your current role.
-          </EmptyDescription>
-        </EmptyHeader>
-      </Empty>
-    </section>
-  );
-}
+export { ExploreAccessDenied };
 
 export function ExploreStudioSkeleton() {
   return (
@@ -290,16 +291,87 @@ export function ExploreStudio({
   const [mobileViewerOpen, setMobileViewerOpen] = useState(false);
   const [entryTurns, setEntryTurns] = useState<EntryChatTurn[]>([]);
   const [loadConfirmations, setLoadConfirmations] = useState<ExploreLoadConfirmation[]>([]);
+  const [ingestJobs, setIngestJobs] = useState<ExploreIngestJob[]>([]);
+  const [connectionImportOpen, setConnectionImportOpen] = useState(false);
+  const [connectionImportBusy, setConnectionImportBusy] = useState(false);
   const [askError, setAskError] = useState<StudioInlineError | null>(null);
   const [editRequest, setEditRequest] = useState<{ id: number; text: string } | null>(null);
   const askAbortRef = useRef<AbortController | null>(null);
+  const ingestAbortRef = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const turnSeqRef = useRef(0);
+  const activeSessionIdRef = useRef<string | null>(activeSessionId);
+  const activeVersionIdsRef = useRef<readonly string[]>(activeVersionIds);
+  const bootstrapVersionRef = useRef<string | null>(null);
+
+  activeSessionIdRef.current = activeSessionId;
+  activeVersionIdsRef.current = activeVersionIds;
+
+  const fileTypes = useDatasetFileTypes(projectId);
+  const fileAccept = datasetFileAccept(fileTypes.types);
+  const acceptedTypesLabel = describeDatasetFileTypes(fileTypes.types);
+  const canUploadFiles = canAsk && fileTypes.ready && fileTypes.types.length > 0;
 
   useEffect(() => {
+    const controller = new AbortController();
+    ingestAbortRef.current = controller;
     return () => {
       askAbortRef.current?.abort();
+      controller.abort();
     };
   }, []);
+
+  // One-shot ?load=<version_id> bootstrap: strip the query param immediately and create a new session with that version.
+  useEffect(() => {
+    if (!initialVersionId) return;
+    if (typeof window !== "undefined") {
+      const cleaned = stripExploreBootstrapQuery(window.location.href);
+      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (cleaned !== current) {
+        window.history.replaceState(window.history.state, "", cleaned);
+      }
+    }
+    if (!canAsk || !access.context || bootstrapVersionRef.current === initialVersionId) return;
+    bootstrapVersionRef.current = initialVersionId;
+
+    let cancelled = false;
+    void (async () => {
+      setBusy(true);
+      try {
+        const created = (await fetchExplore.createSession(projectId, { dataset_version_ids: [initialVersionId] })).data;
+        if (cancelled) return;
+        queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
+          created,
+          ...(prev ?? []).filter((s) => s.id !== created.id),
+        ]);
+        queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, created.id), {
+          session: created,
+          steps: [],
+        });
+        activeSessionIdRef.current = created.id;
+        activeVersionIdsRef.current = created.dataset_version_ids;
+        setCreatingNewSession(false);
+        setSessionId(created.id);
+        setDraftVersionIds([]);
+        await queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
+      } catch (error) {
+        if (cancelled) return;
+        setAskError(
+          describeStudioError(error, {
+            phase: "ask",
+            projectId,
+            datasetId: null,
+          }),
+        );
+      } finally {
+        if (!cancelled) setBusy(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [access.context, canAsk, initialVersionId, projectId, queryClient]);
 
   useEffect(() => {
     if (!hasLoadedData) {
@@ -341,6 +413,7 @@ export function ExploreStudio({
     setAskError(null);
     setEntryTurns([]);
     setLoadConfirmations([]);
+    setIngestJobs([]);
     autoOpenedSessionRef.current = null;
     if (startNewSession) {
       setDraftVersionIds([]);
@@ -530,6 +603,217 @@ export function ExploreStudio({
     closeViewerTab({ kind: "table", id: source.version_id });
     await updateSessionVersionIds(nextIds, { versionId: source.version_id });
   };
+
+  const dispatchIngestJob = useCallback((jobId: string, event: ExploreIngestEvent) => {
+    setIngestJobs((prev) => prev.map((job) => (job.id === jobId ? transitionIngestJob(job, event) : job)));
+  }, []);
+
+  const invalidateProjectDatasetCaches = useCallback(async () => {
+    await Promise.all(
+      [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all, exploreKeys.sources(projectId)].map(
+        (queryKey) => queryClient.invalidateQueries({ queryKey }),
+      ),
+    );
+  }, [projectId, queryClient]);
+
+  const attachIngestedSourceToSession = useCallback(
+    async (jobId: string, source: ExploreSource) => {
+      const capacity = resolveIngestSessionCapacity(activeVersionIdsRef.current, source.version_id);
+      if (capacity.kind === "limit_reached") {
+        dispatchIngestJob(jobId, { type: "LIMIT_REACHED", datasetName: source.dataset_name });
+        return;
+      }
+      if (capacity.kind === "already_loaded") {
+        dispatchIngestJob(jobId, { type: "LOAD_SUCCEEDED", source });
+        return;
+      }
+
+      dispatchIngestJob(jobId, { type: "VERSION_READY", source });
+      const currentSid = activeSessionIdRef.current;
+
+      if (!currentSid) {
+        const created = (await fetchExplore.createSession(projectId, { dataset_version_ids: capacity.nextVersionIds }))
+          .data;
+        queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
+          created,
+          ...(prev ?? []).filter((s) => s.id !== created.id),
+        ]);
+        queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, created.id), {
+          session: created,
+          steps: [],
+        });
+        activeSessionIdRef.current = created.id;
+        activeVersionIdsRef.current = created.dataset_version_ids;
+        setCreatingNewSession(false);
+        setSessionId(created.id);
+        setDraftVersionIds([]);
+        setEntryTurns([]);
+        dispatchIngestJob(jobId, { type: "LOAD_SUCCEEDED", source });
+        await invalidateExploreCaches(created.id);
+        return;
+      }
+
+      const updated = (
+        await fetchExplore.updateSession(projectId, currentSid, { dataset_version_ids: capacity.nextVersionIds })
+      ).data;
+      queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) =>
+        prev ? prev.map((s) => (s.id === updated.id ? updated : s)) : prev,
+      );
+      queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, currentSid), (prev) =>
+        prev ? { ...prev, session: updated } : prev,
+      );
+      activeVersionIdsRef.current = updated.dataset_version_ids;
+      setEntryTurns([]);
+      dispatchIngestJob(jobId, { type: "LOAD_SUCCEEDED", source });
+      await invalidateExploreCaches(currentSid);
+    },
+    [dispatchIngestJob, invalidateExploreCaches, projectId, queryClient],
+  );
+
+  const pollAndLoadIngestJob = useCallback(
+    async (jobId: string, target: { datasetId: string; versionId: string | null }) => {
+      const signal = ingestAbortRef.current?.signal;
+      try {
+        const result = await pollReadableExploreSource({
+          fetchSources: async (pollSignal) => {
+            const list = (await fetchExplore.listSources(projectId, pollSignal)).data;
+            queryClient.setQueryData<ExploreSource[]>(exploreKeys.sources(projectId), list);
+            return list;
+          },
+          datasetId: target.datasetId,
+          versionId: target.versionId,
+          signal,
+        });
+        if (result.kind === "aborted") return;
+        if (result.kind === "failed") {
+          dispatchIngestJob(jobId, { type: "FAILED", message: result.message });
+          return;
+        }
+        await attachIngestedSourceToSession(jobId, result.source);
+      } catch (error) {
+        if (signal?.aborted) return;
+        dispatchIngestJob(jobId, {
+          type: "FAILED",
+          message:
+            error instanceof Error && error.message ? error.message : "Could not load the dataset into this session.",
+        });
+      }
+    },
+    [attachIngestedSourceToSession, dispatchIngestJob, projectId, queryClient],
+  );
+
+  const runUploadIngestJob = useCallback(
+    async (job: ExploreIngestJob) => {
+      if (!job.file) return;
+      const signal = ingestAbortRef.current?.signal;
+      try {
+        const { data: dataset, meta } = await fetchDatasets.create(
+          projectId,
+          { name: job.datasetName, file: job.file },
+          (progress) => dispatchIngestJob(job.id, { type: "UPLOAD_PROGRESS", progress }),
+        );
+        if (signal?.aborted) return;
+        const versionId = meta.upload.version_id || dataset.latest_version?.id || null;
+        dispatchIngestJob(job.id, {
+          type: "UPLOAD_SUCCEEDED",
+          datasetId: dataset.id,
+          datasetName: dataset.name,
+          versionId,
+        });
+        await invalidateProjectDatasetCaches();
+        await pollAndLoadIngestJob(job.id, { datasetId: dataset.id, versionId });
+      } catch (error) {
+        if (signal?.aborted) return;
+        dispatchIngestJob(job.id, {
+          type: "FAILED",
+          message:
+            error instanceof Error && error.message ? error.message : "Unable to upload the dataset. Please try again.",
+        });
+      }
+    },
+    [dispatchIngestJob, invalidateProjectDatasetCaches, pollAndLoadIngestJob, projectId],
+  );
+
+  const handleFilesSelected = useCallback(
+    (files: FileList | null) => {
+      if (!canUploadFiles || !files?.length) return;
+      const accepted: ExploreIngestJob[] = [];
+      for (const file of Array.from(files)) {
+        const reason = datasetFileRejection(file, fileTypes.types);
+        if (reason) {
+          toast.error(reason, { description: file.name });
+          continue;
+        }
+        accepted.push(
+          createUploadIngestJob({
+            id: `ingest-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            file,
+            datasetName: datasetNameFor(file.name),
+          }),
+        );
+      }
+      if (accepted.length === 0) return;
+      setIngestJobs((prev) => [...prev, ...accepted]);
+      void (async () => {
+        for (const job of accepted) {
+          await runUploadIngestJob(job);
+        }
+      })();
+    },
+    [canUploadFiles, fileTypes.types, runUploadIngestJob],
+  );
+
+  const handleConnectionImportComplete = useCallback(
+    (dataset: DatasetItem) => {
+      const job = createConnectionIngestJob({
+        id: `ingest-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        datasetId: dataset.id,
+        datasetName: dataset.name,
+        versionId: dataset.latest_version?.id ?? null,
+      });
+      setIngestJobs((prev) => [...prev, job]);
+      void (async () => {
+        await invalidateProjectDatasetCaches();
+        await pollAndLoadIngestJob(job.id, {
+          datasetId: dataset.id,
+          versionId: dataset.latest_version?.id ?? null,
+        });
+      })();
+    },
+    [invalidateProjectDatasetCaches, pollAndLoadIngestJob],
+  );
+
+  const handleRetryIngest = useCallback(
+    (job: ExploreIngestJob) => {
+      const next = transitionIngestJob(job, { type: "RETRY" });
+      setIngestJobs((prev) => prev.map((item) => (item.id === job.id ? next : item)));
+      if (next.datasetId) {
+        void pollAndLoadIngestJob(next.id, { datasetId: next.datasetId, versionId: next.versionId });
+      } else {
+        void runUploadIngestJob(next);
+      }
+    },
+    [pollAndLoadIngestJob, runUploadIngestJob],
+  );
+
+  const handleDismissIngest = useCallback((jobId: string) => {
+    setIngestJobs((prev) => prev.filter((item) => item.id !== jobId));
+  }, []);
+
+  const openFilePicker = useCallback(() => {
+    if (!canUploadFiles) return;
+    fileInputRef.current?.click();
+  }, [canUploadFiles]);
+
+  const openConnectionImport = useCallback(() => {
+    if (!canAsk) return;
+    setConnectionImportOpen(true);
+  }, [canAsk]);
+
+  const draggingFiles = useWindowFileDrop({
+    enabled: canUploadFiles && !connectionImportBusy,
+    onDropFiles: handleFilesSelected,
+  });
 
   const appendEntryTurn = useCallback((turn: Omit<EntryChatTurn, "id">) => {
     turnSeqRef.current += 1;
@@ -784,8 +1068,25 @@ export function ExploreStudio({
     <section
       aria-label="Explore datasets"
       style={affectTheme}
-      className="-m-4 flex h-[calc(100dvh-3rem)] min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6"
+      className="relative -m-4 flex h-[calc(100dvh-3rem)] min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6"
     >
+      {canAsk && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept={fileAccept}
+          disabled={!canUploadFiles}
+          multiple
+          className="hidden"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(event) => {
+            handleFilesSelected(event.target.files);
+            event.target.value = "";
+          }}
+        />
+      )}
+
       {!hasLoadedData ? (
         <ExploreEntryView
           projectId={projectId}
@@ -795,6 +1096,7 @@ export function ExploreStudio({
           loadedVersionIds={activeVersionIds}
           columnsByVersion={columnsByVersion}
           turns={entryTurns}
+          ingestJobs={ingestJobs}
           canAsk={canAsk}
           busyVersionId={busyVersionId}
           busy={busy}
@@ -802,6 +1104,10 @@ export function ExploreStudio({
           onShowDatasets={handleShowDatasets}
           onCompareDatasets={handleCompareDatasets}
           onWhatCanIAsk={handleWhatCanIAsk}
+          onUploadFile={canUploadFiles ? openFilePicker : undefined}
+          onImportFromConnection={canAsk ? openConnectionImport : undefined}
+          onRetryIngest={handleRetryIngest}
+          onDismissIngest={handleDismissIngest}
           onLoadVersion={handleLoadVersion}
           onRemoveVersion={handleRemoveVersion}
           sessionControls={sessionControls}
@@ -831,6 +1137,8 @@ export function ExploreStudio({
               onErrorAction={handleErrorAction}
               onLoadVersion={canAsk ? handleLoadVersion : undefined}
               onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
+              onUploadFile={canUploadFiles ? openFilePicker : undefined}
+              onImportFromConnection={canAsk ? openConnectionImport : undefined}
               onTabPrompt={handleTabPrompt}
               onIdeaClick={handleWhatCanIAsk}
               onSubmit={handleEntrySubmit}
@@ -851,6 +1159,7 @@ export function ExploreStudio({
             selectedStepId={selectedStep?.id ?? null}
             pending={pending}
             loadConfirmations={loadConfirmations}
+            ingestJobs={ingestJobs}
             starterQuestions={starterQuestions}
             canAsk={canAsk}
             busy={busy}
@@ -867,6 +1176,8 @@ export function ExploreStudio({
               setSelectedStepId(failedStep.parent_step_id);
               setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: failedStep.question }));
             }}
+            onRetryIngest={handleRetryIngest}
+            onDismissIngest={handleDismissIngest}
             openTabCount={viewerTabs.length}
             onOpenMobileViewer={() => setMobileViewerOpen(true)}
             sessionControls={sessionControls}
@@ -901,6 +1212,8 @@ export function ExploreStudio({
                 onErrorAction={handleErrorAction}
                 onLoadVersion={canAsk ? handleLoadVersion : undefined}
                 onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
+                onUploadFile={canUploadFiles ? openFilePicker : undefined}
+                onImportFromConnection={canAsk ? openConnectionImport : undefined}
                 onIdeaClick={() => {
                   if (selectedStep) setFollowHidden((hidden) => !hidden);
                   else setIdeasOpen((open) => !open);
@@ -915,6 +1228,36 @@ export function ExploreStudio({
             {viewerPane}
           </main>
         </div>
+      )}
+
+      {canUploadFiles && draggingFiles && (
+        <Empty
+          className="pointer-events-none absolute inset-0 z-40 rounded-none border-2 border-primary bg-background/95"
+          role="status"
+        >
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Upload />
+            </EmptyMedia>
+            <EmptyTitle>Drop to add to this project and load it here</EmptyTitle>
+            <EmptyDescription>{acceptedTypesLabel} files · Up to 50 MiB per file.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+
+      {canAsk && (
+        <DatasetConnectionImport
+          project={project}
+          userId={userId}
+          canWrite={canAsk}
+          picking={connectionImportOpen}
+          onPickingChange={setConnectionImportOpen}
+          onBusyChange={setConnectionImportBusy}
+          backLabel="Explore"
+          returnPage="explore"
+          inlineConnect
+          onComplete={handleConnectionImportComplete}
+        />
       )}
 
       <Sheet open={mobileViewerOpen} onOpenChange={setMobileViewerOpen}>

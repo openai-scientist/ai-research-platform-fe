@@ -1,15 +1,24 @@
 "use client";
 
+import Link from "next/link";
+
 import { cn } from "cn";
-import { Download } from "lucide-react";
+import { ChartColumnBig, Download, MoreHorizontal } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDatasetVersionUsageQuery, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 
+import { resolveVersionExploreAction } from "../explore/_components/explore-url";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { formatSize, timeAgo } from "./dataset-format";
 import { VersionHash, VersionRuns, VersionUploader } from "./dataset-version-integrity";
@@ -46,6 +55,8 @@ export function DatasetHistory({
   open,
   onOpenChange,
   viewingId,
+  exploreSources,
+  canReadDatasets = true,
   onView,
 }: {
   dataset: DatasetItem;
@@ -53,6 +64,8 @@ export function DatasetHistory({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   viewingId: string | undefined;
+  exploreSources?: readonly ExploreSource[];
+  canReadDatasets?: boolean;
   onView: (version: DatasetVersionItem) => void;
 }) {
   const query = useInfiniteDatasetVersions(projectId, dataset.id, { enabled: open });
@@ -91,6 +104,12 @@ export function DatasetHistory({
               const latest = version.id === latestId;
               const delta = changes(version, versions[index + 1]);
               const last = index === versions.length - 1;
+              const versionExplore = resolveVersionExploreAction({
+                projectId,
+                version,
+                sources: exploreSources,
+                canReadDatasets,
+              });
               return (
                 <li key={version.id} className="relative">
                   {/* The timeline rail joins each version to the one before it. */}
@@ -166,24 +185,47 @@ export function DatasetHistory({
                         </ul>
                       )}
                     </div>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
                         <Button
-                          asChild
+                          type="button"
                           variant="ghost"
                           size="icon-sm"
+                          aria-label={`Actions for version ${version.version_number}`}
                           className="relative z-10 shrink-0 self-start text-muted-foreground hover:text-foreground"
                         >
-                          <a
-                            href={fetchDatasets.getVersionDownloadUrl(projectId, dataset.id, version.id)}
-                            aria-label={`Download version ${version.version_number}`}
-                          >
-                            <Download />
-                          </a>
+                          <MoreHorizontal />
                         </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Download CSV</TooltipContent>
-                    </Tooltip>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="min-w-52">
+                        {versionExplore.href ? (
+                          <DropdownMenuItem asChild>
+                            <Link prefetch={false} href={versionExplore.href}>
+                              <ChartColumnBig />
+                              Explore this version
+                            </Link>
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem disabled className="flex-col items-start gap-0.5">
+                            <span className="inline-flex items-center gap-2">
+                              <ChartColumnBig className="size-4" aria-hidden="true" />
+                              <span>Explore this version</span>
+                            </span>
+                            {versionExplore.disabledReason && (
+                              <span className="pl-6 text-[11px] text-muted-foreground leading-snug">
+                                {versionExplore.disabledReason}
+                              </span>
+                            )}
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem asChild>
+                          <a href={fetchDatasets.getVersionDownloadUrl(projectId, dataset.id, version.id)}>
+                            <Download />
+                            Download CSV
+                          </a>
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 </li>
               );

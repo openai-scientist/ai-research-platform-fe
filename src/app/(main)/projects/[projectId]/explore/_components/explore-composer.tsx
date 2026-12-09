@@ -3,9 +3,16 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, ArrowUp, Database, Lightbulb, Paperclip, Square, Table2, X } from "lucide-react";
+import { ArrowRight, ArrowUp, Database, Lightbulb, Paperclip, Plug, Square, Table2, Upload, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
@@ -107,6 +114,8 @@ export function ExploreComposer({
   onErrorAction,
   onLoadVersion,
   onRemoveVersion,
+  onUploadFile,
+  onImportFromConnection,
   onTabPrompt,
   onIdeaClick,
   onSubmit,
@@ -138,6 +147,8 @@ export function ExploreComposer({
   onErrorAction: (action: StudioErrorAction) => void;
   onLoadVersion?: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion?: (source: ExploreSource) => Promise<void> | void;
+  onUploadFile?: () => void;
+  onImportFromConnection?: () => void;
   onTabPrompt?: () => void;
   onIdeaClick?: () => void;
   onSubmit: (text: string) => void;
@@ -280,6 +291,8 @@ export function ExploreComposer({
             columnsByVersion={columnsByVersion}
             onLoadVersion={handleLoadFromMention}
             onRemoveVersion={onRemoveVersion}
+            onUploadFile={onUploadFile}
+            onImportFromConnection={onImportFromConnection}
           />
         </section>
       )}
@@ -362,8 +375,43 @@ export function ExploreComposer({
             ) : (
               <>
                 {hasPickerActions && onLoadVersion && onRemoveVersion && (
-                  <Popover open={isPickerOpen} onOpenChange={setPickerOpen}>
-                    <PopoverTrigger asChild>
+                  <>
+                    {canAsk && (onUploadFile || onImportFromConnection) ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label="Add data"
+                            title="Add data"
+                            disabled={blocked}
+                            className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                          >
+                            <Paperclip />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent side="top" align="start" className="min-w-56">
+                          {onUploadFile && (
+                            <DropdownMenuItem onSelect={onUploadFile}>
+                              <Upload />
+                              Upload a file
+                            </DropdownMenuItem>
+                          )}
+                          {onImportFromConnection && (
+                            <DropdownMenuItem onSelect={onImportFromConnection}>
+                              <Plug />
+                              Import from a connection
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem onSelect={() => setPickerOpen(true)}>
+                            <Database />
+                            Choose from project datasets
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : (
                       <Button
                         type="button"
                         size="icon-sm"
@@ -371,59 +419,77 @@ export function ExploreComposer({
                         aria-label="Attach datasets"
                         title="Attach datasets"
                         disabled={blocked}
+                        onClick={() => setPickerOpen(true)}
                         className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
                       >
                         <Paperclip />
                       </Button>
-                    </PopoverTrigger>
-                    <PopoverContent side="top" align="start" className="w-[min(28rem,calc(100vw-2rem))] p-3">
-                      <div className="mb-1 flex items-center justify-between gap-2">
-                        <span className="font-medium text-foreground text-xs">Project datasets</span>
-                        <button
-                          type="button"
-                          aria-label="Close dataset picker"
-                          onClick={() => setPickerOpen(false)}
-                          className={cn(
-                            "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-                            FOCUS,
-                          )}
-                        >
-                          <X className="size-3" />
-                        </button>
-                      </div>
-                      <ExploreTablePickerList
-                        projectId={projectId}
-                        sources={sources}
-                        loading={sourcesLoading}
-                        loadedVersionIds={loadedVersionIds}
-                        canAsk={canAsk}
-                        busyVersionId={busyVersionId}
-                        busy={pickerBusy}
-                        compact
-                        searchable
-                        maxHeightClass="max-h-72"
-                        columnsByVersion={columnsByVersion}
-                        onLoadVersion={onLoadVersion}
-                        onRemoveVersion={onRemoveVersion}
-                      />
-                    </PopoverContent>
-                  </Popover>
-                )}
+                    )}
 
-                {hasPickerActions && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    disabled={blocked}
-                    onClick={() => setPickerOpen(true)}
-                    className="h-7 gap-1 whitespace-nowrap px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
-                  >
-                    <Database data-icon="inline-start" />
-                    <span className="tabular-nums">
-                      {tableCount} {tableCount === 1 ? "table" : "tables"}
-                    </span>
-                  </Button>
+                    <Popover open={isPickerOpen} onOpenChange={setPickerOpen}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={blocked}
+                          className="h-7 gap-1 whitespace-nowrap px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
+                        >
+                          <Database data-icon="inline-start" />
+                          <span className="tabular-nums">
+                            {tableCount} {tableCount === 1 ? "table" : "tables"}
+                          </span>
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent side="top" align="start" className="w-[min(28rem,calc(100vw-2rem))] p-3">
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <span className="font-medium text-foreground text-xs">Project datasets</span>
+                          <button
+                            type="button"
+                            aria-label="Close dataset picker"
+                            onClick={() => setPickerOpen(false)}
+                            className={cn(
+                              "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                              FOCUS,
+                            )}
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </div>
+                        <ExploreTablePickerList
+                          projectId={projectId}
+                          sources={sources}
+                          loading={sourcesLoading}
+                          loadedVersionIds={loadedVersionIds}
+                          canAsk={canAsk}
+                          busyVersionId={busyVersionId}
+                          busy={pickerBusy}
+                          compact
+                          searchable
+                          maxHeightClass="max-h-72"
+                          columnsByVersion={columnsByVersion}
+                          onLoadVersion={onLoadVersion}
+                          onRemoveVersion={onRemoveVersion}
+                          onUploadFile={
+                            onUploadFile
+                              ? () => {
+                                  setPickerOpen(false);
+                                  onUploadFile();
+                                }
+                              : undefined
+                          }
+                          onImportFromConnection={
+                            onImportFromConnection
+                              ? () => {
+                                  setPickerOpen(false);
+                                  onImportFromConnection();
+                                }
+                              : undefined
+                          }
+                        />
+                      </PopoverContent>
+                    </Popover>
+                  </>
                 )}
 
                 {!hasPickerActions && !blocked && (

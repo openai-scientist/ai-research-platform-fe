@@ -9,6 +9,7 @@ import { ApiError } from "@/types/api";
 
 import { describeStudioError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { availableChartKinds, chartEncodingChips, planChart, withChartKind } from "./ask-chart-spec";
+import { ExploreAccessDenied } from "./explore-access-denied";
 import { ExploreComposer } from "./explore-composer";
 import { ExploreEntryView } from "./explore-entry-view";
 import { ExploreLeftPane } from "./explore-left-pane";
@@ -55,7 +56,6 @@ import {
 } from "./explore-model";
 import { ExploreSessionControls, ExploreSessionList } from "./explore-session-controls";
 import { ExploreTablePickerList } from "./explore-source-picker";
-import { ExploreAccessDenied } from "./explore-studio";
 import { exploreUrl } from "./explore-url";
 import { ExploreViewerPane } from "./explore-viewer-pane";
 import { StepResult } from "./step-result";
@@ -321,7 +321,7 @@ describe("thread source labels and composer context chip", () => {
 
   it("builds Explore URLs with optional pre-selected dataset version", () => {
     expect(exploreUrl("proj-1")).toBe("/projects/proj-1/explore");
-    expect(exploreUrl("proj-1", "ver-42")).toBe("/projects/proj-1/explore?version=ver-42");
+    expect(exploreUrl("proj-1", "ver-42")).toBe("/projects/proj-1/explore?load=ver-42");
   });
 });
 

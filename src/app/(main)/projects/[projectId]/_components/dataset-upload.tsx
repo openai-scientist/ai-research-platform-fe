@@ -19,6 +19,7 @@ import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } fro
 
 import { ConnectionLogo } from "./data-connections/connection-display";
 import { formatSize } from "./dataset-format";
+import { useWindowFileDrop } from "./use-window-file-drop";
 
 type QueuedUpload = {
   id: string;
@@ -31,7 +32,7 @@ type QueuedUpload = {
 
 /** The dataset name a file gets: its name without the extension, kept within the 2 to 160 characters allowed. */
 export function datasetNameFor(fileName: string) {
-  const base = fileName.replace(/\.(csv|xlsx)$/i, "").trim();
+  const base = fileName.replace(/\.(csv|xlsx|sav|zsav|dta|parquet)$/i, "").trim();
   return (base.length >= 2 ? base : `Dataset ${base}`.trim()).slice(0, 160);
 }
 
@@ -55,8 +56,6 @@ export function DatasetUpload({
   const canDrop = fileTypes.ready && fileTypes.types.length > 0 && !dragDisabled;
   const connections = useAllDataConnections(projectId).data ?? [];
   const input = useRef<HTMLInputElement>(null);
-  const dragDepth = useRef(0);
-  const [dragging, setDragging] = useState(false);
   const [uploads, setUploads] = useState<QueuedUpload[]>([]);
   const running = useRef(false);
   const section = useRef<HTMLElement>(null);
@@ -143,60 +142,7 @@ export function DatasetUpload({
     [fileTypes.ready, fileTypes.types],
   );
 
-  useEffect(() => {
-    const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
-    const reset = () => {
-      dragDepth.current = 0;
-      setDragging(false);
-    };
-    if (!canDrop) {
-      reset();
-      return;
-    }
-    const enter = (event: DragEvent) => {
-      if (!isFileDrag(event)) return;
-      event.preventDefault();
-      dragDepth.current += 1;
-      setDragging(true);
-    };
-    const over = (event: DragEvent) => {
-      if (!isFileDrag(event)) return;
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-    };
-    const leave = (event: DragEvent) => {
-      if (!isFileDrag(event)) return;
-      dragDepth.current = Math.max(0, dragDepth.current - 1);
-      if (!dragDepth.current) setDragging(false);
-    };
-    const drop = (event: DragEvent) => {
-      if (!isFileDrag(event)) return;
-      event.preventDefault();
-      const files = event.dataTransfer?.files ?? null;
-      reset();
-      add(files);
-    };
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") reset();
-    };
-    window.addEventListener("dragenter", enter);
-    window.addEventListener("dragover", over);
-    window.addEventListener("dragleave", leave);
-    window.addEventListener("drop", drop);
-    window.addEventListener("dragend", reset);
-    window.addEventListener("blur", reset);
-    window.addEventListener("keydown", keydown);
-    return () => {
-      window.removeEventListener("dragenter", enter);
-      window.removeEventListener("dragover", over);
-      window.removeEventListener("dragleave", leave);
-      window.removeEventListener("drop", drop);
-      window.removeEventListener("dragend", reset);
-      window.removeEventListener("blur", reset);
-      window.removeEventListener("keydown", keydown);
-      dragDepth.current = 0;
-    };
-  }, [canDrop, add]);
+  const dragging = useWindowFileDrop({ enabled: canDrop, onDropFiles: add });
 
   const shownConnections = connections.filter((connection) => connection.kind !== "google").slice(0, 3);
   const acceptedTypesLabel = describeDatasetFileTypes(fileTypes.types);

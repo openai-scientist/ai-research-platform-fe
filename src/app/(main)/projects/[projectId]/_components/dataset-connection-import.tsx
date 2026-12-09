@@ -40,6 +40,7 @@ import {
 } from "./data-connections/connection-display";
 import { ConnectionFlow } from "./data-connections/connection-flow";
 import type { GoogleFileKind, GoogleSelectionResult } from "./data-connections/google-connection-selection";
+import type { GoogleReturnPage } from "./data-connections/google-connection-state";
 import { PickedImportFlow } from "./data-connections/picked-import-flow";
 import { useGoogleConnectionCallback } from "./data-connections/use-google-connection-callback";
 import type { WorkspaceProps } from "./workspace-ui";
@@ -149,12 +150,18 @@ export function DatasetConnectionImport({
   onComplete,
   onBusyChange,
   backLabel = "Datasets",
+  returnPage = "datasets",
+  inlineConnect = false,
 }: Pick<WorkspaceProps, "project" | "userId" | "canWrite"> & {
   picking: boolean;
   onPickingChange: (open: boolean) => void;
   onComplete?: (dataset: DatasetItem) => void;
   onBusyChange?: (busy: boolean) => void;
   backLabel?: string;
+  /** Where Google OAuth sign-in returns after connecting an account. */
+  returnPage?: GoogleReturnPage;
+  /** Opens ConnectionFlow's own connect step in-place instead of navigating away to Data connections. */
+  inlineConnect?: boolean;
 }) {
   const router = useRouter();
   const query = useAllDataConnections(project.id);
@@ -171,12 +178,13 @@ export function DatasetConnectionImport({
   );
   const [search, setSearch] = useState("");
   const [chosen, setChosen] = useState<ConnectionItem | null>(null);
+  const [addingKind, setAddingKind] = useState<ConnectionKind | null>(null);
   const [googleKind, setGoogleKind] = useState<GoogleFileKind | null>(null);
   const connectionsPage = `/projects/${project.id}/connections`;
   // A picked spreadsheet or folder goes straight on to choosing what to import from it.
   const [picked, setPicked] = useState<GoogleSelectionResult | null>(null);
-  const google = useGoogleConnectionCallback(project.id, userId, canWrite, account, setPicked, "datasets");
-  const busy = picking || Boolean(chosen) || Boolean(picked) || google.pending;
+  const google = useGoogleConnectionCallback(project.id, userId, canWrite, account, setPicked, returnPage);
+  const busy = picking || Boolean(chosen) || Boolean(addingKind) || Boolean(picked) || google.pending;
   useEffect(() => {
     onBusyChange?.(busy);
   }, [busy, onBusyChange]);
@@ -287,12 +295,25 @@ export function DatasetConnectionImport({
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button asChild>
-            <Link href={connectionsPage}>
+          {inlineConnect ? (
+            <Button
+              type="button"
+              onClick={() => {
+                onPickingChange(false);
+                setAddingKind("database");
+              }}
+            >
               <Plus data-icon="inline-start" />
-              Connect a data source
-            </Link>
-          </Button>
+              Connect a database
+            </Button>
+          ) : (
+            <Button asChild>
+              <Link href={connectionsPage}>
+                <Plus data-icon="inline-start" />
+                Connect a data source
+              </Link>
+            </Button>
+          )}
         </EmptyContent>
       </Empty>
     );
@@ -343,16 +364,47 @@ export function DatasetConnectionImport({
           {access.configured && (connections.length > 0 || showGoogle) && (
             <DialogFooter className="items-center sm:justify-between">
               <span className="text-muted-foreground text-xs">Data somewhere else?</span>
-              <Button variant="outline" size="sm" asChild>
-                <Link href={connectionsPage}>
+              {inlineConnect ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    onPickingChange(false);
+                    setSearch("");
+                    setAddingKind("database");
+                  }}
+                >
                   <Plus data-icon="inline-start" />
-                  Connect a new source
-                </Link>
-              </Button>
+                  Connect a database
+                </Button>
+              ) : (
+                <Button variant="outline" size="sm" asChild>
+                  <Link href={connectionsPage}>
+                    <Plus data-icon="inline-start" />
+                    Connect a new source
+                  </Link>
+                </Button>
+              )}
             </DialogFooter>
           )}
         </DialogContent>
       </Dialog>
+      {addingKind && canWrite && (
+        <ConnectionFlow
+          key={`new-${addingKind}`}
+          project={project}
+          initialKind={addingKind}
+          canWrite={canWrite}
+          backLabel={backLabel}
+          onClose={() => setAddingKind(null)}
+          onComplete={(dataset) => {
+            setAddingKind(null);
+            if (onComplete) onComplete(dataset);
+            else router.push(`/projects/${project.id}/datasets/${dataset.id}`);
+          }}
+        />
+      )}
       {chosen && canWrite && (
         <ConnectionFlow
           key={chosen.id}

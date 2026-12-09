@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Download, History, Pencil, ShieldAlert, Trash2 } from "lucide-react";
+import { ChartColumnBig, ChevronDown, Download, History, Pencil, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -31,8 +31,11 @@ import {
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { showConnectionError, useAllDataConnections, useDatasetsByConnection } from "@/hooks/use-data-connections";
 import { useDatasetDetailQuery, useUpdateDatasetMutation } from "@/hooks/use-datasets-query";
+import { useExploreSourcesQuery } from "@/hooks/use-explore";
+import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, connectionKeys, projectKeys } from "@/lib/api/query-keys";
 import { fetchDataConnections, isGoogleConnection } from "@/lib/api/services/fetch-data-connections";
 import {
@@ -43,6 +46,7 @@ import {
 } from "@/lib/api/services/fetch-datasets";
 import { ProjectRole } from "@/types/enums";
 
+import { resolveDatasetExploreAction } from "../explore/_components/explore-url";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connections/dataset-connection-source";
 import { useDatasetApproval } from "./dataset-approval";
@@ -144,6 +148,17 @@ export function DatasetDetails({
     canWrite,
   });
   const latest = dataset?.latest_version;
+  const access = useProjectAccess(project.id);
+  const canReadDatasets = access.context?.permissions.can_read_raw_datasets !== false;
+  const exploreSourcesQuery = useExploreSourcesQuery(project.id, canReadDatasets);
+  const exploreAction = dataset
+    ? resolveDatasetExploreAction({
+        projectId: project.id,
+        dataset,
+        sources: exploreSourcesQuery.data,
+        canReadDatasets,
+      })
+    : null;
   const router = useRouter();
   const queryClient = useQueryClient();
   const [viewing, setViewing] = useState<DatasetVersionItem | null>(null);
@@ -242,6 +257,27 @@ export function DatasetDetails({
                 <h1 className="min-w-0 break-words font-heading font-semibold text-xl">{dataset.name}</h1>
               </div>
               <div className="flex max-w-full flex-wrap items-center gap-2">
+                {exploreAction &&
+                  (exploreAction.href ? (
+                    <Button asChild variant="secondary">
+                      <Link prefetch={false} href={exploreAction.href}>
+                        <ChartColumnBig data-icon="inline-start" />
+                        Open in Explore
+                      </Link>
+                    </Button>
+                  ) : (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="inline-flex">
+                          <Button type="button" variant="secondary" disabled>
+                            <ChartColumnBig data-icon="inline-start" />
+                            Open in Explore
+                          </Button>
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">{exploreAction.disabledReason}</TooltipContent>
+                    </Tooltip>
+                  ))}
                 <DatasetConnectionActions dataset={dataset} projectId={project.id} canWrite={canWrite} />
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -359,6 +395,8 @@ export function DatasetDetails({
             open={historyOpen}
             onOpenChange={setHistoryOpen}
             viewingId={shown?.id}
+            exploreSources={exploreSourcesQuery.data}
+            canReadDatasets={canReadDatasets}
             onView={(version) => {
               setViewing(version.id === latest?.id ? null : version);
               setHistoryOpen(false);

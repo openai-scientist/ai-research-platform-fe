@@ -6,7 +6,7 @@ import Link from "next/link";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { CircleSlash, CloudDownload, Eye, Search, SearchX, Trash2 } from "lucide-react";
+import { ChartColumnBig, CircleSlash, CloudDownload, Eye, Search, SearchX, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -19,13 +19,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useExploreSourcesQuery } from "@/hooks/use-explore";
 import { useMembersQuery } from "@/hooks/use-members-query";
+import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
-import { type DatasetItem, datasetApproval, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { getInitials } from "@/lib/utils";
 import { ApiError } from "@/types/api";
 
+import { resolveDatasetExploreAction } from "../explore/_components/explore-url";
 import { ApprovalBadge } from "./dataset-approval";
 import { formatSize, timeAgo } from "./dataset-format";
 import { DatasetSourceIcon } from "./dataset-source-icon";
@@ -34,6 +37,7 @@ import { saveProjectFile } from "./project-file-download";
 
 function RowAction({
   label,
+  tooltip,
   onClick,
   href,
   disabled,
@@ -41,6 +45,7 @@ function RowAction({
   children,
 }: {
   label: string;
+  tooltip?: string;
   onClick?: () => void;
   href?: string;
   disabled?: boolean;
@@ -48,29 +53,35 @@ function RowAction({
   children: React.ReactNode;
 }) {
   const className = cn("text-muted-foreground", destructive ? "hover:text-destructive" : "hover:text-foreground");
+  const tooltipText = tooltip ?? label;
+  let trigger: React.ReactNode;
+  if (href && !disabled) {
+    trigger = (
+      <Button asChild variant="ghost" size="icon-sm" className={className} aria-label={label}>
+        <Link prefetch={false} href={href}>
+          {children}
+        </Link>
+      </Button>
+    );
+  } else if (disabled) {
+    trigger = (
+      <span className="inline-flex">
+        <Button variant="ghost" size="icon-sm" className={className} aria-label={label} disabled>
+          {children}
+        </Button>
+      </span>
+    );
+  } else {
+    trigger = (
+      <Button variant="ghost" size="icon-sm" className={className} aria-label={label} onClick={onClick}>
+        {children}
+      </Button>
+    );
+  }
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        {href ? (
-          <Button asChild variant="ghost" size="icon-sm" className={className} aria-label={label}>
-            <Link prefetch={false} href={href}>
-              {children}
-            </Link>
-          </Button>
-        ) : (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className={className}
-            aria-label={label}
-            disabled={disabled}
-            onClick={onClick}
-          >
-            {children}
-          </Button>
-        )}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+      <TooltipContent className="max-w-xs">{tooltipText}</TooltipContent>
     </Tooltip>
   );
 }
@@ -117,6 +128,10 @@ export function DatasetLibrary({
 }) {
   const queryClient = useQueryClient();
   const members = useMembersQuery(projectId);
+  const access = useProjectAccess(projectId);
+  const canReadDatasets = access.context?.permissions.can_read_raw_datasets !== false;
+  const exploreSourcesQuery = useExploreSourcesQuery(projectId, canReadDatasets);
+  const exploreSources = exploreSourcesQuery.data;
   const uploaderOf = (dataset: DatasetItem) =>
     members.data?.data.find((item) => item.user_id === dataset.created_by_user_id);
   const uploader = (dataset: DatasetItem) => {
@@ -317,7 +332,7 @@ export function DatasetLibrary({
             <TableHead className="hidden w-20 md:table-cell">Size</TableHead>
             <TableHead className="hidden w-16 sm:table-cell">Version</TableHead>
             <TableHead className="hidden w-28 sm:table-cell">Updated</TableHead>
-            <TableHead className={cn("text-right", canWrite ? "w-28" : "w-24")}>
+            <TableHead className={cn("text-right", canWrite ? "w-36" : "w-32")}>
               <span className="sr-only">Actions</span>
             </TableHead>
           </TableRow>
@@ -362,6 +377,12 @@ export function DatasetLibrary({
             const version = dataset.latest_version;
             const on = selected.has(dataset.id);
             const details = `/projects/${projectId}/datasets/${dataset.id}`;
+            const exploreAction = resolveDatasetExploreAction({
+              projectId,
+              dataset,
+              sources: exploreSources,
+              canReadDatasets,
+            });
             return (
               <TableRow key={dataset.id} data-state={on ? "selected" : undefined}>
                 <TableCell>
@@ -445,6 +466,14 @@ export function DatasetLibrary({
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center justify-end gap-0.5">
+                    <RowAction
+                      label="Open in Explore"
+                      tooltip={exploreAction.disabledReason ?? "Open in Explore"}
+                      href={exploreAction.href ?? undefined}
+                      disabled={!exploreAction.href}
+                    >
+                      <ChartColumnBig />
+                    </RowAction>
                     <RowAction
                       label="Download CSV"
                       disabled={!version || busy}

@@ -30,6 +30,8 @@ import { datasetDetailHref } from "../../workspaces/_components/data-studio/data
 import { planChart } from "./ask-chart-spec";
 import { ChartThumb } from "./chart-thumb";
 import { ExploreAgentAvatar } from "./explore-agent-avatar";
+import type { ExploreIngestJob } from "./explore-ingest";
+import { ExploreIngestList } from "./explore-ingest-list";
 import {
   buildThreadChain,
   type ExploreLoadConfirmation,
@@ -475,6 +477,7 @@ export function ExploreLeftPane({
   selectedStepId,
   pending,
   loadConfirmations,
+  ingestJobs = [],
   starterQuestions,
   canAsk,
   busy,
@@ -488,6 +491,8 @@ export function ExploreLeftPane({
   onAskStarter,
   onRetryStep,
   onEditStep,
+  onRetryIngest,
+  onDismissIngest,
   openTabCount = 0,
   onOpenMobileViewer,
   sessionControls,
@@ -503,6 +508,7 @@ export function ExploreLeftPane({
   selectedStepId: string | null;
   pending: PendingExploreStep | null;
   loadConfirmations: readonly ExploreLoadConfirmation[];
+  ingestJobs?: readonly ExploreIngestJob[];
   starterQuestions: readonly string[];
   canAsk: boolean;
   busy: boolean;
@@ -516,6 +522,8 @@ export function ExploreLeftPane({
   onAskStarter: (question: string) => void;
   onRetryStep: (step: ExploreStep) => void;
   onEditStep: (step: ExploreStep) => void;
+  onRetryIngest?: (job: ExploreIngestJob) => void;
+  onDismissIngest?: (jobId: string) => void;
   openTabCount?: number;
   onOpenMobileViewer?: () => void;
   sessionControls?: ReactNode;
@@ -608,6 +616,14 @@ export function ExploreLeftPane({
                   </div>
                 ))}
               </div>
+            )}
+
+            {ingestJobs.length > 0 && (
+              <ExploreIngestList
+                jobs={ingestJobs}
+                onRetry={onRetryIngest ?? (() => undefined)}
+                onDismiss={onDismissIngest ?? (() => undefined)}
+              />
             )}
 
             {stepsLoading && !hasRows && (
