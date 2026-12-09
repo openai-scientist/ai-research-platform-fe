@@ -7,20 +7,19 @@ import { cn } from "cn";
 import { Check, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
   dataHandoffKey,
   dataProgressKey,
-  dictionaryKey,
+  dataSchemaKey,
   threadsKey,
   useDataHandoffQuery,
   useDataProgressQuery,
-  useDictionaryQuery,
   useThreadQuery,
   useThreadsQuery,
   useWorkspaceDatasetInfo,
+  useWorkspaceSchemaQuery,
 } from "@/hooks/use-data-studio";
 import { type DataJob, fetchDataAsk, formatJobErrorMessage, jobErrorCode } from "@/lib/api/services/fetch-data-ask";
 import { type DataStep, fetchDataThreads } from "@/lib/api/services/fetch-data-threads";
@@ -33,17 +32,15 @@ import { affectTheme } from "./affect-theme";
 import { describeStudioError, type StudioErrorAction, type StudioInlineError } from "./data-studio-errors";
 import { SealDialog } from "./seal-dialog";
 import { StepResult } from "./step-result";
-import { StudioAside } from "./studio-aside";
 import { StudioComposer } from "./studio-composer";
 import { StudioErrorAlert } from "./studio-error-alert";
 import { StudioHeader } from "./studio-header";
 import {
   buildFollowUpSuggestions,
-  buildStudioActivity,
   buildTableSuggestions,
   buildThreadChain,
   deriveComposerReason,
-  deriveNowCard,
+  deriveSealControl,
   deriveStudioPhase,
   deriveStudioStatus,
   formatSourceReadLabel,
@@ -90,20 +87,15 @@ export function DataStudioSkeleton() {
         <Skeleton className="ml-auto h-6 w-20 rounded-full" />
       </div>
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div className="flex w-full flex-col gap-3 border-r p-3.5 lg:w-[22.5rem]">
-          <Skeleton className="h-8 w-full rounded-lg" />
-          <Skeleton className="h-9 w-full rounded-md" />
-          <Skeleton className="h-24 w-full flex-1 rounded-lg" />
-          <Skeleton className="h-20 w-full rounded-xl" />
-        </div>
         <div className="flex flex-1 flex-col gap-4 bg-muted/30 p-6">
           <Skeleton className="h-8 w-56" />
           <Skeleton className="h-64 w-full rounded-xl" />
         </div>
-        <div className="hidden w-[300px] flex-col gap-3 border-l bg-sidebar p-3.5 lg:flex">
-          <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-28 w-full rounded-xl" />
-          <Skeleton className="h-40 w-full rounded-xl" />
+        <div className="flex w-full flex-col gap-3 border-t p-3.5 lg:w-[24.5rem] lg:border-t-0 lg:border-l">
+          <Skeleton className="h-8 w-full rounded-lg" />
+          <Skeleton className="h-9 w-full rounded-md" />
+          <Skeleton className="h-24 w-full flex-1 rounded-lg" />
+          <Skeleton className="h-20 w-full rounded-xl" />
         </div>
       </div>
     </div>
@@ -111,8 +103,9 @@ export function DataStudioSkeleton() {
 }
 
 /**
- * Full-screen Data studio rebuilt to match the approved `Main.dc.html` mockup:
- * Research-run header + left Data Formulator thread rail + centre result area + right Data/Activity aside.
+ * Two-pane Data studio: wide Result area on the left (tabs, chart, table / rows-hidden notice),
+ * Data Formulator thread rail + follow-ups + pinned composer on the right, header with Seal button
+ * and optional Full-screen toggle, and a source info Popover on the thread source node.
  */
 export function DataStudio({
   project,
@@ -120,6 +113,8 @@ export function DataStudio({
   workspace,
   workspaces,
   canWrite,
+  fullScreen,
+  onToggleFullScreen,
   onNewDataWorkspace,
 }: {
   project: ProjectItem;
@@ -127,6 +122,8 @@ export function DataStudio({
   workspace: ProjectWorkspace;
   workspaces: readonly ProjectWorkspace[];
   canWrite: boolean;
+  fullScreen: boolean;
+  onToggleFullScreen: () => void;
   onNewDataWorkspace: () => void;
 }) {
   const projectId = project.id;
@@ -136,14 +133,11 @@ export function DataStudio({
   const checked = progress.data?.checked ?? false;
   const sealed = progress.data?.sealed ?? false;
 
-  const dictionary = useDictionaryQuery(projectId, workspace.id, checked);
   const handoff = useDataHandoffQuery(projectId, workspace.id, checked);
   const datasetInfo = useWorkspaceDatasetInfo(projectId, handoff.data, checked);
   const threads = useThreadsQuery(projectId, workspace.id);
 
-  // Shell UI states
-  const [asideOpen, setAsideOpen] = useState(true);
-  const [mobileAsideOpen, setMobileAsideOpen] = useState(false);
+  // Dialog states
   const [addDataDialog, setAddDataDialog] = useState<{ open: boolean; tab: AddDataTab }>({
     open: false,
     tab: "library",
@@ -156,6 +150,9 @@ export function DataStudio({
   const [checksError, setChecksError] = useState<StudioInlineError | null>(null);
   const [lastAttemptedSelection, setLastAttemptedSelection] = useState<LoadWorkspaceSelection | null>(null);
   const checksAbortRef = useRef<AbortController | null>(null);
+
+  const loadedVersionId = checkingSelection?.versionId ?? handoff.data?.platformVersionId ?? null;
+  const schemaQuery = useWorkspaceSchemaQuery(projectId, workspace.id, loadedVersionId, checked);
 
   // Thread & result state
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -194,12 +191,18 @@ export function DataStudio({
       checksError?.code,
       askError?.code,
       handoff.error instanceof ApiError ? handoff.error.code : null,
-      dictionary.error instanceof ApiError ? dictionary.error.code : null,
+      schemaQuery.error instanceof ApiError ? schemaQuery.error.code : null,
     ];
     return codes.includes("DATASET_FILE_MISSING");
-  }, [checksError, askError, handoff.error, dictionary.error]);
+  }, [checksError, askError, handoff.error, schemaQuery.error]);
 
   const status = deriveStudioStatus({ phase, working: pending !== null, broken });
+  const sealControl = deriveSealControl({
+    phase,
+    broken,
+    canWrite,
+    sealStatus: progress.data?.sealStatus ?? "not_sealed",
+  });
   const composerReason = deriveComposerReason({ phase, broken, canWrite });
 
   const openAddData = (tab: AddDataTab = "library") => {
@@ -269,8 +272,8 @@ export function DataStudio({
 
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: dataProgressKey(projectId, workspace.id) }),
-        queryClient.invalidateQueries({ queryKey: dictionaryKey(projectId, workspace.id) }),
         queryClient.invalidateQueries({ queryKey: dataHandoffKey(projectId, workspace.id) }),
+        queryClient.invalidateQueries({ queryKey: dataSchemaKey(projectId, workspace.id, selection.versionId) }),
         queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) }),
       ]);
       setCheckingSelection(null);
@@ -357,13 +360,16 @@ export function DataStudio({
     return <DataStudioSkeleton />;
   }
 
-  const columns = dictionary.data ?? [];
+  const schemaColumns = schemaQuery.data?.columns ?? [];
   const activeDatasetName =
     checkingSelection?.datasetName ?? datasetInfo.data?.datasetName ?? datasetInfo.data?.filename ?? "Workspace table";
   const activeVersionNum = checkingSelection?.versionNumber ?? datasetInfo.data?.versionNumber ?? null;
   const datasetRailLabel =
     activeVersionNum !== null ? `${activeDatasetName} · v${activeVersionNum}` : activeDatasetName;
-  const activeRowCount = checkingSelection?.rowCount ?? datasetInfo.data?.rows ?? null;
+  const activeRowCount = checkingSelection?.rowCount ?? schemaQuery.data?.rows ?? datasetInfo.data?.rows ?? null;
+  const activeColumnCount =
+    checkingSelection?.columnCount ?? schemaQuery.data?.column_count ?? datasetInfo.data?.columns ?? null;
+
   const latestOkStep = selectedStep ?? [...steps].reverse().find((step) => canFollowUpStep(step)) ?? null;
   const readLabel = formatSourceReadLabel({
     sealed,
@@ -374,76 +380,36 @@ export function DataStudio({
   const checksFinished = checkingJob?.status === "finished";
   const checkProgressLabel = checksFinished ? "Checks passed" : "Checking…";
 
-  const nowCard = deriveNowCard({
-    phase,
-    broken,
-    working: pending !== null,
-    selectedStep,
-    selectedStepNumber: selectedChainItem?.number ?? null,
-  });
-
-  const activeSourceType = checkingSelection?.sourceType ?? datasetInfo.data?.sourceType;
-  let sourceOriginLabel = "From project datasets";
-  if (activeSourceType === "connection") sourceOriginLabel = "From a connection";
-  else if (activeSourceType === "public") sourceOriginLabel = "From a public repository";
-
-  let activityDatasetLabel: string | null = null;
-  if (phase !== "empty") {
-    activityDatasetLabel = activeVersionNum !== null ? `${activeDatasetName} v${activeVersionNum}` : activeDatasetName;
-  }
-
-  const activity = buildStudioActivity({
-    phase,
-    broken,
-    sealed,
-    datasetLabel: activityDatasetLabel,
-    sourceOriginLabel,
-    steps,
-    pendingQuestion: pending?.question ?? null,
-  });
-
   const openTabs = openTabIds.flatMap((id) => {
     const item = chainById.get(id);
     return item && canFollowUpStep(item.step) ? [item] : [];
   });
 
-  const tableSuggestions = buildTableSuggestions(columns);
-  const followUpSuggestions = selectedStep ? buildFollowUpSuggestions(selectedStep, columns) : [];
+  const tableSuggestions = buildTableSuggestions(schemaColumns);
+  const followUpSuggestions = selectedStep ? buildFollowUpSuggestions(selectedStep, schemaColumns) : [];
   const showFollowUps =
     phase === "ready" && Boolean(selectedStep) && !followHidden && !broken && pending === null && canWrite;
 
-  const asideContent = (
-    <StudioAside
-      projectId={projectId}
-      phase={phase}
-      broken={broken}
-      state={progress.data}
-      datasetInfo={
-        checkingSelection
-          ? {
-              datasetId: checkingSelection.datasetId,
-              versionId: checkingSelection.versionId,
-              datasetName: checkingSelection.datasetName,
-              versionNumber: checkingSelection.versionNumber,
-              filename: null,
-              sourceType: checkingSelection.sourceType,
-              rows: checkingSelection.rowCount,
-              columns: checkingSelection.columnCount,
-              positiveClass: null,
-            }
-          : datasetInfo.data
+  let resolvedDatasetInfo = datasetInfo.data
+    ? {
+        ...datasetInfo.data,
+        rows: activeRowCount,
+        columns: activeColumnCount,
       }
-      datasetLoading={!checkingSelection && (handoff.isPending || datasetInfo.isPending)}
-      columns={columns}
-      columnsLoading={checked && dictionary.isPending}
-      checkProgressLabel={checkProgressLabel}
-      nowCard={nowCard}
-      activity={activity}
-      canWrite={canWrite}
-      onOpenAddData={() => openAddData("library")}
-      onOpenSeal={() => setSealOpen(true)}
-    />
-  );
+    : undefined;
+  if (checkingSelection) {
+    resolvedDatasetInfo = {
+      datasetId: checkingSelection.datasetId,
+      versionId: checkingSelection.versionId,
+      datasetName: checkingSelection.datasetName,
+      versionNumber: checkingSelection.versionNumber,
+      filename: null,
+      sourceType: checkingSelection.sourceType,
+      rows: activeRowCount,
+      columns: activeColumnCount,
+      positiveClass: null,
+    };
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background" style={affectTheme}>
@@ -452,89 +418,17 @@ export function DataStudio({
         workspace={workspace}
         workspaces={workspaces}
         status={status}
+        sealControl={sealControl}
+        onOpenSeal={() => setSealOpen(true)}
+        fullScreen={fullScreen}
+        onToggleFullScreen={onToggleFullScreen}
         canWrite={canWrite}
-        asideOpen={asideOpen}
-        onToggleAside={() => setAsideOpen((open) => !open)}
-        onOpenMobileAside={() => setMobileAsideOpen(true)}
         onNewDataWorkspace={onNewDataWorkspace}
       />
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-        {/* Left: Data Formulator thread rail */}
-        <ThreadRail
-          phase={phase}
-          datasetLabel={datasetRailLabel}
-          readLabel={readLabel}
-          checkProgressLabel={checkProgressLabel}
-          threads={threadList}
-          threadId={threadId}
-          steps={steps}
-          loading={threads.isPending || (threadId !== null && thread.isPending)}
-          canWrite={canWrite}
-          selectedStepId={selectedStep?.id ?? null}
-          pending={pending}
-          busy={threadBusy}
-          onOpenAddData={() => openAddData("library")}
-          onSelectSource={() => setSelectedStepId(null)}
-          onSelectThread={resetThreadView}
-          onNewThread={async () => {
-            setThreadBusy(true);
-            setAskError(null);
-            try {
-              const created = (await fetchDataThreads.create(projectId, workspace.id)).data;
-              await queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) });
-              resetThreadView(created.id);
-            } catch (error) {
-              setAskError(describeStudioError(error, { phase: "ask", projectId, checked, sealed }));
-            } finally {
-              setThreadBusy(false);
-            }
-          }}
-          onRenameThread={async (id, nextTitle) => {
-            setThreadBusy(true);
-            try {
-              await fetchDataThreads.rename(projectId, workspace.id, id, nextTitle);
-              await queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) });
-            } finally {
-              setThreadBusy(false);
-            }
-          }}
-          onDeleteThread={async (id) => {
-            setThreadBusy(true);
-            setAskError(null);
-            try {
-              await fetchDataThreads.remove(projectId, workspace.id, id);
-              await queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) });
-              if (id === threadId) resetThreadView(null);
-            } catch (error) {
-              setAskError(describeStudioError(error, { phase: "ask", projectId, checked, sealed }));
-            } finally {
-              setThreadBusy(false);
-            }
-          }}
-          onSelectStep={openStep}
-          onRetryStep={(failedStep) => void ask(failedStep.question, { parentId: failedStep.parent_step_id })}
-          composer={
-            <StudioComposer
-              datasetLabel={activeDatasetName}
-              selectedStepTitle={selectedStep ? stepTitle(selectedStep) : null}
-              selectedStepNumber={selectedChainItem?.number ?? null}
-              followUps={followUpSuggestions}
-              showFollowUps={showFollowUps}
-              onHideFollowUps={() => setFollowHidden(true)}
-              running={pending !== null}
-              reason={composerReason}
-              error={askError}
-              onClearContext={() => setSelectedStepId(null)}
-              onErrorAction={(action) => handleErrorAction(action, "ask")}
-              onSubmit={(question) => void ask(question)}
-              onStop={stopAsk}
-            />
-          }
-        />
-
-        {/* Centre: Empty / Checking / Ready result area */}
-        <main aria-label="Result" className="flex min-h-[26rem] min-w-0 flex-1 flex-col bg-muted/30 lg:min-h-0">
+        {/* LEFT (wide): Empty / Checking / Result area */}
+        <main aria-label="Result" className="flex min-h-[22rem] min-w-0 flex-1 flex-col bg-muted/30 lg:min-h-0">
           {/* EMPTY */}
           {phase === "empty" && (
             <div className="flex flex-1 flex-col items-center justify-center gap-5 px-6 py-8">
@@ -667,6 +561,10 @@ export function DataStudio({
                     step={selectedStep}
                     stepNumber={selectedChainItem.number}
                     parentNumber={selectedChainItem.parentNumber}
+                    schemaColumns={schemaColumns}
+                    canWrite={canWrite}
+                    askDisabled={broken || pending !== null}
+                    onAskSuggestion={(suggestion) => void ask(suggestion, { parentId: selectedStep.id })}
                   />
                 </div>
               ) : (
@@ -697,23 +595,88 @@ export function DataStudio({
           )}
         </main>
 
-        {/* Right: Data & Activity aside (desktop) */}
-        {asideOpen && (
-          <aside className="hidden min-h-0 w-[300px] shrink-0 border-l lg:flex lg:flex-col xl:w-[320px]">
-            {asideContent}
-          </aside>
-        )}
+        {/* RIGHT (392-416px): Data Formulator thread rail + follow-ups + pinned composer */}
+        <ThreadRail
+          phase={phase}
+          datasetLabel={datasetRailLabel}
+          readLabel={readLabel}
+          checkProgressLabel={checkProgressLabel}
+          sourceInfo={{
+            projectId,
+            datasetInfo: resolvedDatasetInfo,
+            datasetLoading: !checkingSelection && (handoff.isPending || datasetInfo.isPending),
+            columns: schemaColumns,
+            columnsLoading: checked && (handoff.isPending || schemaQuery.isPending),
+            outcome: progress.data?.outcome ?? null,
+            broken,
+          }}
+          threads={threadList}
+          threadId={threadId}
+          steps={steps}
+          loading={threads.isPending || (threadId !== null && thread.isPending)}
+          canWrite={canWrite}
+          selectedStepId={selectedStep?.id ?? null}
+          pending={pending}
+          busy={threadBusy}
+          onOpenAddData={() => openAddData("library")}
+          onSelectSource={() => setSelectedStepId(null)}
+          onSelectThread={resetThreadView}
+          onNewThread={async () => {
+            setThreadBusy(true);
+            setAskError(null);
+            try {
+              const created = (await fetchDataThreads.create(projectId, workspace.id)).data;
+              await queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) });
+              resetThreadView(created.id);
+            } catch (error) {
+              setAskError(describeStudioError(error, { phase: "ask", projectId, checked, sealed }));
+            } finally {
+              setThreadBusy(false);
+            }
+          }}
+          onRenameThread={async (id, nextTitle) => {
+            setThreadBusy(true);
+            try {
+              await fetchDataThreads.rename(projectId, workspace.id, id, nextTitle);
+              await queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) });
+            } finally {
+              setThreadBusy(false);
+            }
+          }}
+          onDeleteThread={async (id) => {
+            setThreadBusy(true);
+            setAskError(null);
+            try {
+              await fetchDataThreads.remove(projectId, workspace.id, id);
+              await queryClient.invalidateQueries({ queryKey: threadsKey(projectId, workspace.id) });
+              if (id === threadId) resetThreadView(null);
+            } catch (error) {
+              setAskError(describeStudioError(error, { phase: "ask", projectId, checked, sealed }));
+            } finally {
+              setThreadBusy(false);
+            }
+          }}
+          onSelectStep={openStep}
+          onRetryStep={(failedStep) => void ask(failedStep.question, { parentId: failedStep.parent_step_id })}
+          composer={
+            <StudioComposer
+              datasetLabel={activeDatasetName}
+              selectedStepTitle={selectedStep ? stepTitle(selectedStep) : null}
+              selectedStepNumber={selectedChainItem?.number ?? null}
+              followUps={followUpSuggestions}
+              showFollowUps={showFollowUps}
+              onHideFollowUps={() => setFollowHidden(true)}
+              running={pending !== null}
+              reason={composerReason}
+              error={askError}
+              onClearContext={() => setSelectedStepId(null)}
+              onErrorAction={(action) => handleErrorAction(action, "ask")}
+              onSubmit={(question) => void ask(question)}
+              onStop={stopAsk}
+            />
+          }
+        />
       </div>
-
-      {/* Narrow-screen aside Sheet */}
-      <Sheet open={mobileAsideOpen} onOpenChange={setMobileAsideOpen}>
-        <SheetContent side="bottom" className="h-[80vh] p-0">
-          <SheetHeader className="sr-only">
-            <SheetTitle>Data and activity</SheetTitle>
-          </SheetHeader>
-          {asideContent}
-        </SheetContent>
-      </Sheet>
 
       {/* Add data dialog */}
       {canWrite && (
@@ -737,7 +700,7 @@ export function DataStudio({
           datasetId={datasetInfo.data?.datasetId ?? null}
           rowCount={activeRowCount}
           currentOutcome={progress.data?.outcome ?? null}
-          columns={columns}
+          columns={schemaColumns}
           open={sealOpen}
           onOpenChange={setSealOpen}
           onChooseData={() => openAddData("library")}

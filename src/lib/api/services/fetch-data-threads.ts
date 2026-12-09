@@ -23,6 +23,7 @@ export interface DataStep {
   message: string | null;
   code: string | null;
   rows: AskRow[];
+  rows_hidden?: boolean;
   row_count: number | null;
   columns: string[];
   chart: FormulatorChart | null;

@@ -6,16 +6,20 @@ import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 
 import { availableChartKinds, chartEncodingChips, planChart, withChartKind } from "./ask-chart-spec";
 import {
-  buildStudioActivity,
+  buildRowsHiddenSuggestions,
   buildThreadChain,
   deriveComposerReason,
-  deriveNowCard,
+  deriveSealControl,
   deriveStudioPhase,
   deriveStudioStatus,
+  FULL_SCREEN_STORAGE_KEY,
   formatColumnTypeMark,
   formatSourceReadLabel,
+  formatStepRailSummary,
   formatStepSubtitle,
+  readFullScreenPreference,
   workspaceLabel,
+  writeFullScreenPreference,
 } from "./studio-model";
 
 const makeWorkspace = (id: string, kind: string, name = id): ProjectWorkspace => ({
@@ -77,7 +81,7 @@ describe("workspaceLabel", () => {
   });
 });
 
-describe("status derivation", () => {
+describe("status and seal control derivation", () => {
   it("derives studio phase from checked and checking flags", () => {
     expect(deriveStudioPhase({ checked: false, checking: false })).toBe("empty");
     expect(deriveStudioPhase({ checked: false, checking: true })).toBe("checking");
@@ -111,6 +115,55 @@ describe("status derivation", () => {
       label: "Needs you",
       pulse: true,
     });
+  });
+
+  it("derives header seal button states and tooltips", () => {
+    expect(
+      deriveSealControl({ phase: "empty", broken: false, canWrite: true, sealStatus: "not_sealed" }),
+    ).toMatchObject({ label: "Not sealed", clickable: false });
+    expect(
+      deriveSealControl({ phase: "checking", broken: false, canWrite: true, sealStatus: "not_sealed" }),
+    ).toMatchObject({ label: "Not sealed", clickable: false });
+    expect(
+      deriveSealControl({ phase: "ready", broken: false, canWrite: true, sealStatus: "not_sealed" }),
+    ).toMatchObject({ label: "Not sealed · Seal…", clickable: true, tone: "idle" });
+    expect(
+      deriveSealControl({ phase: "ready", broken: false, canWrite: false, sealStatus: "not_sealed" }),
+    ).toMatchObject({ label: "Not sealed", clickable: false });
+    expect(deriveSealControl({ phase: "ready", broken: false, canWrite: true, sealStatus: "sealed" })).toMatchObject({
+      label: "Sealed",
+      clickable: false,
+      tone: "sealed",
+    });
+  });
+});
+
+describe("full-screen preference persistence", () => {
+  it("reads and writes full-screen state safely and handles storage errors", () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+    };
+    expect(readFullScreenPreference(fakeStorage)).toBe(false);
+    writeFullScreenPreference(true, fakeStorage);
+    expect(store.get(FULL_SCREEN_STORAGE_KEY)).toBe("1");
+    expect(readFullScreenPreference(fakeStorage)).toBe(true);
+    writeFullScreenPreference(false, fakeStorage);
+    expect(readFullScreenPreference(fakeStorage)).toBe(false);
+
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+    };
+    expect(readFullScreenPreference(throwingStorage)).toBe(false);
+    expect(() => writeFullScreenPreference(true, throwingStorage)).not.toThrow();
   });
 });
 
@@ -183,49 +236,26 @@ describe("buildThreadChain", () => {
   });
 });
 
-describe("deriveNowCard and buildStudioActivity", () => {
-  it("derives Now card copy across studio states", () => {
-    expect(
-      deriveNowCard({ phase: "empty", broken: false, working: false, selectedStep: null, selectedStepNumber: null }),
-    ).toMatchObject({ title: "Waiting for data" });
-
-    expect(
-      deriveNowCard({ phase: "checking", broken: false, working: false, selectedStep: null, selectedStepNumber: null }),
-    ).toMatchObject({ title: "Checking the table" });
-
-    expect(
-      deriveNowCard({ phase: "ready", broken: true, working: false, selectedStep: null, selectedStepNumber: null }),
-    ).toMatchObject({ title: "Waiting for the dataset file" });
-
-    expect(
-      deriveNowCard({ phase: "ready", broken: false, working: true, selectedStep: null, selectedStepNumber: null }),
-    ).toMatchObject({ title: "Writing Python code…" });
-
-    const s1 = makeStep("s1", null, { refined_goal: { takeaway: "Class 2 has 71 rows." } });
-    expect(
-      deriveNowCard({ phase: "ready", broken: false, working: false, selectedStep: s1, selectedStepNumber: "Q1" }),
-    ).toEqual({ title: "Q1 answered", text: "Class 2 has 71 rows." });
+describe("rows_hidden helpers", () => {
+  it("formats rail summary as N rows · table hidden when rows_hidden is true", () => {
+    const hidden = makeStep("h1", null, { rows: [], rows_hidden: true, row_count: 178 });
+    expect(formatStepRailSummary(hidden)).toBe("178 rows · table hidden");
+    expect(formatStepRailSummary({ ...hidden, with_outcome: true, part: "exploration" })).toBe(
+      "178 rows · table hidden · exploration",
+    );
+    expect(formatStepRailSummary(makeStep("ok1"))).toBe("2 rows · 2 columns");
   });
 
-  it("builds reverse-chronological activity with steps, seal, checks, and dataset load", () => {
-    const items = buildStudioActivity({
-      phase: "ready",
-      broken: false,
-      sealed: true,
-      datasetLabel: "UCI Wine v1",
-      sourceOriginLabel: "From project datasets",
-      steps: [makeStep("s1"), makeStep("s2", "s1", { status: "error" })],
-      pendingQuestion: "Compare hue",
-    });
-
-    expect(items.map((i) => [i.tag, i.title])).toEqual([
-      ["Q3", "Q3 is running"],
-      ["Q2", "Q2 could not be answered"],
-      ["Q1", "Q1 answered"],
-      ["SL", "Sealed"],
-      ["CK", "Checks passed"],
-      ["DS", "Loaded UCI Wine v1"],
-    ]);
+  it("builds follow-up suggestions for rows_hidden answers using schema columns", () => {
+    expect(
+      buildRowsHiddenSuggestions(
+        [
+          { name: "class", type: "text" },
+          { name: "alcohol", type: "number" },
+        ],
+        ["class", "alcohol"],
+      ),
+    ).toEqual(["Summarise each column", "Group by class", "Plot the distribution of alcohol"]);
   });
 });
 

@@ -19,6 +19,8 @@ export const dictionaryKey = (projectId: string, workspaceId: string) =>
   [...workspacesKey(projectId), workspaceId, "dictionary"] as const;
 export const dataHandoffKey = (projectId: string, workspaceId: string) =>
   [...workspacesKey(projectId), workspaceId, "handoff"] as const;
+export const dataSchemaKey = (projectId: string, workspaceId: string, versionId: string | null) =>
+  [...workspacesKey(projectId), workspaceId, "schema", versionId ?? ""] as const;
 export const threadsKey = (projectId: string, workspaceId: string) =>
   [...workspacesKey(projectId), workspaceId, "threads"] as const;
 export const threadKey = (projectId: string, workspaceId: string, threadId: string) =>
@@ -41,6 +43,23 @@ export function useDictionaryQuery(projectId: string, workspaceId: string, enabl
     dictionaryKey(projectId, workspaceId),
     async (signal) => parseDictionary((await fetchDataAsk.getDictionary(projectId, workspaceId, signal)).data),
     { enabled: enabled && Boolean(projectId && workspaceId), silentErrorCodes: SILENT_WORKSPACE_CODES },
+  );
+}
+
+/** Schema-only columns and types for the loaded dataset version from `GET .../data/schema`. */
+export function useWorkspaceSchemaQuery(
+  projectId: string,
+  workspaceId: string,
+  datasetVersionId: string | null,
+  enabled: boolean,
+) {
+  return useApiQuery(
+    dataSchemaKey(projectId, workspaceId, datasetVersionId),
+    async (signal) => (await fetchDataAsk.getSchema(projectId, workspaceId, datasetVersionId ?? "", signal)).data,
+    {
+      enabled: enabled && Boolean(projectId && workspaceId && datasetVersionId),
+      silentErrorCodes: [...SILENT_WORKSPACE_CODES, "NOT_FOUND", "PLATFORM_STORAGE_REQUIRED"],
+    },
   );
 }
 

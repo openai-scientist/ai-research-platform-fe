@@ -9,7 +9,7 @@ import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-d
 import { ApiError } from "@/types/api";
 
 import { describeStudioError } from "./data-studio-errors";
-import { StudioAside } from "./studio-aside";
+import { StepResult } from "./step-result";
 import { StudioComposer } from "./studio-composer";
 import { ThreadRail } from "./thread-rail";
 
@@ -155,11 +155,16 @@ describe("matchWorkspaceDatasetVersion", () => {
 });
 
 describe("Data studio UI rendering", () => {
-  it("renders ThreadRail with source node, branches, error retry, and running state", () => {
+  it("renders ThreadRail with source info trigger, branches, rows_hidden summary, error retry, and running state", () => {
     const threads: DataThread[] = [
-      { id: "t1", title: "Thread 1", created_at: "2026-01-01", created_by: "u", step_count: 3, last_step_at: null },
+      { id: "t1", title: "Thread 1", created_at: "2026-01-01", created_by: "u", step_count: 4, last_step_at: null },
     ];
-    const baseStep = (id: string, parent: string | null, status: "ok" | "error" = "ok"): DataStep => ({
+    const baseStep = (
+      id: string,
+      parent: string | null,
+      status: "ok" | "error" = "ok",
+      overrides: Partial<DataStep> = {},
+    ): DataStep => ({
       id,
       thread_id: "t1",
       parent_step_id: parent,
@@ -179,15 +184,42 @@ describe("Data studio UI rendering", () => {
       df_version: "0.7.0",
       created_at: "2026-01-01",
       created_by: "u",
+      ...overrides,
     });
-    const steps = [baseStep("s1", null, "ok"), baseStep("s2", "s1", "ok"), baseStep("s3", "s1", "error")];
+    const steps = [
+      baseStep("s1", null, "ok"),
+      baseStep("s2", "s1", "ok", { rows: [], rows_hidden: true, row_count: 178 }),
+      baseStep("s3", "s1", "error"),
+    ];
 
     const html = renderToStaticMarkup(
       createElement(ThreadRail, {
         phase: "ready",
         datasetLabel: "UCI Wine · v1",
-        readLabel: "exploration part",
-        checkProgressLabel: "checking 4/4",
+        readLabel: "exploration · 800 rows",
+        checkProgressLabel: "Checking…",
+        sourceInfo: {
+          projectId: "proj-1",
+          datasetInfo: {
+            datasetId: "ds-1",
+            versionId: "ver-1",
+            datasetName: "UCI Wine",
+            versionNumber: 1,
+            filename: "wine.csv",
+            sourceType: "upload",
+            rows: 178,
+            columns: 14,
+            positiveClass: null,
+          },
+          datasetLoading: false,
+          columns: [
+            { name: "class", type: "text" },
+            { name: "malic_acid", type: "number" },
+          ],
+          columnsLoading: false,
+          outcome: "malic_acid",
+          broken: false,
+        },
         threads,
         threadId: "t1",
         steps,
@@ -210,9 +242,10 @@ describe("Data studio UI rendering", () => {
 
     expect(html).toContain("Thread 1");
     expect(html).toContain("UCI Wine · v1");
-    expect(html).toContain("exploration part");
+    expect(html).toContain("Dataset details and columns");
     expect(html).toContain("branch");
     expect(html).toContain("12 rows · 2 columns · exploration");
+    expect(html).toContain("178 rows · table hidden · exploration");
     expect(html).toContain("Column foo does not exist");
     expect(html).toContain("Retry");
     expect(html).toContain("Writing Python code…");
@@ -264,64 +297,48 @@ describe("Data studio UI rendering", () => {
     expect(errorHtml).toContain("Check again");
   });
 
-  it("renders StudioAside Data tab with Now card, SOURCE card, COLUMNS, and no raw rows note", () => {
+  it("renders StepResult rows_hidden notice and follow-up suggestions in place of the table", () => {
+    const hiddenStep: DataStep = {
+      id: "s-hidden",
+      thread_id: "t1",
+      parent_step_id: null,
+      question: "Show the whole dataset",
+      status: "ok",
+      message: "This answer is the table itself; ask for a summary, a grouping or a chart.",
+      code: "df",
+      rows: [],
+      rows_hidden: true,
+      row_count: 178,
+      columns: ["class", "alcohol"],
+      chart: null,
+      refined_goal: null,
+      part: "all",
+      rows_read: 178,
+      with_outcome: false,
+      label: null,
+      df_version: "0.7.0",
+      created_at: "2026-01-01",
+      created_by: "u",
+    };
+
     const html = renderToStaticMarkup(
-      createElement(StudioAside, {
-        projectId: "proj-1",
-        phase: "ready",
-        broken: false,
-        state: { checked: true, sealed: false, sealStatus: "not_sealed", outcome: "malic_acid" },
-        datasetInfo: {
-          datasetId: "ds-1",
-          versionId: "ver-1",
-          datasetName: "C05 UCI Wine",
-          versionNumber: 1,
-          filename: "wine.csv",
-          sourceType: "upload",
-          rows: 178,
-          columns: 14,
-          positiveClass: null,
-        },
-        datasetLoading: false,
-        columns: [
-          {
-            name: "class",
-            role: "feature",
-            meaning: null,
-            unit: null,
-            source: null,
-            sourced: false,
-            type: "string",
-            missing: null,
-          },
-          {
-            name: "malic_acid",
-            role: "outcome",
-            meaning: null,
-            unit: null,
-            source: null,
-            sourced: false,
-            type: "float64",
-            missing: null,
-          },
+      createElement(StepResult, {
+        step: hiddenStep,
+        stepNumber: "Q1",
+        parentNumber: null,
+        schemaColumns: [
+          { name: "class", type: "text" },
+          { name: "alcohol", type: "number" },
         ],
-        columnsLoading: false,
-        checkProgressLabel: "checking 4/4",
-        nowCard: { title: "Ready for a question", text: "Ask about the whole table to start a thread." },
-        activity: [{ id: "1", tag: "DS", title: "Loaded C05 UCI Wine v1", detail: "From project datasets" }],
         canWrite: true,
-        onOpenAddData: () => undefined,
-        onOpenSeal: () => undefined,
+        onAskSuggestion: () => undefined,
       }),
     );
 
-    expect(html).toContain("Ready for a question");
-    expect(html).toContain("C05 UCI Wine");
-    expect(html).toContain("178 rows · 14 columns");
-    expect(html).toContain("Checks passed");
-    expect(html).toContain("Not sealed · Seal…");
-    expect(html).toContain("malic_acid");
-    expect(html).toContain("outcome");
-    expect(html).toContain("Raw rows are never shown in this studio.");
+    expect(html).toContain("178 rows · table hidden");
+    expect(html).toContain("This answer is the table itself; ask for a summary, a grouping or a chart.");
+    expect(html).toContain("Summarise each column");
+    expect(html).toContain("Group by class");
+    expect(html).not.toContain("<table");
   });
 });

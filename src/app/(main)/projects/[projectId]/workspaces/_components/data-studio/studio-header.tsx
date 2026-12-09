@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { cn } from "cn";
-import { ArrowLeft, Check, ChevronDown, PanelRight, Plus } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Lock, LockOpen, Maximize2, Minimize2, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -17,11 +17,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, WORKSPACE_KINDS } from "@/lib/api/services/fetch-workspaces";
 
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
-import { type StudioStatus, type StudioStatusKind, workspaceLabel } from "./studio-model";
+import { type SealControlState, type StudioStatus, type StudioStatusKind, workspaceLabel } from "./studio-model";
 
 const STATUS_STYLE: Record<StudioStatusKind, { pill: string; dot: string }> = {
   no_data: {
@@ -63,30 +64,30 @@ export function StudioStatusPill({ status, className }: { status: StudioStatus; 
 }
 
 /**
- * Full-screen studio header modeled on the Research run workspace:
- * `← Workspaces` | `DATA-1 ▾` switcher | workspace name | StatusPill | side-panel toggle.
+ * Studio header: `← Workspaces`, `DATA-1 ▾` switcher, workspace name, StatusPill,
+ * Seal button with tooltip, and Full-screen toggle (`Maximize2` / `Minimize2`).
  */
 export function StudioHeader({
   projectId,
   workspace,
   workspaces,
   status,
+  sealControl,
+  onOpenSeal,
+  fullScreen = false,
+  onToggleFullScreen,
   canWrite,
-  showAsideToggle = true,
-  asideOpen = true,
-  onToggleAside,
-  onOpenMobileAside,
   onNewDataWorkspace,
 }: {
   projectId: string;
   workspace: ProjectWorkspace;
   workspaces: readonly ProjectWorkspace[];
   status?: StudioStatus;
+  sealControl?: SealControlState;
+  onOpenSeal?: () => void;
+  fullScreen?: boolean;
+  onToggleFullScreen?: () => void;
   canWrite: boolean;
-  showAsideToggle?: boolean;
-  asideOpen?: boolean;
-  onToggleAside?: () => void;
-  onOpenMobileAside?: () => void;
   onNewDataWorkspace: () => void;
 }) {
   const router = useRouter();
@@ -97,6 +98,15 @@ export function StudioHeader({
     label: WORKSPACE_KIND_INFO[kind].label,
     items: workspaces.filter((item) => item.kind === kind),
   })).filter((group) => group.items.length > 0);
+
+  let sealToneClass = "border-border bg-background text-foreground hover:bg-accent";
+  if (sealControl?.tone === "sealed") {
+    sealToneClass = "border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300";
+  } else if (sealControl?.tone === "exploratory") {
+    sealToneClass = "border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300";
+  } else if (sealControl && !sealControl.clickable) {
+    sealToneClass = "border-border bg-muted/50 text-muted-foreground";
+  }
 
   return (
     <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b bg-background px-3 py-2 md:flex-nowrap md:pr-4">
@@ -166,36 +176,58 @@ export function StudioHeader({
         </span>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
-        {status && <StudioStatusPill status={status} />}
+      <TooltipProvider>
+        <div className="flex shrink-0 items-center gap-2">
+          {status && <StudioStatusPill status={status} />}
 
-        {showAsideToggle && onToggleAside && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="max-lg:hidden"
-            onClick={onToggleAside}
-            aria-pressed={asideOpen}
-            aria-label="Show or hide the side panel"
-            title="Show or hide the side panel"
-          >
-            <PanelRight />
-          </Button>
-        )}
+          {sealControl && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="inline-flex">
+                  <button
+                    type="button"
+                    disabled={!sealControl.clickable}
+                    onClick={() => sealControl.clickable && onOpenSeal?.()}
+                    className={cn(
+                      "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-medium text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-80",
+                      sealToneClass,
+                      sealControl.clickable && "cursor-pointer",
+                    )}
+                  >
+                    {sealControl.tone === "sealed" ? (
+                      <Lock className="size-3 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <LockOpen className="size-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{sealControl.label}</span>
+                  </button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="max-w-xs">
+                {sealControl.tooltip}
+              </TooltipContent>
+            </Tooltip>
+          )}
 
-        {showAsideToggle && onOpenMobileAside && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="lg:hidden"
-            onClick={onOpenMobileAside}
-            aria-label="Open side panel"
-            title="Data and activity"
-          >
-            <PanelRight />
-          </Button>
-        )}
-      </div>
+          {onToggleFullScreen && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={onToggleFullScreen}
+                  aria-pressed={fullScreen}
+                  aria-label={fullScreen ? "Exit full screen" : "Full screen"}
+                >
+                  {fullScreen ? <Minimize2 /> : <Maximize2 />}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{fullScreen ? "Exit full screen (Esc)" : "Full screen"}</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+      </TooltipProvider>
     </header>
   );
 }

@@ -2,13 +2,14 @@
 
 import { useMemo, useState } from "react";
 
-import { Code2, Download } from "lucide-react";
+import { Code2, Download, EyeOff } from "lucide-react";
 import { toast } from "sonner";
 
 import { CodeBlock } from "@/components/affectui/code-block";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 
 import { AskChart } from "./ask-chart";
@@ -20,7 +21,7 @@ import {
   planChart,
   withChartKind,
 } from "./ask-chart-spec";
-import { formatStepSubtitle, stepTitle } from "./studio-model";
+import { buildRowsHiddenSuggestions, formatStepSubtitle, stepTitle } from "./studio-model";
 import { columnKind, csvFileName, toCsv } from "./thread-tree";
 
 const count = new Intl.NumberFormat("en-US");
@@ -52,10 +53,18 @@ export function StepResult({
   step,
   stepNumber,
   parentNumber,
+  schemaColumns = [],
+  canWrite = false,
+  askDisabled = false,
+  onAskSuggestion,
 }: {
   step: DataStep;
   stepNumber: string;
   parentNumber: string | null;
+  schemaColumns?: readonly SchemaColumn[];
+  canWrite?: boolean;
+  askDisabled?: boolean;
+  onAskSuggestion?: (question: string) => void;
 }) {
   const [codeOpen, setCodeOpen] = useState(false);
   const basePlan = useMemo(() => planChart(step.chart, step.columns, step.rows), [step]);
@@ -82,6 +91,15 @@ export function StepResult({
     rowsRead: step.rows_read,
   });
   const total = step.row_count ?? step.rows.length;
+  const rowsHidden = step.rows_hidden === true;
+  const rowsHiddenMessage =
+    step.message && step.message.trim().length > 0
+      ? step.message
+      : "This answer is the table itself; ask for a summary, a grouping or a chart.";
+  const hiddenSuggestions = useMemo(
+    () => (rowsHidden ? buildRowsHiddenSuggestions(schemaColumns, step.columns) : []),
+    [rowsHidden, schemaColumns, step.columns],
+  );
 
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
@@ -125,7 +143,7 @@ export function StepResult({
             type="button"
             variant="outline"
             size="sm"
-            disabled={step.rows.length === 0}
+            disabled={rowsHidden || step.rows.length === 0}
             onClick={() => downloadCsv(step)}
           >
             <Download data-icon="inline-start" />
@@ -178,7 +196,41 @@ export function StepResult({
 
       {codeOpen && step.code && <CodeBlock code={step.code} language="python" maxHeight={360} />}
 
-      {step.rows.length > 0 ? (
+      {rowsHidden && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-xl bg-card px-4 py-4 shadow-2xs ring-1 ring-foreground/10"
+        >
+          <div className="flex items-start gap-2.5">
+            <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+              <EyeOff className="size-3.5" aria-hidden="true" />
+            </span>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <p className="font-medium text-foreground text-xs">{count.format(total)} rows · table hidden</p>
+              <p className="text-muted-foreground text-xs leading-relaxed">{rowsHiddenMessage}</p>
+            </div>
+          </div>
+          {hiddenSuggestions.length > 0 && onAskSuggestion && (
+            <div className="flex flex-wrap gap-2 pl-8.5">
+              {hiddenSuggestions.map((suggestion) => (
+                <Button
+                  key={suggestion}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!canWrite || askDisabled}
+                  onClick={() => onAskSuggestion(suggestion)}
+                  className="h-auto whitespace-normal rounded-full bg-background px-3 py-1 font-normal text-xs"
+                >
+                  {suggestion}
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!rowsHidden && step.rows.length > 0 && (
         <div className="overflow-hidden rounded-xl bg-card shadow-2xs ring-1 ring-foreground/10">
           <div className="max-h-96 min-w-0 overflow-auto">
             <Table>
@@ -226,7 +278,9 @@ export function StepResult({
             {count.format(step.rows.length)} of {count.format(total)} rows
           </div>
         </div>
-      ) : (
+      )}
+
+      {!rowsHidden && step.rows.length === 0 && (
         <div className="rounded-xl bg-card px-4 py-6 text-center text-muted-foreground text-sm ring-1 ring-foreground/10">
           The query returned no rows.
         </div>

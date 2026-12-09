@@ -19,10 +19,10 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Spinner } from "@/components/ui/spinner";
 import { dataHandoffKey, dataProgressKey, dictionaryKey } from "@/hooks/use-data-studio";
 import {
-  type ColumnProfile,
   fetchDataAsk,
   formatJobErrorMessage,
   jobErrorCode,
+  type SchemaColumn,
 } from "@/lib/api/services/fetch-data-ask";
 import { ApiError } from "@/types/api";
 
@@ -51,7 +51,7 @@ export function SealDialog({
   datasetId: string | null;
   rowCount: number | null;
   currentOutcome: string | null;
-  columns: readonly ColumnProfile[];
+  columns: readonly SchemaColumn[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChooseData: () => void;

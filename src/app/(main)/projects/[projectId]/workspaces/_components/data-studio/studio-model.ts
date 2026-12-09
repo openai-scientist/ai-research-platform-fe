@@ -1,4 +1,4 @@
-import type { ColumnProfile } from "@/lib/api/services/fetch-data-ask";
+import type { SchemaColumn, SealStatus } from "@/lib/api/services/fetch-data-ask";
 import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 
@@ -20,9 +20,11 @@ export interface ComposerReason {
   tone: "muted" | "working" | "error";
 }
 
-export interface NowCardCopy {
-  title: string;
-  text: string;
+export interface SealControlState {
+  label: string;
+  tooltip: string;
+  clickable: boolean;
+  tone: "sealed" | "exploratory" | "idle";
 }
 
 export interface MiniBarItem {
@@ -43,11 +45,89 @@ export interface ThreadChainItem {
   miniBars: MiniBarItem[];
 }
 
-export interface StudioActivityItem {
-  id: string;
-  tag: string;
-  title: string;
-  detail: string;
+export const FULL_SCREEN_STORAGE_KEY = "openai-scientist.data-studio.full-screen";
+
+/** Reads the saved full-screen preference safely; returns false when unavailable or unset. */
+export function readFullScreenPreference(storage?: Pick<Storage, "getItem"> | null): boolean {
+  try {
+    const target = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+    return target?.getItem(FULL_SCREEN_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Persists the full-screen preference safely without throwing in restricted storage environments. */
+export function writeFullScreenPreference(value: boolean, storage?: Pick<Storage, "setItem"> | null): void {
+  try {
+    const target = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+    target?.setItem(FULL_SCREEN_STORAGE_KEY, value ? "1" : "0");
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
+/** Derives the header Seal button label, tone, interactivity, and tooltip. */
+export function deriveSealControl(input: {
+  phase: StudioPhase;
+  broken: boolean;
+  canWrite: boolean;
+  sealStatus: SealStatus;
+}): SealControlState {
+  if (input.sealStatus === "sealed") {
+    return {
+      label: "Sealed",
+      tooltip: "Confirmation rows are set aside. Answers read the exploration part only.",
+      clickable: false,
+      tone: "sealed",
+    };
+  }
+  if (input.sealStatus === "exploratory") {
+    return {
+      label: "Exploratory",
+      tooltip: "Exploratory only — no confirmation rows were set aside.",
+      clickable: false,
+      tone: "exploratory",
+    };
+  }
+  if (input.phase === "empty") {
+    return {
+      label: "Not sealed",
+      tooltip: "Load data first to seal confirmation rows.",
+      clickable: false,
+      tone: "idle",
+    };
+  }
+  if (input.phase === "checking") {
+    return {
+      label: "Not sealed",
+      tooltip: "Wait for checks to finish before sealing.",
+      clickable: false,
+      tone: "idle",
+    };
+  }
+  if (input.broken) {
+    return {
+      label: "Not sealed",
+      tooltip: "Upload the dataset file again before sealing.",
+      clickable: false,
+      tone: "idle",
+    };
+  }
+  if (!input.canWrite) {
+    return {
+      label: "Not sealed",
+      tooltip: "You have read-only access and cannot seal this workspace.",
+      clickable: false,
+      tone: "idle",
+    };
+  }
+  return {
+    label: "Not sealed · Seal…",
+    tooltip: "Optional. Set confirmation rows aside so later tests stay honest.",
+    clickable: true,
+    tone: "idle",
+  };
 }
 
 const KIND_PREFIX: Record<string, string> = {
@@ -238,120 +318,6 @@ export function buildThreadChain(steps: readonly DataStep[]): ThreadChainItem[] 
   return chain;
 }
 
-/** Derives the title and body text of the right aside's Now card. */
-export function deriveNowCard(input: {
-  phase: StudioPhase;
-  broken: boolean;
-  working: boolean;
-  selectedStep: DataStep | null;
-  selectedStepNumber: string | null;
-}): NowCardCopy {
-  if (input.broken) {
-    return {
-      title: "Waiting for the dataset file",
-      text: "Upload the file again; nothing can be asked until then.",
-    };
-  }
-  if (input.phase === "empty") {
-    return {
-      title: "Waiting for data",
-      text: "Add a dataset from the project, a file, or a connection.",
-    };
-  }
-  if (input.phase === "checking") {
-    return {
-      title: "Checking the table",
-      text: "Reading the file, column types, missing values and duplicates.",
-    };
-  }
-  if (input.working) {
-    return {
-      title: "Writing Python code…",
-      text: "Data Formulator is turning the question into code and running it.",
-    };
-  }
-  if (input.selectedStep && input.selectedStepNumber) {
-    return {
-      title: `${input.selectedStepNumber} answered`,
-      text:
-        stepTakeaway(input.selectedStep) ?? goalText(input.selectedStep.refined_goal) ?? input.selectedStep.question,
-    };
-  }
-  return {
-    title: "Ready for a question",
-    text: "Ask about the whole table to start a thread.",
-  };
-}
-
-/** Builds the chronological-reverse activity feed for the right aside's Activity tab. */
-export function buildStudioActivity(input: {
-  phase: StudioPhase;
-  broken: boolean;
-  sealed: boolean;
-  datasetLabel: string | null;
-  sourceOriginLabel: string;
-  steps: readonly DataStep[];
-  pendingQuestion: string | null;
-}): StudioActivityItem[] {
-  const items: StudioActivityItem[] = [];
-  if (input.pendingQuestion) {
-    const nextNum = `Q${input.steps.length + 1}`;
-    items.push({
-      id: "pending",
-      tag: nextNum,
-      title: `${nextNum} is running`,
-      detail: input.pendingQuestion,
-    });
-  }
-
-  for (let i = input.steps.length - 1; i >= 0; i--) {
-    const step = input.steps[i];
-    const num = `Q${i + 1}`;
-    items.push({
-      id: step.id,
-      tag: num,
-      title: step.status === "error" ? `${num} could not be answered` : `${num} answered`,
-      detail: step.question,
-    });
-  }
-
-  if (input.phase !== "empty") {
-    if (input.sealed) {
-      items.push({
-        id: "sealed",
-        tag: "SL",
-        title: "Sealed",
-        detail: "Confirmation rows set aside",
-      });
-    }
-    if (input.broken) {
-      items.push({
-        id: "checks-broken",
-        tag: "CK",
-        title: "Checks stopped",
-        detail: "Dataset file missing",
-      });
-    } else {
-      items.push({
-        id: "checks",
-        tag: "CK",
-        title: input.phase === "checking" ? "Checks running" : "Checks passed",
-        detail: "Ran on their own after loading",
-      });
-    }
-    if (input.datasetLabel) {
-      items.push({
-        id: "loaded",
-        tag: "DS",
-        title: `Loaded ${input.datasetLabel}`,
-        detail: input.sourceOriginLabel,
-      });
-    }
-  }
-
-  return items;
-}
-
 const numberFormat = new Intl.NumberFormat("en-US");
 
 /**
@@ -416,8 +382,34 @@ export function formatSourceReadLabel(input: {
   return "whole table";
 }
 
+/** Summary line rendered inside a result node in the thread rail. */
+export function formatStepRailSummary(
+  step: Pick<DataStep, "row_count" | "rows" | "rows_hidden" | "columns" | "with_outcome" | "part">,
+): string {
+  const totalRows = step.row_count ?? step.rows.length;
+  const isExplore = step.with_outcome || step.part === "exploration";
+  const rowsPart = `${numberFormat.format(totalRows)} rows`;
+  const detailPart = step.rows_hidden ? "table hidden" : `${step.columns.length} columns`;
+  return `${rowsPart} · ${detailPart}${isExplore ? " · exploration" : ""}`;
+}
+
+/** Follow-up suggestions shown in place of the table when `step.rows_hidden` is true. */
+export function buildRowsHiddenSuggestions(columns: readonly SchemaColumn[], stepColumns: readonly string[]): string[] {
+  const cat =
+    columns.find((col) => formatColumnTypeMark(col.type) === "Abc") ??
+    columns[0] ??
+    (stepColumns[0] ? { name: stepColumns[0], type: null } : null);
+  const num = columns.find((col) => col.name !== cat?.name && formatColumnTypeMark(col.type) === "1.2");
+
+  const list = ["Summarise each column"];
+  if (cat) list.push(`Group by ${cat.name}`);
+  if (num) list.push(`Plot the distribution of ${num.name}`);
+  else if (cat) list.push(`Count rows per ${cat.name}`);
+  return list;
+}
+
 /** Generates starter questions for the whole table based on known columns. */
-export function buildTableSuggestions(columns: readonly ColumnProfile[]): string[] {
+export function buildTableSuggestions(columns: readonly SchemaColumn[]): string[] {
   if (columns.length === 0) {
     return [
       "Summarize the main columns and row counts",
@@ -445,7 +437,7 @@ export function buildTableSuggestions(columns: readonly ColumnProfile[]): string
 }
 
 /** Generates contextual follow-up suggestions for a selected `ok` step. */
-export function buildFollowUpSuggestions(step: DataStep, columns: readonly ColumnProfile[]): string[] {
+export function buildFollowUpSuggestions(step: DataStep, columns: readonly SchemaColumn[]): string[] {
   const goal = step.refined_goal;
   if (goal && typeof goal === "object" && Array.isArray(goal.follow_ups)) {
     const fromApi = goal.follow_ups.filter(

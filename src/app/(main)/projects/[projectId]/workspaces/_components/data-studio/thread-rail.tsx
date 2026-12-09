@@ -2,12 +2,15 @@
 
 import { type FormEvent, useState } from "react";
 
+import Link from "next/link";
+
 import { cn } from "cn";
 import {
   AlertCircle,
   Check,
   ChevronDown,
   Database,
+  Info,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -35,18 +38,203 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import type { WorkspaceDatasetInfo } from "@/hooks/use-data-studio";
+import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 import type { DataStep, DataThread } from "@/lib/api/services/fetch-data-threads";
 
-import { buildThreadChain, type StudioPhase, type ThreadChainItem } from "./studio-model";
+import { datasetDetailHref, datasetsListHref } from "./data-studio-errors";
+import {
+  buildThreadChain,
+  formatColumnTypeMark,
+  formatStepRailSummary,
+  type StudioPhase,
+  type ThreadChainItem,
+} from "./studio-model";
 
 export interface PendingStep {
   parentId: string | null;
   question: string;
 }
 
+export interface SourcePopoverInfo {
+  projectId: string;
+  datasetInfo: WorkspaceDatasetInfo | undefined;
+  datasetLoading: boolean;
+  columns: readonly SchemaColumn[];
+  columnsLoading: boolean;
+  outcome: string | null;
+  broken: boolean;
+}
+
 const count = new Intl.NumberFormat("en-US");
+
+function SourceInfoPopover({
+  phase,
+  checkProgressLabel,
+  info,
+  canWrite,
+  onOpenAddData,
+}: {
+  phase: StudioPhase;
+  checkProgressLabel: string;
+  info: SourcePopoverInfo;
+  canWrite: boolean;
+  onOpenAddData: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const { projectId, datasetInfo, datasetLoading, columns, columnsLoading, outcome, broken } = info;
+  const datasetName = datasetInfo?.datasetName ?? datasetInfo?.filename ?? "Workspace dataset";
+  const versionTag =
+    datasetInfo?.versionNumber !== null && datasetInfo?.versionNumber !== undefined
+      ? `v${datasetInfo.versionNumber}`
+      : null;
+  const colCount = columns.length || datasetInfo?.columns || null;
+  const uploadHref = datasetInfo?.datasetId
+    ? datasetDetailHref(projectId, datasetInfo.datasetId)
+    : datasetsListHref(projectId);
+
+  const metaParts: string[] = [];
+  if (datasetInfo?.rows !== null && datasetInfo?.rows !== undefined) {
+    metaParts.push(`${count.format(datasetInfo.rows)} rows`);
+  }
+  if (colCount !== null) {
+    metaParts.push(`${count.format(colCount)} columns`);
+  }
+
+  let checkBadgeTone = "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300";
+  let checkBadgeText = "Checks passed";
+  if (broken) {
+    checkBadgeTone = "bg-destructive/15 text-destructive";
+    checkBadgeText = "File missing";
+  } else if (phase === "checking") {
+    checkBadgeTone = "bg-sky-500/12 text-sky-700 dark:text-sky-300";
+    checkBadgeText = checkProgressLabel;
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Dataset details and columns"
+          title="Dataset details and columns"
+          className="size-7.5 shrink-0 text-muted-foreground hover:text-foreground"
+        >
+          <Info className="size-3.5" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 gap-3 p-3.5 sm:w-96">
+        <div
+          className={cn(
+            "flex flex-col gap-2 rounded-lg p-2.5 ring-1",
+            broken ? "bg-destructive/10 ring-destructive/40" : "bg-muted/35 ring-border",
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <Database className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            {datasetLoading ? (
+              <Skeleton className="h-4 w-32" />
+            ) : (
+              <b className="min-w-0 flex-1 truncate font-semibold text-foreground text-xs" title={datasetName}>
+                {datasetName}
+              </b>
+            )}
+            {versionTag && <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{versionTag}</span>}
+          </div>
+
+          {metaParts.length > 0 && <span className="text-muted-foreground text-xs">{metaParts.join(" · ")}</span>}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={cn("inline-flex h-5.5 items-center rounded-full px-2 font-medium text-[11px]", checkBadgeTone)}
+            >
+              {checkBadgeText}
+            </span>
+
+            {canWrite && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenAddData();
+                }}
+                className="text-sky-700 text-xs underline underline-offset-2 transition-colors hover:text-sky-900 dark:text-sky-400 dark:hover:text-sky-300"
+              >
+                Change data
+              </button>
+            )}
+          </div>
+
+          {broken && (
+            <div className="flex flex-col gap-2 pt-0.5">
+              <span className="text-destructive text-xs leading-relaxed">
+                The file of this version is no longer in storage.
+              </span>
+              <Button asChild size="xs" variant="destructive" className="w-fit">
+                <Link href={uploadHref} onClick={() => setOpen(false)}>
+                  Upload again
+                </Link>
+              </Button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <p className="flex items-center justify-between font-semibold text-[11px] text-muted-foreground uppercase tracking-wider">
+            <span>Columns</span>
+            <span className="font-medium font-mono normal-case tracking-normal">
+              {colCount !== null ? count.format(colCount) : "—"}
+            </span>
+          </p>
+
+          {columnsLoading && (
+            <div className="flex flex-col gap-1.5" role="status" aria-label="Loading columns">
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-5/6" />
+              <Skeleton className="h-4 w-4/5" />
+            </div>
+          )}
+
+          {!columnsLoading && columns.length === 0 && (
+            <p className="text-muted-foreground text-xs">
+              {phase === "checking" ? "Checking columns…" : "No column schema available for this version."}
+            </p>
+          )}
+
+          {!columnsLoading && columns.length > 0 && (
+            <ul className="flex max-h-56 flex-col overflow-y-auto pr-1">
+              {columns.map((column) => {
+                const isOutcome = outcome !== null && column.name === outcome;
+                return (
+                  <li key={column.name} className="flex min-w-0 items-center gap-2 py-1 text-xs" title={column.name}>
+                    <span className="w-8 shrink-0 font-mono text-[10px] text-muted-foreground">
+                      {formatColumnTypeMark(column.type)}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-foreground">{column.name}</span>
+                    {isOutcome && (
+                      <span className="inline-flex h-4.5 shrink-0 items-center rounded-full bg-amber-500/15 px-1.5 font-medium text-[10px] text-amber-800 dark:text-amber-300">
+                        outcome
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <p className="pt-1 text-[11px] text-muted-foreground leading-relaxed">
+            Raw rows are never shown in this studio.
+          </p>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 function PendingRailItem({ question, depth }: { question: string; depth: number }) {
   const indent = Math.min(depth, 3) * 16;
@@ -92,9 +280,7 @@ function RailStepItem({
 }) {
   const { step } = item;
   const indent = Math.min(item.depth, 3) * 16;
-  const totalRows = step.row_count ?? step.rows.length;
-  const isExplore = step.with_outcome || step.part === "exploration";
-  const summary = `${count.format(totalRows)} rows · ${step.columns.length} columns${isExplore ? " · exploration" : ""}`;
+  const summary = formatStepRailSummary(step);
 
   return (
     <div className="relative flex flex-col gap-2" style={indent > 0 ? { marginLeft: `${indent}px` } : undefined}>
@@ -190,14 +376,16 @@ function RailStepItem({
 }
 
 /**
- * Left Data Formulator-style thread rail: thread switcher + new thread at top, vertical connector
- * starting from the dataset source node, then chronological/branched question-result chain.
+ * Right-side Data Formulator thread rail: thread switcher + new thread at top, vertical connector
+ * starting from the dataset source node (with a separate info Popover trigger), chronological and
+ * branched question-result chain, follow-ups box, and pinned composer at the bottom.
  */
 export function ThreadRail({
   phase,
   datasetLabel,
   readLabel,
   checkProgressLabel,
+  sourceInfo,
   threads,
   threadId,
   steps,
@@ -220,6 +408,7 @@ export function ThreadRail({
   datasetLabel: string;
   readLabel: string;
   checkProgressLabel: string;
+  sourceInfo: SourcePopoverInfo;
   threads: DataThread[];
   threadId: string | null;
   steps: DataStep[];
@@ -269,7 +458,7 @@ export function ThreadRail({
   return (
     <section
       aria-label="Thread"
-      className="flex min-h-0 w-full shrink-0 flex-col border-b bg-background lg:w-[22.5rem] lg:border-r lg:border-b-0 xl:w-[24rem]"
+      className="flex min-h-[24rem] w-full shrink-0 flex-col border-t bg-background lg:min-h-0 lg:w-[24.5rem] lg:border-t-0 lg:border-l xl:w-[26rem]"
     >
       <div className="flex shrink-0 items-center gap-1.5 border-b px-3.5 py-2.5">
         <DropdownMenu>
@@ -411,30 +600,48 @@ export function ThreadRail({
               ))}
 
             {phase === "checking" && (
-              <div className="flex min-w-0 items-center gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 font-medium text-foreground text-xs">
-                <Spinner className="size-3.5 shrink-0 text-sky-700 dark:text-sky-300" />
-                <span className="min-w-0 flex-1 truncate">{datasetLabel}</span>
-                <span className="shrink-0 font-normal text-[11px] text-sky-700 dark:text-sky-300">
-                  {checkProgressLabel}
-                </span>
+              <div className="flex min-w-0 items-center gap-1">
+                <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-2.5 py-1.5 font-medium text-foreground text-xs">
+                  <Spinner className="size-3.5 shrink-0 text-sky-700 dark:text-sky-300" />
+                  <span className="min-w-0 flex-1 truncate">{datasetLabel}</span>
+                  <span className="shrink-0 font-normal text-[11px] text-sky-700 dark:text-sky-300">
+                    {checkProgressLabel}
+                  </span>
+                </div>
+                <SourceInfoPopover
+                  phase={phase}
+                  checkProgressLabel={checkProgressLabel}
+                  info={sourceInfo}
+                  canWrite={canWrite}
+                  onOpenAddData={onOpenAddData}
+                />
               </div>
             )}
 
             {phase === "ready" && (
-              <button
-                type="button"
-                onClick={onSelectSource}
-                aria-pressed={selectedStepId === null}
-                className={cn(
-                  "flex w-full min-w-0 items-center gap-2 rounded-md border px-2.5 py-1.5 text-left font-medium text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                  selectedStepId === null
-                    ? "border-sky-600/70 bg-sky-500/12 text-foreground ring-1 ring-sky-600/30 dark:border-sky-400/70"
-                    : "border-border bg-background text-foreground hover:bg-muted/50",
-                )}
-              >
-                <span className="min-w-0 flex-1 truncate">{datasetLabel}</span>
-                <span className="shrink-0 font-normal text-[11px] text-muted-foreground">{readLabel}</span>
-              </button>
+              <div className="flex min-w-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onSelectSource}
+                  aria-pressed={selectedStepId === null}
+                  className={cn(
+                    "flex min-w-0 flex-1 items-center gap-2 rounded-md border px-2.5 py-1.5 text-left font-medium text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                    selectedStepId === null
+                      ? "border-sky-600/70 bg-sky-500/12 text-foreground ring-1 ring-sky-600/30 dark:border-sky-400/70"
+                      : "border-border bg-background text-foreground hover:bg-muted/50",
+                  )}
+                >
+                  <span className="min-w-0 flex-1 truncate">{datasetLabel}</span>
+                  <span className="shrink-0 font-normal text-[11px] text-muted-foreground">{readLabel}</span>
+                </button>
+                <SourceInfoPopover
+                  phase={phase}
+                  checkProgressLabel={checkProgressLabel}
+                  info={sourceInfo}
+                  canWrite={canWrite}
+                  onOpenAddData={onOpenAddData}
+                />
+              </div>
             )}
           </div>
 

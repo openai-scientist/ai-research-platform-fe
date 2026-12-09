@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import Link from "next/link";
 
@@ -16,12 +16,13 @@ import { isWorkspaceKind, WORKSPACE_KIND_INFO } from "@/lib/api/services/fetch-w
 import { CreateWorkspaceDialog } from "./create-workspace-dialog";
 import { DataStudio, DataStudioSkeleton } from "./data-studio/data-studio";
 import { StudioHeader } from "./data-studio/studio-header";
+import { readFullScreenPreference, writeFullScreenPreference } from "./data-studio/studio-model";
 import { useCanWrite } from "./use-can-write";
 import { workspacesUrl } from "./workspace-links";
 
 /**
- * Opens a workspace full-screen over the project sidebar via a body portal, matching the
- * Research run workspace (`fixed inset-0 z-50`).
+ * Renders a workspace studio inside the normal project layout by default, with a persisted
+ * Full-screen toggle that switches to a `fixed inset-0 z-50` body portal (Esc exits).
  */
 export function WorkspaceStudio({
   project,
@@ -35,11 +36,40 @@ export function WorkspaceStudio({
   const canWrite = useCanWrite(project);
   const query = useWorkspacesQuery(project.id);
   const [mounted, setMounted] = useState(false);
+  const [fullScreen, setFullScreen] = useState(false);
   const [creatingData, setCreatingData] = useState(false);
 
   useEffect(() => {
     setMounted(true);
+    setFullScreen(readFullScreenPreference());
   }, []);
+
+  const updateFullScreen = useCallback((next: boolean) => {
+    setFullScreen(next);
+    writeFullScreenPreference(next);
+  }, []);
+
+  const toggleFullScreen = useCallback(() => {
+    setFullScreen((current) => {
+      const next = !current;
+      writeFullScreenPreference(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!fullScreen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const openOverlay = document.querySelector(
+        '[role="dialog"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"]',
+      );
+      if (openOverlay) return;
+      updateFullScreen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullScreen, updateFullScreen]);
 
   const workspaces = query.data ?? [];
   const workspace = workspaces.find((item) => item.id === workspaceId);
@@ -72,6 +102,8 @@ export function WorkspaceStudio({
         workspace={workspace}
         workspaces={workspaces}
         canWrite={canWrite}
+        fullScreen={fullScreen}
+        onToggleFullScreen={toggleFullScreen}
         onNewDataWorkspace={() => setCreatingData(true)}
       />
     );
@@ -83,7 +115,8 @@ export function WorkspaceStudio({
           workspace={workspace}
           workspaces={workspaces}
           canWrite={canWrite}
-          showAsideToggle={false}
+          fullScreen={fullScreen}
+          onToggleFullScreen={toggleFullScreen}
           onNewDataWorkspace={() => setCreatingData(true)}
         />
         <div className="flex flex-1 items-center justify-center p-6">
@@ -102,11 +135,15 @@ export function WorkspaceStudio({
     );
   }
 
-  const content = (
+  const shell = (
     <section
       aria-label={workspace ? `${workspace.name} workspace` : "Workspace studio"}
       data-workspace-studio=""
-      className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background"
+      className={
+        fullScreen
+          ? "fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background"
+          : "flex min-h-[34rem] min-w-0 flex-col overflow-hidden rounded-xl border bg-background lg:h-[calc(100dvh-6rem)]"
+      }
     >
       {body}
 
@@ -116,9 +153,9 @@ export function WorkspaceStudio({
     </section>
   );
 
-  if (!mounted) {
-    return <DataStudioSkeleton />;
+  if (fullScreen && mounted) {
+    return createPortal(shell, document.body);
   }
 
-  return createPortal(content, document.body);
+  return shell;
 }
