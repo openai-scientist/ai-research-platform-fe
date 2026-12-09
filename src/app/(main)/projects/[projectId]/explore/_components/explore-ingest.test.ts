@@ -95,7 +95,7 @@ describe("Explore ingest state machine (drop / upload / connection -> wait for v
     expect(job.datasetId).toBe("ds-1");
   });
 
-  it("enforces the 5-table session limit by adding to the project without loading into a full session", () => {
+  it("enforces the 10-table session limit (counting package resources) by adding to the project without loading into a full session", () => {
     expect(resolveIngestSessionCapacity(["v1", "v2"], "v3")).toEqual({
       kind: "load",
       nextVersionIds: ["v1", "v2", "v3"],
@@ -104,9 +104,26 @@ describe("Explore ingest state machine (drop / upload / connection -> wait for v
       kind: "already_loaded",
       nextVersionIds: ["v1", "v2"],
     });
-    expect(resolveIngestSessionCapacity(["v1", "v2", "v3", "v4", "v5"], "v6")).toEqual({
+    const tenVersions = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10"];
+    expect(resolveIngestSessionCapacity(tenVersions, "v11")).toEqual({
       kind: "limit_reached",
-      nextVersionIds: ["v1", "v2", "v3", "v4", "v5"],
+      nextVersionIds: tenVersions,
+    });
+
+    // Package with 3 resources cannot be loaded when 8 tables are already present (8 + 3 = 11 > 10)
+    const eightVersions = ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8"];
+    const threeTablePkg = makeSource({
+      version_id: "v-pkg",
+      layout: "package",
+      resources: [
+        { name: "main", role: "primary", row_count: 10 },
+        { name: "lookup", role: "lookup", row_count: 5 },
+        { name: "extra", role: "stack", row_count: 10 },
+      ],
+    });
+    expect(resolveIngestSessionCapacity(eightVersions, "v-pkg", [threeTablePkg], threeTablePkg)).toEqual({
+      kind: "limit_reached",
+      nextVersionIds: eightVersions,
     });
 
     const connJob = createConnectionIngestJob({
@@ -118,7 +135,7 @@ describe("Explore ingest state machine (drop / upload / connection -> wait for v
     const limited = transitionIngestJob(connJob, { type: "LIMIT_REACHED", datasetName: "Extra Table" });
     expect(limited.phase).toBe("added_limit_reached");
     expect(limited.message).toContain("Added Extra Table to this project");
-    expect(limited.message).toContain("5 tables");
+    expect(limited.message).toContain("10 tables");
   });
 
   it("polls explore sources until a readable version appears, or fails with unreadable reason", async () => {
@@ -328,5 +345,52 @@ describe("Datasets -> Explore jump URLs, ?load= query-param bootstrap, and reada
     });
     expect(localAction.href).toBeNull();
     expect(localAction.disabledReason).toContain("platform-stored");
+
+    // Source with non-empty reason (even if readable is true) is never offered as a link
+    const sealedPkgSources: ExploreSource[] = [
+      makeSource({
+        dataset_id: "ds-1",
+        version_id: "ver-2",
+        layout: "package",
+        readable: true,
+        reason: "PACKAGE_SEALED_UNSUPPORTED",
+      }),
+    ];
+    const datasetBlockedByReason = resolveDatasetExploreAction({
+      projectId: "p1",
+      dataset,
+      sources: sealedPkgSources,
+      canReadDatasets: true,
+    });
+    expect(datasetBlockedByReason.href).toBeNull();
+    expect(datasetBlockedByReason.disabledReason).toContain("Sealed Data Packages");
+
+    const versionBlockedByReason = resolveVersionExploreAction({
+      projectId: "p1",
+      version: dataset.latest_version,
+      sources: sealedPkgSources,
+      canReadDatasets: true,
+    });
+    expect(versionBlockedByReason.href).toBeNull();
+    expect(versionBlockedByReason.disabledReason).toContain("Sealed Data Packages");
+
+    // Package with missing file (readable: false + reason) disables Open in Explore with reason tooltip
+    const missingPkgSources: ExploreSource[] = [
+      makeSource({
+        dataset_id: "ds-1",
+        version_id: "ver-2",
+        layout: "package",
+        readable: false,
+        reason: "DATASET_FILE_MISSING",
+      }),
+    ];
+    const datasetMissingPkg = resolveDatasetExploreAction({
+      projectId: "p1",
+      dataset,
+      sources: missingPkgSources,
+      canReadDatasets: true,
+    });
+    expect(datasetMissingPkg.href).toBeNull();
+    expect(datasetMissingPkg.disabledReason).toContain("missing from storage");
   });
 });

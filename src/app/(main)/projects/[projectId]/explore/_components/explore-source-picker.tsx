@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Database,
   Lock,
+  Package,
   Plug,
   Search,
   Table2,
@@ -29,23 +30,29 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { PACKAGE_RESOURCE_ROLES, type PackageResourceRole } from "@/lib/api/services/dataset-package-schemas";
 import { fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 
+import { PackageBadge, ResourceRoleBadge } from "../../_components/dataset-package-badge";
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
 import { datasetDetailHref, datasetsListHref } from "../../workspaces/_components/data-studio/data-studio-errors";
 import {
   allGroupVersions,
   type ExploreSourceGroup,
   filterExploreSourceGroups,
-  formatSourceUnreadableReason,
   formatTableDimensionsLine,
+  getExploreSourceResources,
+  getSourceDisabledReason,
   getSourceSealInfo,
+  getSourceUnavailableReason,
   groupExploreSources,
   inferPreviewColumnMark,
+  isPackageExploreSource,
   isSourceSelectable,
+  isSourceUnreadable,
   isTableLimitReached,
-  MAX_EXPLORE_SOURCES,
+  MAX_EXPLORE_TABLES,
   resolveInitialGroupVersionId,
 } from "./explore-model";
 import type { ColumnMark } from "./thread-tree";
@@ -55,6 +62,24 @@ const REDACTED = "[REDACTED]";
 const MASKED_LABEL = "Hidden to protect personal data";
 const SAMPLE_ROW_LIMIT = 5;
 const numberFormat = new Intl.NumberFormat("en-US");
+const KNOWN_PACKAGE_ROLES = new Set<string>(PACKAGE_RESOURCE_ROLES);
+
+function isKnownPackageRole(role: string | null | undefined): role is PackageResourceRole {
+  return typeof role === "string" && KNOWN_PACKAGE_ROLES.has(role);
+}
+
+function ExploreResourceRolePill({ role }: { role: string | null | undefined }) {
+  const trimmed = role?.trim();
+  if (!trimmed) return null;
+  if (isKnownPackageRole(trimmed)) {
+    return <ResourceRoleBadge role={trimmed} className="h-4 px-1.5 text-[10px]" />;
+  }
+  return (
+    <Badge variant="outline" className="h-4 shrink-0 px-1.5 font-normal text-[10px]">
+      {trimmed}
+    </Badge>
+  );
+}
 
 function PreviewTypeMark({ mark }: { mark: ColumnMark }) {
   if (mark === "date") {
@@ -274,6 +299,7 @@ function TablePreviewSample({
 export function InlineTablePreviewItem({
   projectId,
   group,
+  allSources = [],
   loadedVersionIds,
   canAsk,
   busyVersionId = null,
@@ -285,6 +311,7 @@ export function InlineTablePreviewItem({
 }: {
   projectId: string;
   group: ExploreSourceGroup;
+  allSources?: readonly ExploreSource[];
   loadedVersionIds: readonly string[];
   canAsk: boolean;
   busyVersionId?: string | null;
@@ -309,30 +336,109 @@ export function InlineTablePreviewItem({
 
   const activeVersion = versions.find((v) => v.version_id === selectedVersionId) ?? group.primary;
   const isLoaded = loadedVersionIds.includes(activeVersion.version_id);
+  const isPackage = isPackageExploreSource(activeVersion);
+  const packageResources = useMemo(() => getExploreSourceResources(activeVersion), [activeVersion]);
+  const unreadable = isSourceUnreadable(activeVersion);
   const selectable = isSourceSelectable(activeVersion);
   const sealInfo = getSourceSealInfo(activeVersion);
   const dimsLine = formatTableDimensionsLine(activeVersion);
-  const limitReached = isTableLimitReached(loadedVersionIds);
   const isItemBusy = busyVersionId === activeVersion.version_id;
   const showUploadLink =
-    !activeVersion.readable &&
-    (activeVersion.reason === "DATASET_FILE_MISSING" || activeVersion.reason === "PARENT_UNREADABLE");
+    unreadable &&
+    (activeVersion.reason === "DATASET_FILE_MISSING" ||
+      activeVersion.reason === "PARENT_UNREADABLE" ||
+      activeVersion.reason === "PACKAGE_FILE_MISSING" ||
+      activeVersion.reason === "RESOURCE_FILE_MISSING");
 
-  let unavailableReason: string | null = null;
-  if (!activeVersion.readable) {
-    unavailableReason = formatSourceUnreadableReason(activeVersion.reason);
-  } else if (sealInfo.kind === "sealed_several") {
-    unavailableReason = sealInfo.explanation;
+  const unavailableReason = getSourceUnavailableReason(activeVersion);
+  const capacityDisabledReason =
+    !isLoaded && selectable ? getSourceDisabledReason(activeVersion, loadedVersionIds, allSources) : null;
+
+  let actionControl: ReactNode = null;
+  if (canAsk && selectable) {
+    if (isLoaded) {
+      actionControl = (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          aria-label={`Remove ${activeVersion.dataset_name}`}
+          onClick={() => void onRemoveVersion(activeVersion)}
+          className="group/loaded h-7 whitespace-nowrap bg-emerald-500/10 px-2.5 font-medium text-emerald-700 text-xs hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive dark:text-emerald-400"
+        >
+          {isItemBusy ? (
+            <>
+              <Spinner data-icon="inline-start" />
+              <span>Removing</span>
+            </>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1 group-hover/loaded:hidden group-focus-visible/loaded:hidden">
+                <Check className="size-3.5" aria-hidden="true" />
+                Loaded
+              </span>
+              <span className="hidden items-center gap-1 group-hover/loaded:inline-flex group-focus-visible/loaded:inline-flex">
+                <X className="size-3.5" aria-hidden="true" />
+                Remove
+              </span>
+            </>
+          )}
+        </Button>
+      );
+    } else if (capacityDisabledReason) {
+      actionControl = (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="inline-flex">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled
+                className="h-7 whitespace-nowrap px-2.5 text-xs"
+              >
+                {isPackage ? "Load package" : "Load table"}
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="max-w-xs">
+            {capacityDisabledReason}
+          </TooltipContent>
+        </Tooltip>
+      );
+    } else {
+      actionControl = (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={busy}
+          onClick={() => void onLoadVersion(activeVersion)}
+          className="h-7 whitespace-nowrap px-2.5 text-xs"
+        >
+          {isItemBusy && <Spinner data-icon="inline-start" />}
+          {isPackage ? "Load package" : "Load table"}
+        </Button>
+      );
+    }
   }
 
   return (
     <div className={cn("flex flex-col", compact ? "py-2" : "py-2.5")}>
       <div className="flex items-start justify-between gap-3">
         <div className={cn("flex min-w-0 flex-1 items-start gap-2.5", !selectable && "opacity-65")}>
-          <Table2
-            className={cn("mt-0.5 shrink-0 text-muted-foreground", compact ? "size-3.5" : "size-4")}
-            aria-hidden="true"
-          />
+          {isPackage ? (
+            <Package
+              className={cn("mt-0.5 shrink-0 text-muted-foreground", compact ? "size-3.5" : "size-4")}
+              aria-hidden="true"
+            />
+          ) : (
+            <Table2
+              className={cn("mt-0.5 shrink-0 text-muted-foreground", compact ? "size-3.5" : "size-4")}
+              aria-hidden="true"
+            />
+          )}
 
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -366,7 +472,7 @@ export function InlineTablePreviewItem({
                           {loadedVersionIds.includes(version.version_id) && (
                             <span className="ml-1.5 text-[10.5px] text-emerald-700 dark:text-emerald-400">loaded</span>
                           )}
-                          {!version.readable && (
+                          {isSourceUnreadable(version) && (
                             <span className="ml-1.5 text-[10.5px] text-muted-foreground">(unreadable)</span>
                           )}
                         </SelectItem>
@@ -380,7 +486,14 @@ export function InlineTablePreviewItem({
                 </span>
               )}
 
-              {activeVersion.readable && sealInfo.kind === "sealed_one" && (
+              {isPackage && (
+                <PackageBadge
+                  count={packageResources.length > 0 ? packageResources.length : null}
+                  className="h-5 px-1.5 text-[10.5px]"
+                />
+              )}
+
+              {!unreadable && sealInfo.kind === "sealed_one" && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Badge variant="secondary" className="h-5 gap-1 px-1.5 font-normal text-[10.5px]">
@@ -394,7 +507,7 @@ export function InlineTablePreviewItem({
                 </Tooltip>
               )}
 
-              {activeVersion.readable && sealInfo.kind === "sealed_several" && (
+              {!unreadable && sealInfo.kind === "sealed_several" && (
                 <Badge
                   variant="outline"
                   className="h-5 gap-1 border-destructive/40 px-1.5 font-normal text-[10.5px] text-destructive"
@@ -405,27 +518,54 @@ export function InlineTablePreviewItem({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
-              {dimsLine && <span className="tabular-nums">{dimsLine}</span>}
-              {activeVersion.readable && (
-                <button
-                  type="button"
-                  aria-expanded={previewOpen}
-                  onClick={() => setPreviewOpen((prev) => !prev)}
-                  className={cn(
-                    "inline-flex cursor-pointer items-center gap-0.5 rounded-sm text-[11.5px] text-muted-foreground transition-colors hover:text-foreground",
-                    FOCUS,
-                  )}
+            {isPackage ? (
+              packageResources.length > 0 && (
+                <ul
+                  aria-label={`Resources in ${activeVersion.dataset_name}`}
+                  className="mt-1 flex flex-col gap-1 rounded-lg bg-muted/30 px-2 py-1.5 ring-1 ring-border/60"
                 >
-                  {previewOpen ? (
-                    <ChevronDown className="size-3" aria-hidden="true" />
-                  ) : (
-                    <ChevronRight className="size-3" aria-hidden="true" />
-                  )}
-                  <span>{previewOpen ? "Hide preview" : "Show preview"}</span>
-                </button>
-              )}
-            </div>
+                  {packageResources.map((resource) => (
+                    <li
+                      key={resource.name}
+                      className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]"
+                    >
+                      <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="min-w-0 truncate font-mono text-foreground" title={resource.name}>
+                        {resource.name}
+                      </span>
+                      <ExploreResourceRolePill role={resource.role} />
+                      {typeof resource.row_count === "number" && Number.isFinite(resource.row_count) && (
+                        <span className="ml-auto shrink-0 text-muted-foreground tabular-nums">
+                          {numberFormat.format(resource.row_count)} {resource.row_count === 1 ? "row" : "rows"}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )
+            ) : (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs">
+                {dimsLine && <span className="tabular-nums">{dimsLine}</span>}
+                {!unreadable && (
+                  <button
+                    type="button"
+                    aria-expanded={previewOpen}
+                    onClick={() => setPreviewOpen((prev) => !prev)}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-0.5 rounded-sm text-[11.5px] text-muted-foreground transition-colors hover:text-foreground",
+                      FOCUS,
+                    )}
+                  >
+                    {previewOpen ? (
+                      <ChevronDown className="size-3" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="size-3" aria-hidden="true" />
+                    )}
+                    <span>{previewOpen ? "Hide preview" : "Show preview"}</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             {unavailableReason && (
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11.5px] text-muted-foreground leading-snug">
@@ -447,55 +587,11 @@ export function InlineTablePreviewItem({
           </div>
         </div>
 
-        {/* Right action: per-item Load table -> green ✓ Loaded (hover: Remove). Hidden when unreadable/multi-sealed. */}
-        {canAsk && selectable && (
-          <div className="shrink-0 pt-0.5">
-            {isLoaded ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                aria-label={`Remove ${activeVersion.dataset_name}`}
-                onClick={() => void onRemoveVersion(activeVersion)}
-                className="group/loaded h-7 whitespace-nowrap bg-emerald-500/10 px-2.5 font-medium text-emerald-700 text-xs hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive dark:text-emerald-400"
-              >
-                {isItemBusy ? (
-                  <>
-                    <Spinner data-icon="inline-start" />
-                    <span>Removing</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="inline-flex items-center gap-1 group-hover/loaded:hidden group-focus-visible/loaded:hidden">
-                      <Check className="size-3.5" aria-hidden="true" />
-                      Loaded
-                    </span>
-                    <span className="hidden items-center gap-1 group-hover/loaded:inline-flex group-focus-visible/loaded:inline-flex">
-                      <X className="size-3.5" aria-hidden="true" />
-                      Remove
-                    </span>
-                  </>
-                )}
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={busy ? true : limitReached}
-                onClick={() => void onLoadVersion(activeVersion)}
-                className="h-7 whitespace-nowrap px-2.5 text-xs"
-              >
-                {isItemBusy && <Spinner data-icon="inline-start" />}
-                Load table
-              </Button>
-            )}
-          </div>
-        )}
+        {/* Right action: per-item Load table/package -> green ✓ Loaded (hover: Remove). Hidden when unreadable/multi-sealed. */}
+        {actionControl && <div className="shrink-0 pt-0.5">{actionControl}</div>}
       </div>
 
-      {previewOpen && activeVersion.readable && (
+      {!isPackage && previewOpen && !unreadable && (
         <div className={compact ? "pl-6" : "pl-6.5"}>
           <TablePreviewSample
             projectId={projectId}
@@ -557,7 +653,7 @@ export function ExploreTablePickerList({
 
   const groups = useMemo(() => groupExploreSources(sources), [sources]);
   const filteredGroups = useMemo(() => filterExploreSourceGroups(groups, effectiveQuery), [groups, effectiveQuery]);
-  const limitReached = isTableLimitReached(loadedVersionIds);
+  const limitReached = isTableLimitReached(loadedVersionIds, sources);
 
   return (
     <TooltipProvider>
@@ -638,6 +734,7 @@ export function ExploreTablePickerList({
                 key={group.datasetId}
                 projectId={projectId}
                 group={group}
+                allSources={sources}
                 loadedVersionIds={loadedVersionIds}
                 canAsk={canAsk}
                 busyVersionId={busyVersionId}
@@ -684,7 +781,7 @@ export function ExploreTablePickerList({
 
         {limitReached && (
           <p className="text-[11.5px] text-muted-foreground leading-snug">
-            Limit of {MAX_EXPLORE_SOURCES} tables reached for this session. Remove a table to load another.
+            Limit of {MAX_EXPLORE_TABLES} tables reached for this session. Remove a table to load another.
           </p>
         )}
       </div>

@@ -1,10 +1,12 @@
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 
 import {
+  countLoadedTables,
   formatLoadedConfirmation,
-  formatSourceUnreadableReason,
+  getExploreSourceTableCount,
+  getSourceUnavailableReason,
   isSourceSelectable,
-  MAX_EXPLORE_SOURCES,
+  MAX_EXPLORE_TABLES,
 } from "./explore-model";
 
 export type ExploreIngestPhase =
@@ -118,7 +120,7 @@ export function transitionIngestJob(job: ExploreIngestJob, event: ExploreIngestE
         datasetName: event.datasetName,
         progress: 100,
         phase: "added_limit_reached",
-        message: `Added ${event.datasetName} to this project, but this session already has ${MAX_EXPLORE_SOURCES} tables. Remove a table to load it.`,
+        message: `Added ${event.datasetName} to this project, but this session can hold at most ${MAX_EXPLORE_TABLES} tables. Remove a table to load it.`,
         loadedConfirmation: null,
       };
     case "FAILED":
@@ -172,11 +174,9 @@ export function findReadableSourceForIngest(
 
   if (sameDataset.length > 0) {
     const latest = sameDataset[0];
-    if (!latest.readable) {
-      return { kind: "unreadable", reason: formatSourceUnreadableReason(latest.reason) };
-    }
-    if (latest.sealed_in.length > 1) {
-      return { kind: "unreadable", reason: "This version is sealed in several workspaces." };
+    const unavailable = getSourceUnavailableReason(latest);
+    if (unavailable) {
+      return { kind: "unreadable", reason: unavailable };
     }
   }
 
@@ -188,15 +188,24 @@ export type IngestSessionCapacity =
   | { kind: "already_loaded"; nextVersionIds: string[] }
   | { kind: "limit_reached"; nextVersionIds: string[] };
 
-/** Enforces the 5-table session limit when auto-loading an uploaded or imported version. */
+/** Enforces the 10-table session limit when auto-loading an uploaded or imported version. */
 export function resolveIngestSessionCapacity(
   currentVersionIds: readonly string[],
   versionId: string,
+  sources: readonly ExploreSource[] | ReadonlyMap<string, ExploreSource> = [],
+  incomingSource?: Partial<Pick<ExploreSource, "layout" | "resources">>,
 ): IngestSessionCapacity {
   if (currentVersionIds.includes(versionId)) {
     return { kind: "already_loaded", nextVersionIds: [...currentVersionIds] };
   }
-  if (currentVersionIds.length >= MAX_EXPLORE_SOURCES) {
+  const currentTables = countLoadedTables(currentVersionIds, sources);
+  const resolvedIncoming =
+    incomingSource ??
+    (Array.isArray(sources)
+      ? sources.find((src) => src.version_id === versionId)
+      : (sources as ReadonlyMap<string, ExploreSource>).get(versionId));
+  const incomingTables = getExploreSourceTableCount(resolvedIncoming);
+  if (currentTables + incomingTables > MAX_EXPLORE_TABLES) {
     return { kind: "limit_reached", nextVersionIds: [...currentVersionIds] };
   }
   return { kind: "load", nextVersionIds: [...currentVersionIds, versionId] };

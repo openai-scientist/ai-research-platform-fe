@@ -50,7 +50,7 @@ import {
 } from "@/lib/api/services/fetch-datasets";
 import { ProjectRole } from "@/types/enums";
 
-import { resolveDatasetExploreAction } from "../explore/_components/explore-url";
+import { resolveDatasetExploreAction, resolveVersionExploreAction } from "../explore/_components/explore-url";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connections/dataset-connection-source";
 import { useDatasetApproval } from "./dataset-approval";
@@ -159,17 +159,25 @@ export function DatasetDetails({
   const access = useProjectAccess(project.id);
   const canReadDatasets = access.context?.permissions.can_read_raw_datasets !== false;
   const exploreSourcesQuery = useExploreSourcesQuery(project.id, canReadDatasets);
-  const exploreAction = dataset
-    ? resolveDatasetExploreAction({
-        projectId: project.id,
-        dataset,
-        sources: exploreSourcesQuery.data,
-        canReadDatasets,
-      })
-    : null;
   const router = useRouter();
   const queryClient = useQueryClient();
   const [viewing, setViewing] = useState<DatasetVersionItem | null>(null);
+  let exploreAction = null;
+  if (dataset) {
+    exploreAction = viewing
+      ? resolveVersionExploreAction({
+          projectId: project.id,
+          version: viewing,
+          sources: exploreSourcesQuery.data,
+          canReadDatasets,
+        })
+      : resolveDatasetExploreAction({
+          projectId: project.id,
+          dataset,
+          sources: exploreSourcesQuery.data,
+          canReadDatasets,
+        });
+  }
   const [historyOpen, setHistoryOpen] = useState(false);
   const [personalOpen, setPersonalOpen] = useState(false);
   const [editing, setEditing] = useState(false);

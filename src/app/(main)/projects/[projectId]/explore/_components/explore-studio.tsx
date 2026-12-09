@@ -85,6 +85,7 @@ import {
   buildExploreStarterQuestions,
   buildFollowUpSuggestions,
   buildThreadChain,
+  countLoadedTables,
   deriveExploreComposerReason,
   type ExploreComposerMode,
   type ExploreLoadConfirmation,
@@ -92,6 +93,7 @@ import {
   formatLoadedConfirmation,
   formatSessionHeaderLabel,
   isExploreAccessDenied,
+  isSourceUnreadable,
   type PendingExploreStep,
   resolveThreadSources,
   sessionLabel,
@@ -440,10 +442,12 @@ export function ExploreStudio({
   const turnSeqRef = useRef(0);
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   const activeVersionIdsRef = useRef<readonly string[]>(activeVersionIds);
+  const sourcesByVersionRef = useRef<ReadonlyMap<string, ExploreSource>>(sourcesByVersion);
   const bootstrapVersionRef = useRef<string | null>(null);
 
   activeSessionIdRef.current = activeSessionId;
   activeVersionIdsRef.current = activeVersionIds;
+  sourcesByVersionRef.current = sourcesByVersion;
 
   const clearCancelFallbackTimer = useCallback(() => {
     if (cancelFallbackTimerRef.current !== null) {
@@ -813,7 +817,12 @@ export function ExploreStudio({
 
   const errorDatasetId = useMemo(() => {
     const missingSource = activeSources.find(
-      (src) => !src.readable && (src.reason === "DATASET_FILE_MISSING" || src.reason === "PARENT_UNREADABLE"),
+      (src) =>
+        isSourceUnreadable(src) &&
+        (src.reason === "DATASET_FILE_MISSING" ||
+          src.reason === "PARENT_UNREADABLE" ||
+          src.reason === "PACKAGE_FILE_MISSING" ||
+          src.reason === "RESOURCE_FILE_MISSING"),
     );
     if (missingSource) return missingSource.dataset_id;
     return activeSources.length === 1 ? activeSources[0].dataset_id : null;
@@ -931,7 +940,7 @@ export function ExploreStudio({
 
   const handleLoadVersion = async (source: ExploreSource) => {
     if (!canAsk || activeVersionIds.includes(source.version_id)) return;
-    const nextIds = toggleSourceSelection(activeVersionIds, source);
+    const nextIds = toggleSourceSelection(activeVersionIds, source, sourcesByVersion);
     if (nextIds.length <= activeVersionIds.length) return;
     await updateSessionVersionIds(nextIds, {
       versionId: source.version_id,
@@ -942,7 +951,7 @@ export function ExploreStudio({
   const handleRemoveVersion = async (source: ExploreSource) => {
     if (!canAsk || !activeVersionIds.includes(source.version_id)) return;
     const nextIds = activeVersionIds.filter((id) => id !== source.version_id);
-    if (panel.dataVersionId === source.version_id) {
+    if (panel.dataVersionId === source.version_id || panel.dataVersionId?.startsWith(`${source.version_id}::`)) {
       setPanel((current) => ({ ...current, dataVersionId: null }));
     }
     await updateSessionVersionIds(nextIds, { versionId: source.version_id });
@@ -962,7 +971,12 @@ export function ExploreStudio({
 
   const attachIngestedSourceToSession = useCallback(
     async (jobId: string, source: ExploreSource) => {
-      const capacity = resolveIngestSessionCapacity(activeVersionIdsRef.current, source.version_id);
+      const capacity = resolveIngestSessionCapacity(
+        activeVersionIdsRef.current,
+        source.version_id,
+        sourcesByVersionRef.current,
+        source,
+      );
       if (capacity.kind === "limit_reached") {
         dispatchIngestJob(jobId, { type: "LIMIT_REACHED", datasetName: source.dataset_name });
         return;
@@ -1694,11 +1708,17 @@ export function ExploreStudio({
     }
   };
 
-  const hasUnreadableSelected = resolvedSources.some((entry) => entry.source !== null && !entry.source.readable);
+  const hasUnreadableSelected = resolvedSources.some(
+    (entry) => entry.source !== null && isSourceUnreadable(entry.source),
+  );
   const hasMultiSealedSelected = resolvedSources.some(
     (entry) => entry.source !== null && entry.source.sealed_in.length > 1,
   );
   const hasBrokenSource = hasUnreadableSelected || hasMultiSealedSelected;
+  const loadedTableCount = useMemo(
+    () => countLoadedTables(activeVersionIds, sourcesByVersion),
+    [activeVersionIds, sourcesByVersion],
+  );
 
   const sourcesError = useMemo(
     () => (sourcesQuery.error ? describeStudioError(sourcesQuery.error, { phase: "ask", projectId }) : null),
@@ -1800,6 +1820,7 @@ export function ExploreStudio({
       sourcesByVersion={sourcesByVersion}
       sourcesLoading={sourcesQuery.isPending}
       sourcesError={sourcesError}
+      sourceActionError={askError}
       loadedVersionIds={activeVersionIds}
       columnsByVersion={columnsByVersion}
       ingestJobs={ingestJobs}
@@ -1899,9 +1920,9 @@ export function ExploreStudio({
           >
             <Database data-icon="inline-start" />
             <span className="hidden sm:inline">Sources</span>
-            {activeVersionIds.length > 0 && (
+            {loadedTableCount > 0 && (
               <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
-                {activeVersionIds.length}
+                {loadedTableCount}
               </Badge>
             )}
           </Button>

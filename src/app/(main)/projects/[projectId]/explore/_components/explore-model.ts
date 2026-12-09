@@ -1,5 +1,12 @@
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
-import type { ExploreSession, ExploreSource, ExploreSourceSeal, ExploreStep } from "@/lib/api/services/fetch-explore";
+import type {
+  ExploreSession,
+  ExploreSessionDataTable,
+  ExploreSource,
+  ExploreSourceResource,
+  ExploreSourceSeal,
+  ExploreStep,
+} from "@/lib/api/services/fetch-explore";
 import { ApiError } from "@/types/api";
 
 import {
@@ -11,7 +18,8 @@ import { encodedField } from "./ask-chart-spec";
 import { buildStepTree, type ColumnMark, goalText, type StepNode } from "./thread-tree";
 
 export const MIN_EXPLORE_SOURCES = 1;
-export const MAX_EXPLORE_SOURCES = 5;
+export const MAX_EXPLORE_TABLES = 10;
+export const MAX_EXPLORE_SOURCES = MAX_EXPLORE_TABLES;
 
 const numberFormat = new Intl.NumberFormat("en-US");
 
@@ -86,20 +94,102 @@ export interface StepTablesSummary {
   tableCount: number;
 }
 
+export interface SessionDataTableEntry {
+  key: string;
+  table: ExploreSessionDataTable;
+  /** Table label shown in the Data tab switcher (resource/table name inside packages, dataset name for single files). */
+  label: string;
+  /** Matched package resource role (`primary`, `lookup`, `stack`, `aside`) when available. */
+  role: string | null;
+}
+
+export interface SessionDataGroup {
+  versionId: string;
+  datasetName: string;
+  isPackage: boolean;
+  source: ExploreSource | null;
+  entries: SessionDataTableEntry[];
+}
+
+/** True when an Explore source represents a multi-resource Data Package (`layout === "package"`). */
+export function isPackageExploreSource(
+  source: Partial<Pick<ExploreSource, "layout" | "resources">> | null | undefined,
+): boolean {
+  if (!source) return false;
+  return source.layout === "package";
+}
+
+/** Returns the package's tabular resources list, or an empty array for single-file sources. */
+export function getExploreSourceResources(
+  source: Partial<Pick<ExploreSource, "layout" | "resources">> | null | undefined,
+): readonly ExploreSourceResource[] {
+  if (!isPackageExploreSource(source)) return [];
+  return Array.isArray(source?.resources) ? source.resources : [];
+}
+
+/** Number of tables one dataset version loads into a session (1 per package resource, 1 for a single file). */
+export function getExploreSourceTableCount(
+  source: Partial<Pick<ExploreSource, "layout" | "resources">> | null | undefined,
+): number {
+  const resources = getExploreSourceResources(source);
+  if (resources.length > 0) return resources.length;
+  return 1;
+}
+
+/** Counts total loaded tables across `versionIds`, expanding package versions by their resource count. */
+export function countLoadedTables(
+  versionIds: readonly string[],
+  sources: readonly ExploreSource[] | ReadonlyMap<string, ExploreSource> = [],
+): number {
+  const byId: ReadonlyMap<string, ExploreSource> = Array.isArray(sources)
+    ? new Map(sources.map((source) => [source.version_id, source]))
+    : (sources as ReadonlyMap<string, ExploreSource>);
+  let total = 0;
+  for (const id of versionIds) {
+    total += getExploreSourceTableCount(byId.get(id));
+  }
+  return total;
+}
+
+/** Formats `"Package · N files"` (or `"Package"` when count is 0) for package source badges and labels. */
+export function formatPackageFilesLabel(count: number | null | undefined): string {
+  if (typeof count === "number" && Number.isFinite(count) && count > 0) {
+    return `Package · ${numberFormat.format(count)} ${count === 1 ? "file" : "files"}`;
+  }
+  return "Package";
+}
+
 /** Formats a backend unreadable `reason` code into plain English copy. */
 export function formatSourceUnreadableReason(reason: string | null | undefined): string {
   switch (reason) {
     case "DATASET_FILE_MISSING":
       return "Dataset file is missing from storage. Upload it again.";
+    case "PACKAGE_FILE_MISSING":
+    case "RESOURCE_FILE_MISSING":
+      return "One or more files in this Data Package are missing from storage. Upload it again.";
     case "PLATFORM_STORAGE_REQUIRED":
       return "Only platform-stored dataset versions can be explored.";
     case "PARENT_UNREADABLE":
       return "Source version could not be read.";
+    case "PACKAGE_SEALED_UNSUPPORTED":
+      return "Sealed Data Packages cannot be explored yet. Choose an unsealed version or a single-table dataset.";
+    case "TOO_MANY_TABLES":
+      return `A session can hold at most ${MAX_EXPLORE_TABLES} tables. Remove a dataset or package to add this one.`;
+    case "PACKAGE_NO_TABLE":
+      return "This Data Package has no readable tables.";
     default: {
       const trimmed = reason?.trim();
       return trimmed && trimmed.length > 0 ? trimmed : "This dataset version cannot be read.";
     }
   }
+}
+
+/** True when the backend marked a source unreadable via `readable: false` or a non-empty `reason`. */
+export function isSourceUnreadable(
+  source: Pick<ExploreSource, "readable"> & Partial<Pick<ExploreSource, "reason">>,
+): boolean {
+  if (!source.readable) return true;
+  return Boolean(source.reason?.trim());
 }
 
 /** Derives seal badge and explanation copy for an Explore source version. */
@@ -126,9 +216,25 @@ export function getSourceSealInfo(source: Pick<ExploreSource, "sealed_in">): Sou
   };
 }
 
-/** True when a version can legally be chosen in an Explore thread. */
-export function isSourceSelectable(source: Pick<ExploreSource, "readable" | "sealed_in">): boolean {
-  return source.readable && source.sealed_in.length <= 1;
+/** Returns why a source cannot be explored regardless of session capacity (unreadable, reason, or multi-sealed). */
+export function getSourceUnavailableReason(
+  source: Pick<ExploreSource, "readable" | "sealed_in"> & Partial<Pick<ExploreSource, "reason">>,
+): string | null {
+  if (isSourceUnreadable(source)) {
+    return formatSourceUnreadableReason(source.reason);
+  }
+  const sealInfo = getSourceSealInfo(source);
+  if (sealInfo.kind === "sealed_several") {
+    return sealInfo.explanation;
+  }
+  return null;
+}
+
+/** True when a version can legally be chosen in an Explore thread (respects `readable`, `reason`, and seal count). */
+export function isSourceSelectable(
+  source: Pick<ExploreSource, "readable" | "sealed_in"> & Partial<Pick<ExploreSource, "reason">>,
+): boolean {
+  return getSourceUnavailableReason(source) === null;
 }
 
 /**
@@ -136,32 +242,41 @@ export function isSourceSelectable(source: Pick<ExploreSource, "readable" | "sea
  * Already-selected items can always be unchecked so the user can swap them out.
  */
 export function getSourceDisabledReason(
-  source: Pick<ExploreSource, "version_id" | "readable" | "reason" | "sealed_in">,
+  source: Pick<ExploreSource, "version_id" | "readable" | "reason" | "sealed_in"> &
+    Partial<Pick<ExploreSource, "layout" | "resources">>,
   selectedVersionIds: readonly string[],
+  sources: readonly ExploreSource[] | ReadonlyMap<string, ExploreSource> = [],
 ): string | null {
   const isSelected = selectedVersionIds.includes(source.version_id);
-  if (!source.readable) {
-    return formatSourceUnreadableReason(source.reason);
+  const unavailable = getSourceUnavailableReason(source);
+  if (unavailable) {
+    return unavailable;
   }
-  const sealInfo = getSourceSealInfo(source);
-  if (sealInfo.kind === "sealed_several") {
-    return sealInfo.explanation;
-  }
-  if (!isSelected && selectedVersionIds.length >= MAX_EXPLORE_SOURCES) {
-    return `You can explore up to ${MAX_EXPLORE_SOURCES} dataset versions per session.`;
+  if (!isSelected) {
+    const currentTables = countLoadedTables(selectedVersionIds, sources);
+    const sourceTables = getExploreSourceTableCount(source);
+    if (currentTables >= MAX_EXPLORE_TABLES) {
+      return `You can explore up to ${MAX_EXPLORE_TABLES} tables per session.`;
+    }
+    if (currentTables + sourceTables > MAX_EXPLORE_TABLES) {
+      const remaining = MAX_EXPLORE_TABLES - currentTables;
+      return `Adding ${sourceTables} tables exceeds the limit of ${MAX_EXPLORE_TABLES} tables per session (${remaining} ${remaining === 1 ? "slot" : "slots"} left).`;
+    }
   }
   return null;
 }
 
-/** Pure toggle for source version selection, enforcing unreadability, multi-seal, and 5-version cap. */
+/** Pure toggle for source version selection, enforcing unreadability, reason, multi-seal, and 10-table cap. */
 export function toggleSourceSelection(
   selectedVersionIds: readonly string[],
-  source: Pick<ExploreSource, "version_id" | "readable" | "reason" | "sealed_in">,
+  source: Pick<ExploreSource, "version_id" | "readable" | "reason" | "sealed_in"> &
+    Partial<Pick<ExploreSource, "layout" | "resources">>,
+  sources: readonly ExploreSource[] | ReadonlyMap<string, ExploreSource> = [],
 ): string[] {
   if (selectedVersionIds.includes(source.version_id)) {
     return selectedVersionIds.filter((id) => id !== source.version_id);
   }
-  if (getSourceDisabledReason(source, selectedVersionIds) !== null) {
+  if (getSourceDisabledReason(source, selectedVersionIds, sources) !== null) {
     return [...selectedVersionIds];
   }
   return [...selectedVersionIds, source.version_id];
@@ -180,16 +295,28 @@ export function isExploreAccessDenied(input: { canReadRawDatasets?: boolean; err
   return false;
 }
 
+function sourceResourcesMatchNeedle(source: ExploreSource, needle: string): boolean {
+  if (!isPackageExploreSource(source)) return false;
+  if ("package".includes(needle)) return true;
+  return getExploreSourceResources(source).some(
+    (resource) =>
+      resource.name.toLowerCase().includes(needle) ||
+      (typeof resource.role === "string" && resource.role.toLowerCase().includes(needle)),
+  );
+}
+
 function sourceMatchesNeedle(source: ExploreSource, needle: string): boolean {
   if (source.dataset_name.toLowerCase().includes(needle)) return true;
   if (source.version_label.toLowerCase().includes(needle)) return true;
   if (source.source_kind.toLowerCase().includes(needle)) return true;
+  if (sourceResourcesMatchNeedle(source, needle)) return true;
   return source.sealed_in.some((seal) => seal.workspace_name.toLowerCase().includes(needle));
 }
 
 function sourceDetailMatchesNeedle(source: ExploreSource, needle: string): boolean {
   if (source.version_label.toLowerCase().includes(needle)) return true;
   if (source.source_kind.toLowerCase().includes(needle)) return true;
+  if (sourceResourcesMatchNeedle(source, needle)) return true;
   return source.sealed_in.some((seal) => seal.workspace_name.toLowerCase().includes(needle));
 }
 
@@ -215,8 +342,10 @@ export function groupExploreSources(sources: readonly ExploreSource[]): ExploreS
 
   const groups: ExploreSourceGroup[] = [];
   for (const [datasetId, versions] of byDataset) {
-    const primaryIndex = versions.findIndex((item) => item.readable);
-    const chosenIndex = primaryIndex >= 0 ? primaryIndex : 0;
+    const selectableIndex = versions.findIndex((item) => isSourceSelectable(item));
+    const readableIndex =
+      selectableIndex >= 0 ? selectableIndex : versions.findIndex((item) => !isSourceUnreadable(item));
+    const chosenIndex = readableIndex >= 0 ? readableIndex : 0;
     const primary = versions[chosenIndex];
     const others = versions.filter((_item, idx) => idx !== chosenIndex);
     groups.push({
@@ -262,7 +391,7 @@ export function filterExploreSourceGroups(
   return out;
 }
 
-/** Validates whether a chosen set of version IDs can be saved on a thread (1–5 selectable versions). */
+/** Validates whether a chosen set of version IDs can be saved on a thread (1–10 tables across selectable versions). */
 export function canSaveSourceSelection(
   selectedVersionIds: readonly string[],
   sources: readonly ExploreSource[],
@@ -270,22 +399,19 @@ export function canSaveSourceSelection(
   if (selectedVersionIds.length < MIN_EXPLORE_SOURCES) {
     return { ok: false, reason: "Select at least 1 dataset version." };
   }
-  if (selectedVersionIds.length > MAX_EXPLORE_SOURCES) {
-    return { ok: false, reason: `Select at most ${MAX_EXPLORE_SOURCES} dataset versions.` };
-  }
   const byId = new Map(sources.map((source) => [source.version_id, source]));
   for (const id of selectedVersionIds) {
     const source = byId.get(id);
     if (!source) {
       return { ok: false, reason: "One of the selected versions is no longer available." };
     }
-    if (!source.readable) {
-      return { ok: false, reason: formatSourceUnreadableReason(source.reason) };
+    const unavailable = getSourceUnavailableReason(source);
+    if (unavailable) {
+      return { ok: false, reason: unavailable };
     }
-    const sealInfo = getSourceSealInfo(source);
-    if (sealInfo.kind === "sealed_several") {
-      return { ok: false, reason: sealInfo.explanation };
-    }
+  }
+  if (countLoadedTables(selectedVersionIds, byId) > MAX_EXPLORE_TABLES) {
+    return { ok: false, reason: `Select at most ${MAX_EXPLORE_TABLES} tables per session.` };
   }
   return { ok: true, reason: null };
 }
@@ -338,13 +464,18 @@ export function formatThreadSourceMeta(source: Pick<ExploreSource, "version_labe
  * - `<n> datasets · whole tables` for 2+ datasets
  */
 export function formatExploreContextLabel(
-  sources: readonly Pick<ExploreSource, "dataset_name">[],
+  sources: readonly (Pick<ExploreSource, "dataset_name"> & Partial<Pick<ExploreSource, "layout" | "resources">>)[],
   selectedStepTitle: string | null,
 ): string {
   if (selectedStepTitle) return selectedStepTitle;
   if (sources.length === 0) return "No datasets selected";
   if (sources.length === 1) {
-    const name = sources[0].dataset_name.trim() || "1 dataset";
+    const first = sources[0];
+    const name = first.dataset_name.trim() || "1 dataset";
+    if (isPackageExploreSource(first)) {
+      const count = getExploreSourceTableCount(first);
+      return `${name} · ${count} ${count === 1 ? "table" : "tables"}`;
+    }
     return `${name} · whole table`;
   }
   return `${sources.length} datasets · whole tables`;
@@ -955,9 +1086,16 @@ export function formatTableDimensionsLine(source: { rows: number | null; columns
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-/** One-line assistant confirmation after loading a table: `"Loaded StudentPerformanceFactors · 6,607 rows · 20 cols"`. */
-export function formatLoadedConfirmation(source: Pick<ExploreSource, "dataset_name" | "rows" | "columns">): string {
+/** One-line assistant confirmation after loading a table or package. */
+export function formatLoadedConfirmation(
+  source: Pick<ExploreSource, "dataset_name" | "rows" | "columns"> &
+    Partial<Pick<ExploreSource, "layout" | "resources">>,
+): string {
   const name = source.dataset_name.trim() || "dataset";
+  if (isPackageExploreSource(source)) {
+    const count = getExploreSourceResources(source).length;
+    return `Loaded ${name} · ${formatPackageFilesLabel(count)}`;
+  }
   const dims = formatTableDimensionsLine(source);
   return dims ? `Loaded ${name} · ${dims}` : `Loaded ${name}`;
 }
@@ -974,9 +1112,123 @@ export function resolveInitialGroupVersionId(group: ExploreSourceGroup, loadedVe
   return loaded ? loaded.version_id : group.primary.version_id;
 }
 
-/** True when the session has already reached the 5-table limit. */
-export function isTableLimitReached(loadedVersionIds: readonly string[]): boolean {
-  return loadedVersionIds.length >= MAX_EXPLORE_SOURCES;
+/** True when the session has already reached the 10-table limit. */
+export function isTableLimitReached(
+  loadedVersionIds: readonly string[],
+  sources: readonly ExploreSource[] | ReadonlyMap<string, ExploreSource> = [],
+): boolean {
+  return countLoadedTables(loadedVersionIds, sources) >= MAX_EXPLORE_TABLES;
+}
+
+/** Stable selection key for a table returned by `GET /sessions/{id}/data` (unique even when a package has multiple tables). */
+export function sessionDataTableKey(
+  table: Pick<ExploreSessionDataTable, "dataset_version_id" | "table" | "resource_name">,
+  indexWithinVersion = 0,
+): string {
+  const sub = table.resource_name?.trim() || table.table.trim();
+  return sub ? `${table.dataset_version_id}::${sub}` : `${table.dataset_version_id}::${indexWithinVersion}`;
+}
+
+function findResourceRoleForTable(
+  table: Pick<ExploreSessionDataTable, "resource_name" | "table" | "role">,
+  source: ExploreSource | null,
+): string | null {
+  if (typeof table.role === "string" && table.role.trim()) {
+    return table.role.trim();
+  }
+  const resources = getExploreSourceResources(source);
+  if (resources.length === 0) return null;
+  const candidates = [table.resource_name?.trim(), table.table.trim()].filter((v): v is string => Boolean(v));
+  for (const candidate of candidates) {
+    const exact = resources.find((res) => res.name === candidate);
+    if (exact?.role) return exact.role;
+    const lower = candidate.toLowerCase();
+    const ci = resources.find(
+      (res) => res.name.toLowerCase() === lower || res.name.toLowerCase().replace(/\.[^.]+$/, "") === lower,
+    );
+    if (ci?.role) return ci.role;
+    const suffix = resources.find((res) => {
+      const stem = res.name.toLowerCase().replace(/\.[^.]+$/, "");
+      return lower.endsWith(`_${stem}`) || lower.endsWith(`__${stem}`);
+    });
+    if (suffix?.role) return suffix.role;
+  }
+  return null;
+}
+
+/**
+ * Groups `GET /sessions/{id}/data` tables by `dataset_version_id` in appearance order so
+ * Data Package versions render their resource tables together under the package heading.
+ */
+export function groupSessionDataTables(
+  tables: readonly ExploreSessionDataTable[],
+  sourcesByVersion: ReadonlyMap<string, ExploreSource>,
+): SessionDataGroup[] {
+  const byVersion = new Map<string, ExploreSessionDataTable[]>();
+  for (const table of tables) {
+    const list = byVersion.get(table.dataset_version_id);
+    if (list) list.push(table);
+    else byVersion.set(table.dataset_version_id, [table]);
+  }
+
+  const groups: SessionDataGroup[] = [];
+  for (const [versionId, groupTables] of byVersion) {
+    const source = sourcesByVersion.get(versionId) ?? null;
+    const isPackage = isPackageExploreSource(source) || groupTables.length > 1;
+    const first = groupTables[0];
+    const datasetName = source?.dataset_name?.trim() || first.dataset_name?.trim() || first.table?.trim() || "Dataset";
+    const usedKeys = new Set<string>();
+
+    const entries: SessionDataTableEntry[] = groupTables.map((table, idx) => {
+      let key = sessionDataTableKey(table, idx);
+      if (usedKeys.has(key)) {
+        key = `${key}::${idx}`;
+      }
+      usedKeys.add(key);
+
+      const label = isPackage
+        ? table.resource_name?.trim() || table.table?.trim() || table.dataset_name?.trim() || `Table ${idx + 1}`
+        : table.dataset_name?.trim() || source?.dataset_name?.trim() || table.table?.trim() || "Table";
+
+      return {
+        key,
+        table,
+        label,
+        role: isPackage ? findResourceRoleForTable(table, source) : null,
+      };
+    });
+
+    groups.push({
+      versionId,
+      datasetName,
+      isPackage,
+      source,
+      entries,
+    });
+  }
+
+  return groups;
+}
+
+/** Resolves the active Data tab table entry from a selection key (either an entry key or a raw `dataset_version_id`). */
+export function findActiveSessionDataEntry(
+  groups: readonly SessionDataGroup[],
+  selectedKey: string | null,
+): { group: SessionDataGroup; entry: SessionDataTableEntry } | null {
+  if (groups.length === 0) return null;
+  if (selectedKey) {
+    for (const group of groups) {
+      const exact = group.entries.find((entry) => entry.key === selectedKey);
+      if (exact) return { group, entry: exact };
+    }
+    for (const group of groups) {
+      if (group.versionId === selectedKey && group.entries.length > 0) {
+        return { group, entry: group.entries[0] };
+      }
+    }
+  }
+  const firstGroup = groups.find((group) => group.entries.length > 0);
+  return firstGroup ? { group: firstGroup, entry: firstGroup.entries[0] } : null;
 }
 
 const PREVIEW_REDACTED = "[REDACTED]";

@@ -34,7 +34,12 @@ import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import type { ComposerReason } from "../../workspaces/_components/data-studio/studio-model";
-import { applySourceMentionToDraft, detectComposerSourceMention, type ExploreComposerMode } from "./explore-model";
+import {
+  applySourceMentionToDraft,
+  countLoadedTables,
+  detectComposerSourceMention,
+  type ExploreComposerMode,
+} from "./explore-model";
 import { ExploreTablePickerList } from "./explore-source-picker";
 import { formatWorkingElapsed } from "./explore-timer";
 
@@ -282,7 +287,7 @@ export function ExploreComposer({
   const showModeToggle = !running && reportAvailable && Boolean(onModeChange);
   const followUpsHeading = selectedStepNumber ? "Follow-ups" : "Ideas";
   const followUpsVisible = showFollowUps && followUps.length > 0 && !blocked && !running;
-  const tableCount = loadedVersionIds.length;
+  const tableCount = useMemo(() => countLoadedTables(loadedVersionIds, sources), [loadedVersionIds, sources]);
   const showWorkingStrip = running && runningStartedAtMs !== null;
   const elapsedText = showWorkingStrip ? formatWorkingElapsed(runningStartedAtMs, nowMs) : null;
 

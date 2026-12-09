@@ -12,6 +12,7 @@ import {
   Database,
   FileText,
   Lock,
+  Package,
   Plug,
   Table2,
   Upload,
@@ -26,6 +27,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExploreSessionDataState } from "@/hooks/use-explore";
+import { PACKAGE_RESOURCE_ROLES, type PackageResourceRole } from "@/lib/api/services/dataset-package-schemas";
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 import type {
   ExploreReportChartBlock,
@@ -35,6 +37,7 @@ import type {
   ExploreStep,
 } from "@/lib/api/services/fetch-explore";
 
+import { PackageBadge, ResourceRoleBadge } from "../../_components/dataset-package-badge";
 import {
   datasetDetailHref,
   type StudioErrorAction,
@@ -44,7 +47,14 @@ import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studi
 import { formatResultCell, inferColumnPercentMode } from "./explore-format";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
-import { formatSourceUnreadableReason, MAX_EXPLORE_SOURCES, type ThreadChainItem } from "./explore-model";
+import {
+  countLoadedTables,
+  findActiveSessionDataEntry,
+  formatSourceUnreadableReason,
+  groupSessionDataTables,
+  MAX_EXPLORE_TABLES,
+  type ThreadChainItem,
+} from "./explore-model";
 import type { ExplorePanelTab } from "./explore-panel";
 import { insightTargetKey } from "./explore-report";
 import { ExploreReportView } from "./explore-report-view";
@@ -53,6 +63,24 @@ import { StepResult } from "./step-result";
 
 const numberFormat = new Intl.NumberFormat("en-US");
 const NUMERIC_DTYPE_RE = /(int|float|double|decimal|number|numeric|uint)/i;
+const KNOWN_PACKAGE_ROLES = new Set<string>(PACKAGE_RESOURCE_ROLES);
+
+function isKnownPackageRole(role: string | null | undefined): role is PackageResourceRole {
+  return typeof role === "string" && KNOWN_PACKAGE_ROLES.has(role);
+}
+
+function DataTableRoleBadge({ role }: { role: string | null | undefined }) {
+  const trimmed = role?.trim();
+  if (!trimmed) return null;
+  if (isKnownPackageRole(trimmed)) {
+    return <ResourceRoleBadge role={trimmed} className="h-4 px-1.5 text-[10px]" />;
+  }
+  return (
+    <Badge variant="outline" className="h-4 shrink-0 px-1.5 font-normal text-[10px]">
+      {trimmed}
+    </Badge>
+  );
+}
 
 function isNumericDtype(dtype: string): boolean {
   return NUMERIC_DTYPE_RE.test(dtype);
@@ -76,10 +104,26 @@ function formatTableErrorCopy(table: ExploreSessionDataTable): { title: string; 
         "This dataset version is sealed in multiple workspaces. Explore inside one of them or pick another version.",
     };
   }
-  if (table.error === "DATASET_FILE_MISSING") {
+  if (
+    table.error === "DATASET_FILE_MISSING" ||
+    table.error === "PACKAGE_FILE_MISSING" ||
+    table.error === "RESOURCE_FILE_MISSING"
+  ) {
     return {
       title: "Dataset file missing",
-      message: customMessage ?? formatSourceUnreadableReason("DATASET_FILE_MISSING"),
+      message: customMessage ?? formatSourceUnreadableReason(table.error),
+    };
+  }
+  if (table.error === "PACKAGE_SEALED_UNSUPPORTED") {
+    return {
+      title: "Sealed package not supported",
+      message: customMessage ?? formatSourceUnreadableReason("PACKAGE_SEALED_UNSUPPORTED"),
+    };
+  }
+  if (table.error === "TOO_MANY_TABLES") {
+    return {
+      title: "Too many tables in session",
+      message: customMessage ?? formatSourceUnreadableReason("TOO_MANY_TABLES"),
     };
   }
   return {
@@ -93,12 +137,18 @@ function SessionDataTableView({
   projectId,
   table,
   source,
+  packageName = null,
+  resourceRole = null,
 }: {
   projectId: string;
   table: ExploreSessionDataTable;
   source?: ExploreSource;
+  packageName?: string | null;
+  resourceRole?: string | null;
 }) {
-  const displayName = nonEmpty(table.dataset_name, source?.dataset_name, table.table) ?? "Table";
+  const displayName = packageName
+    ? (nonEmpty(table.resource_name, table.table, table.dataset_name, source?.dataset_name) ?? "Table")
+    : (nonEmpty(table.dataset_name, source?.dataset_name, table.table) ?? "Table");
   const showAlias = Boolean(table.table && table.table !== displayName);
   const hiddenColumns = useMemo(() => table.columns.filter((col) => col.hidden), [table.columns]);
   const visibleColumns = useMemo<ExploreSessionDataColumn[]>(() => {
@@ -126,12 +176,23 @@ function SessionDataTableView({
 
   if (table.error) {
     const copy = formatTableErrorCopy(table);
-    const showUploadLink = source && (table.error === "DATASET_FILE_MISSING" || table.error === "PARENT_UNREADABLE");
+    const showUploadLink =
+      source &&
+      (table.error === "DATASET_FILE_MISSING" ||
+        table.error === "PARENT_UNREADABLE" ||
+        table.error === "PACKAGE_FILE_MISSING" ||
+        table.error === "RESOURCE_FILE_MISSING");
     return (
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <Table2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          {packageName && (
+            <span className="truncate text-muted-foreground text-xs" title={packageName}>
+              {packageName} /
+            </span>
+          )}
           <h3 className="font-semibold text-foreground text-sm">{displayName}</h3>
+          <DataTableRoleBadge role={resourceRole} />
           {showAlias && (
             <span className="rounded bg-muted px-1.5 py-px font-mono text-[11px] text-muted-foreground">
               {table.table}
@@ -162,7 +223,13 @@ function SessionDataTableView({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-card px-3.5 py-2.5 ring-1 ring-border">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Table2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          {packageName && (
+            <span className="truncate text-muted-foreground text-xs" title={packageName}>
+              {packageName} /
+            </span>
+          )}
           <h3 className="truncate font-semibold text-foreground text-sm">{displayName}</h3>
+          <DataTableRoleBadge role={resourceRole} />
           {showAlias && (
             <span className="rounded bg-muted px-1.5 py-px font-mono text-[11px] text-muted-foreground">
               {table.table}
@@ -338,6 +405,7 @@ export function ExploreDetailPanel({
   sourcesByVersion,
   sourcesLoading,
   sourcesError,
+  sourceActionError = null,
   loadedVersionIds,
   columnsByVersion,
   ingestJobs = [],
@@ -389,6 +457,7 @@ export function ExploreDetailPanel({
   sourcesByVersion: ReadonlyMap<string, ExploreSource>;
   sourcesLoading: boolean;
   sourcesError: StudioInlineError | null;
+  sourceActionError?: StudioInlineError | null;
   loadedVersionIds: readonly string[];
   columnsByVersion: ReadonlyMap<string, readonly string[]>;
   ingestJobs?: readonly ExploreIngestJob[];
@@ -418,14 +487,17 @@ export function ExploreDetailPanel({
   const showReportTab = reportAvailable ? true : Boolean(reportStep);
   const resultInsightStepId = resultSourceStepId ?? step?.id ?? null;
   const resultInsightKey = resultInsightStepId ? insightTargetKey(resultInsightStepId, inspectingReportChartId) : null;
-  const activeTable = useMemo(() => {
-    if (tables.length === 0) return null;
-    if (selectedDataVersionId) {
-      const matched = tables.find((item) => item.dataset_version_id === selectedDataVersionId);
-      if (matched) return matched;
-    }
-    return tables[0];
-  }, [selectedDataVersionId, tables]);
+  const dataGroups = useMemo(() => groupSessionDataTables(tables, sourcesByVersion), [sourcesByVersion, tables]);
+  const activeSelection = useMemo(
+    () => findActiveSessionDataEntry(dataGroups, selectedDataVersionId),
+    [dataGroups, selectedDataVersionId],
+  );
+  const activeTable = activeSelection?.entry.table ?? null;
+  const hasPackageGroup = dataGroups.some((group) => group.isPackage);
+  const loadedTableCount = useMemo(
+    () => countLoadedTables(loadedVersionIds, sourcesByVersion),
+    [loadedVersionIds, sourcesByVersion],
+  );
 
   let dataBody: ReactNode;
   if (loadedVersionIds.length === 0) {
@@ -488,35 +560,109 @@ export function ExploreDetailPanel({
   } else {
     dataBody = (
       <div className="flex min-w-0 flex-col gap-4">
-        {tables.length > 1 && (
-          <fieldset className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0" aria-label="Session tables">
-            {tables.map((item) => {
-              const selected = item.dataset_version_id === activeTable.dataset_version_id;
-              const label =
-                item.dataset_name || sourcesByVersion.get(item.dataset_version_id)?.dataset_name || item.table;
-              return (
-                <Button
-                  key={item.dataset_version_id}
-                  type="button"
-                  size="xs"
-                  variant={selected ? "secondary" : "outline"}
-                  aria-pressed={selected}
-                  onClick={() => onSelectDataVersionId(item.dataset_version_id)}
-                  className="h-7 max-w-48 truncate whitespace-nowrap text-xs"
+        {hasPackageGroup ? (
+          <fieldset className="m-0 flex flex-col gap-2 border-0 p-0" aria-label="Session tables">
+            {dataGroups.map((group) =>
+              group.isPackage ? (
+                <div
+                  key={group.versionId}
+                  className="flex flex-col gap-1.5 rounded-lg bg-card/70 px-2.5 py-2 ring-1 ring-border/70"
                 >
-                  <Table2 data-icon="inline-start" />
-                  <span className="truncate">{label}</span>
-                  {item.error && <AlertTriangle className="size-3 shrink-0 text-destructive" aria-hidden="true" />}
-                </Button>
-              );
-            })}
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <Package className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="min-w-0 truncate font-medium text-foreground text-xs" title={group.datasetName}>
+                      {group.datasetName}
+                    </span>
+                    <PackageBadge
+                      count={group.source?.resources?.length || group.entries.length}
+                      className="h-4.5 px-1.5 text-[10px]"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {group.entries.map((entry) => {
+                      const selected = activeSelection?.entry.key === entry.key;
+                      return (
+                        <Button
+                          key={entry.key}
+                          type="button"
+                          size="xs"
+                          variant={selected ? "secondary" : "outline"}
+                          aria-pressed={selected}
+                          onClick={() => onSelectDataVersionId(entry.key)}
+                          className="h-7 max-w-full gap-1.5 whitespace-nowrap text-xs"
+                        >
+                          <Table2 data-icon="inline-start" />
+                          <span className="max-w-36 truncate font-mono text-[11px]">{entry.label}</span>
+                          <DataTableRoleBadge role={entry.role} />
+                          {entry.table.error && (
+                            <AlertTriangle className="size-3 shrink-0 text-destructive" aria-hidden="true" />
+                          )}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div key={group.versionId} className="flex flex-wrap items-center gap-1.5">
+                  {group.entries.map((entry) => {
+                    const selected = activeSelection?.entry.key === entry.key;
+                    return (
+                      <Button
+                        key={entry.key}
+                        type="button"
+                        size="xs"
+                        variant={selected ? "secondary" : "outline"}
+                        aria-pressed={selected}
+                        onClick={() => onSelectDataVersionId(entry.key)}
+                        className="h-7 max-w-48 truncate whitespace-nowrap text-xs"
+                      >
+                        <Table2 data-icon="inline-start" />
+                        <span className="truncate">{entry.label}</span>
+                        {entry.table.error && (
+                          <AlertTriangle className="size-3 shrink-0 text-destructive" aria-hidden="true" />
+                        )}
+                      </Button>
+                    );
+                  })}
+                </div>
+              ),
+            )}
           </fieldset>
+        ) : (
+          tables.length > 1 && (
+            <fieldset className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0" aria-label="Session tables">
+              {dataGroups.flatMap((group) =>
+                group.entries.map((entry) => {
+                  const selected = activeSelection?.entry.key === entry.key;
+                  return (
+                    <Button
+                      key={entry.key}
+                      type="button"
+                      size="xs"
+                      variant={selected ? "secondary" : "outline"}
+                      aria-pressed={selected}
+                      onClick={() => onSelectDataVersionId(entry.key)}
+                      className="h-7 max-w-48 truncate whitespace-nowrap text-xs"
+                    >
+                      <Table2 data-icon="inline-start" />
+                      <span className="truncate">{entry.label}</span>
+                      {entry.table.error && (
+                        <AlertTriangle className="size-3 shrink-0 text-destructive" aria-hidden="true" />
+                      )}
+                    </Button>
+                  );
+                }),
+              )}
+            </fieldset>
+          )
         )}
 
         <SessionDataTableView
           projectId={projectId}
           table={activeTable}
           source={sourcesByVersion.get(activeTable.dataset_version_id)}
+          packageName={activeSelection?.group.isPackage ? activeSelection.group.datasetName : null}
+          resourceRole={activeSelection?.entry.role ?? null}
         />
       </div>
     );
@@ -547,9 +693,9 @@ export function ExploreDetailPanel({
           <TabsTrigger value="sources" className="h-full whitespace-nowrap px-2 text-xs sm:px-2.5">
             <Database data-icon="inline-start" />
             <span>Sources</span>
-            {loadedVersionIds.length > 0 && (
+            {loadedTableCount > 0 && (
               <Badge variant="secondary" className="ml-0.5 h-4 px-1 font-mono text-[10px] tabular-nums">
-                {loadedVersionIds.length}
+                {loadedTableCount}
               </Badge>
             )}
           </TabsTrigger>
@@ -654,12 +800,13 @@ export function ExploreDetailPanel({
             <div className="flex flex-col gap-0.5">
               <h3 className="font-semibold text-foreground text-sm">Session sources</h3>
               <p className="text-muted-foreground text-xs tabular-nums">
-                {loadedVersionIds.length} of {MAX_EXPLORE_SOURCES} datasets loaded in this session
+                {loadedTableCount} of {MAX_EXPLORE_TABLES} tables loaded in this session
               </p>
             </div>
           </div>
 
           {sourcesError && <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />}
+          {sourceActionError && <StudioErrorAlert error={sourceActionError} onAction={onErrorAction} />}
 
           {canAsk && (canUploadFiles || onImportFromConnection) && (
             <div className="flex flex-col gap-2.5 rounded-xl border border-border border-dashed bg-card px-3.5 py-3">

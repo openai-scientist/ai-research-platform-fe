@@ -57,6 +57,8 @@ const SILENT_EXPLORE_CODES = [
   "STEP_NOT_RUNNING",
   "INSIGHT_UNAVAILABLE",
   "EXPLANATION_RUNNING",
+  "TOO_MANY_TABLES",
+  "PACKAGE_SEALED_UNSUPPORTED",
 ] as const;
 
 /** Replaces an existing step in a cached session detail or appends it if new. */

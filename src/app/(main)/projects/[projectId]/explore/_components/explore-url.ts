@@ -1,7 +1,7 @@
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 
-import { formatSourceUnreadableReason, getSourceSealInfo, isSourceSelectable } from "./explore-model";
+import { formatSourceUnreadableReason, getSourceUnavailableReason, isSourceSelectable } from "./explore-model";
 
 export interface ExploreLinkAction {
   href: string | null;
@@ -39,7 +39,8 @@ const LOCAL_STORAGE_REASON = "Only platform-stored dataset versions can be explo
 
 /**
  * Resolves the "Open in Explore" link or disabled reason for a dataset (library row or detail header).
- * Picks the latest readable platform version from `GET /explore/sources` when available.
+ * Picks the latest readable platform version from `GET /explore/sources` when available, and never
+ * offers a version that the backend marked unreadable (via `readable: false` or a non-empty `reason`).
  */
 export function resolveDatasetExploreAction(input: {
   projectId: string;
@@ -53,18 +54,15 @@ export function resolveDatasetExploreAction(input: {
 
   const datasetSources = input.sources?.filter((source) => source.dataset_id === input.dataset.id) ?? [];
   if (datasetSources.length > 0) {
-    const latestReadable = datasetSources.find((source) => isSourceSelectable(source));
-    if (latestReadable) {
-      return { href: exploreUrl(input.projectId, latestReadable.version_id), disabledReason: null };
+    const latestSelectable = datasetSources.find((source) => isSourceSelectable(source));
+    if (latestSelectable) {
+      return { href: exploreUrl(input.projectId, latestSelectable.version_id), disabledReason: null };
     }
     const newest = datasetSources[0];
-    if (!newest.readable) {
-      return { href: null, disabledReason: formatSourceUnreadableReason(newest.reason) };
-    }
-    const sealInfo = getSourceSealInfo(newest);
-    if (sealInfo.kind === "sealed_several") {
-      return { href: null, disabledReason: sealInfo.explanation };
-    }
+    return {
+      href: null,
+      disabledReason: getSourceUnavailableReason(newest) ?? formatSourceUnreadableReason(newest.reason),
+    };
   }
 
   const latest = input.dataset.latest_version;
@@ -98,14 +96,11 @@ export function resolveVersionExploreAction(input: {
   }
 
   const match = input.sources?.find((source) => source.version_id === input.version?.id);
-  if (match) {
-    if (!match.readable) {
-      return { href: null, disabledReason: formatSourceUnreadableReason(match.reason) };
-    }
-    const sealInfo = getSourceSealInfo(match);
-    if (sealInfo.kind === "sealed_several") {
-      return { href: null, disabledReason: sealInfo.explanation };
-    }
+  if (match && !isSourceSelectable(match)) {
+    return {
+      href: null,
+      disabledReason: getSourceUnavailableReason(match) ?? formatSourceUnreadableReason(match.reason),
+    };
   }
 
   return { href: exploreUrl(input.projectId, input.version.id), disabledReason: null };

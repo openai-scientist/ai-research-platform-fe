@@ -79,6 +79,53 @@ describe("fetchExplore service", () => {
     expect(res).toEqual(payload);
   });
 
+  it("preserves package layout and resources on GET /explore/sources while staying compatible when absent", async () => {
+    const payload = {
+      data: [
+        {
+          dataset_id: "ds-pkg",
+          dataset_name: "Survey Bundle",
+          version_id: "ver-pkg-1",
+          version_label: "raw v1",
+          rows: 1200,
+          columns: 8,
+          source_kind: "raw",
+          readable: true,
+          reason: null,
+          sealed_in: [],
+          layout: "package",
+          resources: [
+            { name: "responses", role: "primary", row_count: 1200 },
+            { name: "regions", role: "lookup", row_count: 12 },
+          ],
+        },
+        {
+          dataset_id: "ds-plain",
+          dataset_name: "Legacy CSV",
+          version_id: "ver-plain-1",
+          version_label: "raw v1",
+          rows: 50,
+          columns: 3,
+          source_kind: "raw",
+          readable: true,
+          reason: null,
+          sealed_in: [],
+        },
+      ],
+      meta: {},
+    };
+    mockedApi.get.mockResolvedValueOnce({ data: payload } as never);
+
+    const res = await fetchExplore.listSources("proj-1");
+    expect(res.data[0].layout).toBe("package");
+    expect(res.data[0].resources).toEqual([
+      { name: "responses", role: "primary", row_count: 1200 },
+      { name: "regions", role: "lookup", row_count: 12 },
+    ]);
+    expect(res.data[1].layout).toBeUndefined();
+    expect(res.data[1].resources).toBeUndefined();
+  });
+
   it("propagates 403 DATASET_ACCESS_DENIED when dataset-reader access is denied", async () => {
     mockedApi.get.mockRejectedValueOnce(
       new ApiError(403, "DATASET_ACCESS_DENIED", "You do not have access to the datasets"),

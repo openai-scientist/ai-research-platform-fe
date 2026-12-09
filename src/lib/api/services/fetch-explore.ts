@@ -17,6 +17,19 @@ export interface ExploreSourceSeal {
 }
 
 export type ExploreSourceKind = "raw" | "intake" | "published" | (string & {});
+export type ExploreSourceLayout = "file" | "package" | (string & {});
+
+export const exploreSourceResourceSchema = z.object({
+  name: z.string(),
+  role: z.string().nullable().optional().default(null),
+  row_count: z.number().nullable().optional().default(null),
+});
+
+export interface ExploreSourceResource {
+  name: string;
+  role: string | null;
+  row_count: number | null;
+}
 
 export const exploreSourceSchema = z.object({
   dataset_id: z.string(),
@@ -29,6 +42,8 @@ export const exploreSourceSchema = z.object({
   readable: z.boolean(),
   reason: z.string().nullable(),
   sealed_in: z.array(exploreSourceSealSchema),
+  layout: z.string().nullable().optional(),
+  resources: z.array(exploreSourceResourceSchema).nullable().optional(),
 });
 
 /**
@@ -47,6 +62,10 @@ export interface ExploreSource {
   readable: boolean;
   reason: string | null;
   sealed_in: ExploreSourceSeal[];
+  /** `"file"` (or absent) for single-table uploads, `"package"` for multi-resource Data Packages. */
+  layout?: ExploreSourceLayout | null;
+  /** Tabular resources inside a Data Package version; absent/null for plain single-file versions. */
+  resources?: ExploreSourceResource[] | null;
 }
 
 export const exploreSessionSchema = z.object({
@@ -344,6 +363,8 @@ export const exploreSessionDataTableSchema = z.object({
   dataset_version_id: z.string(),
   dataset_name: z.string().optional().default(""),
   table: z.string().optional().default(""),
+  resource_name: z.string().nullable().optional(),
+  role: z.string().nullable().optional(),
   row_count: z.number().nullable().optional().default(null),
   part: z.enum(["all", "exploration"]).or(z.string()).optional().default("all"),
   columns: z.array(exploreSessionDataColumnSchema).optional().default([]),
@@ -356,11 +377,15 @@ export interface ExploreSessionDataTable {
   dataset_version_id: string;
   dataset_name: string;
   table: string;
+  /** Optional resource name when loaded from a Data Package version. */
+  resource_name?: string | null;
+  /** Optional package resource role (`primary`, `lookup`, `stack`, `aside`). */
+  role?: string | null;
   row_count: number | null;
   part: "all" | "exploration" | (string & {});
   columns: ExploreSessionDataColumn[];
   preview: AskRow[];
-  /** Per-table error code such as `SEALED_IN_SEVERAL` or `DATASET_FILE_MISSING`. */
+  /** Per-table error code such as `SEALED_IN_SEVERAL`, `DATASET_FILE_MISSING`, or `PACKAGE_SEALED_UNSUPPORTED`. */
   error?: string | null;
   error_message?: string | null;
 }

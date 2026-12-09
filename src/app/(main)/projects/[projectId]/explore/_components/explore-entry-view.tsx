@@ -10,6 +10,7 @@ import {
   FileText,
   HelpCircle,
   Lock,
+  Package,
   Plug,
   Plus,
   Table2,
@@ -31,8 +32,11 @@ import {
   type ExploreLoadConfirmation,
   type ExploreStarterPrompt,
   formatSourceDimensions,
+  getExploreSourceResources,
   getSourceSealInfo,
-  MAX_EXPLORE_SOURCES,
+  isPackageExploreSource,
+  isSourceSelectable,
+  MAX_EXPLORE_TABLES,
   type ResolvedThreadSource,
 } from "./explore-model";
 import { ExploreTablePickerList } from "./explore-source-picker";
@@ -191,9 +195,14 @@ export function ExploreEntryView({
                     );
                   }
 
-                  const dims = formatSourceDimensions(source);
+                  const isPackage = isPackageExploreSource(source);
+                  const packageCount = getExploreSourceResources(source).length;
+                  let dims = formatSourceDimensions(source);
+                  if (isPackage) {
+                    dims = packageCount > 0 ? `${packageCount} ${packageCount === 1 ? "file" : "files"}` : "Package";
+                  }
                   const sealInfo = getSourceSealInfo(source);
-                  const unavailable = !source.readable || sealInfo.kind === "sealed_several";
+                  const unavailable = !isSourceSelectable(source);
 
                   return (
                     <div
@@ -212,7 +221,11 @@ export function ExploreEntryView({
                           FOCUS,
                         )}
                       >
-                        <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        {isPackage ? (
+                          <Package className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        ) : (
+                          <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        )}
                         <span className="max-w-40 truncate font-medium text-foreground">{source.dataset_name}</span>
                         {dims && (
                           <span className="hidden font-mono text-[10.5px] text-muted-foreground tabular-nums sm:inline">
@@ -429,7 +442,7 @@ export function ExploreEntryView({
                       ) : (
                         <div className="flex flex-col gap-2 pt-1 text-muted-foreground text-xs leading-relaxed">
                           <ul className="flex list-disc flex-col gap-1 pl-4 text-foreground/90">
-                            <li>Load 1 to {MAX_EXPLORE_SOURCES} platform datasets into an analysis session.</li>
+                            <li>Load 1 to {MAX_EXPLORE_TABLES} tables into an analysis session.</li>
                             <li>
                               Ask natural-language questions to produce interactive charts, typed tables, and Python
                               code.

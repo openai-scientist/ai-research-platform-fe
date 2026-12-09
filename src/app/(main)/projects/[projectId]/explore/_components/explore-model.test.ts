@@ -20,11 +20,13 @@ import {
   buildRowsHiddenSuggestions,
   buildThreadChain,
   canSaveSourceSelection,
+  countLoadedTables,
   deriveExploreComposerReason,
   detectComposerSourceMention,
   filterExploreSessions,
   filterExploreSourceGroups,
   filterExploreSources,
+  findActiveSessionDataEntry,
   formatExploreContextLabel,
   formatLoadedConfirmation,
   formatSessionHeaderLabel,
@@ -38,11 +40,12 @@ import {
   getSourceDisabledReason,
   getSourceSealInfo,
   groupExploreSources,
+  groupSessionDataTables,
   inferPreviewColumnMark,
   isExploreAccessDenied,
   isSourceSelectable,
   isTableLimitReached,
-  MAX_EXPLORE_SOURCES,
+  MAX_EXPLORE_TABLES,
   resolveExploreLayoutState,
   resolveInitialGroupVersionId,
   resolveThreadSources,
@@ -103,16 +106,22 @@ const makeStep = (id: string, parentId: string | null = null, overrides: Partial
 });
 
 describe("source picker state, sealed, and unreadable rules", () => {
-  it("explains unreadable reasons and disables unreadable sources", () => {
+  it("explains unreadable reasons and disables unreadable sources (respecting both readable and reason)", () => {
     const missing = makeSource({ version_id: "v-miss", readable: false, reason: "DATASET_FILE_MISSING" });
     const localOnly = makeSource({ version_id: "v-loc", readable: false, reason: "PLATFORM_STORAGE_REQUIRED" });
     const custom = makeSource({ version_id: "v-custom", readable: false, reason: "Corrupted header" });
+    const reasonOnly = makeSource({ version_id: "v-reason", readable: true, reason: "PACKAGE_SEALED_UNSUPPORTED" });
+    const unreadableNoReason = makeSource({ version_id: "v-noreason", readable: false, reason: null });
 
     expect(isSourceSelectable(missing)).toBe(false);
+    expect(isSourceSelectable(reasonOnly)).toBe(false);
+    expect(isSourceSelectable(unreadableNoReason)).toBe(false);
     expect(getSourceDisabledReason(missing, [])).toContain("missing");
+    expect(getSourceDisabledReason(reasonOnly, [])).toContain("Sealed Data Packages");
     expect(formatSourceUnreadableReason(localOnly.reason)).toContain("platform-stored");
     expect(formatSourceUnreadableReason(custom.reason)).toBe("Corrupted header");
     expect(toggleSourceSelection([], missing)).toEqual([]);
+    expect(toggleSourceSelection([], reasonOnly)).toEqual([]);
   });
 
   it("handles unsealed, single-workspace sealed, and multi-workspace sealed sources", () => {
@@ -153,19 +162,55 @@ describe("source picker state, sealed, and unreadable rules", () => {
     expect(toggleSourceSelection([], sealedTwo)).toEqual([]);
   });
 
-  it("enforces the 1 to 5 dataset version limit and allows unchecking already-selected items", () => {
-    const fiveSources = Array.from({ length: 6 }, (_, i) =>
+  it("enforces the 1 to 10 table limit (counting package resources as tables) and allows unchecking already-selected items", () => {
+    const elevenSources = Array.from({ length: 11 }, (_, i) =>
       makeSource({ version_id: `v-${i + 1}`, dataset_name: `Dataset ${i + 1}` }),
     );
-    const fiveIds = fiveSources.slice(0, MAX_EXPLORE_SOURCES).map((s) => s.version_id);
+    const tenIds = elevenSources.slice(0, MAX_EXPLORE_TABLES).map((s) => s.version_id);
 
-    expect(getSourceDisabledReason(fiveSources[5], fiveIds)).toContain("up to 5");
-    expect(toggleSourceSelection(fiveIds, fiveSources[5])).toEqual(fiveIds);
-    expect(toggleSourceSelection(fiveIds, fiveSources[0])).toEqual(fiveIds.slice(1));
+    expect(getSourceDisabledReason(elevenSources[10], tenIds, elevenSources)).toContain("up to 10 tables");
+    expect(toggleSourceSelection(tenIds, elevenSources[10], elevenSources)).toEqual(tenIds);
+    expect(toggleSourceSelection(tenIds, elevenSources[0], elevenSources)).toEqual(tenIds.slice(1));
 
-    expect(canSaveSourceSelection([], fiveSources).ok).toBe(false);
-    expect(canSaveSourceSelection(fiveIds, fiveSources)).toEqual({ ok: true, reason: null });
-    expect(canSaveSourceSelection([...fiveIds, "v-6"], fiveSources).ok).toBe(false);
+    expect(canSaveSourceSelection([], elevenSources).ok).toBe(false);
+    expect(canSaveSourceSelection(tenIds, elevenSources)).toEqual({ ok: true, reason: null });
+    expect(canSaveSourceSelection([...tenIds, "v-11"], elevenSources).ok).toBe(false);
+
+    // Packages count each resource as one table against the limit of 10
+    const pkgFour = makeSource({
+      dataset_id: "ds-pkg-4",
+      dataset_name: "Survey Bundle",
+      version_id: "v-pkg-4",
+      layout: "package",
+      resources: [
+        { name: "main", role: "primary", row_count: 500 },
+        { name: "regions", role: "lookup", row_count: 12 },
+        { name: "2024", role: "stack", row_count: 250 },
+        { name: "2025", role: "stack", row_count: 250 },
+      ],
+    });
+    const pkgSeven = makeSource({
+      dataset_id: "ds-pkg-7",
+      dataset_name: "Large Bundle",
+      version_id: "v-pkg-7",
+      layout: "package",
+      resources: Array.from({ length: 7 }, (_, i) => ({
+        name: `t_${i + 1}`,
+        role: i === 0 ? "primary" : "lookup",
+        row_count: 100,
+      })),
+    });
+    const mixedSources = [pkgFour, pkgSeven, ...elevenSources];
+
+    expect(countLoadedTables(["v-pkg-4", "v-1", "v-2"], mixedSources)).toBe(6);
+    expect(isTableLimitReached(["v-pkg-4", "v-1", "v-2"], mixedSources)).toBe(false);
+    // 4 + 7 = 11 > 10 -> blocked even though only 1 version is currently loaded
+    expect(getSourceDisabledReason(pkgSeven, ["v-pkg-4"], mixedSources)).toContain("exceeds the limit of 10 tables");
+    expect(toggleSourceSelection(["v-pkg-4"], pkgSeven, mixedSources)).toEqual(["v-pkg-4"]);
+    expect(canSaveSourceSelection(["v-pkg-4", "v-pkg-7"], mixedSources).ok).toBe(false);
+    // 7 + 3 = 10 -> allowed
+    expect(canSaveSourceSelection(["v-pkg-7", "v-1", "v-2", "v-3"], mixedSources)).toEqual({ ok: true, reason: null });
+    expect(isTableLimitReached(["v-pkg-7", "v-1", "v-2", "v-3"], mixedSources)).toBe(true);
   });
 
   it("filters sources by dataset name, version label, source kind, and sealed workspace name", () => {
@@ -558,25 +603,25 @@ describe("Explore UI rendering", () => {
     expect(html).toContain("Show preview");
     expect(html).not.toContain("Other versions");
     expect(html).not.toContain('role="checkbox"');
-    expect(html).not.toContain("Limit of 5 tables reached");
+    expect(html).not.toContain("Limit of 10 tables reached");
     expect(html).toContain("Sealed in 2 workspaces");
     expect(html).toContain("Study A, Study B");
     expect(html).toContain("Upload again");
     expect(html).toContain("/projects/proj-1/datasets/ds-9");
 
-    // 5-table limit inline note appears only when reached
+    // 10-table limit inline note appears only when reached
     const limitHtml = renderToStaticMarkup(
       createElement(ExploreTablePickerList, {
         projectId: "proj-1",
         sources,
         loading: false,
-        loadedVersionIds: ["v1", "v2", "v3", "v4", "v5"],
+        loadedVersionIds: ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10"],
         canAsk: true,
         onLoadVersion: () => undefined,
         onRemoveVersion: () => undefined,
       }),
     );
-    expect(limitHtml).toContain("Limit of 5 tables reached");
+    expect(limitHtml).toContain("Limit of 10 tables reached");
 
     const deniedHtml = renderToStaticMarkup(createElement(ExploreAccessDenied));
     expect(deniedHtml).toContain("You do not have access to the datasets");
@@ -842,13 +887,204 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     ]);
   });
 
-  it("maps SESSION_HAS_NO_DATA to an inline error with Choose data action", () => {
+  it("maps SESSION_HAS_NO_DATA, TOO_MANY_TABLES, and PACKAGE_SEALED_UNSUPPORTED to clear inline errors", () => {
     const inline = describeStudioError(new ApiError(409, "SESSION_HAS_NO_DATA", "Load a dataset first."), {
       phase: "ask",
       projectId: "proj-1",
     });
     expect(inline.code).toBe("SESSION_HAS_NO_DATA");
     expect(inline.actions[0]).toEqual({ kind: "choose_data", label: "Choose data" });
+
+    const tooMany = describeStudioError(new ApiError(409, "TOO_MANY_TABLES", "Session exceeds 10 tables."), {
+      phase: "ask",
+      projectId: "proj-1",
+    });
+    expect(tooMany.code).toBe("TOO_MANY_TABLES");
+    expect(tooMany.title).toBe("Too many tables in session");
+    expect(tooMany.message).toBe("Session exceeds 10 tables.");
+    expect(tooMany.actions[0]).toEqual({ kind: "choose_data", label: "Manage sources" });
+
+    const tooManyFallback = describeStudioError(new ApiError(409, "TOO_MANY_TABLES", ""), {
+      phase: "ask",
+      projectId: "proj-1",
+    });
+    expect(tooManyFallback.message).toContain("at most 10 tables");
+
+    const sealedPkg = describeStudioError(
+      new ApiError(409, "PACKAGE_SEALED_UNSUPPORTED", "Sealed packages are not supported in Explore yet."),
+      {
+        phase: "ask",
+        projectId: "proj-1",
+      },
+    );
+    expect(sealedPkg.code).toBe("PACKAGE_SEALED_UNSUPPORTED");
+    expect(sealedPkg.title).toBe("Sealed package not supported");
+    expect(sealedPkg.message).toBe("Sealed packages are not supported in Explore yet.");
+    expect(sealedPkg.actions[0]).toEqual({ kind: "choose_data", label: "Choose another version" });
+
+    const sealedPkgFallback = describeStudioError(new ApiError(409, "PACKAGE_SEALED_UNSUPPORTED", ""), {
+      phase: "ask",
+      projectId: "proj-1",
+    });
+    expect(sealedPkgFallback.message).toContain("Sealed Data Packages");
+  });
+
+  it("renders package sources as Package · N files with resources/roles and groups package tables in Data tab", () => {
+    const pkgSource = makeSource({
+      dataset_id: "ds-pkg",
+      dataset_name: "Clinical Bundle",
+      version_id: "v-pkg",
+      version_label: "raw v2",
+      source_kind: "raw",
+      layout: "package",
+      resources: [
+        { name: "patients", role: "primary", row_count: 420 },
+        { name: "clinics", role: "lookup", row_count: 15 },
+      ],
+    });
+    const brokenPkg = makeSource({
+      dataset_id: "ds-pkg-bad",
+      dataset_name: "Missing Bundle",
+      version_id: "v-pkg-bad",
+      version_label: "raw v1",
+      source_kind: "raw",
+      layout: "package",
+      readable: false,
+      reason: "DATASET_FILE_MISSING",
+      resources: [{ name: "main", role: "primary", row_count: 100 }],
+    });
+    const plainSource = makeSource({
+      dataset_id: "ds-plain",
+      dataset_name: "UCI Wine",
+      version_id: "v-plain",
+      version_label: "raw v1",
+      rows: 178,
+      columns: 14,
+    });
+
+    const pickerHtml = renderToStaticMarkup(
+      createElement(ExploreTablePickerList, {
+        projectId: "proj-1",
+        sources: [pkgSource, brokenPkg, plainSource],
+        loading: false,
+        loadedVersionIds: [],
+        canAsk: true,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+      }),
+    );
+    expect(pickerHtml).toContain("Clinical Bundle");
+    expect(pickerHtml).toContain("Package · 2 files");
+    expect(pickerHtml).toContain("patients");
+    expect(pickerHtml).toContain("Primary");
+    expect(pickerHtml).toContain("420 rows");
+    expect(pickerHtml).toContain("clinics");
+    expect(pickerHtml).toContain("Lookup");
+    expect(pickerHtml).toContain("15 rows");
+    expect(pickerHtml).toContain("Load package");
+    // Unreadable package shows reason and Upload again link, never a Load button for it
+    expect(pickerHtml).toContain("Missing Bundle");
+    expect(pickerHtml).toContain("Dataset file is missing from storage");
+    expect(pickerHtml).toContain("Upload again");
+    // Plain dataset without layout/resources behaves as before
+    expect(pickerHtml).toContain("UCI Wine");
+    expect(pickerHtml).toContain("Load table");
+    expect(pickerHtml).toContain("Show preview");
+
+    // Search matches package resource names and roles
+    const grouped = groupExploreSources([pkgSource, plainSource]);
+    expect(filterExploreSourceGroups(grouped, "clinics").map((g) => g.datasetId)).toEqual(["ds-pkg"]);
+    expect(filterExploreSourceGroups(grouped, "lookup").map((g) => g.datasetId)).toEqual(["ds-pkg"]);
+
+    // Data tab groups package tables under the package and resolves active selection by entry key or versionId
+    const sourcesByVersion = new Map<string, ExploreSource>([
+      ["v-pkg", pkgSource],
+      ["v-plain", plainSource],
+    ]);
+    const sessionTables = [
+      {
+        dataset_version_id: "v-pkg",
+        dataset_name: "Clinical Bundle",
+        table: "patients",
+        row_count: 420,
+        part: "all" as const,
+        columns: [{ name: "patient_id", dtype: "int64", hidden: false }],
+        preview: [{ patient_id: 1 }],
+        error: null,
+      },
+      {
+        dataset_version_id: "v-pkg",
+        dataset_name: "Clinical Bundle",
+        table: "clinics",
+        row_count: 15,
+        part: "all" as const,
+        columns: [{ name: "clinic_id", dtype: "int64", hidden: false }],
+        preview: [{ clinic_id: 9 }],
+        error: null,
+      },
+      {
+        dataset_version_id: "v-plain",
+        dataset_name: "UCI Wine",
+        table: "wine",
+        row_count: 178,
+        part: "all" as const,
+        columns: [{ name: "alcohol", dtype: "float64", hidden: false }],
+        preview: [{ alcohol: 13.5 }],
+        error: null,
+      },
+    ];
+
+    const dataGroups = groupSessionDataTables(sessionTables, sourcesByVersion);
+    expect(dataGroups).toHaveLength(2);
+    expect(dataGroups[0].isPackage).toBe(true);
+    expect(dataGroups[0].entries.map((e) => [e.label, e.role])).toEqual([
+      ["patients", "primary"],
+      ["clinics", "lookup"],
+    ]);
+    expect(dataGroups[1].isPackage).toBe(false);
+
+    // Selecting the second table in the package by entry key works distinctly from the first
+    const secondKey = dataGroups[0].entries[1].key;
+    expect(findActiveSessionDataEntry(dataGroups, secondKey)?.entry.label).toBe("clinics");
+    // Selecting by raw versionId opens the package's first table
+    expect(findActiveSessionDataEntry(dataGroups, "v-pkg")?.entry.label).toBe("patients");
+
+    const dataTabHtml = renderToStaticMarkup(
+      withQueryClient(ExploreDetailPanel, {
+        projectId: "proj-1",
+        activeTab: "data",
+        onTabChange: () => undefined,
+        onClose: () => undefined,
+        step: null,
+        chainItem: null,
+        schemaColumns: [],
+        sessionData: { status: "ready", tables: sessionTables },
+        sessionDataLoading: false,
+        sessionDataError: null,
+        selectedDataVersionId: secondKey,
+        onSelectDataVersionId: () => undefined,
+        sources: [pkgSource, plainSource],
+        sourcesByVersion,
+        sourcesLoading: false,
+        sourcesError: null,
+        loadedVersionIds: ["v-pkg", "v-plain"],
+        columnsByVersion: new Map(),
+        canAsk: true,
+        canUploadFiles: true,
+        onErrorAction: () => undefined,
+        onAskQuestion: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+      }),
+    );
+    expect(dataTabHtml).toContain("Clinical Bundle");
+    expect(dataTabHtml).toContain("Package · 2 files");
+    expect(dataTabHtml).toContain("patients");
+    expect(dataTabHtml).toContain("clinics");
+    expect(dataTabHtml).toContain("Lookup");
+    expect(dataTabHtml).toContain("clinic_id");
+    // Sources tab badge counts tables (2 + 1 = 3), not versions (2)
+    expect(dataTabHtml).toContain(">3<");
   });
 
   it("renders ExploreSessionControls, ExploreSessionList (with >8 search threshold & inline actions), ExploreEntryView, and ExploreDetailPanel", () => {
@@ -1220,7 +1456,7 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
       }),
     );
     expect(sourcesPanelHtml).toContain("Session sources");
-    expect(sourcesPanelHtml).toContain("1 of 5 datasets loaded in this session");
+    expect(sourcesPanelHtml).toContain("1 of 10 tables loaded in this session");
     expect(sourcesPanelHtml).toContain("UCI Wine");
 
     // Inline table preview helpers: dimensions, confirmation line, initial version, limit, preview column type marks
@@ -1228,8 +1464,8 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(
       formatLoadedConfirmation(makeSource({ dataset_name: "StudentPerformanceFactors", rows: 6607, columns: 20 })),
     ).toBe("Loaded StudentPerformanceFactors · 6,607 rows · 20 cols");
-    expect(isTableLimitReached(["v1", "v2", "v3", "v4"])).toBe(false);
-    expect(isTableLimitReached(["v1", "v2", "v3", "v4", "v5"])).toBe(true);
+    expect(isTableLimitReached(["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"])).toBe(false);
+    expect(isTableLimitReached(["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10"])).toBe(true);
     const grouped = groupExploreSources([
       makeSource({ dataset_id: "ds-a", version_id: "a-intake", version_label: "intake v1" }),
       makeSource({ dataset_id: "ds-a", version_id: "a-raw", version_label: "raw v1" }),

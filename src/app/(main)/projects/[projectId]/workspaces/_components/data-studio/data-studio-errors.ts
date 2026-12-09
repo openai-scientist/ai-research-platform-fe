@@ -146,6 +146,28 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
         actions: [{ kind: "choose_data", label: "Choose another version" }],
       };
 
+    case "TOO_MANY_TABLES":
+      return {
+        code,
+        title: "Too many tables in session",
+        message:
+          error instanceof Error && error.message.trim()
+            ? message
+            : "A session can hold at most 10 tables. Remove a dataset or package before adding another.",
+        actions: [{ kind: "choose_data", label: "Manage sources" }],
+      };
+
+    case "PACKAGE_SEALED_UNSUPPORTED":
+      return {
+        code,
+        title: "Sealed package not supported",
+        message:
+          error instanceof Error && error.message.trim()
+            ? message
+            : "Sealed Data Packages cannot be explored yet. Choose an unsealed version or a single-table dataset.",
+        actions: [{ kind: "choose_data", label: "Choose another version" }],
+      };
+
     case "PARENT_NOT_ANSWERED":
       return {
         code,
