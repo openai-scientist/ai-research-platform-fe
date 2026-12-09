@@ -142,7 +142,8 @@ export function WorkspaceStudio({
       className={
         fullScreen
           ? "fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background"
-          : "flex min-h-[34rem] min-w-0 flex-col overflow-hidden rounded-xl border bg-background lg:h-[calc(100dvh-6rem)]"
+          : // Bleed over the layout's p-4/md:p-6 so the studio fills the content area under the h-12 top bar.
+            "-m-4 flex min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6 lg:h-[calc(100dvh-3rem)]"
       }
     >
       {body}

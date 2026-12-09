@@ -512,7 +512,10 @@ export function DataStudio({
               <div
                 role="tablist"
                 aria-label="Open results"
-                className="flex min-h-10.5 shrink-0 items-end gap-1 overflow-x-auto border-b bg-background/60 px-3 pt-2"
+                className={cn(
+                  "flex min-h-10.5 shrink-0 items-end gap-1 overflow-x-auto border-b bg-background/60 px-3 pt-2",
+                  openTabs.length === 0 && "hidden",
+                )}
               >
                 {openTabs.map((item) => {
                   const active = item.step.id === selectedStep?.id;
