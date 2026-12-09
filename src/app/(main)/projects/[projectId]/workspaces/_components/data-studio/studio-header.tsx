@@ -16,7 +16,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, WORKSPACE_KINDS } from "@/lib/api/services/fetch-workspaces";
 
@@ -24,48 +23,41 @@ import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
 import { type SealControlState, type StudioStatus, type StudioStatusKind, workspaceLabel } from "./studio-model";
 
-const STATUS_STYLE: Record<StudioStatusKind, { pill: string; dot: string }> = {
-  no_data: {
-    pill: "bg-muted text-muted-foreground",
-    dot: "bg-muted-foreground",
-  },
-  checking: {
-    pill: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
-    dot: "bg-sky-500",
-  },
-  working: {
-    pill: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
-    dot: "bg-sky-500",
-  },
-  ready: {
-    pill: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
-    dot: "bg-emerald-500",
-  },
-  needs_you: {
-    pill: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
-    dot: "bg-amber-500",
-  },
+const STATUS_DOT: Record<StudioStatusKind, string> = {
+  no_data: "bg-muted-foreground/60",
+  checking: "bg-sky-500",
+  working: "bg-sky-500",
+  ready: "bg-emerald-500",
+  needs_you: "bg-amber-500",
 };
 
-export function StudioStatusPill({ status, className }: { status: StudioStatus; className?: string }) {
-  const tone = STATUS_STYLE[status.kind];
+const STATUS_TEXT: Record<StudioStatusKind, string> = {
+  no_data: "text-muted-foreground",
+  checking: "text-sky-700 dark:text-sky-300",
+  working: "text-sky-700 dark:text-sky-300",
+  ready: "text-muted-foreground",
+  needs_you: "text-amber-800 dark:text-amber-300",
+};
+
+/** Quiet status: a small dot and text, no filled pill. */
+export function StudioStatusDot({ status, className }: { status: StudioStatus; className?: string }) {
   return (
     <span
       className={cn(
-        "inline-flex h-6 shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-2.5 font-medium text-xs",
-        tone.pill,
+        "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs",
+        STATUS_TEXT[status.kind],
         className,
       )}
     >
-      <PulseDot className={tone.dot} pulse={status.pulse} />
+      <PulseDot className={STATUS_DOT[status.kind]} pulse={status.pulse} />
       {status.label}
     </span>
   );
 }
 
 /**
- * Studio header: `← Workspaces`, `DATA-1 ▾` switcher, workspace name, StatusPill,
- * Seal button with tooltip, and Full-screen toggle (`Maximize2` / `Minimize2`).
+ * Studio header (44px): icon back button, `DATA-1 ▾` switcher, muted workspace name, status dot,
+ * quiet Seal button with tooltip, and Full-screen toggle (`Maximize2` / `Minimize2`).
  */
 export function StudioHeader({
   projectId,
@@ -99,108 +91,99 @@ export function StudioHeader({
     items: workspaces.filter((item) => item.kind === kind),
   })).filter((group) => group.items.length > 0);
 
-  let sealToneClass = "border-border bg-background text-foreground hover:bg-accent";
-  if (sealControl?.tone === "sealed") {
-    sealToneClass = "border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300";
-  } else if (sealControl?.tone === "exploratory") {
-    sealToneClass = "border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300";
-  } else if (sealControl && !sealControl.clickable) {
-    sealToneClass = "border-border bg-muted/50 text-muted-foreground";
-  }
-
   return (
-    <header className="flex min-h-14 shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b bg-background px-3 py-2 md:flex-nowrap md:pr-4">
-      <Button variant="ghost" size="sm" asChild className="shrink-0 whitespace-nowrap">
-        <Link href={workspacesUrl(projectId)}>
-          <ArrowLeft data-icon="inline-start" />
-          Workspaces
-        </Link>
-      </Button>
-
-      <Separator orientation="vertical" className="h-5 max-sm:hidden" />
-
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 font-mono font-semibold text-sm"
-              aria-label={`Switch workspace, current ${currentLabel}`}
-            >
-              <span>{currentLabel}</span>
-              <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="min-w-64">
-            {grouped.map((group, groupIndex) => (
-              <div key={group.kind}>
-                {groupIndex > 0 && <DropdownMenuSeparator />}
-                <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
-                <DropdownMenuGroup>
-                  {group.items.map((item) => {
-                    const itemLabel = workspaceLabel(workspaces, item);
-                    const active = item.id === workspace.id;
-                    return (
-                      <DropdownMenuItem
-                        key={item.id}
-                        onSelect={() => {
-                          if (!active) router.push(workspaceUrl(projectId, item.id));
-                        }}
-                      >
-                        <Check className={cn("shrink-0", active ? "opacity-100" : "opacity-0")} />
-                        <span className="shrink-0 font-mono text-muted-foreground text-xs">{itemLabel}</span>
-                        <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                      </DropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuGroup>
-              </div>
-            ))}
-            {canWrite && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuGroup>
-                  <DropdownMenuItem onSelect={onNewDataWorkspace}>
-                    <Plus />
-                    <span>New Data workspace</span>
-                  </DropdownMenuItem>
-                </DropdownMenuGroup>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        <span className="min-w-0 truncate text-muted-foreground text-sm" title={workspace.name}>
-          {workspace.name}
-        </span>
-      </div>
-
+    <header className="flex h-11 shrink-0 items-center gap-1.5 border-b bg-background px-2 sm:px-3">
       <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-sm" asChild className="shrink-0">
+              <Link href={workspacesUrl(projectId)} aria-label="Workspaces">
+                <ArrowLeft />
+              </Link>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Workspaces</TooltipContent>
+        </Tooltip>
+
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 font-mono font-semibold text-sm"
+                aria-label={`Switch workspace, current ${currentLabel}`}
+              >
+                <span>{currentLabel}</span>
+                <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="min-w-64">
+              {grouped.map((group, groupIndex) => (
+                <div key={group.kind}>
+                  {groupIndex > 0 && <DropdownMenuSeparator />}
+                  <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
+                  <DropdownMenuGroup>
+                    {group.items.map((item) => {
+                      const itemLabel = workspaceLabel(workspaces, item);
+                      const active = item.id === workspace.id;
+                      return (
+                        <DropdownMenuItem
+                          key={item.id}
+                          onSelect={() => {
+                            if (!active) router.push(workspaceUrl(projectId, item.id));
+                          }}
+                        >
+                          <Check className={cn("shrink-0", active ? "opacity-100" : "opacity-0")} />
+                          <span className="shrink-0 font-mono text-muted-foreground text-xs">{itemLabel}</span>
+                          <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuGroup>
+                </div>
+              ))}
+              {canWrite && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem onSelect={onNewDataWorkspace}>
+                      <Plus />
+                      <span>New Data workspace</span>
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <span className="min-w-0 truncate text-muted-foreground text-sm" title={workspace.name}>
+            {workspace.name}
+          </span>
+        </div>
+
         <div className="flex shrink-0 items-center gap-2">
-          {status && <StudioStatusPill status={status} />}
+          {status && <StudioStatusDot status={status} />}
 
           {sealControl && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className="inline-flex">
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="xs"
                     disabled={!sealControl.clickable}
                     onClick={() => sealControl.clickable && onOpenSeal?.()}
-                    className={cn(
-                      "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-medium text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-80",
-                      sealToneClass,
-                      sealControl.clickable && "cursor-pointer",
-                    )}
+                    className="whitespace-nowrap font-normal text-muted-foreground hover:text-foreground disabled:opacity-100"
                   >
-                    {sealControl.tone === "sealed" ? (
-                      <Lock className="size-3 shrink-0" aria-hidden="true" />
+                    {sealControl.tone === "idle" ? (
+                      <LockOpen data-icon="inline-start" aria-hidden="true" />
                     ) : (
-                      <LockOpen className="size-3 shrink-0" aria-hidden="true" />
+                      <Lock data-icon="inline-start" aria-hidden="true" />
                     )}
-                    <span>{sealControl.label}</span>
-                  </button>
+                    {sealControl.label}
+                  </Button>
                 </span>
               </TooltipTrigger>
               <TooltipContent side="bottom" className="max-w-xs">

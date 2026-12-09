@@ -40,7 +40,10 @@ export interface ThreadChainItem {
   /** True for the 2nd+ child under the same parent step. */
   isBranch: boolean;
   title: string;
-  narration: string;
+  /** Extra one-liner under the question; null when it would only repeat the question or a generic default. */
+  narration: string | null;
+  /** True when the result title is just the question, so the rail shows "Answer" instead. */
+  titleIsQuestion: boolean;
   takeaway: string | null;
   miniBars: MiniBarItem[];
 }
@@ -123,8 +126,8 @@ export function deriveSealControl(input: {
     };
   }
   return {
-    label: "Not sealed · Seal…",
-    tooltip: "Optional. Set confirmation rows aside so later tests stay honest.",
+    label: "Not sealed",
+    tooltip: "Seal… Optional. Set confirmation rows aside so later tests stay honest.",
     clickable: true,
     tone: "idle",
   };
@@ -234,13 +237,27 @@ export function stepTitle(step: Pick<DataStep, "question" | "refined_goal" | "ch
   return clean.length > 52 ? `${clean.slice(0, 51)}…` : clean || "Result";
 }
 
-function stepNarration(step: Pick<DataStep, "status" | "question" | "refined_goal">): string {
-  if (step.status === "error") {
-    return goalText(step.refined_goal) ?? "Trying to answer with Python on the table.";
-  }
-  const goal = goalText(step.refined_goal);
-  if (goal && goal !== step.question) return goal;
-  return "Ran Python on the table.";
+const GENERIC_NARRATION = /^(ran python on the table|trying to answer with python on the table)\.?$/i;
+
+const normalizeText = (value: string): string =>
+  value
+    .trim()
+    .replace(/[?.!\s]+$/, "")
+    .toLowerCase();
+
+/** The refined goal, only when it adds something beyond the question, the title or a generic default. */
+function stepNarration(step: Pick<DataStep, "question" | "refined_goal" | "chart">): string | null {
+  const goal = goalText(step.refined_goal)?.trim();
+  if (!goal || GENERIC_NARRATION.test(goal)) return null;
+  const key = normalizeText(goal);
+  if (key === normalizeText(step.question) || key === normalizeText(stepTitle(step))) return null;
+  return goal;
+}
+
+/** True when the shown title is the question itself (no refined title or chart title). */
+export function isQuestionTitle(step: Pick<DataStep, "question" | "refined_goal" | "chart">): boolean {
+  const title = stepTitle(step);
+  return title.endsWith("…") || normalizeText(title) === normalizeText(step.question);
 }
 
 function toFiniteNumber(value: unknown): number | null {
@@ -252,10 +269,10 @@ function toFiniteNumber(value: unknown): number | null {
   return null;
 }
 
-/** Builds up to 8 scaled mini-bar heights from a step's primary numeric measure column. */
+/** Builds scaled mini-bar heights from a step's measure column; none for 0-1 rows or more than 12 rows. */
 export function buildMiniBars(step: Pick<DataStep, "columns" | "rows" | "chart">): MiniBarItem[] {
-  if (step.rows.length === 0 || step.columns.length === 0) return [];
-  const sample = step.rows.slice(0, 8);
+  if (step.rows.length < 2 || step.rows.length > 12 || step.columns.length === 0) return [];
+  const sample = step.rows;
   const encodedY = encodedField(step.chart?.encodings?.y);
   const encodedX = encodedField(step.chart?.encodings?.x);
   const isStrictNumber = (col: string) =>
@@ -307,8 +324,9 @@ export function buildThreadChain(steps: readonly DataStep[]): ThreadChainItem[] 
         isBranch: node.depth > 0 && siblingIndex > 0,
         title: stepTitle(node.step),
         narration: stepNarration(node.step),
+        titleIsQuestion: isQuestionTitle(node.step),
         takeaway: stepTakeaway(node.step),
-        miniBars: node.step.status === "ok" ? buildMiniBars(node.step) : [],
+        miniBars: node.step.status === "ok" && node.step.chart ? buildMiniBars(node.step) : [],
       });
       visit(node.children, number);
     });
@@ -320,6 +338,12 @@ export function buildThreadChain(steps: readonly DataStep[]): ThreadChainItem[] 
 
 const numberFormat = new Intl.NumberFormat("en-US");
 
+/** True for integer and decimal schema types. */
+export function isNumericType(type: string | null | undefined): boolean {
+  const mark = formatColumnTypeMark(type);
+  return mark === "#" || mark === "1.2";
+}
+
 /**
  * Maps backend schema types (`integer | number | boolean | datetime | text`) or dictionary dtypes
  * to short monospace labels shown in the schema preview and aside COLUMNS list.
@@ -327,9 +351,8 @@ const numberFormat = new Intl.NumberFormat("en-US");
 export function formatColumnTypeMark(type: string | null | undefined): string {
   if (!type) return "col";
   const lower = type.trim().toLowerCase();
-  if (lower === "integer" || lower === "number" || /int|float|double|decimal|num|real|bigint|smallint/.test(lower)) {
-    return "1.2";
-  }
+  if (lower === "integer" || /^u?int\d*$|bigint|smallint/.test(lower)) return "#";
+  if (lower === "number" || /float|double|decimal|num|real/.test(lower)) return "1.2";
   if (lower === "boolean" || /bool/.test(lower)) return "T/F";
   if (lower === "datetime" || /date|time|timestamp/.test(lower)) return "date";
   if (lower === "text" || /str|char|text|cat|obj|enum|utf/.test(lower)) return "Abc";
@@ -369,9 +392,11 @@ export function formatSourceReadLabel(input: {
   const { latestStep, sealed, tableRows } = input;
   if (latestStep) {
     if (latestStep.part === "exploration") {
-      return latestStep.rows_read > 0
-        ? `exploration · ${numberFormat.format(latestStep.rows_read)} rows`
-        : "exploration part";
+      if (latestStep.rows_read <= 0) return "exploration part";
+      const read = numberFormat.format(latestStep.rows_read);
+      return tableRows !== null && tableRows > latestStep.rows_read
+        ? `exploration · ${read} of ${numberFormat.format(tableRows)} rows`
+        : `exploration · ${read} rows`;
     }
     if (latestStep.rows_read > 0) {
       return `${numberFormat.format(latestStep.rows_read)} rows`;
@@ -383,14 +408,11 @@ export function formatSourceReadLabel(input: {
 }
 
 /** Summary line rendered inside a result node in the thread rail. */
-export function formatStepRailSummary(
-  step: Pick<DataStep, "row_count" | "rows" | "rows_hidden" | "columns" | "with_outcome" | "part">,
-): string {
+export function formatStepRailSummary(step: Pick<DataStep, "row_count" | "rows" | "rows_hidden" | "columns">): string {
   const totalRows = step.row_count ?? step.rows.length;
-  const isExplore = step.with_outcome || step.part === "exploration";
-  const rowsPart = `${numberFormat.format(totalRows)} rows`;
-  const detailPart = step.rows_hidden ? "table hidden" : `${step.columns.length} columns`;
-  return `${rowsPart} · ${detailPart}${isExplore ? " · exploration" : ""}`;
+  const rowsPart = `${numberFormat.format(totalRows)} ${totalRows === 1 ? "row" : "rows"}`;
+  if (step.rows_hidden) return `${rowsPart} · table hidden`;
+  return `${rowsPart} × ${step.columns.length} ${step.columns.length === 1 ? "col" : "cols"}`;
 }
 
 /** Follow-up suggestions shown in place of the table when `step.rows_hidden` is true. */
@@ -399,7 +421,7 @@ export function buildRowsHiddenSuggestions(columns: readonly SchemaColumn[], ste
     columns.find((col) => formatColumnTypeMark(col.type) === "Abc") ??
     columns[0] ??
     (stepColumns[0] ? { name: stepColumns[0], type: null } : null);
-  const num = columns.find((col) => col.name !== cat?.name && formatColumnTypeMark(col.type) === "1.2");
+  const num = columns.find((col) => col.name !== cat?.name && isNumericType(col.type));
 
   const list = ["Summarise each column"];
   if (cat) list.push(`Group by ${cat.name}`);
@@ -418,7 +440,7 @@ export function buildTableSuggestions(columns: readonly SchemaColumn[]): string[
     ];
   }
   const cat = columns.find((col) => formatColumnTypeMark(col.type) === "Abc") ?? columns[0];
-  const nums = columns.filter((col) => col.name !== cat.name && formatColumnTypeMark(col.type) === "1.2");
+  const nums = columns.filter((col) => col.name !== cat.name && isNumericType(col.type));
   const num1 = nums[0] ?? columns[1] ?? columns[0];
   const num2 = nums[1] ?? columns[2];
 

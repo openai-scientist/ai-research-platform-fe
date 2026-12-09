@@ -80,7 +80,7 @@ const EMPTY_SOURCES: { key: AddDataTab; tag: string; title: string; text: string
 export function DataStudioSkeleton() {
   return (
     <div role="status" className="flex min-h-0 flex-1 flex-col bg-background" aria-label="Loading data studio">
-      <div className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+      <div className="flex h-11 shrink-0 items-center gap-3 border-b px-3">
         <Skeleton className="h-7 w-28" />
         <Skeleton className="h-6 w-20" />
         <Skeleton className="h-5 w-40" />
@@ -385,6 +385,43 @@ export function DataStudio({
     return item && canFollowUpStep(item.step) ? [item] : [];
   });
 
+  const resultTabs = (
+    <div role="tablist" aria-label="Open results" className="flex min-w-0 items-center gap-1 overflow-x-auto">
+      {openTabs.map((item) => {
+        const active = item.step.id === selectedStep?.id;
+        return (
+          <div
+            key={item.step.id}
+            className={cn(
+              "inline-flex h-7 shrink-0 items-center gap-1 rounded-md pr-1 pl-2.5 text-xs transition-colors",
+              active
+                ? "bg-muted font-medium text-foreground"
+                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+            )}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => openStep(item.step)}
+              className="max-w-44 truncate whitespace-nowrap text-left outline-none focus-visible:underline"
+            >
+              {item.title}
+            </button>
+            <button
+              type="button"
+              aria-label={`Close ${item.title}`}
+              onClick={() => closeTab(item.step.id)}
+              className="inline-flex size-4.5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   const tableSuggestions = buildTableSuggestions(schemaColumns);
   const followUpSuggestions = selectedStep ? buildFollowUpSuggestions(selectedStep, schemaColumns) : [];
   const showFollowUps =
@@ -509,67 +546,24 @@ export function DataStudio({
           {/* READY */}
           {phase === "ready" && (
             <>
-              <div
-                role="tablist"
-                aria-label="Open results"
-                className={cn(
-                  "flex min-h-10.5 shrink-0 items-end gap-1 overflow-x-auto border-b bg-background/60 px-3 pt-2",
-                  openTabs.length === 0 && "hidden",
-                )}
-              >
-                {openTabs.map((item) => {
-                  const active = item.step.id === selectedStep?.id;
-                  return (
-                    <div
-                      key={item.step.id}
-                      className={cn(
-                        "-mb-px inline-flex h-8 shrink-0 items-center gap-1.5 rounded-t-lg border pr-1.5 pl-3 text-xs transition-colors",
-                        active
-                          ? "border-border border-b-muted/30 bg-muted/30 font-medium text-foreground"
-                          : "border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground",
-                      )}
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => openStep(item.step)}
-                        className="max-w-48 truncate whitespace-nowrap text-left outline-none focus-visible:underline"
-                      >
-                        {item.title}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Close ${item.title}`}
-                        onClick={() => closeTab(item.step.id)}
-                        className="inline-flex size-4.5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      >
-                        <X className="size-3" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-
               {checksError && (
-                <div className="px-5 pt-4">
+                <div className="px-4 pt-4 sm:px-6">
                   <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
                 </div>
               )}
 
               {selectedStep && selectedChainItem ? (
-                <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4" role="tabpanel">
-                  <StepResult
-                    key={selectedStep.id}
-                    step={selectedStep}
-                    stepNumber={selectedChainItem.number}
-                    parentNumber={selectedChainItem.parentNumber}
-                    schemaColumns={schemaColumns}
-                    canWrite={canWrite}
-                    askDisabled={broken || pending !== null}
-                    onAskSuggestion={(suggestion) => void ask(suggestion, { parentId: selectedStep.id })}
-                  />
-                </div>
+                <StepResult
+                  key={selectedStep.id}
+                  step={selectedStep}
+                  stepNumber={selectedChainItem.number}
+                  parentNumber={selectedChainItem.parentNumber}
+                  tabs={resultTabs}
+                  schemaColumns={schemaColumns}
+                  canWrite={canWrite}
+                  askDisabled={broken || pending !== null}
+                  onAskSuggestion={(suggestion) => void ask(suggestion, { parentId: selectedStep.id })}
+                />
               ) : (
                 <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 py-8 text-center">
                   <b className="font-semibold text-base text-foreground">Ask about {activeDatasetName}</b>

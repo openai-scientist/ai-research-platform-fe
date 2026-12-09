@@ -19,9 +19,12 @@ import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } f
 
 import type { ChartPlan } from "./ask-chart-spec";
 
-/** A single series takes the primary color; several take the theme's chart colors in turn. */
+/**
+ * The first series uses sky (the studio's "working" accent) because the default theme's --chart-1 is too pale on white
+ * and --primary is near-black; further series take the theme's chart colors in turn.
+ */
 const SERIES_COLORS = [
-  "var(--primary)",
+  "var(--color-sky-500)",
   "var(--chart-2)",
   "var(--chart-3)",
   "var(--chart-4)",
@@ -38,9 +41,11 @@ export function AskChart({ plan }: { plan: ChartPlan }) {
   const many = plan.series.length > 1;
   const axes = (
     <>
-      <CartesianGrid vertical={false} />
+      <CartesianGrid vertical={false} strokeDasharray="3 3" strokeOpacity={0.6} />
       <XAxis
         dataKey={plan.xKey}
+        height={44}
+        label={{ value: plan.xKey, position: "insideBottom", offset: 0, className: "fill-muted-foreground text-xs" }}
         type={plan.kind === "scatter" ? "number" : "category"}
         name={plan.xKey}
         tickLine={false}
@@ -53,7 +58,15 @@ export function AskChart({ plan }: { plan: ChartPlan }) {
         name={plan.yKey}
         tickLine={false}
         axisLine={false}
-        width={48}
+        width={56}
+        label={{
+          value: plan.yKey,
+          angle: -90,
+          position: "insideLeft",
+          offset: 4,
+          style: { textAnchor: "middle" },
+          className: "fill-muted-foreground text-xs",
+        }}
       />
       <ChartTooltip content={<ChartTooltipContent />} />
       {many && <Legend />}
@@ -74,7 +87,8 @@ export function AskChart({ plan }: { plan: ChartPlan }) {
               name={series.label}
               fill={seriesColor(index)}
               stackId={stackId}
-              radius={plan.stacked ? 0 : 4}
+              maxBarSize={48}
+              radius={plan.stacked ? 0 : [4, 4, 0, 0]}
             />
           ))}
         </BarChart>
@@ -152,7 +166,7 @@ export function AskChart({ plan }: { plan: ChartPlan }) {
   };
 
   return (
-    <ChartContainer config={config} className="aspect-auto h-64 w-full" role="img" aria-label={label}>
+    <ChartContainer config={config} className="aspect-auto h-[300px] w-full" role="img" aria-label={label}>
       {drawn()}
     </ChartContainer>
   );

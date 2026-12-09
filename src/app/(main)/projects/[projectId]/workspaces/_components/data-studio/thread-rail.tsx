@@ -7,6 +7,7 @@ import Link from "next/link";
 import { cn } from "cn";
 import {
   AlertCircle,
+  BarChart3,
   Check,
   ChevronDown,
   Database,
@@ -236,22 +237,28 @@ function SourceInfoPopover({
   );
 }
 
+const QUESTION_CARD = "wrap-break-word rounded-md bg-muted/50 px-2 py-1 text-foreground text-xs leading-snug";
+
+function UserNode() {
+  return (
+    <span className="relative z-10 grid size-5.5 place-items-center rounded-full bg-background text-muted-foreground ring-1 ring-border">
+      <User className="size-3" aria-hidden="true" />
+    </span>
+  );
+}
+
 function PendingRailItem({ question, depth }: { question: string; depth: number }) {
   const indent = Math.min(depth, 3) * 16;
   return (
     <div
-      className="relative flex flex-col gap-2"
+      className="relative flex flex-col gap-1.5"
       style={indent > 0 ? { marginLeft: `${indent}px` } : undefined}
       role="status"
       aria-live="polite"
     >
       <div className="relative grid grid-cols-[22px_minmax(0,1fr)] items-start gap-2">
-        <span className="relative z-10 grid size-5.5 place-items-center rounded-full bg-background text-muted-foreground ring-1 ring-border">
-          <User className="size-3" aria-hidden="true" />
-        </span>
-        <div className="wrap-break-word rounded-md bg-amber-500/10 px-2.5 py-1.5 text-foreground text-xs leading-relaxed">
-          {question}
-        </div>
+        <UserNode />
+        <div className={QUESTION_CARD}>{question}</div>
       </div>
       <div className="grid grid-cols-[22px_minmax(0,1fr)] items-center gap-2">
         <span className="relative z-10 grid size-5.5 place-items-center rounded-md bg-sky-500/15 text-sky-700 dark:text-sky-300">
@@ -281,27 +288,29 @@ function RailStepItem({
   const { step } = item;
   const indent = Math.min(item.depth, 3) * 16;
   const summary = formatStepRailSummary(step);
+  const isExplore = step.with_outcome || step.part === "exploration";
+  const ResultIcon = step.chart ? BarChart3 : Table2;
 
   return (
-    <div className="relative flex flex-col gap-2" style={indent > 0 ? { marginLeft: `${indent}px` } : undefined}>
+    <div className="relative flex flex-col gap-1.5" style={indent > 0 ? { marginLeft: `${indent}px` } : undefined}>
       <div className="relative grid grid-cols-[22px_minmax(0,1fr)] items-start gap-2">
-        <span className="relative z-10 grid size-5.5 place-items-center rounded-full bg-background text-muted-foreground ring-1 ring-border">
-          <User className="size-3" aria-hidden="true" />
-        </span>
-        <div className="wrap-break-word rounded-md bg-amber-500/10 px-2.5 py-1.5 text-foreground text-xs leading-relaxed">
+        <UserNode />
+        <div className={QUESTION_CARD}>
           <span>{step.question}</span>
           {item.isBranch && (
-            <span className="ml-1.5 inline-flex items-center rounded bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground ring-1 ring-border">
+            <span className="ml-1.5 inline-flex items-center rounded bg-background px-1.5 py-px font-mono text-[10px] text-muted-foreground ring-1 ring-border">
               branch
             </span>
           )}
         </div>
       </div>
 
-      <div className="grid grid-cols-[22px_minmax(0,1fr)] gap-2">
-        <span aria-hidden="true" />
-        <p className="text-muted-foreground text-xs leading-relaxed">{item.narration}</p>
-      </div>
+      {item.narration && (
+        <div className="grid grid-cols-[22px_minmax(0,1fr)] gap-2">
+          <span aria-hidden="true" />
+          <p className="text-muted-foreground text-xs leading-snug">{item.narration}</p>
+        </div>
+      )}
 
       {step.status === "error" ? (
         <div className="grid grid-cols-[22px_minmax(0,1fr)] items-start gap-2">
@@ -330,43 +339,50 @@ function RailStepItem({
         <>
           <div className="grid grid-cols-[22px_minmax(0,1fr)] items-start gap-2">
             <span className="relative z-10 grid size-5.5 place-items-center rounded-md bg-background text-foreground/80 ring-1 ring-border">
-              <Table2 className="size-3" aria-hidden="true" />
+              <ResultIcon className="size-3" aria-hidden="true" />
             </span>
             <button
               type="button"
               onClick={onSelect}
               aria-pressed={selected}
               className={cn(
-                "flex w-full flex-col gap-1.5 rounded-md border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                selected
-                  ? "border-sky-600/70 bg-sky-500/12 text-foreground ring-1 ring-sky-600/30 dark:border-sky-400/70"
-                  : "border-sky-500/25 bg-sky-500/6 text-foreground hover:bg-sky-500/10",
+                "flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2 py-1 text-left ring-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                selected ? "bg-sky-500/8 ring-sky-500/40" : "bg-card ring-border hover:bg-muted/50",
               )}
             >
-              <span className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate font-medium text-xs">{item.title}</span>
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="min-w-0 flex-1 truncate font-medium text-xs">
+                  {item.titleIsQuestion ? "Answer" : item.title}
+                </span>
+                {isExplore && (
+                  <span className="shrink-0 rounded bg-muted px-1 font-mono text-[10px] text-muted-foreground">
+                    exploration
+                  </span>
+                )}
                 <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{item.number}</span>
               </span>
-              {item.miniBars.length > 0 && (
-                <span aria-hidden="true" className="flex h-8.5 items-end gap-1 rounded bg-background px-1.5 py-1">
-                  {item.miniBars.map((bar, idx) => (
-                    <span
-                      // biome-ignore lint/suspicious/noArrayIndexKey: mini preview bars are purely positional
-                      key={`${bar.label}-${idx}`}
-                      className="max-w-6.5 flex-1 rounded-t-xs bg-sky-600/85 dark:bg-sky-400/85"
-                      style={{ height: `${bar.heightPct}%` }}
-                    />
-                  ))}
-                </span>
-              )}
-              <span className="truncate text-[11px] text-muted-foreground">{summary}</span>
+              <span className="flex min-w-0 items-center justify-between gap-2">
+                <span className="truncate text-[11px] text-muted-foreground">{summary}</span>
+                {item.miniBars.length > 0 && (
+                  <span aria-hidden="true" className="flex h-6 w-14 shrink-0 items-end gap-px">
+                    {item.miniBars.map((bar, idx) => (
+                      <span
+                        // biome-ignore lint/suspicious/noArrayIndexKey: mini preview bars are purely positional
+                        key={`${bar.label}-${idx}`}
+                        className="max-w-2 flex-1 rounded-t-xs bg-sky-500/80"
+                        style={{ height: `${bar.heightPct}%` }}
+                      />
+                    ))}
+                  </span>
+                )}
+              </span>
             </button>
           </div>
 
           {item.takeaway && (
             <div className="grid grid-cols-[22px_minmax(0,1fr)] gap-2">
               <span aria-hidden="true" />
-              <p className="text-foreground/80 text-xs leading-relaxed">{item.takeaway}</p>
+              <p className="text-foreground/80 text-xs leading-snug">{item.takeaway}</p>
             </div>
           )}
         </>
@@ -460,13 +476,13 @@ export function ThreadRail({
       aria-label="Thread"
       className="flex min-h-[24rem] w-full shrink-0 flex-col border-t bg-background lg:min-h-0 lg:w-[24.5rem] lg:border-t-0 lg:border-l xl:w-[26rem]"
     >
-      <div className="flex shrink-0 items-center gap-1.5 border-b px-3.5 py-2.5">
+      <div className="flex shrink-0 items-center gap-1.5 border-b px-3 py-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               variant="outline"
               size="sm"
-              className="h-8 min-w-0 flex-1 justify-between px-2.5 text-xs"
+              className="h-7 min-w-0 flex-1 justify-between px-2.5 text-xs"
               disabled={threads.length === 0 && phase === "empty"}
             >
               <span className="min-w-0 truncate">
@@ -530,7 +546,7 @@ export function ThreadRail({
             title="New thread"
             disabled={busy || phase !== "ready"}
             onClick={onNewThread}
-            className="size-8 shrink-0"
+            className="size-7 shrink-0"
           >
             <Plus />
           </Button>
@@ -546,7 +562,7 @@ export function ThreadRail({
                 aria-label="Thread options"
                 title="Thread options"
                 disabled={busy}
-                className="size-8 shrink-0"
+                className="size-7 shrink-0"
               >
                 <MoreHorizontal />
               </Button>
@@ -573,9 +589,9 @@ export function ThreadRail({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3.5 pt-3.5 pb-2">
-        <div className="relative flex flex-col gap-2.5">
-          <span aria-hidden="true" className="absolute top-3.5 bottom-2 left-[10.5px] w-px bg-border" />
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-2">
+        <div className="relative flex flex-col gap-3">
+          <span aria-hidden="true" className="absolute top-3 bottom-2 left-[10.5px] w-px bg-border" />
 
           {/* Source node */}
           <div className="relative grid grid-cols-[22px_minmax(0,1fr)] items-center gap-2">
@@ -624,15 +640,14 @@ export function ThreadRail({
                   type="button"
                   onClick={onSelectSource}
                   aria-pressed={selectedStepId === null}
+                  title={datasetLabel}
                   className={cn(
-                    "flex min-w-0 flex-1 items-center gap-2 rounded-md border px-2.5 py-1.5 text-left font-medium text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                    selectedStepId === null
-                      ? "border-sky-600/70 bg-sky-500/12 text-foreground ring-1 ring-sky-600/30 dark:border-sky-400/70"
-                      : "border-border bg-background text-foreground hover:bg-muted/50",
+                    "flex min-w-0 flex-1 flex-col rounded-md px-2 py-1 text-left ring-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                    selectedStepId === null ? "bg-sky-500/8 ring-sky-500/40" : "bg-card ring-border hover:bg-muted/50",
                   )}
                 >
-                  <span className="min-w-0 flex-1 truncate">{datasetLabel}</span>
-                  <span className="shrink-0 font-normal text-[11px] text-muted-foreground">{readLabel}</span>
+                  <span className="truncate font-medium text-foreground text-xs">{datasetLabel}</span>
+                  <span className="truncate text-[11px] text-muted-foreground">{readLabel}</span>
                 </button>
                 <SourceInfoPopover
                   phase={phase}
@@ -660,7 +675,7 @@ export function ThreadRail({
 
           {!loading &&
             chain.map((item) => (
-              <div key={item.step.id} className="flex flex-col gap-2.5">
+              <div key={item.step.id} className="flex flex-col gap-3">
                 <RailStepItem
                   item={item}
                   selected={selectedStepId === item.step.id}
@@ -681,7 +696,7 @@ export function ThreadRail({
         </div>
       </div>
 
-      <div className="shrink-0 pt-2">{composer}</div>
+      <div className="shrink-0 pt-1">{composer}</div>
 
       <Dialog open={renaming} onOpenChange={setRenaming}>
         <DialogContent className="sm:max-w-sm">

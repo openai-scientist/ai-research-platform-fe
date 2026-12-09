@@ -17,10 +17,13 @@ import {
   formatSourceReadLabel,
   formatStepRailSummary,
   formatStepSubtitle,
+  isNumericType,
+  isQuestionTitle,
   readFullScreenPreference,
   workspaceLabel,
   writeFullScreenPreference,
 } from "./studio-model";
+import { columnMark } from "./thread-tree";
 
 const makeWorkspace = (id: string, kind: string, name = id): ProjectWorkspace => ({
   id,
@@ -126,7 +129,7 @@ describe("status and seal control derivation", () => {
     ).toMatchObject({ label: "Not sealed", clickable: false });
     expect(
       deriveSealControl({ phase: "ready", broken: false, canWrite: true, sealStatus: "not_sealed" }),
-    ).toMatchObject({ label: "Not sealed · Seal…", clickable: true, tone: "idle" });
+    ).toMatchObject({ label: "Not sealed", clickable: true, tone: "idle" });
     expect(
       deriveSealControl({ phase: "ready", broken: false, canWrite: false, sealStatus: "not_sealed" }),
     ).toMatchObject({ label: "Not sealed", clickable: false });
@@ -232,7 +235,46 @@ describe("buildThreadChain", () => {
     const err = makeStep("e1", null, { status: "error", message: "Timed out" });
     const chain = buildThreadChain([err]);
     expect(chain[0].miniBars).toEqual([]);
-    expect(chain[0].narration).toBe("Trying to answer with Python on the table.");
+    expect(chain[0].narration).toBeNull();
+  });
+});
+
+describe("rail step presentation", () => {
+  it("hides generic narration and text that repeats the question or title", () => {
+    const chain = buildThreadChain([
+      makeStep("a", null, { question: "How many per class?", refined_goal: { goal: "Ran Python on the table." } }),
+      makeStep("b", null, { question: "How many per class?", refined_goal: { goal: "How many per class" } }),
+      makeStep("c", null, { question: "q", refined_goal: { title: "Mean alcohol", goal: "Mean alcohol" } }),
+      makeStep("d", null, { question: "q", refined_goal: { goal: "Group by class and average alcohol." } }),
+    ]);
+    expect(chain.map((item) => item.narration)).toEqual([null, null, null, "Group by class and average alcohol."]);
+  });
+
+  it("shows Answer when the title is just the question", () => {
+    expect(isQuestionTitle(makeStep("a", null, { question: "How many per class?", chart: null }))).toBe(true);
+    expect(
+      isQuestionTitle(makeStep("b", null, { question: "x", refined_goal: { title: "Mean alcohol by class" } })),
+    ).toBe(false);
+  });
+
+  it("draws mini bars only for charted steps with 2 to 12 rows", () => {
+    const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ cls: String(i), avg: i + 1 }));
+    expect(buildThreadChain([makeStep("a", null, { chart: null })])[0].miniBars).toEqual([]);
+    expect(buildThreadChain([makeStep("a", null, { rows: rows(30), row_count: 30 })])[0].miniBars).toEqual([]);
+    expect(buildThreadChain([makeStep("a", null, { rows: rows(1), row_count: 1 })])[0].miniBars).toEqual([]);
+    expect(buildThreadChain([makeStep("a", null, { rows: rows(5), row_count: 5 })])[0].miniBars).toHaveLength(5);
+  });
+
+  it("marks result columns by type", () => {
+    const rows = [
+      { n: 1, f: 1.5, t: "a", b: true },
+      { n: 2, f: 2, t: "b", b: false },
+    ];
+    expect(columnMark("n", rows)).toBe("#");
+    expect(columnMark("f", rows)).toBe("1.2");
+    expect(columnMark("t", rows)).toBe("Abc");
+    expect(columnMark("b", rows)).toBe("T/F");
+    expect(columnMark("t", rows, "datetime")).toBe("date");
   });
 });
 
@@ -240,10 +282,8 @@ describe("rows_hidden helpers", () => {
   it("formats rail summary as N rows · table hidden when rows_hidden is true", () => {
     const hidden = makeStep("h1", null, { rows: [], rows_hidden: true, row_count: 178 });
     expect(formatStepRailSummary(hidden)).toBe("178 rows · table hidden");
-    expect(formatStepRailSummary({ ...hidden, with_outcome: true, part: "exploration" })).toBe(
-      "178 rows · table hidden · exploration",
-    );
-    expect(formatStepRailSummary(makeStep("ok1"))).toBe("2 rows · 2 columns");
+    expect(formatStepRailSummary(makeStep("ok1"))).toBe("2 rows × 2 cols");
+    expect(formatStepRailSummary(makeStep("ok2", null, { row_count: 1, columns: ["n"] }))).toBe("1 row × 1 col");
   });
 
   it("builds follow-up suggestions for rows_hidden answers using schema columns", () => {
@@ -261,7 +301,10 @@ describe("rows_hidden helpers", () => {
 
 describe("helper utilities", () => {
   it("maps backend schema types and dtypes to short UI labels", () => {
-    expect(formatColumnTypeMark("integer")).toBe("1.2");
+    expect(formatColumnTypeMark("integer")).toBe("#");
+    expect(formatColumnTypeMark("int64")).toBe("#");
+    expect(isNumericType("integer")).toBe(true);
+    expect(isNumericType("text")).toBe(false);
     expect(formatColumnTypeMark("number")).toBe("1.2");
     expect(formatColumnTypeMark("float64")).toBe("1.2");
     expect(formatColumnTypeMark("text")).toBe("Abc");
@@ -311,6 +354,13 @@ describe("helper utilities", () => {
       formatSourceReadLabel({
         sealed: true,
         tableRows: 178,
+        latestStep: { part: "exploration", rows_read: 142, with_outcome: true },
+      }),
+    ).toBe("exploration · 142 of 178 rows");
+    expect(
+      formatSourceReadLabel({
+        sealed: true,
+        tableRows: 142,
         latestStep: { part: "exploration", rows_read: 142, with_outcome: true },
       }),
     ).toBe("exploration · 142 rows");

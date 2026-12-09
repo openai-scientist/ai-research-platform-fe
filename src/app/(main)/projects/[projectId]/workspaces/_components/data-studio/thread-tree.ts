@@ -89,6 +89,21 @@ export function csvFileName(question: string): string {
   return `${slug || "result"}.csv`;
 }
 
+export type ColumnMark = "#" | "1.2" | "Abc" | "T/F" | "date";
+
+/** Type mark for a result column: the schema type when known, otherwise inferred from the shown values. */
+export function columnMark(column: string, rows: readonly AskRow[], schemaType?: string | null): ColumnMark {
+  const type = schemaType?.trim().toLowerCase() ?? "";
+  if (/date|time/.test(type)) return "date";
+  if (/bool/.test(type)) return "T/F";
+  const seen = rows.map((row) => row[column]).filter((value) => value !== null && value !== undefined && value !== "");
+  if (seen.length > 0 && seen.every((value) => typeof value === "boolean")) return "T/F";
+  if (seen.length > 0 && seen.every((value) => typeof value === "number")) {
+    return seen.every((value) => Number.isInteger(value)) ? "#" : "1.2";
+  }
+  return "Abc";
+}
+
 /** Whether a column's values are numbers, for right-aligning and the type mark in the header. */
 export function columnKind(column: string, rows: readonly AskRow[]): "number" | "text" {
   const seen = rows.map((row) => row[column]).filter((value) => value !== null && value !== undefined && value !== "");

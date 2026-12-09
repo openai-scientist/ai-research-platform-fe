@@ -244,8 +244,8 @@ describe("Data studio UI rendering", () => {
     expect(html).toContain("UCI Wine · v1");
     expect(html).toContain("Dataset details and columns");
     expect(html).toContain("branch");
-    expect(html).toContain("12 rows · 2 columns · exploration");
-    expect(html).toContain("178 rows · table hidden · exploration");
+    expect(html).toContain("12 rows × 2 cols");
+    expect(html).toContain("178 rows · table hidden");
     expect(html).toContain("Column foo does not exist");
     expect(html).toContain("Retry");
     expect(html).toContain("Writing Python code…");
@@ -326,6 +326,7 @@ describe("Data studio UI rendering", () => {
         step: hiddenStep,
         stepNumber: "Q1",
         parentNumber: null,
+        tabs: null,
         schemaColumns: [
           { name: "class", type: "text" },
           { name: "alcohol", type: "number" },
