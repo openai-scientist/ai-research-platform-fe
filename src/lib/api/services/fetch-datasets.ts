@@ -158,8 +158,8 @@ export type DatasetUploadResponse = DatasetDetailResponse & {
 export interface DatasetPreviewData {
   dataset_id: string;
   version_id: string;
-  /** Resource name when the ordinary preview endpoint returned a package's primary resource. */
-  resource?: string;
+  /** Resource name when the ordinary preview endpoint returned a package's primary resource, or `null`. */
+  resource?: string | null;
   columns: string[];
   rows: string[][];
   truncated: boolean;

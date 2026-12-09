@@ -507,21 +507,44 @@ export const packageVersionDetailSchema = z
 
 export type PackageVersionDetail = z.output<typeof packageVersionDetailSchema>;
 
-export const resourcePreviewDataSchema = z
+const previewCellSchema = z
+  .union([z.string(), z.number(), z.boolean(), z.null(), z.undefined()])
+  .transform((cell) => (cell === null || cell === undefined ? "" : String(cell)));
+
+/**
+ * Matches backend `DatasetPreview` used by both ordinary version preview and
+ * `GET /versions/{vid}/resources/{name}/preview` (where `resource` is `null` or the resource name).
+ */
+export const datasetPreviewDataSchema = z
   .object({
-    dataset_id: z.string().optional().default(""),
-    version_id: z.string().optional().default(""),
-    resource: z.string().optional(),
-    columns: z.array(z.string()).default([]),
-    rows: z.array(z.array(z.string())).default([]),
-    truncated: z.boolean().optional().default(false),
-    masking_applied: z.boolean().optional().default(false),
-    masked_cells: z.number().int().nonnegative().optional().default(0),
-    masking_available: z.boolean().optional(),
-    detection_status: z.enum(["ready", "off"]).optional().default("off"),
-    classification_stored: z.boolean().optional(),
+    dataset_id: z.string().nullable().optional(),
+    version_id: z.string().nullable().optional(),
+    resource: z.string().nullable().optional(),
+    columns: z.array(z.string()),
+    rows: z.array(z.array(previewCellSchema)),
+    truncated: z.boolean().nullable().optional(),
+    masking_applied: z.boolean().nullable().optional(),
+    masked_cells: z.number().int().nonnegative().nullable().optional(),
+    masking_available: z.boolean().nullable().optional(),
+    detection_status: z.enum(["ready", "off"]).nullable().optional(),
+    classification_stored: z.boolean().nullable().optional(),
   })
-  .passthrough();
+  .passthrough()
+  .transform((raw) => ({
+    dataset_id: raw.dataset_id ?? "",
+    version_id: raw.version_id ?? "",
+    resource: raw.resource ?? null,
+    columns: raw.columns,
+    rows: raw.rows,
+    truncated: raw.truncated ?? false,
+    masking_applied: raw.masking_applied ?? false,
+    masked_cells: raw.masked_cells ?? 0,
+    masking_available: raw.masking_available ?? false,
+    detection_status: raw.detection_status ?? ("off" as const),
+    classification_stored: raw.classification_stored ?? false,
+  }));
+
+export const resourcePreviewDataSchema = datasetPreviewDataSchema;
 
 export type ResourcePreviewData = z.output<typeof resourcePreviewDataSchema>;
 

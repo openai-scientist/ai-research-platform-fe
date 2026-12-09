@@ -1,4 +1,7 @@
+import { createElement } from "react";
+
 import type { InternalAxiosRequestConfig } from "axios";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -6,6 +9,7 @@ import {
   packageNameFor,
   resourceSlugFor,
 } from "@/app/(main)/projects/[projectId]/_components/dataset-package-inspect";
+import { PackageResourcePreviewTable } from "@/app/(main)/projects/[projectId]/_components/dataset-package-view";
 import { ApiError } from "@/types/api";
 
 import apiService from "../core";
@@ -559,6 +563,66 @@ describe("schema parsing & BE-1 handoff shapes", () => {
   it("returns null on malformed version detail or preview payloads", () => {
     expect(parsePackageVersionDetail({ nope: true })).toBeNull();
     expect(parseResourcePreviewData("not-an-object")).toBeNull();
+    expect(parseResourcePreviewData({})).toBeNull();
+  });
+
+  it("parses exact backend resource preview response (with resource: null and array rows) and renders cells by column index", () => {
+    const exactLookupPayload = {
+      resource: null,
+      dataset_id: "ds-1",
+      version_id: "ver-2",
+      columns: ["code", "label"],
+      rows: [
+        ["a", "Alpha"],
+        ["b", "Beta"],
+      ],
+      truncated: false,
+      masking_applied: true,
+      masked_cells: 0,
+      masking_available: true,
+      detection_status: "ready",
+      classification_stored: false,
+    };
+
+    const parsed = parseResourcePreviewData(exactLookupPayload);
+    expect(parsed).not.toBeNull();
+    expect(parsed).toMatchObject({
+      resource: null,
+      dataset_id: "ds-1",
+      version_id: "ver-2",
+      columns: ["code", "label"],
+      rows: [
+        ["a", "Alpha"],
+        ["b", "Beta"],
+      ],
+      truncated: false,
+      masking_applied: true,
+      masked_cells: 0,
+      masking_available: true,
+      detection_status: "ready",
+      classification_stored: false,
+    });
+
+    const primaryWithName = parseResourcePreviewData({
+      ...exactLookupPayload,
+      resource: "qa-main",
+    });
+    expect(primaryWithName?.resource).toBe("qa-main");
+
+    if (parsed) {
+      const html = renderToStaticMarkup(
+        createElement(PackageResourcePreviewTable, {
+          resourceName: "qa-lookup",
+          preview: parsed,
+        }),
+      );
+      expect(html).toContain(">code<");
+      expect(html).toContain(">label<");
+      expect(html).toContain(">a<");
+      expect(html).toContain(">Alpha<");
+      expect(html).toContain(">b<");
+      expect(html).toContain(">Beta<");
+    }
   });
 
   it("detects package versions, file counts, shared columns, and 404/405 feature availability", () => {
@@ -893,10 +957,14 @@ describe("fetchDatasets BE-1 package endpoints", () => {
       respond(
         config,
         success({
+          resource: null,
           dataset_id: "d/1",
           version_id: "v/1",
-          columns: ["id"],
-          rows: [["1"]],
+          columns: ["code", "label"],
+          rows: [
+            ["a", "Alpha"],
+            ["b", "Beta"],
+          ],
           truncated: false,
           masking_applied: false,
           masked_cells: 0,
@@ -906,7 +974,13 @@ describe("fetchDatasets BE-1 package endpoints", () => {
         }),
       ),
     );
-    await fetchDatasets.previewResource("p 1", "d/1", "v/1", "stores/main");
+    const previewRes = await fetchDatasets.previewResource("p 1", "d/1", "v/1", "stores/main");
+    expect(previewRes.data.resource).toBeNull();
+    expect(previewRes.data.columns).toEqual(["code", "label"]);
+    expect(previewRes.data.rows).toEqual([
+      ["a", "Alpha"],
+      ["b", "Beta"],
+    ]);
     expect(send).toHaveBeenLastCalledWith(
       expect.objectContaining({
         method: "GET",

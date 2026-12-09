@@ -25,6 +25,7 @@ import {
   isTabularFormat,
   type PackageResource,
   type PackageVersionDetail,
+  type ResourcePreviewData,
 } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { ApiError } from "@/types/api";
@@ -82,6 +83,62 @@ function CopyableHash({ label, hash }: { label: string; hash: string }) {
         {copied ? <Check className="text-emerald-600" /> : <Copy />}
       </Button>
     </div>
+  );
+}
+
+/** Renders a parsed `DatasetPreview` (`columns` + row cell arrays) by column index. */
+export function PackageResourcePreviewTable({
+  resourceName,
+  preview,
+}: {
+  resourceName: string;
+  preview: Pick<ResourcePreviewData, "columns" | "rows">;
+}) {
+  const columns = preview.columns.slice(0, 50);
+  if (columns.length === 0 || preview.rows.length === 0) return null;
+
+  return (
+    <DialogScrollArea
+      horizontal
+      contentLabel={`Preview table for ${resourceName}`}
+      className="max-h-[max(16rem,calc(100dvh-26rem))] rounded-lg border border-border"
+      contentClassName="p-0!"
+    >
+      <Table>
+        <TableHeader className="sticky top-0 bg-muted">
+          <TableRow>
+            <TableHead className="w-12">Row</TableHead>
+            {columns.map((column, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: Column positions are fixed in this immutable preview.
+              <TableHead key={index} className="min-w-36 whitespace-normal break-words">
+                <span className="inline-flex items-center gap-1.5">
+                  {column || `Column ${index + 1}`}
+                  {preview.rows.every((row) => row[index] === REDACTED) && (
+                    <EyeOff className="size-3.5 text-muted-foreground" aria-label={MASKED_LABEL}>
+                      <title>{MASKED_LABEL}</title>
+                    </EyeOff>
+                  )}
+                </span>
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {preview.rows.map((row, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: Row coordinates are stable in this unsorted preview.
+            <TableRow key={index}>
+              <TableCell className="align-top text-muted-foreground tabular-nums">{index + 1}</TableCell>
+              {columns.map((_, column) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: Column index identifies each cell.
+                <TableCell key={column} className="max-w-80 whitespace-pre-wrap break-words align-top">
+                  {row[column] === REDACTED ? <MaskedCell /> : (row[column] ?? "")}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </DialogScrollArea>
   );
 }
 
@@ -167,60 +224,18 @@ function PackageResourcePreviewGrid({
     );
   }
 
-  const rows = preview ? [preview.columns.slice(0, 50), ...preview.rows] : [];
+  const hasRows = Boolean(preview && preview.columns.length > 0 && preview.rows.length > 0);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
       <ListState
         pending={query.isFetching && !query.data}
         failed={query.isError}
-        empty={!query.isFetching && !query.isError && rows.length <= 1}
+        empty={!query.isFetching && !query.isError && !hasRows}
         title="Resource rows"
         retry={query.refetch}
       />
-      {rows.length > 1 && (
-        <DialogScrollArea
-          horizontal
-          contentLabel={`Preview table for ${resource.name}`}
-          className="max-h-[max(16rem,calc(100dvh-26rem))] rounded-lg border border-border"
-          contentClassName="p-0!"
-        >
-          <Table>
-            <TableHeader className="sticky top-0 bg-muted">
-              <TableRow>
-                <TableHead className="w-12">Row</TableHead>
-                {rows[0].map((column, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: Column positions are fixed in this immutable preview.
-                  <TableHead key={index} className="min-w-36 whitespace-normal break-words">
-                    <span className="inline-flex items-center gap-1.5">
-                      {column || `Column ${index + 1}`}
-                      {rows.length > 1 && rows.slice(1).every((row) => row[index] === REDACTED) && (
-                        <EyeOff className="size-3.5 text-muted-foreground" aria-label={MASKED_LABEL}>
-                          <title>{MASKED_LABEL}</title>
-                        </EyeOff>
-                      )}
-                    </span>
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.slice(1).map((row, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: Row coordinates are stable in this unsorted preview.
-                <TableRow key={index}>
-                  <TableCell className="align-top text-muted-foreground tabular-nums">{index + 1}</TableCell>
-                  {rows[0].map((_, column) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: Column index identifies each cell.
-                    <TableCell key={column} className="max-w-80 whitespace-pre-wrap break-words align-top">
-                      {row[column] === REDACTED ? <MaskedCell /> : (row[column] ?? "")}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </DialogScrollArea>
-      )}
+      {preview && hasRows && <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />}
       {preview?.truncated && (
         <p className="text-muted-foreground text-xs">
           Showing the first {preview.rows.length} rows. Export the Data Package to access the full table.
