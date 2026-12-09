@@ -3,6 +3,8 @@ import type { ComponentType } from "react";
 import { ComingNextPhase } from "./coming-next-phase";
 import { IntakePhase } from "./phase-1-intake/intake-phase";
 import { UnderstandPhase } from "./phase-2-understand/understand-phase";
+import { SurveyPhase } from "./phase-3-survey";
+import { DiagnosePhase } from "./phase-4-diagnose";
 import { TreatPhase } from "./phase-5-treat";
 import { VerifyPhase } from "./phase-7-verify";
 import type { WorkflowPhaseNumber, WorkflowPhaseProps } from "./types";
@@ -18,8 +20,8 @@ import type { WorkflowPhaseNumber, WorkflowPhaseProps } from "./types";
 export const PHASE_COMPONENTS: Record<WorkflowPhaseNumber, ComponentType<WorkflowPhaseProps>> = {
   1: IntakePhase,
   2: UnderstandPhase,
-  3: ComingNextPhase,
-  4: ComingNextPhase,
+  3: SurveyPhase,
+  4: DiagnosePhase,
   5: TreatPhase,
   6: ComingNextPhase,
   7: VerifyPhase,
