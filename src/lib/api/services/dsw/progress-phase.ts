@@ -1,0 +1,300 @@
+import type { ApiResult } from "@/types/api";
+
+import apiService from "../../core";
+import { dataWorkspacePath } from "../fetch-workspaces";
+import type { CoverageCard, CritiqueState } from "./findings-coverage-cards-critique";
+import type { HandedConstraint, HandedVerification, Readiness } from "./handoff";
+import type { DataJob } from "./jobs";
+import type { RevisionItem } from "./steps-params-versions";
+
+export type PhaseKey =
+  | "choose"
+  | "intake"
+  | "understand"
+  | "survey"
+  | "diagnose"
+  | "treat"
+  | "explore"
+  | "verify"
+  | "handoff";
+
+export type BackendPhaseState = "not_started" | "in_progress" | "done";
+
+export interface ProgressExitCondition {
+  key: string;
+  text: string;
+  met: boolean;
+}
+
+export interface ProgressPhaseItem {
+  phase: number;
+  key: PhaseKey;
+  name: string;
+  goal: string;
+  state: BackendPhaseState;
+  current: boolean;
+  exit: ProgressExitCondition[];
+  // Phase-specific counts from backend `handoff._rows`:
+  data_version?: string;
+  sealed?: boolean;
+  columns?: number;
+  outcome?: string | null;
+  findings?: number;
+  problems?: number;
+  unclassified?: number;
+  coverage_card?: boolean;
+  steps?: number;
+  pending?: number;
+  clean_versions?: number;
+  predictions?: number;
+  outcome_looks?: number;
+  verifications?: number;
+  critique?: CritiqueState | null;
+  views?: number;
+  answers?: number;
+  open?: number;
+  published?: boolean;
+  [count: string]: unknown;
+}
+
+export interface DataProgressResponse {
+  phases: ProgressPhaseItem[];
+  critique: CritiqueState | null;
+  critique_limitations: string[];
+  constraints: HandedConstraint[];
+  readiness: Readiness | null;
+  verification: HandedVerification | null;
+  label: string | null;
+  coverage: CoverageCard | null;
+  clean_version: string | null;
+}
+
+export interface PhaseChangeRequest {
+  to: PhaseKey;
+  summary: string;
+  reason?: string | null;
+}
+
+export interface PhaseSummaryRecord {
+  type: "PhaseSummary";
+  id: string;
+  version: number;
+  based_on: string[];
+  phase: PhaseKey;
+  text: string;
+  open: string[];
+  counts: Record<string, unknown>;
+  by: string;
+  number: number;
+}
+
+export interface PhaseEnteredRecord {
+  type: "PhaseEntered";
+  id: string;
+  version: number;
+  based_on: string[];
+  phase: PhaseKey;
+  from_phase: PhaseKey | null;
+  reason: string | null;
+  by: string;
+  number: number;
+}
+
+export interface LimitationRecord {
+  type: "Limitation";
+  id: string;
+  version: number;
+  based_on: string[];
+  kind: string;
+  text: string;
+  columns: string[];
+}
+
+export interface PhaseChangeResponse {
+  summary: PhaseSummaryRecord;
+  entered: PhaseEnteredRecord;
+  limitations: LimitationRecord[];
+}
+
+export type SchemaColumnType = "integer" | "number" | "boolean" | "datetime" | "text";
+
+export interface SchemaColumn {
+  name: string;
+  type: SchemaColumnType | string | null;
+}
+
+export interface VersionSchema {
+  dataset_version_id: string;
+  columns: SchemaColumn[];
+  rows: number;
+  column_count: number;
+}
+
+export type SealMethod = "none" | "random" | "tail_by_order" | "by_time" | "by_group";
+
+export interface SealRecommendation {
+  method: SealMethod;
+  fraction: number | null;
+  columns: string[];
+  reason: string;
+}
+
+export interface SealRecord {
+  type: "Seal";
+  id: string;
+  version: number;
+  based_on: string[];
+  method: SealMethod;
+  fraction: number;
+  columns: string[];
+  raw_sha256: string;
+  tier1_sha256: string;
+  rows_sha256: string;
+  seed: number;
+  rows: number;
+  exploration_rows: number;
+  confirmation_rows: number;
+  exploration_digest: string;
+  confirmation_digest: string;
+  label: "confirmatory" | "exploratory";
+  strata: string | null;
+}
+
+export interface ChecksRequest {
+  dataset_version_id: string;
+  outcome?: string | null;
+  positive?: string | null;
+}
+
+export interface ChecksJobResult {
+  dataset_version: string;
+  findings: number;
+  skipped: number;
+  looks: number;
+  recommendation: SealRecommendation;
+  seal: SealRecord | null;
+}
+
+export interface DeclareOutcomeResponse {
+  dataset_version: string;
+  outcome: string;
+}
+
+export interface SealRequest {
+  method: SealMethod;
+  fraction?: number | null;
+  columns?: string[];
+}
+
+export type WorkspacePurpose = "explore" | "predict_or_test" | "describe" | "prepare_for_others";
+
+export interface OpenWorkspaceRequest {
+  version_id: string;
+  purpose: WorkspacePurpose;
+  outcome?: string | null;
+}
+
+export interface OpenWorkspaceWarning {
+  code: "withdrawn" | "superseded" | string;
+  message: string;
+  reason?: string | null;
+  replaced_by?: string | null;
+}
+
+export interface OpenedWorkspaceResponse {
+  revision: RevisionItem;
+  claim_level: "exploratory" | "confirmatory";
+  seal_suggestion: { suggested: boolean; reason: string } | null;
+  warnings: OpenWorkspaceWarning[];
+}
+
+const base = (projectId: string, workspaceId: string) => dataWorkspacePath(projectId, workspaceId);
+
+export const dswProgressPhase = {
+  getProgress: async (
+    projectId: string,
+    workspaceId: string,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<DataProgressResponse>> => {
+    const response = await apiService.get<ApiResult<DataProgressResponse>>(
+      `${base(projectId, workspaceId)}/progress`,
+      undefined,
+      { signal },
+    );
+    return response.data;
+  },
+
+  changePhase: async (
+    projectId: string,
+    workspaceId: string,
+    body: PhaseChangeRequest,
+  ): Promise<ApiResult<PhaseChangeResponse>> => {
+    const response = await apiService.post<ApiResult<PhaseChangeResponse>>(
+      `${base(projectId, workspaceId)}/phase`,
+      body,
+    );
+    return response.data;
+  },
+
+  getSchema: async (
+    projectId: string,
+    workspaceId: string,
+    datasetVersionId: string,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<VersionSchema>> => {
+    const response = await apiService.get<ApiResult<VersionSchema>>(
+      `${base(projectId, workspaceId)}/schema`,
+      { dataset_version_id: datasetVersionId },
+      { signal },
+    );
+    return response.data;
+  },
+
+  runChecks: async (
+    projectId: string,
+    workspaceId: string,
+    body: ChecksRequest,
+  ): Promise<ApiResult<DataJob<ChecksJobResult>>> => {
+    const response = await apiService.post<ApiResult<DataJob<ChecksJobResult>>>(
+      `${base(projectId, workspaceId)}/checks`,
+      body,
+    );
+    return response.data;
+  },
+
+  declareOutcome: async (
+    projectId: string,
+    workspaceId: string,
+    outcome: string,
+  ): Promise<ApiResult<DeclareOutcomeResponse>> => {
+    const response = await apiService.post<ApiResult<DeclareOutcomeResponse>>(
+      `${base(projectId, workspaceId)}/outcome`,
+      { outcome },
+    );
+    return response.data;
+  },
+
+  seal: async (
+    projectId: string,
+    workspaceId: string,
+    body: SealRequest,
+  ): Promise<ApiResult<DataJob<ChecksJobResult>>> => {
+    const response = await apiService.post<ApiResult<DataJob<ChecksJobResult>>>(
+      `${base(projectId, workspaceId)}/seal`,
+      body,
+    );
+    return response.data;
+  },
+
+  openWorkspace: async (
+    projectId: string,
+    workspaceId: string,
+    body: OpenWorkspaceRequest,
+  ): Promise<ApiResult<OpenedWorkspaceResponse>> => {
+    const response = await apiService.post<ApiResult<OpenedWorkspaceResponse>>(
+      `${base(projectId, workspaceId)}/open`,
+      body,
+    );
+    return response.data;
+  },
+};
