@@ -14,7 +14,6 @@ import {
   SquarePen,
   Table2,
   Trash2,
-  User,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -42,6 +41,7 @@ import { Spinner } from "@/components/ui/spinner";
 import type { DataStep, DataThread } from "@/lib/api/services/fetch-data-threads";
 
 import { planChart } from "./ask-chart-spec";
+import { AskerAvatar } from "./asker-avatar";
 import { ChartThumb } from "./chart-thumb";
 import {
   buildRailLayout,
@@ -186,9 +186,14 @@ function StepNodes({
   selected,
   canWrite,
   running,
+  projectId,
+  userId,
   onSelect,
   onRetry,
 }: {
+  projectId: string;
+  /** The signed-in member: the asker of the running question, which has no author yet. */
+  userId?: string;
   row: RailRow;
   item: ThreadChainItem | undefined;
   selected: boolean;
@@ -225,11 +230,7 @@ function StepNodes({
         guides={row.guides}
         elbow={row.branchStart}
         line={{ from: row.branchStart ? "mid" : "edge", to: "edge", dark }}
-        icon={
-          <IconDot>
-            <User className="size-3" aria-hidden="true" />
-          </IconDot>
-        }
+        icon={<AskerAvatar projectId={projectId} userId={step.created_by || userId} />}
         className="py-1.5"
       >
         <div className={QUESTION_ROW}>
@@ -353,7 +354,10 @@ export function ThreadRail({
   onSelectStep,
   onRetryStep,
   composer,
+  userId,
 }: {
+  /** The signed-in member, shown as the asker of a question still running. */
+  userId?: string;
   phase: StudioPhase;
   datasetLabel: string;
   readLabel: string;
@@ -598,6 +602,8 @@ export function ThreadRail({
                 selected={selectedStepId === row.step.id}
                 canWrite={canWrite}
                 running={pending !== null}
+                projectId={sourceInfo.projectId}
+                userId={userId}
                 onSelect={onSelectStep}
                 onRetry={onRetryStep}
               />

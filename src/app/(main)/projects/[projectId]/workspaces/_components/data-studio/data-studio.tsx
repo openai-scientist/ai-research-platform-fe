@@ -594,6 +594,7 @@ export function DataStudio({
 
         {/* RIGHT (392-416px): Data Formulator thread rail + follow-ups + pinned composer */}
         <ThreadRail
+          userId={userId}
           phase={phase}
           datasetLabel={datasetRailLabel}
           readLabel={readLabel}

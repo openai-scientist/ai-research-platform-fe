@@ -1,5 +1,6 @@
-import { createElement } from "react";
+import { type ComponentType, createElement } from "react";
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
@@ -12,6 +13,11 @@ import { describeStudioError } from "./data-studio-errors";
 import { StepResult } from "./step-result";
 import { StudioComposer } from "./studio-composer";
 import { ThreadRail } from "./thread-rail";
+
+/** Renders a component under a fresh QueryClient (the rail reads project members). */
+function withQueryClient<P extends object>(type: ComponentType<P>, props: P) {
+  return createElement(QueryClientProvider, { client: new QueryClient() }, createElement(type, props));
+}
 
 describe("describeStudioError", () => {
   it("preserves 409 DATASET_FILE_MISSING message and links Upload again to the dataset", () => {
@@ -193,7 +199,7 @@ describe("Data studio UI rendering", () => {
     ];
 
     const html = renderToStaticMarkup(
-      createElement(ThreadRail, {
+      withQueryClient(ThreadRail, {
         phase: "ready",
         datasetLabel: "UCI Wine · v1",
         readLabel: "exploration · 800 rows",
