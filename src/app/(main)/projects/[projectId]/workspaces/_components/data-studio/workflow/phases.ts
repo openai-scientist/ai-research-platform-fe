@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 
+import { ChoosePhase } from "./phase-0-choose";
 import { IntakePhase } from "./phase-1-intake/intake-phase";
 import { UnderstandPhase } from "./phase-2-understand/understand-phase";
 import { SurveyPhase } from "./phase-3-survey";
@@ -8,23 +9,29 @@ import { TreatPhase } from "./phase-5-treat";
 import { EdaPhase } from "./phase-6-eda";
 import { VerifyPhase } from "./phase-7-verify";
 import { HandoffPhase } from "./phase-8-handoff";
-import type { WorkflowPhaseNumber, WorkflowPhaseProps } from "./types";
+import type { WorkflowPhaseKey, WorkflowPhaseProps } from "./types";
 
 /**
- * Central phase registry mapping workflow phase numbers (1–8) to their scene component.
- *
- * For workers building phases 3–8:
- * 1. Create your folder under `data-studio/workflow/phase-<n>-<slug>/`.
- * 2. Export a component accepting `WorkflowPhaseProps` (see `workflow/types.ts`).
- * 3. Register it below (every phase 1-8 is now implemented).
+ * Central phase registry mapping the 9 backend data-stage phase keys (`logos_data.handoff.PHASES`)
+ * to their canvas view components:
+ * - `choose`: direct Add data flow + schema preview + agent catalogue search/choice path
+ * - `intake`: Tier 1 table hashes, parameters, study purpose & seal decision
+ * - `understand`: column dictionary, roles, unit of observation, context & source documents
+ * - `survey`: whole-table check suite run, column profiles & findings list
+ * - `diagnose`: findings classification (error / signal / unknown), coverage card & critique
+ * - `treat`: cleaning step proposals, impact previews, approvals & clean versions
+ * - `explore`: EDA visual story + prediction-gated outcome relation view
+ * - `verify`: clean-process verification, version comparison & independent critique
+ * - `handoff`: timing questions, purpose views, readiness & publishing
  */
-export const PHASE_COMPONENTS: Record<WorkflowPhaseNumber, ComponentType<WorkflowPhaseProps>> = {
-  1: IntakePhase,
-  2: UnderstandPhase,
-  3: SurveyPhase,
-  4: DiagnosePhase,
-  5: TreatPhase,
-  6: EdaPhase,
-  7: VerifyPhase,
-  8: HandoffPhase,
+export const PHASE_COMPONENTS: Record<WorkflowPhaseKey, ComponentType<WorkflowPhaseProps>> = {
+  choose: ChoosePhase,
+  intake: IntakePhase,
+  understand: UnderstandPhase,
+  survey: SurveyPhase,
+  diagnose: DiagnosePhase,
+  treat: TreatPhase,
+  explore: EdaPhase,
+  verify: VerifyPhase,
+  handoff: HandoffPhase,
 };

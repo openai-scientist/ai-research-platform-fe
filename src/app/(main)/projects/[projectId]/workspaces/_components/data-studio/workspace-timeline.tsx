@@ -25,8 +25,8 @@ import type {
   TimelineActor,
   TimelineItem,
 } from "./timeline-reducer";
-import { PHASE_META_BY_NUMBER } from "./workflow/phase-status";
-import type { WorkflowPhaseNumber } from "./workflow/types";
+import { PHASE_META_BY_KEY } from "./workflow/phase-status";
+import type { WorkflowPhaseKey } from "./workflow/types";
 import { WorkingNode } from "./working-node";
 
 import "./rail.css";
@@ -136,12 +136,12 @@ function ActorDot({
   );
 }
 
-function PhasePill({ phase, tag }: { phase?: WorkflowPhaseNumber; tag?: string }) {
+function PhasePill({ phase, tag }: { phase?: WorkflowPhaseKey; tag?: string }) {
   if (tag) {
     return <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">{tag}</span>;
   }
   if (!phase) return null;
-  const meta = PHASE_META_BY_NUMBER[phase];
+  const meta = PHASE_META_BY_KEY[phase];
   return (
     <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
       {String(meta.number).padStart(2, "0")} {meta.shortTitle}
@@ -288,7 +288,7 @@ export function WorkspaceTimeline({
   allPhasesDone: boolean;
   hasAgentActivity: boolean;
   onStartAgent: () => void;
-  onSelectPhaseCard: (phase: WorkflowPhaseNumber, sourceId: string) => void;
+  onSelectPhaseCard: (phase: WorkflowPhaseKey, sourceId: string) => void;
   onSelectExploreStep: (step: DataStep) => void;
   onRetryExploreStep: (step: DataStep) => void;
   onEditExploreStep?: (step: DataStep) => void;
@@ -401,8 +401,8 @@ export function WorkspaceTimeline({
       >
         {studioPhase === "empty" && items.length === 0 && (
           <div className="rounded-xl border border-dashed bg-muted/30 p-3.5 text-muted-foreground text-xs leading-relaxed">
-            Load a dataset on the left to begin. Once checked, the data agent will work through the 8 phases here and
-            pause whenever a decision is yours.
+            Choose a dataset on the left or describe what you need below to ask the data agent to search OpenML and UCI.
+            Once loaded, the agent works through all 9 phases here and pauses whenever a decision is yours.
           </div>
         )}
 
@@ -422,7 +422,7 @@ export function WorkspaceTimeline({
               <div className="min-w-0">
                 <p className="font-semibold text-foreground text-xs">Dataset ready for the data agent</p>
                 <p className="text-[11.5px] text-muted-foreground">
-                  The agent works through the 8 phases and stops whenever a call is yours.
+                  The agent works through all 9 phases and stops whenever a call is yours.
                 </p>
               </div>
             </div>
@@ -592,6 +592,41 @@ export function WorkspaceTimeline({
                       </button>
                     )}
 
+                    {item.kind === "system_job" && (
+                      <div
+                        className={cn(
+                          "flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs ring-1",
+                          item.status === "failed"
+                            ? "bg-destructive/10 text-destructive ring-destructive/30"
+                            : "bg-muted/50 text-muted-foreground ring-border",
+                        )}
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          {item.status === "queued" && (
+                            <Spinner className="size-3 shrink-0 text-sky-600 dark:text-sky-400" />
+                          )}
+                          {item.status === "finished" && (
+                            <Check
+                              className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400"
+                              aria-hidden="true"
+                            />
+                          )}
+                          {item.status === "failed" && <ShieldAlert className="size-3 shrink-0" aria-hidden="true" />}
+                          <span className="truncate font-medium text-foreground/90">{item.label}</span>
+                          {item.detail && <span className="truncate text-[11px] opacity-80">· {item.detail}</span>}
+                        </span>
+                        {item.artifactPhase && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectPhaseCard(item.artifactPhase as WorkflowPhaseKey, item.id)}
+                            className="shrink-0 cursor-pointer font-medium text-[11px] text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
+                          >
+                            Open
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     {item.kind === "decision_note" && (
                       <div
                         className={cn(
@@ -613,7 +648,7 @@ export function WorkspaceTimeline({
                           {item.artifactPhase && (
                             <button
                               type="button"
-                              onClick={() => onSelectPhaseCard(item.artifactPhase as WorkflowPhaseNumber, item.id)}
+                              onClick={() => onSelectPhaseCard(item.artifactPhase as WorkflowPhaseKey, item.id)}
                               className="shrink-0 cursor-pointer font-medium text-[11px] text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
                             >
                               Open
@@ -698,7 +733,7 @@ export function WorkspaceTimeline({
               <div className="ml-8.5 flex flex-col gap-1 rounded-xl bg-emerald-500/10 p-3 text-emerald-900 ring-1 ring-emerald-500/30 dark:text-emerald-200">
                 <b className="font-semibold text-xs">Data stage handed off</b>
                 <span className="text-xs opacity-90">
-                  All 8 phases are complete. Review any phase from the header switcher or explore further below.
+                  All 9 phases are complete. Review any phase from the header switcher or explore further below.
                 </span>
               </div>
             )}

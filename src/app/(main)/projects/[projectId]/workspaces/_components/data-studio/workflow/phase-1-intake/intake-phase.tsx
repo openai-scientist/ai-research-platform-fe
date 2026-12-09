@@ -48,8 +48,8 @@ import {
 
 import { datasetDetailHref, type StudioInlineError } from "../../data-studio-errors";
 import { StudioErrorAlert } from "../../studio-error-alert";
-import { PHASE_NUMBER_BY_KEY, WORKFLOW_PHASES } from "../phase-status";
-import type { WorkflowPhaseKey, WorkflowPhaseProps } from "../types";
+import { isWorkflowPhaseKey, WORKFLOW_PHASES } from "../phase-status";
+import type { WorkflowPhaseProps } from "../types";
 import { describeDswError } from "../workflow-errors";
 
 const numFmt = new Intl.NumberFormat("en-US");
@@ -307,8 +307,8 @@ export function IntakePhase({
       setPhaseSummary("");
       setPhaseBackReason("");
       await invalidateDswWorkspace(queryClient, projectId, workspace.id);
-      if (targetPhaseKey in PHASE_NUMBER_BY_KEY) {
-        onSelectPhase(PHASE_NUMBER_BY_KEY[targetPhaseKey as WorkflowPhaseKey]);
+      if (isWorkflowPhaseKey(targetPhaseKey)) {
+        onSelectPhase(targetPhaseKey);
       }
     } catch (error) {
       setPhaseError(describeDswError(error, { area: "phase", projectId, datasetId: datasetInfo?.datasetId }));

@@ -31,7 +31,7 @@ import { dswEdaFeaturesPatternsOutcome, type OutcomeViewResponse } from "@/lib/a
 
 import type { StudioInlineError } from "../../data-studio-errors";
 import { StudioErrorAlert } from "../../studio-error-alert";
-import type { WorkflowPhaseNumber } from "../types";
+import type { WorkflowPhaseKey } from "../types";
 import { EdaChartRenderer } from "./eda-chart-renderer";
 import { describeEdaError, writeCachedOutcomeView } from "./eda-spec-parser";
 
@@ -78,7 +78,7 @@ export function OutcomeGateCard({
   onOutcomeView: (view: OutcomeViewResponse) => void;
   onOpenSeal: () => void;
   onOpenAddData: () => void;
-  onSelectPhase: (phase: WorkflowPhaseNumber) => void;
+  onSelectPhase: (phase: WorkflowPhaseKey) => void;
 }) {
   const queryClient = useQueryClient();
 
@@ -167,8 +167,8 @@ export function OutcomeGateCard({
                 Load and check a dataset version in Phase 1 before exploring outcome relations.
               </EmptyDescription>
             </EmptyHeader>
-            <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase(1)}>
-              Go to Phase 1 (Intake)
+            <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase("intake")}>
+              Go to Intake
             </Button>
           </Empty>
         )}
@@ -180,8 +180,8 @@ export function OutcomeGateCard({
             <AlertDescription className="flex flex-col gap-2 text-amber-900/90 text-xs dark:text-amber-200/90">
               <span>Declare an outcome column in Phase 1 before opening outcome relations.</span>
               <div>
-                <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase(1)}>
-                  Declare outcome in Phase 1
+                <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase("intake")}>
+                  Declare outcome in Intake
                 </Button>
               </div>
             </AlertDescription>
@@ -206,7 +206,7 @@ export function OutcomeGateCard({
                     Decide seal
                   </Button>
                 )}
-                <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase(1)}>
+                <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase("intake")}>
                   Review intake & purpose
                 </Button>
                 {canWrite && !allowPurposeTry && recordedLooksCount === 0 && (

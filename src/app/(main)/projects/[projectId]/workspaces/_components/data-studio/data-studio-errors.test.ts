@@ -10,9 +10,12 @@ import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-d
 import { ApiError } from "@/types/api";
 
 import { describeStudioError } from "./data-studio-errors";
+import { PhaseChipPopover } from "./phase-chip-popover";
 import { StepResult } from "./step-result";
 import { StudioComposer } from "./studio-composer";
-import { mergeTimelineWithExplore } from "./timeline-reducer";
+import { mergeTimelineWithExplore, type SystemJobItem } from "./timeline-reducer";
+import { ChoosePhase } from "./workflow/phase-0-choose";
+import { deriveAllPhaseStatuses } from "./workflow/phase-status";
 import { WorkspaceTimeline } from "./workspace-timeline";
 
 /** Renders a component under a fresh QueryClient (the timeline reads project members for user avatars). */
@@ -190,7 +193,7 @@ describe("Data studio UI rendering", () => {
         turnStatus: "idle",
         activeActor: null,
         streamStatus: "live",
-        selection: { kind: "phase", phase: 1 },
+        selection: { kind: "phase", phase: "intake" },
         pendingExplore: null,
         canWrite: true,
         busyAgentAction: false,
@@ -449,5 +452,169 @@ describe("Data studio UI rendering", () => {
     expect(hiddenChartHtml).toContain("Chart encoding controls");
     expect(hiddenChartHtml).toContain('aria-label="X axis column"');
     expect(hiddenChartHtml).toContain("disabled");
+  });
+
+  it("renders PhaseChipPopover with n/9 progress and 9 dots, SystemJobItem under Steward (not You), and ChoosePhase catalogue candidates", () => {
+    const nineStates = deriveAllPhaseStatuses({
+      phases: [
+        {
+          phase: 0,
+          key: "choose",
+          name: "Chọn dữ liệu",
+          goal: "Choose dataset",
+          state: "done",
+          current: false,
+          exit: [{ key: "data_version", text: "a data version is chosen", met: true }],
+          data_version: "dv-1",
+        },
+        {
+          phase: 1,
+          key: "intake",
+          name: "Tiếp nhận",
+          goal: "Seal rows",
+          state: "in_progress",
+          current: true,
+          exit: [{ key: "seal_decided", text: "the seal is decided", met: false }],
+          sealed: false,
+        },
+      ],
+      critique: null,
+      critique_limitations: [],
+      constraints: [],
+      readiness: null,
+      verification: null,
+      label: null,
+      coverage: null,
+      clean_version: "cv-1",
+    });
+
+    const chipHtml = renderToStaticMarkup(
+      createElement(PhaseChipPopover, {
+        currentPhase: "intake",
+        viewingPhase: "intake",
+        states: nineStates,
+        doneCount: 1,
+        onSelectPhase: () => undefined,
+      }),
+    );
+    expect(chipHtml).toContain("02");
+    expect(chipHtml).toContain("Intake");
+    expect(chipHtml).toContain("1/9");
+    expect(chipHtml.match(/size-1\.5 rounded-full/g)).toHaveLength(9);
+
+    const jobItem: SystemJobItem = {
+      id: "job-rec-1",
+      seq: 2,
+      createdAt: "2026-12-09T10:00:00Z",
+      actor: "steward",
+      phase: "survey",
+      kind: "system_job",
+      jobId: "j-1",
+      jobKind: "checks",
+      status: "finished",
+      label: "Checks finished",
+      detail: "12 findings",
+      artifactPhase: "survey",
+    };
+
+    const timelineHtml = renderToStaticMarkup(
+      withQueryClient(WorkspaceTimeline, {
+        projectId: "proj-1",
+        userId: "u1",
+        studioPhase: "ready",
+        items: [jobItem],
+        streaming: null,
+        turnStatus: "idle",
+        activeActor: null,
+        streamStatus: "live",
+        selection: { kind: "phase", phase: "intake" },
+        pendingExplore: null,
+        canWrite: true,
+        busyAgentAction: false,
+        submittingCallId: null,
+        allPhasesDone: false,
+        hasAgentActivity: false,
+        onStartAgent: () => undefined,
+        onSelectPhaseCard: () => undefined,
+        onSelectExploreStep: () => undefined,
+        onRetryExploreStep: () => undefined,
+        onAnswerAsk: () => undefined,
+        onDecideApproval: () => undefined,
+        composer: null,
+      }),
+    );
+    expect(timelineHtml).toContain("Steward");
+    expect(timelineHtml).toContain("Checks finished");
+    expect(timelineHtml).toContain("12 findings");
+    expect(timelineHtml).not.toContain(">You<");
+
+    const chooseHtml = renderToStaticMarkup(
+      createElement(ChoosePhase, {
+        project: {
+          id: "p1",
+          name: "Study",
+          description: null,
+          status: "active",
+          role: "owner",
+          created_at: "2026-01-01",
+          updated_at: "2026-01-01",
+        } as never,
+        workspace: { id: "w1", name: "testr2", kind: "data" } as never,
+        canWrite: true,
+        progress: {
+          phases: [],
+          critique: null,
+          critique_limitations: [],
+          constraints: [],
+          readiness: null,
+          verification: null,
+          label: null,
+          coverage: null,
+          clean_version: null,
+        },
+        phaseItem: null,
+        phaseState: nineStates[0],
+        handoff: undefined,
+        handoffLoading: false,
+        datasetInfo: undefined,
+        datasetInfoLoading: false,
+        schema: undefined,
+        schemaLoading: false,
+        onSelectPhase: () => undefined,
+        onOpenAddData: () => undefined,
+        onOpenSeal: () => undefined,
+        onRunChecks: async () => undefined,
+        checkingJob: null,
+        isChecking: false,
+        chooseArtifacts: {
+          searches: [
+            {
+              id: "s1",
+              seq: 1,
+              query: "credit-g",
+              createdAt: "2026-12-09T10:00:00Z",
+              candidates: [
+                {
+                  key: "openml:31",
+                  name: "credit-g",
+                  version: 1,
+                  source: "openml",
+                  rows: 1000,
+                  columns: 21,
+                  licence: "Public",
+                  url: null,
+                },
+              ],
+            },
+          ],
+          choices: [],
+          hasPendingChoiceQuestion: true,
+        },
+        onAskAgent: () => undefined,
+      }),
+    );
+    expect(chooseHtml).toContain("Describe what you need");
+    expect(chooseHtml).toContain("openml:31");
+    expect(chooseHtml).toContain("Your dataset choice is waiting in the timeline");
   });
 });

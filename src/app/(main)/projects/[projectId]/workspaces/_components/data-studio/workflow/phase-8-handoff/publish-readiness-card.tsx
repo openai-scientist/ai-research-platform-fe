@@ -40,7 +40,7 @@ import {
 
 import type { StudioInlineError } from "../../data-studio-errors";
 import { StudioErrorAlert } from "../../studio-error-alert";
-import type { WorkflowPhaseNumber } from "../types";
+import type { WorkflowPhaseKey } from "../types";
 import { describeHandoffError, formatConstraintValue, partitionConstraints } from "./handoff-helpers";
 
 const numFmt = new Intl.NumberFormat("en-US");
@@ -120,7 +120,7 @@ export function PublishReadinessCard({
   progress: DataProgressResponse;
   handoff: DataHandoffDocument | undefined;
   handoffLoading: boolean;
-  onSelectPhase: (phase: WorkflowPhaseNumber) => void;
+  onSelectPhase: (phase: WorkflowPhaseKey) => void;
 }) {
   const queryClient = useQueryClient();
 
@@ -319,8 +319,8 @@ export function PublishReadinessCard({
                     </span>
                   </div>
                   {!verification?.clean && (
-                    <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase(7)}>
-                      Go to Phase 7 (Verify)
+                    <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase("verify")}>
+                      Go to Verify
                     </Button>
                   )}
                 </div>
@@ -524,8 +524,8 @@ export function PublishReadinessCard({
                   frozen dataset version, and download the notebook or review pack.
                 </p>
                 <div>
-                  <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase(1)}>
-                    Configure study purpose in Phase 1
+                  <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase("intake")}>
+                    Configure study purpose in Intake
                   </Button>
                 </div>
               </div>

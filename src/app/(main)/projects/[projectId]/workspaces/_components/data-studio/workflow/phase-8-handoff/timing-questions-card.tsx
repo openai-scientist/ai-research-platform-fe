@@ -22,7 +22,7 @@ import { dswHandoff, type TimingQuestionItem } from "@/lib/api/services/dsw";
 
 import type { StudioInlineError } from "../../data-studio-errors";
 import { StudioErrorAlert } from "../../studio-error-alert";
-import type { WorkflowPhaseNumber } from "../types";
+import type { WorkflowPhaseKey } from "../types";
 import {
   describeHandoffError,
   filterTimingQuestions,
@@ -226,7 +226,7 @@ export function TimingQuestionsCard({
   datasetId: string | null | undefined;
   canWrite: boolean;
   checked: boolean;
-  onSelectPhase: (phase: WorkflowPhaseNumber) => void;
+  onSelectPhase: (phase: WorkflowPhaseKey) => void;
 }) {
   const queryClient = useQueryClient();
   const [filterMode, setFilterMode] = useState<TimingFilterMode>("all");
@@ -327,8 +327,8 @@ export function TimingQuestionsCard({
                 chart in Phase 6 (<code className="font-mono">POST /eda/outcome</code>).
               </p>
               <div>
-                <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase(6)}>
-                  Open outcome gate in Phase 6
+                <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase("explore")}>
+                  Open outcome gate in Explore
                   <ArrowRight data-icon="inline-end" />
                 </Button>
               </div>

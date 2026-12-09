@@ -10,8 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 
 import type { ApprovalRequestItem } from "./timeline-reducer";
-import { PHASE_META_BY_NUMBER } from "./workflow/phase-status";
-import type { WorkflowPhaseNumber } from "./workflow/types";
+import { PHASE_META_BY_KEY } from "./workflow/phase-status";
+import type { WorkflowPhaseKey } from "./workflow/types";
 
 /**
  * Amber approval card for data changes, workflow decisions, and budget pauses in the timeline.
@@ -29,7 +29,7 @@ export function ApprovalRequestCard({
   canWrite: boolean;
   submitting: boolean;
   onDecide: (input: { callId: string; approve: boolean; prediction?: string; rejectReason?: string }) => void;
-  onOpenPhase?: (phase: WorkflowPhaseNumber, sourceId: string) => void;
+  onOpenPhase?: (phase: WorkflowPhaseKey, sourceId: string) => void;
 }) {
   const predictionId = useId();
   const rejectReasonId = useId();
@@ -41,7 +41,7 @@ export function ApprovalRequestCard({
   const isBudget = item.reason === "budget";
   const disabled = !canWrite || submitting;
   const approveDisabled = disabled || (item.needsPrediction && !prediction.trim());
-  const phaseMeta = item.artifactPhase ? PHASE_META_BY_NUMBER[item.artifactPhase] : null;
+  const phaseMeta = item.artifactPhase ? PHASE_META_BY_KEY[item.artifactPhase] : null;
 
   return (
     <div
@@ -62,7 +62,7 @@ export function ApprovalRequestCard({
             type="button"
             size="xs"
             variant="ghost"
-            onClick={() => onOpenPhase(phaseMeta.number, item.id)}
+            onClick={() => onOpenPhase(phaseMeta.key, item.id)}
             className="shrink-0 whitespace-nowrap text-sky-700 text-xs hover:text-sky-800 dark:text-sky-300"
           >
             Open

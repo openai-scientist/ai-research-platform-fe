@@ -324,11 +324,11 @@ export function EdaPhase({
               <EmptyHeader>
                 <EmptyTitle>No dataset checked yet</EmptyTitle>
                 <EmptyDescription>
-                  Load and check a dataset version in Phase 1 before running the EDA engine.
+                  Load and check a dataset version in Intake before running the EDA engine.
                 </EmptyDescription>
               </EmptyHeader>
-              <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase(1)}>
-                Go to Phase 1 (Intake)
+              <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase("intake")}>
+                Go to Intake
               </Button>
             </Empty>
           )}

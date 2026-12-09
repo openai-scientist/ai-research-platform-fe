@@ -1,4 +1,4 @@
-import type { DataProgressResponse, ProgressPhaseItem } from "@/lib/api/services/dsw";
+import type { DataProgressResponse, ProgressExitCondition, ProgressPhaseItem } from "@/lib/api/services/dsw";
 
 import type {
   DerivedPhaseState,
@@ -8,123 +8,103 @@ import type {
   WorkflowPhaseStatusKind,
 } from "./types";
 
+export const TOTAL_WORKFLOW_PHASES = 9;
+
 export const WORKFLOW_PHASES: readonly WorkflowPhaseMeta[] = [
   {
     number: 1,
-    key: "intake",
-    title: "Intake",
-    shortTitle: "Intake",
-    purpose: "Take the dataset in as-is, inspect its hashes and check suite, and decide how to seal confirmation rows.",
-    reads: "Project dataset version",
-    writes: "Tier 1 table & seal decision",
+    key: "choose",
+    title: "Choose",
+    shortTitle: "Choose",
+    purpose: "Choose the dataset version this Workspace studies.",
+    reads: "Project datasets, files, connections & public catalogues",
+    writes: "Selected dataset version",
   },
   {
     number: 2,
-    key: "understand",
-    title: "Understand",
-    shortTitle: "Understand",
-    purpose:
-      "Confirm column roles and meanings, record unit of observation and data generation context, and attach source documents.",
-    reads: "Tier 1 schema & documents",
-    writes: "Column dictionary & data context",
+    key: "intake",
+    title: "Intake",
+    shortTitle: "Intake",
+    purpose: "Take the data in as it is and decide what to seal for confirmation.",
+    reads: "Selected dataset version",
+    writes: "Tier 1 table & seal decision",
   },
   {
     number: 3,
-    key: "survey",
-    title: "Survey",
-    shortTitle: "Survey",
-    purpose:
-      "Inspect deterministic column profiles, table structure, and feature relationships before touching the outcome.",
-    reads: "Tier 1 table & confirmed roles",
-    writes: "Library findings & structure profile",
-    comingNextIntro: "Deterministic whole-table survey across columns, missingness, and inter-feature structure.",
-    comingNextItems: [
-      "Per-column distributions, missingness, cardinality, and numeric anomalies without reading raw rows",
-      "Structural findings: duplicate rows, row-order drift, repeated units, and collinearity",
-      "Library check summary cards with three-level explanations (short, paragraph, technical)",
-    ],
+    key: "understand",
+    title: "Understand",
+    shortTitle: "Understand",
+    purpose: "Know what each column means, where the data came from and what the outcome is.",
+    reads: "Tier 1 schema & source documents",
+    writes: "Column dictionary & data context",
   },
   {
     number: 4,
-    key: "diagnose",
-    title: "Diagnose",
-    shortTitle: "Diagnose",
-    purpose:
-      "Review library and agent findings, classify each as error, signal, or unknown, and inspect the coverage card.",
-    reads: "Check findings & documents",
-    writes: "Finding classifications & coverage card",
-    comingNextIntro: "Triage every finding from the check suite and review what error classes were checked or skipped.",
-    comingNextItems: [
-      "Finding cards filtered by source (library, agent, rejected) with restoration history",
-      "Classify each finding as error, signal, or unknown with a recorded reason",
-      "Coverage card mapping every error class to checks run, not-applicable reasons, and skills",
-    ],
+    key: "survey",
+    title: "Survey",
+    shortTitle: "Survey",
+    purpose: "Run the checks over the whole table and see what they find.",
+    reads: "Tier 1 table & confirmed roles",
+    writes: "Check findings & structure profile",
   },
   {
     number: 5,
-    key: "treat",
-    title: "Treat",
-    shortTitle: "Treat",
-    purpose:
-      "Propose cleaning steps, preview impact and row-locality tests, approve or reject steps, and track clean versions.",
-    reads: "Diagnosed findings & revision",
-    writes: "Approved recipe & Tier 2 versions",
-    comingNextIntro: "Build an append-only cleaning recipe with impact previews and row-locality guardrails.",
-    comingNextItems: [
-      "Working Revision step list with propose, preview (202 job), approve, reject, and undo actions",
-      "Automatic row-locality detection handing learned steps to in-fold constraints",
-      "Clean version history and recipe hashes without overwriting earlier revisions",
-    ],
+    key: "diagnose",
+    title: "Diagnose",
+    shortTitle: "Diagnose",
+    purpose: "Classify every problem the checks found: an error, a signal or unknown.",
+    reads: "Check findings & documents",
+    writes: "Finding classifications & coverage card",
   },
   {
     number: 6,
-    key: "explore",
-    title: "Explore / EDA",
-    shortTitle: "Explore / EDA",
-    purpose:
-      "Walk the 7-layer visual EDA story and unlock outcome relations only after stating a prediction behind the seal gate.",
-    reads: "Exploration rows & seal gate",
-    writes: "7-layer story, features & patterns",
-    comingNextIntro: "Seven-layer deterministic Vega-Lite EDA engine paired with prediction-gated outcome exploration.",
-    comingNextItems: [
-      "Generate and browse the 7-layer picture story (structure, columns, quality, relations, multivariate, time/groups)",
-      "State a pre-look prediction to unlock the outcome relation chart against the permutation noise bar",
-      "Review engineered features and discovered patterns with look counts and multiple-testing status",
-    ],
+    key: "treat",
+    title: "Treat",
+    shortTitle: "Treat",
+    purpose: "Decide the cleaning steps, each with its reason and approval.",
+    reads: "Diagnosed findings & revision",
+    writes: "Approved recipe & Tier 2 versions",
   },
   {
     number: 7,
-    key: "verify",
-    title: "Verify",
-    shortTitle: "Verify",
-    purpose:
-      "Verify all five clean-data conditions in a fresh rebuild, compare versions, and resolve independent critique disagreements.",
-    reads: "Clean version & recipe",
-    writes: "Verification label & critique decisions",
-    comingNextIntro: "Independent verification, clean-process rebuild, version diffing, and blind critic review.",
-    comingNextItems: [
-      "Run the 5-condition verification job with clean-process hash rebuild and quality label",
-      "Four-question version and revision comparison (what differs, impact, why, who approved)",
-      "Independent critic review panel with disagreement resolution decisions",
-    ],
+    key: "explore",
+    title: "Explore",
+    shortTitle: "Explore",
+    purpose: "Look at the outcome only after stating what you expect to see.",
+    reads: "Exploration rows & seal gate",
+    writes: "EDA story, features & patterns",
   },
   {
     number: 8,
+    key: "verify",
+    title: "Verify",
+    shortTitle: "Verify",
+    purpose: "Rebuild the clean version, verify it and have it critiqued independently.",
+    reads: "Clean version & recipe",
+    writes: "Verification label & critique decisions",
+  },
+  {
+    number: 9,
     key: "handoff",
     title: "Handoff",
     shortTitle: "Handoff",
-    purpose:
-      "Answer leakage timing questions, build Layer 3 purpose views, check readiness, and publish the versioned handoff pack.",
+    purpose: "Hand the clean version, its constraints and its limits to the next stage.",
     reads: "Verified version & timing answers",
     writes: "Published version & handoff pack",
-    comingNextIntro: "Machine-readable constraints, purpose views, publication checks, and reproducible exports.",
-    comingNextItems: [
-      "Answer per-column timing questions (known before outcome) to generate binding forbidden-predictor constraints",
-      "Create Layer 3 purpose views and inspect readiness levels (exploration, analysis, confirmation)",
-      "Publish a frozen dataset version, preview integrity gates, and download the notebook or review pack",
-    ],
   },
 ] as const;
+
+export const PHASE_META_BY_KEY: Record<WorkflowPhaseKey, WorkflowPhaseMeta> = {
+  choose: WORKFLOW_PHASES[0],
+  intake: WORKFLOW_PHASES[1],
+  understand: WORKFLOW_PHASES[2],
+  survey: WORKFLOW_PHASES[3],
+  diagnose: WORKFLOW_PHASES[4],
+  treat: WORKFLOW_PHASES[5],
+  explore: WORKFLOW_PHASES[6],
+  verify: WORKFLOW_PHASES[7],
+  handoff: WORKFLOW_PHASES[8],
+};
 
 export const PHASE_META_BY_NUMBER: Record<WorkflowPhaseNumber, WorkflowPhaseMeta> = {
   1: WORKFLOW_PHASES[0],
@@ -135,18 +115,36 @@ export const PHASE_META_BY_NUMBER: Record<WorkflowPhaseNumber, WorkflowPhaseMeta
   6: WORKFLOW_PHASES[5],
   7: WORKFLOW_PHASES[6],
   8: WORKFLOW_PHASES[7],
+  9: WORKFLOW_PHASES[8],
 };
 
 export const PHASE_NUMBER_BY_KEY: Record<WorkflowPhaseKey, WorkflowPhaseNumber> = {
-  intake: 1,
-  understand: 2,
-  survey: 3,
-  diagnose: 4,
-  treat: 5,
-  explore: 6,
-  verify: 7,
-  handoff: 8,
+  choose: 1,
+  intake: 2,
+  understand: 3,
+  survey: 4,
+  diagnose: 5,
+  treat: 6,
+  explore: 7,
+  verify: 8,
+  handoff: 9,
 };
+
+export const PHASE_KEY_BY_NUMBER: Record<WorkflowPhaseNumber, WorkflowPhaseKey> = {
+  1: "choose",
+  2: "intake",
+  3: "understand",
+  4: "survey",
+  5: "diagnose",
+  6: "treat",
+  7: "explore",
+  8: "verify",
+  9: "handoff",
+};
+
+export function isWorkflowPhaseKey(value: unknown): value is WorkflowPhaseKey {
+  return typeof value === "string" && value in PHASE_META_BY_KEY;
+}
 
 function findPhaseItem(
   progress: DataProgressResponse | null | undefined,
@@ -174,33 +172,61 @@ function plural(count: number, singular: string, pluralWord = `${singular}s`): s
   return `${count} ${count === 1 ? singular : pluralWord}`;
 }
 
-function exitProgress(item: ProgressPhaseItem | null): { met: number; total: number; percent: number } {
-  const exits = item?.exit ?? [];
-  if (exits.length === 0) return { met: 0, total: 0, percent: 0 };
+function exitProgress(item: ProgressPhaseItem | null): {
+  met: number;
+  total: number;
+  percent: number;
+  exitConditions: ProgressExitCondition[];
+  unmetExits: string[];
+} {
+  const exits = Array.isArray(item?.exit) ? item.exit : [];
+  if (exits.length === 0) {
+    return { met: 0, total: 0, percent: 0, exitConditions: [], unmetExits: [] };
+  }
   const met = exits.filter((c) => c.met).length;
-  return { met, total: exits.length, percent: Math.round((met / exits.length) * 100) };
+  const unmetExits = exits.filter((c) => !c.met && c.text.trim().length > 0).map((c) => c.text.trim());
+  return {
+    met,
+    total: exits.length,
+    percent: Math.round((met / exits.length) * 100),
+    exitConditions: exits,
+    unmetExits,
+  };
+}
+
+function ordinalFromBackendPhase(item: ProgressPhaseItem | null, fallback: WorkflowPhaseNumber): WorkflowPhaseNumber {
+  if (item && typeof item.phase === "number" && item.phase >= 0 && item.phase <= 8) {
+    return (item.phase + 1) as WorkflowPhaseNumber;
+  }
+  return fallback;
 }
 
 /**
  * Pure mapper turning `GET /data/progress` into the UI status, one-line summary,
- * "needs you" flag, and progress bar percentage for one of the 8 workflow phases.
+ * unmet exit conditions, "needs you" flag, and progress bar percentage for one of the 9 phases.
  */
 export function derivePhaseStatus(
   progress: DataProgressResponse | null | undefined,
-  phaseNumber: WorkflowPhaseNumber,
+  phaseKeyOrNumber: WorkflowPhaseKey | WorkflowPhaseNumber,
 ): DerivedPhaseState {
-  const meta = PHASE_META_BY_NUMBER[phaseNumber];
-  const item = findPhaseItem(progress, meta.key);
+  const key: WorkflowPhaseKey =
+    typeof phaseKeyOrNumber === "number" ? PHASE_KEY_BY_NUMBER[phaseKeyOrNumber] : phaseKeyOrNumber;
+  const meta = PHASE_META_BY_KEY[key];
+  const item = findPhaseItem(progress, key);
+  const displayNumber = ordinalFromBackendPhase(item, meta.number);
   const checked = Boolean(progress?.clean_version);
   const sealed = isSealed(progress);
   const exploratory = isExploratoryOnly(progress);
   const isCurrent = item?.current === true;
-  const { met, total, percent } = exitProgress(item);
+  const { met, total, percent, exitConditions, unmetExits } = exitProgress(item);
+  const goal = item?.goal?.trim() || meta.purpose;
 
   if (!progress || !item) {
     return {
-      phase: phaseNumber,
+      phase: displayNumber,
       key: meta.key,
+      title: meta.title,
+      goal,
       status: "not_started",
       summary: "Not started",
       needsYou: false,
@@ -208,6 +234,8 @@ export function derivePhaseStatus(
       progressPercent: 0,
       metExitCount: 0,
       totalExitCount: 0,
+      exitConditions: [],
+      unmetExits: [],
     };
   }
 
@@ -223,10 +251,23 @@ export function derivePhaseStatus(
   let needsYou = false;
 
   switch (meta.key) {
+    case "choose": {
+      const chosen = item.state === "done" || Boolean(item.data_version) || checked;
+      if (chosen) {
+        status = "done";
+        summary = "Dataset version chosen";
+      } else {
+        status = "needs_you";
+        needsYou = true;
+        summary = "Choose or search for a dataset";
+      }
+      break;
+    }
+
     case "intake": {
-      if (!checked) {
+      if (!checked && item.state === "not_started") {
         status = "not_started";
-        summary = "Load data to begin";
+        summary = "Choose a dataset first";
       } else if (!sealed) {
         status = "needs_you";
         needsYou = true;
@@ -244,13 +285,13 @@ export function derivePhaseStatus(
       if (!checked || cols === 0) {
         status = "not_started";
         summary = "Awaiting loaded table";
-      } else if (!outcome) {
+      } else if (item.state === "done" || outcome) {
+        status = "done";
+        summary = outcome ? `${plural(cols, "column")} · outcome: ${outcome}` : plural(cols, "column");
+      } else {
         status = "needs_you";
         needsYou = true;
         summary = `${plural(cols, "column")} · outcome needed`;
-      } else {
-        status = "done";
-        summary = `${plural(cols, "column")} · outcome: ${outcome}`;
       }
       break;
     }
@@ -358,7 +399,7 @@ export function derivePhaseStatus(
       const open = num(item.open);
       const views = num(item.views);
       const answers = num(item.answers);
-      if (published) {
+      if (published || item.state === "done") {
         status = "done";
         summary = "Published";
       } else if (checked && open > 0) {
@@ -377,8 +418,10 @@ export function derivePhaseStatus(
   }
 
   return {
-    phase: phaseNumber,
+    phase: displayNumber,
     key: meta.key,
+    title: meta.title,
+    goal,
     status,
     summary,
     needsYou,
@@ -386,31 +429,50 @@ export function derivePhaseStatus(
     progressPercent: status === "done" ? 100 : percent,
     metExitCount: met,
     totalExitCount: total,
+    exitConditions,
+    unmetExits,
   };
 }
 
+/**
+ * Derives all 9 workflow phase states in the exact order reported by `GET /data/progress`
+ * (falling back to the canonical 9 backend phases when `/data/progress` has not loaded yet).
+ */
 export function deriveAllPhaseStatuses(progress: DataProgressResponse | null | undefined): DerivedPhaseState[] {
-  return WORKFLOW_PHASES.map((phase) => derivePhaseStatus(progress, phase.number));
-}
-
-/** Picks the initial phase when the URL does not specify `?phase=n`: backend's current phase if 1..8, else 1. */
-export function defaultWorkflowPhase(progress: DataProgressResponse | null | undefined): WorkflowPhaseNumber {
-  const current = progress?.phases?.find((p) => p.current);
-  if (current && current.key in PHASE_NUMBER_BY_KEY) {
-    return PHASE_NUMBER_BY_KEY[current.key as WorkflowPhaseKey];
+  const orderedKeys: WorkflowPhaseKey[] = [];
+  if (progress?.phases?.length) {
+    for (const item of progress.phases) {
+      if (isWorkflowPhaseKey(item.key) && !orderedKeys.includes(item.key)) {
+        orderedKeys.push(item.key);
+      }
+    }
   }
-  return 1;
+  for (const meta of WORKFLOW_PHASES) {
+    if (!orderedKeys.includes(meta.key)) {
+      orderedKeys.push(meta.key);
+    }
+  }
+  return orderedKeys.map((key) => derivePhaseStatus(progress, key));
 }
 
-/** Parses `?phase=1..8` or `?phase=<key>` from URL search params. */
-export function parseWorkflowPhase(raw: string | null | undefined): WorkflowPhaseNumber | null {
+/** Picks the initial phase from `GET /data/progress`: backend's `current` phase across all 9 keys, else `"choose"`. */
+export function defaultWorkflowPhase(progress: DataProgressResponse | null | undefined): WorkflowPhaseKey {
+  const current = progress?.phases?.find((p) => p.current);
+  if (current && isWorkflowPhaseKey(current.key)) {
+    return current.key;
+  }
+  return progress?.clean_version ? "intake" : "choose";
+}
+
+/** Parses `?phase=1..9` or `?phase=<key>` from URL search params. */
+export function parseWorkflowPhase(raw: string | null | undefined): WorkflowPhaseKey | null {
   if (!raw) return null;
   const normalized = raw.trim().toLowerCase();
-  if (/^[1-8]$/.test(normalized)) {
-    return Number(normalized) as WorkflowPhaseNumber;
+  if (isWorkflowPhaseKey(normalized)) {
+    return normalized;
   }
-  if (normalized in PHASE_NUMBER_BY_KEY) {
-    return PHASE_NUMBER_BY_KEY[normalized as WorkflowPhaseKey];
+  if (/^[1-9]$/.test(normalized)) {
+    return PHASE_KEY_BY_NUMBER[Number(normalized) as WorkflowPhaseNumber];
   }
   return null;
 }

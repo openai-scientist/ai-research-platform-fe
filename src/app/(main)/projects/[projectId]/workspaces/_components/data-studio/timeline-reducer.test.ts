@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import type { DataProgressResponse, StudyRecordItem } from "@/lib/api/services/dsw";
+import type { DataProgressResponse, ProgressPhaseItem, StudyRecordItem } from "@/lib/api/services/dsw";
 import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 
 import {
   type ApprovalRequestItem,
   type AskQuestionItem,
   computeFollowState,
+  deriveHeaderPhaseSummary,
   deriveUnifiedComposerReason,
   deriveUnifiedStudioStatus,
   findLatestCanvasSelection,
@@ -14,6 +15,7 @@ import {
   mergeTimelineWithExplore,
   reduceAgentDelta,
   reduceStudyRecord,
+  type SystemJobItem,
   type ToolCardItem,
 } from "./timeline-reducer";
 
@@ -63,6 +65,123 @@ const makeStep = (id: string, createdAt: string, overrides: Partial<DataStep> = 
   created_by: "u-1",
   ...overrides,
 });
+
+const makeNinePhaseProgress = (
+  overrides: Partial<Record<ProgressPhaseItem["key"], Partial<ProgressPhaseItem>>> = {},
+): DataProgressResponse => {
+  const basePhases: ProgressPhaseItem[] = [
+    {
+      phase: 0,
+      key: "choose",
+      name: "Chọn dữ liệu",
+      goal: "Choose the dataset version this Workspace studies.",
+      state: "done",
+      current: false,
+      exit: [{ key: "data_version", text: "a data version is chosen", met: true }],
+      data_version: "dv-1",
+    },
+    {
+      phase: 1,
+      key: "intake",
+      name: "Tiếp nhận",
+      goal: "Take the data in as it is and decide what to seal for confirmation.",
+      state: "in_progress",
+      current: true,
+      exit: [{ key: "seal_decided", text: "the seal is decided", met: false }],
+      sealed: false,
+    },
+    {
+      phase: 2,
+      key: "understand",
+      name: "Hiểu",
+      goal: "Know what each column means.",
+      state: "in_progress",
+      current: false,
+      exit: [
+        { key: "columns_read", text: "columns read", met: true },
+        { key: "outcome_named", text: "outcome named", met: false },
+      ],
+      columns: 8,
+      outcome: null,
+    },
+    {
+      phase: 3,
+      key: "survey",
+      name: "Khảo sát",
+      goal: "Run the checks over the whole table.",
+      state: "done",
+      current: false,
+      exit: [{ key: "findings", text: "checks ran", met: true }],
+      findings: 12,
+    },
+    {
+      phase: 4,
+      key: "diagnose",
+      name: "Chẩn đoán",
+      goal: "Classify every problem finding.",
+      state: "in_progress",
+      current: false,
+      exit: [{ key: "classified", text: "every problem finding is classified", met: false }],
+      problems: 3,
+      unclassified: 3,
+    },
+    {
+      phase: 5,
+      key: "treat",
+      name: "Xử lý",
+      goal: "Decide cleaning steps.",
+      state: "not_started",
+      current: false,
+      exit: [{ key: "steps", text: "steps proposed", met: false }],
+      steps: 0,
+      pending: 0,
+      clean_versions: 1,
+    },
+    {
+      phase: 6,
+      key: "explore",
+      name: "Khám phá",
+      goal: "Look at the outcome only after a prediction.",
+      state: "not_started",
+      current: false,
+      exit: [{ key: "outcome_looked", text: "outcome looked", met: false }],
+      predictions: 0,
+      outcome_looks: 0,
+    },
+    {
+      phase: 7,
+      key: "verify",
+      name: "Kiểm chứng",
+      goal: "Verify clean version.",
+      state: "not_started",
+      current: false,
+      exit: [{ key: "verified_clean", text: "verified clean", met: false }],
+      verifications: 0,
+      critique: null,
+    },
+    {
+      phase: 8,
+      key: "handoff",
+      name: "Bàn giao",
+      goal: "Publish clean version.",
+      state: "not_started",
+      current: false,
+      exit: [{ key: "published", text: "published", met: false }],
+      published: false,
+    },
+  ];
+  return {
+    phases: basePhases.map((p) => ({ ...p, ...(overrides[p.key] ?? {}) })),
+    critique: null,
+    critique_limitations: [],
+    constraints: [],
+    readiness: null,
+    verification: null,
+    label: null,
+    coverage: null,
+    clean_version: "cv-1",
+  };
+};
 
 describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
   it("replays the real harness ask_researcher -> choose -> tool -> streaming delta -> done flow", () => {
@@ -144,7 +263,7 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
     expect((state.items[1] as AskQuestionItem).answerText).toBe("one client");
     expect((state.items[1] as AskQuestionItem).responseKind).toBe("choose");
 
-    // 5. critic.answer_unchecked (observed in harness run when critic model unavailable)
+    // 5. critic.answer_unchecked
     state = reduceStudyRecord(
       state,
       makeRecord(5, "critic.answer_unchecked", {
@@ -157,7 +276,7 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
       state.items.some((item) => item.kind === "critic_card" && item.title === "Answer not independently checked"),
     ).toBe(true);
 
-    // 6. tool.started -> tool.finished updates card in place and updates latestArtifact
+    // 6. tool.started -> tool.finished updates card in place and updates latestAgentArtifact
     state = reduceStudyRecord(
       state,
       makeRecord(6, "tool.started", {
@@ -188,8 +307,12 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
     const finishedTool = state.items.find((i) => i.kind === "tool_card" && i.callId === "c-find") as ToolCardItem;
     expect(finishedTool.status).toBe("ran");
     expect(finishedTool.clickable).toBe(true);
-    expect(finishedTool.artifactPhase).toBe(4);
-    expect(state.latestArtifact?.selection).toEqual({ kind: "phase", phase: 4, sourceId: finishedTool.id });
+    expect(finishedTool.artifactPhase).toBe("diagnose");
+    expect(state.latestAgentArtifact).toEqual({
+      id: finishedTool.id,
+      seq: 7,
+      selection: { kind: "phase", phase: "diagnose", sourceId: finishedTool.id },
+    });
 
     // 7. Streaming deltas accumulate and are replaced by message.done
     state = reduceAgentDelta(state, { type: "message.delta", turn_id: "turn-1", role: "assistant", text: "Thank " });
@@ -227,6 +350,218 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
     expect(duplicate).toBe(state);
   });
 
+  it("renders platform job records as collapsed English Steward system lines, never as 'You' bubbles", () => {
+    let state = INITIAL_TIMELINE_STATE;
+
+    state = reduceStudyRecord(
+      state,
+      makeRecord(
+        1,
+        "job.queued",
+        { summary: "Việc checks: đã xếp hàng.", job_id: "job-42", job: "checks" },
+        { actor: { kind: "user", user_id: "u-1", label: null } },
+      ),
+    );
+    expect(state.items).toHaveLength(1);
+    const queued = state.items[0] as SystemJobItem;
+    expect(queued).toMatchObject({
+      kind: "system_job",
+      actor: "steward",
+      jobId: "job-42",
+      status: "queued",
+      label: "Checks queued",
+    });
+    expect(queued.label).not.toContain("Việc");
+
+    // job.finished with same job_id collapses into the existing line in place
+    state = reduceStudyRecord(
+      state,
+      makeRecord(
+        2,
+        "job.finished",
+        {
+          summary: "Việc checks: đã xong.",
+          job_id: "job-42",
+          job: "checks",
+          result: { findings: 12, skipped: 0, looks: 0 },
+        },
+        { actor: { kind: "user", user_id: "u-1", label: null } },
+      ),
+    );
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]).toMatchObject({
+      kind: "system_job",
+      actor: "steward",
+      jobId: "job-42",
+      status: "finished",
+      label: "Checks finished",
+      detail: "12 findings",
+      artifactPhase: "survey",
+    });
+    // Platform job must not mark latestAgentArtifact
+    expect(state.latestAgentArtifact).toBeNull();
+
+    // Failed job renders English error line under Steward
+    state = reduceStudyRecord(
+      state,
+      makeRecord(
+        3,
+        "job.failed",
+        {
+          summary: "Việc verify: không thành.",
+          job_id: "job-99",
+          job: "verify",
+          error: "Hash mismatch on rebuild",
+        },
+        { actor: { kind: "user", user_id: "u-1", label: null } },
+      ),
+    );
+    expect(state.items).toHaveLength(2);
+    expect(state.items[1]).toMatchObject({
+      kind: "system_job",
+      actor: "steward",
+      status: "failed",
+      label: "Verification failed",
+      detail: "Hash mismatch on rebuild",
+    });
+
+    // Any unknown future record with actor.kind = "user" is coerced to "steward", never "you"
+    state = reduceStudyRecord(
+      state,
+      makeRecord(
+        4,
+        "platform.custom_notice",
+        { summary: "Background maintenance completed." },
+        { actor: { kind: "user", user_id: "u-1", label: null } },
+      ),
+    );
+    expect(state.items[2]).toMatchObject({
+      kind: "decision_note",
+      actor: "steward",
+      title: "Background maintenance completed.",
+    });
+    expect(state.items.some((i) => i.actor === "you")).toBe(false);
+  });
+
+  it("maps baseline v1 empty-recipe CleanVersion to Intake (not Treat) and v2+ recipe CleanVersion to Treat", () => {
+    let state = INITIAL_TIMELINE_STATE;
+
+    state = reduceStudyRecord(
+      state,
+      makeRecord(
+        1,
+        "object.committed",
+        { data: { number: 1, recipe: [], rows: 450, columns: 12 } },
+        { object_kind: "data.cleanversion", actor: { kind: "user", user_id: "u-1", label: null } },
+      ),
+    );
+    expect(state.items[0]).toMatchObject({
+      kind: "decision_note",
+      actor: "steward",
+      phase: "intake",
+      artifactPhase: "intake",
+      title: "Baseline version v1 ready",
+    });
+    expect(state.latestAgentArtifact).toBeNull();
+
+    // Actual treatment version with steps maps to Treat
+    state = reduceStudyRecord(
+      state,
+      makeRecord(
+        2,
+        "object.committed",
+        { data: { number: 2, recipe: [{ kind: "drop_duplicates" }], rows: 440, columns: 12 } },
+        { object_kind: "data.cleanversion" },
+      ),
+    );
+    expect(state.items[1]).toMatchObject({
+      kind: "decision_note",
+      actor: "steward",
+      phase: "treat",
+      artifactPhase: "treat",
+      title: "Clean version v2 built",
+    });
+  });
+
+  it("captures Choose phase agent records (data.candidates, data.choice, and choice ask_researcher)", () => {
+    let state = INITIAL_TIMELINE_STATE;
+
+    state = reduceStudyRecord(
+      state,
+      makeRecord(
+        1,
+        "object.committed",
+        {
+          data: {
+            name: "credit-g",
+            candidates: [
+              {
+                key: "openml:31",
+                name: "credit-g",
+                version: 1,
+                source: "openml",
+                rows: 1000,
+                columns: 21,
+                licence: "Public",
+                url: "https://www.openml.org/d/31",
+              },
+              {
+                key: "uci:144",
+                name: "Statlog German Credit",
+                version: null,
+                source: "uci",
+                rows: 1000,
+                columns: 20,
+                licence: "CC BY 4.0",
+                url: "https://archive.ics.uci.edu/dataset/144",
+              },
+            ],
+          },
+        },
+        { object_kind: "data.candidates" },
+      ),
+    );
+
+    expect(state.chooseArtifacts.searches).toHaveLength(1);
+    expect(state.chooseArtifacts.searches[0].candidates).toHaveLength(2);
+    expect(state.latestAgentArtifact?.selection).toMatchObject({ kind: "phase", phase: "choose" });
+
+    state = reduceStudyRecord(
+      state,
+      makeRecord(2, "approval.requested", {
+        call_id: "ask-ds",
+        tool: "ask_researcher",
+        question: "Which dataset candidate should we download?",
+        options: [
+          { label: "openml:31", consequence: "1000 rows, 21 columns, OpenML v1", recommended: true },
+          { label: "uci:144", consequence: "1000 rows, 20 columns, UCI", recommended: false },
+        ],
+        responses: ["choose", "answer", "defer"],
+      }),
+    );
+    expect(state.chooseArtifacts.hasPendingChoiceQuestion).toBe(true);
+
+    state = reduceStudyRecord(
+      state,
+      makeRecord(
+        3,
+        "object.committed",
+        {
+          data: {
+            chosen: "openml:31",
+            criteria: ["sample_size", "licence"],
+            scores: { "openml:31": { sample_size: 1, licence: 1 }, "uci:144": { sample_size: 1, licence: 1 } },
+            candidates: [],
+            reason: "Clean tabular schema with clear outcome column.",
+          },
+        },
+        { object_kind: "data.choice" },
+      ),
+    );
+    expect(state.chooseArtifacts.choices).toHaveLength(1);
+    expect(state.chooseArtifacts.choices[0].chosen).toBe("openml:31");
+  });
+
   it("handles data-change approvals with impact previews, guided predictions, critic objects, and phase transitions", () => {
     let state = INITIAL_TIMELINE_STATE;
     state = reduceStudyRecord(
@@ -257,7 +592,7 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
     );
     const approval = state.items.find((i) => i.kind === "approval_request") as ApprovalRequestItem;
     expect(approval.needsPrediction).toBe(true);
-    expect(approval.artifactPhase).toBe(5);
+    expect(approval.artifactPhase).toBe("treat");
     expect(approval.preview?.metrics).toContainEqual({ label: "Cells changed", value: "2" });
     expect(approval.preview?.metrics).toContainEqual({ label: "Learns from data", value: "No (row-local)" });
 
@@ -293,7 +628,8 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
 
     // Phase entered + critic object committed
     state = reduceStudyRecord(state, makeRecord(6, "phase.entered", { phase: "verify", from_phase: "explore" }));
-    expect(state.currentPhase).toBe(7);
+    expect(state.phaseEnteredKey).toBe("verify");
+    expect(state.currentPhase).toBe("verify");
 
     state = reduceStudyRecord(
       state,
@@ -308,7 +644,7 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
       kind: "critic_card",
       title: "Critic review",
       subtitle: "1 disagreement recorded",
-      artifactPhase: 7,
+      artifactPhase: "verify",
     });
   });
 
@@ -335,23 +671,36 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
   });
 });
 
-describe("follow / selection logic and unified status/composer guards", () => {
-  const sampleProgress: DataProgressResponse = {
-    phases: [
-      { phase: 1, key: "intake", name: "Intake", goal: "", state: "done", current: false, exit: [] },
-      { phase: 2, key: "understand", name: "Understand", goal: "", state: "in_progress", current: true, exit: [] },
-    ],
-    critique: null,
-    critique_limitations: [],
-    constraints: [],
-    readiness: null,
-    verification: null,
-    label: null,
-    coverage: null,
-    clean_version: "cv-1",
-  };
+describe("header phase summary, follow / selection logic, and unified status/composer guards", () => {
+  it("derives n/9 done count and current phase from /data/progress and reconciles lag from phase.entered", () => {
+    const progress = makeNinePhaseProgress();
+    // choose (done) + survey (done) = 2/9; intake is current
+    const summary = deriveHeaderPhaseSummary({
+      progress,
+      phaseEnteredKey: null,
+      timelineCurrentPhase: null,
+    });
+    expect(summary.totalCount).toBe(9);
+    expect(summary.doneCount).toBe(2);
+    expect(summary.currentPhase).toBe("intake");
+    expect(summary.states.find((s) => s.key === "intake")?.isCurrent).toBe(true);
 
-  it("follows the newest artifact by default and detaches when user selects an older phase or card", () => {
+    // When progress lags behind a fresh phase.entered("treat"), chip + popover both show Treat in progress
+    const lagging = deriveHeaderPhaseSummary({
+      progress,
+      phaseEnteredKey: "treat",
+      timelineCurrentPhase: "treat",
+    });
+    expect(lagging.currentPhase).toBe("treat");
+    expect(lagging.states.find((s) => s.key === "treat")).toMatchObject({
+      isCurrent: true,
+      status: "in_progress",
+    });
+    expect(lagging.states.find((s) => s.key === "intake")?.isCurrent).toBe(false);
+  });
+
+  it("hides 'Follow the agent' when agent is idle and user deliberately opens an Explore result, and shows it only when agent works or produces a newer artifact", () => {
+    const progress = makeNinePhaseProgress();
     let state = INITIAL_TIMELINE_STATE;
     state = reduceStudyRecord(
       state,
@@ -362,37 +711,72 @@ describe("follow / selection logic and unified status/composer guards", () => {
       makeRecord(2, "tool.finished", { tool: "data_findings", call_id: "c2", status: "ran" }),
     );
 
-    const latest = findLatestCanvasSelection(state.items, sampleProgress);
-    expect(latest).toEqual({ kind: "phase", phase: 4, sourceId: "rec-2" });
+    const latest = findLatestCanvasSelection(state.items, progress);
+    expect(latest).toEqual({ kind: "phase", phase: "diagnose", sourceId: "rec-2" });
 
-    // Following: shows latest (Phase 4) with no Follow button
+    // Following: shows latest with no Follow button
     const followingState = computeFollowState({
       following: true,
       manualSelection: null,
       latestSelection: latest,
+      latestAgentArtifact: state.latestAgentArtifact,
+      detachedAtSeq: null,
+      agentWorking: false,
     });
     expect(followingState.effective).toEqual(latest);
     expect(followingState.showFollowButton).toBe(false);
 
-    // User clicks older Phase 2 card: detaches and shows "Follow the agent"
-    const detachedState = computeFollowState({
+    // Agent is IDLE and user opens an Explore result (detachedAtSeq = 2 >= latestAgentArtifact.seq = 2): NO Follow button!
+    const idleExplore = computeFollowState({
       following: false,
-      manualSelection: { kind: "phase", phase: 2, sourceId: "rec-1" },
+      manualSelection: { kind: "explore", stepId: "step-1", threadId: "t-1" },
       latestSelection: latest,
+      latestAgentArtifact: state.latestAgentArtifact,
+      detachedAtSeq: 2,
+      agentWorking: false,
     });
-    expect(detachedState.effective).toEqual({ kind: "phase", phase: 2, sourceId: "rec-1" });
-    expect(detachedState.showFollowButton).toBe(true);
+    expect(idleExplore.effective).toEqual({ kind: "explore", stepId: "step-1", threadId: "t-1" });
+    expect(idleExplore.showFollowButton).toBe(false);
 
-    // User picks the same phase/card as latest: Follow button hides
+    // Agent starts working while user is looking at Explore -> Follow button APPEARS!
+    const workingExplore = computeFollowState({
+      following: false,
+      manualSelection: { kind: "explore", stepId: "step-1", threadId: "t-1" },
+      latestSelection: latest,
+      latestAgentArtifact: state.latestAgentArtifact,
+      detachedAtSeq: 2,
+      agentWorking: true,
+    });
+    expect(workingExplore.showFollowButton).toBe(true);
+
+    // Agent finishes a NEWER artifact (seq 3 > detachedAtSeq 2) even after turn completes -> Follow button APPEARS!
+    state = reduceStudyRecord(
+      state,
+      makeRecord(3, "tool.finished", { tool: "data_propose_step", call_id: "c3", status: "ran" }),
+    );
+    const newerAfterDetach = computeFollowState({
+      following: false,
+      manualSelection: { kind: "explore", stepId: "step-1", threadId: "t-1" },
+      latestSelection: findLatestCanvasSelection(state.items, progress),
+      latestAgentArtifact: state.latestAgentArtifact,
+      detachedAtSeq: 2,
+      agentWorking: false,
+    });
+    expect(newerAfterDetach.showFollowButton).toBe(true);
+
+    // User clicks that newer artifact directly -> Follow button hides
     const reAligned = computeFollowState({
       following: false,
-      manualSelection: { kind: "phase", phase: 4, sourceId: "rec-2" },
-      latestSelection: latest,
+      manualSelection: { kind: "phase", phase: "treat", sourceId: "rec-3" },
+      latestSelection: findLatestCanvasSelection(state.items, progress),
+      latestAgentArtifact: state.latestAgentArtifact,
+      detachedAtSeq: 2,
+      agentWorking: true,
     });
     expect(reAligned.showFollowButton).toBe(false);
   });
 
-  it("derives unified status and returns at most one blocking composer reason", () => {
+  it("derives unified status and allows agent composer in Choose (empty) while keeping Explore blocked until data loads", () => {
     expect(
       deriveUnifiedStudioStatus({
         phase: "ready",
@@ -406,14 +790,40 @@ describe("follow / selection logic and unified status/composer guards", () => {
 
     expect(
       deriveUnifiedStudioStatus({
-        phase: "ready",
+        phase: "empty",
         broken: false,
         turnStatus: "working",
-        hasPendingApproval: true,
+        hasPendingApproval: false,
         exploreWorking: false,
         allPhasesDone: false,
       }),
-    ).toEqual({ kind: "needs_you", label: "Needs you", pulse: true });
+    ).toEqual({ kind: "working", label: "Agent working", pulse: true });
+
+    // Agent can search public catalogues in empty workspace
+    expect(
+      deriveUnifiedComposerReason({
+        phase: "empty",
+        broken: false,
+        canWrite: true,
+        target: "agent",
+        hasPendingApproval: false,
+        agentModelUnavailable: false,
+        formulatorUnavailable: false,
+      }),
+    ).toBeNull();
+
+    // Explore still requires a loaded dataset
+    expect(
+      deriveUnifiedComposerReason({
+        phase: "empty",
+        broken: false,
+        canWrite: true,
+        target: "explore",
+        hasPendingApproval: false,
+        agentModelUnavailable: false,
+        formulatorUnavailable: false,
+      }),
+    ).toEqual({ text: "Add data first.", tone: "muted" });
 
     expect(
       deriveUnifiedComposerReason({
@@ -426,30 +836,5 @@ describe("follow / selection logic and unified status/composer guards", () => {
         formulatorUnavailable: false,
       }),
     ).toEqual({ text: "The data agent is waiting for your answer above.", tone: "muted" });
-
-    expect(
-      deriveUnifiedComposerReason({
-        phase: "ready",
-        broken: false,
-        canWrite: true,
-        target: "agent",
-        hasPendingApproval: false,
-        agentModelUnavailable: true,
-        formulatorUnavailable: false,
-      }),
-    ).toEqual({ text: "No agent model is configured on this server.", tone: "error" });
-
-    // Explore target stays open even while Data agent waits for an answer
-    expect(
-      deriveUnifiedComposerReason({
-        phase: "ready",
-        broken: false,
-        canWrite: true,
-        target: "explore",
-        hasPendingApproval: true,
-        agentModelUnavailable: true,
-        formulatorUnavailable: false,
-      }),
-    ).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ import { cn } from "cn";
 import { ArrowRight, Check, FileText, Flag, Lock } from "lucide-react";
 
 import { PulseDot } from "../../../../_components/run-studio/run-bits";
+import { TOTAL_WORKFLOW_PHASES } from "./phase-status";
 import type { DerivedPhaseState, WorkflowPhaseMeta, WorkflowPhaseStatusKind } from "./types";
 
 const STATUS_BADGE: Record<
@@ -58,7 +59,7 @@ export function WorkflowStatusPill({ status, className }: { status: WorkflowPhas
 
 /**
  * Research-run style scene header for every DSW Workflow phase:
- * `01/08 · Title · one-sentence purpose · Reads → Writes chips · Status pill`.
+ * `01/09 · Title · one-sentence goal from /progress · Reads → Writes chips · Status pill`.
  */
 export function WorkflowSceneHeader({
   meta,
@@ -81,11 +82,13 @@ export function WorkflowSceneHeader({
 
   return (
     <header className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3.5 gap-y-2 border-b pb-3.5 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
-      <span className="pt-1 font-mono text-muted-foreground text-xs">{String(meta.number).padStart(2, "0")}/08</span>
+      <span className="pt-1 font-mono text-muted-foreground text-xs">
+        {String(state.phase).padStart(2, "0")}/{String(TOTAL_WORKFLOW_PHASES).padStart(2, "0")}
+      </span>
 
       <div className="min-w-0">
         <h2 className="flex min-w-0 flex-wrap items-center gap-2 font-semibold text-lg tracking-tight">
-          <span>{meta.title}</span>
+          <span>{state.title || meta.title}</span>
           {state.isCurrent && (
             <span className="inline-flex h-5 items-center rounded-md bg-muted px-1.5 font-mono font-normal text-[10px] text-muted-foreground">
               Current phase
@@ -94,7 +97,7 @@ export function WorkflowSceneHeader({
         </h2>
 
         <p className="mt-1 max-w-[68ch] text-muted-foreground text-sm leading-relaxed">
-          {goalOverride?.trim() || meta.purpose}
+          {goalOverride?.trim() || state.goal || meta.purpose}
         </p>
 
         <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
@@ -115,6 +118,12 @@ export function WorkflowSceneHeader({
             <span>{meta.writes}</span>
           </span>
         </div>
+
+        {state.unmetExits.length > 0 && !isDone && (
+          <p className="mt-2 text-[11.5px] text-muted-foreground">
+            <span className="font-medium text-foreground/80">Still needed:</span> {state.unmetExits.join("; ")}
+          </p>
+        )}
       </div>
 
       <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-2 sm:col-start-3 sm:justify-end sm:pt-0.5">

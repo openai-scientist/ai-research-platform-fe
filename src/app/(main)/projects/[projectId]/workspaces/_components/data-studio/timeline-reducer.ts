@@ -10,8 +10,14 @@ import { isAgentMode, parseAskOptions } from "@/lib/api/services/dsw";
 import type { DataStep } from "@/lib/api/services/fetch-data-threads";
 
 import type { ComposerReason, StudioPhase } from "./studio-model";
-import { defaultWorkflowPhase, PHASE_META_BY_NUMBER, PHASE_NUMBER_BY_KEY } from "./workflow/phase-status";
-import type { WorkflowPhaseKey, WorkflowPhaseNumber } from "./workflow/types";
+import {
+  defaultWorkflowPhase,
+  deriveAllPhaseStatuses,
+  isWorkflowPhaseKey,
+  PHASE_META_BY_KEY,
+  PHASE_NUMBER_BY_KEY,
+} from "./workflow/phase-status";
+import type { CatalogueCandidate, ChooseArtifactsState, DerivedPhaseState, WorkflowPhaseKey } from "./workflow/types";
 
 export type TimelineActor = "steward" | "agent" | "critic" | "formulator" | "you";
 
@@ -28,7 +34,7 @@ export type AgentTurnStatus =
 export type ComposerTarget = "agent" | "explore";
 
 export type CanvasSelection =
-  | { kind: "phase"; phase: WorkflowPhaseNumber; sourceId?: string }
+  | { kind: "phase"; phase: WorkflowPhaseKey; sourceId?: string }
   | { kind: "explore"; stepId: string; threadId: string };
 
 export interface ApprovalPreviewMetric {
@@ -49,7 +55,7 @@ export interface TimelineItemBase {
   seq: number;
   createdAt: string;
   actor: TimelineActor;
-  phase?: WorkflowPhaseNumber;
+  phase?: WorkflowPhaseKey;
 }
 
 export interface UserMessageItem extends TimelineItemBase {
@@ -76,7 +82,7 @@ export interface ToolCardItem extends TimelineItemBase {
   why?: string | null;
   status: "running" | "ran" | "refused" | "withheld" | "failed";
   clickable: boolean;
-  artifactPhase?: WorkflowPhaseNumber;
+  artifactPhase?: WorkflowPhaseKey;
 }
 
 export interface AskQuestionItem extends TimelineItemBase {
@@ -107,7 +113,7 @@ export interface ApprovalRequestItem extends TimelineItemBase {
   preview: ApprovalPreviewInfo | null;
   doneList: string[];
   nextTitle: string | null;
-  artifactPhase?: WorkflowPhaseNumber;
+  artifactPhase?: WorkflowPhaseKey;
   state: "open" | "approved" | "rejected";
   predictionGiven?: string | null;
 }
@@ -117,14 +123,24 @@ export interface DecisionNoteItem extends TimelineItemBase {
   tone: "positive" | "warning" | "muted" | "error";
   title: string;
   detail?: string | null;
-  artifactPhase?: WorkflowPhaseNumber;
+  artifactPhase?: WorkflowPhaseKey;
+}
+
+export interface SystemJobItem extends TimelineItemBase {
+  kind: "system_job";
+  jobId: string;
+  jobKind: string;
+  status: "queued" | "finished" | "failed";
+  label: string;
+  detail?: string | null;
+  artifactPhase?: WorkflowPhaseKey;
 }
 
 export interface CriticCardItem extends TimelineItemBase {
   kind: "critic_card";
   title: string;
   subtitle: string;
-  artifactPhase: WorkflowPhaseNumber;
+  artifactPhase: WorkflowPhaseKey;
 }
 
 export interface ExploreResultItem extends TimelineItemBase {
@@ -141,6 +157,7 @@ export type TimelineItem =
   | AskQuestionItem
   | ApprovalRequestItem
   | DecisionNoteItem
+  | SystemJobItem
   | CriticCardItem
   | ExploreResultItem;
 
@@ -149,6 +166,12 @@ export interface StreamingBuffer {
   actor: TimelineActor;
   text: string;
   createdAt: string;
+}
+
+export interface AgentArtifactPointer {
+  id: string;
+  seq: number;
+  selection: CanvasSelection;
 }
 
 export interface TimelineState {
@@ -162,8 +185,14 @@ export interface TimelineState {
   pendingCallIds: string[];
   streaming: StreamingBuffer | null;
   hasAgentActivity: boolean;
-  latestArtifact: { id: string; selection: CanvasSelection } | null;
-  currentPhase: WorkflowPhaseNumber | null;
+  /** Most recent artifact produced by the data agent / critic / phase transition. */
+  latestAgentArtifact: AgentArtifactPointer | null;
+  /** Phase key from the most recent `phase.entered` Study Record, if any. */
+  phaseEnteredKey: WorkflowPhaseKey | null;
+  /** Most recent non-baseline phase observed in Study Records (tool / phase / critic). */
+  currentPhase: WorkflowPhaseKey | null;
+  /** Catalogue searches & dataset choice records surfaced on Phase 01 (Choose). */
+  chooseArtifacts: ChooseArtifactsState;
 }
 
 export const INITIAL_TIMELINE_STATE: TimelineState = {
@@ -177,8 +206,14 @@ export const INITIAL_TIMELINE_STATE: TimelineState = {
   pendingCallIds: [],
   streaming: null,
   hasAgentActivity: false,
-  latestArtifact: null,
+  latestAgentArtifact: null,
+  phaseEnteredKey: null,
   currentPhase: null,
+  chooseArtifacts: {
+    searches: [],
+    choices: [],
+    hasPendingChoiceQuestion: false,
+  },
 };
 
 export interface UnifiedStudioStatus {
@@ -197,14 +232,14 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function phaseNumberFromKey(key: unknown): WorkflowPhaseNumber | undefined {
+function asNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function phaseKeyFromRaw(key: unknown): WorkflowPhaseKey | undefined {
   if (typeof key !== "string") return undefined;
   const normalized = key.trim().toLowerCase();
-  if (normalized === "choose") return 1;
-  if (normalized in PHASE_NUMBER_BY_KEY) {
-    return PHASE_NUMBER_BY_KEY[normalized as WorkflowPhaseKey];
-  }
-  return undefined;
+  return isWorkflowPhaseKey(normalized) ? normalized : undefined;
 }
 
 /** Strips the backend `continuation()` preamble so the researcher only sees their own words. */
@@ -237,66 +272,187 @@ export function actorFromRole(role: string | null | undefined): TimelineActor {
 interface ToolArtifactDescriptor {
   title: string;
   subtitle: string;
-  phase?: WorkflowPhaseNumber;
+  phase?: WorkflowPhaseKey;
   clickable: boolean;
-  actorOverride?: TimelineActor;
 }
 
-const TOOL_DESCRIPTORS: Record<string, { title: string; phase?: WorkflowPhaseNumber; clickable: boolean }> = {
-  data_search: { title: "Dataset search", phase: 1, clickable: true },
-  data_choose: { title: "Dataset choice", phase: 1, clickable: true },
-  data_intake: { title: "Dataset received", phase: 1, clickable: true },
-  data_seal: { title: "Seal decision", phase: 1, clickable: true },
+const TOOL_DESCRIPTORS: Record<string, { title: string; phase?: WorkflowPhaseKey; clickable: boolean }> = {
+  // Phase 01: Choose
+  data_search: { title: "Catalogue search", phase: "choose", clickable: true },
+  data_choose: { title: "Dataset choice", phase: "choose", clickable: true },
+  data_intake: { title: "Dataset intake", phase: "intake", clickable: true },
 
-  data_propose_meaning: { title: "Column dictionary", phase: 2, clickable: true },
-  data_confirm_role: { title: "Column role settled", phase: 2, clickable: true },
-  data_declare_no_outcome: { title: "No outcome declared", phase: 2, clickable: true },
-  data_declare_one_row_per_case: { title: "Unit of observation", phase: 2, clickable: true },
-  data_documents: { title: "Source documents", phase: 2, clickable: true },
-  data_read_document: { title: "Source document read", phase: 2, clickable: true },
-  data_search_document: { title: "Source document search", phase: 2, clickable: true },
-  data_extract_from_document: { title: "Document extract", phase: 2, clickable: true },
-  data_settle_context: { title: "Data context", phase: 2, clickable: true },
+  // Phase 02: Intake
+  data_seal: { title: "Seal decision", phase: "intake", clickable: true },
 
-  critic_columns: { title: "Column profiles", phase: 3, clickable: true },
+  // Phase 03: Understand
+  data_propose_meaning: { title: "Column dictionary", phase: "understand", clickable: true },
+  data_confirm_role: { title: "Column role settled", phase: "understand", clickable: true },
+  data_declare_no_outcome: { title: "No outcome declared", phase: "understand", clickable: true },
+  data_declare_one_row_per_case: { title: "Unit of observation", phase: "understand", clickable: true },
+  data_documents: { title: "Source documents", phase: "understand", clickable: true },
+  data_read_document: { title: "Source document read", phase: "understand", clickable: true },
+  data_search_document: { title: "Source document search", phase: "understand", clickable: true },
+  data_extract_from_document: { title: "Document extract", phase: "understand", clickable: true },
+  data_settle_context: { title: "Data context", phase: "understand", clickable: true },
 
-  data_findings: { title: "Findings", phase: 4, clickable: true },
-  data_add_finding: { title: "Finding added", phase: 4, clickable: true },
-  data_reject_finding: { title: "Finding rejected", phase: 4, clickable: true },
-  data_add_range_check: { title: "Range check", phase: 4, clickable: true },
-  data_coverage: { title: "Coverage card", phase: 4, clickable: true },
-  data_label_issues: { title: "Label issues", phase: 4, clickable: true },
-  critic_library_findings: { title: "Library findings review", phase: 4, clickable: true },
+  // Phase 04: Survey
+  critic_columns: { title: "Column profiles", phase: "survey", clickable: true },
 
-  data_propose_step: { title: "Cleaning step proposed", phase: 5, clickable: true },
-  data_propose_code_step: { title: "Code cleaning step", phase: 5, clickable: true },
-  data_propose_text_structure: { title: "Text structure step", phase: 5, clickable: true },
-  data_preview_step: { title: "Treatment preview", phase: 5, clickable: true },
-  data_approve_step: { title: "Step approved", phase: 5, clickable: true },
-  data_reject_step: { title: "Step rejected", phase: 5, clickable: true },
-  data_propose_params: { title: "Threshold updated", phase: 5, clickable: true },
+  // Phase 05: Diagnose
+  data_findings: { title: "Findings", phase: "diagnose", clickable: true },
+  data_add_finding: { title: "Finding added", phase: "diagnose", clickable: true },
+  data_reject_finding: { title: "Finding rejected", phase: "diagnose", clickable: true },
+  data_add_range_check: { title: "Range check", phase: "diagnose", clickable: true },
+  data_coverage: { title: "Coverage card", phase: "diagnose", clickable: true },
+  data_label_issues: { title: "Label issues", phase: "diagnose", clickable: true },
+  critic_library_findings: { title: "Library findings review", phase: "diagnose", clickable: true },
 
-  data_add_chart: { title: "EDA chart", phase: 6, clickable: true },
-  data_outcome_chart: { title: "Outcome relation chart", phase: 6, clickable: true },
-  data_propose_feature: { title: "Feature proposed", phase: 6, clickable: true },
-  data_propose_outcome_feature: { title: "Outcome feature proposed", phase: 6, clickable: true },
-  data_approve_feature: { title: "Feature approved", phase: 6, clickable: true },
-  data_reject_feature: { title: "Feature rejected", phase: 6, clickable: true },
-  data_add_pattern: { title: "Pattern recorded", phase: 6, clickable: true },
-  data_correct: { title: "Multiple-testing correction", phase: 6, clickable: true },
-  data_multiverse: { title: "Multiverse check", phase: 6, clickable: true },
+  // Phase 06: Treat
+  data_propose_step: { title: "Cleaning step proposed", phase: "treat", clickable: true },
+  data_propose_code_step: { title: "Code cleaning step", phase: "treat", clickable: true },
+  data_propose_text_structure: { title: "Text structure step", phase: "treat", clickable: true },
+  data_preview_step: { title: "Treatment preview", phase: "treat", clickable: true },
+  data_approve_step: { title: "Step approved", phase: "treat", clickable: true },
+  data_reject_step: { title: "Step rejected", phase: "treat", clickable: true },
+  data_propose_params: { title: "Threshold updated", phase: "treat", clickable: true },
 
-  data_verify: { title: "Verification", phase: 7, clickable: true },
-  data_compare: { title: "Version comparison", phase: 7, clickable: true },
-  critic_note: { title: "Independent critic note", phase: 7, clickable: true },
-  critic_assistant_work: { title: "Critic review", phase: 7, clickable: true },
-  critic_disagree: { title: "Critic disagreement", phase: 7, clickable: true },
+  // Phase 07: Explore
+  data_add_chart: { title: "EDA chart", phase: "explore", clickable: true },
+  data_outcome_chart: { title: "Outcome relation chart", phase: "explore", clickable: true },
+  data_propose_feature: { title: "Feature proposed", phase: "explore", clickable: true },
+  data_propose_outcome_feature: { title: "Outcome feature proposed", phase: "explore", clickable: true },
+  data_approve_feature: { title: "Feature approved", phase: "explore", clickable: true },
+  data_reject_feature: { title: "Feature rejected", phase: "explore", clickable: true },
+  data_add_pattern: { title: "Pattern recorded", phase: "explore", clickable: true },
+  data_correct: { title: "Multiple-testing correction", phase: "explore", clickable: true },
+  data_multiverse: { title: "Multiverse check", phase: "explore", clickable: true },
 
-  data_settle_timing: { title: "Timing settled", phase: 8, clickable: true },
+  // Phase 08: Verify
+  data_verify: { title: "Verification", phase: "verify", clickable: true },
+  data_compare: { title: "Version comparison", phase: "verify", clickable: true },
+  critic_note: { title: "Independent critic note", phase: "verify", clickable: true },
+  critic_assistant_work: { title: "Critic review", phase: "verify", clickable: true },
+  critic_disagree: { title: "Critic disagreement", phase: "verify", clickable: true },
+
+  // Phase 09: Handoff
+  data_settle_timing: { title: "Timing settled", phase: "handoff", clickable: true },
   propose_phase_change: { title: "Phase transition", phase: undefined, clickable: true },
 };
 
 const SILENT_TOOLS = new Set(["ask_researcher", "set_plan", "list_skills", "read_skill"]);
+
+const JOB_LABELS: Record<string, { name: string; phase: WorkflowPhaseKey }> = {
+  checks: { name: "Checks", phase: "survey" },
+  seal: { name: "Seal", phase: "intake" },
+  preview: { name: "Treatment preview", phase: "treat" },
+  compare: { name: "Version comparison", phase: "verify" },
+  verify: { name: "Verification", phase: "verify" },
+  eda: { name: "EDA", phase: "explore" },
+};
+
+function describePlatformJob(
+  kind: "job.queued" | "job.finished" | "job.failed",
+  payload: Record<string, unknown>,
+): {
+  jobId: string | null;
+  jobKind: string;
+  status: SystemJobItem["status"];
+  label: string;
+  detail: string | null;
+  artifactPhase?: WorkflowPhaseKey;
+} {
+  const jobId = asString(payload.job_id);
+  const jobKind = asString(payload.job)?.toLowerCase() ?? "";
+  const status: SystemJobItem["status"] =
+    kind === "job.queued" ? "queued" : kind === "job.finished" ? "finished" : "failed";
+  const mapped = JOB_LABELS[jobKind];
+  const baseName =
+    mapped?.name ?? (jobKind ? `${jobKind.charAt(0).toUpperCase()}${jobKind.slice(1).replaceAll("_", " ")}` : "");
+
+  const statusWord = status === "queued" ? "queued" : status === "finished" ? "finished" : "failed";
+  const label = baseName ? `${baseName} ${statusWord}` : (asString(payload.summary) ?? `Job ${statusWord}`);
+
+  let detail: string | null = null;
+  if (status === "failed") {
+    detail = asString(payload.error);
+  } else if (status === "finished") {
+    const result = asRecord(payload.result);
+    if (jobKind === "checks" && result) {
+      const findings = asNumber(result.findings);
+      if (findings !== null) {
+        detail = `${findings} ${findings === 1 ? "finding" : "findings"}`;
+      }
+    } else if (jobKind === "verify" && result) {
+      detail = asString(result.label);
+    }
+  }
+
+  return {
+    jobId,
+    jobKind: jobKind || "job",
+    status,
+    label,
+    detail,
+    artifactPhase: status === "finished" ? mapped?.phase : undefined,
+  };
+}
+
+function parseCatalogueCandidates(raw: unknown): CatalogueCandidate[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CatalogueCandidate[] = [];
+  for (const entry of raw) {
+    const obj = asRecord(entry);
+    if (!obj) continue;
+    const key = asString(obj.key);
+    const name = asString(obj.name) ?? key;
+    if (!key || !name) continue;
+    const version = typeof obj.version === "number" || typeof obj.version === "string" ? obj.version : null;
+    out.push({
+      key,
+      name,
+      version,
+      source: asString(obj.source),
+      rows: asNumber(obj.rows),
+      columns: asNumber(obj.columns),
+      licence: asString(obj.licence) ?? asString(obj.license),
+      url: asString(obj.url),
+    });
+  }
+  return out;
+}
+
+function parseChoiceScores(raw: unknown): Record<string, Record<string, number | string>> {
+  const obj = asRecord(raw);
+  if (!obj) return {};
+  const result: Record<string, Record<string, number | string>> = {};
+  for (const [candidateKey, row] of Object.entries(obj)) {
+    const rowObj = asRecord(row);
+    if (!rowObj) continue;
+    const parsedRow: Record<string, number | string> = {};
+    for (const [criterion, val] of Object.entries(rowObj)) {
+      if (typeof val === "number" && Number.isFinite(val)) parsedRow[criterion] = val;
+      else if (typeof val === "string" && val.trim()) parsedRow[criterion] = val.trim();
+    }
+    result[candidateKey] = parsedRow;
+  }
+  return result;
+}
+
+function formatSealSummaryDetail(rawSummary: string | null): string | null {
+  if (!rawSummary) return null;
+  const viMatch = /^Đã niêm phong:\s*(\S+)\s+(\S+?)\.?$/i.exec(rawSummary);
+  if (viMatch) {
+    const method = viMatch[1];
+    const frac = Number(viMatch[2]);
+    if (method === "none") return "No rows sealed (exploratory study).";
+    if (Number.isFinite(frac) && frac > 0) {
+      return `Method: ${method} · ${Math.round(frac * 100)}% confirmation rows sealed.`;
+    }
+    return `Method: ${method}`;
+  }
+  return rawSummary;
+}
 
 export function describeToolCall(
   tool: string,
@@ -305,20 +461,27 @@ export function describeToolCall(
   fallbackTitle?: string | null,
 ): ToolArtifactDescriptor {
   const mapped = TOOL_DESCRIPTORS[tool];
-  let phase = mapped?.phase ?? phaseNumberFromKey(phaseKey);
+  let phase = mapped?.phase ?? phaseKeyFromRaw(phaseKey);
   const trimmedFallback = fallbackTitle?.trim();
   let title = mapped?.title ?? (trimmedFallback ? trimmedFallback : tool.replaceAll("_", " "));
   let subtitle = "";
 
   if (tool === "propose_phase_change") {
-    const targetPhase = phaseNumberFromKey(args?.to);
+    const targetPhase = phaseKeyFromRaw(args?.to);
     if (targetPhase) {
       phase = targetPhase;
-      const meta = PHASE_META_BY_NUMBER[targetPhase];
+      const meta = PHASE_META_BY_KEY[targetPhase];
       title = `Move to ${String(meta.number).padStart(2, "0")} ${meta.title}`;
     }
     const summary = asString(args?.summary);
     if (summary) subtitle = summary;
+  } else if (tool === "data_search" && asString(args?.name)) {
+    subtitle = `OpenML & UCI query: "${asString(args?.name)}"`;
+  } else if (tool === "data_choose" && asString(args?.chosen)) {
+    subtitle = `Proposed candidate: ${asString(args?.chosen)}`;
+  } else if (tool === "data_intake" && asString(args?.key)) {
+    const tbl = asString(args?.table);
+    subtitle = tbl ? `${asString(args?.key)} · ${tbl}` : (asString(args?.key) ?? "");
   } else if (tool === "data_confirm_role" && asString(args?.column) && asString(args?.role)) {
     subtitle = `${asString(args?.column)} → ${asString(args?.role)}`;
   } else if (tool === "data_settle_timing" && asString(args?.column)) {
@@ -417,37 +580,38 @@ function isAskResearcherRequest(payload: Record<string, unknown>): boolean {
   return Array.isArray(payload.responses) && typeof payload.question === "string" && payload.reason !== "budget";
 }
 
-function phaseFromObjectKind(objectKind: string | null): WorkflowPhaseNumber | undefined {
+function phaseFromObjectKind(objectKind: string | null): WorkflowPhaseKey | undefined {
   switch (objectKind) {
-    case "data.datasetversion":
-    case "data.seal":
     case "data.candidates":
     case "data.choice":
-      return 1;
+      return "choose";
+    case "data.datasetversion":
+    case "data.seal":
+      return "intake";
     case "data.columnmeaning":
     case "data.datacontext":
     case "data.documentextract":
-      return 2;
+      return "understand";
     case "data.finding":
     case "data.coverage":
-      return 4;
+      return "diagnose";
     case "data.cleanversion":
     case "data.step":
     case "data.paramschange":
     case "recipe":
-      return 5;
+      return "treat";
     case "data.chart":
     case "data.feature":
     case "data.pattern":
     case "data.multiverse":
-      return 6;
+      return "explore";
     case "data.verification":
     case "critic.critique":
     case "critic.blind_analysis":
-      return 7;
+      return "verify";
     case "data.timinganswer":
     case "data.constraint":
-      return 8;
+      return "handoff";
     default:
       return undefined;
   }
@@ -459,9 +623,26 @@ function formatDurationMs(value: unknown): string {
   return `${(value / 1000).toFixed(1)} s`;
 }
 
+function computeHasPendingChoice(items: readonly TimelineItem[]): boolean {
+  return items.some((item) => {
+    if (item.kind === "approval_request" && item.state === "open") {
+      return item.tool === "data_choose" || item.tool === "data_intake" || item.artifactPhase === "choose";
+    }
+    if (item.kind === "ask_question" && item.state === "open") {
+      if (item.phase === "choose") return true;
+      return item.options.some((opt) => /^(openml|uci):/i.test(opt.label));
+    }
+    return false;
+  });
+}
+
 /**
  * Pure reducer turning each backend Study Record (`event: record`) into updated timeline state.
  * Idempotent by `seq`: records with `seq <= state.lastSeq` are ignored.
+ *
+ * Strict invariant: ONLY `turn.started`, `user.message.queued`, `user.message.delivered` (and Explore
+ * questions merged later) render as `'You'` (`user_message`) bubbles. Platform jobs (`job.*`) render
+ * as compact English Steward lines collapsed by `job_id`.
  */
 export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem): TimelineState {
   if (record.seq <= state.lastSeq) return state;
@@ -475,17 +656,66 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     sessionId: payloadSessionId ?? state.sessionId,
   };
 
-  const pushItem = (item: TimelineItem, artifact?: CanvasSelection) => {
+  const pushItem = (item: TimelineItem, agentArtifact?: CanvasSelection) => {
+    const items = [...next.items, item];
     next = {
       ...next,
-      items: [...next.items, item],
-      ...(artifact ? { latestArtifact: { id: item.id, selection: artifact } } : {}),
+      items,
+      ...(agentArtifact ? { latestAgentArtifact: { id: item.id, seq: record.seq, selection: agentArtifact } } : {}),
+      chooseArtifacts: {
+        ...next.chooseArtifacts,
+        hasPendingChoiceQuestion: computeHasPendingChoice(items),
+      },
     };
   };
 
   switch (record.kind) {
     case "workspace.created":
       return next;
+
+    case "job.queued":
+    case "job.finished":
+    case "job.failed": {
+      const desc = describePlatformJob(record.kind, p);
+      const jobId = desc.jobId ?? record.id;
+      const existingIdx = desc.jobId
+        ? next.items.findIndex((item) => item.kind === "system_job" && item.jobId === desc.jobId)
+        : -1;
+
+      if (existingIdx >= 0) {
+        const existing = next.items[existingIdx] as SystemJobItem;
+        const updatedItem: SystemJobItem = {
+          ...existing,
+          seq: record.seq,
+          createdAt: record.created_at,
+          status: desc.status,
+          label: desc.label,
+          detail: desc.detail ?? existing.detail,
+          artifactPhase: desc.artifactPhase ?? existing.artifactPhase,
+          phase: desc.artifactPhase ?? existing.phase,
+        };
+        const updatedItems = [...next.items];
+        updatedItems[existingIdx] = updatedItem;
+        next = { ...next, items: updatedItems };
+        return next;
+      }
+
+      pushItem({
+        id: record.id,
+        seq: record.seq,
+        createdAt: record.created_at,
+        actor: "steward",
+        phase: desc.artifactPhase,
+        kind: "system_job",
+        jobId,
+        jobKind: desc.jobKind,
+        status: desc.status,
+        label: desc.label,
+        detail: desc.detail,
+        artifactPhase: desc.artifactPhase,
+      });
+      return next;
+    }
 
     case "session.mode_changed": {
       const toMode = isAgentMode(p.to) ? p.to : next.mode;
@@ -603,7 +833,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     case "tool.started": {
       const tool = asString(p.tool) ?? "";
       const callId = asString(p.call_id) ?? record.id;
-      const phase = phaseNumberFromKey(p.phase);
+      const phase = phaseKeyFromRaw(p.phase);
       const toolActor = actorFromRole(asString(p.role));
       next = {
         ...next,
@@ -676,11 +906,13 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         next = {
           ...next,
           items: updatedItems,
+          hasAgentActivity: true,
           currentPhase: artifactPhase ?? next.currentPhase,
           ...(updatedItem.clickable && artifactPhase
             ? {
-                latestArtifact: {
+                latestAgentArtifact: {
                   id: updatedItem.id,
+                  seq: record.seq,
                   selection: { kind: "phase", phase: artifactPhase, sourceId: updatedItem.id },
                 },
               }
@@ -706,6 +938,11 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         status,
         clickable,
         artifactPhase,
+      };
+      next = {
+        ...next,
+        hasAgentActivity: true,
+        currentPhase: artifactPhase ?? next.currentPhase,
       };
       pushItem(
         item,
@@ -741,12 +978,16 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         const responses = Array.isArray(p.responses)
           ? p.responses.filter((r): r is string => typeof r === "string")
           : ["choose", "answer", "clarify", "delegate", "defer"];
+        const options = parseAskOptions(p.options);
+        const askPhase = options.some((o) => /^(openml|uci):/i.test(o.label))
+          ? "choose"
+          : (next.currentPhase ?? undefined);
         pushItem({
           id: record.id,
           seq: record.seq,
           createdAt: record.created_at,
           actor: reqActor,
-          phase: next.currentPhase ?? undefined,
+          phase: askPhase,
           kind: "ask_question",
           callId,
           question: asString(p.question) ?? "The data agent needs your input.",
@@ -755,7 +996,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           contextRefs,
           explanation: asString(p.explanation),
           safeDefault: asString(p.safe_default) ?? asString(args?.safe_default),
-          options: parseAskOptions(p.options),
+          options,
           responses,
           state: "open",
         });
@@ -765,7 +1006,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       const args = asRecord(p.arguments);
       const desc = describeToolCall(tool, args, undefined, asString(p.title));
       const preview = parseApprovalPreview(p.preview);
-      const artifactPhase = desc.phase ?? phaseNumberFromKey(preview?.toPhase) ?? next.currentPhase ?? undefined;
+      const artifactPhase = desc.phase ?? phaseKeyFromRaw(preview?.toPhase) ?? next.currentPhase ?? undefined;
       const doneList = Array.isArray(p.done)
         ? p.done.filter((entry): entry is string => typeof entry === "string")
         : [];
@@ -834,6 +1075,10 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         items: updatedItems,
         pendingCallIds,
         turnStatus: pendingCallIds.length > 0 ? "waiting_approval" : "working",
+        chooseArtifacts: {
+          ...next.chooseArtifacts,
+          hasPendingChoiceQuestion: computeHasPendingChoice(updatedItems),
+        },
       };
 
       if (!matched) {
@@ -851,7 +1096,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           id: record.id,
           seq: record.seq,
           createdAt: record.created_at,
-          actor: "you",
+          actor: "steward",
           kind: "decision_note",
           tone: decision === "rejected" ? "warning" : "positive",
           title: label,
@@ -932,14 +1177,14 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           seq: record.seq,
           createdAt: record.created_at,
           actor: "agent",
-          phase: 2,
+          phase: "understand",
           kind: "decision_note",
           tone: "positive",
           title: col && role ? `Role settled: ${col} → ${role}` : "Column role settled",
           detail: asString(p.reason),
-          artifactPhase: 2,
+          artifactPhase: "understand",
         },
-        { kind: "phase", phase: 2, sourceId: record.id },
+        { kind: "phase", phase: "understand", sourceId: record.id },
       );
       return next;
     }
@@ -952,16 +1197,16 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           seq: record.seq,
           createdAt: record.created_at,
           actor: "agent",
-          phase: 8,
+          phase: "handoff",
           kind: "decision_note",
           tone: "positive",
           title: col
             ? `Timing settled: ${col} (${p.known_before ? "known before outcome" : "known after outcome"})`
             : "Column timing settled",
           detail: asString(p.reason),
-          artifactPhase: 8,
+          artifactPhase: "handoff",
         },
-        { kind: "phase", phase: 8, sourceId: record.id },
+        { kind: "phase", phase: "handoff", sourceId: record.id },
       );
       return next;
     }
@@ -973,14 +1218,14 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           seq: record.seq,
           createdAt: record.created_at,
           actor: "agent",
-          phase: 2,
+          phase: "understand",
           kind: "decision_note",
           tone: "positive",
           title: "Unit of observation settled: one row per case",
           detail: asString(p.reason),
-          artifactPhase: 2,
+          artifactPhase: "understand",
         },
-        { kind: "phase", phase: 2, sourceId: record.id },
+        { kind: "phase", phase: "understand", sourceId: record.id },
       );
       return next;
     }
@@ -992,14 +1237,14 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           seq: record.seq,
           createdAt: record.created_at,
           actor: "steward",
-          phase: 1,
+          phase: "intake",
           kind: "decision_note",
           tone: "positive",
           title: "Seal decided",
-          detail: asString(p.summary),
-          artifactPhase: 1,
+          detail: formatSealSummaryDetail(asString(p.summary)),
+          artifactPhase: "intake",
         },
-        { kind: "phase", phase: 1, sourceId: record.id },
+        next.hasAgentActivity ? { kind: "phase", phase: "intake", sourceId: record.id } : undefined,
       );
       return next;
     }
@@ -1010,11 +1255,11 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         seq: record.seq,
         createdAt: record.created_at,
         actor: "steward",
-        phase: 1,
+        phase: "intake",
         kind: "decision_note",
         tone: "warning",
         title: "Outcome read blocked until seal is decided",
-        artifactPhase: 1,
+        artifactPhase: "intake",
       });
       return next;
     }
@@ -1025,11 +1270,11 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         seq: record.seq,
         createdAt: record.created_at,
         actor: "steward",
-        phase: 6,
+        phase: "explore",
         kind: "decision_note",
         tone: "muted",
         title: "Outcome look recorded in the study ledger",
-        artifactPhase: 6,
+        artifactPhase: "explore",
       });
       return next;
     }
@@ -1072,13 +1317,13 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         seq: record.seq,
         createdAt: record.created_at,
         actor: "critic",
-        phase: next.currentPhase ?? 7,
+        phase: next.currentPhase ?? "verify",
         kind: "critic_card",
         title: "Answer not independently checked",
         subtitle: limitation
           ? `${limitation}${summary ? ` · ${summary}` : ""}`
           : (summary ?? "No independent critic model was available to verify this answer."),
-        artifactPhase: 7,
+        artifactPhase: "verify",
       });
       return next;
     }
@@ -1092,22 +1337,26 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           seq: record.seq,
           createdAt: record.created_at,
           actor: "critic",
-          phase: next.currentPhase ?? 7,
+          phase: next.currentPhase ?? "verify",
           kind: "critic_card",
           title: "Critic found a contradiction",
           subtitle: text ?? summary ?? "The answer conflicts with the data or source documents.",
-          artifactPhase: 7,
+          artifactPhase: "verify",
         },
-        { kind: "phase", phase: 7, sourceId: record.id },
+        { kind: "phase", phase: "verify", sourceId: record.id },
       );
       return next;
     }
 
     case "phase.entered": {
-      const targetPhase = phaseNumberFromKey(p.phase);
-      const meta = targetPhase ? PHASE_META_BY_NUMBER[targetPhase] : null;
+      const targetPhase = phaseKeyFromRaw(p.phase);
+      const meta = targetPhase ? PHASE_META_BY_KEY[targetPhase] : null;
       if (targetPhase) {
-        next = { ...next, currentPhase: targetPhase };
+        next = {
+          ...next,
+          phaseEnteredKey: targetPhase,
+          currentPhase: targetPhase,
+        };
       }
       pushItem(
         {
@@ -1130,8 +1379,8 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     }
 
     case "phase.summary": {
-      const targetPhase = phaseNumberFromKey(p.phase);
-      const meta = targetPhase ? PHASE_META_BY_NUMBER[targetPhase] : null;
+      const targetPhase = phaseKeyFromRaw(p.phase);
+      const meta = targetPhase ? PHASE_META_BY_KEY[targetPhase] : null;
       const openList = Array.isArray(p.open) ? p.open.filter((o): o is string => typeof o === "string") : [];
       const text = asString(p.text) ?? asString(p.summary);
       pushItem(
@@ -1147,7 +1396,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           detail: text,
           artifactPhase: targetPhase,
         },
-        targetPhase ? { kind: "phase", phase: targetPhase, sourceId: record.id } : undefined,
+        targetPhase && next.hasAgentActivity ? { kind: "phase", phase: targetPhase, sourceId: record.id } : undefined,
       );
       return next;
     }
@@ -1159,13 +1408,13 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           seq: record.seq,
           createdAt: record.created_at,
           actor: "critic",
-          phase: 7,
+          phase: "verify",
           kind: "critic_card",
           title: "Independent critic review",
           subtitle: asString(p.summary) ?? "Independent model finished reviewing the workspace.",
-          artifactPhase: 7,
+          artifactPhase: "verify",
         },
-        { kind: "phase", phase: 7, sourceId: record.id },
+        { kind: "phase", phase: "verify", sourceId: record.id },
       );
       return next;
     }
@@ -1178,23 +1427,101 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           seq: record.seq,
           createdAt: record.created_at,
           actor: "critic",
-          phase: 7,
+          phase: "verify",
           kind: "critic_card",
           title: "Independent critic unavailable",
           subtitle:
             reason === "same_model"
               ? "Critic model matches the assistant model · recorded as a limitation."
               : "No independent critic model configured · recorded as a limitation.",
-          artifactPhase: 7,
+          artifactPhase: "verify",
         },
-        { kind: "phase", phase: 7, sourceId: record.id },
+        { kind: "phase", phase: "verify", sourceId: record.id },
       );
       return next;
     }
 
     case "object.committed": {
       const data = asRecord(p.data);
-      if (record.object_kind === "critic.critique") {
+      if (record.object_kind === "data.candidates") {
+        const query = asString(data?.name) ?? "public catalogues";
+        const candidates = parseCatalogueCandidates(data?.candidates);
+        next = {
+          ...next,
+          hasAgentActivity: true,
+          chooseArtifacts: {
+            ...next.chooseArtifacts,
+            searches: [
+              ...next.chooseArtifacts.searches,
+              {
+                id: record.id,
+                seq: record.seq,
+                query,
+                candidates,
+                createdAt: record.created_at,
+              },
+            ],
+          },
+        };
+        pushItem(
+          {
+            id: record.id,
+            seq: record.seq,
+            createdAt: record.created_at,
+            actor: "agent",
+            phase: "choose",
+            kind: "decision_note",
+            tone: "muted",
+            title: `Catalogue search: "${query}"`,
+            detail: `${candidates.length} ${candidates.length === 1 ? "candidate" : "candidates"} found on OpenML & UCI`,
+            artifactPhase: "choose",
+          },
+          { kind: "phase", phase: "choose", sourceId: record.id },
+        );
+      } else if (record.object_kind === "data.choice") {
+        const chosen = asString(data?.chosen) ?? "selected dataset";
+        const criteria = Array.isArray(data?.criteria)
+          ? data.criteria.filter((c): c is string => typeof c === "string")
+          : [];
+        const scores = parseChoiceScores(data?.scores);
+        const candidates = parseCatalogueCandidates(data?.candidates);
+        const reason = asString(data?.reason);
+        next = {
+          ...next,
+          hasAgentActivity: true,
+          chooseArtifacts: {
+            ...next.chooseArtifacts,
+            choices: [
+              ...next.chooseArtifacts.choices,
+              {
+                id: record.id,
+                seq: record.seq,
+                chosen,
+                criteria,
+                scores,
+                candidates,
+                reason,
+                createdAt: record.created_at,
+              },
+            ],
+          },
+        };
+        pushItem(
+          {
+            id: record.id,
+            seq: record.seq,
+            createdAt: record.created_at,
+            actor: "agent",
+            phase: "choose",
+            kind: "decision_note",
+            tone: "positive",
+            title: `Dataset chosen: ${chosen}`,
+            detail: reason,
+            artifactPhase: "choose",
+          },
+          { kind: "phase", phase: "choose", sourceId: record.id },
+        );
+      } else if (record.object_kind === "critic.critique") {
         const stateLabel = asString(data?.state);
         const disagreements = Array.isArray(data?.disagreements) ? data.disagreements.length : 0;
         const subtitle =
@@ -1209,31 +1536,57 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
             seq: record.seq,
             createdAt: record.created_at,
             actor: "critic",
-            phase: 7,
+            phase: "verify",
             kind: "critic_card",
             title: "Critic review",
             subtitle,
-            artifactPhase: 7,
+            artifactPhase: "verify",
           },
-          { kind: "phase", phase: 7, sourceId: record.id },
+          { kind: "phase", phase: "verify", sourceId: record.id },
         );
       } else if (record.object_kind === "data.cleanversion") {
-        const number = typeof data?.number === "number" ? `v${data.number}` : "new version";
-        pushItem(
-          {
+        const recipe = Array.isArray(data?.recipe) ? data.recipe : [];
+        const versionNum = asNumber(data?.number);
+        const rows = asNumber(data?.rows);
+        const cols = asNumber(data?.columns);
+        const isBaselineIntake = recipe.length === 0 && (versionNum === null || versionNum <= 1);
+        if (isBaselineIntake) {
+          pushItem({
             id: record.id,
             seq: record.seq,
             createdAt: record.created_at,
             actor: "steward",
-            phase: 5,
+            phase: "intake",
             kind: "decision_note",
-            tone: "positive",
-            title: `Clean version ${number} built`,
-            detail: "Built from source and approved recipe.",
-            artifactPhase: 5,
-          },
-          { kind: "phase", phase: 5, sourceId: record.id },
-        );
+            tone: "muted",
+            title: versionNum !== null ? `Baseline version v${versionNum} ready` : "Baseline version ready",
+            detail:
+              rows !== null && cols !== null
+                ? `${new Intl.NumberFormat("en-US").format(rows)} rows × ${cols} columns · no cleaning steps yet`
+                : "Initial table from intake checks.",
+            artifactPhase: "intake",
+          });
+        } else {
+          const numberLabel = versionNum !== null ? `v${versionNum}` : "new version";
+          pushItem(
+            {
+              id: record.id,
+              seq: record.seq,
+              createdAt: record.created_at,
+              actor: "steward",
+              phase: "treat",
+              kind: "decision_note",
+              tone: "positive",
+              title: `Clean version ${numberLabel} built`,
+              detail:
+                recipe.length > 0
+                  ? `Built from source with ${recipe.length} approved ${recipe.length === 1 ? "step" : "steps"}.`
+                  : "Built from source and approved recipe.",
+              artifactPhase: "treat",
+            },
+            next.hasAgentActivity ? { kind: "phase", phase: "treat", sourceId: record.id } : undefined,
+          );
+        }
       }
       return next;
     }
@@ -1293,7 +1646,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       return next;
     }
 
-    // High-frequency or metadata-only records: consumed quietly without cluttering the rail.
+    // High-frequency or object-lifecycle metadata records: consumed quietly without cluttering the rail.
     case "usage":
     case "agent.reasoning":
     case "plan.updated":
@@ -1305,19 +1658,24 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     case "ask.clarified":
     case "ask.limitation":
     case "ask.instructor":
+    case "object.proposed":
+    case "object.approved":
+    case "object.rejected":
+    case "object.superseded":
+    case "object.withdrawn":
     case "object.stale":
     case "input.stale":
       return next;
 
     default: {
-      // Unknown future record kinds stay resilient by rendering their summary if present.
+      // Unknown future record kinds stay resilient, and NEVER masquerade as a `'You'` chat bubble.
       const summary = asString(p.summary);
       if (summary) {
         pushItem({
           id: record.id,
           seq: record.seq,
           createdAt: record.created_at,
-          actor,
+          actor: actor === "you" ? "steward" : actor,
           phase: next.currentPhase ?? undefined,
           kind: "decision_note",
           tone: "muted",
@@ -1430,6 +1788,72 @@ export function selectionsEqual(a: CanvasSelection | null, b: CanvasSelection | 
   return false;
 }
 
+function selectionMatchesTarget(manual: CanvasSelection, target: CanvasSelection): boolean {
+  if (manual.kind !== target.kind) return false;
+  if (manual.kind === "explore" && target.kind === "explore") {
+    return manual.stepId === target.stepId;
+  }
+  if (manual.kind === "phase" && target.kind === "phase") {
+    return manual.phase === target.phase && (manual.sourceId === undefined || manual.sourceId === target.sourceId);
+  }
+  return false;
+}
+
+export interface HeaderPhaseSummary {
+  currentPhase: WorkflowPhaseKey;
+  doneCount: number;
+  totalCount: number;
+  states: DerivedPhaseState[];
+}
+
+/**
+ * Single source of truth for the header phase chip (`02 Intake ●●●●●●●●● n/9 ▾`) and its popover.
+ * Derives all 9 phase states, exit conditions, and done count from `GET /data/progress`, and reconciles
+ * any temporary refetch lag using the latest `phase.entered` or live agent record phase.
+ */
+export function deriveHeaderPhaseSummary(input: {
+  progress: DataProgressResponse | null | undefined;
+  phaseEnteredKey: WorkflowPhaseKey | null;
+  timelineCurrentPhase: WorkflowPhaseKey | null;
+}): HeaderPhaseSummary {
+  const baseStates = deriveAllPhaseStatuses(input.progress);
+  const backendCurrent = defaultWorkflowPhase(input.progress);
+
+  let currentPhase: WorkflowPhaseKey = backendCurrent;
+  if (input.phaseEnteredKey) {
+    currentPhase = input.phaseEnteredKey;
+  } else if (
+    input.timelineCurrentPhase &&
+    PHASE_NUMBER_BY_KEY[input.timelineCurrentPhase] > PHASE_NUMBER_BY_KEY[backendCurrent]
+  ) {
+    const candidateState = baseStates.find((st) => st.key === input.timelineCurrentPhase);
+    if (candidateState && candidateState.status === "not_started") {
+      currentPhase = input.timelineCurrentPhase;
+    }
+  }
+
+  const states = baseStates.map((st) => {
+    const isCurrent = st.key === currentPhase;
+    if (isCurrent && st.status === "not_started") {
+      return {
+        ...st,
+        isCurrent: true,
+        status: "in_progress" as const,
+        summary: "In progress",
+      };
+    }
+    return { ...st, isCurrent };
+  });
+
+  const doneCount = states.filter((st) => st.status === "done").length;
+  return {
+    currentPhase,
+    doneCount,
+    totalCount: states.length,
+    states,
+  };
+}
+
 /** Finds the latest clickable artifact across the merged timeline (agent tool/critic card or Explore ok step). */
 export function findLatestCanvasSelection(
   mergedItems: readonly TimelineItem[],
@@ -1449,7 +1873,7 @@ export function findLatestCanvasSelection(
     if (item.kind === "approval_request" && item.artifactPhase) {
       return { kind: "phase", phase: item.artifactPhase, sourceId: item.id };
     }
-    if (item.kind === "decision_note" && item.artifactPhase) {
+    if (item.kind === "decision_note" && item.artifactPhase && item.actor !== "steward") {
       return { kind: "phase", phase: item.artifactPhase, sourceId: item.id };
     }
   }
@@ -1457,31 +1881,34 @@ export function findLatestCanvasSelection(
 }
 
 /**
- * Resolves what the left canvas displays and whether the "Follow the agent" button should appear.
- * By default (`following === true`), the canvas follows the latest artifact; picking an older card
- * or jumping via the phase popover detaches until the user clicks "Follow the agent".
+ * Resolves what the left canvas displays and whether the bottom "Follow the agent" bar should appear.
+ * Shows "Follow the agent" ONLY when there is a newer agent artifact than the one being viewed AND
+ * the agent is currently working or produced that artifact after the user detached.
  */
 export function computeFollowState(input: {
   following: boolean;
   manualSelection: CanvasSelection | null;
   latestSelection: CanvasSelection;
+  latestAgentArtifact: AgentArtifactPointer | null;
+  detachedAtSeq: number | null;
+  agentWorking: boolean;
 }): { effective: CanvasSelection; showFollowButton: boolean } {
   if (input.following || !input.manualSelection) {
     return { effective: input.latestSelection, showFollowButton: false };
   }
-  const matchesLatest =
-    input.manualSelection.kind === input.latestSelection.kind &&
-    (input.manualSelection.kind === "explore" && input.latestSelection.kind === "explore"
-      ? input.manualSelection.stepId === input.latestSelection.stepId
-      : input.manualSelection.kind === "phase" &&
-        input.latestSelection.kind === "phase" &&
-        input.manualSelection.phase === input.latestSelection.phase &&
-        (input.manualSelection.sourceId === undefined ||
-          input.manualSelection.sourceId === input.latestSelection.sourceId));
+
+  const target = input.latestAgentArtifact;
+  if (!target) {
+    return { effective: input.manualSelection, showFollowButton: false };
+  }
+
+  const alreadyViewingLatestAgent = selectionMatchesTarget(input.manualSelection, target.selection);
+  const producedAfterSelection = input.detachedAtSeq !== null && target.seq > input.detachedAtSeq;
+  const showFollowButton = !alreadyViewingLatestAgent && (input.agentWorking || producedAfterSelection);
 
   return {
     effective: input.manualSelection,
-    showFollowButton: !matchesLatest,
+    showFollowButton,
   };
 }
 
@@ -1497,12 +1924,6 @@ export function deriveUnifiedStudioStatus(input: {
   if (input.broken) {
     return { kind: "needs_you", label: "Needs you", pulse: true };
   }
-  if (input.phase === "empty") {
-    return { kind: "no_data", label: "No data", pulse: false };
-  }
-  if (input.phase === "checking") {
-    return { kind: "checking", label: "Checking", pulse: true };
-  }
   if (input.hasPendingApproval || input.turnStatus === "waiting_approval") {
     return { kind: "needs_you", label: "Needs you", pulse: true };
   }
@@ -1511,6 +1932,12 @@ export function deriveUnifiedStudioStatus(input: {
   }
   if (input.turnStatus === "working" || input.exploreWorking) {
     return { kind: "working", label: "Agent working", pulse: true };
+  }
+  if (input.phase === "checking") {
+    return { kind: "checking", label: "Checking", pulse: true };
+  }
+  if (input.phase === "empty") {
+    return { kind: "no_data", label: "No data", pulse: false };
   }
   if (input.turnStatus === "paused" || input.turnStatus === "cancelled" || input.turnStatus === "failed") {
     return { kind: "paused", label: "Paused", pulse: false };
@@ -1534,11 +1961,6 @@ export function deriveUnifiedComposerReason(input: {
   agentModelUnavailable: boolean;
   formulatorUnavailable: boolean;
 }): ComposerReason | null {
-  if (input.phase === "empty") {
-    return input.canWrite
-      ? { text: "Add data first.", tone: "muted" }
-      : { text: "No data yet. You have read-only access.", tone: "muted" };
-  }
   if (input.phase === "checking") {
     return { text: "Checks are running · opens in a moment.", tone: "working" };
   }
@@ -1547,6 +1969,9 @@ export function deriveUnifiedComposerReason(input: {
   }
   if (!input.canWrite) {
     return { text: "You have read-only access.", tone: "muted" };
+  }
+  if (input.target === "explore" && input.phase === "empty") {
+    return { text: "Add data first.", tone: "muted" };
   }
   if (input.target === "agent") {
     if (input.hasPendingApproval) {

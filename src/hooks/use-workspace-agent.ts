@@ -62,6 +62,7 @@ function writeStoredSession(workspaceId: string, session: StoredSession | null):
 }
 
 const MUTATING_RECORD_KINDS = new Set([
+  "job.finished",
   "tool.finished",
   "object.committed",
   "seal.decided",

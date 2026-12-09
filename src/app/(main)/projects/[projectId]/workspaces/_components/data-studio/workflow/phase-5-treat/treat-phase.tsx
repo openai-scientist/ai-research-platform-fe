@@ -169,7 +169,7 @@ export function TreatPhase({
       );
       setPhaseSummary("");
       await invalidateDswWorkspace(queryClient, projectId, workspace.id);
-      onSelectPhase(6);
+      onSelectPhase("explore");
     } catch (error) {
       setPhaseError(describeTreatError(error, { area: "phase", projectId, datasetId }));
     } finally {
@@ -186,7 +186,7 @@ export function TreatPhase({
             Treatment steps are proposed against a checked data version. Run the checks in Intake first.
           </EmptyDescription>
         </EmptyHeader>
-        <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase(1)}>
+        <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase("intake")}>
           Go to Intake
         </Button>
       </Empty>
@@ -236,7 +236,7 @@ export function TreatPhase({
                   Diagnose to start.
                 </EmptyDescription>
               </EmptyHeader>
-              <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase(4)}>
+              <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase("diagnose")}>
                 Go to Diagnose
               </Button>
             </Empty>

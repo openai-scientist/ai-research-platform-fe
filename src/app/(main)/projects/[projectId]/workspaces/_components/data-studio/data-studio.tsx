@@ -60,15 +60,16 @@ import {
   type CanvasSelection,
   type ComposerTarget,
   computeFollowState,
+  deriveHeaderPhaseSummary,
   deriveUnifiedComposerReason,
   deriveUnifiedStudioStatus,
   findLatestCanvasSelection,
   mergeTimelineWithExplore,
 } from "./timeline-reducer";
-import { deriveAllPhaseStatuses, PHASE_META_BY_NUMBER, parseWorkflowPhase } from "./workflow/phase-status";
+import { PHASE_META_BY_KEY, parseWorkflowPhase } from "./workflow/phase-status";
 import { PHASE_COMPONENTS } from "./workflow/phases";
 import { WorkflowSceneHeader } from "./workflow/scene-header";
-import type { WorkflowPhaseNumber } from "./workflow/types";
+import type { WorkflowPhaseKey } from "./workflow/types";
 import { type PendingExploreAsk, WorkspaceTimeline } from "./workspace-timeline";
 
 const CHECK_ITEMS: { key: string; title: string }[] = [
@@ -78,26 +79,17 @@ const CHECK_ITEMS: { key: string; title: string }[] = [
   { key: "duplicates", title: "Duplicate rows" },
 ];
 
-const EMPTY_SOURCES: { key: AddDataTab; tag: string; title: string; text: string }[] = [
-  {
-    key: "library",
-    tag: "DS",
-    title: "Project datasets",
-    text: "Use a dataset already in this project.",
-  },
-  {
-    key: "upload",
-    tag: "UP",
-    title: "Upload a file",
-    text: "CSV or Excel; saved to the project too.",
-  },
-  {
-    key: "connection",
-    tag: "DB",
-    title: "From a connection",
-    text: "Google Sheets, BigQuery, PostgreSQL, MySQL.",
-  },
-];
+const EMPTY_PROGRESS_FALLBACK = {
+  phases: [],
+  critique: null,
+  critique_limitations: [],
+  constraints: [],
+  readiness: null,
+  verification: null,
+  label: null,
+  coverage: null,
+  clean_version: null,
+};
 
 export function DataStudioSkeleton() {
   return (
@@ -249,6 +241,7 @@ export function DataStudio({
   const [manualSelection, setManualSelection] = useState<CanvasSelection | null>(() =>
     urlPhase ? { kind: "phase", phase: urlPhase } : null,
   );
+  const [detachedAtSeq, setDetachedAtSeq] = useState<number | null>(null);
 
   const mergedTimelineItems = useMemo(
     () => mergeTimelineWithExplore(agent.timeline.items, allExploreSteps),
@@ -258,11 +251,6 @@ export function DataStudio({
   const latestSelection = useMemo(
     () => findLatestCanvasSelection(mergedTimelineItems, dswProgress.data),
     [dswProgress.data, mergedTimelineItems],
-  );
-
-  const { effective: effectiveSelection, showFollowButton } = useMemo(
-    () => computeFollowState({ following, manualSelection, latestSelection }),
-    [following, latestSelection, manualSelection],
   );
 
   const isChecking = checkingSelection !== null;
@@ -280,10 +268,33 @@ export function DataStudio({
   );
   const studioPhase = deriveStudioPhase({ checked, checking: isChecking, broken });
 
-  const phaseStates = useMemo(() => deriveAllPhaseStatuses(dswProgress.data), [dswProgress.data]);
-  const allPhasesDone = phaseStates.length === 8 && phaseStates.every((st) => st.status === "done");
+  const headerPhaseSummary = useMemo(
+    () =>
+      deriveHeaderPhaseSummary({
+        progress: dswProgress.data,
+        phaseEnteredKey: agent.timeline.phaseEnteredKey,
+        timelineCurrentPhase: agent.timeline.currentPhase,
+      }),
+    [agent.timeline.currentPhase, agent.timeline.phaseEnteredKey, dswProgress.data],
+  );
+  const phaseStates = headerPhaseSummary.states;
+  const allPhasesDone =
+    headerPhaseSummary.totalCount > 0 && headerPhaseSummary.doneCount === headerPhaseSummary.totalCount;
   const hasPendingApproval = agent.timeline.pendingCallIds.length > 0;
   const turnRunning = agent.timeline.turnStatus === "working" || agent.timeline.turnStatus === "starting";
+
+  const { effective: effectiveSelection, showFollowButton } = useMemo(
+    () =>
+      computeFollowState({
+        following,
+        manualSelection,
+        latestSelection,
+        latestAgentArtifact: agent.timeline.latestAgentArtifact,
+        detachedAtSeq,
+        agentWorking: turnRunning,
+      }),
+    [agent.timeline.latestAgentArtifact, detachedAtSeq, following, latestSelection, manualSelection, turnRunning],
+  );
 
   const status = deriveUnifiedStudioStatus({
     phase: studioPhase,
@@ -315,25 +326,34 @@ export function DataStudio({
     setAddDataDialog({ open: true, tab });
   }, []);
 
-  const handleSelectPhase = useCallback((phaseNumber: WorkflowPhaseNumber, sourceId?: string) => {
-    setManualSelection({ kind: "phase", phase: phaseNumber, sourceId });
-    setFollowing(false);
-    setMobilePane("canvas");
-  }, []);
+  const handleSelectPhase = useCallback(
+    (phaseKey: WorkflowPhaseKey, sourceId?: string) => {
+      setManualSelection({ kind: "phase", phase: phaseKey, sourceId });
+      setFollowing(false);
+      setDetachedAtSeq(agent.timeline.lastSeq);
+      setMobilePane("canvas");
+    },
+    [agent.timeline.lastSeq],
+  );
 
-  const handleSelectExploreStep = useCallback((step: DataStep) => {
-    if (!canFollowUpStep(step)) return;
-    setManualSelection({ kind: "explore", stepId: step.id, threadId: step.thread_id });
-    setFollowing(false);
-    setFollowUpStepId(step.id);
-    setFollowUpsHidden(false);
-    setActiveThreadId(step.thread_id);
-    setMobilePane("canvas");
-  }, []);
+  const handleSelectExploreStep = useCallback(
+    (step: DataStep) => {
+      if (!canFollowUpStep(step)) return;
+      setManualSelection({ kind: "explore", stepId: step.id, threadId: step.thread_id });
+      setFollowing(false);
+      setDetachedAtSeq(agent.timeline.lastSeq);
+      setFollowUpStepId(step.id);
+      setFollowUpsHidden(false);
+      setActiveThreadId(step.thread_id);
+      setMobilePane("canvas");
+    },
+    [agent.timeline.lastSeq],
+  );
 
   const handleFollowAgent = useCallback(() => {
     setFollowing(true);
     setManualSelection(null);
+    setDetachedAtSeq(null);
   }, []);
 
   const runChecksForSelection = async (selection: LoadWorkspaceSelection) => {
@@ -424,6 +444,7 @@ export function DataStudio({
         setFollowUpsHidden(false);
         setManualSelection({ kind: "explore", stepId: step.id, threadId: step.thread_id });
         setFollowing(false);
+        setDetachedAtSeq(agent.timeline.lastSeq);
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -499,12 +520,19 @@ export function DataStudio({
   }
 
   const checksFinished = checkingJob?.status === "finished";
-  const activePhaseNumber: WorkflowPhaseNumber =
-    effectiveSelection.kind === "phase" ? effectiveSelection.phase : (agent.timeline.currentPhase ?? 1);
-  const selectedPhaseMeta = PHASE_META_BY_NUMBER[activePhaseNumber];
-  const selectedPhaseState = phaseStates[activePhaseNumber - 1];
-  const selectedPhaseItem = dswProgress.data?.phases.find((item) => item.key === selectedPhaseMeta.key) ?? null;
-  const PhaseComponent = PHASE_COMPONENTS[activePhaseNumber];
+  const viewingPhaseKey: WorkflowPhaseKey | null =
+    effectiveSelection.kind === "phase" ? effectiveSelection.phase : null;
+  const activePhaseKey: WorkflowPhaseKey =
+    studioPhase === "empty" ? "choose" : (viewingPhaseKey ?? headerPhaseSummary.currentPhase);
+  const selectedPhaseMeta = PHASE_META_BY_KEY[activePhaseKey];
+  const selectedPhaseState = phaseStates.find((st) => st.key === activePhaseKey) ?? phaseStates[0];
+  const selectedPhaseItem = dswProgress.data?.phases.find((item) => item.key === activePhaseKey) ?? null;
+  const PhaseComponent = PHASE_COMPONENTS[activePhaseKey];
+  const fallbackEmptyProgress = dswProgress.data ?? EMPTY_PROGRESS_FALLBACK;
+  const latestAgentPhaseMeta =
+    agent.timeline.latestAgentArtifact?.selection.kind === "phase"
+      ? PHASE_META_BY_KEY[agent.timeline.latestAgentArtifact.selection.phase]
+      : null;
 
   const selectedExploreStep =
     effectiveSelection.kind === "explore" ? (exploreStepById.get(effectiveSelection.stepId) ?? null) : null;
@@ -554,9 +582,11 @@ export function DataStudio({
         projectId={projectId}
         workspace={workspace}
         workspaces={workspaces}
-        activePhase={studioPhase === "ready" && !broken ? activePhaseNumber : undefined}
-        phaseStates={studioPhase === "ready" && !broken ? phaseStates : undefined}
-        onSelectPhase={(phaseNumber) => handleSelectPhase(phaseNumber)}
+        currentPhase={!broken ? headerPhaseSummary.currentPhase : undefined}
+        viewingPhase={!broken ? viewingPhaseKey : undefined}
+        phaseStates={!broken ? phaseStates : undefined}
+        doneCount={headerPhaseSummary.doneCount}
+        onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
         status={status}
         turnRunning={turnRunning}
         stoppingTurn={agent.busyAction}
@@ -619,39 +649,41 @@ export function DataStudio({
             mobilePane === "canvas" ? "flex" : "hidden lg:flex",
           )}
         >
-          {/* EMPTY */}
+          {/* EMPTY: Phase 01 Choose (direct Add data flow + agent catalogue search path) */}
           {studioPhase === "empty" && (
-            <div className="flex flex-1 flex-col items-center justify-center gap-5 overflow-y-auto px-6 py-8">
-              {checksError && (
-                <div className="w-full max-w-xl">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-5 px-4 py-5 pb-12 sm:px-6">
+                {checksError && (
                   <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
-                </div>
-              )}
-
-              <div className="flex max-w-md flex-col gap-1.5 text-center">
-                <h1 className="font-semibold text-foreground text-xl tracking-tight">Load data to begin</h1>
-                <p className="text-muted-foreground text-sm leading-relaxed">
-                  Pick one table for this workspace. Once checked, start the data agent to work through all 8 phases or
-                  explore directly.
-                </p>
-              </div>
-
-              <div className="grid w-full max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
-                {EMPTY_SOURCES.map((source) => (
-                  <button
-                    key={source.key}
-                    type="button"
-                    disabled={!canWrite}
-                    onClick={() => openAddData(source.key)}
-                    className="flex flex-col items-start gap-2 rounded-xl bg-card p-4 text-left shadow-2xs ring-1 ring-foreground/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 enabled:cursor-pointer enabled:hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    <span className="grid size-8 place-items-center rounded-lg bg-muted font-mono font-semibold text-[11px] text-muted-foreground">
-                      {source.tag}
-                    </span>
-                    <b className="font-semibold text-foreground text-sm">{source.title}</b>
-                    <span className="text-muted-foreground text-xs leading-relaxed">{source.text}</span>
-                  </button>
-                ))}
+                )}
+                <WorkflowSceneHeader
+                  meta={selectedPhaseMeta}
+                  state={selectedPhaseState}
+                  goalOverride={selectedPhaseItem?.goal}
+                />
+                <PhaseComponent
+                  project={project}
+                  workspace={workspace}
+                  canWrite={canWrite}
+                  progress={fallbackEmptyProgress}
+                  phaseItem={selectedPhaseItem}
+                  phaseState={selectedPhaseState}
+                  handoff={dswHandoff.data}
+                  handoffLoading={dswHandoff.isPending}
+                  datasetInfo={resolvedDatasetInfo}
+                  datasetInfoLoading={false}
+                  schema={schemaQuery.data}
+                  schemaLoading={false}
+                  onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
+                  onOpenAddData={openAddData}
+                  onOpenSeal={() => setSealOpen(true)}
+                  onRunChecks={runChecksForSelection}
+                  checkingJob={checkingJob}
+                  isChecking={isChecking}
+                  chooseArtifacts={agent.timeline.chooseArtifacts}
+                  onAskAgent={(prompt) => void agent.sendText(prompt)}
+                  agentBusy={turnRunning || agent.busyAction}
+                />
               </div>
             </div>
           )}
@@ -771,7 +803,7 @@ export function DataStudio({
                       <div className="min-w-0">
                         <p className="font-semibold text-foreground text-sm">Ready to run the data stage</p>
                         <p className="text-muted-foreground text-xs">
-                          Start the data agent to work through phases 01–08 and ask whenever a decision is yours.
+                          Start the data agent to work through all 9 phases and ask whenever a decision is yours.
                         </p>
                       </div>
                     </div>
@@ -814,12 +846,15 @@ export function DataStudio({
                       datasetInfoLoading={!checkingSelection && (handoff.isPending || datasetInfo.isPending)}
                       schema={schemaQuery.data}
                       schemaLoading={checked && (handoff.isPending || schemaQuery.isPending)}
-                      onSelectPhase={(phaseNumber) => handleSelectPhase(phaseNumber)}
+                      onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
                       onOpenAddData={openAddData}
                       onOpenSeal={() => setSealOpen(true)}
                       onRunChecks={runChecksForSelection}
                       checkingJob={checkingJob}
                       isChecking={isChecking}
+                      chooseArtifacts={agent.timeline.chooseArtifacts}
+                      onAskAgent={(prompt) => void agent.sendText(prompt)}
+                      agentBusy={turnRunning || agent.busyAction}
                     />
                   </>
                 ) : null}
@@ -827,17 +862,22 @@ export function DataStudio({
             </div>
           )}
 
-          {/* Floating "Follow the agent" pill when looking at an older artifact/phase */}
+          {/* Docked bottom "Follow the agent" bar — never floats over tables or content mid-page */}
           {studioPhase === "ready" && !broken && showFollowButton && (
-            <div className="pointer-events-none absolute right-0 bottom-4 left-0 z-20 flex justify-center">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-background/95 px-4 py-2 backdrop-blur">
+              <span className="min-w-0 truncate text-muted-foreground text-xs">
+                {latestAgentPhaseMeta
+                  ? `Data agent is on ${String(latestAgentPhaseMeta.number).padStart(2, "0")} ${latestAgentPhaseMeta.title}`
+                  : "Newer agent activity is available"}
+              </span>
               <Button
                 type="button"
-                size="sm"
-                variant="outline"
+                size="xs"
+                variant="secondary"
                 onClick={handleFollowAgent}
-                className="pointer-events-auto h-8 rounded-full bg-background/95 px-3.5 text-xs shadow-md backdrop-blur"
+                className="h-7 shrink-0 whitespace-nowrap rounded-full px-3 text-xs"
               >
-                <ArrowDown data-icon="inline-start" className="size-3.5" />
+                <ArrowDown data-icon="inline-start" className="size-3" />
                 Follow the agent
               </Button>
             </div>

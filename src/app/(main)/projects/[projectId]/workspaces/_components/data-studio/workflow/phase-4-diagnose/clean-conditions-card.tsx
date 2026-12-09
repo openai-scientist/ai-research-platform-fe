@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Progress } from "@/components/ui/progress";
 import type { DataProgressResponse } from "@/lib/api/services/dsw";
 
-import type { WorkflowPhaseNumber } from "../types";
+import type { WorkflowPhaseKey } from "../types";
 import type { CleanConditionItem, CleanConditionStatus } from "./diagnose-model";
 
 const CONDITION_BADGE: Record<CleanConditionStatus, { label: string; className: string }> = {
@@ -21,7 +21,7 @@ const CONDITION_BADGE: Record<CleanConditionStatus, { label: string; className: 
     className: "border-amber-600/35 bg-amber-500/15 text-amber-900 dark:text-amber-200",
   },
   pending_verify: {
-    label: "Phase 7",
+    label: "Verify",
     className: "text-muted-foreground",
   },
 };
@@ -45,7 +45,7 @@ export function CleanConditionsCard({
 }: {
   conditions: CleanConditionItem[];
   progress: DataProgressResponse;
-  onSelectPhase: (phase: WorkflowPhaseNumber) => void;
+  onSelectPhase: (phase: WorkflowPhaseKey) => void;
 }) {
   const metCount = conditions.filter((c) => c.status === "met").length;
   const percent = Math.round((metCount / conditions.length) * 100);
@@ -81,12 +81,12 @@ export function CleanConditionsCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button type="button" variant="outline" size="xs" onClick={() => onSelectPhase(5)}>
-            Treat (Phase 5)
+          <Button type="button" variant="outline" size="xs" onClick={() => onSelectPhase("treat")}>
+            Treat
             <ArrowRight data-icon="inline-end" />
           </Button>
-          <Button type="button" variant="outline" size="xs" onClick={() => onSelectPhase(7)}>
-            Verify (Phase 7)
+          <Button type="button" variant="outline" size="xs" onClick={() => onSelectPhase("verify")}>
+            Verify
             <ArrowRight data-icon="inline-end" />
           </Button>
         </div>

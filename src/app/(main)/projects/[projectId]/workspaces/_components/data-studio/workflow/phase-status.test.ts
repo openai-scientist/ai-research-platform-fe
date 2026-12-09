@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import type { DataProgressResponse, ProgressPhaseItem } from "@/lib/api/services/dsw";
 
-import { defaultWorkflowPhase, deriveAllPhaseStatuses, derivePhaseStatus } from "./phase-status";
+import {
+  defaultWorkflowPhase,
+  deriveAllPhaseStatuses,
+  derivePhaseStatus,
+  parseWorkflowPhase,
+  TOTAL_WORKFLOW_PHASES,
+} from "./phase-status";
 
 function makeProgress(
   overrides: Partial<DataProgressResponse> = {},
@@ -13,7 +19,7 @@ function makeProgress(
       phase: 0,
       key: "choose",
       name: "Chọn dữ liệu",
-      goal: "Choose the dataset version.",
+      goal: "Choose the dataset version this Workspace studies.",
       state: "done",
       current: false,
       exit: [{ key: "data_version", text: "a data version is chosen", met: true }],
@@ -23,22 +29,22 @@ function makeProgress(
       phase: 1,
       key: "intake",
       name: "Tiếp nhận",
-      goal: "Take the data in and decide seal.",
+      goal: "Take the data in as it is and decide what to seal for confirmation.",
       state: "in_progress",
       current: true,
-      exit: [{ key: "seal_decided", text: "the seal is decided", met: false }],
+      exit: [{ key: "seal_decided", text: "the seal is decided (rows sealed, or no seal by choice)", met: false }],
       sealed: false,
     },
     {
       phase: 2,
       key: "understand",
       name: "Hiểu",
-      goal: "Know what each column means.",
+      goal: "Know what each column means, where the data came from and what the outcome is.",
       state: "in_progress",
       current: false,
       exit: [
-        { key: "columns_read", text: "columns read", met: true },
-        { key: "outcome_named", text: "outcome named", met: false },
+        { key: "columns_read", text: "the columns of the data version are read", met: true },
+        { key: "outcome_named", text: "the outcome is named", met: false },
       ],
       columns: 8,
       outcome: null,
@@ -47,20 +53,20 @@ function makeProgress(
       phase: 3,
       key: "survey",
       name: "Khảo sát",
-      goal: "Run checks.",
+      goal: "Run the checks over the whole table and see what they find.",
       state: "done",
       current: false,
-      exit: [{ key: "findings", text: "findings present", met: true }],
+      exit: [{ key: "findings", text: "the checks ran and gave findings", met: true }],
       findings: 19,
     },
     {
       phase: 4,
       key: "diagnose",
       name: "Chẩn đoán",
-      goal: "Classify problems.",
+      goal: "Classify every problem the checks found: an error, a signal or unknown.",
       state: "in_progress",
       current: false,
-      exit: [{ key: "classified", text: "all classified", met: false }],
+      exit: [{ key: "classified", text: "every problem finding is classified, none left unknown", met: false }],
       problems: 4,
       unclassified: 3,
       coverage_card: true,
@@ -69,12 +75,12 @@ function makeProgress(
       phase: 5,
       key: "treat",
       name: "Xử lý",
-      goal: "Decide cleaning steps.",
+      goal: "Decide the cleaning steps, each with its reason and approval.",
       state: "not_started",
       current: false,
       exit: [
-        { key: "steps", text: "steps proposed", met: false },
-        { key: "none_pending", text: "no step waits", met: true },
+        { key: "steps", text: "the cleaning steps are proposed", met: false },
+        { key: "none_pending", text: "no step waits for a decision", met: true },
       ],
       steps: 0,
       pending: 0,
@@ -84,10 +90,10 @@ function makeProgress(
       phase: 6,
       key: "explore",
       name: "Khám phá",
-      goal: "Explore with prediction.",
+      goal: "Look at the outcome only after stating what you expect to see.",
       state: "not_started",
       current: false,
-      exit: [{ key: "outcome_looked", text: "outcome looked", met: false }],
+      exit: [{ key: "outcome_looked", text: "the outcome was looked at after a prediction", met: false }],
       predictions: 0,
       outcome_looks: 0,
     },
@@ -95,12 +101,12 @@ function makeProgress(
       phase: 7,
       key: "verify",
       name: "Kiểm chứng",
-      goal: "Verify clean version.",
+      goal: "Rebuild the clean version, verify it and have it critiqued independently.",
       state: "not_started",
       current: false,
       exit: [
-        { key: "verified_clean", text: "verified clean", met: false },
-        { key: "critique", text: "critique done", met: false },
+        { key: "verified_clean", text: "a clean version passed the verification", met: false },
+        { key: "critique", text: "the independent critique is done, or no independent model is set", met: false },
       ],
       verifications: 0,
       critique: null,
@@ -109,10 +115,10 @@ function makeProgress(
       phase: 8,
       key: "handoff",
       name: "Bàn giao",
-      goal: "Publish clean version.",
+      goal: "Hand the clean version, its constraints and its limits to the next stage.",
       state: "not_started",
       current: false,
-      exit: [{ key: "published", text: "published", met: false }],
+      exit: [{ key: "published", text: "a version made from this recipe is published", met: false }],
       views: 0,
       answers: 0,
       open: 0,
@@ -134,19 +140,45 @@ function makeProgress(
   };
 }
 
-describe("derivePhaseStatus", () => {
-  it("flags intake as needs_you and explore as blocked_by_seal when checked but unsealed", () => {
+describe("derivePhaseStatus (9 backend phases)", () => {
+  it("maps choose as phase 01 done once a dataset version is chosen and exposes unmet exit conditions", () => {
     const progress = makeProgress();
-    const intake = derivePhaseStatus(progress, 1);
-    const explore = derivePhaseStatus(progress, 6);
+    const choose = derivePhaseStatus(progress, "choose");
+    const intake = derivePhaseStatus(progress, "intake");
+    const understand = derivePhaseStatus(progress, "understand");
+    const explore = derivePhaseStatus(progress, "explore");
 
-    expect(intake.status).toBe("needs_you");
-    expect(intake.needsYou).toBe(true);
-    expect(intake.summary).toBe("Seal decision needed");
+    expect(choose).toMatchObject({
+      phase: 1,
+      key: "choose",
+      title: "Choose",
+      status: "done",
+      unmetExits: [],
+    });
 
-    expect(explore.status).toBe("blocked_by_seal");
-    expect(explore.needsYou).toBe(false);
-    expect(explore.summary).toBe("Blocked by seal");
+    expect(intake).toMatchObject({
+      phase: 2,
+      key: "intake",
+      status: "needs_you",
+      needsYou: true,
+      summary: "Seal decision needed",
+      unmetExits: ["the seal is decided (rows sealed, or no seal by choice)"],
+    });
+
+    expect(understand).toMatchObject({
+      phase: 3,
+      key: "understand",
+      status: "needs_you",
+      unmetExits: ["the outcome is named"],
+    });
+
+    expect(explore).toMatchObject({
+      phase: 7,
+      key: "explore",
+      status: "blocked_by_seal",
+      needsYou: false,
+      summary: "Blocked by seal",
+    });
   });
 
   it("distinguishes sealed confirmation rows from exploratory-only no-seal decisions", () => {
@@ -160,13 +192,14 @@ describe("derivePhaseStatus", () => {
         },
       },
     );
-    expect(derivePhaseStatus(sealedProgress, 1)).toMatchObject({
+    expect(derivePhaseStatus(sealedProgress, "intake")).toMatchObject({
       status: "done",
       needsYou: false,
       summary: "Confirmation rows sealed",
       progressPercent: 100,
+      unmetExits: [],
     });
-    expect(derivePhaseStatus(sealedProgress, 6).status).toBe("not_started");
+    expect(derivePhaseStatus(sealedProgress, "explore").status).toBe("not_started");
 
     const exploratoryProgress = makeProgress(
       {
@@ -189,7 +222,7 @@ describe("derivePhaseStatus", () => {
         },
       },
     );
-    expect(derivePhaseStatus(exploratoryProgress, 1).summary).toBe("Exploratory · no seal");
+    expect(derivePhaseStatus(exploratoryProgress, "intake").summary).toBe("Exploratory · no seal");
   });
 
   it("flags understand, diagnose, treat, verify (stale critique), and handoff (open timing questions) as needs_you", () => {
@@ -202,23 +235,23 @@ describe("derivePhaseStatus", () => {
       },
     );
 
-    expect(derivePhaseStatus(progress, 2)).toMatchObject({ status: "needs_you", needsYou: true });
-    expect(derivePhaseStatus(progress, 4)).toMatchObject({
+    expect(derivePhaseStatus(progress, "understand")).toMatchObject({ status: "needs_you", needsYou: true });
+    expect(derivePhaseStatus(progress, "diagnose")).toMatchObject({
       status: "needs_you",
       needsYou: true,
       summary: "3 of 4 unclassified",
     });
-    expect(derivePhaseStatus(progress, 5)).toMatchObject({
+    expect(derivePhaseStatus(progress, "treat")).toMatchObject({
       status: "needs_you",
       needsYou: true,
       summary: "2 steps awaiting review",
     });
-    expect(derivePhaseStatus(progress, 7)).toMatchObject({
+    expect(derivePhaseStatus(progress, "verify")).toMatchObject({
       status: "needs_you",
       needsYou: true,
       summary: "Critique stale · re-verify",
     });
-    expect(derivePhaseStatus(progress, 8)).toMatchObject({
+    expect(derivePhaseStatus(progress, "handoff")).toMatchObject({
       status: "needs_you",
       needsYou: true,
       summary: "4 timing questions open",
@@ -230,7 +263,7 @@ describe("derivePhaseStatus", () => {
       { critique: "running" },
       { verify: { state: "in_progress", verifications: 1, critique: "running" } },
     );
-    expect(derivePhaseStatus(running, 7)).toMatchObject({
+    expect(derivePhaseStatus(running, "verify")).toMatchObject({
       status: "in_progress",
       needsYou: false,
       summary: "Independent critique running",
@@ -250,27 +283,61 @@ describe("derivePhaseStatus", () => {
         },
       },
     );
-    expect(derivePhaseStatus(done, 7)).toMatchObject({
+    expect(derivePhaseStatus(done, "verify")).toMatchObject({
       status: "done",
       summary: "Verified clean",
       progressPercent: 100,
     });
   });
 
-  it("handles unloaded workspaces cleanly and returns all 8 phases in order", () => {
-    const empty = makeProgress({ clean_version: null });
+  it("handles unloaded workspaces cleanly and returns all 9 phases in backend order", () => {
+    const empty = makeProgress(
+      { clean_version: null },
+      {
+        choose: {
+          state: "in_progress",
+          current: true,
+          data_version: undefined,
+          exit: [{ key: "data_version", text: "a data version is chosen", met: false }],
+        },
+        intake: { state: "not_started", current: false },
+      },
+    );
     const all = deriveAllPhaseStatuses(empty);
-    expect(all).toHaveLength(8);
-    expect(all[0]).toMatchObject({ phase: 1, status: "not_started", summary: "Load data to begin" });
-    expect(all[1]).toMatchObject({ phase: 2, status: "not_started" });
+    expect(all).toHaveLength(TOTAL_WORKFLOW_PHASES);
+    expect(all.map((s) => s.key)).toEqual([
+      "choose",
+      "intake",
+      "understand",
+      "survey",
+      "diagnose",
+      "treat",
+      "explore",
+      "verify",
+      "handoff",
+    ]);
+    expect(all[0]).toMatchObject({
+      phase: 1,
+      key: "choose",
+      status: "needs_you",
+      unmetExits: ["a data version is chosen"],
+    });
+    expect(all[1]).toMatchObject({ phase: 2, key: "intake", status: "not_started" });
   });
 
-  it("picks the backend current phase for defaultWorkflowPhase, falling back to 1 when choose is current", () => {
+  it("picks the backend current phase across all 9 keys and parses ?phase= values", () => {
     const atUnderstand = makeProgress({}, { intake: { current: false }, understand: { current: true } });
-    expect(defaultWorkflowPhase(atUnderstand)).toBe(2);
+    expect(defaultWorkflowPhase(atUnderstand)).toBe("understand");
 
-    const atChoose = makeProgress({}, { choose: { current: true }, intake: { current: false } });
-    expect(defaultWorkflowPhase(atChoose)).toBe(1);
-    expect(defaultWorkflowPhase(undefined)).toBe(1);
+    const atChoose = makeProgress({ clean_version: null }, { choose: { current: true }, intake: { current: false } });
+    expect(defaultWorkflowPhase(atChoose)).toBe("choose");
+    expect(defaultWorkflowPhase(undefined)).toBe("choose");
+
+    expect(parseWorkflowPhase("choose")).toBe("choose");
+    expect(parseWorkflowPhase("1")).toBe("choose");
+    expect(parseWorkflowPhase("2")).toBe("intake");
+    expect(parseWorkflowPhase("9")).toBe("handoff");
+    expect(parseWorkflowPhase("verify")).toBe("verify");
+    expect(parseWorkflowPhase("invalid")).toBeNull();
   });
 });

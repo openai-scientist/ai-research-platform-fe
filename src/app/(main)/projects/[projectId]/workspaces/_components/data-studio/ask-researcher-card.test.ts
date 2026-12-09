@@ -12,7 +12,7 @@ const baseAsk: AskQuestionItem = {
   seq: 5,
   createdAt: "2026-12-09T10:00:00Z",
   actor: "agent",
-  phase: 2,
+  phase: "understand",
   kind: "ask_question",
   callId: "q1",
   question: "What do the transmission codes A and M mean?",
@@ -38,7 +38,7 @@ const baseApproval: ApprovalRequestItem = {
   seq: 12,
   createdAt: "2026-12-09T10:05:00Z",
   actor: "agent",
-  phase: 5,
+  phase: "treat",
   kind: "approval_request",
   callId: "c-approve",
   tool: "data_approve_step",
@@ -55,7 +55,7 @@ const baseApproval: ApprovalRequestItem = {
   },
   doneList: [],
   nextTitle: null,
-  artifactPhase: 5,
+  artifactPhase: "treat",
   state: "open",
 };
 

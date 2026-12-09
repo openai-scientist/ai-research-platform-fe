@@ -196,7 +196,7 @@ export function DiagnosePhase({
                   Load dataset
                 </Button>
               )}
-              <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase(1)}>
+              <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase("intake")}>
                 Go to Intake
               </Button>
             </div>
@@ -247,7 +247,7 @@ export function DiagnosePhase({
               {checksJob.isRunning ? "Running checks…" : "Run checks again"}
             </Button>
           )}
-          <Button type="button" size="sm" variant="secondary" onClick={() => onSelectPhase(5)}>
+          <Button type="button" size="sm" variant="secondary" onClick={() => onSelectPhase("treat")}>
             Treat errors
             <ArrowRight data-icon="inline-end" />
           </Button>

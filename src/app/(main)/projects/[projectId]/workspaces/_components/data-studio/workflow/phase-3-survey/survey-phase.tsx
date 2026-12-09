@@ -360,7 +360,7 @@ export function SurveyPhase({
                   Load dataset
                 </Button>
               )}
-              <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase(1)}>
+              <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase("intake")}>
                 Go to Intake
               </Button>
             </div>
@@ -399,7 +399,7 @@ export function SurveyPhase({
               {checksJob.isRunning ? "Running checks…" : "Run checks again"}
             </Button>
           )}
-          <Button type="button" size="sm" variant="secondary" onClick={() => onSelectPhase(4)}>
+          <Button type="button" size="sm" variant="secondary" onClick={() => onSelectPhase("diagnose")}>
             Diagnose findings
             <ArrowRight data-icon="inline-end" />
           </Button>

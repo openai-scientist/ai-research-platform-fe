@@ -158,7 +158,7 @@ export function VerifyPhase({
             Verification runs on a clean version. Run the checks in Intake, then treat the findings.
           </EmptyDescription>
         </EmptyHeader>
-        <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase(1)}>
+        <Button type="button" size="sm" variant="outline" onClick={() => onSelectPhase("intake")}>
           Go to Intake
         </Button>
       </Empty>
