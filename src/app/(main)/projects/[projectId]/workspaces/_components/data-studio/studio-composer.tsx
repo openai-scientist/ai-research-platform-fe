@@ -87,6 +87,7 @@ export function StudioComposer({
   onHideFollowUps,
   running,
   canQueueWhileRunning = false,
+  hasOpenDecision = false,
   reason,
   error,
   editRequest,
@@ -106,6 +107,8 @@ export function StudioComposer({
   running: boolean;
   /** True for "Data agent" while a turn runs: messages are queued via POST /messages. */
   canQueueWhileRunning?: boolean;
+  /** True when a decision is open on the sheet so composer invites a free-text answer. */
+  hasOpenDecision?: boolean;
   reason: ComposerReason | null;
   error: StudioInlineError | null;
   editRequest?: { id: number; text: string } | null;
@@ -172,9 +175,11 @@ export function StudioComposer({
 
   let placeholder = isExplore
     ? "Ask Data Formulator about the data…"
-    : running && canQueueWhileRunning
-      ? "Send a note while the data agent works…"
-      : "Tell the data agent what to do, or ask why…";
+    : hasOpenDecision
+      ? "Or answer in your own words, or ask the agent why…"
+      : running && canQueueWhileRunning
+        ? "Send a note while the data agent works…"
+        : "Tell the data agent what to do, or ask why…";
   if (reason) placeholder = reason.text;
   else if (blockedByError)
     placeholder = isExplore ? "Asking is not available right now." : "No agent model configured.";

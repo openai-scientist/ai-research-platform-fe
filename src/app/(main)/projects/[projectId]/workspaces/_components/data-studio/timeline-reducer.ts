@@ -79,6 +79,7 @@ export interface ToolCardItem extends TimelineItemBase {
   title: string;
   subtitle: string;
   why?: string | null;
+  durationMs?: number;
   status: "running" | "ran" | "refused" | "withheld" | "failed";
   clickable: boolean;
   artifactPhase?: WorkflowPhaseKey;
@@ -870,6 +871,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       const rawStatus = asString(p.status) ?? "ran";
       const status: ToolCardItem["status"] =
         rawStatus === "refused" || rawStatus === "withheld" || rawStatus === "failed" ? rawStatus : "ran";
+      const durationMs = asNumber(p.duration_ms) ?? undefined;
       const duration = formatDurationMs(p.duration_ms);
       const refPhase = record.refs.map((r) => phaseFromObjectKind(r.kind ?? null)).find((ph) => ph !== undefined);
 
@@ -897,6 +899,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           ...existing,
           status,
           subtitle,
+          durationMs: durationMs ?? existing.durationMs,
           artifactPhase,
           clickable: status === "ran" && artifactPhase !== undefined,
         };
@@ -934,6 +937,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         tool,
         title: desc.title,
         subtitle: duration || (status === "ran" ? "Completed" : status),
+        durationMs,
         status,
         clickable,
         artifactPhase,
@@ -1942,6 +1946,8 @@ export function deriveUnifiedComposerReason(input: {
   canWrite: boolean;
   target: ComposerTarget;
   hasPendingApproval: boolean;
+  /** True when the open approval is an `ask_researcher` question (free-text answer allowed in composer). */
+  hasOpenAskQuestion?: boolean;
   agentModelUnavailable: boolean;
   formulatorUnavailable: boolean;
 }): ComposerReason | null {
@@ -1958,7 +1964,7 @@ export function deriveUnifiedComposerReason(input: {
     return { text: "Add data first.", tone: "muted" };
   }
   if (input.target === "agent") {
-    if (input.hasPendingApproval) {
+    if (input.hasPendingApproval && !input.hasOpenAskQuestion) {
       return { text: "The data agent is waiting for your answer above.", tone: "muted" };
     }
     if (input.agentModelUnavailable) {

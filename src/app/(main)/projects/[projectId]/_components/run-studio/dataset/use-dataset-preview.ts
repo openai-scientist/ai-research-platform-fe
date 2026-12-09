@@ -1,8 +1,9 @@
 "use client";
 
-import { useApiQuery } from "@/hooks/use-api";
 import { useRunDetailQuery } from "@/hooks/use-runs-query";
-import { type DatasetPreviewData, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import type { DatasetPreviewData } from "@/lib/api/services/fetch-datasets";
+
+import { useDatasetVersionPreview } from "../../dataset-sheet-utils";
 
 export interface DatasetTablePreview {
   data: DatasetPreviewData | null;
@@ -24,21 +25,11 @@ export function useDatasetPreview(projectId: string, runId: string, enabled: boo
   const datasetId = run?.dataset_id ?? null;
   const versionId = run?.dataset_version_id ?? null;
 
-  const previewQuery = useApiQuery(
-    ["dataset-studio-preview", projectId, datasetId, versionId],
-    (signal) => fetchDatasets.preview(projectId, datasetId as string, versionId as string, signal),
-    {
-      enabled: Boolean(enabled && projectId && datasetId && versionId),
-      staleTime: Infinity,
-      retry: 0,
-      refetchOnWindowFocus: false,
-      silentErrorCodes: ["DATASET_IS_LOCAL"],
-    },
-  );
+  const preview = useDatasetVersionPreview(projectId, datasetId, versionId, enabled);
 
   return {
-    data: previewQuery.data?.data ?? null,
+    data: preview.data,
     versionNumber: run?.dataset_version_number ?? null,
-    loading: (runQuery.isLoading && !run) || (previewQuery.isLoading && !previewQuery.data),
+    loading: (runQuery.isLoading && !run) || preview.loading,
   };
 }

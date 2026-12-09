@@ -3,8 +3,9 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowDown, Check, Play, ShieldAlert, Sparkles, Table2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, Check, Play, ShieldAlert, Sparkles, Table2, X } from "lucide-react";
 
+import { ThinkingLoader } from "@/components/affectui/thinking-loader";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
@@ -20,12 +21,15 @@ import { ChartThumb } from "./chart-thumb";
 import { formatStepRailSummary, type StudioPhase, stepTakeaway, stepTitle } from "./studio-model";
 import type {
   AgentTurnStatus,
+  ApprovalRequestItem,
+  AskQuestionItem,
   CanvasSelection,
   ExploreResultItem,
   StreamingBuffer,
   TimelineActor,
   TimelineItem,
 } from "./timeline-reducer";
+import { groupTimelineEntries, SystemJobRow, ToolCallGroup } from "./tool-call-group";
 import { PHASE_META_BY_KEY } from "./workflow/phase-status";
 import type { WorkflowPhaseKey } from "./workflow/types";
 import { WorkingNode } from "./working-node";
@@ -98,6 +102,33 @@ const ACTOR_STYLE: Record<TimelineActor, { name: string; ab: string; bg: string;
   },
   you: { name: "You", ab: "YO", bg: "bg-amber-500 text-white", text: "text-amber-800 dark:text-amber-300" },
 };
+
+const THINKING_PHASES = [
+  "Reading the table and checking columns…",
+  "Reviewing the codebook and study record…",
+  "Running the deterministic checks…",
+  "Preparing the next step…",
+];
+
+function formatResolvedAskSummary(item: AskQuestionItem): string {
+  switch (item.responseKind) {
+    case "delegate":
+      return "Delegated to safe default";
+    case "defer":
+      return "Deferred for later";
+    case "clarify":
+      return item.answerText ? `Asked to clarify: ${item.answerText}` : "Asked to clarify";
+    case "answer":
+      return item.answerText ? `You answered: ${item.answerText}` : "Answered";
+    default:
+      return item.answerText ? `You chose ${item.answerText}` : "Answered";
+  }
+}
+
+function formatResolvedApprovalSummary(item: ApprovalRequestItem): string {
+  if (item.state === "rejected") return `Rejected · ${item.title}`;
+  return item.predictionGiven ? `Approved · ${item.title} (${item.predictionGiven})` : `Approved · ${item.title}`;
+}
 
 function ActorDot({
   actor,
@@ -243,10 +274,12 @@ function ExploreResultCard({
 }
 
 /**
- * Right-side (~400px) unified workspace timeline:
- * Team header row (Steward / Data agent / Critic), vertical rail of Study Records + live streamed
- * text + clickable artifact cards + amber ask_researcher/approval cards + interleaved Data
- * Formulator Explore results, auto-scroll unless scrolled up, and the pinned dual-target composer.
+ * Right-side (~400px) unified workspace timeline in affectUI style (Studio4):
+ * - Team header row (Steward / Data agent / Critic)
+ * - Grouped affectUI ToolCallGroups ("Using tools…" -> "✓ Used N tools · 5.1s")
+ * - affectUI ThinkingLoader with shimmering phase labels -> "✓ Worked for Ns"
+ * - Streamed agent text, green "✓ You chose …" resolved rows, interleaved Explore results
+ * - Amber reminder "<agent> asks you · answer on the sheet ←" above composer while a decision is open
  */
 export function WorkspaceTimeline({
   projectId,
@@ -264,6 +297,9 @@ export function WorkspaceTimeline({
   submittingCallId,
   allPhasesDone,
   hasAgentActivity,
+  decisionsLiveOnSheet = true,
+  sheetDecisionReminder = null,
+  onFocusSheet,
   onStartAgent,
   onSelectPhaseCard,
   onSelectExploreStep,
@@ -288,6 +324,11 @@ export function WorkspaceTimeline({
   submittingCallId: string | null;
   allPhasesDone: boolean;
   hasAgentActivity: boolean;
+  /** When true, open decisions dock on the left Data Sheet and the rail stays concise. */
+  decisionsLiveOnSheet?: boolean;
+  /** Optional amber reminder label shown above the composer (e.g. "Steward asks you · Intake"). */
+  sheetDecisionReminder?: string | null;
+  onFocusSheet?: () => void;
   onStartAgent: () => void;
   onSelectPhaseCard: (phase: WorkflowPhaseKey, sourceId: string) => void;
   onSelectExploreStep: (step: DataStep) => void;
@@ -307,6 +348,25 @@ export function WorkspaceTimeline({
   const isWorking = turnStatus === "working" || turnStatus === "starting";
   const latestActor = activeActor ?? (isWorking ? "agent" : (items[items.length - 1]?.actor ?? "steward"));
   const effectiveTeamActive = latestActor === "critic" ? "critic" : latestActor === "steward" ? "steward" : "agent";
+
+  const groupedEntries = useMemo(() => groupTimelineEntries(items), [items]);
+  const selectedSourceId = selection?.kind === "phase" ? selection.sourceId : null;
+
+  // Derive open decision reminder from items if not explicitly provided
+  const resolvedReminder = useMemo(() => {
+    if (sheetDecisionReminder) return sheetDecisionReminder;
+    if (!decisionsLiveOnSheet) return null;
+    const openItem = [...items]
+      .reverse()
+      .find(
+        (item) =>
+          (item.kind === "ask_question" && item.state === "open") ||
+          (item.kind === "approval_request" && item.state === "open"),
+      );
+    if (!openItem) return null;
+    const actorName = ACTOR_STYLE[openItem.actor]?.name ?? "Data agent";
+    return `${actorName} asks you`;
+  }, [decisionsLiveOnSheet, items, sheetDecisionReminder]);
 
   const lastKey = `${items.length}:${items[items.length - 1]?.id ?? ""}:${streaming?.text.length ?? 0}:${pendingExplore ? "1" : "0"}`;
 
@@ -409,8 +469,11 @@ export function WorkspaceTimeline({
 
         {studioPhase === "checking" && items.length === 0 && (
           <div className="flex items-center gap-2 rounded-xl bg-sky-500/10 p-3 text-sky-700 text-xs ring-1 ring-sky-500/20 dark:text-sky-300">
-            <Spinner className="size-3.5 shrink-0" />
-            <span>Running intake checks on the dataset…</span>
+            <ThinkingLoader
+              variant="plain"
+              size="sm"
+              phases={["Reading the file…", "Scanning columns and gaps…", "Fingerprinting the table…"]}
+            />
           </div>
         )}
 
@@ -446,32 +509,58 @@ export function WorkspaceTimeline({
           </div>
         )}
 
-        {(items.length > 0 || streaming !== null || isWorking || pendingExplore !== null || allPhasesDone) && (
+        {(groupedEntries.length > 0 || streaming !== null || isWorking || pendingExplore !== null || allPhasesDone) && (
           <div className="relative flex flex-col gap-3.5 pb-4">
             <span aria-hidden="true" className="absolute top-2 bottom-2 left-[11px] w-px bg-border" />
 
-            {items.map((item) => {
+            {groupedEntries.map((entry) => {
+              if (entry.kind === "tool_group") {
+                const actorMeta = ACTOR_STYLE[entry.actor];
+                return (
+                  <div
+                    key={entry.id}
+                    className="ds-land relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5"
+                  >
+                    <ActorDot actor={entry.actor} projectId={projectId} userId={userId} />
+                    <div className="flex min-w-0 flex-col gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <span className={cn("font-semibold", actorMeta.text)}>{actorMeta.name}</span>
+                        <PhasePill phase={entry.phase} />
+                      </div>
+                      <ToolCallGroup
+                        tools={entry.tools}
+                        selectedSourceId={selectedSourceId}
+                        onSelectPhaseCard={onSelectPhaseCard}
+                      />
+                    </div>
+                  </div>
+                );
+              }
+
+              const { item } = entry;
               const selected = isItemSelected(item);
               const actorMeta = ACTOR_STYLE[item.actor];
               const isAsk = item.kind === "ask_question";
               const isApproval = item.kind === "approval_request";
-              const headerWho = isAsk || isApproval ? `${actorMeta.name} asks you` : actorMeta.name;
+              const isOpenDecision = (isAsk && item.state === "open") || (isApproval && item.state === "open");
+              const isResolvedAsk = isAsk && item.state === "answered";
+              const isResolvedApproval = isApproval && item.state !== "open";
+
+              // Resolved decisions show as "You" with green Studio4 pill row
+              const displayActor: TimelineActor = isResolvedAsk || isResolvedApproval ? "you" : item.actor;
+              const displayActorMeta = ACTOR_STYLE[displayActor];
+              const headerWho = isOpenDecision ? `${actorMeta.name} asks you` : displayActorMeta.name;
 
               return (
-                <div key={item.id} className="relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5">
-                  <ActorDot
-                    actor={item.actor}
-                    questionIcon={isAsk || isApproval}
-                    projectId={projectId}
-                    userId={userId}
-                  />
+                <div key={item.id} className="ds-land relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5">
+                  <ActorDot actor={displayActor} questionIcon={isOpenDecision} projectId={projectId} userId={userId} />
 
                   <div className="flex min-w-0 flex-col gap-1.5">
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                       <span
                         className={cn(
                           "font-semibold",
-                          isAsk || isApproval ? "text-amber-800 dark:text-amber-300" : actorMeta.text,
+                          isOpenDecision ? "text-amber-800 dark:text-amber-300" : displayActorMeta.text,
                         )}
                       >
                         {headerWho}
@@ -507,69 +596,88 @@ export function WorkspaceTimeline({
                       </div>
                     )}
 
-                    {item.kind === "tool_card" && (
-                      <button
-                        type="button"
-                        disabled={!item.clickable || !item.artifactPhase}
-                        onClick={() => {
-                          if (item.clickable && item.artifactPhase) {
-                            onSelectPhaseCard(item.artifactPhase, item.id);
-                          }
-                        }}
-                        aria-pressed={selected}
+                    {/* Resolved Ask -> Studio4 green "✓ You chose …" row */}
+                    {isResolvedAsk && (
+                      <div className="flex items-start gap-2 rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-emerald-900 text-xs ring-1 ring-emerald-500/25 dark:text-emerald-200">
+                        <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="min-w-0 leading-snug">
+                          <b className="font-semibold">{formatResolvedAskSummary(item)}</b>
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Open Ask -> compact sheet pointer when on sheet, full card fallback on Choose */}
+                    {isAsk &&
+                      item.state === "open" &&
+                      (decisionsLiveOnSheet ? (
+                        <div className="flex flex-col gap-1.5 rounded-lg bg-amber-500/10 px-2.5 py-2 text-xs ring-1 ring-amber-500/35">
+                          <p className="font-medium text-foreground leading-snug">{item.question}</p>
+                          {onFocusSheet && (
+                            <button
+                              type="button"
+                              onClick={onFocusSheet}
+                              className="inline-flex w-fit cursor-pointer items-center gap-1 font-medium text-[11.5px] text-amber-800 underline-offset-2 hover:underline dark:text-amber-300"
+                            >
+                              <ArrowLeft className="size-3" aria-hidden="true" />
+                              Answer on the sheet
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <AskResearcherCard
+                          item={item}
+                          canWrite={canWrite}
+                          submitting={submittingCallId === item.callId}
+                          onAnswer={onAnswerAsk}
+                        />
+                      ))}
+
+                    {/* Resolved Approval -> green or destructive compact pill */}
+                    {isResolvedApproval && (
+                      <div
                         className={cn(
-                          "flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-                          item.clickable ? "cursor-pointer" : "cursor-default",
-                          selected
-                            ? "bg-sky-500/12 ring-[1.5px] ring-sky-500/70 dark:bg-sky-400/15"
-                            : item.status === "failed"
-                              ? "bg-destructive/5 ring-1 ring-destructive/30"
-                              : item.status === "refused" || item.status === "withheld"
-                                ? "bg-amber-500/8 ring-1 ring-amber-500/30"
-                                : "bg-card ring-1 ring-border hover:enabled:bg-accent/50",
+                          "flex items-start gap-2 rounded-lg px-2.5 py-1.5 text-xs ring-1",
+                          item.state === "approved"
+                            ? "bg-emerald-500/10 text-emerald-900 ring-emerald-500/25 dark:text-emerald-200"
+                            : "bg-destructive/10 text-destructive ring-destructive/30",
                         )}
                       >
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="min-w-0 truncate font-medium text-[13px] text-foreground">{item.title}</span>
-                          {item.status === "running" ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-sky-700 dark:text-sky-300">
-                              <Spinner className="size-2.5" />
-                              Running
-                            </span>
-                          ) : item.clickable ? (
-                            <span className="shrink-0 font-medium text-[11px] text-sky-700 dark:text-sky-300">
-                              Open
-                            </span>
-                          ) : (
-                            <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">
-                              {item.status}
-                            </span>
-                          )}
-                        </span>
-                        {item.subtitle && (
-                          <span className="line-clamp-2 text-[11.5px] text-muted-foreground">{item.subtitle}</span>
+                        {item.state === "approved" ? (
+                          <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <X className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                         )}
-                      </button>
+                        <span className="min-w-0 font-medium leading-snug">{formatResolvedApprovalSummary(item)}</span>
+                      </div>
                     )}
 
-                    {item.kind === "ask_question" && (
-                      <AskResearcherCard
-                        item={item}
-                        canWrite={canWrite}
-                        submitting={submittingCallId === item.callId}
-                        onAnswer={onAnswerAsk}
-                      />
-                    )}
-
-                    {item.kind === "approval_request" && (
-                      <ApprovalRequestCard
-                        item={item}
-                        canWrite={canWrite}
-                        submitting={submittingCallId === item.callId}
-                        onDecide={onDecideApproval}
-                        onOpenPhase={onSelectPhaseCard}
-                      />
-                    )}
+                    {/* Open Approval -> compact sheet pointer when on sheet, full card fallback otherwise */}
+                    {isApproval &&
+                      item.state === "open" &&
+                      (decisionsLiveOnSheet ? (
+                        <div className="flex flex-col gap-1.5 rounded-lg bg-amber-500/10 px-2.5 py-2 text-xs ring-1 ring-amber-500/35">
+                          <p className="font-medium text-foreground leading-snug">{item.title}</p>
+                          {item.why && <p className="text-[11.5px] text-muted-foreground leading-snug">{item.why}</p>}
+                          {onFocusSheet && (
+                            <button
+                              type="button"
+                              onClick={onFocusSheet}
+                              className="inline-flex w-fit cursor-pointer items-center gap-1 font-medium text-[11.5px] text-amber-800 underline-offset-2 hover:underline dark:text-amber-300"
+                            >
+                              <ArrowLeft className="size-3" aria-hidden="true" />
+                              Review &amp; decide on the sheet
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <ApprovalRequestCard
+                          item={item}
+                          canWrite={canWrite}
+                          submitting={submittingCallId === item.callId}
+                          onDecide={onDecideApproval}
+                          onOpenPhase={onSelectPhaseCard}
+                        />
+                      ))}
 
                     {item.kind === "critic_card" && (
                       <button
@@ -593,40 +701,7 @@ export function WorkspaceTimeline({
                       </button>
                     )}
 
-                    {item.kind === "system_job" && (
-                      <div
-                        className={cn(
-                          "flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs ring-1",
-                          item.status === "failed"
-                            ? "bg-destructive/10 text-destructive ring-destructive/30"
-                            : "bg-muted/50 text-muted-foreground ring-border",
-                        )}
-                      >
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          {item.status === "queued" && (
-                            <Spinner className="size-3 shrink-0 text-sky-600 dark:text-sky-400" />
-                          )}
-                          {item.status === "finished" && (
-                            <Check
-                              className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400"
-                              aria-hidden="true"
-                            />
-                          )}
-                          {item.status === "failed" && <ShieldAlert className="size-3 shrink-0" aria-hidden="true" />}
-                          <span className="truncate font-medium text-foreground/90">{item.label}</span>
-                          {item.detail && <span className="truncate text-[11px] opacity-80">· {item.detail}</span>}
-                        </span>
-                        {item.artifactPhase && (
-                          <button
-                            type="button"
-                            onClick={() => onSelectPhaseCard(item.artifactPhase as WorkflowPhaseKey, item.id)}
-                            className="shrink-0 cursor-pointer font-medium text-[11px] text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
-                          >
-                            Open
-                          </button>
-                        )}
-                      </div>
-                    )}
+                    {item.kind === "system_job" && <SystemJobRow item={item} onSelectPhaseCard={onSelectPhaseCard} />}
 
                     {item.kind === "decision_note" && (
                       <div
@@ -692,18 +767,21 @@ export function WorkspaceTimeline({
               </div>
             )}
 
-            {/* Agent working indicator when running without streaming text */}
+            {/* affectUI Thinking Loader while working without streaming text */}
             {isWorking && !streaming && (
               <div className="relative grid grid-cols-[24px_minmax(0,1fr)] items-center gap-2.5">
                 <ActorDot actor={effectiveTeamActive ?? "agent"} projectId={projectId} userId={userId} />
-                <span className="inline-flex items-center gap-1.5 text-sky-700 text-xs dark:text-sky-300">
-                  <Spinner className="size-3" />
-                  <span>
-                    {turnStatus === "starting"
-                      ? "Starting the data agent…"
-                      : `${ACTOR_STYLE[effectiveTeamActive ?? "agent"].name} is working…`}
-                  </span>
-                </span>
+                <div className="min-w-0">
+                  <ThinkingLoader
+                    variant="plain"
+                    size="sm"
+                    phases={
+                      turnStatus === "starting" ? ["Starting the data agent…", ...THINKING_PHASES] : THINKING_PHASES
+                    }
+                    done={false}
+                    doneLabel={(s) => `Worked for ${s}s`}
+                  />
+                </div>
               </div>
             )}
 
@@ -729,7 +807,7 @@ export function WorkspaceTimeline({
               </>
             )}
 
-            {/* All 8 phases done */}
+            {/* All 9 phases done */}
             {allPhasesDone && !isWorking && (
               <div className="ml-8.5 flex flex-col gap-1 rounded-xl bg-emerald-500/10 p-3 text-emerald-900 ring-1 ring-emerald-500/30 dark:text-emerald-200">
                 <b className="font-semibold text-xs">Data stage handed off</b>
@@ -744,7 +822,7 @@ export function WorkspaceTimeline({
 
       {/* Jump to latest button when scrolled up */}
       {scrolledUp && (
-        <div className="pointer-events-none absolute right-0 bottom-32 left-0 flex justify-center">
+        <div className="pointer-events-none absolute right-0 bottom-36 left-0 flex justify-center">
           <Button
             type="button"
             size="xs"
@@ -756,6 +834,20 @@ export function WorkspaceTimeline({
             Jump to latest
           </Button>
         </div>
+      )}
+
+      {/* Studio4 amber reminder while a decision is open on the sheet */}
+      {resolvedReminder && (
+        <button
+          type="button"
+          onClick={onFocusSheet}
+          className="ds-land mx-3 mb-2 flex shrink-0 cursor-pointer items-center gap-2 rounded-xl bg-amber-500/12 px-3 py-2 text-left text-amber-900 text-xs ring-1 ring-amber-500/35 transition-colors hover:bg-amber-500/18 dark:text-amber-200"
+        >
+          <span className="ds-pulse-dot size-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
+          <span className="min-w-0 truncate">
+            <b className="font-semibold">{resolvedReminder}</b> · answer on the sheet ←
+          </span>
+        </button>
       )}
 
       <div className="shrink-0">{composer}</div>

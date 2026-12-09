@@ -98,8 +98,42 @@
   .ds-code-line,
   .ds-caret,
   .ds-bar,
-  .ds-pulse-dot {
+  .ds-pulse-dot,
+  .ds-land {
     animation: none;
     clip-path: none;
   }
+}
+
+/* Smooth arrival animation for sheet rows, docked decisions, and timeline entries (Studio4). */
+.ds-land {
+  animation: ds-land 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes ds-land {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Diagonal hatch pattern for forbidden / sealed visual cues using semantic border tokens. */
+.ds-stripes {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--muted-foreground) 12%, transparent) 0 5px,
+    transparent 5px 11px
+  );
+}
+
+.ds-stripes-forbidden {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--destructive) 12%, transparent) 0 5px,
+    transparent 5px 11px
+  );
 }

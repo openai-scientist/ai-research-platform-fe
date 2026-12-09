@@ -33,14 +33,18 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { DatasetPreviewData } from "@/lib/api/services/fetch-datasets";
 import { number, record, records, string, strings, words } from "@/lib/run-stream/dataset-model";
 
+import {
+  cellKey,
+  isBlankCell,
+  MAX_PREVIEW_ROWS,
+  scrollGridToColumn as scrollSheetColumn,
+} from "../../dataset-sheet-utils";
 import { useSceneAutoPlay } from "../use-scene-auto-play";
 import { Facts } from "./scene-ui";
 import type { DatasetArtifacts } from "./use-artifacts";
 
-const MAX_PREVIEW_ROWS = 40;
 const formatNum = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const formatPct = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
-const cellKey = (row: number, column: string) => `${row}:${column}`;
 /** Remember tables already animated so revisiting Intake shows the settled state instead of restarting. */
 const completedProfileInspections = new Set<string>();
 const landedTableKeys = new Set<string>();
@@ -113,19 +117,6 @@ function resolveProvenance(confirmed: boolean | undefined, rawOrigin: string | u
   if (rawOrigin === "researcher") return "Researcher";
   if (rawOrigin === "model") return "Model";
   return undefined;
-}
-
-function isBlankCell(raw: string | undefined) {
-  if (raw === undefined || raw === null) return true;
-  const trimmed = raw.trim().toLowerCase();
-  return (
-    trimmed === "" ||
-    trimmed === "na" ||
-    trimmed === "n/a" ||
-    trimmed === "nan" ||
-    trimmed === "null" ||
-    trimmed === "none"
-  );
 }
 
 interface ProfileColumnMeta {
@@ -529,23 +520,7 @@ function fmtText(value: unknown): string {
 }
 
 function scrollGridToColumn(grid: HTMLDivElement | null, columnName: string, hasSplit: boolean) {
-  if (!grid) return;
-  const th = grid.querySelector<HTMLElement>(`th[data-cursor="${CSS.escape(`col:${columnName}`)}"]`);
-  if (!th) return;
-  const stickyOffset = hasSplit ? 124 : 44;
-  const thLeft = th.offsetLeft;
-  const thRight = thLeft + th.offsetWidth;
-  const visibleLeft = grid.scrollLeft + stickyOffset;
-  const visibleRight = grid.scrollLeft + grid.clientWidth;
-  const maxScrollLeft = Math.max(0, grid.scrollWidth - grid.clientWidth);
-
-  if (thRight > visibleRight - 16) {
-    const targetLeft = Math.min(maxScrollLeft, thRight - grid.clientWidth + 24);
-    grid.scrollTo({ left: targetLeft, behavior: "smooth" });
-  } else if (thLeft < visibleLeft + 8) {
-    const targetLeft = Math.max(0, thLeft - stickyOffset - 12);
-    grid.scrollTo({ left: targetLeft, behavior: "smooth" });
-  }
+  scrollSheetColumn(grid, columnName, hasSplit ? 124 : 44);
 }
 
 export function LiveProfileTable({

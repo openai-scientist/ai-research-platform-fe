@@ -549,7 +549,7 @@ describe("Data studio UI rendering", () => {
     expect(timelineHtml).not.toContain(">You<");
 
     const chooseHtml = renderToStaticMarkup(
-      createElement(ChoosePhase, {
+      withQueryClient(ChoosePhase, {
         project: {
           id: "p1",
           name: "Study",
@@ -613,8 +613,9 @@ describe("Data studio UI rendering", () => {
         onAskAgent: () => undefined,
       }),
     );
-    expect(chooseHtml).toContain("Describe what you need");
-    expect(chooseHtml).toContain("openml:31");
-    expect(chooseHtml).toContain("Your dataset choice is waiting in the timeline");
+    expect(chooseHtml).toContain("What do you want to study?");
+    expect(chooseHtml).toContain("credit-g");
+    expect(chooseHtml).toContain("OPENML · id 31");
+    expect(chooseHtml).toContain("The data agent is waiting for your choice");
   });
 });

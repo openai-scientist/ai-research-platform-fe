@@ -6,12 +6,10 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { cn } from "cn";
-import { AlertCircle, ArrowDown, Check, Play, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowDown } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
 import {
   dataHandoffKey,
   dataProgressKey,
@@ -43,6 +41,7 @@ import {
   type StudioInlineError,
 } from "./data-studio-errors";
 import { SealDialog } from "./seal-dialog";
+import { DataSheetCanvas } from "./sheet/data-sheet-canvas";
 import { StepResult } from "./step-result";
 import { StudioComposer } from "./studio-composer";
 import { StudioErrorAlert } from "./studio-error-alert";
@@ -57,6 +56,8 @@ import {
 } from "./studio-model";
 import { canFollowUpStep } from "./thread-tree";
 import {
+  type ApprovalRequestItem,
+  type AskQuestionItem,
   type CanvasSelection,
   type ComposerTarget,
   computeFollowState,
@@ -66,18 +67,10 @@ import {
   findLatestCanvasSelection,
   mergeTimelineWithExplore,
 } from "./timeline-reducer";
+import { ChoosePhase } from "./workflow/phase-0-choose";
 import { PHASE_META_BY_KEY, parseWorkflowPhase } from "./workflow/phase-status";
-import { PHASE_COMPONENTS } from "./workflow/phases";
-import { WorkflowSceneHeader } from "./workflow/scene-header";
 import type { WorkflowPhaseKey } from "./workflow/types";
 import { type PendingExploreAsk, WorkspaceTimeline } from "./workspace-timeline";
-
-const CHECK_ITEMS: { key: string; title: string }[] = [
-  { key: "read", title: "Reading the file" },
-  { key: "types", title: "Columns and types" },
-  { key: "missing", title: "Missing values" },
-  { key: "duplicates", title: "Duplicate rows" },
-];
 
 const EMPTY_PROGRESS_FALLBACK = {
   phases: [],
@@ -117,12 +110,11 @@ export function DataStudioSkeleton() {
 
 /**
  * Unified Data studio:
- * - Single-row header with workspace switcher, phase chip popover (`02 Understand ●●●●●●●● n/8 ▾`),
- *   status badge, Stop turn button, involvement mode Select, Seal chip, and Full-screen toggle.
- * - Left canvas showing the selected phase artifact (from the 8 DSW phase screens) or a selected
- *   Data Formulator Explore result, auto-following the agent with a floating "Follow the agent" button.
- * - Right ~400px workspace timeline rail with live streamed records, ask_researcher / approval cards,
- *   interleaved Explore Q&A, and a dual-target composer (`Data agent` | `Explore`).
+ * - Single-row header with workspace switcher, 9-phase chip popover, status badge, Stop turn,
+ *   involvement mode Select, Seal chip, and Full-screen toggle.
+ * - Left canvas: approved Studio2 CHOOSE state for Phase 01, shared Studio4 Data Sheet + frosted
+ *   docked decision panel for Phases 02–09 (and checking), or Data Formulator Explore results.
+ * - Right ~400px affectUI timeline rail (stacked cleanly below the sheet at narrow ~500px widths).
  */
 export function DataStudio({
   project,
@@ -146,6 +138,7 @@ export function DataStudio({
   const projectId = project.id;
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
+  const canvasRef = useRef<HTMLElement>(null);
 
   const progress = useDataProgressQuery(projectId, workspace.id);
   const progressBroken = isDatasetFileMissingError(progress.error);
@@ -231,9 +224,8 @@ export function DataStudio({
     };
   }, []);
 
-  // Dual-target composer & mobile pane toggle (< lg)
+  // Dual-target composer
   const [composerTarget, setComposerTarget] = useState<ComposerTarget>("agent");
-  const [mobilePane, setMobilePane] = useState<"canvas" | "timeline">("canvas");
 
   // Selection & auto-follow state
   const urlPhase = parseWorkflowPhase(searchParams.get("phase"));
@@ -275,6 +267,23 @@ export function DataStudio({
   const hasPendingApproval = agent.timeline.pendingCallIds.length > 0;
   const turnRunning = agent.timeline.turnStatus === "working" || agent.timeline.turnStatus === "starting";
 
+  // Find active open ask_question / approval_request from the timeline so decisions dock on the sheet
+  const openAsk = useMemo<AskQuestionItem | null>(() => {
+    for (let i = agent.timeline.items.length - 1; i >= 0; i -= 1) {
+      const item = agent.timeline.items[i];
+      if (item.kind === "ask_question" && item.state === "open") return item;
+    }
+    return null;
+  }, [agent.timeline.items]);
+
+  const openApproval = useMemo<ApprovalRequestItem | null>(() => {
+    for (let i = agent.timeline.items.length - 1; i >= 0; i -= 1) {
+      const item = agent.timeline.items[i];
+      if (item.kind === "approval_request" && item.state === "open") return item;
+    }
+    return null;
+  }, [agent.timeline.items]);
+
   const { effective: effectiveSelection, showFollowButton } = useMemo(
     () =>
       computeFollowState({
@@ -310,6 +319,7 @@ export function DataStudio({
     canWrite,
     target: composerTarget,
     hasPendingApproval,
+    hasOpenAskQuestion: openAsk !== null,
     agentModelUnavailable: agent.error?.code === "AGENT_UNAVAILABLE",
     formulatorUnavailable: askError?.code === "FORMULATOR_OFF",
   });
@@ -323,7 +333,6 @@ export function DataStudio({
       setManualSelection({ kind: "phase", phase: phaseKey, sourceId });
       setFollowing(false);
       setDetachedAtSeq(agent.timeline.lastSeq);
-      setMobilePane("canvas");
     },
     [agent.timeline.lastSeq],
   );
@@ -337,7 +346,6 @@ export function DataStudio({
       setFollowUpStepId(step.id);
       setFollowUpsHidden(false);
       setActiveThreadId(step.thread_id);
-      setMobilePane("canvas");
     },
     [agent.timeline.lastSeq],
   );
@@ -346,6 +354,10 @@ export function DataStudio({
     setFollowing(true);
     setManualSelection(null);
     setDetachedAtSeq(null);
+  }, []);
+
+  const focusSheet = useCallback(() => {
+    canvasRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
 
   const runChecksForSelection = async (selection: LoadWorkspaceSelection) => {
@@ -511,15 +523,16 @@ export function DataStudio({
     };
   }
 
-  const checksFinished = checkingJob?.status === "finished";
   const viewingPhaseKey: WorkflowPhaseKey | null =
     effectiveSelection.kind === "phase" ? effectiveSelection.phase : null;
   const activePhaseKey: WorkflowPhaseKey =
-    studioPhase === "empty" ? "choose" : (viewingPhaseKey ?? headerPhaseSummary.currentPhase);
-  const selectedPhaseMeta = PHASE_META_BY_KEY[activePhaseKey];
+    studioPhase === "empty"
+      ? "choose"
+      : studioPhase === "checking"
+        ? "intake"
+        : (viewingPhaseKey ?? headerPhaseSummary.currentPhase);
   const selectedPhaseState = phaseStates.find((st) => st.key === activePhaseKey) ?? phaseStates[0];
   const selectedPhaseItem = dswProgress.data?.phases.find((item) => item.key === activePhaseKey) ?? null;
-  const PhaseComponent = PHASE_COMPONENTS[activePhaseKey];
   const fallbackEmptyProgress = dswProgress.data ?? EMPTY_PROGRESS_FALLBACK;
   const latestAgentPhaseMeta =
     agent.timeline.latestAgentArtifact?.selection.kind === "phase"
@@ -536,6 +549,28 @@ export function DataStudio({
 
   const activeComposerError = composerTarget === "agent" ? agent.error : askError;
   const activeComposerRunning = composerTarget === "agent" ? turnRunning || agent.busyAction : pendingExplore !== null;
+  const showChooseView =
+    studioPhase === "empty" ||
+    (studioPhase === "ready" && !broken && !selectedExploreStep && activePhaseKey === "choose");
+  const showSheetView =
+    !broken &&
+    !selectedExploreStep &&
+    (studioPhase === "checking" || (studioPhase === "ready" && activePhaseKey !== "choose"));
+
+  // Reminder text for the right timeline while a decision is open on the sheet
+  let sheetDecisionReminder: string | null = null;
+  if (showSheetView) {
+    if (openAsk) {
+      const who = openAsk.actor === "steward" ? "Steward" : openAsk.actor === "critic" ? "Critic" : "Data agent";
+      sheetDecisionReminder = `${who} asks you`;
+    } else if (openApproval) {
+      const who =
+        openApproval.actor === "steward" ? "Steward" : openApproval.actor === "critic" ? "Critic" : "Data agent";
+      sheetDecisionReminder = `${who} asks for approval`;
+    } else if (studioPhase === "ready" && activePhaseKey === "intake" && !sealed) {
+      sheetDecisionReminder = "Steward asks you · Intake";
+    }
+  }
 
   const composer = (
     <StudioComposer
@@ -549,6 +584,7 @@ export function DataStudio({
       onHideFollowUps={() => setFollowUpsHidden(true)}
       running={activeComposerRunning}
       canQueueWhileRunning={composerTarget === "agent" && turnRunning}
+      hasOpenDecision={composerTarget === "agent" && openAsk !== null}
       reason={composerReason}
       error={activeComposerError}
       editRequest={editRequest}
@@ -556,7 +592,11 @@ export function DataStudio({
       onErrorAction={(action) => handleErrorAction(action, composerTarget === "agent" ? "agent" : "ask")}
       onSubmit={(text) => {
         if (composerTarget === "agent") {
-          void agent.sendText(text);
+          if (openAsk) {
+            void agent.answerAsk(openAsk.callId, { response: "answer", answer: text });
+          } else {
+            void agent.sendText(text);
+          }
         } else {
           void askExplore(text);
         }
@@ -593,130 +633,60 @@ export function DataStudio({
         onNewDataWorkspace={onNewDataWorkspace}
       />
 
-      {/* Narrow-viewport switcher (< lg) so 390–500px viewports stay clean with zero horizontal scroll */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-muted/20 px-3 py-1.5 lg:hidden">
-        <fieldset aria-label="Studio pane" className="inline-flex border-0 rounded-lg bg-muted p-0.5">
-          <button
-            type="button"
-            aria-pressed={mobilePane === "canvas"}
-            onClick={() => setMobilePane("canvas")}
-            className={cn(
-              "h-6.5 cursor-pointer whitespace-nowrap rounded-md px-2.5 text-xs transition-colors",
-              mobilePane === "canvas"
-                ? "bg-background font-medium text-foreground shadow-2xs"
-                : "text-muted-foreground",
-            )}
-          >
-            Canvas
-          </button>
-          <button
-            type="button"
-            aria-pressed={mobilePane === "timeline"}
-            onClick={() => setMobilePane("timeline")}
-            className={cn(
-              "inline-flex h-6.5 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs transition-colors",
-              mobilePane === "timeline"
-                ? "bg-background font-medium text-foreground shadow-2xs"
-                : "text-muted-foreground",
-            )}
-          >
-            <span>Timeline</span>
-            {hasPendingApproval && (
-              <>
-                <span className="size-2 rounded-full bg-amber-500" aria-hidden="true" />
-                <span className="sr-only">Needs your answer</span>
-              </>
-            )}
-          </button>
-        </fieldset>
-        <span className="truncate text-muted-foreground text-xs">{status.label}</span>
-      </div>
-
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* LEFT CANVAS: Phase screens as artifacts + Data Formulator Explore results */}
+      {/* Responsive split: side-by-side on desktop (lg+), stacked with horizontally-scrolling sheet on top + chat below at ~500px */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+        {/* LEFT / TOP CANVAS: Choose (Studio2) | Data Sheet (Studio4) | Explore Result */}
         <main
-          aria-label="Selected artifact"
-          className={cn(
-            "relative min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-muted/20",
-            mobilePane === "canvas" ? "flex" : "hidden lg:flex",
-          )}
+          ref={canvasRef}
+          aria-label="Data sheet canvas"
+          className="relative flex min-h-[26rem] min-w-0 flex-none flex-col overflow-hidden bg-muted/20 lg:min-h-0 lg:flex-1"
         >
-          {/* EMPTY: Phase 01 Choose (direct Add data flow + agent catalogue search path) */}
-          {studioPhase === "empty" && (
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-5 px-4 py-5 pb-12 sm:px-6">
-                {checksError && (
+          {/* PHASE 01: CHOOSE (Studio2 approved state) */}
+          {showChooseView && (
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background">
+              {checksError && (
+                <div className="mx-auto max-w-[820px] px-4 pt-5 sm:px-10">
                   <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
-                )}
-                <WorkflowSceneHeader
-                  meta={selectedPhaseMeta}
-                  state={selectedPhaseState}
-                  goalOverride={selectedPhaseItem?.goal}
-                />
-                <PhaseComponent
-                  project={project}
-                  workspace={workspace}
-                  canWrite={canWrite}
-                  progress={fallbackEmptyProgress}
-                  phaseItem={selectedPhaseItem}
-                  phaseState={selectedPhaseState}
-                  handoff={dswHandoff.data}
-                  handoffLoading={dswHandoff.isPending}
-                  datasetInfo={resolvedDatasetInfo}
-                  datasetInfoLoading={false}
-                  schema={schemaQuery.data}
-                  schemaLoading={false}
-                  onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
-                  onOpenAddData={openAddData}
-                  onOpenSeal={() => setSealOpen(true)}
-                  onRunChecks={runChecksForSelection}
-                  checkingJob={checkingJob}
-                  isChecking={isChecking}
-                  chooseArtifacts={agent.timeline.chooseArtifacts}
-                  onAskAgent={(prompt) => void agent.sendText(prompt)}
-                  agentBusy={turnRunning || agent.busyAction}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* CHECKING */}
-          {studioPhase === "checking" && (
-            <div className="flex flex-1 items-center justify-center overflow-y-auto px-6 py-8">
-              <div className="flex w-full max-w-md flex-col gap-3.5">
-                <div className="flex flex-col gap-1">
-                  <b className="font-semibold text-base text-foreground">Checking {activeDatasetName}</b>
-                  <span className="text-muted-foreground text-xs">
-                    Running deterministic intake checks. This takes a few seconds.
-                  </span>
                 </div>
-
-                <ul className="flex flex-col divide-y rounded-xl bg-card px-3.5 py-1 shadow-2xs ring-1 ring-foreground/10">
-                  {CHECK_ITEMS.map((item) => (
-                    <li
-                      key={item.key}
-                      className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2.5 py-2.5 text-xs"
-                    >
-                      <span
-                        className={cn(
-                          "grid size-5.5 place-items-center rounded-full font-bold text-[11px]",
-                          checksFinished
-                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                            : "bg-sky-500/15 text-sky-700 dark:text-sky-300",
-                        )}
-                      >
-                        {checksFinished ? <Check className="size-3" strokeWidth={3} /> : <Spinner className="size-3" />}
-                      </span>
-                      <span className="flex min-w-0 items-center justify-between gap-2">
-                        <span className="truncate font-medium text-foreground">{item.title}</span>
-                        <span className="shrink-0 text-muted-foreground text-xs">
-                          {checksFinished ? "done" : "Checking…"}
-                        </span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              )}
+              <ChoosePhase
+                project={project}
+                workspace={workspace}
+                canWrite={canWrite}
+                progress={fallbackEmptyProgress}
+                phaseItem={selectedPhaseItem}
+                phaseState={selectedPhaseState}
+                handoff={dswHandoff.data}
+                handoffLoading={dswHandoff.isPending}
+                datasetInfo={resolvedDatasetInfo}
+                datasetInfoLoading={false}
+                schema={schemaQuery.data}
+                schemaLoading={false}
+                onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
+                onOpenAddData={openAddData}
+                onOpenSeal={() => setSealOpen(true)}
+                onRunChecks={runChecksForSelection}
+                checkingJob={checkingJob}
+                isChecking={isChecking}
+                chooseArtifacts={agent.timeline.chooseArtifacts}
+                onAskAgent={(prompt) => void agent.sendText(prompt)}
+                onPickCandidate={(candidateKey, candidateName) => {
+                  if (openAsk) {
+                    const matchedOpt = openAsk.options.find(
+                      (o) => o.label.includes(candidateKey) || o.label.includes(candidateName),
+                    );
+                    void agent.answerAsk(openAsk.callId, {
+                      response: matchedOpt ? "choose" : "answer",
+                      answer: matchedOpt ? matchedOpt.label : `Use ${candidateKey} (${candidateName})`,
+                    });
+                  } else {
+                    void agent.sendText(
+                      `Use ${candidateKey} (${candidateName}) and take it in through platform intake.`,
+                    );
+                  }
+                }}
+                agentBusy={turnRunning || agent.busyAction}
+              />
             </div>
           )}
 
@@ -753,7 +723,7 @@ export function DataStudio({
             </div>
           )}
 
-          {/* READY: EXPLORE RESULT VIEW */}
+          {/* EXPLORE RESULT VIEW (Data Formulator — unchanged) */}
           {studioPhase === "ready" && !broken && selectedExploreStep && selectedExploreChain && (
             <StepResult
               key={selectedExploreStep.id}
@@ -778,83 +748,39 @@ export function DataStudio({
             />
           )}
 
-          {/* READY: WORKFLOW PHASE ARTIFACT VIEW */}
-          {studioPhase === "ready" && !broken && !selectedExploreStep && (
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-5 px-4 py-5 pb-16 sm:px-6">
-                {checksError && (
+          {/* PHASES 02–09 & CHECKING: SHARED DATA SHEET + DOCKED DECISION PANEL */}
+          {showSheetView && (
+            <>
+              {checksError && (
+                <div className="mx-4 mt-3 shrink-0 sm:mx-6">
                   <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
-                )}
-
-                {!agent.timeline.hasAgentActivity && !turnRunning && canWrite && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-card px-4 py-3 shadow-2xs ring-1 ring-sky-500/30">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sky-500/12 text-sky-700 dark:text-sky-300">
-                        <Sparkles className="size-4" aria-hidden="true" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="font-semibold text-foreground text-sm">Ready to run the data stage</p>
-                        <p className="text-muted-foreground text-xs">
-                          Start the data agent to work through all 9 phases and ask whenever a decision is yours.
-                        </p>
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={agent.busyAction}
-                      onClick={() => void agent.startAgent()}
-                      className="shrink-0 whitespace-nowrap"
-                    >
-                      {agent.busyAction ? <Spinner className="size-3.5" /> : <Play className="size-3.5" />}
-                      Start the data agent
-                    </Button>
-                  </div>
-                )}
-
-                {dswProgress.isPending && !dswProgress.data ? (
-                  <div role="status" aria-label="Loading phase" className="flex flex-col gap-4">
-                    <Skeleton className="h-16 w-full max-w-2xl" />
-                    <Skeleton className="h-44 w-full rounded-xl" />
-                    <Skeleton className="h-44 w-full rounded-xl" />
-                  </div>
-                ) : dswProgress.data ? (
-                  <>
-                    <WorkflowSceneHeader
-                      meta={selectedPhaseMeta}
-                      state={selectedPhaseState}
-                      goalOverride={selectedPhaseItem?.goal}
-                    />
-                    <PhaseComponent
-                      project={project}
-                      workspace={workspace}
-                      canWrite={canWrite}
-                      progress={dswProgress.data}
-                      phaseItem={selectedPhaseItem}
-                      phaseState={selectedPhaseState}
-                      handoff={dswHandoff.data}
-                      handoffLoading={dswHandoff.isPending}
-                      datasetInfo={resolvedDatasetInfo}
-                      datasetInfoLoading={!checkingSelection && (handoff.isPending || datasetInfo.isPending)}
-                      schema={schemaQuery.data}
-                      schemaLoading={checked && (handoff.isPending || schemaQuery.isPending)}
-                      onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
-                      onOpenAddData={openAddData}
-                      onOpenSeal={() => setSealOpen(true)}
-                      onRunChecks={runChecksForSelection}
-                      checkingJob={checkingJob}
-                      isChecking={isChecking}
-                      chooseArtifacts={agent.timeline.chooseArtifacts}
-                      onAskAgent={(prompt) => void agent.sendText(prompt)}
-                      agentBusy={turnRunning || agent.busyAction}
-                    />
-                  </>
-                ) : null}
-              </div>
-            </div>
+                </div>
+              )}
+              <DataSheetCanvas
+                project={project}
+                workspace={workspace}
+                canWrite={canWrite}
+                activePhase={activePhaseKey}
+                isChecking={isChecking}
+                agentWorking={turnRunning}
+                progress={dswProgress.data ?? EMPTY_PROGRESS_FALLBACK}
+                handoff={dswHandoff.data}
+                handoffLoading={dswHandoff.isPending}
+                datasetInfo={resolvedDatasetInfo}
+                schema={schemaQuery.data}
+                openAsk={openAsk}
+                openApproval={openApproval}
+                submittingCallId={agent.submittingCallId}
+                onAnswerAsk={(callId, payload) => void agent.answerAsk(callId, payload)}
+                onDecideApproval={(input) => void agent.decideApproval(input)}
+                onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
+                onOpenAddData={openAddData}
+                onOpenSeal={() => setSealOpen(true)}
+              />
+            </>
           )}
 
-          {/* Docked bottom "Follow the agent" bar — never floats over tables or content mid-page */}
+          {/* Docked bottom "Follow the agent" bar */}
           {studioPhase === "ready" && !broken && showFollowButton && (
             <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-background/95 px-4 py-2 backdrop-blur">
               <span className="min-w-0 truncate text-muted-foreground text-xs">
@@ -876,13 +802,8 @@ export function DataStudio({
           )}
         </main>
 
-        {/* RIGHT TIMELINE (~400px) */}
-        <div
-          className={cn(
-            "min-h-0 flex-col",
-            mobilePane === "timeline" ? "flex h-full w-full flex-1 lg:w-auto lg:flex-none" : "hidden h-full lg:flex",
-          )}
-        >
+        {/* RIGHT / BOTTOM TIMELINE (~400px on desktop, stacks below sheet on narrow viewports) */}
+        <div className="flex min-h-[24rem] flex-none flex-col border-t lg:h-full lg:min-h-0 lg:w-auto lg:border-t-0">
           <WorkspaceTimeline
             projectId={projectId}
             userId={userId}
@@ -899,8 +820,11 @@ export function DataStudio({
             submittingCallId={agent.submittingCallId}
             allPhasesDone={allPhasesDone}
             hasAgentActivity={agent.timeline.hasAgentActivity}
+            decisionsLiveOnSheet={showSheetView}
+            sheetDecisionReminder={sheetDecisionReminder}
+            onFocusSheet={focusSheet}
             onStartAgent={() => void agent.startAgent()}
-            onSelectPhaseCard={(phaseNumber, sourceId) => handleSelectPhase(phaseNumber, sourceId)}
+            onSelectPhaseCard={(phaseKey, sourceId) => handleSelectPhase(phaseKey, sourceId)}
             onSelectExploreStep={handleSelectExploreStep}
             onRetryExploreStep={(step) => {
               setComposerTarget("explore");

@@ -120,5 +120,7 @@ export interface WorkflowPhaseProps {
   chooseArtifacts?: ChooseArtifactsState;
   /** Sends a prompt to the data agent (used by Phase 01 "Describe what you need"). */
   onAskAgent?: (prompt: string) => void;
+  /** Picks a ranked catalogue candidate (answers pending choice ask or instructs the agent). */
+  onPickCandidate?: (candidateKey: string, candidateName: string) => void;
   agentBusy?: boolean;
 }
