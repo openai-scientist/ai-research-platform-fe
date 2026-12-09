@@ -13,9 +13,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import {
-  type ExploreSessionsQueryResult,
   exploreKeys,
-  legacyThreadToSession,
   useExploreSessionQuery,
   useExploreSessionsQuery,
   useExploreSourcesQuery,
@@ -24,7 +22,13 @@ import {
 import { useProjectAccess } from "@/hooks/use-project-access";
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 import { fetchDatasets } from "@/lib/api/services/fetch-datasets";
-import { type ExploreSource, type ExploreStep, fetchExplore } from "@/lib/api/services/fetch-explore";
+import {
+  type ExploreSession,
+  type ExploreSessionDetail,
+  type ExploreSource,
+  type ExploreStep,
+  fetchExplore,
+} from "@/lib/api/services/fetch-explore";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 
 import { affectTheme } from "../../workspaces/_components/data-studio/affect-theme";
@@ -134,9 +138,7 @@ export function ExploreStudio({
   const sessionsQuery = useExploreSessionsQuery(projectId, canReadDatasets);
 
   const sources = sourcesQuery.data ?? [];
-  const sessionList = sessionsQuery.data?.sessions ?? [];
-  const compatMode = sessionsQuery.data?.compatMode ?? false;
-  const compatThreads = sessionsQuery.data?.compatThreads ?? [];
+  const sessionList = sessionsQuery.data ?? [];
 
   // Draft session mode is active when starting a fresh session or arriving via ?version=<id>.
   const [creatingNewSession, setCreatingNewSession] = useState<boolean>(() => Boolean(initialVersionId));
@@ -167,7 +169,7 @@ export function ExploreStudio({
   const sessionDetailQuery = useExploreSessionQuery(
     projectId,
     activeSessionId,
-    canReadDatasets && !compatMode && Boolean(activeSessionId),
+    canReadDatasets && Boolean(activeSessionId),
   );
 
   const currentSession =
@@ -175,12 +177,8 @@ export function ExploreStudio({
 
   const sessionThreads = useMemo(() => {
     if (!activeSessionId) return [];
-    if (compatMode) {
-      const match = compatThreads.find((item) => item.id === activeSessionId);
-      return match ? [match] : [];
-    }
     return sessionDetailQuery.data?.threads ?? [];
-  }, [activeSessionId, compatMode, compatThreads, sessionDetailQuery.data?.threads]);
+  }, [activeSessionId, sessionDetailQuery.data?.threads]);
 
   // Pick the most recent thread inside the active session unless creating a new thread.
   useEffect(() => {
@@ -189,12 +187,12 @@ export function ExploreStudio({
       setThreadId(sessionThreads[0].id);
     } else if (
       threadId !== null &&
-      (compatMode || sessionDetailQuery.isSuccess) &&
+      sessionDetailQuery.isSuccess &&
       !sessionThreads.some((item) => item.id === threadId)
     ) {
       setThreadId(sessionThreads[0]?.id ?? null);
     }
-  }, [activeSessionId, compatMode, creatingNewThread, sessionDetailQuery.isSuccess, sessionThreads, threadId]);
+  }, [activeSessionId, creatingNewThread, sessionDetailQuery.isSuccess, sessionThreads, threadId]);
 
   const activeThreadId = creatingNewThread || !activeSessionId ? null : threadId;
   const threadQuery = useExploreThreadQuery(projectId, activeThreadId, canReadDatasets);
@@ -425,7 +423,7 @@ export function ExploreStudio({
         queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) }),
         queryClient.invalidateQueries({ queryKey: exploreKeys.threads(projectId) }),
       ];
-      if (sid && !compatMode) {
+      if (sid) {
         jobs.push(queryClient.invalidateQueries({ queryKey: exploreKeys.session(projectId, sid) }));
       }
       if (tid) {
@@ -433,7 +431,7 @@ export function ExploreStudio({
       }
       await Promise.all(jobs);
     },
-    [compatMode, projectId, queryClient],
+    [projectId, queryClient],
   );
 
   const handleSaveSessionSources = async (versionIds: string[]) => {
@@ -442,71 +440,35 @@ export function ExploreStudio({
     setBusy(true);
     try {
       if (!activeSessionId) {
-        if (compatMode) {
-          const created = (await fetchExplore.createThread(projectId, { dataset_version_ids: versionIds })).data;
-          const compatSession = legacyThreadToSession(created);
-          queryClient.setQueryData<ExploreSessionsQueryResult>(exploreKeys.sessions(projectId), (prev) => ({
-            sessions: [compatSession, ...(prev?.sessions ?? []).filter((s) => s.id !== compatSession.id)],
-            compatMode: true,
-            compatThreads: [created, ...(prev?.compatThreads ?? []).filter((t) => t.id !== created.id)],
-          }));
-          setCreatingNewSession(false);
-          setSessionId(created.id);
-          setCreatingNewThread(false);
-          setThreadId(created.id);
-          setDraftVersionIds([]);
-          setEntryTurns([]);
-          await invalidateExploreCaches(created.id, created.id);
-        } else {
-          const created = (await fetchExplore.createSession(projectId, { dataset_version_ids: versionIds })).data;
-          queryClient.setQueryData<ExploreSessionsQueryResult>(exploreKeys.sessions(projectId), (prev) => ({
-            sessions: [created, ...(prev?.sessions ?? []).filter((s) => s.id !== created.id)],
-            compatMode: false,
-            compatThreads: prev?.compatThreads ?? [],
-          }));
-          queryClient.setQueryData(exploreKeys.session(projectId, created.id), {
-            session: created,
-            threads: [],
-          });
-          setCreatingNewSession(false);
-          setSessionId(created.id);
-          setCreatingNewThread(false);
-          setThreadId(null);
-          setDraftVersionIds([]);
-          setEntryTurns([]);
-          await invalidateExploreCaches(created.id, null);
-        }
+        const created = (await fetchExplore.createSession(projectId, { dataset_version_ids: versionIds })).data;
+        queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
+          created,
+          ...(prev ?? []).filter((s) => s.id !== created.id),
+        ]);
+        queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, created.id), {
+          session: created,
+          threads: [],
+        });
+        setCreatingNewSession(false);
+        setSessionId(created.id);
+        setCreatingNewThread(false);
+        setThreadId(null);
+        setDraftVersionIds([]);
+        setEntryTurns([]);
+        await invalidateExploreCaches(created.id, null);
         setPickerOpen(false);
         return;
       }
 
-      if (compatMode) {
-        const updated = (
-          await fetchExplore.updateThread(projectId, activeSessionId, { dataset_version_ids: versionIds })
-        ).data;
-        const compatSession = legacyThreadToSession(updated);
-        queryClient.setQueryData<ExploreSessionsQueryResult>(exploreKeys.sessions(projectId), (prev) =>
-          prev
-            ? {
-                ...prev,
-                sessions: prev.sessions.map((s) => (s.id === compatSession.id ? compatSession : s)),
-                compatThreads: prev.compatThreads.map((t) => (t.id === updated.id ? updated : t)),
-              }
-            : prev,
-        );
-      } else {
-        const updated = (
-          await fetchExplore.updateSession(projectId, activeSessionId, { dataset_version_ids: versionIds })
-        ).data;
-        queryClient.setQueryData<ExploreSessionsQueryResult>(exploreKeys.sessions(projectId), (prev) =>
-          prev
-            ? {
-                ...prev,
-                sessions: prev.sessions.map((s) => (s.id === updated.id ? updated : s)),
-              }
-            : prev,
-        );
-      }
+      const updated = (
+        await fetchExplore.updateSession(projectId, activeSessionId, { dataset_version_ids: versionIds })
+      ).data;
+      queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) =>
+        prev ? prev.map((s) => (s.id === updated.id ? updated : s)) : prev,
+      );
+      queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, activeSessionId), (prev) =>
+        prev ? { ...prev, session: updated } : prev,
+      );
       setEntryTurns([]);
       await invalidateExploreCaches(activeSessionId, activeThreadId);
       setPickerOpen(false);
@@ -620,44 +582,25 @@ export function ExploreStudio({
       let sid = activeSessionId;
       let tid = activeThreadId;
 
-      if (compatMode) {
-        if (!tid) {
-          const created = (
-            await fetchExplore.createThread(projectId, {
-              dataset_version_ids: activeVersionIds,
-            })
-          ).data;
-          if (controller.signal.aborted) return;
-          sid = created.id;
-          tid = created.id;
-          prevLoadedThreadRef.current = tid;
-          setCreatingNewSession(false);
-          setSessionId(sid);
-          setCreatingNewThread(false);
-          setThreadId(tid);
-          setDraftVersionIds([]);
-        }
-      } else {
-        if (!sid) {
-          const createdSession = (
-            await fetchExplore.createSession(projectId, {
-              dataset_version_ids: activeVersionIds,
-            })
-          ).data;
-          if (controller.signal.aborted) return;
-          sid = createdSession.id;
-          setCreatingNewSession(false);
-          setSessionId(sid);
-          setDraftVersionIds([]);
-        }
-        if (!tid) {
-          const createdThread = (await fetchExplore.createSessionThread(projectId, sid)).data;
-          if (controller.signal.aborted) return;
-          tid = createdThread.id;
-          prevLoadedThreadRef.current = tid;
-          setCreatingNewThread(false);
-          setThreadId(tid);
-        }
+      if (!sid) {
+        const createdSession = (
+          await fetchExplore.createSession(projectId, {
+            dataset_version_ids: activeVersionIds,
+          })
+        ).data;
+        if (controller.signal.aborted) return;
+        sid = createdSession.id;
+        setCreatingNewSession(false);
+        setSessionId(sid);
+        setDraftVersionIds([]);
+      }
+      if (!tid) {
+        const createdThread = (await fetchExplore.createSessionThread(projectId, sid)).data;
+        if (controller.signal.aborted) return;
+        tid = createdThread.id;
+        prevLoadedThreadRef.current = tid;
+        setCreatingNewThread(false);
+        setThreadId(tid);
       }
 
       const step = (
@@ -707,11 +650,7 @@ export function ExploreStudio({
   const handleRenameSession = async (id: string, nextTitle: string) => {
     setBusy(true);
     try {
-      if (compatMode) {
-        await fetchExplore.updateThread(projectId, id, { title: nextTitle });
-      } else {
-        await fetchExplore.updateSession(projectId, id, { title: nextTitle });
-      }
+      await fetchExplore.updateSession(projectId, id, { title: nextTitle });
       await invalidateExploreCaches(id, activeThreadId);
     } finally {
       setBusy(false);
@@ -722,11 +661,7 @@ export function ExploreStudio({
     setBusy(true);
     setAskError(null);
     try {
-      if (compatMode) {
-        await fetchExplore.deleteThread(projectId, id);
-      } else {
-        await fetchExplore.deleteSession(projectId, id);
-      }
+      await fetchExplore.deleteSession(projectId, id);
       await queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
       if (id === activeSessionId) {
         resetSessionView(null, false);
@@ -1001,7 +936,7 @@ export function ExploreStudio({
             steps={steps}
             loading={
               sessionsQuery.isPending ||
-              (!compatMode && activeSessionId !== null && sessionDetailQuery.isPending) ||
+              (activeSessionId !== null && sessionDetailQuery.isPending) ||
               (activeThreadId !== null && threadQuery.isPending)
             }
             canAsk={canAsk}
@@ -1027,9 +962,7 @@ export function ExploreStudio({
               try {
                 await fetchExplore.deleteThread(projectId, id);
                 await invalidateExploreCaches(activeSessionId, null);
-                if (compatMode && id === activeSessionId) {
-                  resetSessionView(null, false);
-                } else if (id === activeThreadId) {
+                if (id === activeThreadId) {
                   resetThreadSelection(null, false);
                 }
               } catch (error) {

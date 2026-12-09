@@ -110,14 +110,8 @@ export interface CreateSessionThreadInput {
   title?: string;
 }
 
-export interface CreateExploreThreadInput {
-  title?: string;
-  dataset_version_ids: string[];
-}
-
 export interface UpdateExploreThreadInput {
-  title?: string;
-  dataset_version_ids?: string[];
+  title: string;
 }
 
 export interface AskExploreInput {
@@ -192,14 +186,6 @@ export const fetchExplore = {
 
   listThreads: async (projectId: string, signal?: AbortSignal): Promise<ApiResult<ExploreThread[]>> =>
     (await apiService.get<ApiResult<ExploreThread[]>>(threadsPath(projectId), undefined, { signal })).data,
-
-  createThread: async (projectId: string, input: CreateExploreThreadInput): Promise<ApiResult<ExploreThread>> =>
-    (
-      await apiService.post<ApiResult<ExploreThread>>(threadsPath(projectId), {
-        ...(input.title ? { title: input.title } : {}),
-        dataset_version_ids: input.dataset_version_ids,
-      })
-    ).data,
 
   getThread: async (
     projectId: string,
