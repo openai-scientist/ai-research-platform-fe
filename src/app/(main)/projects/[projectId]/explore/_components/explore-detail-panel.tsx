@@ -323,6 +323,11 @@ export function ExploreDetailPanel({
   loadingInsightKeys,
   unavailableInsightKeys,
   insightAvailable = true,
+  highlightedCodeLines,
+  codeHighlightToken = 0,
+  explainAvailable = true,
+  explainPending = false,
+  explainRequesting = false,
   schemaColumns,
   sessionData,
   sessionDataLoading,
@@ -346,6 +351,8 @@ export function ExploreDetailPanel({
   onAskQuestion,
   onInspectReportChart,
   onExplainChart,
+  onExplainStep,
+  onSelectCodeLines,
   onLoadVersion,
   onRemoveVersion,
   onUploadFile,
@@ -367,6 +374,11 @@ export function ExploreDetailPanel({
   loadingInsightKeys?: ReadonlySet<string>;
   unavailableInsightKeys?: ReadonlySet<string>;
   insightAvailable?: boolean;
+  highlightedCodeLines?: readonly number[];
+  codeHighlightToken?: number;
+  explainAvailable?: boolean;
+  explainPending?: boolean;
+  explainRequesting?: boolean;
   schemaColumns: readonly SchemaColumn[];
   sessionData: ExploreSessionDataState | undefined;
   sessionDataLoading: boolean;
@@ -390,6 +402,8 @@ export function ExploreDetailPanel({
   onAskQuestion: (question: string, parentStepId: string | null) => void;
   onInspectReportChart?: (step: ExploreStep, block: ExploreReportChartBlock) => void;
   onExplainChart?: (stepId: string, chartId?: string | null) => void;
+  onExplainStep?: (stepId: string, chartId?: string | null) => void;
+  onSelectCodeLines?: (stepId: string, range: [number, number], chartId?: string | null) => void;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
   onUploadFile?: () => void;
@@ -567,11 +581,26 @@ export function ExploreDetailPanel({
             insightLoading={resultInsightKey ? resolvedLoadingInsights.has(resultInsightKey) : false}
             insightUnavailable={resultInsightKey ? resolvedUnavailableInsights.has(resultInsightKey) : false}
             insightAvailable={insightAvailable}
+            highlightedCodeLines={highlightedCodeLines}
+            codeHighlightToken={codeHighlightToken}
+            explainAvailable={explainAvailable}
+            explainPending={explainPending}
+            explainRequesting={explainRequesting}
             backToReportLabel={inspectingReportChartId ? "Report" : null}
             onBackToReport={inspectingReportChartId ? () => onTabChange("report") : undefined}
             onExplainChart={
               onExplainChart && resultInsightStepId
                 ? () => onExplainChart(resultInsightStepId, inspectingReportChartId)
+                : undefined
+            }
+            onExplainStep={
+              onExplainStep && resultInsightStepId
+                ? () => onExplainStep(resultInsightStepId, inspectingReportChartId)
+                : undefined
+            }
+            onSelectCodeLines={
+              onSelectCodeLines && resultInsightStepId
+                ? (range) => onSelectCodeLines(resultInsightStepId, range, inspectingReportChartId)
                 : undefined
             }
             onAskSuggestion={(suggestion) => onAskQuestion(suggestion, resultInsightStepId ?? step.id)}

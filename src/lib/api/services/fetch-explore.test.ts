@@ -437,4 +437,94 @@ describe("fetchExplore service", () => {
       { signal: undefined },
     );
   });
+
+  it("parses detailed explanation status/detail defensively and calls POST /steps/{id}/explain", async () => {
+    const baseStep = {
+      id: "step-exp-1",
+      session_id: "sess-1",
+      parent_step_id: null,
+      question: "Tỷ lệ đăng ký theo nghề nghiệp?",
+      status: "ok" as const,
+      message: null,
+      code: "res = df.groupby('job')['y'].mean()\nres.sort_values(ascending=False)",
+      rows: [{ job: "student", rate: 0.287 }],
+      row_count: 1,
+      columns: ["job", "rate"],
+      chart: null,
+      explanation: "Sinh viên có tỷ lệ cao nhất ở mức 28.7%.",
+      refined_goal: null,
+      df_version: "0.7.0",
+      created_at: "2026-12-09T10:00:00Z",
+      created_by: "u-1",
+    };
+
+    // Absent fields default cleanly to null
+    const legacyParsed = exploreStepSchema.parse(baseStep);
+    expect(legacyParsed.explanation_status).toBeNull();
+    expect(legacyParsed.explanation_detail).toBeNull();
+
+    // Ready explanation detail parses all 5 fields + method steps
+    const readyParsed = exploreStepSchema.parse({
+      ...baseStep,
+      explanation_status: "ready",
+      explanation_detail: {
+        language: "vi",
+        result: "Nhóm **student** dẫn đầu với **28.7%**.",
+        method: [
+          {
+            title: "Gom nhóm theo nghề nghiệp",
+            detail: "Tính tỷ lệ trung bình của cột `y` cho từng nhóm `job`.",
+            formula: "\\text{rate} = \\frac{\\text{count}(y = \\text{yes})}{n}",
+            code_lines: [1, 1],
+          },
+          {
+            title: "Sắp xếp giảm dần",
+            detail: "Đưa nhóm có tỷ lệ cao nhất lên đầu.",
+            formula: null,
+            code_lines: [2, 2],
+          },
+        ],
+        why: "Sinh viên và người nghỉ hưu phản hồi tốt hơn nhóm lao động phổ thông.",
+        meaning: "Nên ưu tiên phân khúc có tỷ lệ chuyển đổi cao khi phân bổ chiến dịch.",
+        caveats: ["Tính trên tập exploration (36,168 dòng).", "Tương quan không đồng nghĩa nhân quả."],
+      },
+    });
+    expect(readyParsed.explanation_status).toBe("ready");
+    expect(readyParsed.explanation_detail?.language).toBe("vi");
+    expect(readyParsed.explanation_detail?.method).toHaveLength(2);
+    expect(readyParsed.explanation_detail?.method[0].code_lines).toEqual([1, 1]);
+    expect(readyParsed.explanation_detail?.caveats).toHaveLength(2);
+
+    // POST /steps/{id}/explain returns 202 pending step
+    mockedApi.post.mockResolvedValueOnce({
+      data: { data: { ...baseStep, explanation_status: "pending", explanation_detail: null }, meta: {} },
+    } as never);
+    const pendingRes = await fetchExplore.explainStep("proj-1", "sess-1", "step-exp-1");
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      "/projects/proj-1/explore/sessions/sess-1/steps/step-exp-1/explain",
+      {},
+      { signal: undefined },
+    );
+    expect(pendingRes.data.explanation_status).toBe("pending");
+
+    // Optional chart_id for report chart blocks
+    mockedApi.post.mockResolvedValueOnce({
+      data: { data: { ...baseStep, explanation_status: "pending", explanation_detail: null }, meta: {} },
+    } as never);
+    await fetchExplore.explainStep("proj-1", "sess-1", "step-rep-1", { chart_id: "c1" });
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      "/projects/proj-1/explore/sessions/sess-1/steps/step-rep-1/explain",
+      { chart_id: "c1" },
+      { signal: undefined },
+    );
+
+    // 409 EXPLANATION_RUNNING propagates with exact error code
+    mockedApi.post.mockRejectedValueOnce(
+      new ApiError(409, "EXPLANATION_RUNNING", "Detailed explanation is already running."),
+    );
+    await expect(fetchExplore.explainStep("proj-1", "sess-1", "step-exp-1")).rejects.toMatchObject({
+      status: 409,
+      code: "EXPLANATION_RUNNING",
+    });
+  });
 });

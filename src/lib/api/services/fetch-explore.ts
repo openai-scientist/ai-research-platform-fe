@@ -101,7 +101,44 @@ const formulatorChartSchema = z
 
 export type ExploreStepKind = "answer" | "report";
 export type ExploreStepStatus = "ok" | "error" | "running" | "cancelled";
+export type ExploreExplanationStatus = "pending" | "ready" | "failed";
 export type ExploreReportProgressType = "explore" | "chart" | "summary" | "report" | "error" | (string & {});
+
+export const exploreExplanationStatusSchema = z.enum(["pending", "ready", "failed"]);
+
+export const exploreExplanationCodeLinesSchema = z.tuple([z.number().int(), z.number().int()]);
+
+export const exploreExplanationMethodStepSchema = z.object({
+  title: z.string(),
+  detail: z.string().optional().default(""),
+  formula: z.string().nullable().optional().default(null),
+  code_lines: exploreExplanationCodeLinesSchema.nullable().optional().default(null),
+});
+
+export interface ExploreExplanationMethodStep {
+  title: string;
+  detail: string;
+  formula: string | null;
+  code_lines: [number, number] | null;
+}
+
+export const exploreExplanationDetailSchema = z.object({
+  language: z.string().optional().default("vi"),
+  result: z.string().optional().default(""),
+  method: z.array(exploreExplanationMethodStepSchema).optional().default([]),
+  why: z.string().optional().default(""),
+  meaning: z.string().optional().default(""),
+  caveats: z.array(z.string()).optional().default([]),
+});
+
+export interface ExploreExplanationDetail {
+  language: string;
+  result: string;
+  method: ExploreExplanationMethodStep[];
+  why: string;
+  meaning: string;
+  caveats: string[];
+}
 
 export const exploreChartInsightSchema = z.object({
   title: z.string(),
@@ -147,6 +184,8 @@ export const exploreReportChartBlockSchema = z.object({
   columns: z.array(z.string()).optional().default([]),
   code: z.string().nullable().optional().default(null),
   insight: exploreChartInsightSchema.nullable().optional().default(null),
+  explanation_status: exploreExplanationStatusSchema.nullable().optional().default(null),
+  explanation_detail: exploreExplanationDetailSchema.nullable().optional().default(null),
 });
 
 export interface ExploreReportChartBlock {
@@ -159,6 +198,8 @@ export interface ExploreReportChartBlock {
   columns: string[];
   code: string | null;
   insight: ExploreChartInsight | null;
+  explanation_status?: ExploreExplanationStatus | null;
+  explanation_detail?: ExploreExplanationDetail | null;
 }
 
 export const exploreReportTableBlockSchema = z.object({
@@ -212,6 +253,8 @@ export const exploreStepSchema = z.object({
   columns: z.array(z.string()).optional().default([]),
   chart: formulatorChartSchema.optional().default(null),
   explanation: z.string().nullable().optional(),
+  explanation_status: exploreExplanationStatusSchema.nullable().optional().default(null),
+  explanation_detail: exploreExplanationDetailSchema.nullable().optional().default(null),
   refined_goal: z
     .union([z.record(z.string(), z.unknown()), z.string()])
     .nullable()
@@ -249,6 +292,10 @@ export interface ExploreStep {
   columns: string[];
   chart: FormulatorChart | null;
   explanation?: string | null;
+  /** Background detailed-explanation lifecycle (`"pending" | "ready" | "failed" | null`). */
+  explanation_status?: ExploreExplanationStatus | null;
+  /** Structured detailed explanation (null until `explanation_status === "ready"`). */
+  explanation_detail?: ExploreExplanationDetail | null;
   refined_goal: Record<string, unknown> | string | null;
   tables?: ExploreStepTable[];
   /** Step-level summary across `tables`: `"exploration"` if any table was, sum of `rows_read`, and `with_outcome`. */
@@ -349,6 +396,10 @@ export interface AnalyzeExploreInput {
 }
 
 export interface GenerateExploreInsightInput {
+  chart_id?: string | null;
+}
+
+export interface ExplainExploreStepInput {
   chart_id?: string | null;
 }
 
@@ -543,5 +594,25 @@ export const fetchExplore = {
       )
     ).data;
     return parseResultData(exploreChartInsightSchema as z.ZodType<ExploreChartInsight>, res);
+  },
+
+  /** Triggers or rewrites a step's detailed explanation (`POST /sessions/{id}/steps/{step_id}/explain`). */
+  explainStep: async (
+    projectId: string,
+    sessionId: string,
+    stepId: string,
+    input: ExplainExploreStepInput = {},
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ExploreStep>> => {
+    const body: { chart_id?: string } = {};
+    if (input.chart_id) body.chart_id = input.chart_id;
+    const res = (
+      await apiService.post<ApiResult<ExploreStep>>(
+        `${sessionPath(projectId, sessionId)}/steps/${encodeURIComponent(stepId)}/explain`,
+        body,
+        { signal },
+      )
+    ).data;
+    return parseResultData(exploreStepSchema as z.ZodType<ExploreStep>, res);
   },
 };

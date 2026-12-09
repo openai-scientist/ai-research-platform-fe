@@ -9,7 +9,9 @@ import { projectKeys } from "@/lib/api/query-keys";
 import {
   type AnalyzeExploreInput,
   type CreateExploreSessionInput,
+  type ExplainExploreStepInput,
   type ExploreChartInsight,
+  type ExploreExplanationStatus,
   type ExploreSessionDataTable,
   type ExploreSessionDetail,
   type ExploreStep,
@@ -54,6 +56,7 @@ const SILENT_EXPLORE_CODES = [
   "EXPLORER_BUSY",
   "STEP_NOT_RUNNING",
   "INSIGHT_UNAVAILABLE",
+  "EXPLANATION_RUNNING",
 ] as const;
 
 /** Replaces an existing step in a cached session detail or appends it if new. */
@@ -107,6 +110,24 @@ export function patchExploreStepInsightInDetail(
 
   const nextSteps = detail.steps.slice();
   nextSteps[idx] = updated;
+  return { ...detail, steps: nextSteps };
+}
+
+/** Updates a step's `explanation_status` in a cached session detail (used for optimistic pending / 409 EXPLANATION_RUNNING). */
+export function patchExploreStepExplanationStatusInDetail(
+  detail: ExploreSessionDetail | undefined,
+  stepId: string,
+  status: ExploreExplanationStatus | null,
+): ExploreSessionDetail | undefined {
+  if (!detail) return detail;
+  const idx = detail.steps.findIndex((item) => item.id === stepId);
+  if (idx < 0) return detail;
+
+  const target = detail.steps[idx];
+  if (target.explanation_status === status) return detail;
+
+  const nextSteps = detail.steps.slice();
+  nextSteps[idx] = { ...target, explanation_status: status };
   return { ...detail, steps: nextSteps };
 }
 
@@ -219,11 +240,21 @@ export function useExploreChartInsightMutation(projectId: string) {
   );
 }
 
+export function useExplainExploreStepMutation(projectId: string) {
+  return useApiMutation(
+    async (input: { sessionId: string; stepId: string; body?: ExplainExploreStepInput }) =>
+      (await fetchExplore.explainStep(projectId, input.sessionId, input.stepId, input.body)).data,
+    [],
+  );
+}
+
 export interface ReportStepPollerOptions {
   fetchStep: (signal: AbortSignal) => Promise<ExploreStep>;
   onStep: (step: ExploreStep) => void;
   onSettled?: (step: ExploreStep) => void;
   onRouteUnavailable?: () => void;
+  /** Return `true` while the step still needs polling; defaults to `step.status === "running"` (report steps). */
+  isPending?: (step: ExploreStep) => boolean;
   intervalMs?: number;
   isHidden?: () => boolean;
 }
@@ -246,6 +277,7 @@ export interface ReportStepPoller {
 export function createReportStepPoller(options: ReportStepPollerOptions): ReportStepPoller {
   const intervalMs = options.intervalMs ?? EXPLORE_REPORT_POLL_INTERVAL_MS;
   const isHidden = options.isHidden ?? (() => false);
+  const isPending = options.isPending ?? ((step: ExploreStep) => step.status === "running");
 
   let disposed = false;
   let paused = false;
@@ -291,7 +323,7 @@ export function createReportStepPoller(options: ReportStepPollerOptions): Report
       abortController = null;
 
       options.onStep(step);
-      if (step.status !== "running") {
+      if (!isPending(step)) {
         disposed = true;
         clearTimer();
         options.onSettled?.(step);
@@ -347,23 +379,38 @@ export function createReportStepPoller(options: ReportStepPollerOptions): Report
 }
 
 /**
- * Polls a running report step in the active session every ~1.5 s, updating the cached
- * `ExploreSessionDetail` in place, pausing when the tab is hidden, and resuming on focus.
+ * Polls a step in the active session every ~1.5 s (`GET /sessions/{id}/steps/{step_id}`), updating
+ * the cached `ExploreSessionDetail` in place, pausing when the tab is hidden, and resuming on focus.
+ * Defaults to polling while `step.status === "running"` (reports), and accepts `isPending` to reuse
+ * the same polling lifecycle for pending detailed explanations (`explanation_status === "pending"`).
  */
 export function useExploreReportPolling(options: {
   projectId: string;
   sessionId: string | null;
   stepId: string | null;
   enabled: boolean;
+  isPending?: (step: ExploreStep) => boolean;
+  invalidateSessionsOnSettled?: boolean;
   onSettled?: (step: ExploreStep) => void;
   onRouteUnavailable?: () => void;
 }) {
-  const { projectId, sessionId, stepId, enabled, onSettled, onRouteUnavailable } = options;
+  const {
+    projectId,
+    sessionId,
+    stepId,
+    enabled,
+    isPending,
+    invalidateSessionsOnSettled = true,
+    onSettled,
+    onRouteUnavailable,
+  } = options;
   const queryClient = useQueryClient();
+  const isPendingRef = useRef(isPending);
   const onSettledRef = useRef(onSettled);
   const onRouteUnavailableRef = useRef(onRouteUnavailable);
   const pollerRef = useRef<ReportStepPoller | null>(null);
 
+  isPendingRef.current = isPending;
   onSettledRef.current = onSettled;
   onRouteUnavailableRef.current = onRouteUnavailable;
 
@@ -378,13 +425,16 @@ export function useExploreReportPolling(options: {
 
     const poller = createReportStepPoller({
       fetchStep: async (signal) => (await fetchExplore.getStep(projectId, sessionId, stepId, signal)).data,
+      isPending: (step) => (isPendingRef.current ? isPendingRef.current(step) : step.status === "running"),
       onStep: (step) => {
         queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, sessionId), (prev) =>
           upsertExploreStepInDetail(prev, step),
         );
       },
       onSettled: (step) => {
-        void queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
+        if (invalidateSessionsOnSettled) {
+          void queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
+        }
         void queryClient.invalidateQueries({ queryKey: exploreKeys.session(projectId, sessionId) });
         onSettledRef.current?.(step);
       },
@@ -422,7 +472,7 @@ export function useExploreReportPolling(options: {
         window.removeEventListener("focus", handleFocus);
       }
     };
-  }, [enabled, projectId, queryClient, sessionId, stepId]);
+  }, [enabled, invalidateSessionsOnSettled, projectId, queryClient, sessionId, stepId]);
 
   return {
     pollNow: () => pollerRef.current?.pollNow(),

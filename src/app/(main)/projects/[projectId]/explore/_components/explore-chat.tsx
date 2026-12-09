@@ -42,6 +42,7 @@ import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_com
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import { planChart } from "./ask-chart-spec";
 import { ChartThumb } from "./chart-thumb";
+import { DetailedExplanationBlock } from "./explore-detailed-explanation";
 import { formatResultCell, inferColumnPercentMode, parseExplanation } from "./explore-format";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
@@ -762,9 +763,14 @@ export function ExploreChat({
   canAsk,
   askDisabled,
   hasBrokenSource,
+  explainAvailable = true,
+  pendingExplainStepIds,
+  requestingExplainStepIds,
   onOpenStep,
+  onOpenStepCodeLines,
   onOpenReport,
   onAskAboutStep,
+  onExplainStep,
   onRetryStep,
   onEditStep,
   onAskErrorAction,
@@ -788,9 +794,14 @@ export function ExploreChat({
   canAsk: boolean;
   askDisabled: boolean;
   hasBrokenSource: boolean;
+  explainAvailable?: boolean;
+  pendingExplainStepIds?: ReadonlySet<string>;
+  requestingExplainStepIds?: ReadonlySet<string>;
   onOpenStep: (step: ExploreStep) => void;
+  onOpenStepCodeLines?: (step: ExploreStep, range: [number, number]) => void;
   onOpenReport?: (step: ExploreStep) => void;
   onAskAboutStep: (step: ExploreStep) => void;
+  onExplainStep?: (step: ExploreStep) => void;
   onRetryStep: (step: ExploreStep) => void;
   onEditStep: (step: ExploreStep) => void;
   onAskErrorAction?: (action: StudioErrorAction) => void;
@@ -808,9 +819,10 @@ export function ExploreChat({
   const lastStep = steps[steps.length - 1] ?? null;
   const lastStepId = lastStep?.id ?? null;
   const lastStepStatus = lastStep?.status ?? null;
+  const lastStepExplanationStatus = lastStep?.explanation_status ?? null;
   const lastProgressCount = lastStep?.progress?.length ?? 0;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: follow stream on new steps, report progress, pending state, stopped turn, or errors
+  // biome-ignore lint/correctness/useExhaustiveDependencies: follow stream on new steps, report progress, explanation arrival, pending state, stopped turn, or errors
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && followingRef.current) {
@@ -820,6 +832,7 @@ export function ExploreChat({
     steps.length,
     lastStepId,
     lastStepStatus,
+    lastStepExplanationStatus,
     lastProgressCount,
     pending?.requestId,
     stoppedTurn?.question,
@@ -963,6 +976,16 @@ export function ExploreChat({
                   <ResultArtifactCard item={item} opened={isOpened} onOpen={() => onOpenStep(step)} />
 
                   {item.takeaway && <AnswerExplanation text={item.takeaway} />}
+
+                  <DetailedExplanationBlock
+                    step={step}
+                    canExplain={canAsk}
+                    explainAvailable={explainAvailable}
+                    forcePending={pendingExplainStepIds?.has(step.id) ?? false}
+                    requesting={requestingExplainStepIds?.has(step.id) ?? false}
+                    onExplain={onExplainStep ? () => onExplainStep(step) : undefined}
+                    onOpenCodeLines={onOpenStepCodeLines ? (range) => onOpenStepCodeLines(step, range) : undefined}
+                  />
 
                   <AnswerActions
                     item={item}

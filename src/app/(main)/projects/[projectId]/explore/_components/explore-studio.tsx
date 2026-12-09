@@ -25,6 +25,7 @@ import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import {
   exploreKeys,
+  patchExploreStepExplanationStatusInDetail,
   patchExploreStepInsightInDetail,
   upsertExploreStepInDetail,
   useExploreReportPolling,
@@ -65,6 +66,11 @@ import { type ExploreAskFailure, ExploreChat, type ExploreStoppedTurn } from "./
 import { ExploreComposer } from "./explore-composer";
 import { ExploreDetailPanel } from "./explore-detail-panel";
 import { type EntryChatTurn, ExploreEntryView } from "./explore-entry-view";
+import {
+  classifyExplainTriggerError,
+  expandCodeLinesToHighlight,
+  isStepExplanationPending,
+} from "./explore-explanation";
 import {
   createConnectionIngestJob,
   createUploadIngestJob,
@@ -142,6 +148,33 @@ function useIsBelowMd(): boolean {
   }, []);
 
   return belowMd;
+}
+
+/** Headless per-step poller reusing `useExploreReportPolling` while `explanation_status === "pending"`. */
+function ExplanationStepPoller({
+  projectId,
+  sessionId,
+  stepId,
+  onSettled,
+  onRouteUnavailable,
+}: {
+  projectId: string;
+  sessionId: string;
+  stepId: string;
+  onSettled: (stepId: string) => void;
+  onRouteUnavailable: (stepId: string) => void;
+}) {
+  useExploreReportPolling({
+    projectId,
+    sessionId,
+    stepId,
+    enabled: true,
+    isPending: isStepExplanationPending,
+    invalidateSessionsOnSettled: false,
+    onSettled: () => onSettled(stepId),
+    onRouteUnavailable: () => onRouteUnavailable(stepId),
+  });
+  return null;
 }
 
 export function ExploreStudioSkeleton() {
@@ -362,10 +395,20 @@ export function ExploreStudio({
   const [composerMode, setComposerMode] = useState<ExploreComposerMode>("answer");
   const [reportAvailable, setReportAvailable] = useState(true);
   const [insightAvailable, setInsightAvailable] = useState(true);
+  const [explainAvailable, setExplainAvailable] = useState(true);
   const [reportStoppingId, setReportStoppingId] = useState<string | null>(null);
   const [reportStartMsById, setReportStartMsById] = useState<Record<string, number>>({});
   const [loadingInsightKeys, setLoadingInsightKeys] = useState<Set<string>>(() => new Set());
   const [unavailableInsightKeys, setUnavailableInsightKeys] = useState<Set<string>>(() => new Set());
+  const [pendingExplainStepIds, setPendingExplainStepIds] = useState<Set<string>>(() => new Set());
+  const [requestingExplainStepIds, setRequestingExplainStepIds] = useState<Set<string>>(() => new Set());
+  const [stoppedExplainPollIds, setStoppedExplainPollIds] = useState<Set<string>>(() => new Set());
+  const [codeHighlight, setCodeHighlight] = useState<{
+    stepId: string;
+    chartId: string | null;
+    range: [number, number];
+    token: number;
+  } | null>(null);
   const [followUpStepId, setFollowUpStepId] = useState<string | null>(null);
   const [followHidden, setFollowHidden] = useState(false);
   const [ideasOpen, setIdeasOpen] = useState(false);
@@ -623,6 +666,52 @@ export function ExploreStudio({
     },
   });
 
+  const pendingExplanationPollIds = useMemo(() => {
+    if (!activeSessionId) return [];
+    const ids: string[] = [];
+    for (const step of sessionSteps) {
+      if (stoppedExplainPollIds.has(step.id) || requestingExplainStepIds.has(step.id)) continue;
+      if (isStepExplanationPending(step) || pendingExplainStepIds.has(step.id)) {
+        ids.push(step.id);
+      }
+    }
+    return ids;
+  }, [activeSessionId, pendingExplainStepIds, requestingExplainStepIds, sessionSteps, stoppedExplainPollIds]);
+
+  const handleExplanationPollSettled = useCallback((stepId: string) => {
+    setPendingExplainStepIds((prev) => {
+      if (!prev.has(stepId)) return prev;
+      const next = new Set(prev);
+      next.delete(stepId);
+      return next;
+    });
+  }, []);
+
+  const handleExplanationPollRouteUnavailable = useCallback((stepId: string) => {
+    setPendingExplainStepIds((prev) => {
+      if (!prev.has(stepId)) return prev;
+      const next = new Set(prev);
+      next.delete(stepId);
+      return next;
+    });
+    setStoppedExplainPollIds((prev) => {
+      if (prev.has(stepId)) return prev;
+      const next = new Set(prev);
+      next.add(stepId);
+      return next;
+    });
+  }, []);
+
+  const panelHighlightedCodeLines = useMemo(() => {
+    if (!codeHighlight || !panelStep || !panelResultSourceStepId) return undefined;
+    const sameStep = codeHighlight.stepId === panelResultSourceStepId;
+    const sameChart = (codeHighlight.chartId ?? null) === (inspectingReportChartId ?? null);
+    if (!sameStep || !sameChart) return undefined;
+    const lines = expandCodeLinesToHighlight(codeHighlight.range, panelStep.code);
+    return lines.length > 0 ? lines : undefined;
+  }, [codeHighlight, inspectingReportChartId, panelResultSourceStepId, panelStep]);
+  const panelCodeHighlightToken = panelHighlightedCodeLines ? (codeHighlight?.token ?? 0) : 0;
+
   const resetSessionView = useCallback(
     (nextSessionId: string | null, startNewSession = false) => {
       clearCancelFallbackTimer();
@@ -639,6 +728,10 @@ export function ExploreStudio({
       setReportStoppingId(null);
       setLoadingInsightKeys(new Set());
       setUnavailableInsightKeys(new Set());
+      setPendingExplainStepIds(new Set());
+      setRequestingExplainStepIds(new Set());
+      setStoppedExplainPollIds(new Set());
+      setCodeHighlight(null);
       setStoppedTurn(null);
       setAskError(null);
       setAskFailure(null);
@@ -661,7 +754,28 @@ export function ExploreStudio({
       return;
     }
     if (!canFollowUpStep(step)) return;
+    setCodeHighlight((current) => (current && current.stepId === step.id && current.chartId === null ? current : null));
     setPanel((current) => openResultPanel(current, step.id));
+  }, []);
+
+  const handleOpenStepCodeLines = useCallback((step: ExploreStep, range: [number, number]) => {
+    if (!canFollowUpStep(step)) return;
+    setPanel((current) => openResultPanel(current, step.id));
+    setCodeHighlight((prev) => ({
+      stepId: step.id,
+      chartId: null,
+      range,
+      token: (prev?.token ?? 0) + 1,
+    }));
+  }, []);
+
+  const handleSelectPanelCodeLines = useCallback((stepId: string, range: [number, number], chartId?: string | null) => {
+    setCodeHighlight((prev) => ({
+      stepId,
+      chartId: chartId ?? null,
+      range,
+      token: (prev?.token ?? 0) + 1,
+    }));
   }, []);
 
   const handleOpenReportStep = useCallback((step: ExploreStep) => {
@@ -1164,6 +1278,9 @@ export function ExploreStudio({
       ).data;
       if (controller.signal.aborted) return;
 
+      queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, sid), (prev) =>
+        upsertExploreStepInDetail(prev, step),
+      );
       await invalidateExploreCaches(sid);
 
       // Keep the panel closed by default so the answer sits in the centred column; if the panel
@@ -1415,6 +1532,80 @@ export function ExploreStudio({
     [activeSessionId, insightAvailable, loadingInsightKeys, projectId, queryClient],
   );
 
+  const handleExplainStep = useCallback(
+    (stepId: string, chartId?: string | null) => {
+      if (!activeSessionId || !explainAvailable || !canAsk) return;
+      if (requestingExplainStepIds.has(stepId)) return;
+
+      const targetSessionId = activeSessionId;
+      setRequestingExplainStepIds((prev) => {
+        const next = new Set(prev);
+        next.add(stepId);
+        return next;
+      });
+      setPendingExplainStepIds((prev) => {
+        const next = new Set(prev);
+        next.add(stepId);
+        return next;
+      });
+      setStoppedExplainPollIds((prev) => {
+        if (!prev.has(stepId)) return prev;
+        const next = new Set(prev);
+        next.delete(stepId);
+        return next;
+      });
+
+      void fetchExplore
+        .explainStep(projectId, targetSessionId, stepId, chartId ? { chart_id: chartId } : {})
+        .then(({ data: returnedStep }) => {
+          const normalizedStep: ExploreStep = {
+            ...returnedStep,
+            explanation_status: returnedStep.explanation_status ?? "pending",
+          };
+          queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, targetSessionId), (prev) =>
+            upsertExploreStepInDetail(prev, normalizedStep),
+          );
+          if (!isStepExplanationPending(normalizedStep)) {
+            setPendingExplainStepIds((prev) => {
+              if (!prev.has(stepId)) return prev;
+              const next = new Set(prev);
+              next.delete(stepId);
+              return next;
+            });
+          }
+        })
+        .catch((error: unknown) => {
+          const classified = classifyExplainTriggerError(error);
+          if (classified.outcome === "pending") {
+            queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, targetSessionId), (prev) =>
+              patchExploreStepExplanationStatusInDetail(prev, stepId, "pending"),
+            );
+            return;
+          }
+          setPendingExplainStepIds((prev) => {
+            if (!prev.has(stepId)) return prev;
+            const next = new Set(prev);
+            next.delete(stepId);
+            return next;
+          });
+          if (classified.outcome === "route_unavailable") {
+            setExplainAvailable(false);
+            return;
+          }
+          toast.error(classified.message);
+        })
+        .finally(() => {
+          setRequestingExplainStepIds((prev) => {
+            if (!prev.has(stepId)) return prev;
+            const next = new Set(prev);
+            next.delete(stepId);
+            return next;
+          });
+        });
+    },
+    [activeSessionId, canAsk, explainAvailable, projectId, queryClient, requestingExplainStepIds],
+  );
+
   const stopAsk = () => {
     if (runningReportStep) {
       stopReport(runningReportStep);
@@ -1594,6 +1785,11 @@ export function ExploreStudio({
       loadingInsightKeys={loadingInsightKeys}
       unavailableInsightKeys={unavailableInsightKeys}
       insightAvailable={insightAvailable}
+      highlightedCodeLines={panelHighlightedCodeLines}
+      codeHighlightToken={panelCodeHighlightToken}
+      explainAvailable={explainAvailable}
+      explainPending={Boolean(panelResultSourceStepId && pendingExplainStepIds.has(panelResultSourceStepId))}
+      explainRequesting={Boolean(panelResultSourceStepId && requestingExplainStepIds.has(panelResultSourceStepId))}
       schemaColumns={schemaColumns}
       sessionData={sessionDataQuery.data}
       sessionDataLoading={sessionDataQuery.isPending}
@@ -1620,6 +1816,8 @@ export function ExploreStudio({
       }}
       onInspectReportChart={handleInspectReportChart}
       onExplainChart={handleExplainChart}
+      onExplainStep={handleExplainStep}
+      onSelectCodeLines={handleSelectPanelCodeLines}
       onLoadVersion={handleLoadVersion}
       onRemoveVersion={handleRemoveVersion}
       onUploadFile={canUploadFiles ? openFilePicker : undefined}
@@ -1635,6 +1833,17 @@ export function ExploreStudio({
       style={affectTheme}
       className="relative -m-4 flex h-[calc(100dvh-3rem)] min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6"
     >
+      {activeSessionId &&
+        pendingExplanationPollIds.map((pollStepId) => (
+          <ExplanationStepPoller
+            key={pollStepId}
+            projectId={projectId}
+            sessionId={activeSessionId}
+            stepId={pollStepId}
+            onSettled={handleExplanationPollSettled}
+            onRouteUnavailable={handleExplanationPollRouteUnavailable}
+          />
+        ))}
       {canAsk && (
         <input
           ref={fileInputRef}
@@ -1837,9 +2046,14 @@ export function ExploreStudio({
               canAsk={canAsk}
               askDisabled={isRunning || Boolean(loadedComposerReason)}
               hasBrokenSource={hasBrokenSource}
+              explainAvailable={explainAvailable}
+              pendingExplainStepIds={pendingExplainStepIds}
+              requestingExplainStepIds={requestingExplainStepIds}
               onOpenStep={handleOpenStepResult}
+              onOpenStepCodeLines={handleOpenStepCodeLines}
               onOpenReport={handleOpenReportStep}
               onAskAboutStep={handleAskAboutStep}
+              onExplainStep={(step) => handleExplainStep(step.id)}
               onRetryStep={(failedStep) =>
                 submitPrompt(failedStep.question, {
                   mode: isReportStep(failedStep) ? "report" : "answer",
