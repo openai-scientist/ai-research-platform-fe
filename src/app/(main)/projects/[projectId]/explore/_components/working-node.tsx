@@ -18,14 +18,14 @@ const BARS = [38, 72, 54, 90, 63];
  * follow the time spent, not a signal from the server (it sends none), so they never claim a
  * count of work done.
  */
-export function WorkingNode() {
+export function WorkingNode({ statusLabel }: { statusLabel?: string | null } = {}) {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     const started = Date.now();
     const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500);
     return () => window.clearInterval(timer);
   }, []);
-  const stage = workingStage(seconds);
+  const stage = statusLabel?.trim() ? statusLabel.trim() : workingStage(seconds);
 
   return (
     <div

@@ -2,7 +2,7 @@
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
-import { BarChart3, CalendarDays, Code2, Download, EyeOff, ImageDown } from "lucide-react";
+import { ArrowLeft, BarChart3, CalendarDays, Code2, Download, EyeOff, ImageDown } from "lucide-react";
 import { toast } from "sonner";
 
 import { CodeBlock } from "@/components/affectui/code-block";
@@ -23,6 +23,7 @@ import {
   writeChartEncoding,
 } from "./ask-chart-spec";
 import { ChartEncodingShelf } from "./chart-encoding-shelf";
+import { ChartInsightSection } from "./explore-chart-insight";
 import { type ColumnPercentMode, formatResultCell, inferColumnPercentMode, parseExplanation } from "./explore-format";
 import {
   buildRowsHiddenSuggestions,
@@ -95,6 +96,12 @@ export function StepResult({
   schemaColumns = [],
   canWrite = false,
   askDisabled = false,
+  insightLoading = false,
+  insightUnavailable = false,
+  insightAvailable = true,
+  backToReportLabel = null,
+  onBackToReport,
+  onExplainChart,
   onAskSuggestion,
 }: {
   step: ExploreStep;
@@ -104,6 +111,12 @@ export function StepResult({
   schemaColumns?: readonly SchemaColumn[];
   canWrite?: boolean;
   askDisabled?: boolean;
+  insightLoading?: boolean;
+  insightUnavailable?: boolean;
+  insightAvailable?: boolean;
+  backToReportLabel?: string | null;
+  onBackToReport?: () => void;
+  onExplainChart?: () => void;
   onAskSuggestion?: (question: string) => void;
 }) {
   const [codeOpen, setCodeOpen] = useState(false);
@@ -243,12 +256,26 @@ export function StepResult({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b bg-background px-3">
-        <div className="min-w-0 flex-1">
-          {tabs ?? (
-            <span className="block truncate font-medium text-foreground text-xs" title={title}>
-              {title}
-            </span>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          {onBackToReport && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={onBackToReport}
+              className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
+            >
+              <ArrowLeft data-icon="inline-start" />
+              <span>{backToReportLabel ?? "Report"}</span>
+            </Button>
           )}
+          <div className="min-w-0 flex-1">
+            {tabs ?? (
+              <span className="block truncate font-medium text-foreground text-xs" title={title}>
+                {title}
+              </span>
+            )}
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {!activePlan && suggestedEncoding && (
@@ -326,6 +353,14 @@ export function StepResult({
               <div ref={chartCaptureRef} className="min-w-0 overflow-hidden rounded-lg bg-card pt-1">
                 <AskChart plan={activePlan} />
               </div>
+              <ChartInsightSection
+                insight={step.insight}
+                loading={insightLoading}
+                unavailable={insightUnavailable}
+                featureAvailable={insightAvailable}
+                canExplain={canWrite}
+                onExplain={onExplainChart}
+              />
             </figure>
           ) : (
             <div className={`flex flex-col gap-2 px-4 py-3 ${CARD}`}>

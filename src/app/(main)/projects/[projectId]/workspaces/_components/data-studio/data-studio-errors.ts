@@ -186,6 +186,28 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
         actions: [{ kind: "retry", label: "Dismiss" }],
       };
 
+    case "REPORT_RUNNING":
+      return {
+        code,
+        title: "A report is already running",
+        message:
+          error instanceof Error && error.message.trim()
+            ? message
+            : "This session already has a report in progress. Wait for it to finish or stop it first.",
+        actions: [{ kind: "retry", label: "Dismiss" }],
+      };
+
+    case "EXPLORER_BUSY":
+      return {
+        code,
+        title: "Explorer is busy",
+        message:
+          error instanceof Error && error.message.trim()
+            ? message
+            : "The explorer is running another task right now. Please try again in a moment.",
+        actions: [{ kind: "retry", label: "Try again" }],
+      };
+
     case "NOTHING_WAITING":
       return {
         code,

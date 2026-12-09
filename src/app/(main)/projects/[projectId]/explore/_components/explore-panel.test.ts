@@ -9,6 +9,8 @@ import {
   EXPLORE_PANEL_WIDTH_STORAGE_KEY,
   INITIAL_EXPLORE_PANEL_STATE,
   openDataPanel,
+  openReportChartResultPanel,
+  openReportPanel,
   openResultPanel,
   openSourcesPanel,
   readStoredPanelWidth,
@@ -27,11 +29,13 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 describe("explore-panel tab state and width persistence", () => {
-  it("transitions cleanly between closed, Result, Data, and Sources tabs while preserving selected step/data", () => {
+  it("transitions cleanly between closed, Result, Report, Data, and Sources tabs while preserving selected step/report/data", () => {
     expect(INITIAL_EXPLORE_PANEL_STATE).toEqual({
       open: false,
       tab: "result",
       stepId: null,
+      reportStepId: null,
+      reportChartId: null,
       dataVersionId: null,
     });
 
@@ -40,14 +44,38 @@ describe("explore-panel tab state and width persistence", () => {
       open: true,
       tab: "result",
       stepId: "step-42",
+      reportStepId: null,
+      reportChartId: null,
       dataVersionId: null,
     });
 
-    const switchedToData = openDataPanel(openedResult, "ver-9");
+    const openedReport = openReportPanel(openedResult, "rep-7");
+    expect(openedReport).toEqual({
+      open: true,
+      tab: "report",
+      stepId: "step-42",
+      reportStepId: "rep-7",
+      reportChartId: null,
+      dataVersionId: null,
+    });
+
+    const inspectedReportChart = openReportChartResultPanel(openedReport, "rep-7", "chart-2");
+    expect(inspectedReportChart).toEqual({
+      open: true,
+      tab: "result",
+      stepId: "rep-7",
+      reportStepId: "rep-7",
+      reportChartId: "chart-2",
+      dataVersionId: null,
+    });
+
+    const switchedToData = openDataPanel(inspectedReportChart, "ver-9");
     expect(switchedToData).toEqual({
       open: true,
       tab: "data",
-      stepId: "step-42",
+      stepId: "rep-7",
+      reportStepId: "rep-7",
+      reportChartId: "chart-2",
       dataVersionId: "ver-9",
     });
 
@@ -55,18 +83,27 @@ describe("explore-panel tab state and width persistence", () => {
     expect(switchedToSources).toEqual({
       open: true,
       tab: "sources",
-      stepId: "step-42",
+      stepId: "rep-7",
+      reportStepId: "rep-7",
+      reportChartId: "chart-2",
       dataVersionId: "ver-9",
     });
 
-    const backToResult = setPanelTab(switchedToSources, "result");
+    const backToReport = setPanelTab(switchedToSources, "report");
+    expect(backToReport.open).toBe(true);
+    expect(backToReport.tab).toBe("report");
+    expect(backToReport.reportStepId).toBe("rep-7");
+
+    const backToResult = setPanelTab(backToReport, "result");
     expect(backToResult.open).toBe(true);
     expect(backToResult.tab).toBe("result");
-    expect(backToResult.stepId).toBe("step-42");
+    expect(backToResult.stepId).toBe("rep-7");
+    expect(backToResult.reportChartId).toBe("chart-2");
 
     const closed = closeExplorePanel(backToResult);
     expect(closed.open).toBe(false);
-    expect(closed.stepId).toBe("step-42");
+    expect(closed.stepId).toBe("rep-7");
+    expect(closed.reportStepId).toBe("rep-7");
   });
 
   it("enforces min 360px right panel width and leaves room for chat across viewports", () => {

@@ -312,4 +312,129 @@ describe("fetchExplore service", () => {
     expect(parsedErrTable.preview).toEqual([]);
     expect(parsedErrTable.error).toBe("DATASET_FILE_MISSING");
   });
+
+  it("parses report steps, progress, chart insights, and defaults missing kind to answer", async () => {
+    // Legacy step without kind defaults defensively to "answer"
+    const legacy = exploreStepSchema.parse({
+      id: "step-legacy",
+      session_id: "sess-1",
+      parent_step_id: null,
+      question: "Count rows",
+      status: "ok",
+      message: null,
+      code: "len(df)",
+      rows: [{ n: 5 }],
+      row_count: 1,
+      columns: ["n"],
+      chart: null,
+      refined_goal: null,
+      df_version: "0.7.0",
+      created_at: "2026-12-09T10:00:00Z",
+      created_by: "u-1",
+    });
+    expect(legacy.kind).toBe("answer");
+    expect(legacy.insight).toBeNull();
+    expect(legacy.progress).toEqual([]);
+    expect(legacy.report).toBeNull();
+
+    // Running report step returned by POST /analyze (202)
+    const runningStep = {
+      id: "step-rep-1",
+      session_id: "sess-1",
+      parent_step_id: null,
+      kind: "report" as const,
+      question: "Give me an overview of this dataset",
+      status: "running" as const,
+      progress: [{ at: "2026-12-09T10:01:00Z", type: "explore" as const, label: "Exploring the age column" }],
+      report: null,
+      created_at: "2026-12-09T10:01:00Z",
+      created_by: "u-1",
+    };
+
+    mockedApi.post.mockResolvedValueOnce({ data: { data: runningStep, meta: {} } } as never);
+    const started = await fetchExplore.analyze("proj-1", "sess-1", {
+      question: "Give me an overview of this dataset",
+      max_steps: 6,
+    });
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      "/projects/proj-1/explore/sessions/sess-1/analyze",
+      { question: "Give me an overview of this dataset", max_steps: 6 },
+      { signal: undefined },
+    );
+    expect(started.data.kind).toBe("report");
+    expect(started.data.status).toBe("running");
+    expect(started.data.rows).toEqual([]);
+
+    // Finished report fetched by GET /steps/{step_id}
+    const finishedStep = {
+      ...runningStep,
+      status: "ok" as const,
+      duration_ms: 42_000,
+      report: {
+        title: "Bank Marketing EDA Dashboard",
+        summary: "Overview across **45,211** records.",
+        blocks: [
+          { type: "markdown" as const, text: "## Findings\n- **11.7%** subscribed." },
+          {
+            type: "chart" as const,
+            chart_id: "c1",
+            title: "Target distribution",
+            chart: {
+              mark: "bar",
+              encoding: { x: { field: "outcome" }, y: { field: "share" } },
+            },
+            rows: [
+              { outcome: "No", share: 88.3 },
+              { outcome: "Yes", share: 11.7 },
+            ],
+            row_count: 2,
+            columns: ["outcome", "share"],
+            code: "df['y'].value_counts(normalize=True)",
+            insight: {
+              title: "Only 11.7% of records are subscriptions.",
+              takeaways: ["88.3% did not subscribe."],
+            },
+          },
+          {
+            type: "table" as const,
+            title: "Summary stats",
+            rows: [{ metric: "rows", value: 45211 }],
+            row_count: 1,
+            columns: ["metric", "value"],
+          },
+        ],
+      },
+    };
+    mockedApi.get.mockResolvedValueOnce({ data: { data: finishedStep, meta: {} } } as never);
+    const polled = await fetchExplore.getStep("proj-1", "sess-1", "step-rep-1");
+    expect(mockedApi.get).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-1/steps/step-rep-1", undefined, {
+      signal: undefined,
+    });
+    expect(polled.data.report?.blocks).toHaveLength(3);
+
+    // Cancel running report step
+    mockedApi.post.mockResolvedValueOnce({ data: { data: { cancelled: true }, meta: {} } } as never);
+    const cancelRes = await fetchExplore.cancelStep("proj-1", "sess-1", "step-rep-1");
+    expect(mockedApi.post).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-1/steps/step-rep-1/cancel", {});
+    expect(cancelRes.data).toEqual({ cancelled: true });
+
+    // Generate chart insight (answer step without chart_id and report chart with chart_id)
+    const insightPayload = { title: "Students convert highest at 28.7%.", takeaways: ["Retired is second at 22.8%."] };
+    mockedApi.post.mockResolvedValueOnce({ data: { data: insightPayload, meta: {} } } as never);
+    const answerInsight = await fetchExplore.generateInsight("proj-1", "sess-1", "step-1");
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      "/projects/proj-1/explore/sessions/sess-1/steps/step-1/insight",
+      {},
+      { signal: undefined },
+    );
+    expect(answerInsight.data).toEqual(insightPayload);
+
+    mockedApi.post.mockResolvedValueOnce({ data: { data: insightPayload, meta: {} } } as never);
+    await fetchExplore.generateInsight("proj-1", "sess-1", "step-rep-1", { chart_id: "c1" });
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      "/projects/proj-1/explore/sessions/sess-1/steps/step-rep-1/insight",
+      { chart_id: "c1" },
+      { signal: undefined },
+    );
+  });
 });

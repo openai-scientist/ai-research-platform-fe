@@ -8,7 +8,9 @@ import {
   ArrowUp,
   CornerDownRight,
   Database,
+  FileText,
   Lightbulb,
+  MessageSquare,
   Paperclip,
   Plug,
   Square,
@@ -32,7 +34,7 @@ import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import type { ComposerReason } from "../../workspaces/_components/data-studio/studio-model";
-import { applySourceMentionToDraft, detectComposerSourceMention } from "./explore-model";
+import { applySourceMentionToDraft, detectComposerSourceMention, type ExploreComposerMode } from "./explore-model";
 import { ExploreTablePickerList } from "./explore-source-picker";
 import { formatWorkingElapsed } from "./explore-timer";
 
@@ -126,6 +128,9 @@ export function ExploreComposer({
   onPickerOpenChange,
   canAsk = true,
   ideaActive = false,
+  mode = "answer",
+  reportAvailable = true,
+  onModeChange,
   onOpenSources,
   onClearContext,
   onErrorAction,
@@ -163,6 +168,9 @@ export function ExploreComposer({
   onPickerOpenChange?: (open: boolean) => void;
   canAsk?: boolean;
   ideaActive?: boolean;
+  mode?: ExploreComposerMode;
+  reportAvailable?: boolean;
+  onModeChange?: (mode: ExploreComposerMode) => void;
   onOpenSources?: () => void;
   onClearContext: () => void;
   onErrorAction: (action: StudioErrorAction) => void;
@@ -270,16 +278,23 @@ export function ExploreComposer({
 
   const isEntry = variant === "entry";
   const isFloating = variant === "floating";
+  const effectiveMode: ExploreComposerMode = reportAvailable ? mode : "answer";
+  const showModeToggle = !running && reportAvailable && Boolean(onModeChange);
   const followUpsHeading = selectedStepNumber ? "Follow-ups" : "Ideas";
   const followUpsVisible = showFollowUps && followUps.length > 0 && !blocked && !running;
   const tableCount = loadedVersionIds.length;
   const showWorkingStrip = running && runningStartedAtMs !== null;
   const elapsedText = showWorkingStrip ? formatWorkingElapsed(runningStartedAtMs, nowMs) : null;
 
-  let placeholder = "Ask a follow-up or a new question…";
+  let placeholder =
+    effectiveMode === "report" ? "Ask for a multi-chart report on your data…" : "Ask a follow-up or a new question…";
   if (isEntry) {
-    placeholder =
-      tableCount > 0 ? "Ask a question about your data…" : "Ask to load a dataset or type @ to pick a table…";
+    if (tableCount > 0) {
+      placeholder =
+        effectiveMode === "report" ? "Ask for a multi-chart report on your data…" : "Ask a question about your data…";
+    } else {
+      placeholder = "Ask to load a dataset or type @ to pick a table…";
+    }
   }
   if (reason) placeholder = reason.text;
   else if (blockedByError) placeholder = "Data Formulator is not available right now.";
@@ -424,8 +439,8 @@ export function ExploreComposer({
             />
           </label>
 
-          <div className="flex min-w-0 items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-1">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
               {!running && hasPickerActions && onLoadVersion && onRemoveVersion && (
                 <>
                   {canAsk && (onUploadFile || onImportFromConnection) ? (
@@ -579,6 +594,46 @@ export function ExploreComposer({
                     : "Exploratory answers · outside every workflow"}
                 </span>
               )}
+
+              {showModeToggle && onModeChange && (
+                <fieldset
+                  aria-label="Response mode"
+                  className="m-0 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg border-0 bg-muted/70 p-0.5 ring-1 ring-border/70"
+                >
+                  <button
+                    type="button"
+                    disabled={blocked}
+                    aria-pressed={effectiveMode === "answer"}
+                    onClick={() => onModeChange("answer")}
+                    className={cn(
+                      "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                      FOCUS,
+                      effectiveMode === "answer"
+                        ? "bg-background text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <MessageSquare className="size-3 shrink-0" aria-hidden="true" />
+                    <span>Answer</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={blocked}
+                    aria-pressed={effectiveMode === "report"}
+                    onClick={() => onModeChange("report")}
+                    className={cn(
+                      "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                      FOCUS,
+                      effectiveMode === "report"
+                        ? "bg-background text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <FileText className="size-3 shrink-0" aria-hidden="true" />
+                    <span>Report</span>
+                  </button>
+                </fieldset>
+              )}
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
@@ -615,7 +670,7 @@ export function ExploreComposer({
                 <Button
                   type="submit"
                   size="icon-sm"
-                  aria-label="Ask"
+                  aria-label={effectiveMode === "report" ? "Generate report" : "Ask"}
                   disabled={sendDisabled}
                   className="size-7 shrink-0 rounded-full"
                 >

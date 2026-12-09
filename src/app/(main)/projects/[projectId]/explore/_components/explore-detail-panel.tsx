@@ -5,7 +5,18 @@ import { type ReactNode, useMemo } from "react";
 import Link from "next/link";
 
 import { cn } from "cn";
-import { AlertTriangle, ArrowUpRight, BarChart3, Database, Lock, Plug, Table2, Upload, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  BarChart3,
+  Database,
+  FileText,
+  Lock,
+  Plug,
+  Table2,
+  Upload,
+  X,
+} from "lucide-react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +28,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import type { ExploreSessionDataState } from "@/hooks/use-explore";
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 import type {
+  ExploreReportChartBlock,
   ExploreSessionDataColumn,
   ExploreSessionDataTable,
   ExploreSource,
@@ -34,6 +46,8 @@ import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
 import { formatSourceUnreadableReason, MAX_EXPLORE_SOURCES, type ThreadChainItem } from "./explore-model";
 import type { ExplorePanelTab } from "./explore-panel";
+import { insightTargetKey } from "./explore-report";
+import { ExploreReportView } from "./explore-report-view";
 import { ExploreTablePickerList } from "./explore-source-picker";
 import { StepResult } from "./step-result";
 
@@ -301,6 +315,14 @@ export function ExploreDetailPanel({
   onClose,
   step,
   chainItem,
+  reportStep = null,
+  reportChainItem = null,
+  reportAvailable = true,
+  inspectingReportChartId = null,
+  resultSourceStepId = null,
+  loadingInsightKeys,
+  unavailableInsightKeys,
+  insightAvailable = true,
   schemaColumns,
   sessionData,
   sessionDataLoading,
@@ -322,6 +344,8 @@ export function ExploreDetailPanel({
   askDisabled = false,
   onErrorAction,
   onAskQuestion,
+  onInspectReportChart,
+  onExplainChart,
   onLoadVersion,
   onRemoveVersion,
   onUploadFile,
@@ -335,6 +359,14 @@ export function ExploreDetailPanel({
   onClose: () => void;
   step: ExploreStep | null;
   chainItem: ThreadChainItem | null;
+  reportStep?: ExploreStep | null;
+  reportChainItem?: ThreadChainItem | null;
+  reportAvailable?: boolean;
+  inspectingReportChartId?: string | null;
+  resultSourceStepId?: string | null;
+  loadingInsightKeys?: ReadonlySet<string>;
+  unavailableInsightKeys?: ReadonlySet<string>;
+  insightAvailable?: boolean;
   schemaColumns: readonly SchemaColumn[];
   sessionData: ExploreSessionDataState | undefined;
   sessionDataLoading: boolean;
@@ -356,6 +388,8 @@ export function ExploreDetailPanel({
   askDisabled?: boolean;
   onErrorAction: (action: StudioErrorAction) => void;
   onAskQuestion: (question: string, parentStepId: string | null) => void;
+  onInspectReportChart?: (step: ExploreStep, block: ExploreReportChartBlock) => void;
+  onExplainChart?: (stepId: string, chartId?: string | null) => void;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
   onUploadFile?: () => void;
@@ -364,6 +398,12 @@ export function ExploreDetailPanel({
   onDismissIngest?: (jobId: string) => void;
 }) {
   const tables = sessionData?.tables ?? [];
+  const emptyInsightSet = useMemo(() => new Set<string>(), []);
+  const resolvedLoadingInsights = loadingInsightKeys ?? emptyInsightSet;
+  const resolvedUnavailableInsights = unavailableInsightKeys ?? emptyInsightSet;
+  const showReportTab = reportAvailable ? true : Boolean(reportStep);
+  const resultInsightStepId = resultSourceStepId ?? step?.id ?? null;
+  const resultInsightKey = resultInsightStepId ? insightTargetKey(resultInsightStepId, inspectingReportChartId) : null;
   const activeTable = useMemo(() => {
     if (tables.length === 0) return null;
     if (selectedDataVersionId) {
@@ -474,17 +514,23 @@ export function ExploreDetailPanel({
       onValueChange={(value) => onTabChange(value as ExplorePanelTab)}
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden bg-muted/15"
     >
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background px-3">
-        <TabsList variant="line" className="h-full gap-1 p-0">
-          <TabsTrigger value="result" className="h-full px-2.5 text-xs">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background px-2.5 sm:px-3">
+        <TabsList variant="line" className="h-full min-w-0 gap-0.5 p-0 sm:gap-1">
+          <TabsTrigger value="result" className="h-full whitespace-nowrap px-2 text-xs sm:px-2.5">
             <BarChart3 data-icon="inline-start" />
             Result
           </TabsTrigger>
-          <TabsTrigger value="data" className="h-full px-2.5 text-xs">
+          {showReportTab && (
+            <TabsTrigger value="report" className="h-full whitespace-nowrap px-2 text-xs sm:px-2.5">
+              <FileText data-icon="inline-start" />
+              Report
+            </TabsTrigger>
+          )}
+          <TabsTrigger value="data" className="h-full whitespace-nowrap px-2 text-xs sm:px-2.5">
             <Table2 data-icon="inline-start" />
             Data
           </TabsTrigger>
-          <TabsTrigger value="sources" className="h-full px-2.5 text-xs">
+          <TabsTrigger value="sources" className="h-full whitespace-nowrap px-2 text-xs sm:px-2.5">
             <Database data-icon="inline-start" />
             <span>Sources</span>
             {loadedVersionIds.length > 0 && (
@@ -518,7 +564,17 @@ export function ExploreDetailPanel({
             schemaColumns={schemaColumns}
             canWrite={canAsk}
             askDisabled={askDisabled}
-            onAskSuggestion={(suggestion) => onAskQuestion(suggestion, step.id)}
+            insightLoading={resultInsightKey ? resolvedLoadingInsights.has(resultInsightKey) : false}
+            insightUnavailable={resultInsightKey ? resolvedUnavailableInsights.has(resultInsightKey) : false}
+            insightAvailable={insightAvailable}
+            backToReportLabel={inspectingReportChartId ? "Report" : null}
+            onBackToReport={inspectingReportChartId ? () => onTabChange("report") : undefined}
+            onExplainChart={
+              onExplainChart && resultInsightStepId
+                ? () => onExplainChart(resultInsightStepId, inspectingReportChartId)
+                : undefined
+            }
+            onAskSuggestion={(suggestion) => onAskQuestion(suggestion, resultInsightStepId ?? step.id)}
           />
         ) : (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6">
@@ -529,13 +585,29 @@ export function ExploreDetailPanel({
                 </EmptyMedia>
                 <EmptyTitle>No result selected</EmptyTitle>
                 <EmptyDescription>
-                  Click any result card in the conversation to inspect its interactive chart, table, and Python code.
+                  Click any result card in the conversation or a chart inside a report to inspect its interactive chart,
+                  table, and Python code.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
           </div>
         )}
       </TabsContent>
+
+      {showReportTab && (
+        <TabsContent value="report" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <ExploreReportView
+            step={reportStep}
+            stepNumber={reportChainItem?.number ?? null}
+            loadingInsightKeys={resolvedLoadingInsights}
+            unavailableInsightKeys={resolvedUnavailableInsights}
+            insightAvailable={insightAvailable}
+            canExplain={canAsk}
+            onInspectChart={(targetStep, block) => onInspectReportChart?.(targetStep, block)}
+            onExplainChart={(targetStep, chartId) => onExplainChart?.(targetStep.id, chartId)}
+          />
+        </TabsContent>
+      )}
 
       <TabsContent
         value="data"

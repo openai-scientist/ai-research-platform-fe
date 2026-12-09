@@ -96,42 +96,151 @@ const formulatorChartSchema = z
     config: z.record(z.string(), z.unknown()).nullable().optional(),
     data: z.array(askRowSchema).nullable().optional(),
   })
+  .passthrough()
   .nullable();
+
+export type ExploreStepKind = "answer" | "report";
+export type ExploreStepStatus = "ok" | "error" | "running" | "cancelled";
+export type ExploreReportProgressType = "explore" | "chart" | "summary" | "report" | "error" | (string & {});
+
+export const exploreChartInsightSchema = z.object({
+  title: z.string(),
+  takeaways: z.array(z.string()).optional().default([]),
+});
+
+export interface ExploreChartInsight {
+  title: string;
+  takeaways: string[];
+}
+
+export const exploreReportProgressSchema = z.object({
+  at: z.string().optional().default(""),
+  type: z.enum(["explore", "chart", "summary", "report", "error"]).or(z.string()).optional().default("explore"),
+  label: z.string(),
+});
+
+export interface ExploreReportProgressItem {
+  at: string;
+  type: ExploreReportProgressType;
+  label: string;
+}
+
+export type ExploreChartSpec = FormulatorChart | Record<string, unknown>;
+
+export const exploreReportMarkdownBlockSchema = z.object({
+  type: z.literal("markdown"),
+  text: z.string().optional().default(""),
+});
+
+export interface ExploreReportMarkdownBlock {
+  type: "markdown";
+  text: string;
+}
+
+export const exploreReportChartBlockSchema = z.object({
+  type: z.literal("chart"),
+  chart_id: z.string(),
+  title: z.string().optional().default(""),
+  chart: z.record(z.string(), z.unknown()).nullable().optional().default(null),
+  rows: z.array(askRowSchema).optional().default([]),
+  row_count: z.number().nullable().optional().default(null),
+  columns: z.array(z.string()).optional().default([]),
+  code: z.string().nullable().optional().default(null),
+  insight: exploreChartInsightSchema.nullable().optional().default(null),
+});
+
+export interface ExploreReportChartBlock {
+  type: "chart";
+  chart_id: string;
+  title: string;
+  chart: ExploreChartSpec | null;
+  rows: AskRow[];
+  row_count: number | null;
+  columns: string[];
+  code: string | null;
+  insight: ExploreChartInsight | null;
+}
+
+export const exploreReportTableBlockSchema = z.object({
+  type: z.literal("table"),
+  title: z.string().optional().default(""),
+  rows: z.array(askRowSchema).optional().default([]),
+  row_count: z.number().nullable().optional().default(null),
+  columns: z.array(z.string()).optional().default([]),
+});
+
+export interface ExploreReportTableBlock {
+  type: "table";
+  title: string;
+  rows: AskRow[];
+  row_count: number | null;
+  columns: string[];
+}
+
+export const exploreReportBlockSchema = z.discriminatedUnion("type", [
+  exploreReportMarkdownBlockSchema,
+  exploreReportChartBlockSchema,
+  exploreReportTableBlockSchema,
+]);
+
+export type ExploreReportBlock = ExploreReportMarkdownBlock | ExploreReportChartBlock | ExploreReportTableBlock;
+
+export const exploreReportSchema = z.object({
+  title: z.string().optional().default(""),
+  summary: z.string().optional().default(""),
+  blocks: z.array(exploreReportBlockSchema).optional().default([]),
+});
+
+export interface ExploreReport {
+  title: string;
+  summary: string;
+  blocks: ExploreReportBlock[];
+}
 
 export const exploreStepSchema = z.object({
   id: z.string(),
   session_id: z.string(),
-  parent_step_id: z.string().nullable(),
+  parent_step_id: z.string().nullable().optional().default(null),
+  kind: z.enum(["answer", "report"]).optional().default("answer"),
   question: z.string(),
-  status: z.enum(["ok", "error"]),
-  message: z.string().nullable(),
-  code: z.string().nullable(),
-  rows: z.array(askRowSchema),
+  status: z.enum(["ok", "error", "running", "cancelled"]),
+  message: z.string().nullable().optional().default(null),
+  code: z.string().nullable().optional().default(null),
+  rows: z.array(askRowSchema).optional().default([]),
   rows_hidden: z.boolean().optional(),
-  row_count: z.number().nullable(),
-  columns: z.array(z.string()),
-  chart: formulatorChartSchema,
+  row_count: z.number().nullable().optional().default(null),
+  columns: z.array(z.string()).optional().default([]),
+  chart: formulatorChartSchema.optional().default(null),
   explanation: z.string().nullable().optional(),
-  refined_goal: z.union([z.record(z.string(), z.unknown()), z.string()]).nullable(),
+  refined_goal: z
+    .union([z.record(z.string(), z.unknown()), z.string()])
+    .nullable()
+    .optional()
+    .default(null),
   tables: z.array(exploreStepTableSchema).optional(),
   part: z.enum(["all", "exploration"]).optional(),
   rows_read: z.number().optional(),
   with_outcome: z.boolean().optional(),
   label: z.string().nullable().optional(),
-  df_version: z.string().nullable(),
+  df_version: z.string().nullable().optional().default(null),
   started_at: z.string().nullable().optional(),
   duration_ms: z.number().nullable().optional(),
+  insight: exploreChartInsightSchema.nullable().optional().default(null),
+  progress: z.array(exploreReportProgressSchema).optional().default([]),
+  report: exploreReportSchema.nullable().optional().default(null),
   created_at: z.string(),
   created_by: z.string(),
 });
 
-/** One exploratory question and its answer; `parent_step_id` is the step whose result it follows up on. */
+/** One exploratory question and its answer (or multi-chart report); `parent_step_id` is the step it follows up on. */
 export interface ExploreStep {
   id: string;
   session_id: string;
   parent_step_id: string | null;
+  /** `"answer"` (default when absent on legacy rows) or `"report"` (multi-chart background analysis). */
+  kind?: ExploreStepKind;
   question: string;
-  status: "ok" | "error";
+  status: ExploreStepStatus;
   message: string | null;
   code: string | null;
   rows: AskRow[];
@@ -148,10 +257,16 @@ export interface ExploreStep {
   with_outcome?: boolean;
   label?: string | null;
   df_version: string | null;
-  /** ISO datetime when the ask began (absent/null on older rows). */
+  /** ISO datetime when the ask or report began (absent/null on older rows). */
   started_at?: string | null;
   /** Total duration in milliseconds (absent/null on older rows). */
   duration_ms?: number | null;
+  /** Stored chart insight on answer steps (null until requested via `/insight`). */
+  insight?: ExploreChartInsight | null;
+  /** Progress items streamed/polled while a report step runs. */
+  progress?: ExploreReportProgressItem[];
+  /** Built multi-block report on report steps (null while running). */
+  report?: ExploreReport | null;
   created_at: string;
   created_by: string;
 }
@@ -225,6 +340,16 @@ export interface AskExploreInput {
   question: string;
   parent_step_id?: string | null;
   request_id?: string | null;
+}
+
+export interface AnalyzeExploreInput {
+  question: string;
+  parent_step_id?: string | null;
+  max_steps?: number;
+}
+
+export interface GenerateExploreInsightInput {
+  chart_id?: string | null;
 }
 
 /** Minimum client timeout for slow Explore `/ask` model-gateway runs (must stay >= 180 s). */
@@ -347,5 +472,76 @@ export const fetchExplore = {
       )
     ).data;
     return parseResultData(cancelExploreAskResponseSchema as z.ZodType<CancelExploreAskResponse>, res);
+  },
+
+  /** Starts a background multi-chart report (`POST /sessions/{id}/analyze`), returning 202 with a running step. */
+  analyze: async (
+    projectId: string,
+    sessionId: string,
+    input: AnalyzeExploreInput,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ExploreStep>> => {
+    const body: { question: string; parent_step_id?: string; max_steps?: number } = {
+      question: input.question,
+    };
+    if (input.parent_step_id) body.parent_step_id = input.parent_step_id;
+    if (typeof input.max_steps === "number") body.max_steps = input.max_steps;
+
+    const res = (
+      await apiService.post<ApiResult<ExploreStep>>(`${sessionPath(projectId, sessionId)}/analyze`, body, { signal })
+    ).data;
+    return parseResultData(exploreStepSchema as z.ZodType<ExploreStep>, res);
+  },
+
+  /** Polls a single step (`GET /sessions/{id}/steps/{step_id}`), used while a report step is running. */
+  getStep: async (
+    projectId: string,
+    sessionId: string,
+    stepId: string,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ExploreStep>> => {
+    const res = (
+      await apiService.get<ApiResult<ExploreStep>>(
+        `${sessionPath(projectId, sessionId)}/steps/${encodeURIComponent(stepId)}`,
+        undefined,
+        { signal },
+      )
+    ).data;
+    return parseResultData(exploreStepSchema as z.ZodType<ExploreStep>, res);
+  },
+
+  /** Cancels a running report step (`POST /sessions/{id}/steps/{step_id}/cancel`). */
+  cancelStep: async (
+    projectId: string,
+    sessionId: string,
+    stepId: string,
+  ): Promise<ApiResult<CancelExploreAskResponse>> => {
+    const res = (
+      await apiService.post<ApiResult<CancelExploreAskResponse>>(
+        `${sessionPath(projectId, sessionId)}/steps/${encodeURIComponent(stepId)}/cancel`,
+        {},
+      )
+    ).data;
+    return parseResultData(cancelExploreAskResponseSchema as z.ZodType<CancelExploreAskResponse>, res);
+  },
+
+  /** Generates or fetches a stored chart insight (`POST /sessions/{id}/steps/{step_id}/insight`). */
+  generateInsight: async (
+    projectId: string,
+    sessionId: string,
+    stepId: string,
+    input: GenerateExploreInsightInput = {},
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ExploreChartInsight>> => {
+    const body: { chart_id?: string } = {};
+    if (input.chart_id) body.chart_id = input.chart_id;
+    const res = (
+      await apiService.post<ApiResult<ExploreChartInsight>>(
+        `${sessionPath(projectId, sessionId)}/steps/${encodeURIComponent(stepId)}/insight`,
+        body,
+        { signal },
+      )
+    ).data;
+    return parseResultData(exploreChartInsightSchema as z.ZodType<ExploreChartInsight>, res);
   },
 };

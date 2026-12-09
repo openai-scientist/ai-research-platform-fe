@@ -3,8 +3,21 @@
 import { type ReactNode, useEffect, useRef } from "react";
 
 import { cn } from "cn";
-import { AlertTriangle, Check, Database, HelpCircle, Lock, Plug, Plus, Table2, Upload, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  Database,
+  FileText,
+  HelpCircle,
+  Lock,
+  Plug,
+  Plus,
+  Table2,
+  Upload,
+  X,
+} from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 
@@ -14,7 +27,9 @@ import { ExploreAgentAvatar } from "./explore-agent-avatar";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
 import {
+  type ExploreComposerMode,
   type ExploreLoadConfirmation,
+  type ExploreStarterPrompt,
   formatSourceDimensions,
   getSourceSealInfo,
   MAX_EXPLORE_SOURCES,
@@ -50,6 +65,7 @@ export function ExploreEntryView({
   loadConfirmations = [],
   ingestJobs = [],
   starterQuestions = [],
+  starterPrompts,
   canAsk,
   askDisabled = false,
   busyVersionId = null,
@@ -81,6 +97,7 @@ export function ExploreEntryView({
   loadConfirmations?: readonly ExploreLoadConfirmation[];
   ingestJobs?: readonly ExploreIngestJob[];
   starterQuestions?: readonly string[];
+  starterPrompts?: readonly ExploreStarterPrompt[];
   canAsk: boolean;
   askDisabled?: boolean;
   busyVersionId?: string | null;
@@ -89,7 +106,7 @@ export function ExploreEntryView({
   onShowDatasets: () => void;
   onCompareDatasets: () => void;
   onWhatCanIAsk: () => void;
-  onAskStarter?: (question: string) => void;
+  onAskStarter?: (question: string, mode?: ExploreComposerMode) => void;
   onOpenDataTab?: (versionId?: string) => void;
   onOpenSourcesTab?: () => void;
   onUploadFile?: () => void;
@@ -112,6 +129,8 @@ export function ExploreEntryView({
 
   const hasLoadedData = loadedVersionIds.length > 0;
   const hasEntryTurns = turns.length > 0;
+  const resolvedStarterPrompts: readonly ExploreStarterPrompt[] =
+    starterPrompts ?? starterQuestions.map((text) => ({ text, mode: "answer" as const }));
 
   let entrySubtitle = "Choose an existing session from History to review saved results.";
   if (hasLoadedData) {
@@ -287,21 +306,30 @@ export function ExploreEntryView({
             )}
 
             {/* Starter questions centred under source chips */}
-            {hasLoadedData && starterQuestions.length > 0 && onAskStarter && (
+            {hasLoadedData && resolvedStarterPrompts.length > 0 && onAskStarter && (
               <section aria-label="Starter questions" className="flex w-full flex-col items-center gap-2 pt-1">
                 <span className="text-muted-foreground text-xs">Try asking</span>
                 <div className="flex w-full flex-wrap items-center justify-center gap-2">
-                  {starterQuestions.map((question) => (
+                  {resolvedStarterPrompts.map((prompt) => (
                     <Button
-                      key={question}
+                      key={`${prompt.mode}-${prompt.text}`}
                       type="button"
                       variant="outline"
                       size="sm"
                       disabled={!canAsk || askDisabled}
-                      onClick={() => onAskStarter(question)}
+                      onClick={() => onAskStarter(prompt.text, prompt.mode)}
                       className="h-auto max-w-full whitespace-normal rounded-xl bg-card px-3.5 py-2 text-left font-normal text-foreground text-xs leading-snug hover:bg-accent/50"
                     >
-                      {question}
+                      {prompt.mode === "report" && (
+                        <Badge
+                          variant="secondary"
+                          className="mr-1.5 inline-flex h-4.5 shrink-0 items-center gap-1 px-1.5 font-medium text-[10px]"
+                        >
+                          <FileText className="size-2.5" aria-hidden="true" />
+                          Report
+                        </Badge>
+                      )}
+                      <span>{prompt.text}</span>
                     </Button>
                   ))}
                 </div>

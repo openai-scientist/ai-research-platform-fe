@@ -25,12 +25,20 @@ export interface ResolvedThreadSource {
   source: ExploreSource | null;
 }
 
+export type ExploreComposerMode = "answer" | "report";
+
+export interface ExploreStarterPrompt {
+  text: string;
+  mode: ExploreComposerMode;
+}
+
 export interface PendingExploreStep {
   parentId: string | null;
   question: string;
   requestId: string;
   startedAtMs: number;
   stopping?: boolean;
+  mode?: ExploreComposerMode;
 }
 
 export interface ExploreLoadConfirmation {
@@ -460,6 +468,49 @@ export function buildExploreStarterQuestions(chosen: readonly StarterDatasetInpu
   return [q1, q2, q3];
 }
 
+/**
+ * Generates empty-session starter prompts combining 1–2 Report prompts (when reports are enabled)
+ * with column-aware Answer questions.
+ */
+export function buildExploreStarterPrompts(
+  chosen: readonly StarterDatasetInput[],
+  options: { includeReports?: boolean } = {},
+): ExploreStarterPrompt[] {
+  const includeReports = options.includeReports !== false;
+  const answerPrompts: ExploreStarterPrompt[] = buildExploreStarterQuestions(chosen).map((text) => ({
+    text,
+    mode: "answer",
+  }));
+  if (!includeReports) return answerPrompts;
+
+  const normalized = chosen.map((item) => ({
+    datasetName: item.datasetName.trim() || "dataset",
+    columns: cleanColumnNames(item.columns),
+  }));
+
+  const reportPrompts: ExploreStarterPrompt[] =
+    normalized.length > 1
+      ? [
+          { text: "Give me an overview of these datasets", mode: "report" },
+          {
+            text: `Compare key patterns across ${normalized[0].datasetName} and ${normalized[1].datasetName}`,
+            mode: "report",
+          },
+        ]
+      : [
+          { text: "Give me an overview of this dataset", mode: "report" },
+          {
+            text:
+              normalized.length === 1 && normalized[0].datasetName !== "dataset"
+                ? `Explore key patterns and distributions in ${normalized[0].datasetName}`
+                : "Explore key patterns and distributions across columns",
+            mode: "report",
+          },
+        ];
+
+  return [...reportPrompts, ...answerPrompts.slice(0, 2)];
+}
+
 /** Normalised explanation text from a step, treating missing or blank strings as null. */
 export function stepExplanation(step: Pick<ExploreStep, "explanation">): string | null {
   if (typeof step.explanation !== "string") return null;
@@ -487,7 +538,16 @@ const clip = (text: string): string => (text.length > MAX_TITLE ? `${text.slice(
  * The result's own name for tabs, rail nodes and the composer chip: a title from the refined goal or the chart, else
  * what the chart shows ("avg by cls"), else the table's columns.
  */
-export function stepTitle(step: Pick<ExploreStep, "refined_goal" | "chart" | "columns">): string {
+export function stepTitle(
+  step: Pick<ExploreStep, "refined_goal" | "chart" | "columns"> &
+    Partial<Pick<ExploreStep, "kind" | "report" | "question">>,
+): string {
+  if (step.kind === "report") {
+    const reportTitle = step.report?.title?.trim();
+    if (reportTitle) return clip(reportTitle);
+    if (step.question?.trim()) return clip(step.question.trim());
+    return "Report";
+  }
   const goal = step.refined_goal;
   if (goal && typeof goal === "object") {
     for (const key of ["title", "short_title", "display_title"]) {

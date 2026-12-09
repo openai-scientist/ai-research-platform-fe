@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 
 import { cn } from "cn";
 import {
+  Activity,
   AlertCircle,
   ArrowDown,
   ArrowUpRight,
@@ -16,7 +17,11 @@ import {
   Copy,
   CornerDownRight,
   EyeOff,
+  FileText,
+  Layers,
+  ListChecks,
   PanelRightOpen,
+  Search,
   Square,
   Table2,
 } from "lucide-react";
@@ -26,7 +31,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { ExploreStep } from "@/lib/api/services/fetch-explore";
+import type {
+  ExploreReportProgressItem,
+  ExploreReportProgressType,
+  ExploreStep,
+} from "@/lib/api/services/fetch-explore";
 
 import { AskerAvatar } from "../../workspaces/_components/data-studio/asker-avatar";
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
@@ -38,12 +47,22 @@ import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
 import {
   buildThreadChain,
+  type ExploreComposerMode,
   type ExploreLoadConfirmation,
   formatStepRailSummary,
   type PendingExploreStep,
   summarizeStepTables,
   type ThreadChainItem,
 } from "./explore-model";
+import {
+  formatReportCountsLabel,
+  hasOpenableReport,
+  isCancelledReportStep,
+  isReportStep,
+  isRunningReportStep,
+  summarizeReportBlocks,
+} from "./explore-report";
+import { ReportMarkdownBlock } from "./explore-report-view";
 import { FormattedRichText } from "./explore-rich-text";
 import { formatWorkedLabel } from "./explore-timer";
 import { WorkingNode } from "./working-node";
@@ -53,6 +72,7 @@ import "../../workspaces/_components/data-studio/rail.css";
 export interface ExploreAskFailure {
   question: string | null;
   parentId: string | null;
+  mode?: ExploreComposerMode;
   error: StudioInlineError;
 }
 
@@ -372,7 +392,7 @@ function AnswerActions({
 }
 
 /** Pending assistant block while asking: "Running 1 step" -> "Generating code" + existing WorkingNode loader. */
-function PendingAnswerBlock({ startedAtMs }: { startedAtMs: number }) {
+function PendingAnswerBlock({ startedAtMs, mode = "answer" }: { startedAtMs: number; mode?: ExploreComposerMode }) {
   const [showGenerating, setShowGenerating] = useState(false);
 
   useEffect(() => {
@@ -389,17 +409,331 @@ function PendingAnswerBlock({ startedAtMs }: { startedAtMs: number }) {
     <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
       <div className="flex flex-col gap-1 text-muted-foreground text-xs">
         <div className="flex items-center gap-2">
-          <BarChart2 className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>Running 1 step</span>
+          {mode === "report" ? (
+            <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <BarChart2 className="size-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>{mode === "report" ? "Starting report" : "Running 1 step"}</span>
         </div>
-        {showGenerating && (
+        {showGenerating && mode !== "report" && (
           <div className="explore-message-enter flex items-center gap-2 text-foreground/85">
             <Code2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span>Generating code</span>
           </div>
         )}
       </div>
-      <WorkingNode />
+      <WorkingNode statusLabel={mode === "report" ? "Starting multi-step report…" : undefined} />
+    </div>
+  );
+}
+
+function ProgressStepIcon({ type, className }: { type: ExploreReportProgressType; className?: string }) {
+  switch (type) {
+    case "explore":
+      return <Search className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
+    case "chart":
+      return <BarChart3 className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
+    case "summary":
+      return <ListChecks className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
+    case "report":
+      return <FileText className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
+    case "error":
+      return <AlertCircle className={cn("size-3.5 shrink-0 text-destructive", className)} aria-hidden="true" />;
+    default:
+      return <Activity className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
+  }
+}
+
+/** Julius-style live progress list for a running report step ("Running 3 steps" + per-step icons + WorkingNode). */
+function RunningReportBlock({ step }: { step: ExploreStep }) {
+  const progress = step.progress ?? [];
+  const stepCount = Math.max(1, progress.length);
+  const latest = progress.length > 0 ? progress[progress.length - 1] : null;
+
+  return (
+    <div className="explore-message-enter flex min-w-0 flex-col gap-2.5" aria-live="polite">
+      <div className="flex flex-col gap-1.5 text-xs">
+        <div className="flex items-center gap-2 font-medium text-muted-foreground">
+          <Layers className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="tabular-nums">
+            Running {stepCount} {stepCount === 1 ? "step" : "steps"}
+          </span>
+        </div>
+
+        {progress.length > 0 && (
+          <ul className="flex min-w-0 flex-col gap-1 pl-1">
+            {progress.map((entry, index) => {
+              const isNewest = index === progress.length - 1;
+              return (
+                <li
+                  // biome-ignore lint/suspicious/noArrayIndexKey: append-only progress log
+                  key={`${entry.at}-${index}`}
+                  className={cn(
+                    "explore-message-enter flex min-w-0 items-center gap-2",
+                    isNewest ? "font-medium text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  <ProgressStepIcon
+                    type={entry.type}
+                    className={isNewest ? "text-primary" : "text-muted-foreground/80"}
+                  />
+                  <span className="min-w-0 truncate">{entry.label}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <WorkingNode statusLabel={latest?.label ?? "Exploring your dataset…"} />
+    </div>
+  );
+}
+
+/** Collapsible worked duration + progress log on completed or stopped reports. */
+function ReportProgressSummary({
+  durationMs,
+  progress,
+}: {
+  durationMs?: number | null;
+  progress?: readonly ExploreReportProgressItem[];
+}) {
+  const [open, setOpen] = useState(false);
+  const workedLabel = formatWorkedLabel(durationMs);
+  const items = progress ?? [];
+
+  if (!workedLabel && items.length === 0) return null;
+
+  if (items.length === 0) {
+    return (
+      <span className="inline-flex items-center gap-1 text-muted-foreground text-xs tabular-nums">
+        <Clock className="size-3 shrink-0" aria-hidden="true" />
+        <span>{workedLabel}</span>
+      </span>
+    );
+  }
+
+  const label = workedLabel
+    ? `${workedLabel} · ${items.length} ${items.length === 1 ? "step" : "steps"}`
+    : `${items.length} ${items.length === 1 ? "step" : "steps"}`;
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="flex min-w-0 flex-col gap-1.5">
+      <CollapsibleTrigger asChild>
+        <button
+          type="button"
+          className={cn(
+            "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
+            FOCUS,
+          )}
+        >
+          <Clock className="size-3 shrink-0" aria-hidden="true" />
+          <span className="tabular-nums">{label}</span>
+          <ChevronRight
+            className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")}
+            aria-hidden="true"
+          />
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <ul className="flex flex-col gap-1 rounded-lg bg-muted/35 px-2.5 py-2 text-muted-foreground text-xs ring-1 ring-border/70">
+          {items.map((entry, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: static completed progress log
+            <li key={`${entry.at}-${index}`} className="flex min-w-0 items-center gap-2">
+              <ProgressStepIcon type={entry.type} className="text-muted-foreground/80" />
+              <span className="min-w-0 truncate">{entry.label}</span>
+            </li>
+          ))}
+        </ul>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/**
+ * Finished (or stopped-with-partial-charts) report presentation in the chat column:
+ * - "Made 1 artifact" + thumbnail of the first chart (or "Stopped" badge when cancelled)
+ * - Report title and summary
+ * - Clickable artifact card that opens the right panel's Report tab
+ */
+function ReportChatBlock({
+  step,
+  item,
+  opened,
+  canAsk,
+  askDisabled,
+  onOpenReport,
+  onAskAbout,
+}: {
+  step: ExploreStep;
+  item: ThreadChainItem;
+  opened: boolean;
+  canAsk: boolean;
+  askDisabled: boolean;
+  onOpenReport: () => void;
+  onAskAbout: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const cancelled = isCancelledReportStep(step);
+  const report = step.report ?? null;
+  const openable = hasOpenableReport(step);
+  const summary = useMemo(() => summarizeReportBlocks(report), [report]);
+  const countsLabel = formatReportCountsLabel(summary);
+  const tableSummary = summarizeStepTables(step);
+  const reportTitle = report?.title.trim() || item.title;
+  const reportSummary = report?.summary.trim() || "";
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const handleCopy = () => {
+    const parts = [reportTitle, reportSummary].filter(Boolean);
+    const text = parts.join("\n\n") || step.question;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(() => setCopied(true));
+    }
+  };
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {cancelled ? (
+          <span
+            role="status"
+            className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-1 text-muted-foreground text-xs"
+          >
+            <Square className="size-2.5 fill-current" aria-hidden="true" />
+            <span>Stopped</span>
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
+            <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Made 1 artifact</span>
+          </span>
+        )}
+        <ReportProgressSummary durationMs={step.duration_ms} progress={step.progress} />
+      </div>
+
+      {openable && summary.firstChartPlan && (
+        <button
+          type="button"
+          onClick={onOpenReport}
+          aria-label={`Preview report artifact: ${reportTitle}`}
+          className={cn(
+            "grid h-14 w-24 cursor-pointer place-items-center overflow-hidden rounded-lg bg-card px-2 py-1.5 text-primary shadow-2xs ring-1 ring-border transition-colors hover:ring-foreground/30",
+            FOCUS,
+          )}
+        >
+          <ChartThumb plan={summary.firstChartPlan} />
+        </button>
+      )}
+
+      {openable && (
+        <>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <h3 className="font-semibold text-base text-foreground leading-snug tracking-tight">{reportTitle}</h3>
+            {reportSummary && <ReportMarkdownBlock text={reportSummary} />}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenReport}
+            aria-pressed={opened}
+            aria-label={`Open report ${item.number}: ${reportTitle}`}
+            className={cn(
+              "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl bg-card text-left ring-1 transition-all",
+              FOCUS,
+              opened ? "shadow-xs ring-2 ring-primary/65" : "ring-border hover:bg-accent/20 hover:ring-foreground/25",
+            )}
+          >
+            <div className="flex min-w-0 items-center justify-between gap-2 border-b bg-muted/25 px-3.5 py-2">
+              <span className="flex min-w-0 items-center gap-2">
+                <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="truncate font-medium text-foreground text-xs">{reportTitle}</span>
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-muted-foreground text-xs transition-colors group-hover/card:text-foreground">
+                <span>{opened ? "Opened" : "Open report"}</span>
+                <ArrowUpRight className="size-3.5" aria-hidden="true" />
+              </span>
+            </div>
+
+            <div className="flex min-w-0 items-center gap-3 px-3.5 py-3">
+              <span className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted/45 px-1 text-primary ring-1 ring-border/70">
+                {summary.firstChartPlan ? (
+                  <ChartThumb plan={summary.firstChartPlan} />
+                ) : (
+                  <FileText className="size-4 text-muted-foreground" aria-hidden="true" />
+                )}
+              </span>
+
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate font-medium text-foreground text-sm">
+                  {summary.firstChartBlock?.title.trim() || reportTitle}
+                </span>
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
+                  <span className="tabular-nums">{cancelled ? `Partial · ${countsLabel}` : countsLabel}</span>
+                  {tableSummary.anyExploration && (
+                    <span className="shrink-0 rounded bg-muted px-1.5 py-px font-mono text-[10px] text-foreground/80 ring-1 ring-border">
+                      exploration
+                    </span>
+                  )}
+                </span>
+                {summary.firstChartBlock?.insight?.title && (
+                  <span className="line-clamp-1 text-muted-foreground text-xs">
+                    Insight: {summary.firstChartBlock.insight.title}
+                  </span>
+                )}
+              </span>
+            </div>
+          </button>
+
+          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={handleCopy}
+              className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+            >
+              {copied ? (
+                <Check data-icon="inline-start" className="text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <Copy data-icon="inline-start" />
+              )}
+              <span>{copied ? "Copied" : "Copy"}</span>
+            </Button>
+
+            {canAsk && !cancelled && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={askDisabled}
+                onClick={onAskAbout}
+                className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+              >
+                <CornerDownRight data-icon="inline-start" />
+                <span>Ask about this</span>
+              </Button>
+            )}
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={onOpenReport}
+              className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+            >
+              <PanelRightOpen data-icon="inline-start" />
+              <span>Open report</span>
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -418,6 +752,7 @@ export function ExploreChat({
   steps,
   stepsLoading,
   openedStepId,
+  openedReportStepId = null,
   panelOpen,
   pending,
   stoppedTurn = null,
@@ -428,6 +763,7 @@ export function ExploreChat({
   askDisabled,
   hasBrokenSource,
   onOpenStep,
+  onOpenReport,
   onAskAboutStep,
   onRetryStep,
   onEditStep,
@@ -442,6 +778,7 @@ export function ExploreChat({
   steps: readonly ExploreStep[];
   stepsLoading: boolean;
   openedStepId: string | null;
+  openedReportStepId?: string | null;
   panelOpen: boolean;
   pending: PendingExploreStep | null;
   stoppedTurn?: ExploreStoppedTurn | null;
@@ -452,6 +789,7 @@ export function ExploreChat({
   askDisabled: boolean;
   hasBrokenSource: boolean;
   onOpenStep: (step: ExploreStep) => void;
+  onOpenReport?: (step: ExploreStep) => void;
   onAskAboutStep: (step: ExploreStep) => void;
   onRetryStep: (step: ExploreStep) => void;
   onEditStep: (step: ExploreStep) => void;
@@ -467,15 +805,27 @@ export function ExploreChat({
   const followingRef = useRef(true);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
-  const lastStepId = steps[steps.length - 1]?.id ?? null;
+  const lastStep = steps[steps.length - 1] ?? null;
+  const lastStepId = lastStep?.id ?? null;
+  const lastStepStatus = lastStep?.status ?? null;
+  const lastProgressCount = lastStep?.progress?.length ?? 0;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: follow stream on new steps, pending state, stopped turn, or errors
+  // biome-ignore lint/correctness/useExhaustiveDependencies: follow stream on new steps, report progress, pending state, stopped turn, or errors
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && followingRef.current) {
       el.scrollTo({ top: el.scrollHeight });
     }
-  }, [steps.length, lastStepId, pending?.requestId, stoppedTurn?.question, askFailure, ingestJobs.length]);
+  }, [
+    steps.length,
+    lastStepId,
+    lastStepStatus,
+    lastProgressCount,
+    pending?.requestId,
+    stoppedTurn?.question,
+    askFailure,
+    ingestJobs.length,
+  ]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: always re-anchor when a new ask begins
   useLayoutEffect(() => {
@@ -544,8 +894,86 @@ export function ExploreChat({
 
           {chain.map((item) => {
             const { step } = item;
+            const reportStep = isReportStep(step);
+            const runningReport = isRunningReportStep(step);
             const failed = step.status === "error";
             const isOpened = panelOpen && openedStepId === step.id;
+            const isReportOpened = panelOpen && openedReportStepId === step.id;
+
+            let assistantBody: ReactNode;
+            if (failed) {
+              const fallbackErrorMessage = reportStep
+                ? "The report failed to finish."
+                : "The code Data Formulator wrote failed to run.";
+              const errorMessage = step.message && step.message.length > 0 ? step.message : fallbackErrorMessage;
+              assistantBody = (
+                <div
+                  role="alert"
+                  className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-destructive/10 px-3.5 py-3 text-destructive text-xs leading-relaxed ring-1 ring-destructive/30"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 flex-1">{errorMessage}</span>
+                  </div>
+                  {canAsk && (
+                    <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={askDisabled || hasBrokenSource}
+                        onClick={() => onRetryStep(step)}
+                        className="h-6 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        Retry
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={askDisabled || hasBrokenSource}
+                        onClick={() => onEditStep(step)}
+                        className="h-6 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        Edit
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              );
+            } else if (runningReport) {
+              assistantBody = <RunningReportBlock step={step} />;
+            } else if (reportStep) {
+              assistantBody = (
+                <ReportChatBlock
+                  step={step}
+                  item={item}
+                  opened={isReportOpened}
+                  canAsk={canAsk}
+                  askDisabled={askDisabled || hasBrokenSource}
+                  onOpenReport={() => (onOpenReport ?? onOpenStep)(step)}
+                  onAskAbout={() => onAskAboutStep(step)}
+                />
+              );
+            } else {
+              assistantBody = (
+                <div className="flex min-w-0 flex-col gap-2.5">
+                  <StepWorkSummary durationMs={step.duration_ms} code={step.code} />
+
+                  <ResultArtifactCard item={item} opened={isOpened} onOpen={() => onOpenStep(step)} />
+
+                  {item.takeaway && <AnswerExplanation text={item.takeaway} />}
+
+                  <AnswerActions
+                    item={item}
+                    canAsk={canAsk}
+                    askDisabled={askDisabled || hasBrokenSource}
+                    onAskAbout={() => onAskAboutStep(step)}
+                    onOpen={() => onOpenStep(step)}
+                  />
+                </div>
+              );
+            }
 
             return (
               <article key={step.id} className="explore-message-enter flex min-w-0 flex-col gap-3">
@@ -556,61 +984,7 @@ export function ExploreChat({
                   parentNumber={item.parentNumber}
                 />
 
-                {failed ? (
-                  <div
-                    role="alert"
-                    className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-destructive/10 px-3.5 py-3 text-destructive text-xs leading-relaxed ring-1 ring-destructive/30"
-                  >
-                    <div className="flex items-start gap-2">
-                      <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                      <span className="min-w-0 flex-1">
-                        {step.message && step.message.length > 0
-                          ? step.message
-                          : "The code Data Formulator wrote failed to run."}
-                      </span>
-                    </div>
-                    {canAsk && (
-                      <div className="flex flex-wrap items-center gap-1.5 pl-6">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={askDisabled || hasBrokenSource}
-                          onClick={() => onRetryStep(step)}
-                          className="h-6 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        >
-                          Retry
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          disabled={askDisabled || hasBrokenSource}
-                          onClick={() => onEditStep(step)}
-                          className="h-6 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        >
-                          Edit
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex min-w-0 flex-col gap-2.5">
-                    <StepWorkSummary durationMs={step.duration_ms} code={step.code} />
-
-                    <ResultArtifactCard item={item} opened={isOpened} onOpen={() => onOpenStep(step)} />
-
-                    {item.takeaway && <AnswerExplanation text={item.takeaway} />}
-
-                    <AnswerActions
-                      item={item}
-                      canAsk={canAsk}
-                      askDisabled={askDisabled || hasBrokenSource}
-                      onAskAbout={() => onAskAboutStep(step)}
-                      onOpen={() => onOpenStep(step)}
-                    />
-                  </div>
-                )}
+                {assistantBody}
               </article>
             );
           })}
@@ -623,7 +997,7 @@ export function ExploreChat({
                 question={pending.question}
                 parentNumber={pending.parentId ? (numberById.get(pending.parentId) ?? null) : null}
               />
-              <PendingAnswerBlock startedAtMs={pending.startedAtMs} />
+              <PendingAnswerBlock startedAtMs={pending.startedAtMs} mode={pending.mode} />
             </div>
           )}
 

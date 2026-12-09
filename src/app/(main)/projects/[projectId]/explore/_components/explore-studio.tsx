@@ -25,6 +25,9 @@ import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import {
   exploreKeys,
+  patchExploreStepInsightInDetail,
+  upsertExploreStepInDetail,
+  useExploreReportPolling,
   useExploreSessionDataQuery,
   useExploreSessionQuery,
   useExploreSessionsQuery,
@@ -35,6 +38,7 @@ import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import {
+  type ExploreReportChartBlock,
   type ExploreSession,
   type ExploreSessionDetail,
   type ExploreSource,
@@ -43,6 +47,7 @@ import {
 } from "@/lib/api/services/fetch-explore";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
+import { ApiError } from "@/types/api";
 
 import { DatasetConnectionImport } from "../../_components/dataset-connection-import";
 import { datasetNameFor } from "../../_components/dataset-upload";
@@ -70,10 +75,12 @@ import {
   transitionIngestJob,
 } from "./explore-ingest";
 import {
+  buildExploreStarterPrompts,
   buildExploreStarterQuestions,
   buildFollowUpSuggestions,
   buildThreadChain,
   deriveExploreComposerReason,
+  type ExploreComposerMode,
   type ExploreLoadConfirmation,
   formatExploreContextLabel,
   formatLoadedConfirmation,
@@ -94,12 +101,25 @@ import {
   type ExplorePanelTab,
   INITIAL_EXPLORE_PANEL_STATE,
   openDataPanel,
+  openReportChartResultPanel,
+  openReportPanel,
   openResultPanel,
   openSourcesPanel,
   readStoredPanelWidth,
   setPanelTab,
   writeStoredPanelWidth,
 } from "./explore-panel";
+import {
+  hasOpenableReport,
+  insightTargetKey,
+  isInsightUnavailableError,
+  isReportStep,
+  isRouteUnavailableError,
+  isRunningReportStep,
+  isStepNotRunningError,
+  reportChartBlockToStep,
+  resolveStepStartedAtMs,
+} from "./explore-report";
 import { ExploreSessionControls } from "./explore-session-controls";
 import { cancelAskWithFallback, generateAskRequestId, isAskCancelledError } from "./explore-timer";
 import { stripExploreBootstrapQuery } from "./explore-url";
@@ -338,7 +358,14 @@ export function ExploreStudio({
     return list;
   }, [starterInputs]);
 
-  // Follow-up context (`parent_step_id`), pending ask, stopped turn, ingest jobs, and composer focus
+  // Follow-up context (`parent_step_id`), composer mode, pending ask, running report, stopped turn, ingest jobs
+  const [composerMode, setComposerMode] = useState<ExploreComposerMode>("answer");
+  const [reportAvailable, setReportAvailable] = useState(true);
+  const [insightAvailable, setInsightAvailable] = useState(true);
+  const [reportStoppingId, setReportStoppingId] = useState<string | null>(null);
+  const [reportStartMsById, setReportStartMsById] = useState<Record<string, number>>({});
+  const [loadingInsightKeys, setLoadingInsightKeys] = useState<Set<string>>(() => new Set());
+  const [unavailableInsightKeys, setUnavailableInsightKeys] = useState<Set<string>>(() => new Set());
   const [followUpStepId, setFollowUpStepId] = useState<string | null>(null);
   const [followHidden, setFollowHidden] = useState(false);
   const [ideasOpen, setIdeasOpen] = useState(false);
@@ -514,12 +541,87 @@ export function ExploreStudio({
   }, [followUpStepId, stepsById]);
   const followUpChainItem = followUpStep ? (chainById.get(followUpStep.id) ?? null) : null;
 
-  const panelStep = useMemo(() => {
-    if (!panel.stepId) return null;
+  const runningReportStep = useMemo(
+    () => sessionSteps.find((step) => isRunningReportStep(step)) ?? null,
+    [sessionSteps],
+  );
+
+  const panelReportStep = useMemo(() => {
+    if (panel.reportStepId) {
+      const matched = stepsById.get(panel.reportStepId) ?? null;
+      if (hasOpenableReport(matched)) return matched;
+    }
+    for (let i = sessionSteps.length - 1; i >= 0; i -= 1) {
+      if (hasOpenableReport(sessionSteps[i])) return sessionSteps[i];
+    }
+    return null;
+  }, [panel.reportStepId, sessionSteps, stepsById]);
+  const panelReportChainItem = panelReportStep ? (chainById.get(panelReportStep.id) ?? null) : null;
+
+  const { panelStep, panelChainItem, panelResultSourceStepId, inspectingReportChartId } = useMemo(() => {
+    if (!panel.stepId) {
+      return {
+        panelStep: null,
+        panelChainItem: null,
+        panelResultSourceStepId: null,
+        inspectingReportChartId: null,
+      };
+    }
     const found = stepsById.get(panel.stepId) ?? null;
-    return canFollowUpStep(found) ? found : null;
-  }, [panel.stepId, stepsById]);
-  const panelChainItem = panelStep ? (chainById.get(panelStep.id) ?? null) : null;
+    if (!found) {
+      return {
+        panelStep: null,
+        panelChainItem: null,
+        panelResultSourceStepId: null,
+        inspectingReportChartId: null,
+      };
+    }
+    if (panel.reportChartId && isReportStep(found) && found.report) {
+      const chartBlock = found.report.blocks.find(
+        (block): block is ExploreReportChartBlock => block.type === "chart" && block.chart_id === panel.reportChartId,
+      );
+      if (chartBlock) {
+        return {
+          panelStep: reportChartBlockToStep(found, chartBlock),
+          panelChainItem: chainById.get(found.id) ?? null,
+          panelResultSourceStepId: found.id,
+          inspectingReportChartId: chartBlock.chart_id,
+        };
+      }
+    }
+    if (canFollowUpStep(found) && !isReportStep(found)) {
+      return {
+        panelStep: found,
+        panelChainItem: chainById.get(found.id) ?? null,
+        panelResultSourceStepId: found.id,
+        inspectingReportChartId: null,
+      };
+    }
+    return {
+      panelStep: null,
+      panelChainItem: null,
+      panelResultSourceStepId: null,
+      inspectingReportChartId: null,
+    };
+  }, [chainById, panel.reportChartId, panel.stepId, stepsById]);
+
+  const reportPoller = useExploreReportPolling({
+    projectId,
+    sessionId: activeSessionId,
+    stepId: runningReportStep?.id ?? null,
+    enabled: Boolean(activeSessionId && runningReportStep),
+    onSettled: (settledStep) => {
+      setReportStoppingId((current) => (current === settledStep.id ? null : current));
+      if (hasOpenableReport(settledStep)) {
+        setPanel((current) =>
+          current.open && current.tab === "report" ? openReportPanel(current, settledStep.id) : current,
+        );
+      }
+    },
+    onRouteUnavailable: () => {
+      setReportStoppingId(null);
+    },
+  });
 
   const resetSessionView = useCallback(
     (nextSessionId: string | null, startNewSession = false) => {
@@ -534,6 +636,9 @@ export function ExploreStudio({
       setFollowHidden(false);
       setIdeasOpen(false);
       setPending(null);
+      setReportStoppingId(null);
+      setLoadingInsightKeys(new Set());
+      setUnavailableInsightKeys(new Set());
       setStoppedTurn(null);
       setAskError(null);
       setAskFailure(null);
@@ -549,8 +654,23 @@ export function ExploreStudio({
   );
 
   const handleOpenStepResult = useCallback((step: ExploreStep) => {
+    if (isReportStep(step)) {
+      if (hasOpenableReport(step)) {
+        setPanel((current) => openReportPanel(current, step.id));
+      }
+      return;
+    }
     if (!canFollowUpStep(step)) return;
     setPanel((current) => openResultPanel(current, step.id));
+  }, []);
+
+  const handleOpenReportStep = useCallback((step: ExploreStep) => {
+    if (!hasOpenableReport(step)) return;
+    setPanel((current) => openReportPanel(current, step.id));
+  }, []);
+
+  const handleInspectReportChart = useCallback((step: ExploreStep, block: ExploreReportChartBlock) => {
+    setPanel((current) => openReportChartResultPanel(current, step.id, block.chart_id));
   }, []);
 
   const handleAskAboutStep = useCallback((step: ExploreStep) => {
@@ -1097,6 +1217,7 @@ export function ExploreStudio({
       setAskFailure({
         question: trimmed,
         parentId,
+        mode: "answer",
         error: describeExploreAskError(error, {
           phase: "ask",
           projectId,
@@ -1110,7 +1231,196 @@ export function ExploreStudio({
     }
   };
 
+  const runReport = async (question: string, options?: { parentId?: string | null }) => {
+    const trimmed = question.trim();
+    if (!trimmed || !canAsk || activeVersionIds.length === 0 || !reportAvailable) return;
+
+    clearCancelFallbackTimer();
+    askAbortRef.current?.abort();
+    const controller = new AbortController();
+    askAbortRef.current = controller;
+    cancelRequestedRef.current = false;
+
+    const parentId = options && "parentId" in options ? (options.parentId ?? null) : (followUpStep?.id ?? null);
+    const requestId = generateAskRequestId();
+    const startedAtMs = Date.now();
+
+    let sid = activeSessionId;
+    activeAskRef.current = { sessionId: sid, requestId, question: trimmed, parentId };
+    setPending({ parentId, question: trimmed, requestId, startedAtMs, stopping: false, mode: "report" });
+    setStoppedTurn(null);
+    setAskError(null);
+    setAskFailure(null);
+    setFollowHidden(true);
+    setIdeasOpen(false);
+    setEntryTurns([]);
+
+    try {
+      if (!sid) {
+        const createdSession = (
+          await fetchExplore.createSession(projectId, {
+            dataset_version_ids: activeVersionIds,
+          })
+        ).data;
+        if (controller.signal.aborted) return;
+        sid = createdSession.id;
+        if (activeAskRef.current) {
+          activeAskRef.current.sessionId = sid;
+        }
+        queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
+          createdSession,
+          ...(prev ?? []).filter((s) => s.id !== createdSession.id),
+        ]);
+        queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, createdSession.id), {
+          session: createdSession,
+          steps: [],
+        });
+        setCreatingNewSession(false);
+        setSessionId(sid);
+        setDraftVersionIds([]);
+      }
+
+      const step = (
+        await fetchExplore.analyze(projectId, sid, { question: trimmed, parent_step_id: parentId }, controller.signal)
+      ).data;
+      if (controller.signal.aborted) return;
+
+      const normalizedStep: ExploreStep = { ...step, kind: step.kind ?? "report" };
+      setReportStartMsById((prev) => ({
+        ...prev,
+        [normalizedStep.id]: resolveStepStartedAtMs(normalizedStep, startedAtMs),
+      }));
+      queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, sid), (prev) =>
+        upsertExploreStepInDetail(prev, normalizedStep),
+      );
+      void queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+
+      if (isRouteUnavailableError(error)) {
+        setReportAvailable(false);
+        setComposerMode("answer");
+        toast.info("Reports are not available on this server yet.");
+        return;
+      }
+
+      if (sid && error instanceof ApiError && error.code === "REPORT_RUNNING") {
+        void queryClient.invalidateQueries({ queryKey: exploreKeys.session(projectId, sid) });
+      }
+
+      setAskFailure({
+        question: trimmed,
+        parentId,
+        mode: "report",
+        error: describeExploreAskError(error, {
+          phase: "ask",
+          projectId,
+          datasetId: errorDatasetId,
+        }),
+      });
+    } finally {
+      clearCancelFallbackTimer();
+      activeAskRef.current = null;
+      setPending(null);
+    }
+  };
+
+  const submitPrompt = (question: string, options?: { mode?: ExploreComposerMode; parentId?: string | null }) => {
+    const effectiveMode: ExploreComposerMode = reportAvailable ? (options?.mode ?? composerMode) : "answer";
+    if (effectiveMode === "report") {
+      void runReport(question, { parentId: options?.parentId });
+      return;
+    }
+    void ask(question, { parentId: options?.parentId });
+  };
+
+  const stopReport = (step: ExploreStep) => {
+    if (!activeSessionId || reportStoppingId === step.id) return;
+    const targetSessionId = activeSessionId;
+    setReportStoppingId(step.id);
+
+    void fetchExplore
+      .cancelStep(projectId, targetSessionId, step.id)
+      .then(() => {
+        reportPoller.pollNow();
+      })
+      .catch(async (error: unknown) => {
+        if (isStepNotRunningError(error)) {
+          try {
+            const latest = (await fetchExplore.getStep(projectId, targetSessionId, step.id)).data;
+            queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, targetSessionId), (prev) =>
+              upsertExploreStepInDetail(prev, latest),
+            );
+          } catch {
+            void invalidateExploreCaches(targetSessionId);
+          }
+          setReportStoppingId((current) => (current === step.id ? null : current));
+          return;
+        }
+        setReportStoppingId((current) => (current === step.id ? null : current));
+        toast.error(error instanceof Error && error.message ? error.message : "Could not stop the running report.");
+      });
+  };
+
+  const handleExplainChart = useCallback(
+    (stepId: string, chartId?: string | null) => {
+      if (!activeSessionId || !insightAvailable) return;
+      const key = insightTargetKey(stepId, chartId);
+      if (loadingInsightKeys.has(key)) return;
+
+      const targetSessionId = activeSessionId;
+      setLoadingInsightKeys((prev) => {
+        const next = new Set(prev);
+        next.add(key);
+        return next;
+      });
+
+      void fetchExplore
+        .generateInsight(projectId, targetSessionId, stepId, chartId ? { chart_id: chartId } : {})
+        .then(({ data: insight }) => {
+          queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, targetSessionId), (prev) =>
+            patchExploreStepInsightInDetail(prev, stepId, insight, chartId),
+          );
+          setUnavailableInsightKeys((prev) => {
+            if (!prev.has(key)) return prev;
+            const next = new Set(prev);
+            next.delete(key);
+            return next;
+          });
+        })
+        .catch((error: unknown) => {
+          if (isInsightUnavailableError(error)) {
+            setUnavailableInsightKeys((prev) => {
+              const next = new Set(prev);
+              next.add(key);
+              return next;
+            });
+            return;
+          }
+          if (isRouteUnavailableError(error)) {
+            setInsightAvailable(false);
+            return;
+          }
+          toast.error(error instanceof Error && error.message ? error.message : "Could not explain this chart.");
+        })
+        .finally(() => {
+          setLoadingInsightKeys((prev) => {
+            if (!prev.has(key)) return prev;
+            const next = new Set(prev);
+            next.delete(key);
+            return next;
+          });
+        });
+    },
+    [activeSessionId, insightAvailable, loadingInsightKeys, projectId, queryClient],
+  );
+
   const stopAsk = () => {
+    if (runningReportStep) {
+      stopReport(runningReportStep);
+      return;
+    }
+
     const active = activeAskRef.current;
     if (!active || !pending) return;
 
@@ -1155,12 +1465,13 @@ export function ExploreStudio({
       setFollowUpStepId(null);
     } else if (action.kind === "retry") {
       if (action.label === "Try again" && failedAsk?.question) {
-        void ask(failedAsk.question, { parentId: failedAsk.parentId });
+        submitPrompt(failedAsk.question, { mode: failedAsk.mode ?? "answer", parentId: failedAsk.parentId });
         return;
       }
       void queryClient.invalidateQueries({ queryKey: exploreKeys.sources(projectId) });
       void queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
       if (activeSessionId) {
+        void queryClient.invalidateQueries({ queryKey: exploreKeys.session(projectId, activeSessionId) });
         void queryClient.invalidateQueries({ queryKey: exploreKeys.sessionData(projectId, activeSessionId) });
       }
     }
@@ -1231,12 +1542,21 @@ export function ExploreStudio({
 
   const contextLabel = formatExploreContextLabel(activeSources, followUpStep ? stepTitle(followUpStep) : null);
   const starterQuestions = useMemo(() => buildExploreStarterQuestions(starterInputs), [starterInputs]);
+  const starterPrompts = useMemo(
+    () => buildExploreStarterPrompts(starterInputs, { includeReports: reportAvailable }),
+    [reportAvailable, starterInputs],
+  );
   const followUpSuggestions = useMemo(
     () => (followUpStep ? buildFollowUpSuggestions(followUpStep, schemaColumns) : starterQuestions),
     [followUpStep, schemaColumns, starterQuestions],
   );
-  const showFollowUps =
-    pending === null && canAsk && !loadedComposerReason && (followUpStep ? !followHidden : ideasOpen);
+  const isRunning = pending !== null || runningReportStep !== null;
+  const activeRunningStartedAtMs =
+    pending?.startedAtMs ??
+    (runningReportStep ? (reportStartMsById[runningReportStep.id] ?? resolveStepStartedAtMs(runningReportStep)) : null);
+  const activeStopping = pending?.stopping ?? (runningReportStep !== null && reportStoppingId === runningReportStep.id);
+
+  const showFollowUps = !isRunning && canAsk && !loadedComposerReason && (followUpStep ? !followHidden : ideasOpen);
 
   const showConversation =
     hasLoadedData &&
@@ -1266,6 +1586,14 @@ export function ExploreStudio({
       onClose={handleClosePanel}
       step={panelStep}
       chainItem={panelChainItem}
+      reportStep={panelReportStep}
+      reportChainItem={panelReportChainItem}
+      reportAvailable={reportAvailable}
+      inspectingReportChartId={inspectingReportChartId}
+      resultSourceStepId={panelResultSourceStepId}
+      loadingInsightKeys={loadingInsightKeys}
+      unavailableInsightKeys={unavailableInsightKeys}
+      insightAvailable={insightAvailable}
       schemaColumns={schemaColumns}
       sessionData={sessionDataQuery.data}
       sessionDataLoading={sessionDataQuery.isPending}
@@ -1284,12 +1612,14 @@ export function ExploreStudio({
       acceptedTypesLabel={acceptedTypesLabel}
       busyVersionId={busyVersionId}
       busy={busy}
-      askDisabled={pending !== null || Boolean(loadedComposerReason)}
+      askDisabled={isRunning || Boolean(loadedComposerReason)}
       onErrorAction={handleErrorAction}
       onAskQuestion={(question, parentStepId) => {
         if (isBelowMd) handleClosePanel();
         void ask(question, { parentId: parentStepId });
       }}
+      onInspectReportChart={handleInspectReportChart}
+      onExplainChart={handleExplainChart}
       onLoadVersion={handleLoadVersion}
       onRemoveVersion={handleRemoveVersion}
       onUploadFile={canUploadFiles ? openFilePicker : undefined}
@@ -1367,14 +1697,22 @@ export function ExploreStudio({
             )}
           </Button>
 
-          {panelStep && !panel.open && (
+          {(panelStep || panelReportStep) && !panel.open && (
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label="Open Result panel"
-              title="Open Result panel"
-              onClick={() => handleOpenStepResult(panelStep)}
+              aria-label="Open detail panel"
+              title="Open detail panel"
+              onClick={() => {
+                if (panel.tab === "report" && panelReportStep) {
+                  handleOpenReportStep(panelReportStep);
+                } else if (panelStep) {
+                  setPanel((current) => ({ ...current, open: true }));
+                } else if (panelReportStep) {
+                  handleOpenReportStep(panelReportStep);
+                }
+              }}
               className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
             >
               <PanelRight />
@@ -1387,7 +1725,7 @@ export function ExploreStudio({
             currentFirstQuestion={sessionSteps[0]?.question ?? null}
             draftCreatedAt={draftCreatedAt}
             canAsk={canAsk}
-            busy={busy || pending !== null}
+            busy={busy || isRunning}
             showTitle={false}
             onSelectSession={(nextId) => resetSessionView(nextId, false)}
             onNewSession={() => void handleCreateNewSession()}
@@ -1413,15 +1751,24 @@ export function ExploreStudio({
               loadConfirmations={loadConfirmations}
               ingestJobs={ingestJobs}
               starterQuestions={starterQuestions}
+              starterPrompts={starterPrompts}
               canAsk={canAsk}
-              askDisabled={busy || Boolean(loadedComposerReason)}
+              askDisabled={busy || isRunning || Boolean(loadedComposerReason)}
               busyVersionId={busyVersionId}
               busy={busy}
               onErrorAction={handleErrorAction}
               onShowDatasets={handleShowDatasets}
               onCompareDatasets={handleCompareDatasets}
               onWhatCanIAsk={handleWhatCanIAsk}
-              onAskStarter={(question) => void ask(question, { parentId: null })}
+              onAskStarter={(question, mode) => {
+                if (mode === "report" && reportAvailable) {
+                  setComposerMode("report");
+                  void runReport(question, { parentId: null });
+                } else {
+                  setComposerMode("answer");
+                  void ask(question, { parentId: null });
+                }
+              }}
               onOpenDataTab={(versionId) => handleOpenDataTab(versionId)}
               onOpenSourcesTab={handleOpenSourcesTab}
               onUploadFile={canUploadFiles ? openFilePicker : undefined}
@@ -1450,6 +1797,9 @@ export function ExploreStudio({
                   busyVersionId={busyVersionId}
                   pickerBusy={busy}
                   canAsk={canAsk}
+                  mode={composerMode}
+                  reportAvailable={reportAvailable}
+                  onModeChange={setComposerMode}
                   onOpenSources={handleOpenSourcesTab}
                   onClearContext={() => undefined}
                   onErrorAction={handleErrorAction}
@@ -1461,7 +1811,7 @@ export function ExploreStudio({
                   onIdeaClick={!hasLoadedData ? handleWhatCanIAsk : undefined}
                   onSubmit={(text) => {
                     if (hasLoadedData) {
-                      void ask(text, { parentId: null });
+                      submitPrompt(text, { parentId: null });
                     } else {
                       handleEntrySubmit(text);
                     }
@@ -1476,7 +1826,8 @@ export function ExploreStudio({
               userId={userId}
               steps={sessionSteps}
               stepsLoading={stepsLoading}
-              openedStepId={panel.tab === "result" ? panel.stepId : null}
+              openedStepId={panel.tab === "result" && !panel.reportChartId ? panel.stepId : null}
+              openedReportStepId={panel.tab === "report" ? (panelReportStep?.id ?? panel.reportStepId) : null}
               panelOpen={panel.open}
               pending={pending}
               stoppedTurn={stoppedTurn}
@@ -1484,13 +1835,24 @@ export function ExploreStudio({
               loadConfirmations={loadConfirmations}
               ingestJobs={ingestJobs}
               canAsk={canAsk}
-              askDisabled={pending !== null || Boolean(loadedComposerReason)}
+              askDisabled={isRunning || Boolean(loadedComposerReason)}
               hasBrokenSource={hasBrokenSource}
               onOpenStep={handleOpenStepResult}
+              onOpenReport={handleOpenReportStep}
               onAskAboutStep={handleAskAboutStep}
-              onRetryStep={(failedStep) => void ask(failedStep.question, { parentId: failedStep.parent_step_id })}
+              onRetryStep={(failedStep) =>
+                submitPrompt(failedStep.question, {
+                  mode: isReportStep(failedStep) ? "report" : "answer",
+                  parentId: failedStep.parent_step_id,
+                })
+              }
               onEditStep={(failedStep) => {
                 setFollowUpStepId(failedStep.parent_step_id);
+                if (isReportStep(failedStep) && reportAvailable) {
+                  setComposerMode("report");
+                } else {
+                  setComposerMode("answer");
+                }
                 setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: failedStep.question }));
               }}
               onAskErrorAction={handleErrorAction}
@@ -1513,9 +1875,9 @@ export function ExploreStudio({
                     if (followUpStep) setFollowHidden(true);
                     else setIdeasOpen(false);
                   }}
-                  running={pending !== null}
-                  runningStartedAtMs={pending?.startedAtMs ?? null}
-                  stopping={pending?.stopping ?? false}
+                  running={isRunning}
+                  runningStartedAtMs={activeRunningStartedAtMs}
+                  stopping={activeStopping}
                   reason={loadedComposerReason}
                   error={null}
                   editRequest={editRequest}
@@ -1528,6 +1890,9 @@ export function ExploreStudio({
                   pickerBusy={busy}
                   canAsk={canAsk}
                   ideaActive={showFollowUps}
+                  mode={composerMode}
+                  reportAvailable={reportAvailable}
+                  onModeChange={setComposerMode}
                   onOpenSources={handleOpenSourcesTab}
                   onClearContext={() => setFollowUpStepId(null)}
                   onErrorAction={handleErrorAction}
@@ -1539,7 +1904,7 @@ export function ExploreStudio({
                     if (followUpStep) setFollowHidden((hidden) => !hidden);
                     else setIdeasOpen((open) => !open);
                   }}
-                  onSubmit={(question) => void ask(question)}
+                  onSubmit={(question) => submitPrompt(question)}
                   onStop={stopAsk}
                 />
               }

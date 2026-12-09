@@ -1,9 +1,11 @@
-export type ExplorePanelTab = "result" | "data" | "sources";
+export type ExplorePanelTab = "result" | "report" | "data" | "sources";
 
 export interface ExplorePanelState {
   open: boolean;
   tab: ExplorePanelTab;
   stepId: string | null;
+  reportStepId: string | null;
+  reportChartId: string | null;
   dataVersionId: string | null;
 }
 
@@ -11,6 +13,8 @@ export const INITIAL_EXPLORE_PANEL_STATE: ExplorePanelState = {
   open: false,
   tab: "result",
   stepId: null,
+  reportStepId: null,
+  reportChartId: null,
   dataVersionId: null,
 };
 
@@ -20,6 +24,32 @@ export function openResultPanel(state: ExplorePanelState, stepId: string): Explo
     open: true,
     tab: "result",
     stepId,
+    reportChartId: null,
+  };
+}
+
+export function openReportPanel(state: ExplorePanelState, reportStepId: string): ExplorePanelState {
+  return {
+    ...state,
+    open: true,
+    tab: "report",
+    reportStepId,
+  };
+}
+
+/** Opens a chart inside a report in the Result tab (encoding shelf, rows, code) while preserving `reportStepId`. */
+export function openReportChartResultPanel(
+  state: ExplorePanelState,
+  reportStepId: string,
+  chartId: string,
+): ExplorePanelState {
+  return {
+    ...state,
+    open: true,
+    tab: "result",
+    stepId: reportStepId,
+    reportStepId,
+    reportChartId: chartId,
   };
 }
 
