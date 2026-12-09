@@ -251,7 +251,7 @@ describe("Data studio UI rendering", () => {
     expect(html).toContain("178 rows · table hidden");
     expect(html).toContain("Column foo does not exist");
     expect(html).toContain("Retry");
-    expect(html).toContain("Writing Python code…");
+    expect(html).toContain("Reading the columns…");
   });
 
   it("renders StudioComposer with one blocked reason or context chip + inline error alert", () => {

@@ -55,6 +55,7 @@ import {
 import { RailNode } from "./rail-node";
 import { SourceInfoPopover, type SourcePopoverInfo } from "./source-info-popover";
 import { buildThreadChain, formatStepRailSummary, type StudioPhase, type ThreadChainItem } from "./studio-model";
+import { WorkingNode } from "./working-node";
 
 import "./rail.css";
 
@@ -203,11 +204,7 @@ function StepNodes({
 
   let body: ReactNode = null;
   if (pending) {
-    body = (
-      <p role="status" aria-live="polite" className="ds-shimmer w-fit py-1 text-[13px]">
-        Writing Python code…
-      </p>
-    );
+    body = <WorkingNode />;
   } else if (failed) {
     body = <ErrorNodeBody step={step} canWrite={canWrite} running={running} onRetry={onRetry} />;
   } else if (item) {
@@ -215,7 +212,7 @@ function StepNodes({
   }
 
   let resultIcon = <Table2 className="size-3" aria-hidden="true" />;
-  if (pending) resultIcon = <Spinner className="size-3" />;
+  if (pending) resultIcon = <span className="ds-pulse-dot size-1.5 rounded-full bg-current" aria-hidden="true" />;
   else if (failed) resultIcon = <AlertCircle className="size-3" aria-hidden="true" />;
   let resultTone: "working" | "error" | "result" = "result";
   if (pending) resultTone = "working";

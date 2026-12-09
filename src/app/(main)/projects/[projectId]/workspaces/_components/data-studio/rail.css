@@ -18,10 +18,88 @@
   }
 }
 
+/* The running node: ghost code types itself line by line, a chart rises, the stage fades in. */
+.ds-code-line {
+  clip-path: inset(0 100% 0 0);
+  animation: ds-type 2.8s steps(14, end) infinite;
+}
+
+@keyframes ds-type {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  30%,
+  85% {
+    clip-path: inset(0 0 0 0);
+  }
+  100% {
+    clip-path: inset(0 0 0 0);
+    opacity: 0.35;
+  }
+}
+
+.ds-caret {
+  animation: ds-blink 0.7s step-end infinite;
+}
+
+@keyframes ds-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.ds-bar {
+  transform-origin: bottom;
+  animation: ds-rise 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes ds-rise {
+  from {
+    transform: scaleY(0.15);
+    opacity: 0.45;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.ds-stage {
+  animation:
+    ds-fade-in 0.4s ease-out,
+    ds-shimmer 1.8s linear infinite;
+}
+
+@keyframes ds-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+.ds-pulse-dot {
+  animation: ds-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes ds-pulse {
+  50% {
+    transform: scale(1.8);
+    opacity: 0.4;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .ds-shimmer {
+  .ds-shimmer,
+  .ds-stage {
     animation: none;
     background: none;
     color: var(--muted-foreground);
+  }
+  .ds-code-line,
+  .ds-caret,
+  .ds-bar,
+  .ds-pulse-dot {
+    animation: none;
+    clip-path: none;
   }
 }
