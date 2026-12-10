@@ -547,9 +547,9 @@ export function DatasetPackageBuilderDialog({
         onOpenChange(nextOpen);
       }}
     >
-      <DialogContent className="flex max-h-[90dvh] min-w-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
-        <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12">
-          <DialogTitle className="flex items-center gap-2">
+      <DialogContent className="flex max-h-[min(90dvh,calc(100dvh-2rem))] min-w-0 flex-col gap-4 overflow-hidden sm:max-w-4xl">
+        <DialogHeader className="shrink-0 pr-8">
+          <DialogTitle className="flex min-w-0 items-center gap-2">
             <Package className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="truncate">{dialogTitle}</span>
           </DialogTitle>
@@ -560,7 +560,7 @@ export function DatasetPackageBuilderDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div data-slot="package-builder-body" className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-0.5">
           <div className="flex min-w-0 flex-col gap-5">
             {needsDatasetTarget && !uploadedTarget && (
               <FieldGroup>
@@ -1019,7 +1019,7 @@ export function DatasetPackageBuilderDialog({
           </div>
         </div>
 
-        <DialogFooter className="shrink-0 border-t px-5 py-3">
+        <DialogFooter className="shrink-0">
           <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
