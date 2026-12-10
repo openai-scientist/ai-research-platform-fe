@@ -122,6 +122,7 @@ import {
   type ExplorePanelTab,
   INITIAL_EXPLORE_PANEL_STATE,
   openDataPanel,
+  openPaperPanel,
   openReportChartResultPanel,
   openReportPanel,
   openResultPanel,
@@ -132,6 +133,9 @@ import {
   writeStoredPanelWidth,
 } from "./explore-panel";
 import {
+  type ActivePaperCitationTarget,
+  getCitationDisplayTitle,
+  getPaperAnswerPayload,
   getPaperDisplayTitle,
   hasInProgressPapers,
   inferAskScope,
@@ -949,6 +953,78 @@ export function ExploreStudio({
       }
     },
     [activeSessionId, canAsk, confirmingCitationKeys, projectId, queryClient],
+  );
+
+  const handleOpenPaperCitation = useCallback(
+    (step: ExploreStep, citation: PaperCitation) => {
+      const target: ActivePaperCitationTarget = {
+        stepId: step.id,
+        n: citation.n,
+        projectFileId: citation.project_file_id,
+        title: getCitationDisplayTitle(citation, papersByFileId),
+        page: citation.page ?? 1,
+        bbox: citation.bbox,
+        quote: citation.quote,
+        confirmed: citation.confirmed,
+      };
+      setPanel((current) => openPaperPanel(current, target));
+    },
+    [papersByFileId],
+  );
+
+  const handleOpenPaperDocument = useCallback((paper: PaperIndexItem) => {
+    const target: ActivePaperCitationTarget = {
+      stepId: null,
+      n: null,
+      projectFileId: paper.project_file_id,
+      title: getPaperDisplayTitle(paper),
+      page: 1,
+      bbox: null,
+      quote: "",
+      confirmed: false,
+    };
+    setPanel((current) => openPaperPanel(current, target));
+  }, []);
+
+  const handleConfirmPaperTarget = useCallback(
+    async (target: ActivePaperCitationTarget) => {
+      if (!target.stepId || target.n === null) return;
+      const step = stepsById.get(target.stepId);
+      if (!step) return;
+      const payload = getPaperAnswerPayload(step);
+      const citation = payload.citations.find((c) => c.n === target.n);
+      if (!citation) return;
+      await handleConfirmPaperCitation(step, citation);
+    },
+    [handleConfirmPaperCitation, stepsById],
+  );
+
+  const resolvedPaperTarget = useMemo<ActivePaperCitationTarget | null>(() => {
+    const raw = panel.paperTarget;
+    if (!raw) return null;
+    if (!raw.stepId || raw.n === null) return raw;
+    const step = stepsById.get(raw.stepId);
+    if (!step) return raw;
+    const matched = getPaperAnswerPayload(step).citations.find((c) => c.n === raw.n);
+    if (!matched) return raw;
+    return {
+      ...raw,
+      confirmed: matched.confirmed,
+      quote: matched.quote || raw.quote,
+      bbox: matched.bbox ?? raw.bbox,
+      page: matched.page ?? raw.page,
+    };
+  }, [panel.paperTarget, stepsById]);
+
+  const activeCitationKey =
+    panel.open && panel.tab === "paper" && resolvedPaperTarget?.stepId && resolvedPaperTarget.n !== null
+      ? `${resolvedPaperTarget.stepId}:${resolvedPaperTarget.n}`
+      : null;
+
+  const confirmingPaperTarget = Boolean(
+    resolvedPaperTarget?.stepId &&
+      resolvedPaperTarget.n !== null &&
+      confirmingCitationKeys.has(`${resolvedPaperTarget.stepId}:${resolvedPaperTarget.n}`),
   );
 
   const handleOpenStepResult = useCallback((step: ExploreStep) => {
@@ -2320,6 +2396,9 @@ export function ExploreStudio({
       reportStep={panelReportStep}
       reportChainItem={panelReportChainItem}
       reportAvailable={reportAvailable}
+      paperTarget={resolvedPaperTarget}
+      confirmingPaperTarget={confirmingPaperTarget}
+      onConfirmPaperTarget={handleConfirmPaperTarget}
       inspectingReportChartId={inspectingReportChartId}
       resultSourceStepId={panelResultSourceStepId}
       loadingInsightKeys={loadingInsightKeys}
@@ -2374,6 +2453,7 @@ export function ExploreStudio({
       onIndexFile={handleIndexFile}
       onReindexPaper={handleReindexPaper}
       onRemovePaperFromIndex={handleRemovePaperFromIndex}
+      onOpenPaper={handleOpenPaperDocument}
       onUploadFile={canUploadFiles ? openFilePicker : undefined}
       onImportFromConnection={canAsk ? openConnectionImport : undefined}
       onRetryIngest={handleRetryIngest}
@@ -2512,7 +2592,7 @@ export function ExploreStudio({
             )}
           </Button>
 
-          {(panelStep || panelReportStep) && !panel.open && (
+          {(panelStep || panelReportStep || resolvedPaperTarget) && !panel.open && (
             <Button
               type="button"
               variant="ghost"
@@ -2520,10 +2600,14 @@ export function ExploreStudio({
               aria-label="Open detail panel"
               title="Open detail panel"
               onClick={() => {
-                if (panel.tab === "report" && panelReportStep) {
+                if (panel.tab === "paper" && resolvedPaperTarget) {
+                  setPanel((current) => openPaperPanel(current, resolvedPaperTarget));
+                } else if (panel.tab === "report" && panelReportStep) {
                   handleOpenReportStep(panelReportStep);
                 } else if (panelStep) {
                   setPanel((current) => ({ ...current, open: true }));
+                } else if (resolvedPaperTarget) {
+                  setPanel((current) => openPaperPanel(current, resolvedPaperTarget));
                 } else if (panelReportStep) {
                   handleOpenReportStep(panelReportStep);
                 }
@@ -2589,6 +2673,7 @@ export function ExploreStudio({
               onOpenDataTab={(versionId) => handleOpenDataTab(versionId)}
               onOpenSourcesTab={() => handleOpenSourcesTab("datasets")}
               onOpenPapersTab={() => handleOpenSourcesTab("papers")}
+              onOpenPaper={handleOpenPaperDocument}
               onRemovePaper={handleRemovePaper}
               onUploadFile={canUploadFiles ? openFilePicker : undefined}
               onImportFromConnection={canAsk ? openConnectionImport : undefined}
@@ -2651,6 +2736,7 @@ export function ExploreStudio({
               stepsLoading={stepsLoading}
               openedStepId={panel.tab === "result" && !panel.reportChartId ? panel.stepId : null}
               openedReportStepId={panel.tab === "report" ? (panelReportStep?.id ?? panel.reportStepId) : null}
+              activeCitationKey={activeCitationKey}
               papersByFileId={papersByFileId}
               confirmingCitationKeys={confirmingCitationKeys}
               panelOpen={panel.open}
@@ -2668,6 +2754,7 @@ export function ExploreStudio({
               onOpenStep={handleOpenStepResult}
               onOpenStepCodeLines={handleOpenStepCodeLines}
               onOpenReport={handleOpenReportStep}
+              onOpenPaperCitation={handleOpenPaperCitation}
               onConfirmPaperCitation={handleConfirmPaperCitation}
               onOpenSources={() => handleOpenSourcesTab("papers")}
               onAskAboutStep={handleAskAboutStep}

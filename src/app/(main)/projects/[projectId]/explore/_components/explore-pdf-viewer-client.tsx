@@ -1,0 +1,419 @@
+"use client";
+
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { cn } from "cn";
+import {
+  BookmarkCheck,
+  BookmarkPlus,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  LocateFixed,
+  RefreshCw,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { Document, Page, pdfjs } from "react-pdf";
+import { toast } from "sonner";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { getProjectFileContentUrl } from "@/lib/api/services/fetch-papers";
+
+import { type ActivePaperCitationTarget, type PdfViewportMetrics, scalePdfBbox } from "./explore-papers";
+
+import "react-pdf/dist/Page/AnnotationLayer.css";
+import "react-pdf/dist/Page/TextLayer.css";
+
+if (typeof window !== "undefined") {
+  pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+}
+
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 2.5;
+const ZOOM_STEP = 0.25;
+const DEFAULT_CONTAINER_WIDTH = 480;
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
+
+export interface ExplorePdfViewerProps {
+  projectId: string;
+  target: ActivePaperCitationTarget | null;
+  canAsk: boolean;
+  confirming?: boolean;
+  onConfirmCitation?: (target: ActivePaperCitationTarget) => Promise<void> | void;
+}
+
+export function ExplorePdfViewerClient({
+  projectId,
+  target,
+  canAsk,
+  confirming = false,
+  onConfirmCitation,
+}: ExplorePdfViewerProps) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const highlightRef = useRef<HTMLDivElement>(null);
+
+  const [containerWidth, setContainerWidth] = useState<number>(DEFAULT_CONTAINER_WIDTH);
+  const [numPages, setNumPages] = useState<number | null>(null);
+  const [currentPage, setCurrentPage] = useState<number>(target?.page ?? 1);
+  const [pageInput, setPageInput] = useState<string>(String(target?.page ?? 1));
+  const [zoom, setZoom] = useState<number>(1);
+  const [pageMetrics, setPageMetrics] = useState<PdfViewportMetrics | null>(null);
+  const [loadFailed, setLoadFailed] = useState<boolean>(false);
+  const [reloadToken, setReloadToken] = useState<number>(0);
+
+  // Sync page when a new citation or document target is clicked.
+  useEffect(() => {
+    if (!target) return;
+    const nextPage = Math.max(1, target.page);
+    setCurrentPage(nextPage);
+    setPageInput(String(nextPage));
+    setPageMetrics(null);
+    setLoadFailed(false);
+  }, [target?.projectFileId, target?.page, target?.n, target?.stepId, target]);
+
+  // Observe available scroll area width so the PDF fits cleanly on desktop panels and 390px mobile sheets.
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const width = el.clientWidth;
+      if (width > 0) setContainerWidth(width);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const documentOptions = useMemo(() => ({ withCredentials: true }), []);
+
+  const contentUrl = useMemo(() => {
+    if (!target) return null;
+    const base = getProjectFileContentUrl(projectId, target.projectFileId);
+    return reloadToken > 0 ? `${base}?r=${reloadToken}` : base;
+  }, [projectId, reloadToken, target]);
+
+  const baseFitWidth = Math.max(240, containerWidth - 32);
+  const renderedWidth = Math.round(baseFitWidth * zoom);
+
+  const showHighlight = Boolean(target?.bbox && currentPage === target.page);
+
+  const highlightRect = useMemo(() => {
+    if (!showHighlight || !target?.bbox || !pageMetrics) return null;
+    return scalePdfBbox(target.bbox, pageMetrics);
+  }, [pageMetrics, showHighlight, target?.bbox]);
+
+  // Smoothly center the highlight rectangle when jumping to a citation.
+  useEffect(() => {
+    if (!highlightRect || !highlightRef.current) return;
+    highlightRef.current.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+  }, [highlightRect]);
+
+  const goToPage = useCallback(
+    (next: number) => {
+      const upper = numPages ?? Math.max(1, next);
+      const clamped = Math.max(1, Math.min(upper, Math.trunc(next)));
+      setCurrentPage(clamped);
+      setPageInput(String(clamped));
+    },
+    [numPages],
+  );
+
+  const handlePageSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const parsed = Number.parseInt(pageInput, 10);
+    if (Number.isFinite(parsed)) {
+      goToPage(parsed);
+    } else {
+      setPageInput(String(currentPage));
+    }
+  };
+
+  if (!target || !contentUrl) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-6">
+        <Empty className="border-0 bg-transparent">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <FileText />
+            </EmptyMedia>
+            <EmptyTitle>No paper selected</EmptyTitle>
+            <EmptyDescription>
+              Click any citation chip in an answer or select a ready paper in Sources to inspect its PDF pages and
+              highlighted passages.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </div>
+    );
+  }
+
+  const hasCitation = target.n !== null;
+  const offCitedPage = hasCitation && currentPage !== target.page;
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {/* Compact toolbar: file title + page nav + zoom controls */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-background px-3 py-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="min-w-0 truncate font-medium text-foreground text-xs" title={target.title}>
+            {target.title}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-0.5 rounded-md bg-muted/50 px-1 py-0.5 ring-1 ring-border/70">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              disabled={currentPage <= 1}
+              aria-label="Previous page"
+              onClick={() => goToPage(currentPage - 1)}
+              className="size-6"
+            >
+              <ChevronLeft />
+            </Button>
+            <form onSubmit={handlePageSubmit} className="flex items-center gap-1 px-0.5">
+              <input
+                type="text"
+                inputMode="numeric"
+                aria-label="Page number"
+                value={pageInput}
+                onChange={(event) => setPageInput(event.target.value)}
+                onBlur={() => {
+                  const parsed = Number.parseInt(pageInput, 10);
+                  if (Number.isFinite(parsed)) goToPage(parsed);
+                  else setPageInput(String(currentPage));
+                }}
+                className={cn(
+                  "h-5 w-9 rounded bg-background px-1 text-center font-mono text-[11px] text-foreground tabular-nums ring-1 ring-border/80",
+                  FOCUS,
+                )}
+              />
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">/ {numPages ?? "–"}</span>
+            </form>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              disabled={numPages !== null && currentPage >= numPages}
+              aria-label="Next page"
+              onClick={() => goToPage(currentPage + 1)}
+              className="size-6"
+            >
+              <ChevronRight />
+            </Button>
+          </div>
+
+          <div className="flex items-center gap-0.5 rounded-md bg-muted/50 px-1 py-0.5 ring-1 ring-border/70">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              disabled={zoom <= MIN_ZOOM}
+              aria-label="Zoom out"
+              onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))))}
+              className="size-6"
+            >
+              <ZoomOut />
+            </Button>
+            <button
+              type="button"
+              onClick={() => setZoom(1)}
+              title="Reset zoom to fit width"
+              aria-label="Reset zoom"
+              className={cn(
+                "h-6 cursor-pointer rounded px-1.5 font-mono text-[11px] text-muted-foreground tabular-nums transition-colors hover:text-foreground",
+                FOCUS,
+              )}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              disabled={zoom >= MAX_ZOOM}
+              aria-label="Zoom in"
+              onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))))}
+              className="size-6"
+            >
+              <ZoomIn />
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Citation context + Evidence confirmation bar */}
+      {hasCitation && (
+        <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/30 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <Badge variant="secondary" className="mt-0.5 h-5 shrink-0 px-1.5 font-mono text-[11px]">
+              [{target.n}]
+            </Badge>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
+                <span className="font-mono tabular-nums">Page {target.page}</span>
+                {offCitedPage && (
+                  <button
+                    type="button"
+                    onClick={() => goToPage(target.page)}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1 rounded px-1 py-px font-medium text-[11px] text-primary hover:underline",
+                      FOCUS,
+                    )}
+                  >
+                    <LocateFixed className="size-3" aria-hidden="true" />
+                    Jump to citation
+                  </button>
+                )}
+              </div>
+              {target.quote.trim() && (
+                <p className="line-clamp-2 text-foreground/85 text-xs italic leading-snug">
+                  &ldquo;{target.quote.trim()}&rdquo;
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center justify-end">
+            {target.confirmed ? (
+              <Badge
+                variant="secondary"
+                className="h-7 gap-1 whitespace-nowrap bg-emerald-500/10 px-2 font-medium text-emerald-700 text-xs dark:text-emerald-400"
+              >
+                <BookmarkCheck className="size-3.5" aria-hidden="true" />
+                In evidence
+              </Badge>
+            ) : (
+              canAsk &&
+              onConfirmCitation && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="default"
+                  disabled={confirming}
+                  onClick={() => void onConfirmCitation(target)}
+                  className="h-7 whitespace-nowrap text-xs"
+                >
+                  {confirming ? <Spinner data-icon="inline-start" /> : <BookmarkPlus data-icon="inline-start" />}
+                  {confirming ? "Adding…" : "Add to evidence"}
+                </Button>
+              )
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Scrollable PDF canvas + highlight overlay */}
+      <div
+        ref={viewportRef}
+        className="flex min-h-0 min-w-0 flex-1 justify-center overflow-auto overscroll-contain bg-muted/25 p-4"
+      >
+        {loadFailed ? (
+          <Empty className="my-auto border-0 bg-transparent">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <FileText />
+              </EmptyMedia>
+              <EmptyTitle>Could not load PDF</EmptyTitle>
+              <EmptyDescription>
+                The document could not be rendered right now. Try reloading it or check that the file is a valid PDF.
+              </EmptyDescription>
+            </EmptyHeader>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setLoadFailed(false);
+                setReloadToken((n) => n + 1);
+              }}
+            >
+              <RefreshCw data-icon="inline-start" />
+              Reload PDF
+            </Button>
+          </Empty>
+        ) : (
+          <div className="mx-auto w-fit">
+            <Document
+              key={contentUrl}
+              file={contentUrl}
+              options={documentOptions}
+              onLoadSuccess={({ numPages: count }) => {
+                setNumPages(count);
+                setLoadFailed(false);
+                if (currentPage > count) {
+                  goToPage(count);
+                }
+              }}
+              onLoadError={(error) => {
+                setLoadFailed(true);
+                toast.error(error?.message || "Could not load the PDF document.");
+              }}
+              loading={
+                <div role="status" aria-label="Loading PDF" className="flex flex-col items-center gap-3 py-8">
+                  <Skeleton className="h-[520px] w-[360px] max-w-full rounded-lg" />
+                </div>
+              }
+            >
+              <div className="relative overflow-hidden rounded-md bg-white shadow-sm ring-1 ring-border">
+                <Page
+                  pageNumber={currentPage}
+                  width={renderedWidth}
+                  renderTextLayer
+                  renderAnnotationLayer
+                  onLoadSuccess={(page) => {
+                    setPageMetrics({
+                      pageWidthPt: page.originalWidth,
+                      pageHeightPt: page.originalHeight,
+                      renderedWidth: page.width,
+                      renderedHeight: page.height,
+                    });
+                  }}
+                  onRenderError={(error) => {
+                    toast.error(error?.message || "Could not render this PDF page.");
+                  }}
+                  loading={
+                    <div role="status" aria-label="Rendering page" className="p-4">
+                      <Skeleton className="h-[480px] w-[340px] max-w-full rounded" />
+                    </div>
+                  }
+                />
+
+                {highlightRect && (
+                  <div
+                    ref={highlightRef}
+                    role="note"
+                    data-testid="pdf-bbox-highlight"
+                    aria-label={target.n !== null ? `Highlighted citation ${target.n}` : "Highlighted passage"}
+                    style={{
+                      left: `${highlightRect.leftPct}%`,
+                      top: `${highlightRect.topPct}%`,
+                      width: `${highlightRect.widthPct}%`,
+                      height: `${highlightRect.heightPct}%`,
+                    }}
+                    className="pointer-events-none absolute z-10 rounded-xs bg-amber-400/30 ring-2 ring-amber-500/85 dark:bg-amber-300/25 dark:ring-amber-400/90"
+                  >
+                    {target.n !== null && (
+                      <span className="absolute -top-5 left-0 rounded bg-amber-500 px-1 py-px font-mono font-semibold text-[10px] text-white shadow-xs">
+                        [{target.n}]
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </Document>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

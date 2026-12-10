@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BarChart3,
+  BookOpen,
   Database,
   FileText,
   History,
@@ -61,6 +62,8 @@ import {
   type ThreadChainItem,
 } from "./explore-model";
 import type { ExplorePanelTab } from "./explore-panel";
+import type { ActivePaperCitationTarget } from "./explore-papers";
+import { ExplorePdfViewer } from "./explore-pdf-viewer";
 import { insightTargetKey } from "./explore-report";
 import { ExploreReportView } from "./explore-report-view";
 import { ExploreSourcePicker, type ExploreSourcePickerTab } from "./explore-source-picker";
@@ -390,6 +393,9 @@ export function ExploreDetailPanel({
   reportStep = null,
   reportChainItem = null,
   reportAvailable = true,
+  paperTarget = null,
+  confirmingPaperTarget = false,
+  onConfirmPaperTarget,
   inspectingReportChartId = null,
   resultSourceStepId = null,
   loadingInsightKeys,
@@ -466,6 +472,9 @@ export function ExploreDetailPanel({
   reportStep?: ExploreStep | null;
   reportChainItem?: ThreadChainItem | null;
   reportAvailable?: boolean;
+  paperTarget?: ActivePaperCitationTarget | null;
+  confirmingPaperTarget?: boolean;
+  onConfirmPaperTarget?: (target: ActivePaperCitationTarget) => Promise<void> | void;
   inspectingReportChartId?: string | null;
   resultSourceStepId?: string | null;
   loadingInsightKeys?: ReadonlySet<string>;
@@ -538,6 +547,7 @@ export function ExploreDetailPanel({
   const resolvedLoadingInsights = loadingInsightKeys ?? emptyInsightSet;
   const resolvedUnavailableInsights = unavailableInsightKeys ?? emptyInsightSet;
   const showReportTab = reportAvailable ? true : Boolean(reportStep);
+  const showPaperTab = Boolean(paperTarget) || (papersEnabled && loadedPaperFileIds.length > 0);
   const resultInsightStepId = resultSourceStepId ?? step?.id ?? null;
   const resultInsightKey = resultInsightStepId ? insightTargetKey(resultInsightStepId, inspectingReportChartId) : null;
   const dataGroups = useMemo(() => groupSessionDataTables(tables, sourcesByVersion), [sourcesByVersion, tables]);
@@ -744,6 +754,12 @@ export function ExploreDetailPanel({
               Report
             </TabsTrigger>
           )}
+          {showPaperTab && (
+            <TabsTrigger value="paper" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+              <BookOpen data-icon="inline-start" />
+              Paper
+            </TabsTrigger>
+          )}
           <TabsTrigger value="data" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
             <Table2 data-icon="inline-start" />
             Data
@@ -842,6 +858,18 @@ export function ExploreDetailPanel({
             canExplain={canAsk}
             onInspectChart={(targetStep, block) => onInspectReportChart?.(targetStep, block)}
             onExplainChart={(targetStep, chartId) => onExplainChart?.(targetStep.id, chartId)}
+          />
+        </TabsContent>
+      )}
+
+      {showPaperTab && (
+        <TabsContent value="paper" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <ExplorePdfViewer
+            projectId={projectId}
+            target={paperTarget}
+            canAsk={canAsk}
+            confirming={confirmingPaperTarget}
+            onConfirmCitation={onConfirmPaperTarget}
           />
         </TabsContent>
       )}

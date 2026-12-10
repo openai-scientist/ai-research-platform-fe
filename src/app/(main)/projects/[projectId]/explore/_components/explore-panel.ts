@@ -1,4 +1,6 @@
-export type ExplorePanelTab = "result" | "report" | "data" | "sources" | "history";
+import type { ActivePaperCitationTarget } from "./explore-papers";
+
+export type ExplorePanelTab = "result" | "report" | "paper" | "data" | "sources" | "history";
 
 export interface ExplorePanelState {
   open: boolean;
@@ -7,6 +9,7 @@ export interface ExplorePanelState {
   reportStepId: string | null;
   reportChartId: string | null;
   dataVersionId: string | null;
+  paperTarget: ActivePaperCitationTarget | null;
 }
 
 export const INITIAL_EXPLORE_PANEL_STATE: ExplorePanelState = {
@@ -16,6 +19,7 @@ export const INITIAL_EXPLORE_PANEL_STATE: ExplorePanelState = {
   reportStepId: null,
   reportChartId: null,
   dataVersionId: null,
+  paperTarget: null,
 };
 
 export function openResultPanel(state: ExplorePanelState, stepId: string): ExplorePanelState {
@@ -50,6 +54,15 @@ export function openReportChartResultPanel(
     stepId: reportStepId,
     reportStepId,
     reportChartId: chartId,
+  };
+}
+
+export function openPaperPanel(state: ExplorePanelState, paperTarget: ActivePaperCitationTarget): ExplorePanelState {
+  return {
+    ...state,
+    open: true,
+    tab: "paper",
+    paperTarget,
   };
 }
 

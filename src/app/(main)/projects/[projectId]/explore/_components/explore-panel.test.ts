@@ -10,6 +10,7 @@ import {
   INITIAL_EXPLORE_PANEL_STATE,
   openDataPanel,
   openHistoryPanel,
+  openPaperPanel,
   openReportChartResultPanel,
   openReportPanel,
   openResultPanel,
@@ -39,6 +40,7 @@ describe("explore-panel tab state and width persistence", () => {
       reportStepId: null,
       reportChartId: null,
       dataVersionId: null,
+      paperTarget: null,
     });
 
     const openedResult = openResultPanel(INITIAL_EXPLORE_PANEL_STATE, "step-42");
@@ -49,6 +51,7 @@ describe("explore-panel tab state and width persistence", () => {
       reportStepId: null,
       reportChartId: null,
       dataVersionId: null,
+      paperTarget: null,
     });
 
     const openedReport = openReportPanel(openedResult, "rep-7");
@@ -59,6 +62,7 @@ describe("explore-panel tab state and width persistence", () => {
       reportStepId: "rep-7",
       reportChartId: null,
       dataVersionId: null,
+      paperTarget: null,
     });
 
     const inspectedReportChart = openReportChartResultPanel(openedReport, "rep-7", "chart-2");
@@ -69,6 +73,7 @@ describe("explore-panel tab state and width persistence", () => {
       reportStepId: "rep-7",
       reportChartId: "chart-2",
       dataVersionId: null,
+      paperTarget: null,
     });
 
     const switchedToData = openDataPanel(inspectedReportChart, "ver-9");
@@ -79,6 +84,7 @@ describe("explore-panel tab state and width persistence", () => {
       reportStepId: "rep-7",
       reportChartId: "chart-2",
       dataVersionId: "ver-9",
+      paperTarget: null,
     });
 
     const switchedToSources = openSourcesPanel(switchedToData);
@@ -89,7 +95,23 @@ describe("explore-panel tab state and width persistence", () => {
       reportStepId: "rep-7",
       reportChartId: "chart-2",
       dataVersionId: "ver-9",
+      paperTarget: null,
     });
+
+    const paperTarget = {
+      stepId: "step-paper-1",
+      n: 2,
+      projectFileId: "file-arxiv-1",
+      title: "Attention Is All You Need",
+      page: 3,
+      bbox: [72, 140, 540, 210] as [number, number, number, number],
+      quote: "The Transformer relies entirely on self-attention.",
+      confirmed: false,
+    };
+    const openedPaper = openPaperPanel(switchedToSources, paperTarget);
+    expect(openedPaper.open).toBe(true);
+    expect(openedPaper.tab).toBe("paper");
+    expect(openedPaper.paperTarget).toEqual(paperTarget);
 
     const backToReport = setPanelTab(switchedToSources, "report");
     expect(backToReport.open).toBe(true);
