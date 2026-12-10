@@ -1810,4 +1810,183 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
     expect(switchedModel.stacks[0]?.suggested).toBe(true);
     expect(switchedModel.secondaryStackGroups).toEqual([]);
   });
+
+  it("surfaces check-level candidates with role 'aside' in the suggest payload and summarizes pending suggestions (REL-03)", () => {
+    const suggestion = parsePackageRelationSuggestion({
+      primary: "olist-order-items-dataset",
+      resources: [
+        {
+          name: "olist-order-items-dataset",
+          role: "primary",
+          key: null,
+          via: null,
+          cardinality: null,
+          coverage: null,
+          unique_on_lookup: null,
+          confidence: "none",
+          reason: null,
+        },
+        {
+          name: "olist-sellers-dataset",
+          role: "aside",
+          key: "seller_id",
+          via: "olist-order-items-dataset",
+          cardinality: "many-to-one",
+          coverage: 1.0,
+          unique_on_lookup: true,
+          confidence: "check",
+          reason: null,
+        },
+        {
+          name: "olist-order-payments-dataset",
+          role: "aside",
+          key: "order_id",
+          via: "olist-order-items-dataset",
+          cardinality: "one-to-many",
+          coverage: 1.0,
+          unique_on_lookup: false,
+          confidence: "none",
+          reason: "order_id repeats in olist-order-payments-dataset",
+        },
+        {
+          name: "olist-geolocation-dataset",
+          role: "aside",
+          key: null,
+          via: null,
+          cardinality: null,
+          coverage: null,
+          unique_on_lookup: null,
+          confidence: "none",
+          reason: null,
+        },
+      ],
+      stacks: [],
+      sampled: false,
+    });
+
+    const resources = [
+      {
+        name: "olist-order-items-dataset",
+        format: "csv",
+        role: "primary" as const,
+        key: null,
+        row_count: 112650,
+        column_names: ["order_id", "product_id", "seller_id", "price"],
+      },
+      {
+        name: "olist-sellers-dataset",
+        format: "csv",
+        role: "aside" as const,
+        key: null,
+        row_count: 3095,
+        column_names: ["seller_id", "seller_city", "seller_state"],
+      },
+      {
+        name: "olist-order-payments-dataset",
+        format: "csv",
+        role: "aside" as const,
+        key: null,
+        row_count: 103886,
+        column_names: ["order_id", "payment_type"],
+      },
+      {
+        name: "olist-geolocation-dataset",
+        format: "csv",
+        role: "aside" as const,
+        key: null,
+        row_count: 1000163,
+        column_names: ["geolocation_zip_code_prefix", "lat", "lng"],
+      },
+    ];
+
+    const model = buildRelationDiagramModel(resources, suggestion);
+    expect(model.relationshipCount).toBe(0);
+    expect(model.checkSuggestionCount).toBe(1);
+    expect(model.branches).toHaveLength(1);
+    expect(model.branches[0]).toMatchObject({
+      node: expect.objectContaining({ name: "olist-sellers-dataset" }),
+      suggested: true,
+      confidence: "check",
+      key: "seller_id",
+      via: "olist-order-items-dataset",
+      edgeLabel: "seller_id · many → 1 · 100% match",
+    });
+    // Check-level candidate is not duplicated in "Kept, not joined".
+    expect(model.asides.map((a) => a.node.name)).toEqual(["olist-order-payments-dataset", "olist-geolocation-dataset"]);
+    // Aside reasons preserve backend wording and fall back to "kept with package" when reason is null.
+    expect(model.asides.find((a) => a.node.name === "olist-order-payments-dataset")?.reason).toBe(
+      "order_id repeats in olist-order-payments-dataset",
+    );
+    expect(model.asides.find((a) => a.node.name === "olist-geolocation-dataset")?.reason).toBe("kept with package");
+
+    expect(formatRelationSummary(model)).toBe("No relationships applied · 1 suggestion to review");
+    expect(
+      formatRelationSummary(
+        { relationshipCount: 0, checkSuggestionCount: 2 },
+        {
+          status: "ok",
+          total_rows: 112650,
+          total_columns: 7,
+          primary_resource: "olist-order-items-dataset",
+          contributions: [],
+          refusals: [],
+          approximate: false,
+        },
+      ),
+    ).toBe("No relationships applied · 2 suggestions to review · combined table: 112,650 rows × 7 columns");
+  });
+
+  it("demotes previous primary and incompatible stack members to aside when setting a lookup as primary (REL-05)", () => {
+    const stackChainRows = [
+      {
+        id: "r-sales-23",
+        name: "sales-2023",
+        role: "primary" as const,
+        key: null,
+        column_names: ["sale_id", "product_id", "amount"],
+      },
+      {
+        id: "r-sales-24",
+        name: "sales-2024",
+        role: "stack" as const,
+        key: null,
+        column_names: ["sale_id", "product_id", "amount"],
+      },
+      {
+        id: "r-products",
+        name: "products",
+        role: "lookup" as const,
+        key: "product_id",
+        column_names: ["product_id", "category_id"],
+      },
+      {
+        id: "r-categories",
+        name: "categories",
+        role: "lookup" as const,
+        key: "category_id",
+        column_names: ["category_id", "category_name"],
+      },
+    ];
+
+    const switched = applySinglePrimaryRole(stackChainRows, "r-products", "primary");
+    expect(switched.map((item) => [item.name, item.role, item.key])).toEqual([
+      ["sales-2023", "aside", null],
+      ["sales-2024", "aside", null],
+      ["products", "primary", null],
+      ["categories", "lookup", "category_id"],
+    ]);
+
+    // Switching primary to a stack member with the same schema keeps other matching stacks attached.
+    const threeStacks = [
+      { id: "s1", name: "sales-2023", role: "primary" as const, key: null, column_names: ["sale_id", "amount"] },
+      { id: "s2", name: "sales-2024", role: "stack" as const, key: null, column_names: ["sale_id", "amount"] },
+      { id: "s3", name: "sales-2025", role: "stack" as const, key: null, column_names: ["sale_id", "amount"] },
+    ];
+    const promotedStack = applySinglePrimaryRole(threeStacks, "s2", "primary");
+    expect(promotedStack.map((item) => [item.name, item.role])).toEqual([
+      ["sales-2023", "aside"],
+      ["sales-2024", "primary"],
+      ["sales-2025", "stack"],
+    ]);
+  });
 });

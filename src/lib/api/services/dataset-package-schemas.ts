@@ -1668,7 +1668,8 @@ export interface EditableRoleResource {
 
 /**
  * Updates one resource's role while enforcing the single-primary invariant:
- * choosing `primary` on a second file automatically turns the previous primary into `aside`.
+ * choosing `primary` on a second file automatically turns the previous primary into `aside`,
+ * and moves any `stack` members whose columns no longer match the new primary to `aside`.
  */
 export function applySinglePrimaryRole<T extends EditableRoleResource>(
   rows: readonly T[],
@@ -1680,11 +1681,21 @@ export function applySinglePrimaryRole<T extends EditableRoleResource>(
   if (!target) return [...rows];
 
   if (nextRole === "primary") {
+    const stackStillApplies = (item: T): boolean => {
+      if (target.column_names.length > 0 && item.column_names.length > 0) {
+        return sameColumnSet(target.column_names, item.column_names);
+      }
+      return target.role === "stack";
+    };
+
     const nextRows = rows.map((item) => {
       if (item.id === targetId) {
         return { ...item, role: "primary" as const, key: null };
       }
       if (item.role === "primary") {
+        return { ...item, role: "aside" as const, key: null };
+      }
+      if (item.role === "stack" && !stackStillApplies(item)) {
         return { ...item, role: "aside" as const, key: null };
       }
       return item;
@@ -1970,9 +1981,10 @@ export function buildRelationDiagramModel(
       });
     } else if (
       node.role === "aside" &&
+      !checkStackNames.has(node.name) &&
       primaryMatchesSuggestion &&
-      sug?.role === "lookup" &&
-      sug.confidence === "check"
+      sug?.confidence === "check" &&
+      (sug.role === "lookup" || (sug.role === "aside" && Boolean(sug.key)))
     ) {
       checkLookupNames.add(node.name);
       const coverage = normalizeCoveragePercent(sug.coverage);
@@ -2142,14 +2154,20 @@ export function buildRelationDiagramModel(
  * `"Detected 5 relationships · combined table: 112,650 rows × 34 columns"`.
  */
 export function formatRelationSummary(
-  model: Pick<RelationDiagramModel, "relationshipCount">,
+  model: Pick<RelationDiagramModel, "relationshipCount"> & { checkSuggestionCount?: number },
   combineReport?: CombineReport | null,
   options?: { customized?: boolean },
 ): string {
   const count = model.relationshipCount;
+  const checkCount = model.checkSuggestionCount ?? 0;
   let relPart: string;
   if (count === 0) {
-    relPart = options?.customized ? "No relationships configured" : "No relationships detected";
+    if (checkCount > 0) {
+      const suggestionWord = checkCount === 1 ? "suggestion" : "suggestions";
+      relPart = `No relationships applied · ${checkCount} ${suggestionWord} to review`;
+    } else {
+      relPart = options?.customized ? "No relationships configured" : "No relationships detected";
+    }
   } else {
     const prefix = options?.customized ? "" : "Detected ";
     relPart = `${prefix}${count} ${count === 1 ? "relationship" : "relationships"}`;

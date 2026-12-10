@@ -717,4 +717,253 @@ describe("DatasetPackageBuilderDialog layout", () => {
     expect(html).toContain("sales-january");
     expect(html).toContain("Stacks with: sales-february");
   });
+
+  it("renders backend role-aside check candidates as dashed suggestions with Apply, review summary, and aside reasons (REL-03)", () => {
+    const versionWithCheckCandidate: PackageVersionDetail = {
+      id: "ver-olist-check",
+      dataset_id: "ds-1",
+      version_number: 1,
+      original_filename: "olist.zip",
+      size_bytes: 4096,
+      sha256: "abc",
+      package_sha256: "abc",
+      descriptor_key: null,
+      row_count: 112650,
+      column_names: ["order_id", "product_id", "seller_id", "price"],
+      created_by_user_id: "u-1",
+      created_at: "2026-12-10T12:00:00Z",
+      layout: "package",
+      resource_count: 4,
+      descriptor: null,
+      resources: [
+        {
+          id: "r-items",
+          name: "olist-order-items-dataset",
+          path: "olist-order-items-dataset.csv",
+          original_filename: "olist-order-items-dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 1000,
+          row_count: 112650,
+          column_names: ["order_id", "product_id", "seller_id", "price"],
+          schema: null,
+          role: "primary",
+          key: null,
+          position: 0,
+          sha256: "a",
+          md5: null,
+        },
+        {
+          id: "r-sellers",
+          name: "olist-sellers-dataset",
+          path: "olist-sellers-dataset.csv",
+          original_filename: "olist-sellers-dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 400,
+          row_count: 3095,
+          column_names: ["seller_id", "seller_city", "seller_state"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 1,
+          sha256: "b",
+          md5: null,
+        },
+        {
+          id: "r-payments",
+          name: "olist-order-payments-dataset",
+          path: "olist-order-payments-dataset.csv",
+          original_filename: "olist-order-payments-dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 500,
+          row_count: 103886,
+          column_names: ["order_id", "payment_type"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 2,
+          sha256: "c",
+          md5: null,
+        },
+        {
+          id: "r-geo",
+          name: "olist-geolocation-dataset",
+          path: "olist-geolocation-dataset.csv",
+          original_filename: "olist-geolocation-dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 900,
+          row_count: 1000163,
+          column_names: ["geolocation_zip_code_prefix", "lat", "lng"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 3,
+          sha256: "d",
+          md5: null,
+        },
+      ],
+      combine: {
+        status: "ok",
+        total_rows: 112650,
+        total_columns: 7,
+        primary_resource: "olist-order-items-dataset",
+        contributions: [],
+        refusals: [],
+        approximate: false,
+      },
+      relations: {
+        primary: "olist-order-items-dataset",
+        resources: [
+          {
+            name: "olist-order-items-dataset",
+            role: "primary",
+            key: null,
+            via: null,
+            cardinality: null,
+            coverage: null,
+            unique_on_lookup: null,
+            confidence: "none",
+            reason: null,
+          },
+          {
+            name: "olist-sellers-dataset",
+            role: "aside",
+            key: "seller_id",
+            via: "olist-order-items-dataset",
+            cardinality: "many-to-one",
+            coverage: 1.0,
+            unique_on_lookup: true,
+            confidence: "check",
+            reason: null,
+          },
+          {
+            name: "olist-order-payments-dataset",
+            role: "aside",
+            key: "order_id",
+            via: "olist-order-items-dataset",
+            cardinality: "one-to-many",
+            coverage: 1.0,
+            unique_on_lookup: false,
+            confidence: "none",
+            reason: "order_id repeats in olist-order-payments-dataset",
+          },
+          {
+            name: "olist-geolocation-dataset",
+            role: "aside",
+            key: null,
+            via: null,
+            cardinality: null,
+            coverage: null,
+            unique_on_lookup: null,
+            confidence: "none",
+            reason: null,
+          },
+        ],
+        stacks: [],
+        sampled: false,
+      },
+    };
+
+    const html = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      datasetId: "ds-1",
+      datasetName: "Olist",
+      initialVersion: versionWithCheckCandidate,
+    });
+
+    expect(html).toContain(
+      "No relationships applied · 1 suggestion to review · combined table: 112,650 rows × 7 columns",
+    );
+    expect(html).not.toContain("No relationships detected");
+    expect(html).toContain('data-slot="relation-branch" data-suggested="true"');
+    expect(html).toContain("border-dashed");
+    expect(html).toContain("seller_id · many → 1 · 100% match");
+    expect(html).toContain("Apply");
+    expect(html).toContain("Kept, not joined");
+    expect(html).toContain("order_id repeats in olist-order-payments-dataset");
+    expect(html).toContain("kept with package");
+    // Seller check candidate is rendered on the diagram, not duplicated inside the aside list.
+    const asideSection = html.split('data-slot="relations-aside-list"')[1] ?? "";
+    expect(asideSection).not.toContain("olist-sellers-dataset");
+    expect(asideSection).toContain("olist-order-payments-dataset");
+    expect(asideSection).toContain("olist-geolocation-dataset");
+  });
+
+  it("renders the Customize role table with sticky header and pressed toggle state (REL-04)", () => {
+    const version: PackageVersionDetail = {
+      id: "ver-custom",
+      dataset_id: "ds-1",
+      version_number: 1,
+      original_filename: "stack-chain.zip",
+      size_bytes: 1024,
+      sha256: "abc",
+      package_sha256: "abc",
+      descriptor_key: null,
+      row_count: 8,
+      column_names: ["sale_id", "product_id", "amount", "category_id", "category_name"],
+      created_by_user_id: "u-1",
+      created_at: "2026-12-10T12:00:00Z",
+      layout: "package",
+      resource_count: 2,
+      descriptor: null,
+      resources: [
+        {
+          id: "r-1",
+          name: "sales-2023",
+          path: "sales-2023.csv",
+          original_filename: "sales-2023.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 200,
+          row_count: 4,
+          column_names: ["sale_id", "product_id", "amount"],
+          schema: null,
+          role: "primary",
+          key: null,
+          position: 0,
+          sha256: "a",
+          md5: null,
+        },
+        {
+          id: "r-2",
+          name: "products",
+          path: "products.csv",
+          original_filename: "products.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 150,
+          row_count: 2,
+          column_names: ["product_id", "category_id"],
+          schema: null,
+          role: "lookup",
+          key: "product_id",
+          position: 1,
+          sha256: "b",
+          md5: null,
+        },
+      ],
+      combine: null,
+      relations: null,
+    };
+
+    const html = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      datasetId: "ds-1",
+      datasetName: "Sales",
+      initialVersion: version,
+      initialViewMode: "customize",
+    });
+
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain("Auto diagram");
+    expect(html).toContain('data-slot="customize-role-table"');
+    expect(html).toContain("sticky top-0 z-10 bg-muted");
+  });
 });

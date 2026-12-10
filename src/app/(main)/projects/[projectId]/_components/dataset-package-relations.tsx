@@ -670,9 +670,13 @@ function LookupBranchView({
   const lineTone = branch.suggested ? "border-amber-500/55 border-dashed" : "border-violet-500/35";
 
   return (
-    <div className="flex min-w-0 flex-col gap-1.5" data-slot="relation-branch">
+    <div
+      className="flex min-w-0 flex-col gap-1.5"
+      data-slot="relation-branch"
+      data-suggested={branch.suggested ? "true" : undefined}
+    >
       <div className={cn("flex min-w-0 items-center gap-1.5", side === "left" ? "lg:flex-row-reverse" : "flex-row")}>
-        <span className={cn("hidden h-0 w-4 shrink-0 border-t-2 lg:block", lineTone)} aria-hidden="true" />
+        <span className={cn("hidden h-0 w-4 shrink-0 border-t-2 md:block", lineTone)} aria-hidden="true" />
         <EdgeConnectorPill
           branch={branch}
           allResources={allResources}

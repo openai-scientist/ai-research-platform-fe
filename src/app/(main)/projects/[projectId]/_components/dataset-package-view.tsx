@@ -294,7 +294,8 @@ export function DatasetPackageView({
   onEditOpenChange: (open: boolean) => void;
 }) {
   const detailQuery = usePackageVersionDetailQuery(projectId, dataset.id, version.id, true);
-  const detail = detailQuery.data?.data ?? fallbackDetailFromVersion(version);
+  const fallbackDetail = useMemo(() => fallbackDetailFromVersion(version), [version]);
+  const detail = detailQuery.data?.data ?? fallbackDetail;
   const embeddedRelations = detail?.relations ?? null;
   const suggestQuery = usePackageRelationSuggestionsQuery(
     projectId,

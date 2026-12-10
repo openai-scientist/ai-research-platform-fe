@@ -94,6 +94,218 @@ export interface BuilderResourceRow {
 }
 
 const LICENSE_SUGGESTIONS = ["CC-BY-4.0", "CC0-1.0", "MIT", "ODbL-1.0", "Apache-2.0"] as const;
+const EMPTY_INITIAL_FILES: File[] = [];
+
+export interface UsePackageBuilderDraftOptions {
+  open: boolean;
+  initialFiles?: File[];
+  initialVersion?: PackageVersionDetail | null;
+  datasetName?: string;
+  singleZip: boolean;
+  initialViewMode?: "auto" | "customize";
+}
+
+export interface UploadedPackageTarget {
+  datasetId: string;
+  datasetName?: string;
+  version: PackageVersionDetail;
+}
+
+/**
+ * Manages draft rows, role edits, metadata, combine preview, and Auto/Customize view mode
+ * for `DatasetPackageBuilderDialog`. Guards initialization by open session key so parent
+ * re-renders or background query refetches never loop or wipe in-progress edits.
+ */
+export function usePackageBuilderDraft({
+  open,
+  initialFiles = EMPTY_INITIAL_FILES,
+  initialVersion = null,
+  datasetName,
+  singleZip,
+  initialViewMode = "auto",
+}: UsePackageBuilderDraftOptions) {
+  const [targetMode, setTargetMode] = useState<"new" | "existing">(singleZip ? "existing" : "new");
+  const [selectedDatasetId, setSelectedDatasetId] = useState("");
+  const [name, setName] = useState(() =>
+    initialVersion
+      ? (datasetName ?? initialVersion.descriptor?.title ?? "")
+      : (datasetName ?? packageNameFor(initialFiles)),
+  );
+  const [rows, setRows] = useState<BuilderResourceRow[]>(() =>
+    initialVersion ? rowsFromVersionDetail(initialVersion) : [],
+  );
+  const [inspecting, setInspecting] = useState(() =>
+    Boolean(open && !initialVersion && !singleZip && initialFiles.length > 0),
+  );
+  const [localSuggestion, setLocalSuggestion] = useState<PackageRelationSuggestion | null>(null);
+  const [viewMode, setViewMode] = useState<"auto" | "customize">(initialViewMode);
+  const [metadata, setMetadata] = useState<PackageMetadataFormState>(() =>
+    initialVersion
+      ? metadataFormFromDescriptor(initialVersion.descriptor)
+      : { ...EMPTY_PACKAGE_METADATA, title: datasetName ?? packageNameFor(initialFiles) },
+  );
+  const [activeTab, setActiveTab] = useState<"resources" | "metadata">("resources");
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [rolesEdited, setRolesEdited] = useState(false);
+  // After uploading a zip, the builder transitions to configuring the server-parsed package version.
+  const [uploadedTarget, setUploadedTarget] = useState<UploadedPackageTarget | null>(null);
+
+  const initializedSessionRef = useRef<string | null>(null);
+
+  const initialVersionId = initialVersion?.id ?? null;
+  const initialVersionHasResources = Boolean(initialVersion && initialVersion.resources.length > 0);
+  const initialFilesKey = useMemo(
+    () => initialFiles.map((file) => `${file.name}:${file.size}:${file.lastModified}`).join("|"),
+    [initialFiles],
+  );
+  const sessionKey = initialVersionId
+    ? `version:${initialVersionId}:${initialVersionHasResources ? "loaded" : "empty"}`
+    : `files:${initialFilesKey}`;
+
+  // Initialize state once per dialog open/session so re-renders or refetches never loop or reset draft edits/viewMode.
+  useEffect(() => {
+    if (!open) {
+      initializedSessionRef.current = null;
+      return;
+    }
+    if (initializedSessionRef.current === sessionKey) return;
+    initializedSessionRef.current = sessionKey;
+
+    setActiveTab("resources");
+    setUploadProgress(null);
+    setUploadedTarget(null);
+    setRolesEdited(false);
+    setViewMode(initialViewMode);
+    setLocalSuggestion(null);
+    setTargetMode(singleZip ? "existing" : "new");
+    setSelectedDatasetId("");
+
+    if (initialVersion) {
+      setName(datasetName ?? initialVersion.descriptor?.title ?? "");
+      setRows(rowsFromVersionDetail(initialVersion));
+      setMetadata(metadataFormFromDescriptor(initialVersion.descriptor));
+      setInspecting(false);
+      return;
+    }
+
+    const defaultName = datasetName ?? packageNameFor(initialFiles);
+    setName(defaultName);
+    setMetadata({ ...EMPTY_PACKAGE_METADATA, title: defaultName });
+
+    if (singleZip) {
+      setRows([]);
+      setInspecting(false);
+      return;
+    }
+
+    let cancelled = false;
+    let completed = false;
+    setInspecting(true);
+    void inspectPackageFiles(initialFiles).then((inspected) => {
+      if (cancelled) return;
+      completed = true;
+      const detected = suggestLocalRelations(inspected);
+      setLocalSuggestion(detected);
+      setRows(applyHighConfidenceSuggestions(inspected, detected));
+      setInspecting(false);
+    });
+    return () => {
+      cancelled = true;
+      if (!completed) {
+        initializedSessionRef.current = null;
+      }
+    };
+  }, [open, sessionKey, initialFiles, initialVersion, datasetName, singleZip, initialViewMode]);
+
+  const primaryRow = useMemo(() => rows.find((row) => row.role === "primary") ?? null, [rows]);
+
+  const combineReport = useMemo<CombineReport | null>(() => {
+    if (!rolesEdited && uploadedTarget?.version.combine) return uploadedTarget.version.combine;
+    if (!rolesEdited && initialVersion?.combine) return initialVersion.combine;
+    if (rows.length === 0) return null;
+    return buildLocalCombinePreview(rows);
+  }, [rows, rolesEdited, uploadedTarget, initialVersion]);
+
+  const roleValidation = useMemo(() => validatePackageRoles(rows), [rows]);
+
+  function toggleViewMode() {
+    setViewMode((current) => (current === "auto" ? "customize" : "auto"));
+  }
+
+  function updateRowRole(id: string, nextRole: PackageResourceRole, preferredKey?: string | null) {
+    setRolesEdited(true);
+    setRows((current) => applySinglePrimaryRole(current, id, nextRole, preferredKey));
+  }
+
+  function updateRowKey(id: string, nextKey: string) {
+    setRolesEdited(true);
+    setRows((current) => current.map((item) => (item.id === id ? { ...item, key: nextKey || null } : item)));
+  }
+
+  function updateResourceRoleByName(resourceName: string, nextRole: PackageResourceRole, preferredKey?: string | null) {
+    const match = rows.find((item) => item.name === resourceName);
+    if (match) updateRowRole(match.id, nextRole, preferredKey);
+  }
+
+  function updateResourceKeyByName(resourceName: string, nextKey: string) {
+    const match = rows.find((item) => item.name === resourceName);
+    if (match) updateRowKey(match.id, nextKey);
+  }
+
+  function applySuggestionByName(resourceName: string, role: PackageResourceRole, key?: string | null) {
+    updateResourceRoleByName(resourceName, role, key);
+  }
+
+  function removeDraftRow(id: string) {
+    setRolesEdited(true);
+    setRows((current) => {
+      const remaining = current.filter((item) => item.id !== id);
+      if (remaining.length > 0 && !remaining.some((item) => item.role === "primary")) {
+        const firstTabular = remaining.find((item) => item.isTabular);
+        if (firstTabular) {
+          return applySinglePrimaryRole(remaining, firstTabular.id, "primary");
+        }
+      }
+      return remaining;
+    });
+  }
+
+  return {
+    targetMode,
+    setTargetMode,
+    selectedDatasetId,
+    setSelectedDatasetId,
+    name,
+    setName,
+    rows,
+    setRows,
+    inspecting,
+    localSuggestion,
+    setLocalSuggestion,
+    viewMode,
+    setViewMode,
+    toggleViewMode,
+    metadata,
+    setMetadata,
+    activeTab,
+    setActiveTab,
+    uploadProgress,
+    setUploadProgress,
+    uploadedTarget,
+    setUploadedTarget,
+    rolesEdited,
+    setRolesEdited,
+    primaryRow,
+    combineReport,
+    roleValidation,
+    updateRowRole,
+    updateRowKey,
+    updateResourceRoleByName,
+    updateResourceKeyByName,
+    applySuggestionByName,
+    removeDraftRow,
+  };
+}
 
 function LookupKeyControl({
   row,
@@ -236,6 +448,8 @@ export interface DatasetPackageBuilderProps {
   initialVersion?: PackageVersionDetail | null;
   /** Optional pre-fetched relation suggestions (e.g. from DatasetPackageView). */
   initialSuggestion?: PackageRelationSuggestion | null;
+  /** Optional initial editor mode (defaults to `"auto"`). */
+  initialViewMode?: "auto" | "customize";
   onSuccess?: (result: { datasetId: string; versionId?: string }) => void;
 }
 
@@ -245,9 +459,10 @@ export function DatasetPackageBuilderDialog({
   projectId,
   datasetId,
   datasetName,
-  initialFiles = [],
+  initialFiles = EMPTY_INITIAL_FILES,
   initialVersion = null,
   initialSuggestion = null,
+  initialViewMode = "auto",
   onSuccess,
 }: DatasetPackageBuilderProps) {
   const queryClient = useQueryClient();
@@ -261,38 +476,51 @@ export function DatasetPackageBuilderDialog({
     { enabled: open && needsDatasetTarget, silentErrorCodes: ["DATASET_ACCESS_DENIED"] },
   );
   const existingDatasets = existingDatasetsQuery.data?.data ?? [];
+  const firstExistingDatasetId = existingDatasets[0]?.id ?? "";
 
-  const [targetMode, setTargetMode] = useState<"new" | "existing">(singleZip ? "existing" : "new");
-  const [selectedDatasetId, setSelectedDatasetId] = useState("");
-  const [name, setName] = useState(() =>
-    initialVersion
-      ? (datasetName ?? initialVersion.descriptor?.title ?? "")
-      : (datasetName ?? packageNameFor(initialFiles)),
-  );
-  const [rows, setRows] = useState<BuilderResourceRow[]>(() =>
-    initialVersion ? rowsFromVersionDetail(initialVersion) : [],
-  );
-  const [inspecting, setInspecting] = useState(() =>
-    Boolean(open && !initialVersion && !singleZip && initialFiles.length > 0),
-  );
-  const [localSuggestion, setLocalSuggestion] = useState<PackageRelationSuggestion | null>(null);
-  const [viewMode, setViewMode] = useState<"auto" | "customize">("auto");
-  const [metadata, setMetadata] = useState<PackageMetadataFormState>(() =>
-    initialVersion
-      ? metadataFormFromDescriptor(initialVersion.descriptor)
-      : { ...EMPTY_PACKAGE_METADATA, title: datasetName ?? packageNameFor(initialFiles) },
-  );
-  const [activeTab, setActiveTab] = useState<"resources" | "metadata">("resources");
-  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [creatingDataset, setCreatingDataset] = useState(false);
-  const [rolesEdited, setRolesEdited] = useState(false);
 
-  // After uploading a zip, the builder transitions to configuring the server-parsed package version.
-  const [uploadedTarget, setUploadedTarget] = useState<{
-    datasetId: string;
-    datasetName?: string;
-    version: PackageVersionDetail;
-  } | null>(null);
+  const {
+    targetMode,
+    setTargetMode,
+    selectedDatasetId,
+    setSelectedDatasetId,
+    name,
+    setName,
+    rows,
+    setRows,
+    inspecting,
+    localSuggestion,
+    setLocalSuggestion,
+    viewMode,
+    toggleViewMode,
+    metadata,
+    setMetadata,
+    activeTab,
+    setActiveTab,
+    uploadProgress,
+    setUploadProgress,
+    uploadedTarget,
+    setUploadedTarget,
+    rolesEdited,
+    setRolesEdited,
+    primaryRow,
+    combineReport,
+    roleValidation,
+    updateRowRole,
+    updateRowKey,
+    updateResourceRoleByName,
+    updateResourceKeyByName,
+    applySuggestionByName,
+    removeDraftRow,
+  } = usePackageBuilderDraft({
+    open,
+    initialFiles,
+    initialVersion,
+    datasetName,
+    singleZip,
+    initialViewMode,
+  });
 
   const appliedServerSuggestionForVersion = useRef<string | null>(null);
 
@@ -336,54 +564,13 @@ export function DatasetPackageBuilderDialog({
 
   const busy = creatingDataset || createVersion.isPending || patchPackage.isPending;
 
-  // Initialize state whenever the dialog opens with new files or a version to edit.
-  useEffect(() => {
-    if (!open) return;
-    setActiveTab("resources");
-    setUploadProgress(null);
-    setUploadedTarget(null);
-    setRolesEdited(false);
-    setViewMode("auto");
-    setLocalSuggestion(null);
-    appliedServerSuggestionForVersion.current = null;
-    setTargetMode(singleZip ? "existing" : "new");
-    setSelectedDatasetId("");
-
-    if (initialVersion) {
-      setName(datasetName ?? initialVersion.descriptor?.title ?? "");
-      setRows(rowsFromVersionDetail(initialVersion));
-      setMetadata(metadataFormFromDescriptor(initialVersion.descriptor));
-      setInspecting(false);
-      return;
-    }
-
-    const defaultName = datasetName ?? packageNameFor(initialFiles);
-    setName(defaultName);
-    setMetadata({ ...EMPTY_PACKAGE_METADATA, title: defaultName });
-
-    if (singleZip) {
-      setRows([]);
-      setInspecting(false);
-      return;
-    }
-
-    let cancelled = false;
-    setInspecting(true);
-    void inspectPackageFiles(initialFiles).then((inspected) => {
-      if (cancelled) return;
-      const detected = suggestLocalRelations(inspected);
-      setLocalSuggestion(detected);
-      setRows(applyHighConfidenceSuggestions(inspected, detected));
-      setInspecting(false);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, initialFiles, initialVersion, datasetName, singleZip]);
-
   // Apply high-confidence server suggestions once for a newly uploaded zip if the server hasn't already applied them.
   useEffect(() => {
-    if (!uploadedTarget || rolesEdited) return;
+    if (!uploadedTarget) {
+      appliedServerSuggestionForVersion.current = null;
+      return;
+    }
+    if (rolesEdited) return;
     const suggestion = uploadedTarget.version.relations ?? suggestQuery.data?.data ?? null;
     if (!suggestion) return;
     if (appliedServerSuggestionForVersion.current === uploadedTarget.version.id) return;
@@ -394,68 +581,19 @@ export function DatasetPackageBuilderDialog({
       if (alreadyHasRelations) return current;
       return applyHighConfidenceSuggestions(current, suggestion);
     });
-  }, [uploadedTarget, suggestQuery.data, rolesEdited]);
+  }, [uploadedTarget, suggestQuery.data, rolesEdited, setRows]);
 
   // Pre-select the first existing dataset when targeting an existing dataset.
   useEffect(() => {
-    if (!open || !needsDatasetTarget || selectedDatasetId || existingDatasets.length === 0) return;
-    setSelectedDatasetId(existingDatasets[0].id);
-  }, [open, needsDatasetTarget, selectedDatasetId, existingDatasets]);
-
-  const primaryRow = useMemo(() => rows.find((row) => row.role === "primary") ?? null, [rows]);
-
-  const combineReport = useMemo<CombineReport | null>(() => {
-    if (!rolesEdited && uploadedTarget?.version.combine) return uploadedTarget.version.combine;
-    if (!rolesEdited && initialVersion?.combine) return initialVersion.combine;
-    if (rows.length === 0) return null;
-    return buildLocalCombinePreview(rows);
-  }, [rows, rolesEdited, uploadedTarget, initialVersion]);
-
-  const roleValidation = useMemo(() => validatePackageRoles(rows), [rows]);
+    if (!open || !needsDatasetTarget || selectedDatasetId || !firstExistingDatasetId) return;
+    setSelectedDatasetId(firstExistingDatasetId);
+  }, [open, needsDatasetTarget, selectedDatasetId, firstExistingDatasetId, setSelectedDatasetId]);
 
   const effectiveViewMode: "auto" | "customize" = suggestRouteUnavailable ? "customize" : viewMode;
 
   const awaitingZipUpload = singleZip && !uploadedTarget;
   const submitBlockReason =
     !awaitingZipUpload && !detectingRelations ? getPackageSubmitBlockReason(combineReport, roleValidation) : null;
-
-  function updateRowRole(id: string, nextRole: PackageResourceRole, preferredKey?: string | null) {
-    setRolesEdited(true);
-    setRows((current) => applySinglePrimaryRole(current, id, nextRole, preferredKey));
-  }
-
-  function updateRowKey(id: string, nextKey: string) {
-    setRolesEdited(true);
-    setRows((current) => current.map((item) => (item.id === id ? { ...item, key: nextKey || null } : item)));
-  }
-
-  function updateResourceRoleByName(resourceName: string, nextRole: PackageResourceRole, preferredKey?: string | null) {
-    const match = rows.find((item) => item.name === resourceName);
-    if (match) updateRowRole(match.id, nextRole, preferredKey);
-  }
-
-  function updateResourceKeyByName(resourceName: string, nextKey: string) {
-    const match = rows.find((item) => item.name === resourceName);
-    if (match) updateRowKey(match.id, nextKey);
-  }
-
-  function applySuggestionByName(resourceName: string, role: PackageResourceRole, key?: string | null) {
-    updateResourceRoleByName(resourceName, role, key);
-  }
-
-  function removeDraftRow(id: string) {
-    setRolesEdited(true);
-    setRows((current) => {
-      const remaining = current.filter((item) => item.id !== id);
-      if (remaining.length > 0 && !remaining.some((item) => item.role === "primary")) {
-        const firstTabular = remaining.find((item) => item.isTabular);
-        if (firstTabular) {
-          return applySinglePrimaryRole(remaining, firstTabular.id, "primary");
-        }
-      }
-      return remaining;
-    });
-  }
 
   async function addMoreFiles(fileList: FileList | null) {
     if (!fileList?.length) return;
@@ -739,7 +877,7 @@ export function DatasetPackageBuilderDialog({
       disabled={busy || detectingRelations}
       aria-pressed={effectiveViewMode === "customize"}
       className="whitespace-nowrap"
-      onClick={() => setViewMode((current) => (current === "auto" ? "customize" : "auto"))}
+      onClick={toggleViewMode}
     >
       <SlidersHorizontal data-icon="inline-start" />
       {effectiveViewMode === "customize" ? "Auto diagram" : "Customize"}
@@ -929,7 +1067,7 @@ export function DatasetPackageBuilderDialog({
                             {/* Desktop resource table with sticky header row */}
                             <div
                               data-slot="customize-role-table"
-                              className="hidden rounded-lg border md:block [&_[data-slot=table-container]]:max-h-80 [&_[data-slot=table-container]]:overflow-y-auto"
+                              className="hidden overflow-hidden rounded-lg border md:block [&_[data-slot=table-container]]:max-h-80 [&_[data-slot=table-container]]:overflow-y-auto"
                             >
                               <Table>
                                 <TableHeader className="sticky top-0 z-10 bg-muted">
