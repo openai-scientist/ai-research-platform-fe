@@ -84,3 +84,23 @@ export const writingFrameKeys = {
   entry: (collection: string, id: string) => ["writing-frame", "library", collection, id] as const,
   run: (projectId: string, runId: string) => ["writing-frame", "run", projectId, runId] as const,
 };
+export const designKeys = {
+  workspaces: (projectId: string) => ["projects", "detail", projectId, "workspaces"] as const,
+  all: (projectId: string, workspaceId: string) => ["projects", "detail", projectId, "design", workspaceId] as const,
+  standard: (projectId: string, workspaceId: string) =>
+    ["projects", "detail", projectId, "design", workspaceId, "standard"] as const,
+  list: (projectId: string, workspaceId: string) =>
+    ["projects", "detail", projectId, "design", workspaceId, "list"] as const,
+  detail: (projectId: string, workspaceId: string, designId: string) =>
+    ["projects", "detail", projectId, "design", workspaceId, "detail", designId] as const,
+  family: (projectId: string, workspaceId: string, key: string) =>
+    ["projects", "detail", projectId, "design", workspaceId, "family", key] as const,
+  assignments: (projectId: string, workspaceId: string) =>
+    ["projects", "detail", projectId, "design", workspaceId, "assignments"] as const,
+  compare: (projectId: string, workspaceId: string, a: string, b: string) =>
+    ["projects", "detail", projectId, "design", workspaceId, "compare", a, b] as const,
+  document: (projectId: string, workspaceId: string, designId: string, seq: number) =>
+    ["projects", "detail", projectId, "design", workspaceId, "detail", designId, "document", seq] as const,
+  why: (projectId: string, workspaceId: string, designId: string, field: string) =>
+    ["projects", "detail", projectId, "design", workspaceId, "detail", designId, "why", field] as const,
+};

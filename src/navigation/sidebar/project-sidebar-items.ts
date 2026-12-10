@@ -1,4 +1,14 @@
-import { Database, FileText, History, LayoutDashboard, Plug, Settings, Users, Workflow } from "lucide-react";
+import {
+  Database,
+  FileText,
+  FlaskConical,
+  History,
+  LayoutDashboard,
+  Plug,
+  Settings,
+  Users,
+  Workflow,
+} from "lucide-react";
 
 import { ProjectRole } from "@/types/enums";
 
@@ -22,6 +32,13 @@ export function getProjectSidebarItems(projectId: string, role: ProjectRole | nu
           title: "Research flow",
           url: `${baseUrl}/experiments`,
           icon: Workflow,
+          activeMatch: "prefix",
+        },
+        {
+          id: "project-design",
+          title: "Design",
+          url: `${baseUrl}/design`,
+          icon: FlaskConical,
           activeMatch: "prefix",
         },
       ],
