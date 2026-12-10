@@ -10,6 +10,7 @@ import {
   FileText,
   Package,
   Plus,
+  RefreshCw,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
@@ -67,6 +68,7 @@ import {
   type PackageResourceRole,
   type PackageVersionDetail,
   type PatchPackageResourceInput,
+  slugifyResourceName,
   suggestLocalRelations,
   validatePackageRoles,
 } from "@/lib/api/services/dataset-package-schemas";
@@ -75,7 +77,7 @@ import { fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { formatSize } from "./dataset-format";
 import { RESOURCE_ROLE_META, ResourceRoleBadge } from "./dataset-package-badge";
 import { DatasetPackageCombineReport } from "./dataset-package-combine-report";
-import { inspectPackageFiles, isZipFile, packageNameFor } from "./dataset-package-inspect";
+import { inspectPackageFiles, isZipFile, packageNameFor, resourceSlugFor } from "./dataset-package-inspect";
 import { DatasetPackageRelations } from "./dataset-package-relations";
 
 export interface BuilderResourceRow {
@@ -308,6 +310,36 @@ export function usePackageBuilderDraft({
   };
 }
 
+export function PackageDetailLoadRetry({
+  message,
+  retrying = false,
+  onRetry,
+}: {
+  message: string;
+  retrying?: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <div
+      role="alert"
+      data-slot="package-detail-retry"
+      className="flex flex-col items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm"
+    >
+      <div className="flex items-start gap-2.5">
+        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+        <div className="flex min-w-0 flex-col gap-1">
+          <p className="font-medium text-foreground">Could not load package resources</p>
+          <p className="break-words text-muted-foreground text-xs">{message}</p>
+        </div>
+      </div>
+      <Button type="button" variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
+        {retrying ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
+        Retry
+      </Button>
+    </div>
+  );
+}
+
 export function PackageUploadProgress({
   progress,
   uploading = false,
@@ -431,22 +463,50 @@ export function resolvePatchResources(
   const diagramModel = buildRelationDiagramModel(draftRows, suggestion);
   const lookupPositionByName = new Map(diagramModel.lookupOrder.map((name, idx) => [name, idx]));
 
+  const takenDraftSlugs = new Set<string>();
+  const draftSlugById = new Map<string, string>();
+  for (const row of draftRows) {
+    draftSlugById.set(row.id, resourceSlugFor(row.filename || row.name, takenDraftSlugs));
+  }
+
+  const matchedDraftIds = new Set<string>();
+  const findDraftMatch = (serverRes: PackageVersionDetail["resources"][number]): BuilderResourceRow | undefined => {
+    const unmatched = draftRows.filter((row) => !matchedDraftIds.has(row.id));
+    const serverName = serverRes.name;
+    const serverSlug = slugifyResourceName(serverRes.name);
+    const serverPathSlug = slugifyResourceName(serverRes.path);
+    const serverOrigLower = (serverRes.original_filename ?? "").toLowerCase();
+    const serverPathLower = serverRes.path.toLowerCase();
+
+    const matched =
+      unmatched.find((row) => row.name === serverName) ??
+      unmatched.find(
+        (row) =>
+          (serverOrigLower && row.filename.toLowerCase() === serverOrigLower) ||
+          serverPathLower === row.filename.toLowerCase() ||
+          serverPathLower.endsWith(`/${row.filename.toLowerCase()}`),
+      ) ??
+      unmatched.find((row) => draftSlugById.get(row.id) === serverName) ??
+      unmatched.find(
+        (row) =>
+          slugifyResourceName(row.name) === serverSlug ||
+          slugifyResourceName(row.filename) === serverSlug ||
+          slugifyResourceName(row.filename) === serverPathSlug,
+      );
+    if (matched) matchedDraftIds.add(matched.id);
+    return matched;
+  };
+
   const resolvedBase =
     !serverDetail || serverDetail.resources.length === 0
       ? draftRows.map((row) => ({
-          name: row.name,
+          name: draftSlugById.get(row.id) ?? row.name,
           draftName: row.name,
           role: row.role,
           key: row.role === "lookup" ? (row.key ?? null) : null,
         }))
       : serverDetail.resources.map((serverRes) => {
-          const match =
-            draftRows.find((row) => row.name === serverRes.name) ??
-            draftRows.find(
-              (row) =>
-                row.filename.toLowerCase() === (serverRes.original_filename ?? "").toLowerCase() ||
-                serverRes.path.toLowerCase().endsWith(row.filename.toLowerCase()),
-            );
+          const match = findDraftMatch(serverRes);
           const role = match?.role ?? serverRes.role;
           const key = role === "lookup" ? (match?.key ?? serverRes.key ?? null) : null;
           return { name: serverRes.name, draftName: match?.name ?? serverRes.name, role, key };
@@ -519,6 +579,8 @@ export function DatasetPackageBuilderDialog({
   const firstExistingDatasetId = existingDatasets[0]?.id ?? "";
 
   const [creatingDataset, setCreatingDataset] = useState(false);
+  const [detailLoadError, setDetailLoadError] = useState<string | null>(null);
+  const [retryingDetail, setRetryingDetail] = useState(false);
 
   const {
     targetMode,
@@ -604,7 +666,14 @@ export function DatasetPackageBuilderDialog({
         !suggestQuery.isError,
     );
 
-  const busy = creatingDataset || createVersion.isPending || patchPackage.isPending;
+  const busy = creatingDataset || retryingDetail || createVersion.isPending || patchPackage.isPending;
+
+  useEffect(() => {
+    if (!open) {
+      setDetailLoadError(null);
+      setRetryingDetail(false);
+    }
+  }, [open]);
 
   // Apply high-confidence server suggestions once for a newly uploaded zip if the server hasn't already applied them.
   useEffect(() => {
@@ -635,7 +704,9 @@ export function DatasetPackageBuilderDialog({
 
   const awaitingZipUpload = singleZip && !uploadedTarget;
   const submitBlockReason =
-    !awaitingZipUpload && !detectingRelations ? getPackageSubmitBlockReason(combineReport, roleValidation) : null;
+    !awaitingZipUpload && !detectingRelations && !detailLoadError
+      ? getPackageSubmitBlockReason(combineReport, roleValidation)
+      : null;
 
   async function addMoreFiles(fileList: FileList | null) {
     if (!fileList?.length) return;
@@ -689,10 +760,35 @@ export function DatasetPackageBuilderDialog({
         (hasRelationSuggestionResources(version.relations) ? version.relations : null);
       return {
         ...fetched,
+        resources: fetched.resources.length > 0 ? fetched.resources : version.resources,
+        combine: fetched.combine ?? version.combine ?? null,
         relations: mergedRelations,
       };
-    } catch {
-      return version;
+    } catch (error) {
+      if (version.resources.length > 0) return version;
+      throw error;
+    }
+  }
+
+  async function retryUploadedDetail() {
+    if (!uploadedTarget) return;
+    setRetryingDetail(true);
+    try {
+      const fullDetail = await fetchFullVersionDetail(uploadedTarget.datasetId, uploadedTarget.version);
+      setDetailLoadError(null);
+      setUploadedTarget({ ...uploadedTarget, version: fullDetail });
+      setRows(rowsFromVersionDetail(fullDetail));
+      setMetadata(metadataFormFromDescriptor(fullDetail.descriptor));
+      setRolesEdited(false);
+      toast.success("Archive inspected", {
+        description: "Review detected relationships and metadata below.",
+      });
+    } catch (error) {
+      const message = formatPackageError(error, "Could not load the uploaded package's resources. Please try again.");
+      setDetailLoadError(message);
+      toast.error(message);
+    } finally {
+      setRetryingDetail(false);
     }
   }
 
@@ -706,16 +802,36 @@ export function DatasetPackageBuilderDialog({
     }
     const targetDatasetName =
       datasetName ?? existingDatasets.find((item) => item.id === targetDatasetId)?.name ?? undefined;
+    setDetailLoadError(null);
     try {
       const createdVersion = await createVersion.mutateAsync({ datasetId: targetDatasetId, files: [zipFile] });
-      const fullDetail = await fetchFullVersionDetail(targetDatasetId, createdVersion.data);
-      setUploadedTarget({ datasetId: targetDatasetId, datasetName: targetDatasetName, version: fullDetail });
-      setRows(rowsFromVersionDetail(fullDetail));
-      setMetadata(metadataFormFromDescriptor(fullDetail.descriptor));
-      setRolesEdited(false);
-      toast.success("Archive inspected", {
-        description: "Review detected relationships and metadata below.",
-      });
+      const pendingTarget = {
+        datasetId: targetDatasetId,
+        datasetName: targetDatasetName,
+        version: createdVersion.data,
+      };
+      try {
+        const fullDetail = await fetchFullVersionDetail(targetDatasetId, createdVersion.data);
+        setDetailLoadError(null);
+        setUploadedTarget({ ...pendingTarget, version: fullDetail });
+        setRows(rowsFromVersionDetail(fullDetail));
+        setMetadata(metadataFormFromDescriptor(fullDetail.descriptor));
+        setRolesEdited(false);
+        toast.success("Archive inspected", {
+          description: "Review detected relationships and metadata below.",
+        });
+      } catch (detailError) {
+        const message = formatPackageError(
+          detailError,
+          "Archive uploaded, but its resources could not be loaded yet. Retry to load the files.",
+        );
+        setUploadedTarget(pendingTarget);
+        setRows([]);
+        setMetadata(metadataFormFromDescriptor(createdVersion.data.descriptor));
+        setRolesEdited(false);
+        setDetailLoadError(message);
+        toast.error(message);
+      }
     } catch (error) {
       if (isPackageRouteUnavailable(error)) {
         toast.info(formatPackageError(error));
@@ -819,7 +935,9 @@ export function DatasetPackageBuilderDialog({
         datasetId: targetDatasetId,
         files: filesToUpload,
       });
-      const serverDetail = await fetchFullVersionDetail(targetDatasetId, createdVersion.data);
+      const serverDetail = await fetchFullVersionDetail(targetDatasetId, createdVersion.data).catch(
+        () => createdVersion.data,
+      );
       const targetVersionId = serverDetail.id;
 
       let patchedDetail: PackageVersionDetail | null = null;
@@ -890,6 +1008,7 @@ export function DatasetPackageBuilderDialog({
   const submitDisabled =
     busy ||
     detectingRelations ||
+    Boolean(detailLoadError) ||
     Boolean(submitBlockReason) ||
     (awaitingZipUpload && needsDatasetTarget && !selectedDatasetId);
 
@@ -1025,7 +1144,7 @@ export function DatasetPackageBuilderDialog({
               </FieldGroup>
             )}
 
-            {awaitingZipUpload ? (
+            {awaitingZipUpload && (
               <div className="flex items-center gap-3 rounded-lg border bg-muted/30 p-4">
                 <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
                   <Archive className="size-5" aria-hidden="true" />
@@ -1039,7 +1158,17 @@ export function DatasetPackageBuilderDialog({
                   </span>
                 </div>
               </div>
-            ) : (
+            )}
+
+            {!awaitingZipUpload && detailLoadError && (
+              <PackageDetailLoadRetry
+                message={detailLoadError}
+                retrying={retryingDetail}
+                onRetry={() => void retryUploadedDetail()}
+              />
+            )}
+
+            {!awaitingZipUpload && !detailLoadError && (
               <Tabs
                 value={activeTab}
                 onValueChange={(value) => {

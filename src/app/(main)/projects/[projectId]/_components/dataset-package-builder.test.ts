@@ -28,6 +28,7 @@ vi.mock("radix-ui", async (importOriginal) => {
 import {
   type BuilderResourceRow,
   DatasetPackageBuilderDialog,
+  PackageDetailLoadRetry,
   PackageUploadProgress,
   resolvePatchResources,
 } from "./dataset-package-builder";
@@ -550,10 +551,10 @@ describe("DatasetPackageBuilderDialog layout", () => {
 
     const patched = resolvePatchResources(draftRows, null);
     expect(patched).toEqual([
-      { name: "olist_order_items_dataset", role: "primary", key: null, position: 0 },
-      { name: "olist_orders_dataset", role: "lookup", key: "order_id", position: 1 },
-      { name: "olist_customers_dataset", role: "lookup", key: "customer_id", position: 2 },
-      { name: "olist_order_payments_dataset", role: "aside", key: null, position: 3 },
+      { name: "olist-order-items-dataset", role: "primary", key: null, position: 0 },
+      { name: "olist-orders-dataset", role: "lookup", key: "order_id", position: 1 },
+      { name: "olist-customers-dataset", role: "lookup", key: "customer_id", position: 2 },
+      { name: "olist-order-payments-dataset", role: "aside", key: null, position: 3 },
     ]);
   });
 
@@ -1195,5 +1196,142 @@ describe("DatasetPackageBuilderDialog layout", () => {
     expect(processingHtml).not.toContain("100%");
     expect(processingHtml).toContain('role="progressbar"');
     expect(processingHtml).not.toContain("aria-valuenow");
+  });
+
+  it("renders a real error and Retry button instead of an empty package when version detail loading fails (REL-08)", () => {
+    const html = renderToStaticMarkup(
+      createElement(PackageDetailLoadRetry, {
+        message: "Unable to connect to the server. Please try again.",
+        onRetry: () => undefined,
+      }),
+    );
+    expect(html).toContain('data-slot="package-detail-retry"');
+    expect(html).toContain("Could not load package resources");
+    expect(html).toContain("Unable to connect to the server. Please try again.");
+    expect(html).toContain("Retry");
+  });
+
+  it("matches underscored filenames to backend slugified resource names in resolvePatchResources (REL-10)", () => {
+    const draftRows: BuilderResourceRow[] = [
+      {
+        id: "d-1",
+        name: "sales_2023",
+        filename: "sales_2023.csv",
+        format: "csv",
+        bytes: 200,
+        row_count: 4,
+        column_names: ["sale_id", "product_id", "amount"],
+        isTabular: true,
+        approximate: false,
+        role: "primary",
+        key: null,
+      },
+      {
+        id: "d-2",
+        name: "sales_2024",
+        filename: "sales_2024.csv",
+        format: "csv",
+        bytes: 200,
+        row_count: 4,
+        column_names: ["sale_id", "product_id", "amount"],
+        isTabular: true,
+        approximate: false,
+        role: "stack",
+        key: null,
+      },
+      {
+        id: "d-3",
+        name: "lookup_ab",
+        filename: "lookup_ab.csv",
+        format: "csv",
+        bytes: 100,
+        row_count: 2,
+        column_names: ["product_id", "label"],
+        isTabular: true,
+        approximate: false,
+        role: "lookup",
+        key: "product_id",
+      },
+    ];
+
+    const serverDetail: PackageVersionDetail = {
+      id: "ver-slug",
+      dataset_id: "ds-1",
+      version_number: 1,
+      original_filename: "datapackage.json",
+      size_bytes: 500,
+      sha256: "abc",
+      package_sha256: "abc",
+      descriptor_key: null,
+      row_count: 4,
+      column_names: ["sale_id", "product_id", "amount"],
+      created_by_user_id: "u-1",
+      created_at: "2026-12-10T12:00:00Z",
+      layout: "package",
+      resource_count: 3,
+      descriptor: null,
+      resources: [
+        {
+          id: "s-1",
+          name: "sales-2023",
+          path: "resources/sales-2023.csv",
+          original_filename: null,
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 200,
+          row_count: 4,
+          column_names: ["sale_id", "product_id", "amount"],
+          schema: null,
+          role: "primary",
+          key: null,
+          position: 0,
+          sha256: "1",
+          md5: null,
+        },
+        {
+          id: "s-2",
+          name: "sales-2024",
+          path: "resources/sales-2024.csv",
+          original_filename: null,
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 200,
+          row_count: 4,
+          column_names: ["sale_id", "product_id", "amount"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 1,
+          sha256: "2",
+          md5: null,
+        },
+        {
+          id: "s-3",
+          name: "lookup-ab",
+          path: "resources/lookup-ab.csv",
+          original_filename: null,
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 100,
+          row_count: 2,
+          column_names: ["product_id", "label"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 2,
+          sha256: "3",
+          md5: null,
+        },
+      ],
+      combine: null,
+      relations: null,
+    };
+
+    const patched = resolvePatchResources(draftRows, serverDetail);
+    expect(patched).toEqual([
+      { name: "sales-2023", role: "primary", key: null, position: 0 },
+      { name: "sales-2024", role: "stack", key: null, position: 1 },
+      { name: "lookup-ab", role: "lookup", key: "product_id", position: 2 },
+    ]);
   });
 });

@@ -17,6 +17,9 @@ export type PackageExportFormat = (typeof PACKAGE_EXPORT_FORMATS)[number];
 /** BE-1 limit: at most 19 resources so `datapackage.json` fits within the 20-member ZIP limit. */
 export const MAX_PACKAGE_RESOURCES = 19;
 
+/** Reserved column added by `logos_dataset.combine` (`SOURCE_COLUMN`) when stacking tables. */
+export const STACK_SOURCE_COLUMN = "source_file";
+
 export const TABULAR_FORMATS = new Set(["csv", "tsv", "xlsx", "xls", "sav", "zsav", "dta", "parquet"]);
 
 export const PACKAGE_ERROR_CODES = [
@@ -681,6 +684,23 @@ export const EMPTY_PACKAGE_METADATA: PackageMetadataFormState = {
   doi: "",
 };
 
+/**
+ * Converts a filename, path, or resource name into a lowercase hyphenated slug matching the backend's
+ * package resource naming rule (e.g. `"sales_2024.csv"` -> `"sales-2024"`).
+ */
+export function slugifyResourceName(input: string): string {
+  const leaf = input.split(/[\\/]/).pop() ?? input;
+  const withoutExt = leaf.replace(/\.[^.]+$/, "");
+  return (
+    withoutExt
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "resource"
+  );
+}
+
 /** Infers a lowercase file format token from a filename or path. */
 export function inferFormatFromPath(path: string): string {
   const clean = path.split(/[\\/]/).pop() ?? path;
@@ -1241,12 +1261,12 @@ export function buildLocalCombinePreview(resources: readonly DraftCombineResourc
     columns_added_names: [...primary.column_names],
   });
 
-  if (hasStacks && combinedColumns.has("_source")) {
+  if (hasStacks && combinedColumns.has(STACK_SOURCE_COLUMN)) {
     refusals.push({
       reason: "source_column_taken",
       resource: primary.filename,
-      column: "_source",
-      columns: ["_source"],
+      column: STACK_SOURCE_COLUMN,
+      columns: [STACK_SOURCE_COLUMN],
       message: null,
       details: null,
     });
@@ -1498,6 +1518,31 @@ export function formatRelationCardinality(
   }
   if (uniqueOnLookup === true) return "many → 1";
   return null;
+}
+
+/** Formats a compact cardinality token for canvas edge chips (e.g. `"N→1"`, `"1→1"`, `"1→N"`, `"N→N"`). */
+export function formatCompactCardinality(
+  cardinality: string | null | undefined,
+  uniqueOnLookup?: boolean | null,
+): string | null {
+  const full = formatRelationCardinality(cardinality, uniqueOnLookup);
+  if (full === "many → 1") return "N→1";
+  if (full === "1 → 1") return "1→1";
+  if (full === "1 → many") return "1→N";
+  if (full === "many → many") return "N→N";
+  return full;
+}
+
+/** Formats a compact edge label for the React Flow canvas like `"order_id · N→1"`. */
+export function formatCompactRelationEdgeLabel(input: {
+  key: string | null | undefined;
+  cardinality?: string | null;
+  unique_on_lookup?: boolean | null;
+}): string {
+  const key = input.key?.trim();
+  if (!key) return "key not selected";
+  const card = formatCompactCardinality(input.cardinality, input.unique_on_lookup);
+  return card ? `${key} · ${card}` : key;
 }
 
 /** Formats a relation edge label like `"order_id · many → 1 · 100% match"`. */

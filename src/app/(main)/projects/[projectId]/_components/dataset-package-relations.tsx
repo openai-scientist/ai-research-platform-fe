@@ -613,6 +613,8 @@ function TableNodeCard({
 
 interface EdgeConnectorPillProps {
   branch: RelationLookupBranch;
+  /** Optional shortened chip text (e.g. `"order_id · N→1"`); full `branch.edgeLabel` appears on hover and in the popover. */
+  displayLabel?: string;
   allResources: readonly RelationDiagramResource[];
   editable: boolean;
   disabled: boolean;
@@ -623,6 +625,7 @@ interface EdgeConnectorPillProps {
 
 function EdgeConnectorPill({
   branch,
+  displayLabel,
   allResources,
   editable,
   disabled,
@@ -637,9 +640,13 @@ function EdgeConnectorPill({
     pillToneClass = "border-violet-500/35 bg-card text-foreground shadow-xs";
   }
 
+  const shownLabel = displayLabel ?? branch.edgeLabel;
+  const hasExpandedTooltip = shownLabel !== branch.edgeLabel;
+
   const pillContent = (
     <span
       data-slot="relation-edge"
+      title={hasExpandedTooltip ? branch.edgeLabel : undefined}
       className={cn(
         "inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border px-2 py-0.5 text-[11px] leading-snug transition-colors",
         pillToneClass,
@@ -655,11 +662,20 @@ function EdgeConnectorPill({
         )}
         aria-hidden="true"
       />
-      <span className="break-words font-mono">{branch.edgeLabel}</span>
+      <span className="break-words font-mono">{shownLabel}</span>
     </span>
   );
 
-  if (!editable) return pillContent;
+  const wrappedPill = hasExpandedTooltip ? (
+    <Tooltip>
+      <TooltipTrigger asChild>{pillContent}</TooltipTrigger>
+      <TooltipContent className="font-mono text-xs">{branch.edgeLabel}</TooltipContent>
+    </Tooltip>
+  ) : (
+    pillContent
+  );
+
+  if (!editable) return wrappedPill;
 
   return (
     <RelationEditPopover
@@ -679,9 +695,9 @@ function EdgeConnectorPill({
         type="button"
         disabled={disabled}
         aria-label={`Edit join ${branch.edgeLabel} for ${branch.node.name}`}
-        className="nodrag nopan max-w-full rounded-full text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="nodrag nopan max-w-full rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {pillContent}
+        {wrappedPill}
       </button>
     </RelationEditPopover>
   );
@@ -824,6 +840,7 @@ function RelationFlowEdgeView({
           >
             <EdgeConnectorPill
               branch={data.branch}
+              displayLabel={data.compactEdgeLabel}
               allResources={ctx.allResources}
               editable={ctx.editable}
               disabled={ctx.disabled}
@@ -874,7 +891,7 @@ function FitViewOnChange({ fitKey }: { fitKey: string }) {
     const timer = window.setTimeout(() => {
       const nodes = flow.getNodes();
       if (!nodes.length) return;
-      void flow.fitView({ padding: 0.06, maxZoom: 1, minZoom: 0.25, duration: 180 });
+      void flow.fitView({ padding: 0.08, maxZoom: 1, minZoom: 0.65, duration: 180 });
     }, 60);
     return () => window.clearTimeout(timer);
   }, [fitKey, flow, width, height]);
@@ -911,7 +928,7 @@ function RelationFlowCanvas({
             nodeTypes={RELATION_NODE_TYPES}
             edgeTypes={RELATION_EDGE_TYPES}
             fitView
-            fitViewOptions={{ padding: 0.06, maxZoom: 1, minZoom: 0.25 }}
+            fitViewOptions={{ padding: 0.08, maxZoom: 1, minZoom: 0.65 }}
             nodesDraggable={false}
             nodesConnectable={false}
             elementsSelectable={false}
@@ -922,9 +939,9 @@ function RelationFlowCanvas({
             zoomOnDoubleClick
             zoomOnScroll={false}
             preventScrolling={false}
-            minZoom={0.25}
+            minZoom={0.55}
             maxZoom={1.6}
-            attributionPosition="top-right"
+            proOptions={{ hideAttribution: true }}
             className={cn(
               "[--xy-background-color:transparent]",
               "[--xy-controls-button-background-color-hover:var(--muted)] [--xy-controls-button-background-color:var(--card)]",

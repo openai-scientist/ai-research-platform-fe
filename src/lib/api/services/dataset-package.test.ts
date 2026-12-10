@@ -21,6 +21,7 @@ import {
   buildRelationDiagramModel,
   formatAsideReason,
   formatCombineRefusal,
+  formatCompactRelationEdgeLabel,
   formatPackageError,
   formatPackageVersionLabel,
   formatRelationEdgeLabel,
@@ -42,7 +43,9 @@ import {
   parseResourcePreviewData,
   partitionBulkDownloadItems,
   resolveVersionPreviewFlow,
+  STACK_SOURCE_COLUMN,
   sharedColumnsForLookup,
+  slugifyResourceName,
   suggestLocalRelations,
   validatePackageRoles,
 } from "./dataset-package-schemas";
@@ -172,12 +175,12 @@ describe("formatCombineRefusal and formatPackageError", () => {
       formatCombineRefusal({
         reason: "source_column_taken",
         resource: "orders.csv",
-        column: "_source",
-        columns: ["_source"],
+        column: STACK_SOURCE_COLUMN,
+        columns: [STACK_SOURCE_COLUMN],
         message: null,
         details: null,
       }),
-    ).toContain('"_source"');
+    ).toContain(`"${STACK_SOURCE_COLUMN}"`);
 
     expect(
       formatCombineRefusal({
@@ -335,6 +338,60 @@ describe("buildLocalCombinePreview", () => {
     const reasons = report.refusals.map((item) => item.reason);
     expect(reasons).toContain("lookup_key_not_unique");
     expect(reasons).toContain("column_clash");
+  });
+
+  it("refuses stacking when source_file column is taken and allows _source (REL-09)", () => {
+    const withSourceFile = buildLocalCombinePreview([
+      {
+        name: "sales-2023",
+        filename: "sales_2023.csv",
+        format: "csv",
+        role: "primary",
+        key: null,
+        row_count: 2,
+        column_names: ["id", STACK_SOURCE_COLUMN, "amount"],
+      },
+      {
+        name: "sales-2024",
+        filename: "sales_2024.csv",
+        format: "csv",
+        role: "stack",
+        key: null,
+        row_count: 2,
+        column_names: ["id", STACK_SOURCE_COLUMN, "amount"],
+      },
+    ]);
+    expect(withSourceFile.status).toBe("refused");
+    expect(withSourceFile.refusals).toEqual([
+      expect.objectContaining({
+        reason: "source_column_taken",
+        column: "source_file",
+        columns: ["source_file"],
+      }),
+    ]);
+
+    const withUnderscoreSource = buildLocalCombinePreview([
+      {
+        name: "sales-2023",
+        filename: "sales_2023.csv",
+        format: "csv",
+        role: "primary",
+        key: null,
+        row_count: 2,
+        column_names: ["id", "_source", "amount"],
+      },
+      {
+        name: "sales-2024",
+        filename: "sales_2024.csv",
+        format: "csv",
+        role: "stack",
+        key: null,
+        row_count: 2,
+        column_names: ["id", "_source", "amount"],
+      },
+    ]);
+    expect(withUnderscoreSource.status).toBe("ok");
+    expect(withUnderscoreSource.refusals).toEqual([]);
   });
 });
 
@@ -898,6 +955,8 @@ describe("schema parsing & BE-1 handoff shapes", () => {
     const taken = new Set<string>();
     expect(resourceSlugFor("Orders 2024.csv", taken)).toBe("orders-2024");
     expect(resourceSlugFor("Orders 2024.xlsx", taken)).toBe("orders-2024-2");
+    expect(resourceSlugFor("sales_2024.csv", taken)).toBe("sales-2024");
+    expect(slugifyResourceName("resources/olist_order_items_dataset.csv")).toBe("olist-order-items-dataset");
 
     const f1 = new File(["a"], "sales_2024.csv", { type: "text/csv" });
     const f2 = new File(["b"], "sales_2025.csv", { type: "text/csv" });
@@ -948,6 +1007,7 @@ describe("fetchDatasets BE-1 package endpoints", () => {
       expect.objectContaining({
         method: "GET",
         url: "/projects/p%201/datasets/d%2F1/versions/v%2F1",
+        timeout: 240_000,
       }),
     );
 
@@ -1467,6 +1527,9 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
       "customer_id · 1 → 1 · 98% match",
     );
     expect(formatRelationEdgeLabel({ key: null })).toBe("key not selected");
+    expect(formatCompactRelationEdgeLabel({ key: "order_id", cardinality: "many_to_one" })).toBe("order_id · N→1");
+    expect(formatCompactRelationEdgeLabel({ key: "customer_id", cardinality: "1:1" })).toBe("customer_id · 1→1");
+    expect(formatCompactRelationEdgeLabel({ key: null })).toBe("key not selected");
 
     // Plain-English strings from backend preserved directly.
     expect(

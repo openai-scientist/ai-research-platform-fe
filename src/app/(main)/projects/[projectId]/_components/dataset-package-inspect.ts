@@ -2,6 +2,7 @@ import {
   inferFormatFromPath,
   isTabularFormat,
   type PackageResourceRole,
+  slugifyResourceName,
 } from "@/lib/api/services/dataset-package-schemas";
 
 import { previewRows } from "./csv-preview";
@@ -32,12 +33,7 @@ export function isZipFile(file: File): boolean {
 
 /** Converts a filename into a Frictionless-compatible resource slug (lowercase letters, digits, hyphens). */
 export function resourceSlugFor(filename: string, taken: Set<string>): string {
-  const withoutExt = filename.replace(/\.[^.]+$/, "");
-  const base =
-    withoutExt
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "resource";
+  const base = slugifyResourceName(filename);
   let candidate = base;
   let suffix = 2;
   while (taken.has(candidate)) {

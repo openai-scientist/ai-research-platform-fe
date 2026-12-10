@@ -223,6 +223,7 @@ describe("buildRelationFlowLayout (React Flow + Dagre)", () => {
     expect(layout.nodes).toHaveLength(6);
     expect(layout.edges).toHaveLength(5);
     expect(layout.showMiniMap).toBe(true);
+    expect(layout.canvasHeight).toBeGreaterThanOrEqual(460);
     expect(layout.nodes.find((n) => n.id === resourceNodeId("olist-geolocation-dataset"))).toBeUndefined();
 
     const byName = new Map(
@@ -259,12 +260,13 @@ describe("buildRelationFlowLayout (React Flow + Dagre)", () => {
       }
     }
 
-    // Edges go from each lookup -> table providing its key, with formatted labels.
+    // Edges go from each lookup -> table providing its key, with compact canvas labels and full hover/popover labels.
     expect(
       layout.edges.map((e) => ({
         source: e.source,
         target: e.target,
         label: e.data?.edgeLabel,
+        compactLabel: e.data?.compactEdgeLabel,
         animated: Boolean(e.animated),
       })),
     ).toEqual(
@@ -273,30 +275,35 @@ describe("buildRelationFlowLayout (React Flow + Dagre)", () => {
           source: resourceNodeId("olist-orders-dataset"),
           target: resourceNodeId("olist-order-items-dataset"),
           label: "order_id · many → 1 · 100% match",
+          compactLabel: "order_id · N→1",
           animated: false,
         },
         {
           source: resourceNodeId("olist-customers-dataset"),
           target: resourceNodeId("olist-orders-dataset"),
           label: "customer_id · many → 1 · 100% match",
+          compactLabel: "customer_id · N→1",
           animated: false,
         },
         {
           source: resourceNodeId("olist-sellers-dataset"),
           target: resourceNodeId("olist-order-items-dataset"),
           label: "seller_id · many → 1 · 100% match",
+          compactLabel: "seller_id · N→1",
           animated: false,
         },
         {
           source: resourceNodeId("olist-products-dataset"),
           target: resourceNodeId("olist-order-items-dataset"),
           label: "product_id · many → 1 · 100% match",
+          compactLabel: "product_id · N→1",
           animated: false,
         },
         {
           source: resourceNodeId("product-category-name-translation"),
           target: resourceNodeId("olist-products-dataset"),
           label: "product_category_name · many → 1 · 99% match",
+          compactLabel: "product_category_name · N→1",
           animated: false,
         },
       ]),

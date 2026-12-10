@@ -428,6 +428,7 @@ export const fetchDatasets = {
   ): Promise<PackageVersionDetailResponse> => {
     const response = await apiService.get<ApiResult<unknown>>(versionPath(projectId, datasetId, versionId), undefined, {
       signal,
+      timeout: PACKAGE_LONG_REQUEST_TIMEOUT_MS,
     });
     const parsed = parsePackageVersionDetail(response.data.data);
     if (!parsed) throw new Error("Unexpected Data Package version response from server.");

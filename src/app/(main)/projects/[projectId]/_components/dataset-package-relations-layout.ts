@@ -1,23 +1,24 @@
 import { layout as dagreLayout, Graph } from "@dagrejs/dagre";
 import type { Edge, Node } from "@xyflow/react";
 
-import type {
-  PackageResourceRole,
-  RelationDiagramModel,
-  RelationDiagramNode,
-  RelationLookupBranch,
-  RelationStackItem,
+import {
+  formatCompactRelationEdgeLabel,
+  type PackageResourceRole,
+  type RelationDiagramModel,
+  type RelationDiagramNode,
+  type RelationLookupBranch,
+  type RelationStackItem,
 } from "@/lib/api/services/dataset-package-schemas";
 
-export const RELATION_NODE_WIDTH = 220;
+export const RELATION_NODE_WIDTH = 224;
 const STACK_GROUP_PAD_X = 14;
 const STACK_GROUP_HEADER_H = 34;
 const STACK_GROUP_PAD_BOTTOM = 14;
 const STACK_GAP_Y = 24;
-const DAGRE_RANKSEP = 180;
-const DAGRE_NODESEP = 40;
-const MIN_CANVAS_HEIGHT = 240;
-const MAX_CANVAS_HEIGHT = 440;
+const DAGRE_RANKSEP = 160;
+const DAGRE_NODESEP = 44;
+const MIN_CANVAS_HEIGHT = 260;
+const MAX_CANVAS_HEIGHT = 520;
 const MINIMAP_NODE_THRESHOLD = 6;
 
 export interface ResourceFlowNodeData extends Record<string, unknown> {
@@ -42,7 +43,10 @@ export interface StackGroupNodeData extends Record<string, unknown> {
 export interface RelationFlowEdgeData extends Record<string, unknown> {
   kind: "lookup" | "stack";
   branch?: RelationLookupBranch;
+  /** Full edge label (e.g. `"order_id · many → 1 · 100% match"`) for hover tooltip and popover. */
   edgeLabel: string;
+  /** Compact edge chip label (e.g. `"order_id · N→1"`) rendered on the React Flow canvas. */
+  compactEdgeLabel: string;
   suggested: boolean;
   resourceName: string;
   providerName: string;
@@ -374,6 +378,7 @@ export function buildRelationFlowLayout(model: RelationDiagramModel): RelationFl
         data: {
           kind: "stack",
           edgeLabel: stack.suggested ? "Suggested stack" : "Stacked rows",
+          compactEdgeLabel: stack.suggested ? "Suggested stack" : "Stacked rows",
           suggested: stack.suggested,
           resourceName: stack.node.name,
           providerName: primary.name,
@@ -433,6 +438,12 @@ export function buildRelationFlowLayout(model: RelationDiagramModel): RelationFl
     const sourceHandle = entry.side === "left" ? "rs" : "ls";
     const targetHandle = entry.side === "left" ? "lt" : "rt";
 
+    const compactEdgeLabel = formatCompactRelationEdgeLabel({
+      key: entry.branch.key,
+      cardinality: entry.branch.cardinality,
+      unique_on_lookup: entry.branch.unique_on_lookup,
+    });
+
     edges.push({
       id: `edge:lookup:${entry.branch.node.name}->${entry.providerName}`,
       type: "relation",
@@ -445,6 +456,7 @@ export function buildRelationFlowLayout(model: RelationDiagramModel): RelationFl
         kind: "lookup",
         branch: entry.branch,
         edgeLabel: entry.branch.edgeLabel,
+        compactEdgeLabel,
         suggested: entry.branch.suggested,
         resourceName: entry.branch.node.name,
         providerName: entry.providerName,
@@ -455,7 +467,7 @@ export function buildRelationFlowLayout(model: RelationDiagramModel): RelationFl
   }
 
   const totalHeight = Math.round(maxY - minY);
-  const desiredHeight = allEntries.length === 0 && !hasStacks ? MIN_CANVAS_HEIGHT : Math.max(360, totalHeight + 96);
+  const desiredHeight = allEntries.length === 0 && !hasStacks ? MIN_CANVAS_HEIGHT : Math.max(460, totalHeight + 120);
   const canvasHeight = Math.max(MIN_CANVAS_HEIGHT, Math.min(MAX_CANVAS_HEIGHT, desiredHeight));
   const tableNodeCount = 1 + model.stacks.length + allEntries.length;
   const showMiniMap = tableNodeCount >= MINIMAP_NODE_THRESHOLD;
