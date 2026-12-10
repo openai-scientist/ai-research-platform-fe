@@ -12,7 +12,11 @@ import {
   type PackageExportFormat,
   type PatchPackageRequest,
 } from "@/lib/api/services/dataset-package-schemas";
-import { fetchDatasets, type PackageVersionDetailResponse } from "@/lib/api/services/fetch-datasets";
+import {
+  fetchDatasets,
+  type PackageRelationSuggestionResponse,
+  type PackageVersionDetailResponse,
+} from "@/lib/api/services/fetch-datasets";
 
 import { shouldRetryApiQuery } from "./use-api";
 
@@ -50,6 +54,32 @@ export function usePackageFeatureAvailable(): boolean {
 
 export function packageVersionDetailQueryKey(projectId: string, datasetId: string, versionId: string | undefined) {
   return [...projectKeys.dataset(projectId, datasetId), "package-version", versionId] as const;
+}
+
+export function packageRelationSuggestionsQueryKey(
+  projectId: string,
+  datasetId: string,
+  versionId: string | undefined,
+) {
+  return [...projectKeys.dataset(projectId, datasetId), "package-relations-suggest", versionId] as const;
+}
+
+/**
+ * Fetches `GET .../versions/{id}/relations/suggest`.
+ * Defensively keeps the package feature available when this newer route 404/405s so older backends keep the manual flow.
+ */
+export function usePackageRelationSuggestionsQuery(
+  projectId: string,
+  datasetId: string,
+  versionId: string | undefined,
+  enabled: boolean,
+) {
+  return useQuery<PackageRelationSuggestionResponse, Error>({
+    queryKey: packageRelationSuggestionsQueryKey(projectId, datasetId, versionId),
+    queryFn: ({ signal }) => fetchDatasets.suggestRelations(projectId, datasetId, versionId as string, signal),
+    enabled: typeof window !== "undefined" && Boolean(projectId && datasetId && versionId && enabled),
+    retry: (count, error) => !isPackageRouteUnavailable(error) && shouldRetryApiQuery(count, error),
+  });
 }
 
 export function usePackageVersionDetailQuery(

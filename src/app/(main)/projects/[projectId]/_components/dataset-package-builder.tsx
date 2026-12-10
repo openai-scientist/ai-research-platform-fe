@@ -1,9 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, FileSpreadsheet, FileText, Package, Plus, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Archive,
+  FileSpreadsheet,
+  FileText,
+  Package,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -26,27 +35,38 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useCreatePackageVersionMutation, usePatchPackageMutation } from "@/hooks/use-dataset-packages";
+import {
+  useCreatePackageVersionMutation,
+  usePackageRelationSuggestionsQuery,
+  usePatchPackageMutation,
+} from "@/hooks/use-dataset-packages";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import {
+  applyHighConfidenceSuggestions,
+  applySinglePrimaryRole,
+  availableJoinKeysForResource,
   buildLocalCombinePreview,
+  buildRelationDiagramModel,
   type CombineReport,
   EMPTY_PACKAGE_METADATA,
   formatCombineRefusal,
   formatPackageError,
+  getPackageSubmitBlockReason,
   isPackageRouteUnavailable,
   isTabularFormat,
+  type JoinKeyOption,
   MAX_PACKAGE_RESOURCES,
   metadataFormFromDescriptor,
   metadataPayloadFromForm,
   PACKAGE_ERROR_MESSAGES,
   PACKAGE_RESOURCE_ROLES,
   type PackageMetadataFormState,
+  type PackageRelationSuggestion,
   type PackageResourceRole,
   type PackageVersionDetail,
   type PatchPackageResourceInput,
-  sharedColumnsForLookup,
+  suggestLocalRelations,
   validatePackageRoles,
 } from "@/lib/api/services/dataset-package-schemas";
 import { fetchDatasets } from "@/lib/api/services/fetch-datasets";
@@ -57,7 +77,7 @@ import { DatasetPackageCombineReport } from "./dataset-package-combine-report";
 import { inspectPackageFiles, isZipFile, packageNameFor } from "./dataset-package-inspect";
 import { DatasetPackageRelations } from "./dataset-package-relations";
 
-interface BuilderResourceRow {
+export interface BuilderResourceRow {
   id: string;
   name: string;
   filename: string;
@@ -77,14 +97,14 @@ const LICENSE_SUGGESTIONS = ["CC-BY-4.0", "CC0-1.0", "MIT", "ODbL-1.0", "Apache-
 
 function LookupKeyControl({
   row,
-  sharedCols,
+  keyOptions,
   needsManualKey,
   busy,
   fullWidth = false,
   onChange,
 }: {
   row: BuilderResourceRow;
-  sharedCols: readonly string[];
+  keyOptions: readonly JoinKeyOption[];
   needsManualKey: boolean;
   busy: boolean;
   fullWidth?: boolean;
@@ -93,17 +113,18 @@ function LookupKeyControl({
   if (row.role !== "lookup") {
     return fullWidth ? null : <span className="text-muted-foreground text-xs">—</span>;
   }
-  if (sharedCols.length > 0) {
+  if (keyOptions.length > 0) {
     return (
       <Select value={row.key ?? ""} disabled={busy} onValueChange={onChange}>
-        <SelectTrigger size="sm" className={fullWidth ? "w-full" : "w-40"} aria-label={`Join key for ${row.name}`}>
+        <SelectTrigger size="sm" className={fullWidth ? "w-full" : "w-44"} aria-label={`Join key for ${row.name}`}>
           <SelectValue placeholder={fullWidth ? "Choose join key" : "Choose key"} />
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
-            {sharedCols.map((col) => (
-              <SelectItem key={col} value={col}>
-                {col}
+            {keyOptions.map((opt) => (
+              <SelectItem key={opt.key} value={opt.key}>
+                <span>{opt.key}</span>
+                {opt.chained && <span className="ml-1 text-muted-foreground text-xs">via {opt.via}</span>}
               </SelectItem>
             ))}
           </SelectGroup>
@@ -119,7 +140,7 @@ function LookupKeyControl({
         onChange={(event) => onChange(event.target.value)}
         placeholder={fullWidth ? "Join key column" : "Key column"}
         aria-label={`Join key for ${row.name}`}
-        className={fullWidth ? "h-7 text-xs" : "h-7 w-40 text-xs"}
+        className={fullWidth ? "h-7 text-xs" : "h-7 w-44 text-xs"}
       />
     );
   }
@@ -146,29 +167,60 @@ function rowsFromVersionDetail(detail: PackageVersionDetail): BuilderResourceRow
   }));
 }
 
-function resolvePatchResources(
+/**
+ * Builds the `PATCH /versions/{id}/package` `resources` array including topological lookup order (`position`),
+ * so chained lookups always run after the lookup card that provides their join key.
+ */
+export function resolvePatchResources(
   draftRows: readonly BuilderResourceRow[],
   serverDetail: PackageVersionDetail | null,
+  suggestion?: PackageRelationSuggestion | null,
 ): PatchPackageResourceInput[] {
-  if (!serverDetail || serverDetail.resources.length === 0) {
-    return draftRows.map((row) => ({
-      name: row.name,
-      role: row.role,
-      key: row.role === "lookup" ? (row.key ?? null) : null,
-    }));
-  }
-  return serverDetail.resources.map((serverRes) => {
-    const match =
-      draftRows.find((row) => row.name === serverRes.name) ??
-      draftRows.find(
-        (row) =>
-          row.filename.toLowerCase() === (serverRes.original_filename ?? "").toLowerCase() ||
-          serverRes.path.toLowerCase().endsWith(row.filename.toLowerCase()),
-      );
-    const role = match?.role ?? serverRes.role;
-    const key = role === "lookup" ? (match?.key ?? serverRes.key ?? null) : null;
-    return { name: serverRes.name, role, key };
+  const diagramModel = buildRelationDiagramModel(draftRows, suggestion);
+  const lookupPositionByName = new Map(diagramModel.lookupOrder.map((name, idx) => [name, idx]));
+
+  const resolvedBase =
+    !serverDetail || serverDetail.resources.length === 0
+      ? draftRows.map((row) => ({
+          name: row.name,
+          draftName: row.name,
+          role: row.role,
+          key: row.role === "lookup" ? (row.key ?? null) : null,
+        }))
+      : serverDetail.resources.map((serverRes) => {
+          const match =
+            draftRows.find((row) => row.name === serverRes.name) ??
+            draftRows.find(
+              (row) =>
+                row.filename.toLowerCase() === (serverRes.original_filename ?? "").toLowerCase() ||
+                serverRes.path.toLowerCase().endsWith(row.filename.toLowerCase()),
+            );
+          const role = match?.role ?? serverRes.role;
+          const key = role === "lookup" ? (match?.key ?? serverRes.key ?? null) : null;
+          return { name: serverRes.name, draftName: match?.name ?? serverRes.name, role, key };
+        });
+
+  const roleWeight = { primary: 0, stack: 1, lookup: 2, aside: 3 } as const;
+  const indexed = resolvedBase.map((item, idx) => ({ item, idx }));
+  indexed.sort((a, b) => {
+    const roleDiff = roleWeight[a.item.role] - roleWeight[b.item.role];
+    if (roleDiff !== 0) return roleDiff;
+    if (a.item.role === "lookup" && b.item.role === "lookup") {
+      const posA =
+        lookupPositionByName.get(a.item.draftName) ?? lookupPositionByName.get(a.item.name) ?? 10_000 + a.idx;
+      const posB =
+        lookupPositionByName.get(b.item.draftName) ?? lookupPositionByName.get(b.item.name) ?? 10_000 + b.idx;
+      if (posA !== posB) return posA - posB;
+    }
+    return a.idx - b.idx;
   });
+
+  return indexed.map(({ item }, position) => ({
+    name: item.name,
+    role: item.role,
+    key: item.key,
+    position,
+  }));
 }
 
 export interface DatasetPackageBuilderProps {
@@ -182,6 +234,8 @@ export interface DatasetPackageBuilderProps {
   initialFiles?: File[];
   /** Present when editing roles/keys/metadata of an existing unused package version. */
   initialVersion?: PackageVersionDetail | null;
+  /** Optional pre-fetched relation suggestions (e.g. from DatasetPackageView). */
+  initialSuggestion?: PackageRelationSuggestion | null;
   onSuccess?: (result: { datasetId: string; versionId?: string }) => void;
 }
 
@@ -193,6 +247,7 @@ export function DatasetPackageBuilderDialog({
   datasetName,
   initialFiles = [],
   initialVersion = null,
+  initialSuggestion = null,
   onSuccess,
 }: DatasetPackageBuilderProps) {
   const queryClient = useQueryClient();
@@ -207,12 +262,26 @@ export function DatasetPackageBuilderDialog({
   );
   const existingDatasets = existingDatasetsQuery.data?.data ?? [];
 
-  const [targetMode, setTargetMode] = useState<"new" | "existing">("new");
+  const [targetMode, setTargetMode] = useState<"new" | "existing">(singleZip ? "existing" : "new");
   const [selectedDatasetId, setSelectedDatasetId] = useState("");
-  const [name, setName] = useState("");
-  const [rows, setRows] = useState<BuilderResourceRow[]>([]);
-  const [inspecting, setInspecting] = useState(false);
-  const [metadata, setMetadata] = useState<PackageMetadataFormState>({ ...EMPTY_PACKAGE_METADATA });
+  const [name, setName] = useState(() =>
+    initialVersion
+      ? (datasetName ?? initialVersion.descriptor?.title ?? "")
+      : (datasetName ?? packageNameFor(initialFiles)),
+  );
+  const [rows, setRows] = useState<BuilderResourceRow[]>(() =>
+    initialVersion ? rowsFromVersionDetail(initialVersion) : [],
+  );
+  const [inspecting, setInspecting] = useState(() =>
+    Boolean(open && !initialVersion && !singleZip && initialFiles.length > 0),
+  );
+  const [localSuggestion, setLocalSuggestion] = useState<PackageRelationSuggestion | null>(null);
+  const [viewMode, setViewMode] = useState<"auto" | "customize">("auto");
+  const [metadata, setMetadata] = useState<PackageMetadataFormState>(() =>
+    initialVersion
+      ? metadataFormFromDescriptor(initialVersion.descriptor)
+      : { ...EMPTY_PACKAGE_METADATA, title: datasetName ?? packageNameFor(initialFiles) },
+  );
   const [activeTab, setActiveTab] = useState<"resources" | "metadata">("resources");
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [creatingDataset, setCreatingDataset] = useState(false);
@@ -225,8 +294,39 @@ export function DatasetPackageBuilderDialog({
     version: PackageVersionDetail;
   } | null>(null);
 
+  const appliedServerSuggestionForVersion = useRef<string | null>(null);
+
   const createVersion = useCreatePackageVersionMutation(projectId, setUploadProgress);
   const patchPackage = usePatchPackageMutation(projectId);
+
+  const serverTargetDatasetId = uploadedTarget?.datasetId ?? initialVersion?.dataset_id ?? datasetId ?? "";
+  const serverTargetVersionId = uploadedTarget?.version.id ?? initialVersion?.id;
+
+  const suggestQuery = usePackageRelationSuggestionsQuery(
+    projectId,
+    serverTargetDatasetId,
+    serverTargetVersionId,
+    open && Boolean(serverTargetDatasetId && serverTargetVersionId),
+  );
+
+  // Defensive: if `/relations/suggest` 404/405s on an older backend, stay on today's manual flow.
+  const suggestRouteUnavailable = Boolean(
+    serverTargetVersionId && suggestQuery.isError && isPackageRouteUnavailable(suggestQuery.error),
+  );
+
+  const activeSuggestion: PackageRelationSuggestion | null = serverTargetVersionId
+    ? (suggestQuery.data?.data ?? initialSuggestion ?? null)
+    : localSuggestion;
+
+  const detectingRelations =
+    inspecting ||
+    Boolean(
+      serverTargetVersionId &&
+        !initialSuggestion &&
+        suggestQuery.isFetching &&
+        !suggestQuery.data &&
+        !suggestQuery.isError,
+    );
 
   const busy = creatingDataset || createVersion.isPending || patchPackage.isPending;
 
@@ -237,6 +337,9 @@ export function DatasetPackageBuilderDialog({
     setUploadProgress(null);
     setUploadedTarget(null);
     setRolesEdited(false);
+    setViewMode("auto");
+    setLocalSuggestion(null);
+    appliedServerSuggestionForVersion.current = null;
     setTargetMode(singleZip ? "existing" : "new");
     setSelectedDatasetId("");
 
@@ -262,13 +365,30 @@ export function DatasetPackageBuilderDialog({
     setInspecting(true);
     void inspectPackageFiles(initialFiles).then((inspected) => {
       if (cancelled) return;
-      setRows(inspected);
+      const detected = suggestLocalRelations(inspected);
+      setLocalSuggestion(detected);
+      setRows(applyHighConfidenceSuggestions(inspected, detected));
       setInspecting(false);
     });
     return () => {
       cancelled = true;
     };
   }, [open, initialFiles, initialVersion, datasetName, singleZip]);
+
+  // Apply high-confidence server suggestions once for a newly uploaded zip if the server hasn't already applied them.
+  useEffect(() => {
+    if (!uploadedTarget || rolesEdited) return;
+    const suggestion = suggestQuery.data?.data;
+    if (!suggestion) return;
+    if (appliedServerSuggestionForVersion.current === uploadedTarget.version.id) return;
+    appliedServerSuggestionForVersion.current = uploadedTarget.version.id;
+
+    setRows((current) => {
+      const alreadyHasRelations = current.some((item) => item.role === "lookup" || item.role === "stack");
+      if (alreadyHasRelations) return current;
+      return applyHighConfidenceSuggestions(current, suggestion);
+    });
+  }, [uploadedTarget, suggestQuery.data, rolesEdited]);
 
   // Pre-select the first existing dataset when targeting an existing dataset.
   useEffect(() => {
@@ -287,20 +407,15 @@ export function DatasetPackageBuilderDialog({
 
   const roleValidation = useMemo(() => validatePackageRoles(rows), [rows]);
 
-  function updateRowRole(id: string, nextRole: PackageResourceRole) {
+  const effectiveViewMode: "auto" | "customize" = suggestRouteUnavailable ? "customize" : viewMode;
+
+  const awaitingZipUpload = singleZip && !uploadedTarget;
+  const submitBlockReason =
+    !awaitingZipUpload && !detectingRelations ? getPackageSubmitBlockReason(combineReport, roleValidation) : null;
+
+  function updateRowRole(id: string, nextRole: PackageResourceRole, preferredKey?: string | null) {
     setRolesEdited(true);
-    setRows((current) => {
-      const currentPrimary = current.find((item) => item.role === "primary");
-      return current.map((item) => {
-        if (item.id !== id) return item;
-        if (nextRole !== "lookup") return { ...item, role: nextRole, key: null };
-        const shared =
-          currentPrimary && currentPrimary.id !== item.id
-            ? sharedColumnsForLookup(currentPrimary.column_names, item.column_names)
-            : [];
-        return { ...item, role: nextRole, key: item.key && shared.includes(item.key) ? item.key : (shared[0] ?? null) };
-      });
-    });
+    setRows((current) => applySinglePrimaryRole(current, id, nextRole, preferredKey));
   }
 
   function updateRowKey(id: string, nextKey: string) {
@@ -308,9 +423,32 @@ export function DatasetPackageBuilderDialog({
     setRows((current) => current.map((item) => (item.id === id ? { ...item, key: nextKey || null } : item)));
   }
 
+  function updateResourceRoleByName(resourceName: string, nextRole: PackageResourceRole, preferredKey?: string | null) {
+    const match = rows.find((item) => item.name === resourceName);
+    if (match) updateRowRole(match.id, nextRole, preferredKey);
+  }
+
+  function updateResourceKeyByName(resourceName: string, nextKey: string) {
+    const match = rows.find((item) => item.name === resourceName);
+    if (match) updateRowKey(match.id, nextKey);
+  }
+
+  function applySuggestionByName(resourceName: string, role: PackageResourceRole, key?: string | null) {
+    updateResourceRoleByName(resourceName, role, key);
+  }
+
   function removeDraftRow(id: string) {
     setRolesEdited(true);
-    setRows((current) => current.filter((item) => item.id !== id));
+    setRows((current) => {
+      const remaining = current.filter((item) => item.id !== id);
+      if (remaining.length > 0 && !remaining.some((item) => item.role === "primary")) {
+        const firstTabular = remaining.find((item) => item.isTabular);
+        if (firstTabular) {
+          return applySinglePrimaryRole(remaining, firstTabular.id, "primary");
+        }
+      }
+      return remaining;
+    });
   }
 
   async function addMoreFiles(fileList: FileList | null) {
@@ -326,14 +464,31 @@ export function DatasetPackageBuilderDialog({
       return;
     }
     const inspected = await inspectPackageFiles([...existingFiles, ...incoming]);
+    const detected = suggestLocalRelations(inspected);
+    setLocalSuggestion(detected);
     const previousByFilename = new Map(rows.map((row) => [row.filename, row]));
+    const detectedByName = new Map((detected?.resources ?? []).map((item) => [item.name, item]));
     setRolesEdited(true);
-    setRows(
-      inspected.map((item) => {
-        const prev = previousByFilename.get(item.filename);
-        return prev ? { ...item, role: prev.role, key: prev.key } : item;
-      }),
-    );
+    const merged = inspected.map((item) => {
+      const prev = previousByFilename.get(item.filename);
+      if (prev) return { ...item, role: prev.role, key: prev.key };
+      const sug = detectedByName.get(item.name);
+      if (sug?.confidence === "high" && (sug.role === "lookup" || sug.role === "stack")) {
+        return { ...item, role: sug.role, key: sug.role === "lookup" ? (sug.key ?? null) : null };
+      }
+      return { ...item, role: "aside" as const, key: null };
+    });
+    // Guarantee single-primary invariant after merging new files.
+    const primaryCount = merged.filter((item) => item.role === "primary").length;
+    if (primaryCount === 0) {
+      const firstTabular = merged.find((item) => item.isTabular);
+      setRows(firstTabular ? applySinglePrimaryRole(merged, firstTabular.id, "primary") : merged);
+    } else if (primaryCount > 1) {
+      const firstPrimary = merged.find((item) => item.role === "primary");
+      setRows(firstPrimary ? applySinglePrimaryRole(merged, firstPrimary.id, "primary") : merged);
+    } else {
+      setRows(merged);
+    }
   }
 
   async function fetchFullVersionDetail(
@@ -366,7 +521,7 @@ export function DatasetPackageBuilderDialog({
       setMetadata(metadataFormFromDescriptor(fullDetail.descriptor));
       setRolesEdited(false);
       toast.success("Archive inspected", {
-        description: "Review the resource roles, lookup keys, and metadata below.",
+        description: "Review detected relationships and metadata below.",
       });
     } catch (error) {
       if (isPackageRouteUnavailable(error)) {
@@ -386,8 +541,8 @@ export function DatasetPackageBuilderDialog({
       return;
     }
 
-    if (!roleValidation.valid) {
-      toast.error(roleValidation.issues[0]?.message ?? "Fix the resource roles before saving.");
+    if (submitBlockReason) {
+      toast.error(submitBlockReason);
       setActiveTab("resources");
       return;
     }
@@ -404,7 +559,7 @@ export function DatasetPackageBuilderDialog({
           datasetId: targetDatasetId,
           versionId: targetVersion.id,
           body: {
-            resources: resolvePatchResources(rows, targetVersion),
+            resources: resolvePatchResources(rows, targetVersion, activeSuggestion),
             metadata: metadataPayload,
           },
         })
@@ -477,7 +632,7 @@ export function DatasetPackageBuilderDialog({
       let patchedDetail: PackageVersionDetail | null = null;
       try {
         const patched = await fetchDatasets.patchPackage(projectId, targetDatasetId, targetVersionId, {
-          resources: resolvePatchResources(rows, serverDetail),
+          resources: resolvePatchResources(rows, serverDetail, activeSuggestion),
           metadata: metadataPayload,
         });
         patchedDetail = patched.data;
@@ -522,7 +677,6 @@ export function DatasetPackageBuilderDialog({
     }
   }
 
-  const awaitingZipUpload = singleZip && !uploadedTarget;
   let dialogTitle = `Upload package version for ${datasetName ?? "dataset"}`;
   if (isEditMode) dialogTitle = "Edit data package";
   else if (awaitingZipUpload) dialogTitle = "Upload data package archive";
@@ -539,6 +693,49 @@ export function DatasetPackageBuilderDialog({
     .map((tag) => tag.trim())
     .filter(Boolean);
 
+  const canAddMoreLocalFiles = !isEditMode && !uploadedTarget;
+  const submitDisabled =
+    busy ||
+    detectingRelations ||
+    Boolean(submitBlockReason) ||
+    (awaitingZipUpload && needsDatasetTarget && !selectedDatasetId);
+
+  const addFilesButton = canAddMoreLocalFiles ? (
+    <label className="inline-flex">
+      <input
+        type="file"
+        multiple
+        className="sr-only"
+        disabled={busy || rows.length >= MAX_PACKAGE_RESOURCES}
+        onChange={(event) => {
+          void addMoreFiles(event.target.files);
+          event.target.value = "";
+        }}
+      />
+      <Button type="button" variant="outline" size="sm" asChild disabled={busy || rows.length >= MAX_PACKAGE_RESOURCES}>
+        <span className="cursor-pointer whitespace-nowrap">
+          <Plus data-icon="inline-start" />
+          Add files
+        </span>
+      </Button>
+    </label>
+  ) : null;
+
+  const viewModeToggle = !suggestRouteUnavailable ? (
+    <Button
+      type="button"
+      variant={effectiveViewMode === "customize" ? "secondary" : "outline"}
+      size="sm"
+      disabled={busy || detectingRelations}
+      aria-pressed={effectiveViewMode === "customize"}
+      className="whitespace-nowrap"
+      onClick={() => setViewMode((current) => (current === "auto" ? "customize" : "auto"))}
+    >
+      <SlidersHorizontal data-icon="inline-start" />
+      {effectiveViewMode === "customize" ? "Auto diagram" : "Customize"}
+    </Button>
+  ) : null;
+
   return (
     <Dialog
       open={open}
@@ -547,7 +744,7 @@ export function DatasetPackageBuilderDialog({
         onOpenChange(nextOpen);
       }}
     >
-      <DialogContent className="flex max-h-[min(90dvh,calc(100dvh-2rem))] min-w-0 flex-col gap-4 overflow-hidden sm:max-w-4xl">
+      <DialogContent className="flex max-h-[min(90dvh,calc(100dvh-2rem))] min-w-0 flex-col gap-4 overflow-hidden sm:max-w-5xl">
         <DialogHeader className="shrink-0 pr-8">
           <DialogTitle className="flex min-w-0 items-center gap-2">
             <Package className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -556,7 +753,7 @@ export function DatasetPackageBuilderDialog({
           <DialogDescription>
             {awaitingZipUpload
               ? "Upload the archive to inspect its files, schemas, and any included datapackage.json or dataset-metadata.json."
-              : `Assign one primary table (up to ${MAX_PACKAGE_RESOURCES} files), optionally stack matching tables or join lookups by key, and describe the package.`}
+              : `Relationships are detected automatically across up to ${MAX_PACKAGE_RESOURCES} files. Click any table or join line to adjust, or open Customize for the full role table.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -667,253 +864,285 @@ export function DatasetPackageBuilderDialog({
                 </TabsList>
 
                 <TabsContent value="resources" className="mt-4 flex min-w-0 flex-col gap-5">
-                  <div className="flex min-w-0 flex-col gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h3 className="font-medium text-sm">Resources</h3>
-                        <p className="text-muted-foreground text-xs">
-                          Choose exactly one Primary table. Lookups join on a column shared with Primary.
-                        </p>
-                      </div>
-                      {!isEditMode && !uploadedTarget && (
-                        <label className="inline-flex">
-                          <input
-                            type="file"
-                            multiple
-                            className="sr-only"
-                            disabled={busy || rows.length >= MAX_PACKAGE_RESOURCES}
-                            onChange={(event) => {
-                              void addMoreFiles(event.target.files);
-                              event.target.value = "";
-                            }}
-                          />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            asChild
-                            disabled={busy || rows.length >= MAX_PACKAGE_RESOURCES}
-                          >
-                            <span className="cursor-pointer">
-                              <Plus data-icon="inline-start" />
-                              Add files
-                            </span>
-                          </Button>
-                        </label>
+                  {effectiveViewMode === "auto" ? (
+                    <div className="flex min-w-0 flex-col gap-4">
+                      <DatasetPackageRelations
+                        resources={rows}
+                        suggestion={activeSuggestion}
+                        combineReport={combineReport}
+                        detecting={detectingRelations}
+                        customized={rolesEdited}
+                        editable
+                        disabled={busy}
+                        onChangeRole={updateResourceRoleByName}
+                        onChangeKey={updateResourceKeyByName}
+                        onApplySuggestion={applySuggestionByName}
+                        compact
+                        headerAction={
+                          <div className="flex flex-wrap items-center gap-2">
+                            {addFilesButton}
+                            {viewModeToggle}
+                          </div>
+                        }
+                      />
+
+                      {!detectingRelations && combineReport && combineReport.status === "refused" && (
+                        <div className="min-w-0 rounded-lg border bg-muted/20 p-3.5">
+                          <DatasetPackageCombineReport report={combineReport} title="Combine preview" compact />
+                        </div>
                       )}
                     </div>
+                  ) : (
+                    <>
+                      <div className="flex min-w-0 flex-col gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h3 className="font-medium text-sm">Resources</h3>
+                            <p className="text-muted-foreground text-xs">
+                              Choose one Primary table. Selecting Primary on another file moves the previous Primary to
+                              Aside.
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {addFilesButton}
+                            {viewModeToggle}
+                          </div>
+                        </div>
 
-                    {inspecting ? (
-                      <div className="flex flex-col gap-2">
-                        <Skeleton className="h-12 w-full" />
-                        <Skeleton className="h-12 w-full" />
-                      </div>
-                    ) : (
-                      <>
-                        {/* Desktop resource table */}
-                        <div className="hidden overflow-hidden rounded-lg border md:block">
-                          <Table>
-                            <TableHeader>
-                              <TableRow className="hover:bg-transparent">
-                                <TableHead>Resource</TableHead>
-                                <TableHead className="w-20">Format</TableHead>
-                                <TableHead className="w-24">Rows</TableHead>
-                                <TableHead className="w-20">Cols</TableHead>
-                                <TableHead className="w-36">Role</TableHead>
-                                <TableHead className="w-44">Join key</TableHead>
-                                {!isEditMode && !uploadedTarget && <TableHead className="w-10" />}
-                              </TableRow>
-                            </TableHeader>
-                            <TableBody>
+                        {inspecting ? (
+                          <div className="flex flex-col gap-2">
+                            <Skeleton className="h-12 w-full" />
+                            <Skeleton className="h-12 w-full" />
+                          </div>
+                        ) : (
+                          <>
+                            {/* Desktop resource table with sticky header row */}
+                            <div
+                              data-slot="customize-role-table"
+                              className="hidden rounded-lg border md:block [&_[data-slot=table-container]]:max-h-80 [&_[data-slot=table-container]]:overflow-y-auto"
+                            >
+                              <Table>
+                                <TableHeader className="sticky top-0 z-10 bg-muted">
+                                  <TableRow className="hover:bg-transparent">
+                                    <TableHead>Resource</TableHead>
+                                    <TableHead className="w-20">Format</TableHead>
+                                    <TableHead className="w-24">Rows</TableHead>
+                                    <TableHead className="w-20">Cols</TableHead>
+                                    <TableHead className="w-36">Role</TableHead>
+                                    <TableHead className="w-48">Join key</TableHead>
+                                    {canAddMoreLocalFiles && <TableHead className="w-10" />}
+                                  </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                  {rows.map((row) => {
+                                    const keyOptions =
+                                      primaryRow && primaryRow.id !== row.id
+                                        ? availableJoinKeysForResource(rows, row.name)
+                                        : [];
+                                    const lookupNeedsManualKey =
+                                      row.role === "lookup" &&
+                                      keyOptions.length === 0 &&
+                                      (row.column_names.length === 0 || (primaryRow?.column_names.length ?? 0) === 0);
+                                    return (
+                                      <TableRow key={row.id}>
+                                        <TableCell className="max-w-60">
+                                          <div className="flex min-w-0 items-center gap-2">
+                                            {row.isTabular ? (
+                                              <FileSpreadsheet
+                                                className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                                aria-hidden="true"
+                                              />
+                                            ) : (
+                                              <FileText
+                                                className="size-4 shrink-0 text-muted-foreground"
+                                                aria-hidden="true"
+                                              />
+                                            )}
+                                            <div className="flex min-w-0 flex-col">
+                                              <span className="truncate font-medium text-sm" title={row.filename}>
+                                                {row.name}
+                                              </span>
+                                              <span className="truncate text-muted-foreground text-xs tabular-nums">
+                                                {formatSize(row.bytes)}
+                                              </span>
+                                            </div>
+                                          </div>
+                                        </TableCell>
+                                        <TableCell>
+                                          <Badge variant="outline" className="font-mono text-[11px] uppercase">
+                                            {row.format}
+                                          </Badge>
+                                        </TableCell>
+                                        <TableCell className="text-muted-foreground text-xs tabular-nums">
+                                          {row.row_count !== null
+                                            ? `${row.approximate ? "~" : ""}${row.row_count.toLocaleString("en-US")}`
+                                            : "—"}
+                                        </TableCell>
+                                        <TableCell className="text-muted-foreground text-xs tabular-nums">
+                                          {row.column_names.length > 0 ? row.column_names.length : "—"}
+                                        </TableCell>
+                                        <TableCell>
+                                          <Select
+                                            value={row.role}
+                                            disabled={busy || !row.isTabular}
+                                            onValueChange={(value) =>
+                                              updateRowRole(row.id, value as PackageResourceRole)
+                                            }
+                                          >
+                                            <SelectTrigger
+                                              size="sm"
+                                              className="w-32"
+                                              aria-label={`Role for ${row.name}`}
+                                            >
+                                              <SelectValue>{RESOURCE_ROLE_META[row.role].label}</SelectValue>
+                                            </SelectTrigger>
+                                            <SelectContent className="max-w-72">
+                                              <SelectGroup>
+                                                {PACKAGE_RESOURCE_ROLES.map((role) => (
+                                                  <SelectItem key={role} value={role} className="items-start py-1.5">
+                                                    <span className="flex flex-col gap-0.5">
+                                                      <span>{RESOURCE_ROLE_META[role].label}</span>
+                                                      <span className="whitespace-normal text-muted-foreground text-xs">
+                                                        {RESOURCE_ROLE_META[role].description}
+                                                      </span>
+                                                    </span>
+                                                  </SelectItem>
+                                                ))}
+                                              </SelectGroup>
+                                            </SelectContent>
+                                          </Select>
+                                        </TableCell>
+                                        <TableCell>
+                                          <LookupKeyControl
+                                            row={row}
+                                            keyOptions={keyOptions}
+                                            needsManualKey={lookupNeedsManualKey}
+                                            busy={busy}
+                                            onChange={(value) => updateRowKey(row.id, value)}
+                                          />
+                                        </TableCell>
+                                        {canAddMoreLocalFiles && (
+                                          <TableCell>
+                                            <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="icon-sm"
+                                              disabled={busy || rows.length <= 1}
+                                              aria-label={`Remove ${row.name}`}
+                                              onClick={() => removeDraftRow(row.id)}
+                                            >
+                                              <Trash2 />
+                                            </Button>
+                                          </TableCell>
+                                        )}
+                                      </TableRow>
+                                    );
+                                  })}
+                                </TableBody>
+                              </Table>
+                            </div>
+
+                            {/* Phone / narrow-screen resource cards */}
+                            <div className="flex flex-col gap-2.5 md:hidden">
                               {rows.map((row) => {
-                                const sharedCols =
+                                const keyOptions =
                                   primaryRow && primaryRow.id !== row.id
-                                    ? sharedColumnsForLookup(primaryRow.column_names, row.column_names)
+                                    ? availableJoinKeysForResource(rows, row.name)
                                     : [];
                                 const lookupNeedsManualKey =
                                   row.role === "lookup" &&
-                                  sharedCols.length === 0 &&
+                                  keyOptions.length === 0 &&
                                   (row.column_names.length === 0 || (primaryRow?.column_names.length ?? 0) === 0);
                                 return (
-                                  <TableRow key={row.id}>
-                                    <TableCell className="max-w-52">
-                                      <div className="flex min-w-0 items-center gap-2">
-                                        {row.isTabular ? (
-                                          <FileSpreadsheet
-                                            className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
-                                            aria-hidden="true"
-                                          />
-                                        ) : (
-                                          <FileText
-                                            className="size-4 shrink-0 text-muted-foreground"
-                                            aria-hidden="true"
-                                          />
-                                        )}
-                                        <div className="flex min-w-0 flex-col">
-                                          <span className="truncate font-medium text-sm" title={row.filename}>
-                                            {row.name}
-                                          </span>
-                                          <span className="truncate text-muted-foreground text-xs tabular-nums">
-                                            {formatSize(row.bytes)}
-                                          </span>
-                                        </div>
+                                  <div key={row.id} className="flex flex-col gap-2.5 rounded-lg border p-3">
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="flex min-w-0 flex-col gap-0.5">
+                                        <span className="break-words font-medium text-sm" title={row.filename}>
+                                          {row.name}
+                                        </span>
+                                        <span className="text-muted-foreground text-xs tabular-nums">
+                                          {row.format.toUpperCase()} · {formatSize(row.bytes)}
+                                          {row.row_count !== null &&
+                                            ` · ${row.approximate ? "~" : ""}${row.row_count.toLocaleString("en-US")} rows`}
+                                          {row.column_names.length > 0 && ` · ${row.column_names.length} cols`}
+                                        </span>
                                       </div>
-                                    </TableCell>
-                                    <TableCell>
-                                      <Badge variant="outline" className="font-mono text-[11px] uppercase">
-                                        {row.format}
-                                      </Badge>
-                                    </TableCell>
-                                    <TableCell className="text-muted-foreground text-xs tabular-nums">
-                                      {row.row_count !== null
-                                        ? `${row.approximate ? "~" : ""}${row.row_count.toLocaleString("en-US")}`
-                                        : "—"}
-                                    </TableCell>
-                                    <TableCell className="text-muted-foreground text-xs tabular-nums">
-                                      {row.column_names.length > 0 ? row.column_names.length : "—"}
-                                    </TableCell>
-                                    <TableCell>
+                                      <div className="flex shrink-0 items-center gap-1">
+                                        <ResourceRoleBadge role={row.role} />
+                                        {canAddMoreLocalFiles && rows.length > 1 && (
+                                          <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon-sm"
+                                            disabled={busy}
+                                            aria-label={`Remove ${row.name}`}
+                                            onClick={() => removeDraftRow(row.id)}
+                                          >
+                                            <Trash2 />
+                                          </Button>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                                       <Select
                                         value={row.role}
                                         disabled={busy || !row.isTabular}
                                         onValueChange={(value) => updateRowRole(row.id, value as PackageResourceRole)}
                                       >
-                                        <SelectTrigger size="sm" className="w-32" aria-label={`Role for ${row.name}`}>
+                                        <SelectTrigger size="sm" className="w-full" aria-label={`Role for ${row.name}`}>
                                           <SelectValue>{RESOURCE_ROLE_META[row.role].label}</SelectValue>
                                         </SelectTrigger>
-                                        <SelectContent className="max-w-72">
+                                        <SelectContent>
                                           <SelectGroup>
                                             {PACKAGE_RESOURCE_ROLES.map((role) => (
-                                              <SelectItem key={role} value={role} className="items-start py-1.5">
-                                                <span className="flex flex-col gap-0.5">
-                                                  <span>{RESOURCE_ROLE_META[role].label}</span>
-                                                  <span className="whitespace-normal text-muted-foreground text-xs">
-                                                    {RESOURCE_ROLE_META[role].description}
-                                                  </span>
-                                                </span>
+                                              <SelectItem key={role} value={role}>
+                                                {RESOURCE_ROLE_META[role].label}
                                               </SelectItem>
                                             ))}
                                           </SelectGroup>
                                         </SelectContent>
                                       </Select>
-                                    </TableCell>
-                                    <TableCell>
                                       <LookupKeyControl
                                         row={row}
-                                        sharedCols={sharedCols}
+                                        keyOptions={keyOptions}
                                         needsManualKey={lookupNeedsManualKey}
                                         busy={busy}
+                                        fullWidth
                                         onChange={(value) => updateRowKey(row.id, value)}
                                       />
-                                    </TableCell>
-                                    {!isEditMode && !uploadedTarget && (
-                                      <TableCell>
-                                        <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="icon-sm"
-                                          disabled={busy || rows.length <= 1}
-                                          aria-label={`Remove ${row.name}`}
-                                          onClick={() => removeDraftRow(row.id)}
-                                        >
-                                          <Trash2 />
-                                        </Button>
-                                      </TableCell>
-                                    )}
-                                  </TableRow>
+                                    </div>
+                                  </div>
                                 );
                               })}
-                            </TableBody>
-                          </Table>
-                        </div>
-
-                        {/* Phone / narrow-screen resource cards */}
-                        <div className="flex flex-col gap-2.5 md:hidden">
-                          {rows.map((row) => {
-                            const sharedCols =
-                              primaryRow && primaryRow.id !== row.id
-                                ? sharedColumnsForLookup(primaryRow.column_names, row.column_names)
-                                : [];
-                            const lookupNeedsManualKey =
-                              row.role === "lookup" &&
-                              sharedCols.length === 0 &&
-                              (row.column_names.length === 0 || (primaryRow?.column_names.length ?? 0) === 0);
-                            return (
-                              <div key={row.id} className="flex flex-col gap-2.5 rounded-lg border p-3">
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="flex min-w-0 flex-col gap-0.5">
-                                    <span className="truncate font-medium text-sm" title={row.filename}>
-                                      {row.name}
-                                    </span>
-                                    <span className="text-muted-foreground text-xs tabular-nums">
-                                      {row.format.toUpperCase()} · {formatSize(row.bytes)}
-                                      {row.row_count !== null &&
-                                        ` · ${row.approximate ? "~" : ""}${row.row_count.toLocaleString("en-US")} rows`}
-                                      {row.column_names.length > 0 && ` · ${row.column_names.length} cols`}
-                                    </span>
-                                  </div>
-                                  <div className="flex shrink-0 items-center gap-1">
-                                    <ResourceRoleBadge role={row.role} />
-                                    {!isEditMode && !uploadedTarget && rows.length > 1 && (
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        disabled={busy}
-                                        aria-label={`Remove ${row.name}`}
-                                        onClick={() => removeDraftRow(row.id)}
-                                      >
-                                        <Trash2 />
-                                      </Button>
-                                    )}
-                                  </div>
-                                </div>
-                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                  <Select
-                                    value={row.role}
-                                    disabled={busy || !row.isTabular}
-                                    onValueChange={(value) => updateRowRole(row.id, value as PackageResourceRole)}
-                                  >
-                                    <SelectTrigger size="sm" className="w-full" aria-label={`Role for ${row.name}`}>
-                                      <SelectValue>{RESOURCE_ROLE_META[row.role].label}</SelectValue>
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                      <SelectGroup>
-                                        {PACKAGE_RESOURCE_ROLES.map((role) => (
-                                          <SelectItem key={role} value={role}>
-                                            {RESOURCE_ROLE_META[role].label}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectGroup>
-                                    </SelectContent>
-                                  </Select>
-                                  <LookupKeyControl
-                                    row={row}
-                                    sharedCols={sharedCols}
-                                    needsManualKey={lookupNeedsManualKey}
-                                    busy={busy}
-                                    fullWidth
-                                    onChange={(value) => updateRowKey(row.id, value)}
-                                  />
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </>
-                    )}
-                  </div>
-
-                  {!inspecting && rows.length > 0 && (
-                    <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-                      <div className="min-w-0 rounded-lg border bg-muted/20 p-3.5">
-                        <DatasetPackageCombineReport report={combineReport} title="Combine preview" compact />
+                            </div>
+                          </>
+                        )}
                       </div>
-                      <div className="min-w-0 rounded-lg border bg-muted/20 p-3.5">
-                        <p className="mb-2.5 font-medium text-sm">Relations preview</p>
-                        <DatasetPackageRelations resources={rows} compact />
-                      </div>
-                    </div>
+
+                      {!inspecting && rows.length > 0 && (
+                        <div className="flex min-w-0 flex-col gap-4">
+                          <div className="min-w-0 rounded-lg border bg-muted/20 p-3.5">
+                            <DatasetPackageCombineReport report={combineReport} title="Combine preview" compact />
+                          </div>
+                          <div className="min-w-0 rounded-lg border bg-muted/20 p-3.5">
+                            <p className="mb-2.5 font-medium text-sm">Relations preview</p>
+                            <DatasetPackageRelations
+                              resources={rows}
+                              suggestion={activeSuggestion}
+                              combineReport={combineReport}
+                              customized={rolesEdited}
+                              editable
+                              disabled={busy}
+                              onChangeRole={updateResourceRoleByName}
+                              onChangeKey={updateResourceKeyByName}
+                              onApplySuggestion={applySuggestionByName}
+                              compact
+                              hideSummary
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </TabsContent>
 
@@ -1010,7 +1239,7 @@ export function DatasetPackageBuilderDialog({
             {uploadProgress !== null && (
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between text-muted-foreground text-xs tabular-nums">
-                  <span>{uploadProgress < 100 ? "Uploading package files…" : "Inspecting tables on server…"}</span>
+                  <span>{uploadProgress < 100 ? "Uploading package files…" : "Detecting relationships…"}</span>
                   <span>{uploadProgress}%</span>
                 </div>
                 <Progress value={uploadProgress} className="h-1.5" aria-label="Package upload progress" />
@@ -1019,15 +1248,21 @@ export function DatasetPackageBuilderDialog({
           </div>
         </div>
 
-        <DialogFooter className="shrink-0">
+        <DialogFooter className="shrink-0 sm:items-center">
+          {submitBlockReason && (
+            <p
+              role="status"
+              data-slot="package-submit-refusal"
+              className="flex min-w-0 flex-1 items-start gap-1.5 text-amber-800 text-xs sm:mr-auto dark:text-amber-300"
+            >
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <span className="break-words">{submitBlockReason}</span>
+            </p>
+          )}
           <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button
-            type="button"
-            disabled={busy || inspecting || (awaitingZipUpload && needsDatasetTarget && !selectedDatasetId)}
-            onClick={() => void handleSubmit()}
-          >
+          <Button type="button" disabled={submitDisabled} onClick={() => void handleSubmit()}>
             {busy && <Spinner data-icon="inline-start" />}
             {submitLabel}
           </Button>

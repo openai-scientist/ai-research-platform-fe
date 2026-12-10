@@ -15,12 +15,19 @@ import { ApiError } from "@/types/api";
 import apiService from "../core";
 import { respond, success } from "../test-utils";
 import {
+  applyHighConfidenceSuggestions,
+  applySinglePrimaryRole,
   buildLocalCombinePreview,
+  buildRelationDiagramModel,
+  formatAsideReason,
   formatCombineRefusal,
   formatPackageError,
   formatPackageVersionLabel,
+  formatRelationEdgeLabel,
+  formatRelationSummary,
   formatVersionSourceLabel,
   getPackageFileCount,
+  getPackageSubmitBlockReason,
   hasExplicitVersionLayout,
   isPackageRouteUnavailable,
   isPackageVersion,
@@ -30,11 +37,13 @@ import {
   metadataPayloadFromForm,
   needsVersionLayoutFallback,
   PACKAGE_ERROR_MESSAGES,
+  parsePackageRelationSuggestion,
   parsePackageVersionDetail,
   parseResourcePreviewData,
   partitionBulkDownloadItems,
   resolveVersionPreviewFlow,
   sharedColumnsForLookup,
+  suggestLocalRelations,
   validatePackageRoles,
 } from "./dataset-package-schemas";
 import { type DatasetVersionItem, fetchDatasets } from "./fetch-datasets";
@@ -1010,5 +1019,584 @@ describe("fetchDatasets BE-1 package endpoints", () => {
     expect(fetchDatasets.getVersionExportUrl("p 1", "d/1", "v/1", "datapackage")).toContain(
       "/projects/p%201/datasets/d%2F1/versions/v%2F1/export?format=datapackage",
     );
+
+    send.mockResolvedValueOnce(
+      respond(
+        config,
+        success({
+          primary: "olist_order_items_dataset",
+          resources: [
+            {
+              name: "olist_orders_dataset",
+              role: "lookup",
+              key: "order_id",
+              via: "olist_order_items_dataset",
+              cardinality: "many_to_one",
+              coverage: 1.0,
+              unique_on_lookup: true,
+              confidence: "high",
+              reason: null,
+            },
+          ],
+          stacks: [],
+          sampled: true,
+        }),
+      ),
+    );
+    const suggested = await fetchDatasets.suggestRelations("p 1", "d/1", "v/1");
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        method: "GET",
+        url: "/projects/p%201/datasets/d%2F1/versions/v%2F1/relations/suggest",
+      }),
+    );
+    expect(suggested.data.primary).toBe("olist_order_items_dataset");
+    expect(suggested.data.sampled).toBe(true);
+    expect(suggested.data.resources[0]).toMatchObject({
+      name: "olist_orders_dataset",
+      key: "order_id",
+      via: "olist_order_items_dataset",
+      confidence: "high",
+    });
+  });
+});
+
+describe("single primary rule and submit blocking on refusal", () => {
+  it("turns the previous primary into aside when choosing primary on a second file", () => {
+    const initial = [
+      { id: "1", name: "olist_sellers_dataset", role: "primary" as const, key: null, column_names: ["seller_id"] },
+      {
+        id: "2",
+        name: "olist_order_items_dataset",
+        role: "aside" as const,
+        key: null,
+        column_names: ["order_id", "seller_id", "product_id"],
+      },
+      {
+        id: "3",
+        name: "olist_products_dataset",
+        role: "lookup" as const,
+        key: "product_id",
+        column_names: ["product_id", "category"],
+      },
+    ];
+
+    const updated = applySinglePrimaryRole(initial, "2", "primary");
+    expect(updated.filter((item) => item.role === "primary").map((item) => item.name)).toEqual([
+      "olist_order_items_dataset",
+    ]);
+    expect(updated.find((item) => item.id === "1")?.role).toBe("aside");
+    expect(updated.find((item) => item.id === "1")?.key).toBeNull();
+    expect(updated.find((item) => item.id === "2")?.role).toBe("primary");
+    expect(updated.find((item) => item.id === "3")?.key).toBe("product_id");
+
+    // Switching primary to an existing lookup clears its own key and demotes the previous primary.
+    const switchedAgain = applySinglePrimaryRole(updated, "3", "primary");
+    expect(switchedAgain.filter((item) => item.role === "primary").map((item) => item.name)).toEqual([
+      "olist_products_dataset",
+    ]);
+    expect(switchedAgain.find((item) => item.id === "2")?.role).toBe("aside");
+    expect(switchedAgain.find((item) => item.id === "3")?.key).toBeNull();
+  });
+
+  it("blocks submit with the refusal reason while combination is refused or roles are invalid", () => {
+    const validRoles = validatePackageRoles([
+      { name: "orders", role: "primary", format: "csv", column_names: ["order_id", "store_id"] },
+      { name: "stores", role: "lookup", key: "store_id", format: "csv", column_names: ["store_id", "region"] },
+    ]);
+    expect(validRoles.valid).toBe(true);
+
+    const refusedReport = buildLocalCombinePreview([
+      {
+        name: "orders",
+        filename: "orders.csv",
+        format: "csv",
+        role: "primary",
+        key: null,
+        row_count: 2,
+        column_names: ["order_id", "store_id"],
+        sample_rows: [
+          ["1", "S1"],
+          ["2", "S2"],
+        ],
+      },
+      {
+        name: "stores",
+        filename: "stores.csv",
+        format: "csv",
+        role: "lookup",
+        key: "store_id",
+        row_count: 2,
+        column_names: ["store_id", "region"],
+        sample_rows: [
+          ["S1", "North"],
+          ["S1", "South"],
+        ],
+      },
+    ]);
+
+    expect(getPackageSubmitBlockReason(refusedReport, validRoles)).toBe(
+      "store_id repeats in stores.csv, so the join would copy rows.",
+    );
+
+    const okReport = buildLocalCombinePreview([
+      {
+        name: "orders",
+        filename: "orders.csv",
+        format: "csv",
+        role: "primary",
+        key: null,
+        row_count: 2,
+        column_names: ["order_id", "store_id"],
+        sample_rows: [
+          ["1", "S1"],
+          ["2", "S2"],
+        ],
+      },
+      {
+        name: "stores",
+        filename: "stores.csv",
+        format: "csv",
+        role: "lookup",
+        key: "store_id",
+        row_count: 2,
+        column_names: ["store_id", "region"],
+        sample_rows: [
+          ["S1", "North"],
+          ["S2", "South"],
+        ],
+      },
+    ]);
+
+    expect(getPackageSubmitBlockReason(okReport, validRoles)).toBeNull();
+
+    const invalidRoles = validatePackageRoles([
+      { name: "orders", role: "primary", format: "csv", column_names: ["order_id"] },
+      { name: "stores", role: "lookup", key: null, format: "csv", column_names: ["store_id"] },
+    ]);
+    expect(getPackageSubmitBlockReason(null, invalidRoles)).toContain("Select a join key");
+  });
+});
+
+describe("relation diagram model from suggest payload (chains, stacks, check suggestions, aside wording)", () => {
+  it("builds primary, chained lookups, stacks, check suggestions, edge labels, summary, and topological lookupOrder", () => {
+    const suggestion = parsePackageRelationSuggestion({
+      primary: "olist_order_items_dataset",
+      resources: [
+        {
+          name: "olist_order_items_dataset",
+          role: "primary",
+          key: null,
+          via: null,
+          cardinality: null,
+          coverage: null,
+          unique_on_lookup: null,
+          confidence: "high",
+          reason: null,
+        },
+        {
+          name: "olist_order_items_2018",
+          role: "stack",
+          key: null,
+          via: "olist_order_items_dataset",
+          cardinality: null,
+          coverage: 1,
+          unique_on_lookup: null,
+          confidence: "high",
+          reason: null,
+        },
+        {
+          name: "olist_orders_dataset",
+          role: "lookup",
+          key: "order_id",
+          via: "olist_order_items_dataset",
+          cardinality: "many_to_one",
+          coverage: 1.0,
+          unique_on_lookup: true,
+          confidence: "high",
+          reason: null,
+        },
+        {
+          name: "olist_customers_dataset",
+          role: "lookup",
+          key: "customer_id",
+          via: "olist_orders_dataset",
+          cardinality: "many_to_one",
+          coverage: 1.0,
+          unique_on_lookup: true,
+          confidence: "high",
+          reason: null,
+        },
+        {
+          name: "olist_products_dataset",
+          role: "lookup",
+          key: "product_id",
+          via: "olist_order_items_dataset",
+          cardinality: "many_to_one",
+          coverage: 1.0,
+          unique_on_lookup: true,
+          confidence: "high",
+          reason: null,
+        },
+        {
+          name: "product_category_name_translation",
+          role: "lookup",
+          key: "product_category_name",
+          via: "olist_products_dataset",
+          cardinality: "many_to_one",
+          coverage: 0.99,
+          unique_on_lookup: true,
+          confidence: "high",
+          reason: null,
+        },
+        {
+          name: "olist_sellers_dataset",
+          role: "lookup",
+          key: "seller_id",
+          via: "olist_order_items_dataset",
+          cardinality: "many_to_one",
+          coverage: 1.0,
+          unique_on_lookup: true,
+          confidence: "high",
+          reason: null,
+        },
+        {
+          name: "olist_order_reviews_dataset",
+          role: "lookup",
+          key: "order_id",
+          via: "olist_order_items_dataset",
+          cardinality: "many_to_one",
+          coverage: 0.68,
+          unique_on_lookup: true,
+          confidence: "check",
+          reason: "low_coverage",
+        },
+        {
+          name: "olist_order_payments_dataset",
+          role: "aside",
+          key: "order_id",
+          via: "olist_order_items_dataset",
+          cardinality: "one_to_many",
+          coverage: 1.0,
+          unique_on_lookup: false,
+          confidence: "none",
+          reason: "one order has many payments",
+        },
+        {
+          name: "olist_geolocation_dataset",
+          role: "aside",
+          key: "zip_prefix",
+          via: "olist_customers_dataset",
+          cardinality: "many_to_many",
+          coverage: 0.95,
+          unique_on_lookup: false,
+          confidence: "none",
+          reason: "zip prefix repeats",
+        },
+      ],
+      stacks: ["olist_order_items_2018"],
+      sampled: false,
+    });
+
+    expect(suggestion).not.toBeNull();
+
+    // Put chained lookups BEFORE their providers in the raw list to prove topological ordering & tree attachment.
+    const resources = [
+      {
+        name: "olist_customers_dataset",
+        format: "csv",
+        role: "lookup" as const,
+        key: "customer_id",
+        row_count: 99441,
+        column_names: ["customer_id", "customer_city"],
+      },
+      {
+        name: "product_category_name_translation",
+        format: "csv",
+        role: "lookup" as const,
+        key: "product_category_name",
+        row_count: 71,
+        column_names: ["product_category_name", "product_category_name_english"],
+      },
+      {
+        name: "olist_order_items_dataset",
+        format: "csv",
+        role: "primary" as const,
+        key: null,
+        row_count: 100000,
+        column_names: ["order_id", "product_id", "seller_id", "price"],
+      },
+      {
+        name: "olist_order_items_2018",
+        format: "csv",
+        role: "stack" as const,
+        key: null,
+        row_count: 12650,
+        column_names: ["order_id", "product_id", "seller_id", "price"],
+      },
+      {
+        name: "olist_orders_dataset",
+        format: "csv",
+        role: "lookup" as const,
+        key: "order_id",
+        row_count: 99441,
+        column_names: ["order_id", "customer_id", "order_status"],
+      },
+      {
+        name: "olist_products_dataset",
+        format: "csv",
+        role: "lookup" as const,
+        key: "product_id",
+        row_count: 32951,
+        column_names: ["product_id", "product_category_name"],
+      },
+      {
+        name: "olist_sellers_dataset",
+        format: "csv",
+        role: "lookup" as const,
+        key: "seller_id",
+        row_count: 3095,
+        column_names: ["seller_id", "seller_state"],
+      },
+      {
+        name: "olist_order_reviews_dataset",
+        format: "csv",
+        role: "aside" as const,
+        key: null,
+        row_count: 99224,
+        column_names: ["review_id", "order_id", "review_score"],
+      },
+      {
+        name: "olist_order_payments_dataset",
+        format: "csv",
+        role: "aside" as const,
+        key: null,
+        row_count: 103886,
+        column_names: ["order_id", "payment_type"],
+      },
+      {
+        name: "olist_geolocation_dataset",
+        format: "csv",
+        role: "aside" as const,
+        key: null,
+        row_count: 1000163,
+        column_names: ["zip_prefix", "lat", "lng"],
+      },
+    ];
+
+    const model = buildRelationDiagramModel(resources, suggestion);
+
+    expect(model.primary?.name).toBe("olist_order_items_dataset");
+    expect(model.stacks.map((s) => s.node.name)).toEqual(["olist_order_items_2018"]);
+    // Direct branches attached to primary: orders, products, sellers, plus dashed check suggestion reviews.
+    expect(model.branches.map((b) => b.node.name)).toEqual([
+      "olist_orders_dataset",
+      "olist_products_dataset",
+      "olist_sellers_dataset",
+      "olist_order_reviews_dataset",
+    ]);
+
+    const ordersBranch = model.branches.find((b) => b.node.name === "olist_orders_dataset");
+    expect(ordersBranch?.edgeLabel).toBe("order_id · many → 1 · 100% match");
+    expect(ordersBranch?.children.map((c) => c.node.name)).toEqual(["olist_customers_dataset"]);
+    expect(ordersBranch?.children[0]?.via).toBe("olist_orders_dataset");
+    expect(ordersBranch?.children[0]?.edgeLabel).toBe("customer_id · many → 1 · 100% match");
+
+    const productsBranch = model.branches.find((b) => b.node.name === "olist_products_dataset");
+    expect(productsBranch?.children.map((c) => c.node.name)).toEqual(["product_category_name_translation"]);
+    expect(productsBranch?.children[0]?.edgeLabel).toBe("product_category_name · many → 1 · 99% match");
+
+    const reviewsBranch = model.branches.find((b) => b.node.name === "olist_order_reviews_dataset");
+    expect(reviewsBranch?.suggested).toBe(true);
+    expect(reviewsBranch?.confidence).toBe("check");
+    expect(reviewsBranch?.edgeLabel).toBe("order_id · many → 1 · 68% match");
+
+    // Topological lookup order puts providers BEFORE chained dependents and excludes unapplied check suggestions.
+    expect(model.lookupOrder.indexOf("olist_orders_dataset")).toBeLessThan(
+      model.lookupOrder.indexOf("olist_customers_dataset"),
+    );
+    expect(model.lookupOrder.indexOf("olist_products_dataset")).toBeLessThan(
+      model.lookupOrder.indexOf("product_category_name_translation"),
+    );
+    expect(model.lookupOrder).not.toContain("olist_order_reviews_dataset");
+
+    // Aside list keeps only non-check aside files with plain-word reasons.
+    expect(model.asides).toEqual([
+      expect.objectContaining({
+        node: expect.objectContaining({ name: "olist_order_payments_dataset" }),
+        reason: "one order has many payments",
+      }),
+      expect.objectContaining({
+        node: expect.objectContaining({ name: "olist_geolocation_dataset" }),
+        reason: "zip prefix repeats",
+      }),
+    ]);
+
+    // Summary line matches expected format.
+    const summary = formatRelationSummary(
+      { relationshipCount: 5 },
+      {
+        status: "ok",
+        total_rows: 112650,
+        total_columns: 34,
+        primary_resource: "olist_order_items_dataset",
+        contributions: [],
+        refusals: [],
+        approximate: false,
+      },
+    );
+    expect(summary).toBe("Detected 5 relationships · combined table: 112,650 rows × 34 columns");
+
+    // Chained lookups are accepted by validatePackageRoles.
+    expect(validatePackageRoles(resources).valid).toBe(true);
+  });
+
+  it("formats edge labels and plain-English aside reasons from both plain strings and machine codes", () => {
+    expect(formatRelationEdgeLabel({ key: "order_id", cardinality: "many_to_one", coverage: 1 })).toBe(
+      "order_id · many → 1 · 100% match",
+    );
+    expect(formatRelationEdgeLabel({ key: "customer_id", cardinality: "1:1", coverage: 98.4 })).toBe(
+      "customer_id · 1 → 1 · 98% match",
+    );
+    expect(formatRelationEdgeLabel({ key: null })).toBe("key not selected");
+
+    // Plain-English strings from backend preserved directly.
+    expect(
+      formatAsideReason("one order has many payments", {
+        resourceName: "olist_order_payments_dataset",
+      }),
+    ).toBe("one order has many payments");
+    expect(
+      formatAsideReason("zip prefix repeats", {
+        resourceName: "olist_geolocation_dataset",
+      }),
+    ).toBe("zip prefix repeats");
+
+    // Machine-readable codes translated into natural plain words.
+    expect(
+      formatAsideReason("one_to_many", {
+        resourceName: "olist_order_payments_dataset",
+        key: "order_id",
+        cardinality: "one_to_many",
+      }),
+    ).toBe("one order has many payments");
+    expect(
+      formatAsideReason("lookup_key_not_unique", {
+        resourceName: "olist_geolocation_dataset",
+        key: "zip_prefix",
+      }),
+    ).toBe("zip prefix repeats");
+    expect(formatAsideReason("no_shared_key", { resourceName: "notes" })).toBe("no shared key column");
+    expect(formatAsideReason("low_coverage", { resourceName: "extra", coverage: 0.14 })).toBe("only 14% of rows match");
+    expect(formatAsideReason(null, { resourceName: "codebook", format: "pdf" })).toBe("not a tabular file");
+  });
+
+  it("auto-detects primary, stacks, chained lookups, and repeating-key asides locally before upload", () => {
+    const localFiles = [
+      {
+        name: "olist_order_items_dataset",
+        format: "csv",
+        bytes: 1400,
+        row_count: 4,
+        column_names: ["order_id", "product_id", "price"],
+        sample_rows: [
+          ["o1", "p1", "10"],
+          ["o1", "p2", "20"],
+          ["o2", "p1", "15"],
+          ["o3", "p2", "25"],
+        ],
+      },
+      {
+        name: "olist_orders_dataset",
+        format: "csv",
+        bytes: 900,
+        row_count: 3,
+        column_names: ["order_id", "customer_id"],
+        sample_rows: [
+          ["o1", "c1"],
+          ["o2", "c2"],
+          ["o3", "c3"],
+        ],
+      },
+      {
+        name: "olist_customers_dataset",
+        format: "csv",
+        bytes: 600,
+        row_count: 3,
+        column_names: ["customer_id", "customer_state"],
+        sample_rows: [
+          ["c1", "SP"],
+          ["c2", "RJ"],
+          ["c3", "MG"],
+        ],
+      },
+      {
+        name: "olist_order_payments_dataset",
+        format: "csv",
+        bytes: 1200,
+        row_count: 4,
+        column_names: ["order_id", "payment_type"],
+        sample_rows: [
+          ["o1", "credit"],
+          ["o1", "voucher"],
+          ["o2", "credit"],
+          ["o3", "boleto"],
+        ],
+      },
+      {
+        name: "olist_order_items_2018",
+        format: "csv",
+        bytes: 800,
+        row_count: 2,
+        column_names: ["order_id", "product_id", "price"],
+        sample_rows: [
+          ["o4", "p1", "30"],
+          ["o5", "p2", "40"],
+        ],
+      },
+    ];
+
+    const suggestion = suggestLocalRelations(localFiles);
+    expect(suggestion?.primary).toBe("olist_order_items_dataset");
+    expect(suggestion?.stacks).toEqual(["olist_order_items_2018"]);
+
+    const ordersSug = suggestion?.resources.find((r) => r.name === "olist_orders_dataset");
+    expect(ordersSug).toMatchObject({
+      role: "lookup",
+      key: "order_id",
+      via: "olist_order_items_dataset",
+      confidence: "high",
+    });
+
+    const customersSug = suggestion?.resources.find((r) => r.name === "olist_customers_dataset");
+    expect(customersSug).toMatchObject({
+      role: "lookup",
+      key: "customer_id",
+      via: "olist_orders_dataset",
+      confidence: "high",
+    });
+
+    const paymentsSug = suggestion?.resources.find((r) => r.name === "olist_order_payments_dataset");
+    expect(paymentsSug?.role).toBe("aside");
+    expect(paymentsSug?.unique_on_lookup).toBe(false);
+
+    const applied = applyHighConfidenceSuggestions(
+      localFiles.map((f) => ({
+        id: f.name,
+        name: f.name,
+        role: "aside" as const,
+        key: null,
+        column_names: f.column_names,
+      })),
+      suggestion,
+    );
+    expect(applied.find((r) => r.name === "olist_order_items_dataset")?.role).toBe("primary");
+    expect(applied.find((r) => r.name === "olist_orders_dataset")).toMatchObject({ role: "lookup", key: "order_id" });
+    expect(applied.find((r) => r.name === "olist_customers_dataset")).toMatchObject({
+      role: "lookup",
+      key: "customer_id",
+    });
+    expect(applied.find((r) => r.name === "olist_order_items_2018")?.role).toBe("stack");
+    expect(applied.find((r) => r.name === "olist_order_payments_dataset")?.role).toBe("aside");
   });
 });

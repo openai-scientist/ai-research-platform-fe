@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import type { PackageVersionDetail } from "@/lib/api/services/dataset-package-schemas";
+import type { PackageRelationSuggestion, PackageVersionDetail } from "@/lib/api/services/dataset-package-schemas";
 
 vi.mock("radix-ui", async (importOriginal) => {
   const actual = await importOriginal<typeof import("radix-ui")>();
@@ -14,10 +14,18 @@ vi.mock("radix-ui", async (importOriginal) => {
       ...actual.Dialog,
       Portal: ({ children }: { children?: ReactNode }) => children ?? null,
     },
+    Popover: {
+      ...actual.Popover,
+      Portal: ({ children }: { children?: ReactNode }) => children ?? null,
+    },
+    Tooltip: {
+      ...actual.Tooltip,
+      Portal: ({ children }: { children?: ReactNode }) => children ?? null,
+    },
   };
 });
 
-import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
+import { type BuilderResourceRow, DatasetPackageBuilderDialog, resolvePatchResources } from "./dataset-package-builder";
 
 function renderDialog(props: Parameters<typeof DatasetPackageBuilderDialog>[0]): string {
   const client = new QueryClient({
@@ -185,5 +193,359 @@ describe("DatasetPackageBuilderDialog layout", () => {
     expect(html).toContain("Resources &amp; combine");
     expect(html).toContain("Save package");
     assertSharedScrollableDialogLayout(html);
+  });
+
+  it("disables submit and shows the refusal reason next to the button when combination is refused", () => {
+    const refusedVersion: PackageVersionDetail = {
+      id: "ver-refused",
+      dataset_id: "ds-1",
+      version_number: 1,
+      original_filename: "olist.zip",
+      size_bytes: 2048,
+      sha256: "abc",
+      package_sha256: "abc",
+      descriptor_key: null,
+      row_count: 100,
+      column_names: ["order_id"],
+      created_by_user_id: "u-1",
+      created_at: "2026-12-10T10:00:00Z",
+      layout: "package",
+      resource_count: 2,
+      descriptor: null,
+      resources: [
+        {
+          id: "r-1",
+          name: "olist_orders_dataset",
+          path: "olist_orders_dataset.csv",
+          original_filename: "olist_orders_dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 800,
+          row_count: 100,
+          column_names: ["order_id"],
+          schema: null,
+          role: "primary",
+          key: null,
+          position: 0,
+          sha256: "aaa",
+          md5: null,
+        },
+        {
+          id: "r-2",
+          name: "olist_order_payments_dataset",
+          path: "olist_order_payments_dataset.csv",
+          original_filename: "olist_order_payments_dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 500,
+          row_count: 120,
+          column_names: ["order_id", "payment_type"],
+          schema: null,
+          role: "lookup",
+          key: "order_id",
+          position: 1,
+          sha256: "bbb",
+          md5: null,
+        },
+      ],
+      combine: {
+        status: "refused",
+        total_rows: null,
+        total_columns: null,
+        primary_resource: "olist_orders_dataset",
+        contributions: [],
+        refusals: [
+          {
+            reason: "lookup_key_not_unique",
+            resource: "olist_order_payments_dataset.csv",
+            column: "order_id",
+            columns: ["order_id"],
+            message: null,
+            details: null,
+          },
+        ],
+        approximate: false,
+      },
+    };
+
+    const html = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      datasetId: "ds-1",
+      datasetName: "Olist",
+      initialVersion: refusedVersion,
+    });
+
+    expect(html).toContain('data-slot="package-submit-refusal"');
+    expect(html).toContain("order_id repeats in olist_order_payments_dataset.csv, so the join would copy rows.");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Save package<\/button>/);
+  });
+
+  it("renders the Auto diagram with summary, full non-truncated names, chains, check Apply button, and aside reasons", () => {
+    const olistVersion: PackageVersionDetail = {
+      id: "ver-olist",
+      dataset_id: "ds-1",
+      version_number: 1,
+      original_filename: "olist.zip",
+      size_bytes: 4096,
+      sha256: "abc",
+      package_sha256: "abc",
+      descriptor_key: null,
+      row_count: 112650,
+      column_names: ["order_id", "product_id", "customer_id"],
+      created_by_user_id: "u-1",
+      created_at: "2026-12-10T10:00:00Z",
+      layout: "package",
+      resource_count: 5,
+      descriptor: null,
+      resources: [
+        {
+          id: "r-items",
+          name: "olist_order_items_dataset",
+          path: "olist_order_items_dataset.csv",
+          original_filename: "olist_order_items_dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 1000,
+          row_count: 112650,
+          column_names: ["order_id", "product_id", "price"],
+          schema: null,
+          role: "primary",
+          key: null,
+          position: 0,
+          sha256: "a",
+          md5: null,
+        },
+        {
+          id: "r-orders",
+          name: "olist_orders_dataset",
+          path: "olist_orders_dataset.csv",
+          original_filename: "olist_orders_dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 900,
+          row_count: 99441,
+          column_names: ["order_id", "customer_id"],
+          schema: null,
+          role: "lookup",
+          key: "order_id",
+          position: 1,
+          sha256: "b",
+          md5: null,
+        },
+        {
+          id: "r-customers",
+          name: "olist_customers_dataset",
+          path: "olist_customers_dataset.csv",
+          original_filename: "olist_customers_dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 700,
+          row_count: 99441,
+          column_names: ["customer_id", "customer_city"],
+          schema: null,
+          role: "lookup",
+          key: "customer_id",
+          position: 2,
+          sha256: "c",
+          md5: null,
+        },
+        {
+          id: "r-reviews",
+          name: "olist_order_reviews_dataset",
+          path: "olist_order_reviews_dataset.csv",
+          original_filename: "olist_order_reviews_dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 600,
+          row_count: 99224,
+          column_names: ["order_id", "review_score"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 3,
+          sha256: "d",
+          md5: null,
+        },
+        {
+          id: "r-payments",
+          name: "olist_order_payments_dataset",
+          path: "olist_order_payments_dataset.csv",
+          original_filename: "olist_order_payments_dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 500,
+          row_count: 103886,
+          column_names: ["order_id", "payment_type"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 4,
+          sha256: "e",
+          md5: null,
+        },
+      ],
+      combine: {
+        status: "ok",
+        total_rows: 112650,
+        total_columns: 34,
+        primary_resource: "olist_order_items_dataset",
+        contributions: [],
+        refusals: [],
+        approximate: false,
+      },
+    };
+
+    const suggestion: PackageRelationSuggestion = {
+      primary: "olist_order_items_dataset",
+      resources: [
+        {
+          name: "olist_order_items_dataset",
+          role: "primary",
+          key: null,
+          via: null,
+          cardinality: null,
+          coverage: null,
+          unique_on_lookup: null,
+          confidence: "high",
+          reason: null,
+        },
+        {
+          name: "olist_orders_dataset",
+          role: "lookup",
+          key: "order_id",
+          via: "olist_order_items_dataset",
+          cardinality: "many_to_one",
+          coverage: 1,
+          unique_on_lookup: true,
+          confidence: "high",
+          reason: null,
+        },
+        {
+          name: "olist_customers_dataset",
+          role: "lookup",
+          key: "customer_id",
+          via: "olist_orders_dataset",
+          cardinality: "many_to_one",
+          coverage: 1,
+          unique_on_lookup: true,
+          confidence: "high",
+          reason: null,
+        },
+        {
+          name: "olist_order_reviews_dataset",
+          role: "lookup",
+          key: "order_id",
+          via: "olist_order_items_dataset",
+          cardinality: "many_to_one",
+          coverage: 0.72,
+          unique_on_lookup: true,
+          confidence: "check",
+          reason: "low_coverage",
+        },
+        {
+          name: "olist_order_payments_dataset",
+          role: "aside",
+          key: "order_id",
+          via: "olist_order_items_dataset",
+          cardinality: "one_to_many",
+          coverage: 1,
+          unique_on_lookup: false,
+          confidence: "none",
+          reason: "one order has many payments",
+        },
+      ],
+      stacks: [],
+      sampled: false,
+    };
+
+    const html = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      datasetId: "ds-1",
+      datasetName: "Olist",
+      initialVersion: olistVersion,
+      initialSuggestion: suggestion,
+    });
+
+    expect(html).toContain("Detected 2 relationships · combined table: 112,650 rows × 34 columns");
+    expect(html).toContain("order_id · many → 1 · 100% match");
+    expect(html).toContain("customer_id · many → 1 · 100% match");
+    expect(html).toContain("order_id · many → 1 · 72% match");
+    expect(html).toContain("Apply");
+    expect(html).toContain("Kept, not joined");
+    expect(html).toContain("one order has many payments");
+    expect(html).toContain("Customize");
+    // Relation cards wrap full names with break-words instead of truncating to "oli…".
+    expect(html).toContain("olist_order_items_dataset");
+    expect(html).not.toMatch(/class="[^"]*truncate[^"]*">olist_order_items_dataset/);
+    expect(html).not.toContain('data-slot="package-submit-refusal"');
+  });
+
+  it("orders lookup positions topologically in PATCH payloads so chained lookups follow their providers", () => {
+    const draftRows: BuilderResourceRow[] = [
+      {
+        id: "cust",
+        name: "olist_customers_dataset",
+        filename: "olist_customers_dataset.csv",
+        format: "csv",
+        bytes: 100,
+        row_count: 10,
+        column_names: ["customer_id", "city"],
+        isTabular: true,
+        approximate: false,
+        role: "lookup",
+        key: "customer_id",
+      },
+      {
+        id: "items",
+        name: "olist_order_items_dataset",
+        filename: "olist_order_items_dataset.csv",
+        format: "csv",
+        bytes: 300,
+        row_count: 30,
+        column_names: ["order_id", "price"],
+        isTabular: true,
+        approximate: false,
+        role: "primary",
+        key: null,
+      },
+      {
+        id: "orders",
+        name: "olist_orders_dataset",
+        filename: "olist_orders_dataset.csv",
+        format: "csv",
+        bytes: 200,
+        row_count: 20,
+        column_names: ["order_id", "customer_id"],
+        isTabular: true,
+        approximate: false,
+        role: "lookup",
+        key: "order_id",
+      },
+      {
+        id: "payments",
+        name: "olist_order_payments_dataset",
+        filename: "olist_order_payments_dataset.csv",
+        format: "csv",
+        bytes: 150,
+        row_count: 25,
+        column_names: ["order_id", "payment_type"],
+        isTabular: true,
+        approximate: false,
+        role: "aside",
+        key: null,
+      },
+    ];
+
+    const patched = resolvePatchResources(draftRows, null);
+    expect(patched).toEqual([
+      { name: "olist_order_items_dataset", role: "primary", key: null, position: 0 },
+      { name: "olist_orders_dataset", role: "lookup", key: "order_id", position: 1 },
+      { name: "olist_customers_dataset", role: "lookup", key: "customer_id", position: 2 },
+      { name: "olist_order_payments_dataset", role: "aside", key: null, position: 3 },
+    ]);
   });
 });

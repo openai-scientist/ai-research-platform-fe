@@ -9,9 +9,11 @@ import {
   type PackageDescriptor,
   type PackageExportFormat,
   type PackageLayout,
+  type PackageRelationSuggestion,
   type PackageResource,
   type PackageVersionDetail,
   type PatchPackageRequest,
+  parsePackageRelationSuggestion,
   parsePackageVersionDetail,
   parseResourcePreviewData,
   type ResourcePreviewData,
@@ -131,6 +133,7 @@ export interface CreateDatasetRequest {
 }
 
 export type PackageVersionDetailResponse = ApiResult<PackageVersionDetail>;
+export type PackageRelationSuggestionResponse = ApiResult<PackageRelationSuggestion>;
 export type ResourcePreviewResponse = ApiResult<ResourcePreviewData>;
 
 export interface UpdateDatasetRequest {
@@ -423,6 +426,22 @@ export const fetchDatasets = {
     });
     const parsed = parsePackageVersionDetail(response.data.data);
     if (!parsed) throw new Error("Unexpected Data Package version response from server.");
+    return { ...response.data, data: parsed };
+  },
+  /** Loads auto-detected relation suggestions (primary, lookups, chains, stacks, aside reasons) for a package version. */
+  suggestRelations: async (
+    projectId: string,
+    datasetId: string,
+    versionId: string,
+    signal?: AbortSignal,
+  ): Promise<PackageRelationSuggestionResponse> => {
+    const response = await apiService.get<ApiResult<unknown>>(
+      `${versionPath(projectId, datasetId, versionId)}/relations/suggest`,
+      undefined,
+      { signal },
+    );
+    const parsed = parsePackageRelationSuggestion(response.data.data);
+    if (!parsed) throw new Error("Unexpected relation suggestion response from server.");
     return { ...response.data, data: parsed };
   },
   /** Loads a masked preview grid for one resource inside a package version (`limit` 1–500). */

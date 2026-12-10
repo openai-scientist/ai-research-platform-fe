@@ -5,6 +5,9 @@ import { ApiError } from "@/types/api";
 export const PACKAGE_RESOURCE_ROLES = ["primary", "stack", "lookup", "aside"] as const;
 export type PackageResourceRole = (typeof PACKAGE_RESOURCE_ROLES)[number];
 
+export const PACKAGE_RELATION_CONFIDENCES = ["high", "check", "none"] as const;
+export type PackageRelationConfidence = (typeof PACKAGE_RELATION_CONFIDENCES)[number];
+
 export const PACKAGE_LAYOUTS = ["file", "package"] as const;
 export type PackageLayout = (typeof PACKAGE_LAYOUTS)[number];
 
@@ -553,7 +556,67 @@ export interface PatchPackageResourceInput {
   name: string;
   role: PackageResourceRole;
   key?: string | null;
+  position?: number;
 }
+
+export const suggestedRelationResourceSchema = z
+  .object({
+    name: z.string().min(1),
+    role: packageResourceRoleSchema.optional(),
+    key: z.string().nullable().optional(),
+    via: z.string().nullable().optional(),
+    cardinality: z.string().nullable().optional(),
+    coverage: z.number().nullable().optional(),
+    unique_on_lookup: z.boolean().nullable().optional(),
+    confidence: z.enum(PACKAGE_RELATION_CONFIDENCES).optional(),
+    reason: z.string().nullable().optional(),
+  })
+  .passthrough()
+  .transform((raw) => ({
+    name: raw.name,
+    role: raw.role ?? ("aside" as PackageResourceRole),
+    key: raw.key?.trim() ? raw.key.trim() : null,
+    via: raw.via?.trim() ? raw.via.trim() : null,
+    cardinality: raw.cardinality?.trim() ? raw.cardinality.trim() : null,
+    coverage: typeof raw.coverage === "number" && Number.isFinite(raw.coverage) ? raw.coverage : null,
+    unique_on_lookup: typeof raw.unique_on_lookup === "boolean" ? raw.unique_on_lookup : null,
+    confidence: raw.confidence ?? ("none" as PackageRelationConfidence),
+    reason: raw.reason?.trim() ? raw.reason.trim() : null,
+  }));
+
+export type SuggestedRelationResource = z.output<typeof suggestedRelationResourceSchema>;
+
+const suggestedStackEntrySchema = z.union([
+  z.string().min(1),
+  z
+    .object({
+      name: z.string().min(1).optional(),
+      resource: z.string().min(1).optional(),
+    })
+    .passthrough()
+    .transform((item) => item.name ?? item.resource ?? ""),
+]);
+
+/**
+ * Matches `GET /versions/{version_id}/relations/suggest`:
+ * `{primary, resources: [{name, role, key, via, cardinality, coverage, unique_on_lookup, confidence, reason}], stacks, sampled}`.
+ */
+export const packageRelationSuggestionSchema = z
+  .object({
+    primary: z.string().nullable().optional(),
+    resources: z.array(suggestedRelationResourceSchema).nullable().optional(),
+    stacks: z.array(suggestedStackEntrySchema).nullable().optional(),
+    sampled: z.boolean().nullable().optional(),
+  })
+  .passthrough()
+  .transform((raw) => ({
+    primary: raw.primary?.trim() ? raw.primary.trim() : null,
+    resources: raw.resources ?? [],
+    stacks: (raw.stacks ?? []).map((item) => item.trim()).filter(Boolean),
+    sampled: Boolean(raw.sampled),
+  }));
+
+export type PackageRelationSuggestion = z.output<typeof packageRelationSuggestionSchema>;
 
 export interface PackageMetadataFormState {
   title: string;
@@ -826,6 +889,12 @@ export function parseResourcePreviewData(raw: unknown): ResourcePreviewData | nu
   return parsed.success ? parsed.data : null;
 }
 
+/** Parses a `GET .../versions/{vid}/relations/suggest` payload defensively with Zod. */
+export function parsePackageRelationSuggestion(raw: unknown): PackageRelationSuggestion | null {
+  const parsed = packageRelationSuggestionSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
 /** Converts a Frictionless descriptor into editable metadata form fields. */
 export function metadataFormFromDescriptor(descriptor: PackageDescriptor | null | undefined): PackageMetadataFormState {
   if (!descriptor) return { ...EMPTY_PACKAGE_METADATA };
@@ -944,6 +1013,8 @@ export function validatePackageRoles(resources: readonly RoleValidationResource[
 
   const primary = primaries.length === 1 ? primaries[0] : null;
   const primaryCols = primary?.column_names ?? [];
+  const availableCols = new Set<string>(primaryCols);
+  const lookupsToValidate: RoleValidationResource[] = [];
 
   for (const item of resources) {
     if (item.role !== "aside" && item.format && !isTabularFormat(item.format)) {
@@ -963,17 +1034,41 @@ export function validatePackageRoles(resources: readonly RoleValidationResource[
           resource: item.name,
           message: `Select a join key for lookup table ${item.name}.`,
         });
-      } else if (primaryCols.length > 0 && (item.column_names?.length ?? 0) > 0) {
-        const lookupCols = item.column_names ?? [];
-        if (!primaryCols.includes(key) || !lookupCols.includes(key)) {
-          issues.push({
-            code: "LOOKUP_KEY_MISSING",
-            resource: item.name,
-            message: `${key} is not present in both ${primary?.name ?? "the primary table"} and ${item.name}.`,
-          });
-        }
+      } else {
+        lookupsToValidate.push(item);
       }
     }
+  }
+
+  // Resolve lookups iteratively so chained lookups (key provided by an earlier lookup) are accepted.
+  const pendingLookups = [...lookupsToValidate];
+  let progressed = true;
+  while (progressed && pendingLookups.length > 0) {
+    progressed = false;
+    for (let i = pendingLookups.length - 1; i >= 0; i--) {
+      const item = pendingLookups[i];
+      const key = item.key?.trim() ?? "";
+      const lookupCols = item.column_names ?? [];
+      if (primaryCols.length === 0 || lookupCols.length === 0) {
+        pendingLookups.splice(i, 1);
+        progressed = true;
+        continue;
+      }
+      if (availableCols.has(key) && lookupCols.includes(key)) {
+        for (const col of lookupCols) availableCols.add(col);
+        pendingLookups.splice(i, 1);
+        progressed = true;
+      }
+    }
+  }
+
+  for (const item of pendingLookups) {
+    const key = item.key?.trim() ?? "";
+    issues.push({
+      code: "LOOKUP_KEY_MISSING",
+      resource: item.name,
+      message: `${key} is not present in both ${primary?.name ?? "the primary table"} and ${item.name}.`,
+    });
   }
 
   return { valid: issues.length === 0, issues };
@@ -1131,6 +1226,9 @@ export function buildLocalCombinePreview(resources: readonly DraftCombineResourc
     });
   }
 
+  // Process stacks and asides first, then resolve lookups in topological dependency order (supporting chains).
+  const lookupItems: DraftCombineResource[] = [];
+
   for (const item of resources) {
     if (item.name === primary.name) continue;
 
@@ -1183,88 +1281,132 @@ export function buildLocalCombinePreview(resources: readonly DraftCombineResourc
     }
 
     if (item.role === "lookup") {
-      const key = item.key?.trim() ?? "";
-      const primaryKeyIdx = key ? primary.column_names.indexOf(key) : -1;
-      const lookupKeyIdx = key ? item.column_names.indexOf(key) : -1;
+      lookupItems.push(item);
+    }
+  }
 
-      if (
-        !key ||
-        (primary.column_names.length > 0 && primaryKeyIdx === -1) ||
-        (item.column_names.length > 0 && lookupKeyIdx === -1)
-      ) {
+  // Order lookups so providers whose columns satisfy a downstream lookup's key run first.
+  const orderedLookups: DraftCombineResource[] = [];
+  const remainingLookups = [...lookupItems];
+  const simulatedColumns = new Set<string>(primary.column_names);
+  let orderedProgress = true;
+  while (orderedProgress && remainingLookups.length > 0) {
+    orderedProgress = false;
+    for (let i = 0; i < remainingLookups.length; i++) {
+      const candidate = remainingLookups[i];
+      const key = candidate.key?.trim() ?? "";
+      if (key && simulatedColumns.has(key) && candidate.column_names.includes(key)) {
+        orderedLookups.push(candidate);
+        for (const col of candidate.column_names) simulatedColumns.add(col);
+        remainingLookups.splice(i, 1);
+        orderedProgress = true;
+        break;
+      }
+    }
+  }
+  for (const leftover of remainingLookups) orderedLookups.push(leftover);
+
+  // Track provider sample values per column so direct and chained lookups can estimate match coverage.
+  const columnProviderRows = new Map<string, { values: string[] }>();
+  if (primary.sample_rows) {
+    for (let colIdx = 0; colIdx < primary.column_names.length; colIdx++) {
+      const colName = primary.column_names[colIdx];
+      columnProviderRows.set(colName, {
+        values: primary.sample_rows.map((row) => (row[colIdx] ?? "").trim()),
+      });
+    }
+  }
+
+  for (const item of orderedLookups) {
+    const key = item.key?.trim() ?? "";
+    const keyAvailableInCombined = Boolean(key && combinedColumns.has(key));
+    const lookupKeyIdx = key ? item.column_names.indexOf(key) : -1;
+
+    if (
+      !key ||
+      (primary.column_names.length > 0 && !keyAvailableInCombined) ||
+      (item.column_names.length > 0 && lookupKeyIdx === -1)
+    ) {
+      refusals.push({
+        reason: "lookup_key_missing",
+        resource: item.filename,
+        column: key || null,
+        columns: key ? [key] : [],
+        message: null,
+        details: null,
+      });
+    }
+
+    if (item.column_names.length > 0 && combinedColumns.size > 0) {
+      const clashes = item.column_names.filter((col) => col !== key && combinedColumns.has(col));
+      if (clashes.length > 0) {
         refusals.push({
-          reason: "lookup_key_missing",
+          reason: "column_clash",
           resource: item.filename,
-          column: key || null,
-          columns: key ? [key] : [],
+          column: clashes[0],
+          columns: clashes.slice(0, 5),
           message: null,
           details: null,
         });
       }
-
-      if (item.column_names.length > 0 && combinedColumns.size > 0) {
-        const clashes = item.column_names.filter((col) => col !== key && combinedColumns.has(col));
-        if (clashes.length > 0) {
-          refusals.push({
-            reason: "column_clash",
-            resource: item.filename,
-            column: clashes[0],
-            columns: clashes.slice(0, 5),
-            message: null,
-            details: null,
-          });
-        }
-      }
-
-      let matchedRows: number | null = null;
-      let missedRows: number | null = null;
-      if (key && lookupKeyIdx >= 0 && item.sample_rows) {
-        const lookupKeys = new Set<string>();
-        let duplicateFound = false;
-        for (const row of item.sample_rows) {
-          const val = (row[lookupKeyIdx] ?? "").trim();
-          if (!val) continue;
-          if (lookupKeys.has(val)) {
-            duplicateFound = true;
-            break;
-          }
-          lookupKeys.add(val);
-        }
-        if (duplicateFound) {
-          refusals.push({
-            reason: "lookup_key_not_unique",
-            resource: item.filename,
-            column: key,
-            columns: [key],
-            message: null,
-            details: null,
-          });
-        }
-        if (primaryKeyIdx >= 0 && primary.sample_rows) {
-          matchedRows = 0;
-          missedRows = 0;
-          for (const row of primary.sample_rows) {
-            const val = (row[primaryKeyIdx] ?? "").trim();
-            if (val && lookupKeys.has(val)) matchedRows += 1;
-            else missedRows += 1;
-          }
-        }
-      }
-
-      const addedCols = item.column_names.filter((col) => col !== key && !combinedColumns.has(col));
-      for (const col of addedCols) combinedColumns.add(col);
-
-      contributions.push({
-        resource: item.name,
-        role: "lookup",
-        rows_added: 0,
-        key: key || null,
-        matched_rows: matchedRows,
-        missed_rows: missedRows,
-        columns_added: addedCols.length,
-        columns_added_names: addedCols,
-      });
     }
+
+    let matchedRows: number | null = null;
+    let missedRows: number | null = null;
+    if (key && lookupKeyIdx >= 0 && item.sample_rows) {
+      const lookupKeys = new Set<string>();
+      let duplicateFound = false;
+      for (const row of item.sample_rows) {
+        const val = (row[lookupKeyIdx] ?? "").trim();
+        if (!val) continue;
+        if (lookupKeys.has(val)) {
+          duplicateFound = true;
+          break;
+        }
+        lookupKeys.add(val);
+      }
+      if (duplicateFound) {
+        refusals.push({
+          reason: "lookup_key_not_unique",
+          resource: item.filename,
+          column: key,
+          columns: [key],
+          message: null,
+          details: null,
+        });
+      }
+      const providerValues = columnProviderRows.get(key)?.values;
+      if (providerValues) {
+        matchedRows = 0;
+        missedRows = 0;
+        for (const val of providerValues) {
+          if (val && lookupKeys.has(val)) matchedRows += 1;
+          else missedRows += 1;
+        }
+      }
+      for (let colIdx = 0; colIdx < item.column_names.length; colIdx++) {
+        const colName = item.column_names[colIdx];
+        if (colName !== key && !columnProviderRows.has(colName)) {
+          columnProviderRows.set(colName, {
+            values: item.sample_rows.map((row) => (row[colIdx] ?? "").trim()),
+          });
+        }
+      }
+    }
+
+    const addedCols = item.column_names.filter((col) => col !== key && !combinedColumns.has(col));
+    for (const col of addedCols) combinedColumns.add(col);
+
+    contributions.push({
+      resource: item.name,
+      role: "lookup",
+      rows_added: 0,
+      key: key || null,
+      matched_rows: matchedRows,
+      missed_rows: missedRows,
+      columns_added: addedCols.length,
+      columns_added_names: addedCols,
+    });
   }
 
   return {
@@ -1276,4 +1418,1086 @@ export function buildLocalCombinePreview(resources: readonly DraftCombineResourc
     refusals,
     approximate: resources.some((item) => item.approximate),
   };
+}
+
+/** Normalizes a coverage ratio (0..1) or percentage (0..100) into an integer percentage 0..100. */
+export function normalizeCoveragePercent(coverage: number | null | undefined): number | null {
+  if (typeof coverage !== "number" || !Number.isFinite(coverage) || coverage < 0) return null;
+  const pct = coverage <= 1 ? coverage * 100 : coverage;
+  return Math.max(0, Math.min(100, Math.round(pct)));
+}
+
+/** Formats backend cardinality strings into a concise arrow notation (e.g. `"many → 1"`, `"1 → 1"`). */
+export function formatRelationCardinality(
+  cardinality: string | null | undefined,
+  uniqueOnLookup?: boolean | null,
+): string | null {
+  const raw = cardinality?.trim().toLowerCase();
+  if (raw) {
+    const compact = raw.replaceAll(/\s+/g, "").replaceAll("-", "_");
+    if (
+      compact === "many_to_one" ||
+      compact === "m:1" ||
+      compact === "*:1" ||
+      compact === "n:1" ||
+      compact === "many->1" ||
+      compact === "many→1"
+    ) {
+      return "many → 1";
+    }
+    if (compact === "one_to_one" || compact === "1:1" || compact === "1->1" || compact === "1→1") {
+      return "1 → 1";
+    }
+    if (
+      compact === "one_to_many" ||
+      compact === "1:m" ||
+      compact === "1:*" ||
+      compact === "1:n" ||
+      compact === "1->many" ||
+      compact === "1→many"
+    ) {
+      return "1 → many";
+    }
+    if (
+      compact === "many_to_many" ||
+      compact === "m:m" ||
+      compact === "*:*" ||
+      compact === "n:n" ||
+      compact === "many->many" ||
+      compact === "many→many"
+    ) {
+      return "many → many";
+    }
+    return cardinality ? cardinality.trim().replaceAll("->", "→") : null;
+  }
+  if (uniqueOnLookup === true) return "many → 1";
+  return null;
+}
+
+/** Formats a relation edge label like `"order_id · many → 1 · 100% match"`. */
+export function formatRelationEdgeLabel(input: {
+  key: string | null | undefined;
+  cardinality?: string | null;
+  coverage?: number | null;
+  unique_on_lookup?: boolean | null;
+}): string {
+  const key = input.key?.trim();
+  if (!key) return "key not selected";
+  const parts: string[] = [key];
+  const card = formatRelationCardinality(input.cardinality, input.unique_on_lookup);
+  if (card) parts.push(card);
+  const pct = normalizeCoveragePercent(input.coverage);
+  if (pct !== null) parts.push(`${pct}% match`);
+  return parts.join(" · ");
+}
+
+function humanizeColumnName(column: string): string {
+  return column.trim().replaceAll(/[_-]+/g, " ").replaceAll(/\s+/g, " ").trim();
+}
+
+function entityFromKeyColumn(key: string): string | null {
+  const lower = key.trim().toLowerCase();
+  if (!lower.endsWith("_id") || lower.length <= 3) return null;
+  const stem = lower.slice(0, -3).replaceAll(/[_-]+/g, " ").trim();
+  return stem || null;
+}
+
+function tableNounFromResourceName(name: string, entity?: string | null): string {
+  let clean = name
+    .trim()
+    .toLowerCase()
+    .replace(/\.[^.]+$/, "")
+    .replace(/^(?:olist|data|tbl|table)_+/, "")
+    .replace(/_+(?:dataset|table|data|file)$/, "");
+  if (entity) {
+    const entityPrefix = `${entity.replaceAll(/\s+/g, "_")}_`;
+    if (clean.startsWith(entityPrefix) && clean.length > entityPrefix.length) {
+      clean = clean.slice(entityPrefix.length);
+    }
+  }
+  return clean.replaceAll(/[_-]+/g, " ").trim() || name;
+}
+
+export interface AsideReasonContext {
+  resourceName: string;
+  format?: string;
+  key?: string | null;
+  cardinality?: string | null;
+  coverage?: number | null;
+  unique_on_lookup?: boolean | null;
+}
+
+/**
+ * Converts a suggestion reason (plain words or snake_case code) into concise plain English
+ * for the "Kept, not joined" aside list (e.g. `"one order has many payments"`, `"zip prefix repeats"`).
+ */
+export function formatAsideReason(reason: string | null | undefined, context: AsideReasonContext): string {
+  const trimmed = reason?.trim() ?? "";
+  // Preserve backend plain-English wording directly when it already contains spaces.
+  if (trimmed && /\s/.test(trimmed)) {
+    return trimmed;
+  }
+
+  const code = trimmed.toLowerCase();
+  const key = context.key?.trim() || null;
+  const entity = key ? entityFromKeyColumn(key) : null;
+  const noun = tableNounFromResourceName(context.resourceName, entity);
+  const card = formatRelationCardinality(context.cardinality, context.unique_on_lookup);
+  const pct = normalizeCoveragePercent(context.coverage);
+
+  if (code === "one_to_many" || (code === "lookup_key_not_unique" && card === "1 → many")) {
+    if (entity) return `one ${entity} has many ${noun}`;
+    return key ? `${humanizeColumnName(key)} repeats` : "multiple rows match each primary row";
+  }
+
+  if (
+    code === "lookup_key_not_unique" ||
+    code === "key_not_unique" ||
+    code === "duplicate_key" ||
+    code === "non_unique_key" ||
+    code === "many_to_many"
+  ) {
+    if (entity && card === "1 → many") return `one ${entity} has many ${noun}`;
+    if (key) return `${humanizeColumnName(key)} repeats`;
+    return "join key repeats";
+  }
+
+  if (code === "no_shared_key" || code === "no_shared_columns" || code === "no_key_match" || code === "no_match") {
+    return "no shared key column";
+  }
+
+  if (code === "low_coverage" || code === "low_overlap" || code === "few_matches") {
+    return pct !== null ? `only ${pct}% of rows match` : "too few matching rows";
+  }
+
+  if (code === "column_clash") {
+    return "shares non-key columns with another table";
+  }
+
+  if (code === "non_tabular" || (context.format && !isTabularFormat(context.format))) {
+    return "not a tabular file";
+  }
+
+  if (code === "stack_columns_differ") {
+    return "columns differ from primary table";
+  }
+
+  if (code === "stack_types_differ") {
+    return "column types differ from primary table";
+  }
+
+  if (code === "empty_table" || code === "no_rows") {
+    return "table has no rows";
+  }
+
+  if (code) {
+    return code.replaceAll("_", " ");
+  }
+
+  if (context.unique_on_lookup === false) {
+    if (entity && card === "1 → many") return `one ${entity} has many ${noun}`;
+    if (key) return `${humanizeColumnName(key)} repeats`;
+    return "join key repeats";
+  }
+
+  return "kept with package";
+}
+
+export interface JoinKeyOption {
+  key: string;
+  via: string;
+  chained: boolean;
+}
+
+/**
+ * Lists candidate join key columns for a target resource:
+ * columns shared with Primary first, followed by columns shared with other active lookups (for chains).
+ */
+export function availableJoinKeysForResource(
+  resources: readonly { name: string; role: PackageResourceRole; column_names: readonly string[] }[],
+  targetName: string,
+): JoinKeyOption[] {
+  const target = resources.find((item) => item.name === targetName);
+  if (!target || target.column_names.length === 0) return [];
+  const targetCols = new Set(target.column_names);
+  const seen = new Set<string>();
+  const options: JoinKeyOption[] = [];
+
+  const primary = resources.find((item) => item.role === "primary" && item.name !== targetName);
+  if (primary) {
+    for (const col of primary.column_names) {
+      if (targetCols.has(col) && !seen.has(col)) {
+        seen.add(col);
+        options.push({ key: col, via: primary.name, chained: false });
+      }
+    }
+  }
+
+  for (const item of resources) {
+    if (item.name === targetName || item.role !== "lookup") continue;
+    for (const col of item.column_names) {
+      if (targetCols.has(col) && !seen.has(col)) {
+        seen.add(col);
+        options.push({ key: col, via: item.name, chained: true });
+      }
+    }
+  }
+
+  return options;
+}
+
+export interface EditableRoleResource {
+  id: string;
+  name: string;
+  role: PackageResourceRole;
+  key: string | null;
+  column_names: readonly string[];
+}
+
+/**
+ * Updates one resource's role while enforcing the single-primary invariant:
+ * choosing `primary` on a second file automatically turns the previous primary into `aside`.
+ */
+export function applySinglePrimaryRole<T extends EditableRoleResource>(
+  rows: readonly T[],
+  targetId: string,
+  nextRole: PackageResourceRole,
+  preferredKey?: string | null,
+): T[] {
+  const target = rows.find((item) => item.id === targetId);
+  if (!target) return [...rows];
+
+  if (nextRole === "primary") {
+    const nextRows = rows.map((item) => {
+      if (item.id === targetId) {
+        return { ...item, role: "primary" as const, key: null };
+      }
+      if (item.role === "primary") {
+        return { ...item, role: "aside" as const, key: null };
+      }
+      return item;
+    });
+    // Re-check lookup keys against the new primary/lookup set so valid keys stay and stale keys re-pick if possible.
+    return nextRows.map((item) => {
+      if (item.role !== "lookup") return item;
+      const options = availableJoinKeysForResource(nextRows, item.name);
+      if (item.key && options.some((opt) => opt.key === item.key)) return item;
+      return { ...item, key: options[0]?.key ?? item.key };
+    });
+  }
+
+  if (nextRole !== "lookup") {
+    return rows.map((item) => (item.id === targetId ? { ...item, role: nextRole, key: null } : item));
+  }
+
+  const options = availableJoinKeysForResource(rows, target.name);
+  const chosenKey =
+    (preferredKey?.trim() || null) ??
+    (target.key && options.some((opt) => opt.key === target.key) ? target.key : (options[0]?.key ?? null));
+
+  return rows.map((item) => (item.id === targetId ? { ...item, role: "lookup" as const, key: chosenKey } : item));
+}
+
+/**
+ * Returns the plain-English reason why "Create package" / "Save package" must be disabled,
+ * or `null` when the package can be submitted.
+ */
+export function getPackageSubmitBlockReason(
+  combineReport: CombineReport | null | undefined,
+  roleValidation: RoleValidationResult,
+): string | null {
+  if (combineReport && (combineReport.status === "refused" || combineReport.refusals.length > 0)) {
+    const firstRefusal = combineReport.refusals[0];
+    return firstRefusal
+      ? formatCombineRefusal(firstRefusal)
+      : "These files cannot be combined with the current roles or join keys.";
+  }
+  if (!roleValidation.valid) {
+    return roleValidation.issues[0]?.message ?? "Fix the resource roles before continuing.";
+  }
+  return null;
+}
+
+export interface RelationDiagramResourceInput {
+  id?: string;
+  name: string;
+  filename?: string;
+  format: string;
+  role: PackageResourceRole;
+  key: string | null;
+  row_count: number | null;
+  column_names: readonly string[];
+  position?: number;
+  approximate?: boolean;
+}
+
+export interface RelationDiagramNode {
+  id: string;
+  name: string;
+  filename: string;
+  format: string;
+  role: PackageResourceRole;
+  key: string | null;
+  row_count: number | null;
+  column_names: readonly string[];
+  approximate: boolean;
+  isTabular: boolean;
+}
+
+export interface RelationLookupBranch {
+  node: RelationDiagramNode;
+  via: string;
+  key: string | null;
+  cardinality: string | null;
+  coverage: number | null;
+  unique_on_lookup: boolean | null;
+  edgeLabel: string;
+  confidence: PackageRelationConfidence;
+  /** True when the resource is currently Aside, but backend/local suggest recommends joining with `confidence: "check"`. */
+  suggested: boolean;
+  reason: string | null;
+  children: RelationLookupBranch[];
+}
+
+export interface RelationStackItem {
+  node: RelationDiagramNode;
+  confidence: PackageRelationConfidence;
+  suggested: boolean;
+  reason: string | null;
+}
+
+export interface RelationAsideItem {
+  node: RelationDiagramNode;
+  reason: string;
+  suggestedKey: string | null;
+}
+
+export interface RelationDiagramModel {
+  primary: RelationDiagramNode | null;
+  stacks: RelationStackItem[];
+  branches: RelationLookupBranch[];
+  asides: RelationAsideItem[];
+  relationshipCount: number;
+  checkSuggestionCount: number;
+  sampled: boolean;
+  /** Topological order of active lookup names (providers before chained dependents) for PATCH `position`. */
+  lookupOrder: string[];
+}
+
+function toDiagramNode(item: RelationDiagramResourceInput): RelationDiagramNode {
+  return {
+    id: item.id ?? item.name,
+    name: item.name,
+    filename: item.filename ?? item.name,
+    format: item.format,
+    role: item.role,
+    key: item.key,
+    row_count: item.row_count,
+    column_names: item.column_names,
+    approximate: Boolean(item.approximate),
+    isTabular: isTabularFormat(item.format),
+  };
+}
+
+function coverageFromContribution(contribution: CombineContribution | undefined): number | null {
+  if (!contribution || contribution.matched_rows === null || contribution.missed_rows === null) return null;
+  const total = contribution.matched_rows + contribution.missed_rows;
+  if (total <= 0) return null;
+  return normalizeCoveragePercent(contribution.matched_rows / total);
+}
+
+/**
+ * Builds the diagram model from current package resources, an optional `/relations/suggest` payload,
+ * and an optional combine report. Resolves chained lookups onto the card providing their key,
+ * stacks beneath primary, check-level dashed suggestions, and plain-English aside reasons.
+ */
+export function buildRelationDiagramModel(
+  resources: readonly RelationDiagramResourceInput[],
+  suggestion?: PackageRelationSuggestion | null,
+  combineReport?: CombineReport | null,
+): RelationDiagramModel {
+  const nodes = resources.map(toDiagramNode);
+  const suggestionByName = new Map<string, SuggestedRelationResource>();
+  if (suggestion) {
+    for (const item of suggestion.resources) {
+      suggestionByName.set(item.name, item);
+    }
+  }
+  const suggestedStackNames = new Set(suggestion?.stacks ?? []);
+  const contributionByName = new Map<string, CombineContribution>();
+  if (combineReport) {
+    for (const item of combineReport.contributions) {
+      contributionByName.set(item.resource, item);
+    }
+  }
+
+  const primary = nodes.find((item) => item.role === "primary") ?? null;
+  const primaryMatchesSuggestion = Boolean(primary && (!suggestion?.primary || suggestion.primary === primary.name));
+
+  // Stacks: active `stack` resources + check-level stack suggestions (when primary matches).
+  const stacks: RelationStackItem[] = [];
+  const checkStackNames = new Set<string>();
+  for (const node of nodes) {
+    if (node.role === "stack") {
+      const sug = suggestionByName.get(node.name);
+      stacks.push({
+        node,
+        confidence: sug?.confidence ?? "high",
+        suggested: false,
+        reason: sug?.reason ?? null,
+      });
+    } else if (node.role === "aside" && primaryMatchesSuggestion) {
+      const sug = suggestionByName.get(node.name);
+      const isCheckStack =
+        (sug?.role === "stack" && sug.confidence === "check") ||
+        (suggestedStackNames.has(node.name) && sug?.confidence === "check");
+      if (isCheckStack) {
+        checkStackNames.add(node.name);
+        stacks.push({
+          node,
+          confidence: "check",
+          suggested: true,
+          reason: sug?.reason ?? null,
+        });
+      }
+    }
+  }
+
+  // Collect active lookups and check-level lookup suggestions.
+  interface RawBranch {
+    node: RelationDiagramNode;
+    key: string | null;
+    via: string;
+    cardinality: string | null;
+    coverage: number | null;
+    unique_on_lookup: boolean | null;
+    edgeLabel: string;
+    confidence: PackageRelationConfidence;
+    suggested: boolean;
+    reason: string | null;
+    orderHint: number;
+  }
+
+  const rawBranches: RawBranch[] = [];
+  const checkLookupNames = new Set<string>();
+  const activeLookupNodes = nodes.filter((node) => node.role === "lookup");
+
+  for (let idx = 0; idx < nodes.length; idx++) {
+    const node = nodes[idx];
+    const sug = suggestionByName.get(node.name);
+    const contrib = contributionByName.get(node.name);
+
+    if (node.role === "lookup") {
+      const key = node.key?.trim() || null;
+      const sameKeyAsSuggestion = Boolean(sug?.key && key && sug.key === key && primaryMatchesSuggestion);
+      const coverage = sameKeyAsSuggestion
+        ? (normalizeCoveragePercent(sug?.coverage) ?? coverageFromContribution(contrib))
+        : coverageFromContribution(contrib);
+      const cardinality = formatRelationCardinality(
+        sameKeyAsSuggestion ? sug?.cardinality : null,
+        sameKeyAsSuggestion ? sug?.unique_on_lookup : true,
+      );
+      const via = (sameKeyAsSuggestion ? sug?.via : null) ?? "";
+      rawBranches.push({
+        node,
+        key,
+        via,
+        cardinality,
+        coverage,
+        unique_on_lookup: sameKeyAsSuggestion ? (sug?.unique_on_lookup ?? null) : null,
+        edgeLabel: formatRelationEdgeLabel({
+          key,
+          cardinality,
+          coverage,
+          unique_on_lookup: sameKeyAsSuggestion ? sug?.unique_on_lookup : true,
+        }),
+        confidence: sameKeyAsSuggestion ? (sug?.confidence ?? "high") : "high",
+        suggested: false,
+        reason: sameKeyAsSuggestion ? (sug?.reason ?? null) : null,
+        orderHint: resources[idx]?.position ?? idx,
+      });
+    } else if (
+      node.role === "aside" &&
+      primaryMatchesSuggestion &&
+      sug?.role === "lookup" &&
+      sug.confidence === "check"
+    ) {
+      checkLookupNames.add(node.name);
+      const coverage = normalizeCoveragePercent(sug.coverage);
+      const cardinality = formatRelationCardinality(sug.cardinality, sug.unique_on_lookup);
+      rawBranches.push({
+        node,
+        key: sug.key,
+        via: sug.via ?? "",
+        cardinality,
+        coverage,
+        unique_on_lookup: sug.unique_on_lookup,
+        edgeLabel: formatRelationEdgeLabel({
+          key: sug.key,
+          cardinality,
+          coverage,
+          unique_on_lookup: sug.unique_on_lookup,
+        }),
+        confidence: "check",
+        suggested: true,
+        reason: sug.reason
+          ? formatAsideReason(sug.reason, {
+              resourceName: node.name,
+              format: node.format,
+              key: sug.key,
+              cardinality: sug.cardinality,
+              coverage: sug.coverage,
+              unique_on_lookup: sug.unique_on_lookup,
+            })
+          : null,
+        orderHint: 10_000 + idx,
+      });
+    }
+  }
+
+  // Resolve `via` (parent card providing each lookup's key) when not already specified by suggestion.
+  const branchNameSet = new Set(rawBranches.map((item) => item.node.name));
+  const primaryName = primary?.name ?? "";
+
+  for (const branch of rawBranches) {
+    const validExplicitVia =
+      branch.via && branch.via !== branch.node.name && (branch.via === primaryName || branchNameSet.has(branch.via));
+    if (validExplicitVia) continue;
+
+    if (!primary) {
+      branch.via = "";
+      continue;
+    }
+
+    if (branch.key && primary.column_names.includes(branch.key)) {
+      branch.via = primary.name;
+      continue;
+    }
+
+    // Look for an active lookup that provides `branch.key` (chained lookup).
+    const lookupKey = branch.key;
+    const provider = lookupKey
+      ? activeLookupNodes.find(
+          (candidate) => candidate.name !== branch.node.name && candidate.column_names.includes(lookupKey),
+        )
+      : undefined;
+    branch.via = provider?.name ?? primary.name;
+  }
+
+  // Build recursive tree anchored at `primary`, preventing cycles.
+  rawBranches.sort((a, b) => a.orderHint - b.orderHint);
+  const childrenByParent = new Map<string, RawBranch[]>();
+  for (const branch of rawBranches) {
+    const parentKey = branch.via || primaryName;
+    const list = childrenByParent.get(parentKey) ?? [];
+    list.push(branch);
+    childrenByParent.set(parentKey, list);
+  }
+
+  const visited = new Set<string>(primary ? [primary.name] : []);
+  const lookupOrder: string[] = [];
+
+  function buildChildren(parentName: string): RelationLookupBranch[] {
+    const direct = childrenByParent.get(parentName) ?? [];
+    const result: RelationLookupBranch[] = [];
+    for (const item of direct) {
+      if (visited.has(item.node.name)) continue;
+      visited.add(item.node.name);
+      if (!item.suggested) lookupOrder.push(item.node.name);
+      result.push({
+        node: item.node,
+        via: item.via || parentName,
+        key: item.key,
+        cardinality: item.cardinality,
+        coverage: item.coverage,
+        unique_on_lookup: item.unique_on_lookup,
+        edgeLabel: item.edgeLabel,
+        confidence: item.confidence,
+        suggested: item.suggested,
+        reason: item.reason,
+        children: buildChildren(item.node.name),
+      });
+    }
+    return result;
+  }
+
+  const branches = buildChildren(primaryName);
+
+  // Any remaining unattached branches (e.g., from a cycle or missing primary) attach at the root so nothing disappears.
+  for (const item of rawBranches) {
+    if (visited.has(item.node.name)) continue;
+    visited.add(item.node.name);
+    if (!item.suggested) lookupOrder.push(item.node.name);
+    branches.push({
+      node: item.node,
+      via: primaryName || item.via,
+      key: item.key,
+      cardinality: item.cardinality,
+      coverage: item.coverage,
+      unique_on_lookup: item.unique_on_lookup,
+      edgeLabel: item.edgeLabel,
+      confidence: item.confidence,
+      suggested: item.suggested,
+      reason: item.reason,
+      children: buildChildren(item.node.name),
+    });
+  }
+
+  // Quiet "Kept, not joined" aside list (excludes pending check-level suggestions already shown dashed on the diagram).
+  const asides: RelationAsideItem[] = [];
+  for (const node of nodes) {
+    if (node.role !== "aside") continue;
+    if (checkLookupNames.has(node.name) || checkStackNames.has(node.name)) continue;
+    const sug = primaryMatchesSuggestion ? suggestionByName.get(node.name) : undefined;
+    const reason = formatAsideReason(sug?.reason, {
+      resourceName: node.name,
+      format: node.format,
+      key: sug?.key ?? null,
+      cardinality: sug?.cardinality ?? null,
+      coverage: sug?.coverage ?? null,
+      unique_on_lookup: sug?.unique_on_lookup ?? null,
+    });
+    asides.push({
+      node,
+      reason,
+      suggestedKey: sug?.key ?? null,
+    });
+  }
+
+  const activeStacks = stacks.filter((item) => !item.suggested).length;
+  const checkSuggestions =
+    stacks.filter((item) => item.suggested).length + rawBranches.filter((item) => item.suggested).length;
+
+  return {
+    primary,
+    stacks,
+    branches,
+    asides,
+    relationshipCount: lookupOrder.length + activeStacks,
+    checkSuggestionCount: checkSuggestions,
+    sampled: Boolean(suggestion?.sampled),
+    lookupOrder,
+  };
+}
+
+/**
+ * Formats the one-line summary above the diagram:
+ * `"Detected 5 relationships · combined table: 112,650 rows × 34 columns"`.
+ */
+export function formatRelationSummary(
+  model: Pick<RelationDiagramModel, "relationshipCount">,
+  combineReport?: CombineReport | null,
+  options?: { customized?: boolean },
+): string {
+  const count = model.relationshipCount;
+  let relPart: string;
+  if (count === 0) {
+    relPart = options?.customized ? "No relationships configured" : "No relationships detected";
+  } else {
+    const prefix = options?.customized ? "" : "Detected ";
+    relPart = `${prefix}${count} ${count === 1 ? "relationship" : "relationships"}`;
+  }
+
+  if (combineReport && combineReport.status !== "refused" && combineReport.total_rows !== null) {
+    const prefix = combineReport.approximate ? "~" : "";
+    const rowWord = combineReport.total_rows === 1 ? "row" : "rows";
+    const rowPart = `${prefix}${combineReport.total_rows.toLocaleString("en-US")} ${rowWord}`;
+    const colPart =
+      combineReport.total_columns !== null
+        ? ` × ${combineReport.total_columns.toLocaleString("en-US")} ${combineReport.total_columns === 1 ? "column" : "columns"}`
+        : "";
+    return `${relPart} · combined table: ${rowPart}${colPart}`;
+  }
+
+  return relPart;
+}
+
+interface LocalColumnProfile {
+  values: Set<string>;
+  nonEmpty: number;
+  isUnique: boolean;
+}
+
+function profileLocalColumns(
+  columnNames: readonly string[],
+  sampleRows?: readonly (readonly string[])[],
+): Map<string, LocalColumnProfile> {
+  const map = new Map<string, LocalColumnProfile>();
+  if (!sampleRows || sampleRows.length === 0) return map;
+  for (let colIdx = 0; colIdx < columnNames.length; colIdx++) {
+    const col = columnNames[colIdx];
+    const values = new Set<string>();
+    let nonEmpty = 0;
+    for (const row of sampleRows) {
+      const val = (row[colIdx] ?? "").trim();
+      if (!val) continue;
+      nonEmpty += 1;
+      values.add(val);
+    }
+    map.set(col, {
+      values,
+      nonEmpty,
+      isUnique: nonEmpty > 0 && values.size === nonEmpty,
+    });
+  }
+  return map;
+}
+
+function keyColumnPriority(col: string): number {
+  const lower = col.toLowerCase();
+  if (lower.endsWith("_id") || lower === "id") return 3;
+  if (lower.endsWith("_code") || lower.endsWith("_key") || lower.endsWith("_name")) return 2;
+  return 1;
+}
+
+function sameColumnSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length === 0 || a.length !== b.length) return false;
+  const setA = new Set(a);
+  return b.every((col) => setA.has(col));
+}
+
+export interface LocalSuggestResourceInput {
+  name: string;
+  format: string;
+  bytes?: number;
+  row_count: number | null;
+  column_names: readonly string[];
+  sample_rows?: readonly (readonly string[])[];
+  approximate?: boolean;
+}
+
+interface EvaluatedPlan {
+  primaryName: string;
+  resources: SuggestedRelationResource[];
+  stacks: string[];
+  highCount: number;
+  stackCount: number;
+}
+
+function evaluateLocalCandidatePlan(
+  primary: LocalSuggestResourceInput,
+  all: readonly LocalSuggestResourceInput[],
+  profiles: Map<string, Map<string, LocalColumnProfile>>,
+): EvaluatedPlan {
+  const stacks: string[] = [];
+  const assigned = new Map<string, SuggestedRelationResource>();
+  assigned.set(primary.name, {
+    name: primary.name,
+    role: "primary",
+    key: null,
+    via: null,
+    cardinality: null,
+    coverage: null,
+    unique_on_lookup: null,
+    confidence: "high",
+    reason: null,
+  });
+
+  const usedColumns = new Set<string>(primary.column_names);
+  const availableProviders = new Map<string, { provider: string; profile: LocalColumnProfile | null }>();
+  const primaryProfile = profiles.get(primary.name);
+  for (const col of primary.column_names) {
+    availableProviders.set(col, { provider: primary.name, profile: primaryProfile?.get(col) ?? null });
+  }
+
+  // 1. Identify exact-schema stacks first.
+  const remainingTables: LocalSuggestResourceInput[] = [];
+  for (const item of all) {
+    if (item.name === primary.name) continue;
+    if (!isTabularFormat(item.format)) {
+      assigned.set(item.name, {
+        name: item.name,
+        role: "aside",
+        key: null,
+        via: null,
+        cardinality: null,
+        coverage: null,
+        unique_on_lookup: null,
+        confidence: "none",
+        reason: "non_tabular",
+      });
+      continue;
+    }
+    if (sameColumnSet(primary.column_names, item.column_names)) {
+      stacks.push(item.name);
+      assigned.set(item.name, {
+        name: item.name,
+        role: "stack",
+        key: null,
+        via: primary.name,
+        cardinality: null,
+        coverage: 1,
+        unique_on_lookup: null,
+        confidence: "high",
+        reason: null,
+      });
+      continue;
+    }
+    remainingTables.push(item);
+  }
+
+  interface CandidateMatch {
+    item: LocalSuggestResourceInput;
+    key: string;
+    via: string;
+    cardinality: string;
+    coverage: number | null;
+    unique_on_lookup: boolean;
+    confidence: PackageRelationConfidence;
+    reason: string | null;
+    score: number;
+  }
+
+  function evaluateTable(item: LocalSuggestResourceInput): CandidateMatch | null {
+    const itemProfile = profiles.get(item.name);
+    let best: CandidateMatch | null = null;
+    for (const col of item.column_names) {
+      const providerEntry = availableProviders.get(col);
+      if (!providerEntry) continue;
+      const lookupCol = itemProfile?.get(col) ?? null;
+      const providerCol = providerEntry.profile;
+
+      const uniqueOnLookup = lookupCol ? lookupCol.isUnique : true;
+      const providerUnique = providerCol ? providerCol.isUnique : false;
+
+      let coverage: number | null = null;
+      if (providerCol && providerCol.nonEmpty > 0 && lookupCol) {
+        let matched = 0;
+        for (const val of providerCol.values) {
+          if (lookupCol.values.has(val)) matched += 1;
+        }
+        coverage = providerCol.values.size > 0 ? matched / providerCol.values.size : 0;
+      }
+
+      const clashes = item.column_names.filter((c) => c !== col && usedColumns.has(c));
+      let cardinality = "many_to_one";
+      if (uniqueOnLookup && providerUnique) cardinality = "one_to_one";
+      else if (uniqueOnLookup && !providerUnique) cardinality = "many_to_one";
+      else if (!uniqueOnLookup && providerUnique) cardinality = "one_to_many";
+      else cardinality = "many_to_many";
+
+      let confidence: PackageRelationConfidence = "none";
+      let reason: string | null = null;
+
+      if (!uniqueOnLookup) {
+        confidence = "none";
+        reason = cardinality === "one_to_many" ? "one_to_many" : "lookup_key_not_unique";
+      } else if (clashes.length > 0) {
+        confidence = "none";
+        reason = "column_clash";
+      } else if (coverage === null || coverage >= 0.8) {
+        confidence = "high";
+      } else if (coverage >= 0.2) {
+        confidence = "check";
+        reason = "low_coverage";
+      } else {
+        confidence = "none";
+        reason = "low_coverage";
+      }
+
+      let confWeight = 10;
+      if (confidence === "high") confWeight = 100;
+      else if (confidence === "check") confWeight = 50;
+      const score = confWeight + keyColumnPriority(col) * 10 + (coverage ?? 0.5) * 10;
+      if (!best || score > best.score) {
+        best = {
+          item,
+          key: col,
+          via: providerEntry.provider,
+          cardinality,
+          coverage,
+          unique_on_lookup: uniqueOnLookup,
+          confidence,
+          reason,
+          score,
+        };
+      }
+    }
+    return best;
+  }
+
+  // 2. Wave-based BFS to attach high-confidence direct & chained lookups.
+  let highCount = 0;
+  const pool = [...remainingTables];
+  let waveChanged = true;
+  while (waveChanged && pool.length > 0) {
+    waveChanged = false;
+    const waveMatches: CandidateMatch[] = [];
+    for (const item of pool) {
+      const match = evaluateTable(item);
+      if (match && match.confidence === "high") {
+        waveMatches.push(match);
+      }
+    }
+    waveMatches.sort((a, b) => b.score - a.score);
+    for (const match of waveMatches) {
+      // Re-check column clash against columns added earlier in the same wave.
+      const clashes = match.item.column_names.filter((c) => c !== match.key && usedColumns.has(c));
+      if (clashes.length > 0) continue;
+      assigned.set(match.item.name, {
+        name: match.item.name,
+        role: "lookup",
+        key: match.key,
+        via: match.via,
+        cardinality: match.cardinality,
+        coverage: match.coverage,
+        unique_on_lookup: match.unique_on_lookup,
+        confidence: "high",
+        reason: null,
+      });
+      highCount += 1;
+      const itemProfile = profiles.get(match.item.name);
+      for (const col of match.item.column_names) {
+        usedColumns.add(col);
+        if (!availableProviders.has(col)) {
+          availableProviders.set(col, { provider: match.item.name, profile: itemProfile?.get(col) ?? null });
+        }
+      }
+      const idx = pool.findIndex((t) => t.name === match.item.name);
+      if (idx >= 0) pool.splice(idx, 1);
+      waveChanged = true;
+    }
+  }
+
+  // 3. Remaining tables become check-level suggestions or aside with diagnostic reasons.
+  for (const item of pool) {
+    const match = evaluateTable(item);
+    if (match && match.confidence === "check") {
+      assigned.set(item.name, {
+        name: item.name,
+        role: "lookup",
+        key: match.key,
+        via: match.via,
+        cardinality: match.cardinality,
+        coverage: match.coverage,
+        unique_on_lookup: match.unique_on_lookup,
+        confidence: "check",
+        reason: match.reason,
+      });
+    } else if (match) {
+      assigned.set(item.name, {
+        name: item.name,
+        role: "aside",
+        key: match.key,
+        via: match.via,
+        cardinality: match.cardinality,
+        coverage: match.coverage,
+        unique_on_lookup: match.unique_on_lookup,
+        confidence: "none",
+        reason: match.reason ?? "no_shared_key",
+      });
+    } else {
+      assigned.set(item.name, {
+        name: item.name,
+        role: "aside",
+        key: null,
+        via: null,
+        cardinality: null,
+        coverage: null,
+        unique_on_lookup: null,
+        confidence: "none",
+        reason: "no_shared_key",
+      });
+    }
+  }
+
+  return {
+    primaryName: primary.name,
+    resources: all.map(
+      (item) =>
+        assigned.get(item.name) ?? {
+          name: item.name,
+          role: "aside" as const,
+          key: null,
+          via: null,
+          cardinality: null,
+          coverage: null,
+          unique_on_lookup: null,
+          confidence: "none" as const,
+          reason: "no_shared_key",
+        },
+    ),
+    stacks,
+    highCount,
+    stackCount: stacks.length,
+  };
+}
+
+/**
+ * Browser-side auto-detection for multi-file drafts prior to upload.
+ * Produces the same `PackageRelationSuggestion` structure as `GET .../versions/{id}/relations/suggest`.
+ */
+export function suggestLocalRelations(
+  resources: readonly LocalSuggestResourceInput[],
+): PackageRelationSuggestion | null {
+  const tabular = resources.filter((item) => isTabularFormat(item.format));
+  if (tabular.length === 0) return null;
+
+  const profiles = new Map<string, Map<string, LocalColumnProfile>>();
+  for (const item of tabular) {
+    profiles.set(item.name, profileLocalColumns(item.column_names, item.sample_rows));
+  }
+
+  let bestPlan: EvaluatedPlan | null = null;
+  let bestScore = -1;
+
+  for (const candidate of tabular) {
+    const plan = evaluateLocalCandidatePlan(candidate, resources, profiles);
+    const connectivityScore = plan.highCount * 10 + plan.stackCount * 5;
+    const tieRows = candidate.row_count ?? 0;
+    const tieBytes = candidate.bytes ?? 0;
+    const currentBest = bestPlan ? resources.find((r) => r.name === bestPlan?.primaryName) : null;
+
+    if (
+      !bestPlan ||
+      connectivityScore > bestScore ||
+      (connectivityScore === bestScore &&
+        (connectivityScore > 0
+          ? tieRows > (currentBest?.row_count ?? 0) ||
+            (tieRows === (currentBest?.row_count ?? 0) && tieBytes > (currentBest?.bytes ?? 0))
+          : tieBytes > (currentBest?.bytes ?? 0)))
+    ) {
+      bestPlan = plan;
+      bestScore = connectivityScore;
+    }
+  }
+
+  if (!bestPlan) return null;
+  return {
+    primary: bestPlan.primaryName,
+    resources: bestPlan.resources,
+    stacks: bestPlan.stacks,
+    sampled: resources.some((item) => Boolean(item.approximate)),
+  };
+}
+
+/** Applies high-confidence suggestions from a `PackageRelationSuggestion` onto editable draft rows. */
+export function applyHighConfidenceSuggestions<T extends EditableRoleResource>(
+  rows: readonly T[],
+  suggestion: PackageRelationSuggestion | null | undefined,
+): T[] {
+  if (!suggestion?.primary) return [...rows];
+  const byName = new Map(suggestion.resources.map((item) => [item.name, item]));
+  const stackSet = new Set(suggestion.stacks);
+
+  const hasPrimary = rows.some((row) => row.name === suggestion.primary);
+  if (!hasPrimary) return [...rows];
+
+  return rows.map((row) => {
+    if (row.name === suggestion.primary) {
+      return { ...row, role: "primary" as const, key: null };
+    }
+    const sug = byName.get(row.name);
+    if (sug?.confidence === "high" && (sug.role === "lookup" || sug.role === "stack")) {
+      return {
+        ...row,
+        role: sug.role,
+        key: sug.role === "lookup" ? (sug.key ?? null) : null,
+      };
+    }
+    if (!sug && stackSet.has(row.name)) {
+      return { ...row, role: "stack" as const, key: null };
+    }
+    return { ...row, role: "aside" as const, key: null };
+  });
 }

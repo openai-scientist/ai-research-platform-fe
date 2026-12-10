@@ -16,7 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useApiQuery } from "@/hooks/use-api";
-import { usePackageVersionDetailQuery } from "@/hooks/use-dataset-packages";
+import { usePackageRelationSuggestionsQuery, usePackageVersionDetailQuery } from "@/hooks/use-dataset-packages";
 import { useDatasetAccessRefresh, useProjectAccess } from "@/hooks/use-project-access";
 import { projectKeys } from "@/lib/api/query-keys";
 import {
@@ -294,6 +294,8 @@ export function DatasetPackageView({
 }) {
   const detailQuery = usePackageVersionDetailQuery(projectId, dataset.id, version.id, true);
   const detail = detailQuery.data?.data ?? fallbackDetailFromVersion(version);
+  const suggestQuery = usePackageRelationSuggestionsQuery(projectId, dataset.id, detail?.id, Boolean(detail));
+  const relationSuggestion = suggestQuery.data?.data ?? null;
   const older = version.id !== dataset.latest_version?.id;
 
   const [selectedResourceName, setSelectedResourceName] = useState<string>("");
@@ -384,15 +386,15 @@ export function DatasetPackageView({
         </div>
       )}
 
-      {/* Relations diagram + Combine report */}
-      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        <DatasetPackageRelations
-          resources={orderedResources}
-          selectedResource={activeResource?.name}
-          onSelectResource={setSelectedResourceName}
-        />
-        <DatasetPackageCombineReport report={detail.combine} />
-      </div>
+      {/* Full-width Relations diagram + Combine report */}
+      <DatasetPackageRelations
+        resources={orderedResources}
+        suggestion={relationSuggestion}
+        combineReport={detail.combine}
+        selectedResource={activeResource?.name}
+        onSelectResource={setSelectedResourceName}
+      />
+      <DatasetPackageCombineReport report={detail.combine} />
 
       {/* Resources tabs with preview grid */}
       <Card size="sm">
@@ -628,6 +630,7 @@ export function DatasetPackageView({
           datasetId={dataset.id}
           datasetName={dataset.name}
           initialVersion={detail}
+          initialSuggestion={relationSuggestion}
         />
       )}
     </div>
