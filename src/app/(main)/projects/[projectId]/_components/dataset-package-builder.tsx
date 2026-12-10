@@ -301,28 +301,34 @@ export function DatasetPackageBuilderDialog({
 
   const serverTargetDatasetId = uploadedTarget?.datasetId ?? initialVersion?.dataset_id ?? datasetId ?? "";
   const serverTargetVersionId = uploadedTarget?.version.id ?? initialVersion?.id;
+  const embeddedServerSuggestion: PackageRelationSuggestion | null =
+    uploadedTarget?.version.relations ?? initialVersion?.relations ?? initialSuggestion ?? null;
 
+  // Use `POST /versions/package` `data.relations` right away when present; fall back to `GET .../relations/suggest`.
   const suggestQuery = usePackageRelationSuggestionsQuery(
     projectId,
     serverTargetDatasetId,
     serverTargetVersionId,
-    open && Boolean(serverTargetDatasetId && serverTargetVersionId),
+    open && Boolean(serverTargetDatasetId && serverTargetVersionId && !embeddedServerSuggestion),
   );
 
-  // Defensive: if `/relations/suggest` 404/405s on an older backend, stay on today's manual flow.
+  // Defensive: if `/relations/suggest` 404/405s on an older backend (and upload returned no relations), keep manual flow.
   const suggestRouteUnavailable = Boolean(
-    serverTargetVersionId && suggestQuery.isError && isPackageRouteUnavailable(suggestQuery.error),
+    serverTargetVersionId &&
+      !embeddedServerSuggestion &&
+      suggestQuery.isError &&
+      isPackageRouteUnavailable(suggestQuery.error),
   );
 
   const activeSuggestion: PackageRelationSuggestion | null = serverTargetVersionId
-    ? (suggestQuery.data?.data ?? initialSuggestion ?? null)
+    ? (embeddedServerSuggestion ?? suggestQuery.data?.data ?? null)
     : localSuggestion;
 
   const detectingRelations =
     inspecting ||
     Boolean(
       serverTargetVersionId &&
-        !initialSuggestion &&
+        !embeddedServerSuggestion &&
         suggestQuery.isFetching &&
         !suggestQuery.data &&
         !suggestQuery.isError,
@@ -378,7 +384,7 @@ export function DatasetPackageBuilderDialog({
   // Apply high-confidence server suggestions once for a newly uploaded zip if the server hasn't already applied them.
   useEffect(() => {
     if (!uploadedTarget || rolesEdited) return;
-    const suggestion = suggestQuery.data?.data;
+    const suggestion = uploadedTarget.version.relations ?? suggestQuery.data?.data ?? null;
     if (!suggestion) return;
     if (appliedServerSuggestionForVersion.current === uploadedTarget.version.id) return;
     appliedServerSuggestionForVersion.current = uploadedTarget.version.id;
@@ -497,7 +503,11 @@ export function DatasetPackageBuilderDialog({
   ): Promise<PackageVersionDetail> {
     if (version.resources.length > 0 && version.combine) return version;
     try {
-      return (await fetchDatasets.getVersionDetail(projectId, targetDatasetId, version.id)).data;
+      const fetched = (await fetchDatasets.getVersionDetail(projectId, targetDatasetId, version.id)).data;
+      return {
+        ...fetched,
+        relations: fetched.relations ?? version.relations ?? null,
+      };
     } catch {
       return version;
     }

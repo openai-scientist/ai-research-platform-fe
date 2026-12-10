@@ -265,6 +265,7 @@ function fallbackDetailFromVersion(version: DatasetVersionItem): PackageVersionD
     descriptor: version.descriptor ?? null,
     resources: version.resources ?? [],
     combine: version.combine ?? null,
+    relations: version.relations ?? null,
   };
 }
 
@@ -294,8 +295,14 @@ export function DatasetPackageView({
 }) {
   const detailQuery = usePackageVersionDetailQuery(projectId, dataset.id, version.id, true);
   const detail = detailQuery.data?.data ?? fallbackDetailFromVersion(version);
-  const suggestQuery = usePackageRelationSuggestionsQuery(projectId, dataset.id, detail?.id, Boolean(detail));
-  const relationSuggestion = suggestQuery.data?.data ?? null;
+  const embeddedRelations = detail?.relations ?? null;
+  const suggestQuery = usePackageRelationSuggestionsQuery(
+    projectId,
+    dataset.id,
+    detail?.id,
+    Boolean(detail && !embeddedRelations),
+  );
+  const relationSuggestion = embeddedRelations ?? suggestQuery.data?.data ?? null;
   const older = version.id !== dataset.latest_version?.id;
 
   const [selectedResourceName, setSelectedResourceName] = useState<string>("");

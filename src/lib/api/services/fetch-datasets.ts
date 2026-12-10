@@ -65,6 +65,7 @@ interface DatasetVersionFields {
   descriptor?: PackageDescriptor | null;
   resources?: PackageResource[] | null;
   combine?: CombineReport | null;
+  relations?: PackageRelationSuggestion | null;
 }
 
 /**

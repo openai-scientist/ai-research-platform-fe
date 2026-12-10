@@ -450,6 +450,74 @@ export const combineReportSchema = z
 
 export type CombineReport = z.output<typeof combineReportSchema>;
 
+export const suggestedRelationResourceSchema = z
+  .object({
+    name: z.string().min(1),
+    role: packageResourceRoleSchema.optional(),
+    key: z.string().nullable().optional(),
+    via: z.string().nullable().optional(),
+    cardinality: z.string().nullable().optional(),
+    coverage: z.number().nullable().optional(),
+    unique_on_lookup: z.boolean().nullable().optional(),
+    confidence: z.enum(PACKAGE_RELATION_CONFIDENCES).optional(),
+    reason: z.string().nullable().optional(),
+  })
+  .passthrough()
+  .transform((raw) => ({
+    name: raw.name,
+    role: raw.role ?? ("aside" as PackageResourceRole),
+    key: raw.key?.trim() ? raw.key.trim() : null,
+    via: raw.via?.trim() ? raw.via.trim() : null,
+    cardinality: raw.cardinality?.trim() ? raw.cardinality.trim() : null,
+    coverage: typeof raw.coverage === "number" && Number.isFinite(raw.coverage) ? raw.coverage : null,
+    unique_on_lookup: typeof raw.unique_on_lookup === "boolean" ? raw.unique_on_lookup : null,
+    confidence: raw.confidence ?? ("none" as PackageRelationConfidence),
+    reason: raw.reason?.trim() ? raw.reason.trim() : null,
+  }));
+
+export type SuggestedRelationResource = z.output<typeof suggestedRelationResourceSchema>;
+
+/**
+ * Matches backend `stacks` entries:
+ * `{"head": "sales-january", "resources": ["sales-january", "sales-february"]}`.
+ * `head` is the group's main file (even when not the selected primary).
+ */
+export const suggestedStackGroupSchema = z
+  .object({
+    head: z.string().min(1),
+    resources: z.array(z.string().min(1)).optional().default([]),
+  })
+  .passthrough()
+  .transform((group) => {
+    const head = group.head.trim();
+    const members = group.resources.map((item) => item.trim()).filter(Boolean);
+    if (head && !members.includes(head)) members.unshift(head);
+    return { head, resources: members };
+  });
+
+export type SuggestedStackGroup = z.output<typeof suggestedStackGroupSchema>;
+
+/**
+ * Matches `GET /versions/{version_id}/relations/suggest` and `POST /versions/package` `data.relations`:
+ * `{primary, resources: [{name, role, key, via, cardinality, coverage, unique_on_lookup, confidence, reason}], stacks: [{head, resources}], sampled}`.
+ */
+export const packageRelationSuggestionSchema = z
+  .object({
+    primary: z.string().nullable().optional(),
+    resources: z.array(suggestedRelationResourceSchema).nullable().optional(),
+    stacks: z.array(suggestedStackGroupSchema).nullable().optional(),
+    sampled: z.boolean().nullable().optional(),
+  })
+  .passthrough()
+  .transform((raw) => ({
+    primary: raw.primary?.trim() ? raw.primary.trim() : null,
+    resources: raw.resources ?? [],
+    stacks: (raw.stacks ?? []).filter((group) => Boolean(group.head)),
+    sampled: Boolean(raw.sampled),
+  }));
+
+export type PackageRelationSuggestion = z.output<typeof packageRelationSuggestionSchema>;
+
 export const packageVersionDetailSchema = z
   .object({
     id: z.string(),
@@ -469,6 +537,7 @@ export const packageVersionDetailSchema = z
     descriptor: packageDescriptorSchema.nullable().optional(),
     resources: z.array(packageResourceSchema).nullable().optional(),
     combine: combineReportSchema.nullable().optional(),
+    relations: packageRelationSuggestionSchema.nullable().optional(),
   })
   .passthrough()
   .transform((raw) => {
@@ -479,6 +548,7 @@ export const packageVersionDetailSchema = z
       raw.descriptor_key ||
       raw.descriptor ||
       raw.combine ||
+      raw.relations ||
       resources.length > 0 ||
       (typeof raw.resource_count === "number" && raw.resource_count > 1)
         ? "package"
@@ -505,6 +575,7 @@ export const packageVersionDetailSchema = z
       descriptor: raw.descriptor ?? null,
       resources,
       combine: raw.combine ?? null,
+      relations: raw.relations ?? null,
     };
   });
 
@@ -558,65 +629,6 @@ export interface PatchPackageResourceInput {
   key?: string | null;
   position?: number;
 }
-
-export const suggestedRelationResourceSchema = z
-  .object({
-    name: z.string().min(1),
-    role: packageResourceRoleSchema.optional(),
-    key: z.string().nullable().optional(),
-    via: z.string().nullable().optional(),
-    cardinality: z.string().nullable().optional(),
-    coverage: z.number().nullable().optional(),
-    unique_on_lookup: z.boolean().nullable().optional(),
-    confidence: z.enum(PACKAGE_RELATION_CONFIDENCES).optional(),
-    reason: z.string().nullable().optional(),
-  })
-  .passthrough()
-  .transform((raw) => ({
-    name: raw.name,
-    role: raw.role ?? ("aside" as PackageResourceRole),
-    key: raw.key?.trim() ? raw.key.trim() : null,
-    via: raw.via?.trim() ? raw.via.trim() : null,
-    cardinality: raw.cardinality?.trim() ? raw.cardinality.trim() : null,
-    coverage: typeof raw.coverage === "number" && Number.isFinite(raw.coverage) ? raw.coverage : null,
-    unique_on_lookup: typeof raw.unique_on_lookup === "boolean" ? raw.unique_on_lookup : null,
-    confidence: raw.confidence ?? ("none" as PackageRelationConfidence),
-    reason: raw.reason?.trim() ? raw.reason.trim() : null,
-  }));
-
-export type SuggestedRelationResource = z.output<typeof suggestedRelationResourceSchema>;
-
-const suggestedStackEntrySchema = z.union([
-  z.string().min(1),
-  z
-    .object({
-      name: z.string().min(1).optional(),
-      resource: z.string().min(1).optional(),
-    })
-    .passthrough()
-    .transform((item) => item.name ?? item.resource ?? ""),
-]);
-
-/**
- * Matches `GET /versions/{version_id}/relations/suggest`:
- * `{primary, resources: [{name, role, key, via, cardinality, coverage, unique_on_lookup, confidence, reason}], stacks, sampled}`.
- */
-export const packageRelationSuggestionSchema = z
-  .object({
-    primary: z.string().nullable().optional(),
-    resources: z.array(suggestedRelationResourceSchema).nullable().optional(),
-    stacks: z.array(suggestedStackEntrySchema).nullable().optional(),
-    sampled: z.boolean().nullable().optional(),
-  })
-  .passthrough()
-  .transform((raw) => ({
-    primary: raw.primary?.trim() ? raw.primary.trim() : null,
-    resources: raw.resources ?? [],
-    stacks: (raw.stacks ?? []).map((item) => item.trim()).filter(Boolean),
-    sampled: Boolean(raw.sampled),
-  }));
-
-export type PackageRelationSuggestion = z.output<typeof packageRelationSuggestionSchema>;
 
 export interface PackageMetadataFormState {
   title: string;
@@ -1574,7 +1586,7 @@ export function formatAsideReason(reason: string | null | undefined, context: As
     return "shares non-key columns with another table";
   }
 
-  if (code === "non_tabular" || (context.format && !isTabularFormat(context.format))) {
+  if (code === "not_tabular" || code === "non_tabular" || (context.format && !isTabularFormat(context.format))) {
     return "not a tabular file";
   }
 
@@ -1761,9 +1773,15 @@ export interface RelationLookupBranch {
 
 export interface RelationStackItem {
   node: RelationDiagramNode;
+  head: string | null;
   confidence: PackageRelationConfidence;
   suggested: boolean;
   reason: string | null;
+}
+
+export interface RelationSecondaryStackGroup {
+  head: RelationDiagramNode;
+  members: RelationDiagramNode[];
 }
 
 export interface RelationAsideItem {
@@ -1775,6 +1793,8 @@ export interface RelationAsideItem {
 export interface RelationDiagramModel {
   primary: RelationDiagramNode | null;
   stacks: RelationStackItem[];
+  /** Candidate stack groups whose `head` is not the selected primary (each group's `head` is its main file). */
+  secondaryStackGroups: RelationSecondaryStackGroup[];
   branches: RelationLookupBranch[];
   asides: RelationAsideItem[];
   relationshipCount: number;
@@ -1817,13 +1837,14 @@ export function buildRelationDiagramModel(
   combineReport?: CombineReport | null,
 ): RelationDiagramModel {
   const nodes = resources.map(toDiagramNode);
+  const nodeByName = new Map(nodes.map((node) => [node.name, node]));
   const suggestionByName = new Map<string, SuggestedRelationResource>();
   if (suggestion) {
     for (const item of suggestion.resources) {
       suggestionByName.set(item.name, item);
     }
   }
-  const suggestedStackNames = new Set(suggestion?.stacks ?? []);
+  const stackGroups = suggestion?.stacks ?? [];
   const contributionByName = new Map<string, CombineContribution>();
   if (combineReport) {
     for (const item of combineReport.contributions) {
@@ -1834,7 +1855,13 @@ export function buildRelationDiagramModel(
   const primary = nodes.find((item) => item.role === "primary") ?? null;
   const primaryMatchesSuggestion = Boolean(primary && (!suggestion?.primary || suggestion.primary === primary.name));
 
-  // Stacks: active `stack` resources + check-level stack suggestions (when primary matches).
+  // Stack group anchored at the selected primary (`group.head === primary.name`).
+  const primaryStackGroup = primary ? (stackGroups.find((group) => group.head === primary.name) ?? null) : null;
+  const primaryStackMembers = new Set(
+    (primaryStackGroup?.resources ?? []).filter((name) => Boolean(primary && name !== primary.name)),
+  );
+
+  // Stacks: active `stack` resources + check-level/sampled stack suggestions under the selected primary.
   const stacks: RelationStackItem[] = [];
   const checkStackNames = new Set<string>();
   for (const node of nodes) {
@@ -1842,24 +1869,49 @@ export function buildRelationDiagramModel(
       const sug = suggestionByName.get(node.name);
       stacks.push({
         node,
+        head: primary?.name ?? null,
         confidence: sug?.confidence ?? "high",
         suggested: false,
         reason: sug?.reason ?? null,
       });
-    } else if (node.role === "aside" && primaryMatchesSuggestion) {
+    } else if (node.role === "aside" && primary) {
       const sug = suggestionByName.get(node.name);
       const isCheckStack =
-        (sug?.role === "stack" && sug.confidence === "check") ||
-        (suggestedStackNames.has(node.name) && sug?.confidence === "check");
+        (primaryMatchesSuggestion && sug?.role === "stack" && sug.confidence === "check") ||
+        (primaryStackMembers.has(node.name) &&
+          (!primaryMatchesSuggestion ||
+            !sug ||
+            sug.confidence === "check" ||
+            sug.role === "stack" ||
+            Boolean(suggestion?.sampled)));
       if (isCheckStack) {
         checkStackNames.add(node.name);
         stacks.push({
           node,
+          head: primary.name,
           confidence: "check",
           suggested: true,
           reason: sug?.reason ?? null,
         });
       }
+    }
+  }
+
+  // Secondary candidate stack groups whose `head` is NOT the selected primary.
+  const secondaryStackGroups: RelationSecondaryStackGroup[] = [];
+  const secondaryStackHeadByMember = new Map<string, string>();
+  for (const group of stackGroups) {
+    if (primary && group.head === primary.name) continue;
+    const headNode = nodeByName.get(group.head);
+    if (!headNode) continue;
+    const memberNodes = group.resources
+      .filter((name) => name !== group.head)
+      .map((name) => nodeByName.get(name))
+      .filter((member): member is RelationDiagramNode => Boolean(member));
+    if (memberNodes.length === 0) continue;
+    secondaryStackGroups.push({ head: headNode, members: memberNodes });
+    for (const member of memberNodes) {
+      secondaryStackHeadByMember.set(member.name, headNode.name);
     }
   }
 
@@ -2049,14 +2101,18 @@ export function buildRelationDiagramModel(
     if (node.role !== "aside") continue;
     if (checkLookupNames.has(node.name) || checkStackNames.has(node.name)) continue;
     const sug = primaryMatchesSuggestion ? suggestionByName.get(node.name) : undefined;
-    const reason = formatAsideReason(sug?.reason, {
-      resourceName: node.name,
-      format: node.format,
-      key: sug?.key ?? null,
-      cardinality: sug?.cardinality ?? null,
-      coverage: sug?.coverage ?? null,
-      unique_on_lookup: sug?.unique_on_lookup ?? null,
-    });
+    const secondaryHead = secondaryStackHeadByMember.get(node.name);
+    const reason =
+      !sug?.reason && secondaryHead
+        ? `stacks with ${secondaryHead}`
+        : formatAsideReason(sug?.reason, {
+            resourceName: node.name,
+            format: node.format,
+            key: sug?.key ?? null,
+            cardinality: sug?.cardinality ?? null,
+            coverage: sug?.coverage ?? null,
+            unique_on_lookup: sug?.unique_on_lookup ?? null,
+          });
     asides.push({
       node,
       reason,
@@ -2071,6 +2127,7 @@ export function buildRelationDiagramModel(
   return {
     primary,
     stacks,
+    secondaryStackGroups,
     branches,
     asides,
     relationshipCount: lookupOrder.length + activeStacks,
@@ -2463,10 +2520,14 @@ export function suggestLocalRelations(
   }
 
   if (!bestPlan) return null;
+  const stackGroups: SuggestedStackGroup[] =
+    bestPlan.stacks.length > 0
+      ? [{ head: bestPlan.primaryName, resources: [bestPlan.primaryName, ...bestPlan.stacks] }]
+      : [];
   return {
     primary: bestPlan.primaryName,
     resources: bestPlan.resources,
-    stacks: bestPlan.stacks,
+    stacks: stackGroups,
     sampled: resources.some((item) => Boolean(item.approximate)),
   };
 }
@@ -2478,7 +2539,10 @@ export function applyHighConfidenceSuggestions<T extends EditableRoleResource>(
 ): T[] {
   if (!suggestion?.primary) return [...rows];
   const byName = new Map(suggestion.resources.map((item) => [item.name, item]));
-  const stackSet = new Set(suggestion.stacks);
+  const primaryStackGroup = suggestion.stacks.find((group) => group.head === suggestion.primary);
+  const stackSet = new Set(
+    suggestion.sampled ? [] : (primaryStackGroup?.resources ?? []).filter((name) => name !== suggestion.primary),
+  );
 
   const hasPrimary = rows.some((row) => row.name === suggestion.primary);
   if (!hasPrimary) return [...rows];

@@ -178,6 +178,7 @@ describe("DatasetPackageBuilderDialog layout", () => {
         },
       ],
       combine: null,
+      relations: null,
     };
 
     const html = renderDialog({
@@ -266,6 +267,7 @@ describe("DatasetPackageBuilderDialog layout", () => {
         ],
         approximate: false,
       },
+      relations: null,
     };
 
     const html = renderDialog({
@@ -395,6 +397,7 @@ describe("DatasetPackageBuilderDialog layout", () => {
         refusals: [],
         approximate: false,
       },
+      relations: null,
     };
 
     const suggestion: PackageRelationSuggestion = {
@@ -547,5 +550,171 @@ describe("DatasetPackageBuilderDialog layout", () => {
       { name: "olist_customers_dataset", role: "lookup", key: "customer_id", position: 2 },
       { name: "olist_order_payments_dataset", role: "aside", key: null, position: 3 },
     ]);
+  });
+
+  it("renders diagram directly from upload response data.relations including {head, resources} stack groups", () => {
+    const versionWithEmbeddedRelations: PackageVersionDetail = {
+      id: "ver-embedded",
+      dataset_id: "ds-1",
+      version_number: 1,
+      original_filename: "bundle.zip",
+      size_bytes: 4096,
+      sha256: "abc",
+      package_sha256: "abc",
+      descriptor_key: null,
+      row_count: 1000,
+      column_names: ["order_id", "customer_id"],
+      created_by_user_id: "u-1",
+      created_at: "2026-12-10T12:00:00Z",
+      layout: "package",
+      resource_count: 4,
+      descriptor: null,
+      resources: [
+        {
+          id: "r-items",
+          name: "order-items",
+          path: "order-items.csv",
+          original_filename: "order-items.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 1000,
+          row_count: 1000,
+          column_names: ["order_id", "price"],
+          schema: null,
+          role: "primary",
+          key: null,
+          position: 0,
+          sha256: "a",
+          md5: null,
+        },
+        {
+          id: "r-orders",
+          name: "orders",
+          path: "orders.csv",
+          original_filename: "orders.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 800,
+          row_count: 500,
+          column_names: ["order_id", "customer_id"],
+          schema: null,
+          role: "lookup",
+          key: "order_id",
+          position: 1,
+          sha256: "b",
+          md5: null,
+        },
+        {
+          id: "r-jan",
+          name: "sales-january",
+          path: "sales-january.csv",
+          original_filename: "sales-january.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 400,
+          row_count: 200,
+          column_names: ["sale_id", "total"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 2,
+          sha256: "c",
+          md5: null,
+        },
+        {
+          id: "r-feb",
+          name: "sales-february",
+          path: "sales-february.csv",
+          original_filename: "sales-february.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 400,
+          row_count: 210,
+          column_names: ["sale_id", "total"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 3,
+          sha256: "d",
+          md5: null,
+        },
+      ],
+      combine: {
+        status: "ok",
+        total_rows: 1000,
+        total_columns: 3,
+        primary_resource: "order-items",
+        contributions: [],
+        refusals: [],
+        approximate: false,
+      },
+      relations: {
+        primary: "order-items",
+        resources: [
+          {
+            name: "order-items",
+            role: "primary",
+            key: null,
+            via: null,
+            cardinality: null,
+            coverage: null,
+            unique_on_lookup: null,
+            confidence: "none",
+            reason: null,
+          },
+          {
+            name: "orders",
+            role: "lookup",
+            key: "order_id",
+            via: "order-items",
+            cardinality: "many-to-one",
+            coverage: 1.0,
+            unique_on_lookup: true,
+            confidence: "high",
+            reason: null,
+          },
+          {
+            name: "sales-january",
+            role: "aside",
+            key: null,
+            via: null,
+            cardinality: null,
+            coverage: null,
+            unique_on_lookup: null,
+            confidence: "none",
+            reason: null,
+          },
+          {
+            name: "sales-february",
+            role: "aside",
+            key: null,
+            via: null,
+            cardinality: null,
+            coverage: null,
+            unique_on_lookup: null,
+            confidence: "none",
+            reason: null,
+          },
+        ],
+        stacks: [{ head: "sales-january", resources: ["sales-january", "sales-february"] }],
+        sampled: false,
+      },
+    };
+
+    const html = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      datasetId: "ds-1",
+      datasetName: "Commerce",
+      initialVersion: versionWithEmbeddedRelations,
+    });
+
+    expect(html).toContain("Detected 1 relationship · combined table: 1,000 rows × 3 columns");
+    expect(html).toContain("order_id · many → 1 · 100% match");
+    expect(html).toContain("Stackable file groups");
+    expect(html).toContain("Stack head");
+    expect(html).toContain("sales-january");
+    expect(html).toContain("Stacks with: sales-february");
   });
 });

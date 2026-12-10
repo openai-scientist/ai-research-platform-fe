@@ -1294,7 +1294,12 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
           reason: "zip prefix repeats",
         },
       ],
-      stacks: ["olist_order_items_2018"],
+      stacks: [
+        {
+          head: "olist_order_items_dataset",
+          resources: ["olist_order_items_dataset", "olist_order_items_2018"],
+        },
+      ],
       sampled: false,
     });
 
@@ -1558,7 +1563,12 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
 
     const suggestion = suggestLocalRelations(localFiles);
     expect(suggestion?.primary).toBe("olist_order_items_dataset");
-    expect(suggestion?.stacks).toEqual(["olist_order_items_2018"]);
+    expect(suggestion?.stacks).toEqual([
+      {
+        head: "olist_order_items_dataset",
+        resources: ["olist_order_items_dataset", "olist_order_items_2018"],
+      },
+    ]);
 
     const ordersSug = suggestion?.resources.find((r) => r.name === "olist_orders_dataset");
     expect(ordersSug).toMatchObject({
@@ -1598,5 +1608,206 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
     });
     expect(applied.find((r) => r.name === "olist_order_items_2018")?.role).toBe("stack");
     expect(applied.find((r) => r.name === "olist_order_payments_dataset")?.role).toBe("aside");
+  });
+
+  it("parses exact backend 844779e95 handoff payload on upload (data.relations) and suggest with {head, resources} stack groups", () => {
+    const uploadResponse = parsePackageVersionDetail({
+      id: "ver-upload-1",
+      dataset_id: "ds-1",
+      version_number: 1,
+      original_filename: "bundle.zip",
+      size_bytes: 16384,
+      sha256: "a".repeat(64),
+      package_sha256: "b".repeat(64),
+      row_count: 112650,
+      column_names: ["order_id", "product_id"],
+      created_by_user_id: "u-1",
+      created_at: "2026-12-10T12:00:00Z",
+      layout: "package",
+      descriptor: { title: "Commerce Bundle" },
+      resources: [
+        {
+          name: "order-items",
+          path: "resources/order-items.csv",
+          format: "csv",
+          bytes: 8000,
+          sha256: "1".repeat(64),
+          row_count: 112650,
+          column_names: ["order_id", "product_id", "price"],
+          role: "primary",
+          key: null,
+          position: 0,
+        },
+        {
+          name: "orders",
+          path: "resources/orders.csv",
+          format: "csv",
+          bytes: 4000,
+          sha256: "2".repeat(64),
+          row_count: 99441,
+          column_names: ["order_id", "customer_id"],
+          role: "lookup",
+          key: "order_id",
+          position: 1,
+        },
+        {
+          name: "customers",
+          path: "resources/customers.csv",
+          format: "csv",
+          bytes: 2000,
+          sha256: "3".repeat(64),
+          row_count: 99441,
+          column_names: ["customer_id", "city"],
+          role: "lookup",
+          key: "customer_id",
+          position: 2,
+        },
+        {
+          name: "sales-january",
+          path: "resources/sales-january.csv",
+          format: "csv",
+          bytes: 1000,
+          sha256: "4".repeat(64),
+          row_count: 500,
+          column_names: ["sale_id", "total"],
+          role: "aside",
+          key: null,
+          position: 3,
+        },
+        {
+          name: "sales-february",
+          path: "resources/sales-february.csv",
+          format: "csv",
+          bytes: 1000,
+          sha256: "5".repeat(64),
+          row_count: 520,
+          column_names: ["sale_id", "total"],
+          role: "aside",
+          key: null,
+          position: 4,
+        },
+        {
+          name: "codebook",
+          path: "resources/codebook.pdf",
+          format: "pdf",
+          bytes: 384,
+          sha256: "6".repeat(64),
+          row_count: null,
+          column_names: null,
+          role: "aside",
+          key: null,
+          position: 5,
+        },
+      ],
+      relations: {
+        primary: "order-items",
+        resources: [
+          {
+            name: "order-items",
+            role: "primary",
+            key: null,
+            via: null,
+            cardinality: null,
+            coverage: null,
+            unique_on_lookup: null,
+            confidence: "none",
+            reason: null,
+          },
+          {
+            name: "orders",
+            role: "lookup",
+            key: "order_id",
+            via: "order-items",
+            cardinality: "many-to-one",
+            coverage: 1.0,
+            unique_on_lookup: true,
+            confidence: "high",
+            reason: null,
+          },
+          {
+            name: "customers",
+            role: "lookup",
+            key: "customer_id",
+            via: "orders",
+            cardinality: "many-to-one",
+            coverage: 1.0,
+            unique_on_lookup: true,
+            confidence: "high",
+            reason: null,
+          },
+          {
+            name: "sales-january",
+            role: "aside",
+            key: null,
+            via: null,
+            cardinality: null,
+            coverage: null,
+            unique_on_lookup: null,
+            confidence: "none",
+            reason: null,
+          },
+          {
+            name: "sales-february",
+            role: "aside",
+            key: null,
+            via: null,
+            cardinality: null,
+            coverage: null,
+            unique_on_lookup: null,
+            confidence: "none",
+            reason: null,
+          },
+          {
+            name: "codebook",
+            role: "aside",
+            key: null,
+            via: null,
+            cardinality: null,
+            coverage: null,
+            unique_on_lookup: null,
+            confidence: "none",
+            reason: "not_tabular",
+          },
+        ],
+        stacks: [{ head: "sales-january", resources: ["sales-january", "sales-february"] }],
+        sampled: false,
+      },
+    });
+
+    expect(uploadResponse).not.toBeNull();
+    expect(uploadResponse?.relations?.primary).toBe("order-items");
+    expect(uploadResponse?.relations?.stacks).toEqual([
+      { head: "sales-january", resources: ["sales-january", "sales-february"] },
+    ]);
+
+    const model = buildRelationDiagramModel(uploadResponse?.resources ?? [], uploadResponse?.relations);
+    expect(model.primary?.name).toBe("order-items");
+    expect(model.stacks).toEqual([]);
+    expect(model.branches.map((b) => b.node.name)).toEqual(["orders"]);
+    expect(model.branches[0]?.edgeLabel).toBe("order_id · many → 1 · 100% match");
+    expect(model.branches[0]?.children.map((c) => c.node.name)).toEqual(["customers"]);
+    expect(model.branches[0]?.children[0]?.edgeLabel).toBe("customer_id · many → 1 · 100% match");
+    expect(model.lookupOrder).toEqual(["orders", "customers"]);
+
+    // Non-primary stack group is surfaced with `head` as its main file and sibling annotation in asides.
+    expect(model.secondaryStackGroups).toHaveLength(1);
+    expect(model.secondaryStackGroups[0]?.head.name).toBe("sales-january");
+    expect(model.secondaryStackGroups[0]?.members.map((m) => m.name)).toEqual(["sales-february"]);
+    expect(model.asides.find((a) => a.node.name === "sales-february")?.reason).toBe("stacks with sales-january");
+    expect(model.asides.find((a) => a.node.name === "codebook")?.reason).toBe("not a tabular file");
+
+    // Switching primary to the stack group's head (`sales-january`) surfaces `sales-february` under its primary stacks.
+    const switchedResources = (uploadResponse?.resources ?? []).map((item) => ({
+      ...item,
+      role: item.name === "sales-january" ? ("primary" as const) : ("aside" as const),
+      key: null,
+    }));
+    const switchedModel = buildRelationDiagramModel(switchedResources, uploadResponse?.relations);
+    expect(switchedModel.primary?.name).toBe("sales-january");
+    expect(switchedModel.stacks).toHaveLength(1);
+    expect(switchedModel.stacks[0]?.node.name).toBe("sales-february");
+    expect(switchedModel.stacks[0]?.head).toBe("sales-january");
+    expect(switchedModel.stacks[0]?.suggested).toBe(true);
+    expect(switchedModel.secondaryStackGroups).toEqual([]);
   });
 });

@@ -46,6 +46,7 @@ import {
   type RelationDiagramNode,
   type RelationDiagramResourceInput,
   type RelationLookupBranch,
+  type RelationSecondaryStackGroup,
   type RelationStackItem,
 } from "@/lib/api/services/dataset-package-schemas";
 
@@ -774,9 +775,11 @@ function PrimaryStackColumn({
 
       {model.stacks.length > 0 && (
         <div className="flex min-w-0 flex-col items-center gap-2 pt-0.5" data-slot="relation-stacks">
-          <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
-            <ArrowDown className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <span>Stacked rows ({model.stacks.length})</span>
+          <div className="flex flex-wrap items-center justify-center gap-1.5 text-center text-muted-foreground text-xs">
+            <ArrowDown className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <span>
+              Stacked rows ({model.stacks.length}){model.primary ? ` · head: ${model.primary.name}` : ""}
+            </span>
           </div>
           <div className="flex w-full min-w-0 flex-col gap-2">
             {model.stacks.map((stack: RelationStackItem) => (
@@ -1097,6 +1100,50 @@ export function DatasetPackageRelations({
                 Click any table card or join line to change the key, remove a relation, or pick a different primary
                 table.
               </p>
+            )}
+
+            {model.secondaryStackGroups.length > 0 && (
+              <div className="flex min-w-0 flex-col gap-2 border-t pt-3" data-slot="relations-secondary-stacks">
+                <div className="flex items-center gap-1.5">
+                  <Layers className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <span className="font-medium text-muted-foreground text-xs">Stackable file groups</span>
+                </div>
+                <div className="flex min-w-0 flex-col gap-2">
+                  {model.secondaryStackGroups.map((group: RelationSecondaryStackGroup) => (
+                    <div
+                      key={group.head.name}
+                      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-dashed bg-background/70 px-3 py-2 text-xs"
+                    >
+                      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span className="break-words font-medium text-foreground">{group.head.name}</span>
+                          <Badge
+                            variant="outline"
+                            className="border-emerald-500/40 bg-emerald-500/10 font-normal text-[10px] text-emerald-900 dark:text-emerald-200"
+                          >
+                            Stack head
+                          </Badge>
+                          <span className="text-muted-foreground tabular-nums">{group.members.length + 1} files</span>
+                        </div>
+                        {editable && onChangeRole && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={disabled}
+                            onClick={() => onChangeRole(group.head.name, "primary")}
+                          >
+                            Set as primary
+                          </Button>
+                        )}
+                      </div>
+                      <p className="break-words text-muted-foreground">
+                        Stacks with: {group.members.map((member) => member.name).join(", ")}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
 
             {model.asides.length > 0 && (

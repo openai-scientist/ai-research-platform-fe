@@ -17,6 +17,7 @@ import {
   type PackageRelationSuggestionResponse,
   type PackageVersionDetailResponse,
 } from "@/lib/api/services/fetch-datasets";
+import { ApiError } from "@/types/api";
 
 import { shouldRetryApiQuery } from "./use-api";
 
@@ -78,7 +79,10 @@ export function usePackageRelationSuggestionsQuery(
     queryKey: packageRelationSuggestionsQueryKey(projectId, datasetId, versionId),
     queryFn: ({ signal }) => fetchDatasets.suggestRelations(projectId, datasetId, versionId as string, signal),
     enabled: typeof window !== "undefined" && Boolean(projectId && datasetId && versionId && enabled),
-    retry: (count, error) => !isPackageRouteUnavailable(error) && shouldRetryApiQuery(count, error),
+    retry: (count, error) =>
+      !isPackageRouteUnavailable(error) &&
+      !(error instanceof ApiError && error.code === "NOT_A_PACKAGE") &&
+      shouldRetryApiQuery(count, error),
   });
 }
 
@@ -99,7 +103,10 @@ export function usePackageVersionDetailQuery(
       }
     },
     enabled: typeof window !== "undefined" && Boolean(projectId && datasetId && versionId && enabled),
-    retry: (count, error) => !isPackageRouteUnavailable(error) && shouldRetryApiQuery(count, error),
+    retry: (count, error) =>
+      !isPackageRouteUnavailable(error) &&
+      !(error instanceof ApiError && error.code === "NOT_A_PACKAGE") &&
+      shouldRetryApiQuery(count, error),
   });
 }
 
