@@ -19,6 +19,7 @@ import {
   type SourceMessagePartComponent,
   type TextMessagePartComponent,
   type ThreadAssistantMessagePart,
+  ThreadPrimitive,
 } from "@assistant-ui/react";
 import { cn } from "cn";
 import {
@@ -127,24 +128,26 @@ function injectCitationChips(
       if (segments.length === 1 && segments[0].kind === "text") {
         return child;
       }
+      let cursor = 0;
       return (
         // biome-ignore lint/suspicious/noArrayIndexKey: static parsed citation segments
         <Fragment key={childIdx}>
-          {segments.map((segment, segIdx) =>
-            segment.kind === "text" ? (
-              // biome-ignore lint/suspicious/noArrayIndexKey: static text run
-              <Fragment key={segIdx}>{segment.text}</Fragment>
-            ) : (
-              // biome-ignore lint/suspicious/noArrayIndexKey: static parsed citation order within text node
+          {segments.map((segment) => {
+            const offset = cursor;
+            cursor += segment.kind === "text" ? segment.text.length : `[${segment.n}]`.length;
+            if (segment.kind === "text") {
+              return <Fragment key={`t-${offset}`}>{segment.text}</Fragment>;
+            }
+            return (
               <CitationChip
-                key={`${segment.n}-${segIdx}`}
+                key={`c-${segment.n}-${offset}`}
                 citation={segment.citation}
                 paperTitle={getCitationDisplayTitle(segment.citation, papersByFileId)}
                 active={activeCitationKey === `${stepId}:${segment.n}`}
                 onClick={() => onOpenCitation(segment.citation)}
               />
-            ),
-          )}
+            );
+          })}
         </Fragment>
       );
     }
@@ -500,25 +503,27 @@ export function ExplorePaperAnswer({
         </div>
       )}
 
-      <MessageProvider message={threadMessage} index={0}>
-        <MessagePrimitive.Root className="flex min-w-0 flex-col gap-3">
-          {/* Answer markdown with inline [n] citation chips */}
-          <MessagePrimitive.Parts components={{ Text: TextPart, Source: EmptyPart, Empty: EmptyPart }} />
+      <ThreadPrimitive.ViewportProvider>
+        <MessageProvider message={threadMessage} index={0} isLast={false}>
+          <MessagePrimitive.Root className="flex min-w-0 flex-col gap-3">
+            {/* Answer markdown with inline [n] citation chips */}
+            <MessagePrimitive.Parts components={{ Text: TextPart, Source: EmptyPart, Empty: EmptyPart }} />
 
-          {/* Sources list rendered from assistant-ui SourceMessagePart primitives */}
-          {payload.citations.length > 0 && (
-            <section aria-label="Sources" className="flex min-w-0 flex-col gap-2 pt-0.5">
-              <div className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
-                <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>Sources ({payload.citations.length})</span>
-              </div>
-              <div className="flex min-w-0 flex-col gap-1.5">
-                <MessagePrimitive.Parts components={{ Text: EmptyPart, Source: SourcePart, Empty: EmptyPart }} />
-              </div>
-            </section>
-          )}
-        </MessagePrimitive.Root>
-      </MessageProvider>
+            {/* Sources list rendered from assistant-ui SourceMessagePart primitives */}
+            {payload.citations.length > 0 && (
+              <section aria-label="Sources" className="flex min-w-0 flex-col gap-2 pt-0.5">
+                <div className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
+                  <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Sources ({payload.citations.length})</span>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <MessagePrimitive.Parts components={{ Text: EmptyPart, Source: SourcePart, Empty: EmptyPart }} />
+                </div>
+              </section>
+            )}
+          </MessagePrimitive.Root>
+        </MessageProvider>
+      </ThreadPrimitive.ViewportProvider>
 
       <div className="flex flex-wrap items-center gap-1 pt-0.5">
         <Button

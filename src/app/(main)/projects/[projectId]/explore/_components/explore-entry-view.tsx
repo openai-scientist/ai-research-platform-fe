@@ -152,6 +152,13 @@ export function ExploreEntryView({
   const resolvedStarterPrompts: readonly ExploreStarterPrompt[] =
     starterPrompts ?? starterQuestions.map((text) => ({ text, mode: "answer" as const }));
 
+  let entryHeading = "Start exploring your data";
+  if (hasLoadedSources) {
+    entryHeading = "What would you like to explore?";
+  } else if (papersEnabled) {
+    entryHeading = "Start exploring your data and papers";
+  }
+
   let entrySubtitle = "Choose an existing session from History to review saved results.";
   if (hasLoadedSources) {
     if (askScope === "papers") {
@@ -188,9 +195,7 @@ export function ExploreEntryView({
             <div className="flex flex-col items-center gap-2.5 text-center">
               <ExploreAgentAvatar size="lg" />
               <div className="flex flex-col items-center gap-1">
-                <h1 className="font-semibold text-foreground text-xl tracking-tight">
-                  {hasLoadedSources ? "What would you like to explore?" : "Start exploring your project"}
-                </h1>
+                <h1 className="font-semibold text-foreground text-xl tracking-tight">{entryHeading}</h1>
                 <p className="max-w-lg text-muted-foreground text-sm leading-relaxed">{entrySubtitle}</p>
               </div>
             </div>
