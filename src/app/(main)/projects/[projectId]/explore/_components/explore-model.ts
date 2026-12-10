@@ -867,6 +867,34 @@ export function deriveExploreComposerReason(input: {
   if (!input.canAsk) {
     return { text: "You have read-only access and cannot ask questions.", tone: "muted" };
   }
+  if (input.scope === "auto") {
+    const hasData = input.selectedCount > 0;
+    const hasReadyPapers = (input.readyPaperCount ?? 0) > 0 && !input.papersUnavailable;
+    if (!hasData && (input.selectedPaperCount ?? 0) === 0) {
+      return { text: "Select a dataset or paper in Sources to ask.", tone: "muted" };
+    }
+    if (!hasData && !hasReadyPapers) {
+      if (input.papersUnavailable) {
+        return { text: "Paper search is not available on this server.", tone: "error" };
+      }
+      return { text: "Wait for a selected paper to finish indexing before asking.", tone: "muted" };
+    }
+    if (hasData && !hasReadyPapers) {
+      if (input.formulatorUnavailable) {
+        return { text: "Data Formulator is not available on this server.", tone: "error" };
+      }
+      if (input.hasMultiSealedSelected) {
+        return { text: "Remove versions sealed in several workspaces to ask.", tone: "error" };
+      }
+      if (input.hasUnreadableSelected) {
+        return { text: "Remove or re-upload unreadable dataset versions to ask.", tone: "error" };
+      }
+    }
+    if (input.formulatorUnavailable && input.papersUnavailable) {
+      return { text: "Explore is not available on this server right now.", tone: "error" };
+    }
+    return null;
+  }
   if (input.scope === "papers") {
     if (input.papersUnavailable) {
       return { text: "Paper search is not available on this server.", tone: "error" };

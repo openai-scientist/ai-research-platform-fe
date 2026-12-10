@@ -16,17 +16,21 @@ import {
   Code2,
   Copy,
   CornerDownRight,
+  Database,
   EyeOff,
   FileText,
+  Info,
   Layers,
   ListChecks,
   PanelRightOpen,
+  RotateCw,
   Search,
   Square,
   Table2,
 } from "lucide-react";
 
 import { CodeBlock } from "@/components/affectui/code-block";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -57,7 +61,12 @@ import {
   type ThreadChainItem,
 } from "./explore-model";
 import { ExplorePaperAnswer } from "./explore-paper-answer";
-import { isPaperAnswerStep } from "./explore-papers";
+import {
+  getStepAnsweredFrom,
+  isPaperAnswerStep,
+  isUnsupportedStep,
+  UNSUPPORTED_STEP_FALLBACK_MESSAGE,
+} from "./explore-papers";
 import {
   formatReportCountsLabel,
   hasOpenableReport,
@@ -126,40 +135,63 @@ function UserQuestionBubble({
  * - Defensively hides the timing text when `duration_ms` is null/absent (legacy rows)
  * - Collapsible to show generated Python code when `code` is present
  */
-function StepWorkSummary({ durationMs, code }: { durationMs?: number | null; code: string | null }) {
+function StepWorkSummary({
+  durationMs,
+  code,
+  showDataChip = false,
+}: {
+  durationMs?: number | null;
+  code: string | null;
+  showDataChip?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const workedLabel = formatWorkedLabel(durationMs);
   const hasCode = Boolean(code && code.trim().length > 0);
 
-  if (!workedLabel && !hasCode) return null;
+  if (!workedLabel && !hasCode && !showDataChip) return null;
+
+  const dataChip = showDataChip ? (
+    <Badge variant="secondary" data-answered-from="data" className="h-5 gap-1 px-1.5 font-medium text-[10.5px]">
+      <Database className="size-3 shrink-0" aria-hidden="true" />
+      Data
+    </Badge>
+  ) : null;
 
   if (!hasCode) {
     return (
-      <div className="inline-flex w-fit items-center gap-1.5 text-muted-foreground text-xs">
-        <Clock className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="tabular-nums">{workedLabel}</span>
+      <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
+        {dataChip}
+        {workedLabel && (
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <Clock className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{workedLabel}</span>
+          </span>
+        )}
       </div>
     );
   }
 
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="flex min-w-0 flex-col gap-2">
-      <CollapsibleTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
-            FOCUS,
-          )}
-        >
-          <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
-          <span className="tabular-nums">{workedLabel ? `${workedLabel} · Code` : "Generated code"}</span>
-          <ChevronRight
-            className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
-            aria-hidden="true"
-          />
-        </button>
-      </CollapsibleTrigger>
+      <div className="flex flex-wrap items-center gap-2">
+        {dataChip}
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className={cn(
+              "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
+              FOCUS,
+            )}
+          >
+            <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="tabular-nums">{workedLabel ? `${workedLabel} · Code` : "Generated code"}</span>
+            <ChevronRight
+              className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
+              aria-hidden="true"
+            />
+          </button>
+        </CollapsibleTrigger>
+      </div>
       <CollapsibleContent>{code && <CodeBlock code={code} language="python" maxHeight={260} />}</CollapsibleContent>
     </Collapsible>
   );
@@ -325,14 +357,18 @@ function AnswerActions({
   item,
   canAsk,
   askDisabled,
+  canReaskWithPapers = false,
   onAskAbout,
   onOpen,
+  onReaskWithPapers,
 }: {
   item: ThreadChainItem;
   canAsk: boolean;
   askDisabled: boolean;
+  canReaskWithPapers?: boolean;
   onAskAbout: () => void;
   onOpen: () => void;
+  onReaskWithPapers?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -391,6 +427,20 @@ function AnswerActions({
         <PanelRightOpen data-icon="inline-start" />
         <span>Open</span>
       </Button>
+
+      {canAsk && canReaskWithPapers && onReaskWithPapers && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          disabled={askDisabled}
+          onClick={onReaskWithPapers}
+          className="h-7 gap-1 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
+        >
+          <RotateCw data-icon="inline-start" />
+          <span>Ask again with Papers</span>
+        </Button>
+      )}
     </div>
   );
 }
@@ -416,6 +466,26 @@ function PendingAnswerBlock({
     const timer = window.setTimeout(() => setShowGenerating(true), Math.max(0, 900 - elapsed));
     return () => window.clearTimeout(timer);
   }, [startedAtMs]);
+
+  if (scope === "auto") {
+    return (
+      <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
+        <div className="flex flex-col gap-1 text-muted-foreground text-xs">
+          <div className="flex items-center gap-2">
+            <Search className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Choosing the best source for your question</span>
+          </div>
+          {showGenerating && (
+            <div className="explore-message-enter flex items-center gap-2 text-foreground/85">
+              <Activity className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span>Preparing answer</span>
+            </div>
+          )}
+        </div>
+        <WorkingNode statusLabel="Analyzing your question…" />
+      </div>
+    );
+  }
 
   if (scope === "papers") {
     return (
@@ -786,6 +856,9 @@ export function ExploreChat({
   openedStepId,
   openedReportStepId = null,
   activeCitationKey = null,
+  papersEnabled = false,
+  papersLoaded = false,
+  hasBothSourceKinds = false,
   papersByFileId,
   confirmingCitationKeys,
   panelOpen,
@@ -805,6 +878,7 @@ export function ExploreChat({
   onOpenReport,
   onOpenPaperCitation,
   onConfirmPaperCitation,
+  onReaskWithScope,
   onOpenSources,
   onAskAboutStep,
   onExplainStep,
@@ -823,6 +897,9 @@ export function ExploreChat({
   openedStepId: string | null;
   openedReportStepId?: string | null;
   activeCitationKey?: string | null;
+  papersEnabled?: boolean;
+  papersLoaded?: boolean;
+  hasBothSourceKinds?: boolean;
   papersByFileId?: ReadonlyMap<string, PaperIndexItem>;
   confirmingCitationKeys?: ReadonlySet<string>;
   panelOpen: boolean;
@@ -842,6 +919,7 @@ export function ExploreChat({
   onOpenReport?: (step: ExploreStep) => void;
   onOpenPaperCitation?: (step: ExploreStep, citation: PaperCitation) => void;
   onConfirmPaperCitation?: (step: ExploreStep, citation: PaperCitation) => Promise<void> | void;
+  onReaskWithScope?: (step: ExploreStep, scope: "data" | "papers") => void;
   onOpenSources?: () => void;
   onAskAboutStep: (step: ExploreStep) => void;
   onExplainStep?: (step: ExploreStep) => void;
@@ -952,13 +1030,54 @@ export function ExploreChat({
             const { step } = item;
             const reportStep = isReportStep(step);
             const paperAnswerStep = isPaperAnswerStep(step);
+            const unsupportedStep = isUnsupportedStep(step);
             const runningReport = isRunningReportStep(step);
             const failed = step.status === "error";
+            const answeredFrom = getStepAnsweredFrom(step);
+            const hasPaperContext = papersEnabled ? true : Boolean(step.answered_from);
+            const showDataChip = hasPaperContext && answeredFrom === "data";
             const isOpened = panelOpen && openedStepId === step.id;
             const isReportOpened = panelOpen && openedReportStepId === step.id;
 
             let assistantBody: ReactNode;
-            if (failed) {
+            if (unsupportedStep) {
+              const noticeText = step.message?.trim() || UNSUPPORTED_STEP_FALLBACK_MESSAGE;
+              assistantBody = (
+                <Alert data-step-status="unsupported" className="rounded-xl bg-muted/35">
+                  <Info />
+                  <AlertTitle>Choose one source to answer</AlertTitle>
+                  <AlertDescription className="flex flex-col gap-2.5">
+                    <span>{noticeText}</span>
+                    {canAsk && onReaskWithScope && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={askDisabled || hasBrokenSource}
+                          onClick={() => onReaskWithScope(step, "data")}
+                          className="h-7 whitespace-nowrap"
+                        >
+                          <Database data-icon="inline-start" />
+                          Ask with Data
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={askDisabled}
+                          onClick={() => onReaskWithScope(step, "papers")}
+                          className="h-7 whitespace-nowrap"
+                        >
+                          <FileText data-icon="inline-start" />
+                          Ask with Papers
+                        </Button>
+                      </div>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              );
+            } else if (failed) {
               let fallbackErrorMessage = "The code Data Formulator wrote failed to run.";
               if (reportStep) {
                 fallbackErrorMessage = "The report failed to finish.";
@@ -1020,20 +1139,23 @@ export function ExploreChat({
                 <ExplorePaperAnswer
                   step={step}
                   papersByFileId={papersByFileId}
+                  papersLoaded={papersLoaded}
                   activeCitationKey={activeCitationKey}
                   confirmingCitationKeys={confirmingCitationKeys}
                   canAsk={canAsk}
                   askDisabled={askDisabled}
+                  canReaskWithData={Boolean(hasBothSourceKinds && canAsk && onReaskWithScope)}
                   onOpenCitation={(targetStep, citation) => onOpenPaperCitation?.(targetStep, citation)}
                   onConfirmCitation={onConfirmPaperCitation}
                   onAskAbout={() => onAskAboutStep(step)}
                   onOpenSources={onOpenSources}
+                  onReaskWithData={onReaskWithScope ? () => onReaskWithScope(step, "data") : undefined}
                 />
               );
             } else {
               assistantBody = (
                 <div className="flex min-w-0 flex-col gap-2.5">
-                  <StepWorkSummary durationMs={step.duration_ms} code={step.code} />
+                  <StepWorkSummary durationMs={step.duration_ms} code={step.code} showDataChip={showDataChip} />
 
                   <ResultArtifactCard item={item} opened={isOpened} onOpen={() => onOpenStep(step)} />
 
@@ -1053,8 +1175,10 @@ export function ExploreChat({
                     item={item}
                     canAsk={canAsk}
                     askDisabled={askDisabled || hasBrokenSource}
+                    canReaskWithPapers={Boolean(hasBothSourceKinds && canAsk && onReaskWithScope)}
                     onAskAbout={() => onAskAboutStep(step)}
                     onOpen={() => onOpenStep(step)}
+                    onReaskWithPapers={onReaskWithScope ? () => onReaskWithScope(step, "papers") : undefined}
                   />
                 </div>
               );

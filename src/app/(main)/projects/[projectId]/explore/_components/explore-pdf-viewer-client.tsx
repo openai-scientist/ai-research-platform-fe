@@ -24,7 +24,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { getProjectFileContentUrl } from "@/lib/api/services/fetch-papers";
 
-import { type ActivePaperCitationTarget, type PdfViewportMetrics, scalePdfBbox } from "./explore-papers";
+import {
+  type ActivePaperCitationTarget,
+  filterBboxesForPage,
+  getCitationBboxes,
+  type PdfViewportMetrics,
+  scalePdfBboxes,
+} from "./explore-papers";
 
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
@@ -101,18 +107,28 @@ export function ExplorePdfViewerClient({
   const baseFitWidth = Math.max(240, containerWidth - 32);
   const renderedWidth = Math.round(baseFitWidth * zoom);
 
-  const showHighlight = Boolean(target?.bbox && currentPage === target.page);
+  const pageBboxes = useMemo(() => {
+    if (!target) return [];
+    if (target.positionedBboxes && target.positionedBboxes.length > 0) {
+      return filterBboxesForPage(target.positionedBboxes, currentPage, target.page);
+    }
+    if (currentPage !== target.page) return [];
+    return getCitationBboxes({ bbox: target.bbox, bboxes: target.bboxes });
+  }, [currentPage, target]);
 
-  const highlightRect = useMemo(() => {
-    if (!showHighlight || !target?.bbox || !pageMetrics) return null;
-    return scalePdfBbox(target.bbox, pageMetrics);
-  }, [pageMetrics, showHighlight, target?.bbox]);
+  const highlightRects = useMemo(() => {
+    if (pageBboxes.length === 0 || !target || !pageMetrics) return [];
+    return scalePdfBboxes(pageBboxes, pageMetrics, {
+      pageWidthPt: target.pageWidthPt,
+      pageHeightPt: target.pageHeightPt,
+    });
+  }, [pageBboxes, pageMetrics, target]);
 
-  // Smoothly center the highlight rectangle when jumping to a citation.
+  // Smoothly center the first highlight rectangle when jumping to a citation.
   useEffect(() => {
-    if (!highlightRect || !highlightRef.current) return;
+    if (highlightRects.length === 0 || !highlightRef.current) return;
     highlightRef.current.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
-  }, [highlightRect]);
+  }, [highlightRects]);
 
   const goToPage = useCallback(
     (next: number) => {
@@ -261,6 +277,14 @@ export function ExplorePdfViewerClient({
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
                 <span className="font-mono tabular-nums">Page {target.page}</span>
+                {target.support === "weak" && (
+                  <Badge
+                    variant="outline"
+                    className="h-4 border-amber-500/40 px-1.5 font-normal text-[10px] text-amber-700 dark:text-amber-400"
+                  >
+                    weak support
+                  </Badge>
+                )}
                 {offCitedPage && (
                   <button
                     type="button"
@@ -388,27 +412,29 @@ export function ExplorePdfViewerClient({
                   }
                 />
 
-                {highlightRect && (
+                {highlightRects.map((rect, idx) => (
                   <div
-                    ref={highlightRef}
+                    // biome-ignore lint/suspicious/noArrayIndexKey: static scaled bbox list per page
+                    key={`${rect.leftPct.toFixed(2)}-${rect.topPct.toFixed(2)}-${idx}`}
+                    ref={idx === 0 ? highlightRef : undefined}
                     role="note"
                     data-testid="pdf-bbox-highlight"
                     aria-label={target.n !== null ? `Highlighted citation ${target.n}` : "Highlighted passage"}
                     style={{
-                      left: `${highlightRect.leftPct}%`,
-                      top: `${highlightRect.topPct}%`,
-                      width: `${highlightRect.widthPct}%`,
-                      height: `${highlightRect.heightPct}%`,
+                      left: `${rect.leftPct}%`,
+                      top: `${rect.topPct}%`,
+                      width: `${rect.widthPct}%`,
+                      height: `${rect.heightPct}%`,
                     }}
                     className="pointer-events-none absolute z-10 rounded-xs bg-amber-400/30 ring-2 ring-amber-500/85 dark:bg-amber-300/25 dark:ring-amber-400/90"
                   >
-                    {target.n !== null && (
+                    {idx === 0 && target.n !== null && (
                       <span className="absolute -top-5 left-0 rounded bg-amber-500 px-1 py-px font-mono font-semibold text-[10px] text-white shadow-xs">
                         [{target.n}]
                       </span>
                     )}
                   </div>
-                )}
+                ))}
               </div>
             </Document>
           </div>

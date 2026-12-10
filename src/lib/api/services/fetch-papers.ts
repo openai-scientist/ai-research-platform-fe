@@ -6,34 +6,49 @@ import { getApiBaseUrl } from "../config";
 import apiService from "../core";
 import { projectPath } from "../request";
 
-export type PaperIndexStatus = "queued" | "parsing" | "ready" | "failed" | "deleting" | (string & {});
+export type PaperIndexStatus =
+  | "queued"
+  | "parsing"
+  | "embedding"
+  | "searchable"
+  | "profiling"
+  | "ready"
+  | "failed"
+  | "deleting"
+  | (string & {});
 
 export const paperIndexStatusSchema = z
-  .enum(["queued", "parsing", "ready", "failed", "deleting"])
+  .enum(["queued", "parsing", "embedding", "searchable", "profiling", "ready", "failed", "deleting"])
   .or(z.string())
   .default("queued");
 
-/** `[x0, y0, x1, y1]` in PDF points with top-left origin (as normalized from RagFlow positions). */
+/** `[x0, y0, x1, y1]` in PDF points with top-left origin. */
 export type PaperBbox = [number, number, number, number];
 
-function normalizeBboxInput(raw: unknown): PaperBbox | null | undefined {
+/** Bounding box with optional 1-based PDF page number (from backend 5-tuple `[page, x0, y0, x1, y1]`). */
+export interface PaperPositionedBbox {
+  page: number | null;
+  rect: PaperBbox;
+}
+
+export type PaperCitationSupport = "strong" | "weak";
+export type ExploreAnsweredFrom = "data" | "papers";
+
+function normalizeSinglePositionedBbox(raw: unknown): PaperPositionedBbox | null {
   if (raw === null || raw === undefined) return null;
 
   if (Array.isArray(raw)) {
     const nums = raw.map((value) => (typeof value === "number" ? value : Number(value)));
     if (nums.every((n) => Number.isFinite(n))) {
-      // Standard [x0, y0, x1, y1]
+      // Standard 4-tuple [x0, y0, x1, y1]
       if (nums.length === 4) {
-        return [nums[0], nums[1], nums[2], nums[3]];
+        return { page: null, rect: [nums[0], nums[1], nums[2], nums[3]] };
       }
-      // RagFlow raw 5-tuple [page, x0, x1, y0, y1]
+      // Backend contract 5-tuple [page, x0, y0, x1, y1] (1-based page, top-left PDF points)
       if (nums.length === 5) {
-        return [nums[1], nums[3], nums[2], nums[4]];
+        const page = nums[0] >= 1 ? Math.trunc(nums[0]) : null;
+        return { page, rect: [nums[1], nums[2], nums[3], nums[4]] };
       }
-    }
-    // Nested RagFlow positions [[page, x0, x1, y0, y1]] -> take first box
-    if (raw.length > 0 && Array.isArray(raw[0])) {
-      return normalizeBboxInput(raw[0]);
     }
     return null;
   }
@@ -45,17 +60,188 @@ function normalizeBboxInput(raw: unknown): PaperBbox | null | undefined {
     const x1 = Number(obj.x1 ?? obj.right);
     const y1 = Number(obj.y1 ?? obj.bottom);
     if ([x0, y0, x1, y1].every((n) => Number.isFinite(n))) {
-      return [x0, y0, x1, y1];
+      const rawPage = Number(obj.page);
+      const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.trunc(rawPage) : null;
+      return { page, rect: [x0, y0, x1, y1] };
     }
   }
 
   return null;
 }
 
+function normalizeBboxInput(raw: unknown): PaperBbox | null {
+  if (raw === null || raw === undefined) return null;
+  if (Array.isArray(raw) && raw.length > 0 && (Array.isArray(raw[0]) || typeof raw[0] === "object")) {
+    return normalizeSinglePositionedBbox(raw[0])?.rect ?? null;
+  }
+  return normalizeSinglePositionedBbox(raw)?.rect ?? null;
+}
+
+function normalizePositionedBboxesInput(raw: unknown): PaperPositionedBbox[] {
+  if (raw === null || raw === undefined) return [];
+  if (Array.isArray(raw)) {
+    const single = normalizeSinglePositionedBbox(raw);
+    if (single) return [single];
+    const out: PaperPositionedBbox[] = [];
+    for (const entry of raw) {
+      const item = normalizeSinglePositionedBbox(entry);
+      if (item) out.push(item);
+    }
+    return out;
+  }
+  const single = normalizeSinglePositionedBbox(raw);
+  return single ? [single] : [];
+}
+
+const bboxTupleSchema = z.tuple([z.number(), z.number(), z.number(), z.number()]);
+
 export const paperBboxSchema: z.ZodType<PaperBbox | null> = z.preprocess(
   (raw) => normalizeBboxInput(raw),
-  z.tuple([z.number(), z.number(), z.number(), z.number()]).nullable(),
+  bboxTupleSchema.nullable(),
 );
+
+export const paperPositionedBboxSchema: z.ZodType<PaperPositionedBbox> = z.object({
+  page: z.number().int().positive().nullable(),
+  rect: bboxTupleSchema,
+});
+
+export const paperPositionedBboxesSchema: z.ZodType<PaperPositionedBbox[]> = z.preprocess(
+  (raw) => normalizePositionedBboxesInput(raw),
+  z.array(paperPositionedBboxSchema),
+);
+
+export const paperBboxesSchema: z.ZodType<PaperBbox[]> = z.preprocess(
+  (raw) => normalizePositionedBboxesInput(raw).map((entry) => entry.rect),
+  z.array(bboxTupleSchema),
+);
+
+export const paperProfilePreviewSchema = z
+  .object({
+    title: z.string().nullable().optional().default(null),
+    authors: z.array(z.string()).optional().default([]),
+    year: z.coerce.number().int().nullable().optional().default(null),
+    field: z.string().nullable().optional().default(null),
+    topics: z.array(z.string()).optional().default([]),
+    paper_type: z.string().nullable().optional().default(null),
+    summary: z.string().nullable().optional().default(null),
+  })
+  .passthrough();
+
+export interface PaperProfilePreview {
+  title: string | null;
+  authors: string[];
+  year: number | null;
+  field: string | null;
+  topics: string[];
+  paper_type: string | null;
+  summary: string | null;
+}
+
+export const paperProfileKeyFindingSchema = z
+  .object({
+    text: z.string(),
+    page: z.coerce.number().int().positive().nullable().optional().default(null),
+    chunk_id: z.string().nullable().optional().default(null),
+  })
+  .passthrough();
+
+export interface PaperProfileKeyFinding {
+  text: string;
+  page: number | null;
+  chunk_id: string | null;
+}
+
+export const paperProfileStyleSchema = z
+  .object({
+    tone: z.string().nullable().optional().default(null),
+    math_density: z.string().nullable().optional().default(null),
+    evidence: z.string().nullable().optional().default(null),
+  })
+  .passthrough();
+
+export interface PaperProfileStyle {
+  tone: string | null;
+  math_density: string | null;
+  evidence: string | null;
+}
+
+export const paperProfileSchema = z
+  .object({
+    title: z.string().nullable().optional().default(null),
+    authors: z.array(z.string()).optional().default([]),
+    year: z.coerce.number().int().nullable().optional().default(null),
+    field: z.string().nullable().optional().default(null),
+    topics: z.array(z.string()).optional().default([]),
+    paper_type: z.string().nullable().optional().default(null),
+    research_questions: z.array(z.string()).optional().default([]),
+    methods: z.array(z.string()).optional().default([]),
+    datasets: z.array(z.string()).optional().default([]),
+    key_findings: z.array(paperProfileKeyFindingSchema).optional().default([]),
+    limitations: z.array(z.string()).optional().default([]),
+    style: paperProfileStyleSchema.nullable().optional().default(null),
+    summary: z.string().nullable().optional().default(null),
+    keywords: z.array(z.string()).optional().default([]),
+  })
+  .passthrough();
+
+export interface PaperProfile {
+  title: string | null;
+  authors: string[];
+  year: number | null;
+  field: string | null;
+  topics: string[];
+  paper_type: string | null;
+  research_questions: string[];
+  methods: string[];
+  datasets: string[];
+  key_findings: PaperProfileKeyFinding[];
+  limitations: string[];
+  style: PaperProfileStyle | null;
+  summary: string | null;
+  keywords: string[];
+}
+
+export interface PaperProfileRecord {
+  project_file_id: string | null;
+  profile: PaperProfile;
+  edited_by: string | null;
+  updated_at: string | null;
+  model: string | null;
+  prompt_version: string | null;
+}
+
+export interface UpdatePaperProfileInput {
+  title?: string | null;
+  authors?: string[];
+  year?: number | null;
+  field?: string | null;
+  topics?: string[];
+  paper_type?: string | null;
+  research_questions?: string[];
+  methods?: string[];
+  datasets?: string[];
+  key_findings?: Array<{ text: string; page?: number | null; chunk_id?: string | null }>;
+  limitations?: string[];
+  summary?: string | null;
+  keywords?: string[];
+}
+
+/** Tolerantly parses `GET`/`PATCH /projects/{p}/papers/{id}/profile` (either wrapped `{ profile, edited_by, ... }` or flat profile). */
+export function parsePaperProfileRecord(raw: unknown): PaperProfileRecord | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const nested = record.profile && typeof record.profile === "object" ? record.profile : record;
+  const parsed = paperProfileSchema.safeParse(nested);
+  if (!parsed.success) return null;
+  return {
+    project_file_id: typeof record.project_file_id === "string" ? record.project_file_id : null,
+    profile: parsed.data as PaperProfile,
+    edited_by: typeof record.edited_by === "string" ? record.edited_by : null,
+    updated_at: typeof record.updated_at === "string" ? record.updated_at : null,
+    model: typeof record.model === "string" ? record.model : null,
+    prompt_version: typeof record.prompt_version === "string" ? record.prompt_version : null,
+  };
+}
 
 export const paperIndexItemSchema = z
   .object({
@@ -66,21 +252,30 @@ export const paperIndexItemSchema = z
     title: z.string().nullable().optional().default(null),
     doi: z.string().nullable().optional().default(null),
     sha256: z.string().nullable().optional().default(null),
+    pipeline_version: z.string().nullable().optional().default(null),
     ragflow_dataset_id: z.string().nullable().optional().default(null),
     ragflow_document_id: z.string().nullable().optional().default(null),
     status: paperIndexStatusSchema.optional().default("queued"),
     progress: z.coerce.number().nullable().optional().default(null),
     error: z.string().nullable().optional().default(null),
+    profile_error: z.string().nullable().optional().default(null),
     chunk_count: z.coerce.number().int().nonnegative().nullable().optional().default(null),
+    profile_preview: paperProfilePreviewSchema.nullable().optional().default(null),
+    profile: paperProfilePreviewSchema.nullable().optional(),
     indexed_at: z.string().nullable().optional().default(null),
     created_at: z.string().nullable().optional().default(null),
     updated_at: z.string().nullable().optional().default(null),
   })
   .passthrough()
-  .transform((item) => ({
-    ...item,
-    id: item.id ?? item.project_file_id,
-  }));
+  .transform((item) => {
+    const preview = item.profile_preview ?? item.profile ?? null;
+    return {
+      ...item,
+      id: item.id ?? item.project_file_id,
+      title: item.title ?? preview?.title ?? null,
+      profile_preview: preview,
+    };
+  });
 
 export interface PaperIndexItem {
   id: string;
@@ -90,13 +285,16 @@ export interface PaperIndexItem {
   title: string | null;
   doi: string | null;
   sha256: string | null;
-  ragflow_dataset_id: string | null;
-  ragflow_document_id: string | null;
+  pipeline_version?: string | null;
+  ragflow_dataset_id?: string | null;
+  ragflow_document_id?: string | null;
   status: PaperIndexStatus;
   /** Either a 0..1 fraction or 0..100 percentage; normalized via `formatPaperProgress`. */
   progress: number | null;
   error: string | null;
+  profile_error?: string | null;
   chunk_count: number | null;
+  profile_preview?: PaperProfilePreview | null;
   indexed_at: string | null;
   created_at: string | null;
   updated_at: string | null;
@@ -111,13 +309,30 @@ export const paperCitationSchema = z
     paper: z.string().nullable().optional().default(null),
     page: z.coerce.number().int().positive().nullable().optional().default(null),
     bbox: paperBboxSchema.optional().default(null),
+    bboxes: paperPositionedBboxesSchema.optional().default([]),
+    page_width: z.coerce.number().positive().nullable().optional().default(null),
+    page_height: z.coerce.number().positive().nullable().optional().default(null),
     quote: z.string().optional().default(""),
     chunk_id: z.string().nullable().optional().default(null),
     score: z.coerce.number().nullable().optional().default(null),
+    support: z.enum(["strong", "weak"]).nullable().optional().default(null),
     confirmed: z.boolean().optional().default(false),
     evidence_id: z.string().nullable().optional().default(null),
   })
-  .passthrough();
+  .passthrough()
+  .transform((citation) => {
+    let positionedBboxes: PaperPositionedBbox[] = citation.bboxes;
+    if (positionedBboxes.length === 0 && citation.bbox) {
+      positionedBboxes = [{ page: citation.page, rect: citation.bbox }];
+    }
+    const bboxes = positionedBboxes.map((entry) => entry.rect);
+    return {
+      ...citation,
+      bbox: citation.bbox ?? bboxes[0] ?? null,
+      bboxes,
+      positioned_bboxes: positionedBboxes,
+    };
+  });
 
 export interface PaperCitation {
   n: number;
@@ -127,11 +342,34 @@ export interface PaperCitation {
   paper: string | null;
   page: number | null;
   bbox: PaperBbox | null;
+  bboxes?: PaperBbox[];
+  positioned_bboxes?: PaperPositionedBbox[];
+  page_width?: number | null;
+  page_height?: number | null;
   quote: string;
   chunk_id: string | null;
   score: number | null;
+  support?: PaperCitationSupport | null;
   confirmed: boolean;
   evidence_id: string | null;
+}
+
+export const paperSourceSnapshotEntrySchema = z
+  .object({
+    project_file_id: z.string(),
+    sha256: z.string().nullable().optional().default(null),
+    pipeline_version: z.string().nullable().optional().default(null),
+    filename: z.string().nullable().optional().default(null),
+    title: z.string().nullable().optional().default(null),
+  })
+  .passthrough();
+
+export interface PaperSourceSnapshotEntry {
+  project_file_id: string;
+  sha256: string | null;
+  pipeline_version: string | null;
+  filename: string | null;
+  title: string | null;
 }
 
 export const paperAnswerPayloadSchema = z
@@ -139,6 +377,11 @@ export const paperAnswerPayloadSchema = z
     answer: z.string().optional().default(""),
     citations: z.array(paperCitationSchema).optional().default([]),
     not_found: z.boolean().optional().default(false),
+    answered_from: z.enum(["data", "papers"]).nullable().optional().default(null),
+    source_file_ids: z.array(z.string()).optional(),
+    source_hashes: z.record(z.string(), z.string()).nullable().optional(),
+    sources_snapshot: z.array(paperSourceSnapshotEntrySchema).optional(),
+    snapshot: z.record(z.string(), z.unknown()).nullable().optional(),
     retrieval: z.record(z.string(), z.unknown()).nullable().optional().default(null),
   })
   .passthrough();
@@ -147,6 +390,11 @@ export interface PaperAnswerPayload {
   answer: string;
   citations: PaperCitation[];
   not_found: boolean;
+  answered_from?: ExploreAnsweredFrom | null;
+  source_file_ids?: string[];
+  source_hashes?: Record<string, string> | null;
+  sources_snapshot?: PaperSourceSnapshotEntry[];
+  snapshot?: Record<string, unknown> | null;
   retrieval: Record<string, unknown> | null;
 }
 
@@ -160,6 +408,7 @@ export const paperEvidenceSchema = z
     sha256: z.string().nullable().optional().default(null),
     page: z.coerce.number().int().positive().nullable().optional().default(null),
     bbox: paperBboxSchema.optional().default(null),
+    bboxes: paperBboxesSchema.optional().default([]),
     quote: z.string().optional().default(""),
     confirmed_by: z.string().nullable().optional().default(null),
     confirmed_at: z.string().nullable().optional().default(null),
@@ -175,6 +424,7 @@ export interface PaperEvidenceItem {
   sha256: string | null;
   page: number | null;
   bbox: PaperBbox | null;
+  bboxes?: PaperBbox[];
   quote: string;
   confirmed_by: string | null;
   confirmed_at: string | null;
@@ -192,14 +442,17 @@ export const papersListResponseSchema = z
   })
   .passthrough();
 
-export type ExploreAskScope = "data" | "papers";
+export type ExploreAskScope = "auto" | "data" | "papers";
 
 export interface IndexPaperInput {
   project_file_id: string;
 }
 
 const papersPath = (projectId: string) => `${projectPath(projectId)}/papers`;
-const paperItemPath = (projectId: string, paperId: string) => `${papersPath(projectId)}/${encodeURIComponent(paperId)}`;
+const paperItemPath = (projectId: string, projectFileId: string) =>
+  `${papersPath(projectId)}/${encodeURIComponent(projectFileId)}`;
+const paperProfilePath = (projectId: string, projectFileId: string) =>
+  `${paperItemPath(projectId, projectFileId)}/profile`;
 const confirmCitationPath = (projectId: string, sessionId: string, stepId: string, n: number) =>
   `${projectPath(projectId)}/explore/sessions/${encodeURIComponent(sessionId)}/steps/${encodeURIComponent(stepId)}/citations/${encodeURIComponent(String(n))}/confirm`;
 
@@ -272,6 +525,27 @@ export const fetchPapers = {
   /** Removes a paper from the index without deleting the underlying project file (`DELETE /projects/{p}/papers/{id}`; 409 PAPER_HAS_EVIDENCE). */
   remove: async (projectId: string, paperId: string): Promise<void> => {
     await apiService.delete(paperItemPath(projectId, paperId));
+  },
+
+  /** Fetches the structured research profile for a paper (`GET /projects/{p}/papers/{id}/profile`). */
+  getProfile: async (
+    projectId: string,
+    paperId: string,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<PaperProfileRecord | null>> => {
+    const res = (await apiService.get<ApiResult<unknown>>(paperProfilePath(projectId, paperId), undefined, { signal }))
+      .data;
+    return { ...res, data: parsePaperProfileRecord(res.data) };
+  },
+
+  /** Updates user-edited fields on a paper's research profile (`PATCH /projects/{p}/papers/{id}/profile`). */
+  updateProfile: async (
+    projectId: string,
+    paperId: string,
+    input: UpdatePaperProfileInput,
+  ): Promise<ApiResult<PaperProfileRecord | null>> => {
+    const res = (await apiService.patch<ApiResult<unknown>>(paperProfilePath(projectId, paperId), input)).data;
+    return { ...res, data: parsePaperProfileRecord(res.data) };
   },
 
   /** Confirms citation `[n]` on a `paper_answer` step as immutable project evidence. */

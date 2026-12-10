@@ -6,11 +6,14 @@ import apiService from "../core";
 import { projectPath } from "../request";
 import type { AskRow, FormulatorChart } from "./fetch-data-ask";
 import {
+  type ExploreAnsweredFrom,
   type ExploreAskScope,
   type PaperAnswerPayload,
   type PaperCitation,
+  type PaperSourceSnapshotEntry,
   paperAnswerPayloadSchema,
   paperCitationSchema,
+  paperSourceSnapshotEntrySchema,
 } from "./fetch-papers";
 
 export const exploreSourceSealSchema = z.object({
@@ -141,7 +144,7 @@ const formulatorChartSchema = z
   .nullable();
 
 export type ExploreStepKind = "answer" | "report" | "paper_answer";
-export type ExploreStepStatus = "ok" | "error" | "running" | "cancelled";
+export type ExploreStepStatus = "ok" | "error" | "running" | "cancelled" | "unsupported";
 export type ExploreExplanationStatus = "pending" | "ready" | "failed";
 export type ExploreReportProgressType = "explore" | "chart" | "summary" | "report" | "error" | (string & {});
 
@@ -285,7 +288,7 @@ export const exploreStepSchema = z.object({
   parent_step_id: z.string().nullable().optional().default(null),
   kind: z.enum(["answer", "report", "paper_answer"]).optional().default("answer"),
   question: z.string(),
-  status: z.enum(["ok", "error", "running", "cancelled"]),
+  status: z.enum(["ok", "error", "running", "cancelled", "unsupported"]),
   message: z.string().nullable().optional().default(null),
   code: z.string().nullable().optional().default(null),
   rows: z.array(askRowSchema).optional().default([]),
@@ -312,7 +315,12 @@ export const exploreStepSchema = z.object({
   insight: exploreChartInsightSchema.nullable().optional().default(null),
   progress: z.array(exploreReportProgressSchema).optional().default([]),
   report: exploreReportSchema.nullable().optional().default(null),
-  /** Optional fields populated on `paper_answer` steps (either top-level or nested under `payload` / `paper_answer`). */
+  /** Optional fields populated on `paper_answer` / routed steps (top-level or nested under `payload` / `paper_answer`). */
+  answered_from: z.enum(["data", "papers"]).nullable().optional(),
+  source_file_ids: z.array(z.string()).optional(),
+  source_hashes: z.record(z.string(), z.string()).nullable().optional(),
+  sources_snapshot: z.array(paperSourceSnapshotEntrySchema).optional(),
+  snapshot: z.record(z.string(), z.unknown()).nullable().optional(),
   answer: z.string().nullable().optional(),
   citations: z.array(paperCitationSchema).optional(),
   not_found: z.boolean().optional(),
@@ -362,7 +370,12 @@ export interface ExploreStep {
   progress?: ExploreReportProgressItem[];
   /** Built multi-block report on report steps (null while running). */
   report?: ExploreReport | null;
-  /** Paper-answer fields (top-level or nested under `payload` / `paper_answer`). */
+  /** Routing / snapshot / paper-answer fields (top-level or nested under `payload` / `paper_answer`). */
+  answered_from?: ExploreAnsweredFrom | null;
+  source_file_ids?: string[];
+  source_hashes?: Record<string, string> | null;
+  sources_snapshot?: PaperSourceSnapshotEntry[];
+  snapshot?: Record<string, unknown> | null;
   answer?: string | null;
   citations?: PaperCitation[];
   not_found?: boolean;
@@ -482,6 +495,46 @@ function parseResultData<T>(schema: z.ZodType<T>, result: ApiResult<T>): ApiResu
     return { ...result, data: parsed.data };
   }
   return result;
+}
+
+export interface ExploreSuggestionItem {
+  text: string;
+  scope?: ExploreAnsweredFrom | null;
+}
+
+/** Tolerantly parses `GET /explore/sessions/{s}/suggestions` (`string[]`, `{ suggestions: [...] }`, or `{ items: [...] }`). */
+export function parseExploreSuggestions(raw: unknown): ExploreSuggestionItem[] {
+  let list: unknown[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (raw && typeof raw === "object") {
+    const rec = raw as Record<string, unknown>;
+    if (Array.isArray(rec.suggestions)) list = rec.suggestions;
+    else if (Array.isArray(rec.items)) list = rec.items;
+    else if (Array.isArray(rec.questions)) list = rec.questions;
+  }
+
+  const seen = new Set<string>();
+  const out: ExploreSuggestionItem[] = [];
+  for (const item of list) {
+    let text = "";
+    let scope: ExploreAnsweredFrom | null = null;
+    if (typeof item === "string") {
+      text = item.trim();
+    } else if (item && typeof item === "object") {
+      const obj = item as Record<string, unknown>;
+      const rawText = obj.text ?? obj.question ?? obj.prompt;
+      if (typeof rawText === "string") text = rawText.trim();
+      if (obj.scope === "data" || obj.scope === "papers") scope = obj.scope;
+      else if (obj.source === "data" || obj.source === "papers") scope = obj.source;
+    }
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ text, scope });
+  }
+  return out;
 }
 
 export const fetchExplore = {
@@ -679,6 +732,20 @@ export const fetchExplore = {
       )
     ).data;
     return parseResultData(exploreChartInsightSchema as z.ZodType<ExploreChartInsight>, res);
+  },
+
+  /** Fetches 3–4 starter question suggestions from checked dataset schemas and paper profiles. */
+  getSuggestions: async (
+    projectId: string,
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ExploreSuggestionItem[]>> => {
+    const res = (
+      await apiService.get<ApiResult<unknown>>(`${sessionPath(projectId, sessionId)}/suggestions`, undefined, {
+        signal,
+      })
+    ).data;
+    return { ...res, data: parseExploreSuggestions(res.data) };
   },
 
   /** Triggers or rewrites a step's detailed explanation (`POST /sessions/{id}/steps/{step_id}/explain`). */

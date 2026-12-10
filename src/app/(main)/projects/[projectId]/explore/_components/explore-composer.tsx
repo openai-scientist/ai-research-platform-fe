@@ -13,6 +13,7 @@ import {
   MessageSquare,
   Paperclip,
   Plug,
+  Sparkles,
   Square,
   Table2,
   Upload,
@@ -30,7 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import type { ExploreSource } from "@/lib/api/services/fetch-explore";
+import type { ExploreSource, ExploreSuggestionItem } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope } from "@/lib/api/services/fetch-papers";
 
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
@@ -42,6 +43,7 @@ import {
   detectComposerSourceMention,
   type ExploreComposerMode,
 } from "./explore-model";
+import { formatCheckedSourcesPlaceholder } from "./explore-papers";
 import { ExploreTablePickerList } from "./explore-source-picker";
 import { formatWorkingElapsed } from "./explore-timer";
 
@@ -129,6 +131,7 @@ export function ExploreComposer({
   sourcesLoading = false,
   loadedVersionIds = [],
   loadedPaperCount = 0,
+  suggestions = [],
   columnsByVersion,
   busyVersionId = null,
   pickerBusy = false,
@@ -142,6 +145,7 @@ export function ExploreComposer({
   askScope = "data",
   showScopeSelector = false,
   onScopeChange,
+  onPickSuggestion,
   onOpenSources,
   onClearContext,
   onErrorAction,
@@ -173,6 +177,7 @@ export function ExploreComposer({
   sourcesLoading?: boolean;
   loadedVersionIds?: readonly string[];
   loadedPaperCount?: number;
+  suggestions?: readonly ExploreSuggestionItem[];
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   busyVersionId?: string | null;
   pickerBusy?: boolean;
@@ -186,6 +191,7 @@ export function ExploreComposer({
   askScope?: ExploreAskScope;
   showScopeSelector?: boolean;
   onScopeChange?: (scope: ExploreAskScope) => void;
+  onPickSuggestion?: (text: string) => void;
   onOpenSources?: () => void;
   onClearContext: () => void;
   onErrorAction: (action: StudioErrorAction) => void;
@@ -294,10 +300,13 @@ export function ExploreComposer({
   const isEntry = variant === "entry";
   const isFloating = variant === "floating";
   const isPaperScope = askScope === "papers";
-  const effectiveMode: ExploreComposerMode = !isPaperScope && reportAvailable ? mode : "answer";
-  const showModeToggle = !running && !isPaperScope && reportAvailable && Boolean(onModeChange);
+  const isDataScope = askScope === "data";
+  const checkedDatasetCount = loadedVersionIds.length;
+  const effectiveMode: ExploreComposerMode = isDataScope && reportAvailable ? mode : "answer";
+  const showModeToggle = !running && isDataScope && reportAvailable && Boolean(onModeChange);
   const followUpsHeading = selectedStepNumber ? "Follow-ups" : "Ideas";
   const followUpsVisible = showFollowUps && followUps.length > 0 && !blocked && !running;
+  const suggestionsVisible = !mention && !followUpsVisible && !blocked && !running && suggestions.length > 0;
   const tableCount = useMemo(() => countLoadedTables(loadedVersionIds, sources), [loadedVersionIds, sources]);
   const showWorkingStrip = running && runningStartedAtMs !== null;
   const elapsedText = showWorkingStrip ? formatWorkingElapsed(runningStartedAtMs, nowMs) : null;
@@ -313,20 +322,11 @@ export function ExploreComposer({
     return parts.join(" · ");
   }, [loadedPaperCount, tableCount]);
 
-  let placeholder =
-    effectiveMode === "report" ? "Ask for a multi-chart report on your data…" : "Ask a follow-up or a new question…";
-  if (isPaperScope) {
-    placeholder = isEntry
-      ? "Ask a question about your selected papers…"
-      : "Ask a follow-up or a new question about your papers…";
-  } else if (isEntry) {
-    if (tableCount > 0) {
-      placeholder =
-        effectiveMode === "report" ? "Ask for a multi-chart report on your data…" : "Ask a question about your data…";
-    } else {
-      placeholder = "Ask to load a dataset or type @ to pick a table…";
-    }
-  }
+  let placeholder = formatCheckedSourcesPlaceholder({
+    datasetCount: checkedDatasetCount,
+    paperCount: loadedPaperCount,
+    mode: effectiveMode,
+  });
   if (reason) placeholder = reason.text;
   else if (blockedByError) placeholder = "Data Formulator is not available right now.";
 
@@ -390,6 +390,34 @@ export function ExploreComposer({
           }}
           onHide={onHideFollowUps}
         />
+      )}
+
+      {suggestionsVisible && (
+        <section
+          aria-label="Suggested questions"
+          data-composer-suggestions="true"
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {suggestions.slice(0, 4).map((item) => (
+            <Button
+              key={item.text}
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={inputDisabled}
+              title={item.text}
+              onClick={() => {
+                setDraft("");
+                if (onPickSuggestion) onPickSuggestion(item.text);
+                else onSubmit(item.text);
+              }}
+              className="h-7 max-w-72 shrink-0 justify-start rounded-full bg-card px-2.5 font-normal text-foreground text-xs hover:bg-accent/50"
+            >
+              <Sparkles data-icon="inline-start" className="text-muted-foreground" />
+              <span className="truncate">{item.text}</span>
+            </Button>
+          ))}
+        </section>
       )}
 
       <form
@@ -625,38 +653,40 @@ export function ExploreComposer({
               )}
 
               {!running && showScopeSelector && onScopeChange && (
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <span className="hidden whitespace-nowrap text-[11px] text-muted-foreground sm:inline">
-                    Ask about:
-                  </span>
+                <div className="flex shrink-0 items-center gap-1.5" data-scope-routing-control="true">
                   <ToggleGroup
                     type="single"
                     size="sm"
                     spacing={0}
                     value={askScope}
                     onValueChange={(value) => {
-                      if (value === "papers" || value === "data") {
+                      if (value === "auto" || value === "data" || value === "papers") {
                         onScopeChange(value);
                       }
                     }}
-                    aria-label="Ask about"
+                    aria-label="Answer source scope"
                     className="h-7 rounded-lg bg-muted/70 p-0.5 ring-1 ring-border/70"
                   >
                     <ToggleGroupItem
-                      value="papers"
+                      value="auto"
                       disabled={blocked}
-                      className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
                     >
-                      <FileText className="size-3 shrink-0" aria-hidden="true" />
-                      <span>Papers</span>
+                      Auto
                     </ToggleGroupItem>
                     <ToggleGroupItem
                       value="data"
                       disabled={blocked}
-                      className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
                     >
-                      <Table2 className="size-3 shrink-0" aria-hidden="true" />
-                      <span>Data</span>
+                      Data
+                    </ToggleGroupItem>
+                    <ToggleGroupItem
+                      value="papers"
+                      disabled={blocked}
+                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+                    >
+                      Papers
                     </ToggleGroupItem>
                   </ToggleGroup>
                 </div>

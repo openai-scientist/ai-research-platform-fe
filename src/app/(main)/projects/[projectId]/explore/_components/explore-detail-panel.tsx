@@ -40,7 +40,6 @@ import type {
   ExploreStep,
 } from "@/lib/api/services/fetch-explore";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
-import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 
 import { PackageBadge, ResourceRoleBadge } from "../../_components/dataset-package-badge";
 import {
@@ -66,7 +65,7 @@ import type { ActivePaperCitationTarget } from "./explore-papers";
 import { ExplorePdfViewer } from "./explore-pdf-viewer";
 import { insightTargetKey } from "./explore-report";
 import { ExploreReportView } from "./explore-report-view";
-import { ExploreSourcePicker, type ExploreSourcePickerTab } from "./explore-source-picker";
+import { ExploreSourcePicker } from "./explore-source-picker";
 import { StepResult } from "./step-result";
 
 const numberFormat = new Intl.NumberFormat("en-US");
@@ -418,15 +417,13 @@ export function ExploreDetailPanel({
   sourcesError,
   sourceActionError = null,
   loadedVersionIds,
-  columnsByVersion,
   papersEnabled = false,
   papers = [],
   papersLoading = false,
   loadedPaperFileIds = [],
-  sourcesSubTab,
-  onSourcesSubTabChange,
+  showSourcesTab = true,
   busyPaperId = null,
-  indexingFileId = null,
+  uploadingPaper = false,
   ingestJobs = [],
   canAsk,
   canUploadFiles,
@@ -444,7 +441,8 @@ export function ExploreDetailPanel({
   onRemoveVersion,
   onLoadPaper,
   onRemovePaper,
-  onIndexFile,
+  onSelectAllPapers,
+  onUploadPaper,
   onReindexPaper,
   onRemovePaperFromIndex,
   onOpenPaper,
@@ -502,10 +500,9 @@ export function ExploreDetailPanel({
   papers?: readonly PaperIndexItem[];
   papersLoading?: boolean;
   loadedPaperFileIds?: readonly string[];
-  sourcesSubTab?: ExploreSourcePickerTab;
-  onSourcesSubTabChange?: (tab: ExploreSourcePickerTab) => void;
+  showSourcesTab?: boolean;
   busyPaperId?: string | null;
-  indexingFileId?: string | null;
+  uploadingPaper?: boolean;
   ingestJobs?: readonly ExploreIngestJob[];
   canAsk: boolean;
   canUploadFiles: boolean;
@@ -523,7 +520,8 @@ export function ExploreDetailPanel({
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
   onLoadPaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaper?: (paper: PaperIndexItem) => Promise<void> | void;
-  onIndexFile?: (file: ProjectFileItem) => Promise<void> | void;
+  onSelectAllPapers?: (nextPaperFileIds: string[]) => Promise<void> | void;
+  onUploadPaper?: () => void;
   onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
   onOpenPaper?: (paper: PaperIndexItem) => void;
@@ -764,15 +762,17 @@ export function ExploreDetailPanel({
             <Table2 data-icon="inline-start" />
             Data
           </TabsTrigger>
-          <TabsTrigger value="sources" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
-            <Database data-icon="inline-start" />
-            <span>Sources</span>
-            {totalLoadedSourcesCount > 0 && (
-              <Badge variant="secondary" className="ml-0.5 h-4 px-1 font-mono text-[10px] tabular-nums">
-                {totalLoadedSourcesCount}
-              </Badge>
-            )}
-          </TabsTrigger>
+          {showSourcesTab && (
+            <TabsTrigger value="sources" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+              <Database data-icon="inline-start" />
+              <span>Sources</span>
+              {totalLoadedSourcesCount > 0 && (
+                <Badge variant="secondary" className="ml-0.5 h-4 px-1 font-mono text-[10px] tabular-nums">
+                  {totalLoadedSourcesCount}
+                </Badge>
+              )}
+            </TabsTrigger>
+          )}
           <TabsTrigger value="history" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
             <History data-icon="inline-start" />
             History
@@ -903,8 +903,6 @@ export function ExploreDetailPanel({
           <ExploreSourcePicker
             projectId={projectId}
             papersEnabled={papersEnabled}
-            activeTab={sourcesSubTab}
-            onTabChange={onSourcesSubTabChange}
             datasetsHeader={
               <>
                 {canAsk && (canUploadFiles || onImportFromConnection) && (
@@ -954,14 +952,13 @@ export function ExploreDetailPanel({
             sources={sources}
             sourcesLoading={sourcesLoading}
             loadedVersionIds={loadedVersionIds}
-            columnsByVersion={columnsByVersion}
             papers={papers}
             papersLoading={papersLoading}
             loadedPaperFileIds={loadedPaperFileIds}
             canAsk={canAsk}
             busyVersionId={busyVersionId}
             busyPaperId={busyPaperId}
-            indexingFileId={indexingFileId}
+            uploadingPaper={uploadingPaper}
             busy={busy}
             searchable
             onLoadVersion={onLoadVersion}
@@ -970,7 +967,8 @@ export function ExploreDetailPanel({
             onImportFromConnection={canAsk ? onImportFromConnection : undefined}
             onLoadPaper={onLoadPaper ?? (() => undefined)}
             onRemovePaper={onRemovePaper ?? (() => undefined)}
-            onIndexFile={onIndexFile}
+            onSelectAllPapers={onSelectAllPapers}
+            onUploadPaper={onUploadPaper}
             onReindexPaper={onReindexPaper}
             onRemovePaperFromIndex={onRemovePaperFromIndex}
             onOpenPaper={onOpenPaper}

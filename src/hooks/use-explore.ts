@@ -16,6 +16,7 @@ import {
   type ExploreSessionDataTable,
   type ExploreSessionDetail,
   type ExploreStep,
+  type ExploreSuggestionItem,
   fetchExplore,
   type GenerateExploreInsightInput,
   type UpdateExploreSessionInput,
@@ -34,6 +35,8 @@ export const exploreKeys = {
     [...projectKeys.detail(projectId), "explore", "sessions", sessionId] as const,
   sessionData: (projectId: string, sessionId: string) =>
     [...projectKeys.detail(projectId), "explore", "sessions", sessionId, "data"] as const,
+  sessionSuggestions: (projectId: string, sessionId: string, sourceKey: string) =>
+    [...projectKeys.detail(projectId), "explore", "sessions", sessionId, "suggestions", sourceKey] as const,
   step: (projectId: string, sessionId: string, stepId: string) =>
     [...projectKeys.detail(projectId), "explore", "sessions", sessionId, "steps", stepId] as const,
 };
@@ -244,6 +247,41 @@ export function useExploreSessionDataQuery(projectId: string, sessionId: string 
       enabled: enabled && Boolean(projectId && sessionId),
       silentErrorCodes: SILENT_EXPLORE_CODES,
       refetchOnWindowFocus: false,
+    },
+  );
+}
+
+/**
+ * Loads session starter suggestions from `GET /explore/sessions/{id}/suggestions`.
+ * Silently returns an empty list on 404/503 until the backend route is live.
+ */
+export function useExploreSuggestionsQuery(
+  projectId: string,
+  sessionId: string | null,
+  sourceKey: string,
+  enabled = true,
+) {
+  return useApiQuery<ExploreSuggestionItem[]>(
+    exploreKeys.sessionSuggestions(projectId, sessionId ?? "", sourceKey),
+    async (signal) => {
+      try {
+        return (await fetchExplore.getSuggestions(projectId, sessionId ?? "", signal)).data;
+      } catch (error) {
+        if (
+          error instanceof ApiError &&
+          (error.status === 404 || error.status === 503 || error.code === "NOT_FOUND" || error.code === "PAPERS_OFF")
+        ) {
+          return [];
+        }
+        throw error;
+      }
+    },
+    {
+      enabled: enabled && Boolean(projectId && sessionId && sourceKey),
+      silentErrorCodes: SILENT_EXPLORE_CODES,
+      refetchOnWindowFocus: false,
+      retry: false,
+      staleTime: 30_000,
     },
   );
 }

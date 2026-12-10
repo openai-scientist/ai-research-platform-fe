@@ -9,16 +9,35 @@ import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { exploreKeys, patchExploreStepCitationConfirmedInDetail } from "@/hooks/use-explore";
 import { projectKeys } from "@/lib/api/query-keys";
 import type { ExploreSessionDetail } from "@/lib/api/services/fetch-explore";
-import { fetchPapers, type PaperEvidenceItem, type PapersListResponse } from "@/lib/api/services/fetch-papers";
-import { fetchProjectFiles } from "@/lib/api/services/fetch-project-files";
+import {
+  fetchPapers,
+  type PaperEvidenceItem,
+  type PaperIndexItem,
+  type PaperProfileRecord,
+  type PapersListResponse,
+  type UpdatePaperProfileInput,
+} from "@/lib/api/services/fetch-papers";
 import { ApiError } from "@/types/api";
 
 export const PAPERS_POLL_INTERVAL_MS = 2_500;
 
 export const paperKeys = {
   all: (projectId: string) => [...projectKeys.detail(projectId), "papers"] as const,
-  indexableFiles: (projectId: string) => [...projectKeys.detail(projectId), "files", "indexable-papers"] as const,
+  profile: (projectId: string, paperId: string) =>
+    [...projectKeys.detail(projectId), "papers", paperId, "profile"] as const,
 };
+
+function isPaperPollingStatus(paper: Pick<PaperIndexItem, "status" | "profile_error">): boolean {
+  if (
+    paper.status === "queued" ||
+    paper.status === "parsing" ||
+    paper.status === "embedding" ||
+    paper.status === "profiling"
+  ) {
+    return true;
+  }
+  return paper.status === "searchable" && !paper.profile_error;
+}
 
 const SILENT_PAPER_QUERY_CODES = ["PAPERS_OFF", "FORBIDDEN", "NOT_FOUND"] as const;
 
@@ -40,15 +59,41 @@ export function useProjectPapersQuery(projectId: string, enabled = true) {
   );
 }
 
-/** Fetches project files for the "Index a document" picker (only when opened). */
-export function useIndexableProjectFilesQuery(projectId: string, enabled = false) {
-  return useApiQuery(
-    paperKeys.indexableFiles(projectId),
-    async (signal) => (await fetchProjectFiles.getList(projectId, { limit: 100 }, signal)).data,
+/** Fetches a paper's structured research profile (`GET /projects/{p}/papers/{id}/profile`), tolerating 404 while pending. */
+export function usePaperProfileQuery(projectId: string, paperId: string | null, enabled = true) {
+  return useApiQuery<PaperProfileRecord | null>(
+    paperKeys.profile(projectId, paperId ?? ""),
+    async (signal) => {
+      try {
+        return (await fetchPapers.getProfile(projectId, paperId ?? "", signal)).data;
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 404 || error.code === "NOT_FOUND")) {
+          return null;
+        }
+        throw error;
+      }
+    },
     {
-      enabled: enabled && Boolean(projectId),
+      enabled: enabled && Boolean(projectId && paperId),
+      silentErrorCodes: SILENT_PAPER_QUERY_CODES,
       refetchOnWindowFocus: false,
     },
+  );
+}
+
+/** Updates a paper's research profile (`PATCH /projects/{p}/papers/{id}/profile`) and refreshes the papers list. */
+export function useUpdatePaperProfileMutation(projectId: string, paperId: string) {
+  const queryClient = useQueryClient();
+  return useApiMutation<PaperProfileRecord | null, UpdatePaperProfileInput>(
+    async (input) => {
+      const updated = (await fetchPapers.updateProfile(projectId, paperId, input)).data;
+      if (updated) {
+        queryClient.setQueryData<PaperProfileRecord | null>(paperKeys.profile(projectId, paperId), updated);
+      }
+      toast.success("Source guide updated");
+      return updated;
+    },
+    [paperKeys.all(projectId)],
   );
 }
 
@@ -115,8 +160,8 @@ export function usePapersStatusPolling(options: {
           return;
         }
 
-        const stillParsing = response.items.some((paper) => paper.status === "queued" || paper.status === "parsing");
-        if (stillParsing) {
+        const stillInProgress = response.items.some((paper) => isPaperPollingStatus(paper));
+        if (stillInProgress) {
           scheduleNext();
         }
       } catch (error) {

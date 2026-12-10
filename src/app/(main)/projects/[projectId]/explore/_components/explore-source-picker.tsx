@@ -13,9 +13,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Clock,
   Database,
-  FilePlus2,
   FileText,
   Info,
   Lock,
@@ -31,27 +29,19 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { FieldLegend, FieldSet } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { useIndexableProjectFilesQuery } from "@/hooks/use-papers";
 import { PACKAGE_RESOURCE_ROLES, type PackageResourceRole } from "@/lib/api/services/dataset-package-schemas";
 import { fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
-import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 
 import { PackageBadge, ResourceRoleBadge } from "../../_components/dataset-package-badge";
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
@@ -75,11 +65,12 @@ import {
   resolveInitialGroupVersionId,
 } from "./explore-model";
 import {
-  filterIndexableProjectFiles,
-  formatPaperProgress,
+  formatPaperProfilePreviewLine,
   getPaperDisplayTitle,
+  getPaperStatusMeta,
   isPaperSelectable,
   PAPER_AI_NOTICE,
+  type PaperStatusDotTone,
 } from "./explore-papers";
 import type { ColumnMark } from "./thread-tree";
 
@@ -815,515 +806,395 @@ export function ExploreTablePickerList({
   );
 }
 
-const projectFilesHref = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/files`;
+const PAPER_DOT_COLOR: Record<PaperStatusDotTone, string> = {
+  ready: "bg-emerald-500",
+  pending: "bg-amber-500",
+  error: "bg-destructive",
+  working: "bg-primary",
+  muted: "bg-muted-foreground/50",
+};
 
-function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+function PaperStatusDot({ tone, inProgress }: { tone: PaperStatusDotTone; inProgress: boolean }) {
+  if (tone === "working" && inProgress) {
+    return <Spinner className="size-3 shrink-0 text-primary" aria-hidden="true" />;
+  }
+  return <span className={cn("size-2 shrink-0 rounded-full", PAPER_DOT_COLOR[tone])} aria-hidden="true" />;
 }
 
-function PaperStatusChip({ paper }: { paper: PaperIndexItem }) {
-  if (paper.status === "ready") {
-    return (
-      <Badge
-        variant="secondary"
-        className="h-5 shrink-0 gap-1 bg-emerald-500/10 px-1.5 font-normal text-[10.5px] text-emerald-700 dark:text-emerald-400"
-      >
-        <span className="size-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" aria-hidden="true" />
-        Ready
-      </Badge>
-    );
-  }
-  if (paper.status === "parsing") {
-    const pct = formatPaperProgress(paper.progress);
-    return (
-      <Badge variant="secondary" className="h-5 shrink-0 gap-1 px-1.5 font-normal text-[10.5px] tabular-nums">
-        <Spinner className="size-2.5" />
-        {pct !== null ? `Parsing ${pct}%` : "Parsing"}
-      </Badge>
-    );
-  }
-  if (paper.status === "queued") {
-    return (
-      <Badge variant="secondary" className="h-5 shrink-0 gap-1 px-1.5 font-normal text-[10.5px]">
-        <Clock className="size-2.5" aria-hidden="true" />
-        Queued
-      </Badge>
-    );
-  }
-  if (paper.status === "failed") {
-    return (
-      <Badge
-        variant="outline"
-        className="h-5 shrink-0 gap-1 border-destructive/40 px-1.5 font-normal text-[10.5px] text-destructive"
-      >
-        <AlertCircle className="size-2.5" aria-hidden="true" />
-        Failed
-      </Badge>
-    );
-  }
-  if (paper.status === "deleting") {
-    return (
-      <Badge variant="outline" className="h-5 shrink-0 gap-1 px-1.5 font-normal text-[10.5px] text-muted-foreground">
-        <Spinner className="size-2.5" />
-        Removing
-      </Badge>
-    );
-  }
-  return (
-    <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-normal text-[10.5px] capitalize">
-      {paper.status}
-    </Badge>
-  );
-}
-
-/** Modal picker listing unindexed pdf/docx/text project files and calling `POST /projects/{p}/papers`. */
-function IndexDocumentDialog({
+/** One dataset row inside the unified NotebookLM-style Sources panel with a checkbox. */
+function DatasetCheckboxRow({
   projectId,
-  indexedPapers,
-  disabled,
-  indexingFileId,
-  onIndexFile,
-}: {
-  projectId: string;
-  indexedPapers: readonly PaperIndexItem[];
-  disabled?: boolean;
-  indexingFileId?: string | null;
-  onIndexFile: (file: ProjectFileItem) => Promise<void> | void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const filesQuery = useIndexableProjectFilesQuery(projectId, open);
-
-  const candidates = useMemo(
-    () => filterIndexableProjectFiles(filesQuery.data ?? [], indexedPapers),
-    [filesQuery.data, indexedPapers],
-  );
-
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return candidates;
-    return candidates.filter((file) => file.filename.toLowerCase().includes(needle));
-  }, [candidates, query]);
-
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button type="button" size="sm" variant="outline" disabled={disabled} className="h-7 whitespace-nowrap text-xs">
-          <FilePlus2 data-icon="inline-start" />
-          Index a document
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Index a document</DialogTitle>
-          <DialogDescription>
-            Choose a PDF, Word, or text file from Project Files to index for paper Q&amp;A. {PAPER_AI_NOTICE}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex flex-col gap-3">
-          {candidates.length > 0 && (
-            <InputGroup>
-              <InputGroupAddon align="inline-start">
-                <Search aria-hidden="true" />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Filter project files…"
-                aria-label="Filter project files"
-              />
-            </InputGroup>
-          )}
-
-          {filesQuery.isLoading && (
-            <div role="status" aria-label="Loading project files" className="flex flex-col gap-2">
-              <Skeleton className="h-10 w-full rounded-md" />
-              <Skeleton className="h-10 w-full rounded-md" />
-            </div>
-          )}
-
-          {!filesQuery.isLoading && candidates.length === 0 && (
-            <Empty className="border-0 bg-muted/30 p-4">
-              <EmptyHeader>
-                <FileText className="size-5 text-muted-foreground" aria-hidden="true" />
-                <EmptyTitle className="text-sm">No unindexed documents found</EmptyTitle>
-                <EmptyDescription className="text-xs">
-                  Upload a PDF, DOCX, or text document in Project Files first, then return here to index it.
-                </EmptyDescription>
-              </EmptyHeader>
-              <Button asChild size="sm" variant="outline">
-                <Link href={projectFilesHref(projectId)} onClick={() => setOpen(false)}>
-                  Open Project Files
-                  <ArrowUpRight data-icon="inline-end" />
-                </Link>
-              </Button>
-            </Empty>
-          )}
-
-          {!filesQuery.isLoading && candidates.length > 0 && filtered.length === 0 && (
-            <p className="py-4 text-center text-muted-foreground text-xs">
-              No files match &ldquo;{query.trim()}&rdquo;.
-            </p>
-          )}
-
-          {!filesQuery.isLoading && filtered.length > 0 && (
-            <ul className="flex max-h-72 flex-col divide-y divide-border/70 overflow-y-auto overscroll-contain rounded-lg ring-1 ring-border">
-              {filtered.map((file) => {
-                const isIndexing = indexingFileId === file.id;
-                const sizeLabel = formatFileSize(file.size_bytes);
-                return (
-                  <li key={file.id} className="flex items-center justify-between gap-2 px-3 py-2">
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                      <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <div className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate font-medium text-foreground text-xs" title={file.filename}>
-                          {file.filename}
-                        </span>
-                        <span className="text-[11px] text-muted-foreground uppercase">
-                          {file.kind}
-                          {sizeLabel ? ` · ${sizeLabel}` : ""}
-                        </span>
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="secondary"
-                      disabled={Boolean(indexingFileId)}
-                      onClick={async () => {
-                        await onIndexFile(file);
-                        setOpen(false);
-                      }}
-                      className="h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
-                    >
-                      {isIndexing && <Spinner data-icon="inline-start" />}
-                      {isIndexing ? "Indexing" : "Index"}
-                    </Button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** List of indexed papers with parse status chips, Retry/Remove actions, session selection, and "Index a document". */
-export function ExplorePaperPickerList({
-  projectId,
-  papers,
-  loading,
-  loadedPaperFileIds,
+  group,
+  allSources,
+  loadedVersionIds,
   canAsk,
-  busyPaperId = null,
-  indexingFileId = null,
-  busy = false,
-  searchable = false,
-  maxHeightClass,
-  onLoadPaper,
-  onRemovePaper,
-  onIndexFile,
-  onReindexPaper,
-  onRemovePaperFromIndex,
-  onOpenPaper,
+  busyVersionId,
+  busy,
+  onLoadVersion,
+  onRemoveVersion,
 }: {
   projectId: string;
-  papers: readonly PaperIndexItem[];
-  loading: boolean;
-  loadedPaperFileIds: readonly string[];
+  group: ExploreSourceGroup;
+  allSources: readonly ExploreSource[];
+  loadedVersionIds: readonly string[];
   canAsk: boolean;
-  busyPaperId?: string | null;
-  indexingFileId?: string | null;
-  busy?: boolean;
-  searchable?: boolean;
-  maxHeightClass?: string;
-  onLoadPaper: (paper: PaperIndexItem) => Promise<void> | void;
-  onRemovePaper: (paper: PaperIndexItem) => Promise<void> | void;
-  onIndexFile?: (file: ProjectFileItem) => Promise<void> | void;
-  onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
-  onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
-  onOpenPaper?: (paper: PaperIndexItem) => void;
+  busyVersionId: string | null;
+  busy: boolean;
+  onLoadVersion: (source: ExploreSource) => Promise<void> | void;
+  onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
 }) {
-  const [query, setQuery] = useState("");
-  const isIndexingAny = Boolean(indexingFileId);
-  const indexButtonDisabled = busy ? true : isIndexingAny;
+  const versions = useMemo(() => allGroupVersions(group), [group]);
+  const [selectedVersionId, setSelectedVersionId] = useState<string>(() =>
+    resolveInitialGroupVersionId(group, loadedVersionIds),
+  );
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return [...papers];
-    return papers.filter((paper) => {
-      const title = getPaperDisplayTitle(paper).toLowerCase();
-      const filename = paper.filename?.toLowerCase() ?? "";
-      return title.includes(needle) || filename.includes(needle);
-    });
-  }, [papers, query]);
+  useEffect(() => {
+    if (!versions.some((v) => v.version_id === selectedVersionId)) {
+      setSelectedVersionId(resolveInitialGroupVersionId(group, loadedVersionIds));
+    }
+  }, [group, loadedVersionIds, selectedVersionId, versions]);
+
+  const activeVersion = versions.find((v) => v.version_id === selectedVersionId) ?? group.primary;
+  const isLoaded = loadedVersionIds.includes(activeVersion.version_id);
+  const isPackage = isPackageExploreSource(activeVersion);
+  const packageResources = useMemo(() => getExploreSourceResources(activeVersion), [activeVersion]);
+  const unreadable = isSourceUnreadable(activeVersion);
+  const selectable = isSourceSelectable(activeVersion);
+  const sealInfo = getSourceSealInfo(activeVersion);
+  const dimsLine = formatTableDimensionsLine(activeVersion);
+  const isItemBusy = busyVersionId === activeVersion.version_id;
+  const unavailableReason = getSourceUnavailableReason(activeVersion);
+  const capacityDisabledReason =
+    !isLoaded && selectable ? getSourceDisabledReason(activeVersion, loadedVersionIds, allSources) : null;
+  const checkboxDisabled = !canAsk || busy || (!isLoaded && (!selectable || Boolean(capacityDisabledReason)));
+  const showUploadLink =
+    unreadable &&
+    (activeVersion.reason === "DATASET_FILE_MISSING" ||
+      activeVersion.reason === "PARENT_UNREADABLE" ||
+      activeVersion.reason === "PACKAGE_FILE_MISSING" ||
+      activeVersion.reason === "RESOURCE_FILE_MISSING");
+
+  const handleCheckedChange = (nextChecked: boolean | "indeterminate") => {
+    if (checkboxDisabled) return;
+    if (nextChecked === true) {
+      void onLoadVersion(activeVersion);
+    } else if (isLoaded) {
+      void onRemoveVersion(activeVersion);
+    }
+  };
+
+  const checkboxNode = (
+    <Checkbox
+      id={`source-ds-${activeVersion.version_id}`}
+      checked={isLoaded}
+      disabled={checkboxDisabled}
+      aria-label={`Select dataset ${activeVersion.dataset_name}`}
+      onCheckedChange={handleCheckedChange}
+      className="mt-0.5 shrink-0"
+    />
+  );
+
+  let datasetDotColor = "bg-muted-foreground/35";
+  if (unreadable || sealInfo.kind === "sealed_several") {
+    datasetDotColor = "bg-destructive";
+  } else if (isLoaded) {
+    datasetDotColor = "bg-emerald-500";
+  }
 
   return (
-    <TooltipProvider>
-      <div className="flex flex-col gap-2.5">
-        <div className="flex items-start gap-2 rounded-lg bg-muted/40 px-2.5 py-2 text-[11.5px] text-muted-foreground leading-snug ring-1 ring-border/70">
-          <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span>{PAPER_AI_NOTICE}</span>
-        </div>
+    <div className="flex items-start gap-2.5 py-2">
+      {capacityDisabledReason ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="inline-flex">{checkboxNode}</span>
+          </TooltipTrigger>
+          <TooltipContent side="right" className="max-w-xs">
+            {capacityDisabledReason}
+          </TooltipContent>
+        </Tooltip>
+      ) : (
+        checkboxNode
+      )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {searchable && papers.length > 0 ? (
-            <InputGroup className="min-w-0 flex-1">
-              <InputGroupAddon align="inline-start">
-                <Search aria-hidden="true" />
-              </InputGroupAddon>
-              <InputGroupInput
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search papers…"
-                aria-label="Search papers"
-              />
-            </InputGroup>
+      <div className={cn("flex min-w-0 flex-1 flex-col gap-0.5", !selectable && "opacity-65")}>
+        <div className="flex min-w-0 items-center gap-1.5">
+          {isPackage ? (
+            <Package className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           ) : (
-            <span className="text-muted-foreground text-xs">
-              {papers.length === 0 ? "Indexed papers" : `${papers.length} ${papers.length === 1 ? "paper" : "papers"}`}
-            </span>
+            <Table2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           )}
-
-          {canAsk && onIndexFile && (
-            <IndexDocumentDialog
-              projectId={projectId}
-              indexedPapers={papers}
-              disabled={indexButtonDisabled}
-              indexingFileId={indexingFileId}
-              onIndexFile={onIndexFile}
-            />
+          <label
+            htmlFor={`source-ds-${activeVersion.version_id}`}
+            className={cn(
+              "min-w-0 flex-1 truncate font-medium text-foreground text-xs",
+              !checkboxDisabled && "cursor-pointer",
+            )}
+            title={activeVersion.dataset_name}
+          >
+            {activeVersion.dataset_name}
+          </label>
+          {isItemBusy ? (
+            <Spinner className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+          ) : (
+            <span className={cn("size-2 shrink-0 rounded-full", datasetDotColor)} aria-hidden="true" />
           )}
         </div>
 
-        {loading && (
-          <div role="status" aria-label="Loading papers" className="flex flex-col gap-2 py-1">
-            <Skeleton className="h-11 w-full rounded-md" />
-            <Skeleton className="h-11 w-full rounded-md" />
-          </div>
-        )}
-
-        {!loading && papers.length === 0 && (
-          <Empty className="border-0 bg-transparent p-4">
-            <EmptyHeader>
-              <FileText className="size-5 text-muted-foreground" aria-hidden="true" />
-              <EmptyTitle className="text-sm">No indexed papers yet</EmptyTitle>
-              <EmptyDescription className="text-xs">
-                {canAsk && onIndexFile
-                  ? "Index a PDF, Word, or text file from Project Files to ask questions with page citations."
-                  : "No documents have been indexed in this project yet."}
-              </EmptyDescription>
-            </EmptyHeader>
-            {canAsk && onIndexFile ? (
-              <IndexDocumentDialog
-                projectId={projectId}
-                indexedPapers={papers}
-                disabled={indexButtonDisabled}
-                indexingFileId={indexingFileId}
-                onIndexFile={onIndexFile}
-              />
-            ) : (
-              <Button asChild size="sm" variant="outline">
-                <Link href={projectFilesHref(projectId)}>
-                  Open Project Files
-                  <ArrowUpRight data-icon="inline-end" />
-                </Link>
-              </Button>
-            )}
-          </Empty>
-        )}
-
-        {!loading && papers.length > 0 && filtered.length === 0 && (
-          <p className="py-4 text-center text-muted-foreground text-xs">
-            No papers match &ldquo;{query.trim()}&rdquo;.
-          </p>
-        )}
-
-        {!loading && filtered.length > 0 && (
-          <div
-            className={cn(
-              "flex flex-col divide-y divide-border/70",
-              maxHeightClass && `overflow-y-auto overscroll-contain pr-1 ${maxHeightClass}`,
-            )}
-          >
-            {filtered.map((paper) => {
-              const title = getPaperDisplayTitle(paper);
-              const isLoaded = loadedPaperFileIds.includes(paper.project_file_id);
-              const selectable = isPaperSelectable(paper);
-              const isItemBusy = busyPaperId === paper.id || busyPaperId === paper.project_file_id;
-              const isActionDisabled = busy ? true : isItemBusy;
-              const canRemoveIndex =
-                canAsk && onRemovePaperFromIndex && (paper.status === "ready" || paper.status === "failed");
-
-              return (
-                <div key={paper.id} className="flex flex-col gap-1.5 py-2.5">
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <FileText className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <div className="flex min-w-0 flex-1 flex-col gap-1">
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                          {selectable && onOpenPaper ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenPaper(paper)}
-                              title={title}
-                              className={cn(
-                                "min-w-0 cursor-pointer truncate text-left font-medium text-foreground text-sm transition-colors hover:text-primary",
-                                FOCUS,
-                              )}
-                            >
-                              {title}
-                            </button>
-                          ) : (
-                            <span className="min-w-0 truncate font-medium text-foreground text-sm" title={title}>
-                              {title}
-                            </span>
-                          )}
-                          <PaperStatusChip paper={paper} />
-                        </div>
-
-                        {paper.filename && paper.title && paper.filename !== paper.title && (
-                          <span className="truncate text-[11px] text-muted-foreground" title={paper.filename}>
-                            {paper.filename}
-                          </span>
-                        )}
-
-                        {paper.status === "failed" && (
-                          <p className="text-[11.5px] text-destructive leading-snug">
-                            {paper.error?.trim() || "Indexing failed. Try again or check the source file."}
-                          </p>
-                        )}
-
-                        {paper.status === "ready" && typeof paper.chunk_count === "number" && paper.chunk_count > 0 && (
-                          <span className="text-[11px] text-muted-foreground tabular-nums">
-                            {numberFormat.format(paper.chunk_count)}{" "}
-                            {paper.chunk_count === 1 ? "indexed passage" : "indexed passages"}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1 pt-0.5">
-                      {canAsk && paper.status === "failed" && onReindexPaper && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={isActionDisabled}
-                          onClick={() => void onReindexPaper(paper)}
-                          className="h-7 whitespace-nowrap px-2.5 text-xs"
-                        >
-                          {isItemBusy ? <Spinner data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
-                          Retry
-                        </Button>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
+          {versions.length > 1 ? (
+            <Select value={activeVersion.version_id} onValueChange={setSelectedVersionId}>
+              <SelectTrigger
+                size="sm"
+                aria-label={`Version for ${activeVersion.dataset_name}`}
+                className="h-4.5 gap-0.5 border-0 bg-muted/60 px-1 py-0 font-mono text-[10px] text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper" align="start">
+                <SelectGroup>
+                  {versions.map((version) => (
+                    <SelectItem key={version.version_id} value={version.version_id} className="text-xs">
+                      <span className="font-mono text-[11px]">{version.version_label}</span>
+                      {loadedVersionIds.includes(version.version_id) && (
+                        <span className="ml-1.5 text-[10.5px] text-emerald-700 dark:text-emerald-400">selected</span>
                       )}
-
-                      {canAsk &&
-                        selectable &&
-                        (isLoaded ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={busy}
-                            aria-label={`Remove ${title} from session`}
-                            onClick={() => void onRemovePaper(paper)}
-                            className="group/loaded h-7 whitespace-nowrap bg-emerald-500/10 px-2.5 font-medium text-emerald-700 text-xs hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive dark:text-emerald-400"
-                          >
-                            {isItemBusy ? (
-                              <>
-                                <Spinner data-icon="inline-start" />
-                                <span>Removing</span>
-                              </>
-                            ) : (
-                              <>
-                                <span className="inline-flex items-center gap-1 group-hover/loaded:hidden group-focus-visible/loaded:hidden">
-                                  <Check className="size-3.5" aria-hidden="true" />
-                                  Loaded
-                                </span>
-                                <span className="hidden items-center gap-1 group-hover/loaded:inline-flex group-focus-visible/loaded:inline-flex">
-                                  <X className="size-3.5" aria-hidden="true" />
-                                  Remove
-                                </span>
-                              </>
-                            )}
-                          </Button>
-                        ) : (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            disabled={busy}
-                            onClick={() => void onLoadPaper(paper)}
-                            className="h-7 whitespace-nowrap px-2.5 text-xs"
-                          >
-                            {isItemBusy && <Spinner data-icon="inline-start" />}
-                            Add paper
-                          </Button>
-                        ))}
-
-                      {canRemoveIndex && (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              disabled={isActionDisabled}
-                              aria-label={`Remove ${title} from index`}
-                              onClick={() => void onRemovePaperFromIndex(paper)}
-                              className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
-                            >
-                              <Trash2 />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent side="top">Remove from index (keeps project file)</TooltipContent>
-                        </Tooltip>
+                      {isSourceUnreadable(version) && (
+                        <span className="ml-1.5 text-[10.5px] text-muted-foreground">(unreadable)</span>
                       )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          ) : (
+            <span className="shrink-0 font-mono text-[10px]">{activeVersion.version_label}</span>
+          )}
+
+          {isPackage ? (
+            <PackageBadge
+              count={packageResources.length > 0 ? packageResources.length : null}
+              className="h-4 px-1 text-[10px]"
+            />
+          ) : (
+            dimsLine && <span className="truncate tabular-nums">{dimsLine}</span>
+          )}
+
+          {!unreadable && sealInfo.kind === "sealed_one" && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Badge variant="secondary" className="h-4 gap-0.5 px-1 font-normal text-[10px]">
+                  <Lock className="size-2.5" aria-hidden="true" />
+                  Sealed
+                </Badge>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="max-w-xs">
+                {sealInfo.badge}: {sealInfo.explanation}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
+          {!unreadable && sealInfo.kind === "sealed_several" && (
+            <Badge
+              variant="outline"
+              className="h-4 gap-0.5 border-destructive/40 px-1 font-normal text-[10px] text-destructive"
+            >
+              <Lock className="size-2.5" aria-hidden="true" />
+              {sealInfo.badge}
+            </Badge>
+          )}
+        </div>
+
+        {unavailableReason && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground leading-snug">
+            <span>{unavailableReason}</span>
+            {showUploadLink && (
+              <Link
+                href={datasetDetailHref(projectId, activeVersion.dataset_id)}
+                className={cn(
+                  "inline-flex items-center gap-0.5 font-medium text-foreground underline underline-offset-2 hover:text-foreground/80",
+                  FOCUS,
+                )}
+              >
+                Upload again
+                <ArrowUpRight className="size-3" aria-hidden="true" />
+              </Link>
+            )}
           </div>
         )}
       </div>
-    </TooltipProvider>
+    </div>
   );
 }
 
-export type ExploreSourcePickerTab = "datasets" | "papers";
+/** One paper row inside the unified NotebookLM-style Sources panel with checkbox, status dot, and profile preview. */
+function PaperCheckboxRow({
+  paper,
+  isChecked,
+  canAsk,
+  busy,
+  isItemBusy,
+  onToggle,
+  onOpenPaper,
+  onReindexPaper,
+  onRemovePaperFromIndex,
+}: {
+  paper: PaperIndexItem;
+  isChecked: boolean;
+  canAsk: boolean;
+  busy: boolean;
+  isItemBusy: boolean;
+  onToggle: (nextChecked: boolean) => void;
+  onOpenPaper?: (paper: PaperIndexItem) => void;
+  onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
+  onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
+}) {
+  const title = getPaperDisplayTitle(paper);
+  const meta = getPaperStatusMeta(paper);
+  const profileLine = formatPaperProfilePreviewLine(paper);
+  const checkboxDisabled = !canAsk || busy || (!isChecked && !meta.checkable);
+  const canRemoveIndex =
+    canAsk &&
+    onRemovePaperFromIndex &&
+    (paper.status === "ready" || paper.status === "searchable" || paper.status === "failed");
+
+  return (
+    <div className="flex flex-col gap-1 py-2" data-paper-status={paper.status}>
+      <div className="flex items-start gap-2.5">
+        <Checkbox
+          id={`source-paper-${paper.project_file_id}`}
+          checked={isChecked}
+          disabled={checkboxDisabled}
+          aria-label={`Select paper ${title}`}
+          onCheckedChange={(next) => {
+            if (!checkboxDisabled) onToggle(next === true);
+          }}
+          className="mt-0.5 shrink-0"
+        />
+
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {onOpenPaper ? (
+              <button
+                type="button"
+                onClick={() => onOpenPaper(paper)}
+                title={title}
+                className={cn(
+                  "min-w-0 flex-1 cursor-pointer truncate rounded-xs text-left font-medium text-foreground text-xs transition-colors hover:text-primary",
+                  FOCUS,
+                )}
+              >
+                {title}
+              </button>
+            ) : (
+              <span className="min-w-0 flex-1 truncate font-medium text-foreground text-xs" title={title}>
+                {title}
+              </span>
+            )}
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span role="img" className="inline-flex shrink-0 items-center" aria-label={`Status: ${meta.label}`}>
+                  {isItemBusy ? (
+                    <Spinner className="size-3 text-muted-foreground" aria-hidden="true" />
+                  ) : (
+                    <PaperStatusDot tone={meta.tone} inProgress={meta.inProgress} />
+                  )}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="top">{meta.label}</TooltipContent>
+            </Tooltip>
+          </div>
+
+          {profileLine ? (
+            <span className="truncate text-[11px] text-muted-foreground" title={profileLine}>
+              {profileLine}
+            </span>
+          ) : (
+            paper.status !== "ready" && (
+              <span className="text-[11px] text-muted-foreground tabular-nums">{meta.label}</span>
+            )
+          )}
+
+          {meta.profilePending && profileLine && (
+            <span className="text-[10.5px] text-muted-foreground">Profile pending</span>
+          )}
+
+          {meta.profileFailed && (
+            <span className="flex items-center gap-1 text-[10.5px] text-amber-700 leading-snug dark:text-amber-400">
+              <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
+              <span className="truncate" title={paper.profile_error ?? undefined}>
+                Profile unavailable{paper.profile_error ? `: ${paper.profile_error}` : ""}
+              </span>
+            </span>
+          )}
+
+          {paper.status === "failed" && (
+            <div className="mt-0.5 flex flex-wrap items-center gap-2">
+              <p className="min-w-0 flex-1 text-[11px] text-destructive leading-snug">
+                {paper.error?.trim() || "Indexing failed."}
+              </p>
+              {canAsk && onReindexPaper && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={busy || isItemBusy}
+                  onClick={() => void onReindexPaper(paper)}
+                  className="h-6 shrink-0 whitespace-nowrap px-2 text-[11px]"
+                >
+                  {isItemBusy ? <Spinner data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
+                  Retry
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {canRemoveIndex && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                disabled={busy || isItemBusy}
+                aria-label={`Remove ${title} from index`}
+                onClick={() => void onRemovePaperFromIndex(paper)}
+                className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
+              >
+                <Trash2 />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">Remove from index (keeps project file)</TooltipContent>
+          </Tooltip>
+        )}
+      </div>
+    </div>
+  );
+}
 
 /**
- * Tabbed Sources picker (`Datasets | Papers`):
- * - Hides the Papers tab completely when `papersEnabled` is false (RAGFlow disabled / 503 PAPERS_OFF).
- * - Renders Datasets and Papers lists side-by-side in tabs when enabled.
+ * Unified NotebookLM-style Sources panel with two checkbox groups (Datasets, Papers):
+ * - Checked items directly define the session's `dataset_version_ids` and `paper_file_ids`.
+ * - Papers group has "Select all", per-paper status dots (`queued`, `parsing`, `embedding`, `searchable`,
+ *   `profiling`, `ready`, `failed` with reason + Retry), profile field/topics line, third-party notice,
+ *   and an Upload button using the project file upload (auto-indexing on backend, no manual Index dialog).
+ * - Hides the Papers group completely when `papersEnabled` is false.
  */
 export function ExploreSourcePicker({
   projectId,
   papersEnabled,
-  activeTab,
-  onTabChange,
   datasetsHeader,
   sources,
   sourcesLoading,
   loadedVersionIds,
-  columnsByVersion,
   papers,
   papersLoading,
   loadedPaperFileIds,
   canAsk,
   busyVersionId = null,
   busyPaperId = null,
-  indexingFileId = null,
+  uploadingPaper = false,
   busy = false,
   searchable = true,
   onLoadVersion,
@@ -1332,27 +1203,25 @@ export function ExploreSourcePicker({
   onImportFromConnection,
   onLoadPaper,
   onRemovePaper,
-  onIndexFile,
+  onSelectAllPapers,
+  onUploadPaper,
   onReindexPaper,
   onRemovePaperFromIndex,
   onOpenPaper,
 }: {
   projectId: string;
   papersEnabled: boolean;
-  activeTab?: ExploreSourcePickerTab;
-  onTabChange?: (tab: ExploreSourcePickerTab) => void;
   datasetsHeader?: ReactNode;
   sources: readonly ExploreSource[];
   sourcesLoading: boolean;
   loadedVersionIds: readonly string[];
-  columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   papers: readonly PaperIndexItem[];
   papersLoading: boolean;
   loadedPaperFileIds: readonly string[];
   canAsk: boolean;
   busyVersionId?: string | null;
   busyPaperId?: string | null;
-  indexingFileId?: string | null;
+  uploadingPaper?: boolean;
   busy?: boolean;
   searchable?: boolean;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
@@ -1361,94 +1230,302 @@ export function ExploreSourcePicker({
   onImportFromConnection?: () => void;
   onLoadPaper: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaper: (paper: PaperIndexItem) => Promise<void> | void;
-  onIndexFile?: (file: ProjectFileItem) => Promise<void> | void;
+  onSelectAllPapers?: (nextPaperFileIds: string[]) => Promise<void> | void;
+  onUploadPaper?: () => void;
   onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
   onOpenPaper?: (paper: PaperIndexItem) => void;
 }) {
-  const [internalTab, setInternalTab] = useState<ExploreSourcePickerTab>("datasets");
-  const currentTab: ExploreSourcePickerTab = papersEnabled ? (activeTab ?? internalTab) : "datasets";
-  const handleTabChange = (next: string) => {
-    const tab = next === "papers" ? "papers" : "datasets";
-    setInternalTab(tab);
-    onTabChange?.(tab);
-  };
+  const [query, setQuery] = useState("");
+  const datasetGroups = useMemo(() => groupExploreSources(sources), [sources]);
+  const filteredDatasetGroups = useMemo(() => filterExploreSourceGroups(datasetGroups, query), [datasetGroups, query]);
+  const limitReached = isTableLimitReached(loadedVersionIds, sources);
 
-  const datasetsBody = (
-    <div className="flex flex-col gap-3">
-      {datasetsHeader}
-      <div className="rounded-xl bg-card p-3 ring-1 ring-border">
-        <ExploreTablePickerList
-          projectId={projectId}
-          sources={sources}
-          loading={sourcesLoading}
-          loadedVersionIds={loadedVersionIds}
-          canAsk={canAsk}
-          busyVersionId={busyVersionId}
-          busy={busy}
-          searchable={searchable}
-          columnsByVersion={columnsByVersion}
-          onLoadVersion={onLoadVersion}
-          onRemoveVersion={onRemoveVersion}
-          onUploadFile={onUploadFile}
-          onImportFromConnection={onImportFromConnection}
-        />
-      </div>
-    </div>
+  const filteredPapers = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return [...papers];
+    return papers.filter((paper) => {
+      const title = getPaperDisplayTitle(paper).toLowerCase();
+      const filename = paper.filename?.toLowerCase() ?? "";
+      const preview = formatPaperProfilePreviewLine(paper)?.toLowerCase() ?? "";
+      return title.includes(needle) || filename.includes(needle) || preview.includes(needle);
+    });
+  }, [papers, query]);
+
+  const checkablePaperFileIds = useMemo(
+    () => papers.filter((paper) => isPaperSelectable(paper)).map((paper) => paper.project_file_id),
+    [papers],
   );
-
-  if (!papersEnabled) {
-    return datasetsBody;
+  const checkedCheckableCount = useMemo(
+    () => checkablePaperFileIds.filter((id) => loadedPaperFileIds.includes(id)).length,
+    [checkablePaperFileIds, loadedPaperFileIds],
+  );
+  let selectAllState: boolean | "indeterminate" = false;
+  if (checkablePaperFileIds.length > 0 && checkedCheckableCount === checkablePaperFileIds.length) {
+    selectAllState = true;
+  } else if (checkedCheckableCount > 0) {
+    selectAllState = "indeterminate";
   }
 
+  const handleSelectAllChange = (next: boolean | "indeterminate") => {
+    if (!canAsk || busy || checkablePaperFileIds.length === 0) return;
+    const selectAll = next === true;
+    if (onSelectAllPapers) {
+      void onSelectAllPapers(selectAll ? checkablePaperFileIds : []);
+      return;
+    }
+    // Fallback if caller did not wire batch select-all
+    const targets = papers.filter((paper) => isPaperSelectable(paper));
+    for (const paper of targets) {
+      const isChecked = loadedPaperFileIds.includes(paper.project_file_id);
+      if (selectAll && !isChecked) void onLoadPaper(paper);
+      else if (!selectAll && isChecked) void onRemovePaper(paper);
+    }
+  };
+
+  const hasAnySources = sources.length > 0 || (papersEnabled && papers.length > 0);
+
   return (
-    <Tabs value={currentTab} onValueChange={handleTabChange} className="flex min-w-0 flex-col gap-3">
-      <TabsList className="grid w-full grid-cols-2">
-        <TabsTrigger value="datasets" className="gap-1.5 whitespace-nowrap text-xs">
-          <Database data-icon="inline-start" />
-          <span>Datasets</span>
-          {loadedVersionIds.length > 0 && (
-            <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
-              {loadedVersionIds.length}
-            </Badge>
-          )}
-        </TabsTrigger>
-        <TabsTrigger value="papers" className="gap-1.5 whitespace-nowrap text-xs">
-          <FileText data-icon="inline-start" />
-          <span>Papers</span>
-          {loadedPaperFileIds.length > 0 && (
-            <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
-              {loadedPaperFileIds.length}
-            </Badge>
-          )}
-        </TabsTrigger>
-      </TabsList>
+    <TooltipProvider>
+      <div className="flex min-w-0 flex-col gap-4">
+        {searchable && hasAnySources && (
+          <InputGroup>
+            <InputGroupAddon align="inline-start">
+              <Search aria-hidden="true" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={papersEnabled ? "Filter datasets and papers…" : "Filter datasets…"}
+              aria-label={papersEnabled ? "Filter datasets and papers" : "Filter datasets"}
+            />
+          </InputGroup>
+        )}
 
-      <TabsContent value="datasets" className="m-0">
-        {datasetsBody}
-      </TabsContent>
+        {/* Group 1: Datasets */}
+        <FieldSet className="gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <FieldLegend
+              variant="label"
+              className="mb-0 flex items-center gap-1.5 font-semibold text-[11px] text-muted-foreground uppercase tracking-wider"
+            >
+              <Database className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>Datasets</span>
+              {loadedVersionIds.length > 0 && (
+                <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
+                  {loadedVersionIds.length}
+                </Badge>
+              )}
+            </FieldLegend>
 
-      <TabsContent value="papers" className="m-0">
-        <div className="rounded-xl bg-card p-3 ring-1 ring-border">
-          <ExplorePaperPickerList
-            projectId={projectId}
-            papers={papers}
-            loading={papersLoading}
-            loadedPaperFileIds={loadedPaperFileIds}
-            canAsk={canAsk}
-            busyPaperId={busyPaperId}
-            indexingFileId={indexingFileId}
-            busy={busy}
-            searchable={searchable}
-            onLoadPaper={onLoadPaper}
-            onRemovePaper={onRemovePaper}
-            onIndexFile={onIndexFile}
-            onReindexPaper={onReindexPaper}
-            onRemovePaperFromIndex={onRemovePaperFromIndex}
-            onOpenPaper={onOpenPaper}
-          />
-        </div>
-      </TabsContent>
-    </Tabs>
+            {canAsk && (onUploadFile ?? onImportFromConnection) && (
+              <div className="flex shrink-0 items-center gap-1">
+                {onUploadFile && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={onUploadFile}
+                    className="h-6 whitespace-nowrap px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    <Upload data-icon="inline-start" />
+                    Upload
+                  </Button>
+                )}
+                {onImportFromConnection && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={onImportFromConnection}
+                    className="h-6 whitespace-nowrap px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    <Plug data-icon="inline-start" />
+                    Connect
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {datasetsHeader}
+
+          {sourcesLoading && (
+            <div role="status" aria-label="Loading datasets" className="flex flex-col gap-2 py-1">
+              <Skeleton className="h-9 w-full rounded-md" />
+              <Skeleton className="h-9 w-full rounded-md" />
+            </div>
+          )}
+
+          {!sourcesLoading && sources.length === 0 && (
+            <Empty className="border-0 bg-muted/25 p-3.5">
+              <EmptyHeader>
+                <EmptyTitle className="text-xs">No platform datasets yet</EmptyTitle>
+                <EmptyDescription className="text-[11px]">
+                  {canAsk && (onUploadFile || onImportFromConnection)
+                    ? "Upload a dataset or import from a connection to check it here."
+                    : "No platform datasets are available in this project."}
+                </EmptyDescription>
+              </EmptyHeader>
+              {(!canAsk || (!onUploadFile && !onImportFromConnection)) && (
+                <Button asChild size="xs" variant="outline">
+                  <Link href={datasetsListHref(projectId)}>
+                    Open Datasets
+                    <ArrowUpRight data-icon="inline-end" />
+                  </Link>
+                </Button>
+              )}
+            </Empty>
+          )}
+
+          {!sourcesLoading && sources.length > 0 && filteredDatasetGroups.length === 0 && (
+            <p className="py-2 text-center text-muted-foreground text-xs">
+              No datasets match &ldquo;{query.trim()}&rdquo;.
+            </p>
+          )}
+
+          {!sourcesLoading && filteredDatasetGroups.length > 0 && (
+            <div className="flex flex-col divide-y divide-border/60" data-slot="checkbox-group">
+              {filteredDatasetGroups.map((group) => (
+                <DatasetCheckboxRow
+                  key={group.datasetId}
+                  projectId={projectId}
+                  group={group}
+                  allSources={sources}
+                  loadedVersionIds={loadedVersionIds}
+                  canAsk={canAsk}
+                  busyVersionId={busyVersionId}
+                  busy={busy}
+                  onLoadVersion={onLoadVersion}
+                  onRemoveVersion={onRemoveVersion}
+                />
+              ))}
+            </div>
+          )}
+
+          {limitReached && (
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              Limit of {MAX_EXPLORE_TABLES} tables reached. Uncheck a dataset to add another.
+            </p>
+          )}
+        </FieldSet>
+
+        {/* Group 2: Papers (hidden when papers feature is disabled) */}
+        {papersEnabled && (
+          <>
+            <Separator />
+
+            <FieldSet className="gap-2.5" data-sources-group="papers">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <FieldLegend
+                  variant="label"
+                  className="mb-0 flex items-center gap-1.5 font-semibold text-[11px] text-muted-foreground uppercase tracking-wider"
+                >
+                  <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Papers</span>
+                  {loadedPaperFileIds.length > 0 && (
+                    <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
+                      {loadedPaperFileIds.length}
+                    </Badge>
+                  )}
+                </FieldLegend>
+
+                {canAsk && checkablePaperFileIds.length > 0 && (
+                  <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground">
+                    <Checkbox
+                      id={`source-papers-select-all-${projectId}`}
+                      checked={selectAllState}
+                      disabled={busy}
+                      aria-label="Select all papers"
+                      onCheckedChange={handleSelectAllChange}
+                    />
+                    <label
+                      htmlFor={`source-papers-select-all-${projectId}`}
+                      className="cursor-pointer whitespace-nowrap"
+                    >
+                      Select all
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-start gap-1.5 rounded-lg bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground leading-snug ring-1 ring-border/60">
+                <Info className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span>{PAPER_AI_NOTICE}</span>
+              </div>
+
+              {papersLoading && (
+                <div role="status" aria-label="Loading papers" className="flex flex-col gap-2 py-1">
+                  <Skeleton className="h-9 w-full rounded-md" />
+                  <Skeleton className="h-9 w-full rounded-md" />
+                </div>
+              )}
+
+              {!papersLoading && papers.length === 0 && (
+                <Empty className="border-0 bg-muted/25 p-3.5">
+                  <EmptyHeader>
+                    <EmptyTitle className="text-xs">No papers uploaded yet</EmptyTitle>
+                    <EmptyDescription className="text-[11px]">
+                      {canAsk && onUploadPaper
+                        ? "Upload a PDF, Word, or text file. Indexing and profiling start automatically."
+                        : "No project documents have been indexed yet."}
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
+
+              {!papersLoading && papers.length > 0 && filteredPapers.length === 0 && (
+                <p className="py-2 text-center text-muted-foreground text-xs">
+                  No papers match &ldquo;{query.trim()}&rdquo;.
+                </p>
+              )}
+
+              {!papersLoading && filteredPapers.length > 0 && (
+                <div className="flex flex-col divide-y divide-border/60" data-slot="checkbox-group">
+                  {filteredPapers.map((paper) => {
+                    const isChecked = loadedPaperFileIds.includes(paper.project_file_id);
+                    const isItemBusy = busyPaperId === paper.id || busyPaperId === paper.project_file_id;
+                    return (
+                      <PaperCheckboxRow
+                        key={paper.id}
+                        paper={paper}
+                        isChecked={isChecked}
+                        canAsk={canAsk}
+                        busy={busy}
+                        isItemBusy={isItemBusy}
+                        onToggle={(nextChecked) => {
+                          if (nextChecked) void onLoadPaper(paper);
+                          else void onRemovePaper(paper);
+                        }}
+                        onOpenPaper={onOpenPaper}
+                        onReindexPaper={onReindexPaper}
+                        onRemovePaperFromIndex={onRemovePaperFromIndex}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+
+              {canAsk && onUploadPaper && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy ? true : uploadingPaper}
+                  onClick={onUploadPaper}
+                  className="h-8 w-full justify-center whitespace-nowrap text-xs"
+                >
+                  {uploadingPaper ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
+                  {uploadingPaper ? "Uploading…" : "Upload paper"}
+                </Button>
+              )}
+            </FieldSet>
+          </>
+        )}
+      </div>
+    </TooltipProvider>
   );
 }

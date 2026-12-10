@@ -1,33 +1,41 @@
 import { createElement } from "react";
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 import type { PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 import { ApiError } from "@/types/api";
 
+import { ExploreChat } from "./explore-chat";
+import { ExploreComposer } from "./explore-composer";
+import { deriveExploreComposerReason } from "./explore-model";
 import { ExplorePaperAnswer } from "./explore-paper-answer";
 import {
   buildCitationMap,
   filterIndexableProjectFiles,
+  formatCheckedSourcesPlaceholder,
+  formatPaperProfilePreviewLine,
   formatPaperProgress,
+  getCitationBboxes,
   getPaperAnswerPayload,
+  getPaperStatusMeta,
+  getStepAnsweredFrom,
   hasInProgressPapers,
+  hasStepSourcesChanged,
   inferAskScope,
+  isPaperSelectable,
   isPapersDisabledError,
   isPapersFeatureEnabled,
   PAPER_AI_NOTICE,
   parseCitationTokens,
   scalePdfBbox,
+  scalePdfBboxes,
   shouldShowScopeSelector,
 } from "./explore-papers";
 import { ExploreSourcePicker } from "./explore-source-picker";
-
-vi.mock("@/hooks/use-papers", () => ({
-  useIndexableProjectFilesQuery: () => ({ data: [], isLoading: false }),
-}));
 
 function makePaper(overrides: Partial<PaperIndexItem> = {}): PaperIndexItem {
   return {
@@ -85,8 +93,9 @@ describe("explore-papers scope inference and availability", () => {
     expect(inferAskScope({ hasDatasets: true, hasPapers: false, preferredScope: "papers" })).toBe("data");
     expect(inferAskScope({ hasDatasets: true, hasPapers: false, preferredScope: "data" })).toBe("data");
 
-    // Both -> segmented control visible, respects preferredScope
+    // Both -> segmented control visible, respects preferredScope (default "auto", plus "data" and "papers")
     expect(shouldShowScopeSelector({ hasDatasets: true, hasPapers: true })).toBe(true);
+    expect(inferAskScope({ hasDatasets: true, hasPapers: true, preferredScope: "auto" })).toBe("auto");
     expect(inferAskScope({ hasDatasets: true, hasPapers: true, preferredScope: "papers" })).toBe("papers");
     expect(inferAskScope({ hasDatasets: true, hasPapers: true, preferredScope: "data" })).toBe("data");
 
@@ -119,6 +128,50 @@ describe("explore-papers scope inference and availability", () => {
     expect(hasInProgressPapers([makePaper({ status: "ready" })])).toBe(false);
     expect(hasInProgressPapers([makePaper({ status: "queued" })])).toBe(true);
     expect(hasInProgressPapers([makePaper({ status: "parsing" })])).toBe(true);
+    expect(hasInProgressPapers([makePaper({ status: "embedding" })])).toBe(true);
+    expect(hasInProgressPapers([makePaper({ status: "profiling" })])).toBe(true);
+    expect(hasInProgressPapers([makePaper({ status: "searchable" })])).toBe(true);
+    expect(hasInProgressPapers([makePaper({ status: "searchable", profile_error: "LLM timeout" })])).toBe(false);
+
+    // Amendment F1: checkable from searchable onward
+    expect(isPaperSelectable(makePaper({ status: "queued" }))).toBe(false);
+    expect(isPaperSelectable(makePaper({ status: "parsing" }))).toBe(false);
+    expect(isPaperSelectable(makePaper({ status: "embedding" }))).toBe(false);
+    expect(isPaperSelectable(makePaper({ status: "failed" }))).toBe(false);
+    expect(isPaperSelectable(makePaper({ status: "searchable" }))).toBe(true);
+    expect(isPaperSelectable(makePaper({ status: "profiling" }))).toBe(true);
+    expect(isPaperSelectable(makePaper({ status: "ready" }))).toBe(true);
+
+    expect(getPaperStatusMeta(makePaper({ status: "searchable" }))).toMatchObject({
+      label: "Profile pending",
+      checkable: true,
+      profilePending: true,
+      profileFailed: false,
+    });
+    expect(getPaperStatusMeta(makePaper({ status: "searchable", profile_error: "Quota exceeded" }))).toMatchObject({
+      label: "Searchable",
+      checkable: true,
+      profilePending: false,
+      profileFailed: true,
+    });
+
+    // Profile preview formatting
+    expect(
+      formatPaperProfilePreviewLine(
+        makePaper({
+          profile_preview: {
+            title: null,
+            authors: [],
+            year: 2020,
+            field: "Natural Language Processing",
+            topics: ["open-domain QA", "dense retrieval", "dual encoder"],
+            paper_type: "empirical",
+            summary: null,
+          },
+        }),
+      ),
+    ).toBe("Natural Language Processing · open-domain QA, dense retrieval");
+    expect(formatPaperProfilePreviewLine(makePaper({ profile_preview: null }))).toBeNull();
 
     const files: ProjectFileItem[] = [
       {
@@ -275,6 +328,22 @@ describe("citation mapping and PDF bbox scaling math", () => {
     expect(
       scalePdfBbox(null, { pageWidthPt: 612, pageHeightPt: 792, renderedWidth: 612, renderedHeight: 792 }),
     ).toBeNull();
+
+    // Multi-bbox scaling preferring payload page_width/page_height (Amendment F3)
+    const multiScaled = scalePdfBboxes(
+      [
+        [50, 100, 250, 140],
+        [50, 150, 250, 190],
+      ],
+      { pageWidthPt: 612, pageHeightPt: 792, renderedWidth: 500, renderedHeight: 1000 },
+      { pageWidthPt: 500, pageHeightPt: 1000 },
+    );
+    expect(multiScaled).toHaveLength(2);
+    expect(multiScaled[0].leftPct).toBeCloseTo(10, 4);
+    expect(multiScaled[0].topPct).toBeCloseTo(10, 4);
+    expect(multiScaled[1].topPct).toBeCloseTo(15, 4);
+    expect(getCitationBboxes({ bbox: [1, 2, 3, 4], bboxes: [[5, 6, 7, 8]] })).toEqual([[5, 6, 7, 8]]);
+    expect(getCitationBboxes({ bbox: [1, 2, 3, 4], bboxes: [] })).toEqual([[1, 2, 3, 4]]);
   });
 });
 
@@ -364,7 +433,7 @@ describe("not_found rendering and Papers tab visibility", () => {
     expect(html).toContain("In evidence");
   });
 
-  it("hides the Papers tab when papersEnabled is false and shows tabs + notice + statuses when enabled", () => {
+  it("renders unified checkbox Sources panel (Datasets + Papers), hides Papers when disabled, and covers F1 statuses", () => {
     const disabledHtml = renderToStaticMarkup(
       createElement(ExploreSourcePicker, {
         projectId: "proj-1",
@@ -384,24 +453,60 @@ describe("not_found rendering and Papers tab visibility", () => {
     );
 
     expect(disabledHtml).not.toContain('role="tab"');
-    expect(disabledHtml).not.toContain("Papers");
+    expect(disabledHtml).not.toContain('data-sources-group="papers"');
     expect(disabledHtml).not.toContain(PAPER_AI_NOTICE);
 
     const enabledHtml = renderToStaticMarkup(
       createElement(ExploreSourcePicker, {
         projectId: "proj-1",
         papersEnabled: true,
-        activeTab: "papers",
-        sources: [],
+        sources: [
+          {
+            dataset_id: "ds-1",
+            dataset_name: "Olist orders",
+            version_id: "ver-1",
+            version_label: "v2",
+            rows: 112650,
+            columns: 9,
+            source_kind: "upload",
+            readable: true,
+            reason: null,
+            sealed_in: [],
+          },
+        ],
         sourcesLoading: false,
-        loadedVersionIds: [],
+        loadedVersionIds: ["ver-1"],
         papers: [
-          makePaper({ id: "p1", project_file_id: "f1", title: "Attention Is All You Need", status: "ready" }),
+          makePaper({
+            id: "p1",
+            project_file_id: "f1",
+            title: "Attention Is All You Need",
+            status: "ready",
+            profile_preview: {
+              title: null,
+              authors: [],
+              year: 2017,
+              field: "NLP",
+              topics: ["Transformer", "self-attention"],
+              paper_type: "empirical",
+              summary: null,
+            },
+          }),
           makePaper({ id: "p2", project_file_id: "f2", title: "DPR", status: "parsing", progress: 0.62 }),
           makePaper({ id: "p3", project_file_id: "f3", title: "Queued Paper", status: "queued" }),
+          makePaper({ id: "p4", project_file_id: "f4", title: "Embedding Paper", status: "embedding" }),
+          makePaper({ id: "p5", project_file_id: "f5", title: "Searchable Paper", status: "searchable" }),
           makePaper({
-            id: "p4",
-            project_file_id: "f4",
+            id: "p6",
+            project_file_id: "f6",
+            title: "Profile Error Paper",
+            status: "searchable",
+            profile_error: "Timeout generating profile",
+          }),
+          makePaper({ id: "p7", project_file_id: "f7", title: "Profiling Paper", status: "profiling" }),
+          makePaper({
+            id: "p8",
+            project_file_id: "f8",
             title: "Broken Paper",
             status: "failed",
             error: "Encrypted PDF",
@@ -414,20 +519,226 @@ describe("not_found rendering and Papers tab visibility", () => {
         onRemoveVersion: () => undefined,
         onLoadPaper: () => undefined,
         onRemovePaper: () => undefined,
-        onIndexFile: () => undefined,
+        onSelectAllPapers: () => undefined,
+        onUploadPaper: () => undefined,
         onReindexPaper: () => undefined,
       }),
     );
 
+    // No Datasets/Papers tabs; one unified panel with checkboxes and Select all
+    expect(enabledHtml).not.toContain('role="tab"');
+    expect(enabledHtml).not.toContain("Index a document");
     expect(enabledHtml).toContain("Datasets");
+    expect(enabledHtml).toContain("Olist orders");
     expect(enabledHtml).toContain("Papers");
+    expect(enabledHtml).toContain("Select all");
+    expect(enabledHtml).toContain("Upload paper");
     expect(enabledHtml).toContain(PAPER_AI_NOTICE);
-    expect(enabledHtml).toContain("Index a document");
-    expect(enabledHtml).toContain("Ready");
+    expect(enabledHtml).toContain("NLP · Transformer, self-attention");
     expect(enabledHtml).toContain("Parsing 62%");
     expect(enabledHtml).toContain("Queued");
-    expect(enabledHtml).toContain("Failed");
+    expect(enabledHtml).toContain("Embedding");
+    expect(enabledHtml).toContain("Profile pending");
+    expect(enabledHtml).toContain("Profile unavailable: Timeout generating profile");
     expect(enabledHtml).toContain("Encrypted PDF");
     expect(enabledHtml).toContain("Retry");
+  });
+
+  it("renders composer checked-count placeholder, disabled state when empty, F2 routing control, and suggestions row", () => {
+    expect(formatCheckedSourcesPlaceholder({ datasetCount: 0, paperCount: 0 })).toBe(
+      "Select a dataset or paper in Sources to ask…",
+    );
+    expect(formatCheckedSourcesPlaceholder({ datasetCount: 1, paperCount: 2 })).toBe(
+      "Ask about 1 dataset and 2 papers…",
+    );
+    expect(formatCheckedSourcesPlaceholder({ datasetCount: 2, paperCount: 0 })).toBe("Ask about 2 datasets…");
+    expect(formatCheckedSourcesPlaceholder({ datasetCount: 0, paperCount: 1 })).toBe("Ask about 1 paper…");
+
+    const emptyReason = deriveExploreComposerReason({
+      canAsk: true,
+      selectedCount: 0,
+      hasUnreadableSelected: false,
+      hasMultiSealedSelected: false,
+      formulatorUnavailable: false,
+      scope: "auto",
+      selectedPaperCount: 0,
+      readyPaperCount: 0,
+      papersUnavailable: false,
+    });
+    expect(emptyReason?.text).toContain("Select a dataset or paper");
+
+    const disabledComposerHtml = renderToStaticMarkup(
+      createElement(ExploreComposer, {
+        contextLabel: "No datasets selected",
+        hasSelectedStep: false,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
+        running: false,
+        reason: emptyReason,
+        error: null,
+        loadedVersionIds: [],
+        loadedPaperCount: 0,
+        showScopeSelector: false,
+        onClearContext: () => undefined,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(disabledComposerHtml).toContain("disabled");
+    expect(disabledComposerHtml).not.toContain('data-scope-routing-control="true"');
+
+    const bothCheckedComposerHtml = renderToStaticMarkup(
+      createElement(ExploreComposer, {
+        contextLabel: "1 dataset",
+        hasSelectedStep: false,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
+        running: false,
+        reason: null,
+        error: null,
+        loadedVersionIds: ["v1"],
+        loadedPaperCount: 2,
+        askScope: "auto",
+        showScopeSelector: true,
+        onScopeChange: () => undefined,
+        suggestions: [{ text: "Which paper uses TriviaQA?", scope: "papers" }],
+        onClearContext: () => undefined,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(bothCheckedComposerHtml).toContain("Ask about 1 dataset and 2 papers…");
+    expect(bothCheckedComposerHtml).toContain('data-scope-routing-control="true"');
+    expect(bothCheckedComposerHtml).toContain("Auto");
+    expect(bothCheckedComposerHtml).toContain("Data");
+    expect(bothCheckedComposerHtml).toContain("Papers");
+    expect(bothCheckedComposerHtml).toContain("Which paper uses TriviaQA?");
+  });
+
+  it("renders answered_from chips, re-ask actions, weak support markers, unsupported notice, and snapshot staleness (F2-F4)", () => {
+    const paperStep = makePaperStep({
+      id: "step-p-weak",
+      answered_from: "papers",
+      source_file_ids: ["file-1", "file-removed"],
+      answer: "DPR reaches 78.4% top-20 accuracy [1].",
+      citations: [
+        {
+          n: 1,
+          project_file_id: "file-1",
+          filename: "dpr.pdf",
+          title: "Dense Passage Retrieval",
+          paper: null,
+          page: 5,
+          bbox: [72, 144, 540, 216],
+          bboxes: [[72, 144, 540, 216]],
+          page_width: 612,
+          page_height: 792,
+          quote: "Top-20 accuracy 78.4 on NQ.",
+          chunk_id: "c1",
+          score: 0.42,
+          support: "weak",
+          confirmed: false,
+          evidence_id: null,
+        },
+      ],
+    });
+    expect(getStepAnsweredFrom(paperStep)).toBe("papers");
+
+    const currentPapers = new Map<string, PaperIndexItem>([
+      ["file-1", makePaper({ project_file_id: "file-1", sha256: "abc123" })],
+    ]);
+    // file-removed is missing -> source changed
+    expect(hasStepSourcesChanged(paperStep, currentPapers, true)).toBe(true);
+    // While papers query hasn't loaded -> never flash false positive
+    expect(hasStepSourcesChanged(paperStep, currentPapers, false)).toBe(false);
+
+    // Reindexed sha256 mismatch -> source changed
+    const hashStep = makePaperStep({
+      source_file_ids: ["file-1"],
+      source_hashes: { "file-1": "old-hash" },
+    });
+    expect(hasStepSourcesChanged(hashStep, currentPapers, true)).toBe(true);
+    const matchingHashStep = makePaperStep({
+      source_file_ids: ["file-1"],
+      source_hashes: { "file-1": "abc123" },
+    });
+    expect(hasStepSourcesChanged(matchingHashStep, currentPapers, true)).toBe(false);
+
+    const paperHtml = renderToStaticMarkup(
+      createElement(ExplorePaperAnswer, {
+        step: paperStep,
+        papersByFileId: currentPapers,
+        papersLoaded: true,
+        canAsk: true,
+        askDisabled: false,
+        canReaskWithData: true,
+        onOpenCitation: () => undefined,
+        onAskAbout: () => undefined,
+        onReaskWithData: () => undefined,
+      }),
+    );
+    expect(paperHtml).toContain('data-answered-from="papers"');
+    expect(paperHtml).toContain("weak support");
+    expect(paperHtml).toContain("Source changed since this answer");
+    expect(paperHtml).toContain("Ask again with Data");
+
+    const unsupportedStep = makePaperStep({
+      id: "step-unsupported",
+      kind: "answer",
+      status: "unsupported",
+      message: "This question needs both data and papers, which is not supported yet. Ask about one of them.",
+    });
+    const dataStep = makePaperStep({
+      id: "step-data-1",
+      kind: "answer",
+      status: "ok",
+      answered_from: "data",
+      explanation: "SP leads with 5.2M.",
+      columns: ["state", "revenue"],
+      rows: [{ state: "SP", revenue: 5200000 }],
+      row_count: 1,
+    });
+    expect(getStepAnsweredFrom(unsupportedStep)).toBeNull();
+    expect(getStepAnsweredFrom(dataStep)).toBe("data");
+
+    const chatHtml = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(ExploreChat, {
+          projectId: "proj-1",
+          steps: [dataStep, unsupportedStep],
+          stepsLoading: false,
+          openedStepId: null,
+          papersEnabled: true,
+          papersLoaded: true,
+          hasBothSourceKinds: true,
+          papersByFileId: currentPapers,
+          panelOpen: false,
+          pending: null,
+          canAsk: true,
+          askDisabled: false,
+          hasBrokenSource: false,
+          onOpenStep: () => undefined,
+          onAskAboutStep: () => undefined,
+          onRetryStep: () => undefined,
+          onEditStep: () => undefined,
+          onReaskWithScope: () => undefined,
+          composer: null,
+        }),
+      ),
+    );
+    expect(chatHtml).toContain('data-answered-from="data"');
+    expect(chatHtml).toContain("Ask again with Papers");
+    expect(chatHtml).toContain('data-step-status="unsupported"');
+    expect(chatHtml).toContain("This question needs both data and papers");
+    expect(chatHtml).toContain("Ask with Data");
+    expect(chatHtml).toContain("Ask with Papers");
   });
 });

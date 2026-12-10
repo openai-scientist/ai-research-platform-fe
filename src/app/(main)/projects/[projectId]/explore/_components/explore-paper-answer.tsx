@@ -23,6 +23,7 @@ import {
 } from "@assistant-ui/react";
 import { cn } from "cn";
 import {
+  AlertTriangle,
   BookmarkCheck,
   BookmarkPlus,
   Check,
@@ -32,6 +33,7 @@ import {
   FileSearch,
   FileText,
   FolderOpen,
+  RotateCw,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -47,6 +49,7 @@ import {
   buildCitationMap,
   getCitationDisplayTitle,
   getPaperAnswerPayload,
+  hasStepSourcesChanged,
   parseCitationTokens,
 } from "./explore-papers";
 import { formatWorkedLabel } from "./explore-timer";
@@ -93,11 +96,21 @@ function CitationChip({
                 {paperTitle}
               </span>
             </span>
-            {pageLabel && (
-              <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 font-mono text-[10px] tabular-nums">
-                {pageLabel}
-              </Badge>
-            )}
+            <div className="flex shrink-0 items-center gap-1">
+              {citation.support === "weak" && (
+                <Badge
+                  variant="outline"
+                  className="h-4.5 shrink-0 border-amber-500/40 px-1.5 font-normal text-[10px] text-amber-700 dark:text-amber-400"
+                >
+                  weak support
+                </Badge>
+              )}
+              {pageLabel && (
+                <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 font-mono text-[10px] tabular-nums">
+                  {pageLabel}
+                </Badge>
+              )}
+            </div>
           </div>
 
           {citation.quote.trim() && (
@@ -178,14 +191,18 @@ export function PaperNotFoundCard({
   answerText,
   canAsk,
   askDisabled,
+  canReaskWithData = false,
   onAskAbout,
   onOpenSources,
+  onReaskWithData,
 }: {
   answerText?: string | null;
   canAsk: boolean;
   askDisabled: boolean;
+  canReaskWithData?: boolean;
   onAskAbout?: () => void;
   onOpenSources?: () => void;
+  onReaskWithData?: () => void;
 }) {
   const note = answerText?.trim() ?? "";
 
@@ -214,6 +231,19 @@ export function PaperNotFoundCard({
             Manage papers
           </Button>
         )}
+        {canReaskWithData && onReaskWithData && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={askDisabled}
+            onClick={onReaskWithData}
+            className="h-7 whitespace-nowrap"
+          >
+            <RotateCw data-icon="inline-start" />
+            Ask again with Data
+          </Button>
+        )}
         {canAsk && onAskAbout && (
           <Button
             type="button"
@@ -240,28 +270,38 @@ export function PaperNotFoundCard({
 export function ExplorePaperAnswer({
   step,
   papersByFileId,
+  papersLoaded = false,
   activeCitationKey = null,
   confirmingCitationKeys,
   canAsk,
   askDisabled,
+  canReaskWithData = false,
   onOpenCitation,
   onConfirmCitation,
   onAskAbout,
   onOpenSources,
+  onReaskWithData,
 }: {
   step: ExploreStep;
   papersByFileId?: ReadonlyMap<string, PaperIndexItem>;
+  papersLoaded?: boolean;
   activeCitationKey?: string | null;
   confirmingCitationKeys?: ReadonlySet<string>;
   canAsk: boolean;
   askDisabled: boolean;
+  canReaskWithData?: boolean;
   onOpenCitation: (step: ExploreStep, citation: PaperCitation) => void;
   onConfirmCitation?: (step: ExploreStep, citation: PaperCitation) => Promise<void> | void;
   onAskAbout: () => void;
   onOpenSources?: () => void;
+  onReaskWithData?: () => void;
 }) {
   const payload = useMemo(() => getPaperAnswerPayload(step), [step]);
   const citationMap = useMemo(() => buildCitationMap(payload.citations), [payload.citations]);
+  const sourcesChanged = useMemo(
+    () => hasStepSourcesChanged(step, papersByFileId, papersLoaded),
+    [papersByFileId, papersLoaded, step],
+  );
   const workedLabel = formatWorkedLabel(step.duration_ms);
   const [copied, setCopied] = useState(false);
 
@@ -415,6 +455,14 @@ export function ExplorePaperAnswer({
                       · {pageLabel}
                     </span>
                   )}
+                  {citation.support === "weak" && (
+                    <Badge
+                      variant="outline"
+                      className="h-4 shrink-0 border-amber-500/40 px-1.5 font-normal text-[10px] text-amber-700 dark:text-amber-400"
+                    >
+                      weak support
+                    </Badge>
+                  )}
                 </span>
                 {citation.quote.trim() && (
                   <span className="line-clamp-2 text-muted-foreground text-xs leading-snug">
@@ -467,21 +515,43 @@ export function ExplorePaperAnswer({
 
   const EmptyPart = useMemo(() => () => null, []);
 
+  const headerMeta = (
+    <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
+      <Badge variant="secondary" data-answered-from="papers" className="h-5 gap-1 px-1.5 font-medium text-[10.5px]">
+        <FileText className="size-3 shrink-0" aria-hidden="true" />
+        Papers
+      </Badge>
+      {workedLabel && (
+        <span className="inline-flex items-center gap-1 tabular-nums">
+          <Clock className="size-3 shrink-0" aria-hidden="true" />
+          <span>{workedLabel}</span>
+        </span>
+      )}
+      {sourcesChanged && (
+        <span
+          role="note"
+          data-source-changed="true"
+          className="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400"
+        >
+          <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+          <span>Source changed since this answer</span>
+        </span>
+      )}
+    </div>
+  );
+
   if (payload.not_found) {
     return (
       <div className="flex min-w-0 flex-col gap-2">
-        {workedLabel && (
-          <div className="inline-flex w-fit items-center gap-1.5 text-muted-foreground text-xs">
-            <Clock className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="tabular-nums">{workedLabel} · Papers</span>
-          </div>
-        )}
+        {headerMeta}
         <PaperNotFoundCard
           answerText={payload.answer}
           canAsk={canAsk}
           askDisabled={askDisabled}
+          canReaskWithData={canReaskWithData}
           onAskAbout={onAskAbout}
           onOpenSources={onOpenSources}
+          onReaskWithData={onReaskWithData}
         />
       </div>
     );
@@ -496,12 +566,7 @@ export function ExplorePaperAnswer({
 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-paper-answer-state="answered">
-      {workedLabel && (
-        <div className="inline-flex w-fit items-center gap-1.5 text-muted-foreground text-xs">
-          <Clock className="size-3.5 shrink-0" aria-hidden="true" />
-          <span className="tabular-nums">{workedLabel} · Papers</span>
-        </div>
-      )}
+      {headerMeta}
 
       <ThreadPrimitive.ViewportProvider>
         <MessageProvider message={threadMessage} index={0} isLast={false}>
@@ -552,6 +617,20 @@ export function ExplorePaperAnswer({
           >
             <CornerDownRight data-icon="inline-start" />
             <span>Ask about this</span>
+          </Button>
+        )}
+
+        {canAsk && canReaskWithData && onReaskWithData && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            disabled={askDisabled}
+            onClick={onReaskWithData}
+            className="h-7 gap-1 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
+          >
+            <RotateCw data-icon="inline-start" />
+            <span>Ask again with Data</span>
           </Button>
         )}
       </div>

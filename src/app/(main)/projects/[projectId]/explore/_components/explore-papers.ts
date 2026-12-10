@@ -1,10 +1,14 @@
 import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 import type {
+  ExploreAnsweredFrom,
   ExploreAskScope,
   PaperAnswerPayload,
   PaperBbox,
   PaperCitation,
+  PaperCitationSupport,
   PaperIndexItem,
+  PaperPositionedBbox,
+  PaperSourceSnapshotEntry,
 } from "@/lib/api/services/fetch-papers";
 import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 import { ApiError } from "@/types/api";
@@ -13,15 +17,29 @@ export const PAPER_AI_NOTICE = "Indexed documents are processed by third-party A
 
 export const INDEXABLE_PAPER_FILE_KINDS = new Set<string>(["pdf", "docx", "text"]);
 
+export const PAPER_UPLOAD_ACCEPT =
+  ".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown";
+
+export const UNSUPPORTED_STEP_FALLBACK_MESSAGE =
+  "This question needs both data and papers, which is not supported yet. Ask about one of them.";
+
 export interface ActivePaperCitationTarget {
   stepId: string | null;
   n: number | null;
+  paperId?: string | null;
   projectFileId: string;
   title: string;
   page: number;
   bbox: PaperBbox | null;
+  bboxes?: PaperBbox[];
+  positionedBboxes?: PaperPositionedBbox[];
+  pageWidthPt?: number | null;
+  pageHeightPt?: number | null;
   quote: string;
+  support?: PaperCitationSupport | null;
   confirmed: boolean;
+  /** Which view to emphasize when opening the Paper tab (`"guide"` from Sources, `"pdf"` from citation/page link). */
+  viewMode?: "guide" | "pdf";
 }
 
 export type CitationTextSegment =
@@ -50,16 +68,37 @@ export interface ScaledPdfHighlightRect {
   heightPct: number;
 }
 
-/** True when the backend signals that the Papers / RAGFlow integration is turned off (503 `PAPERS_OFF`). */
+export type PaperStatusDotTone = "muted" | "working" | "pending" | "ready" | "error";
+
+export interface PaperStatusMeta {
+  tone: PaperStatusDotTone;
+  label: string;
+  checkable: boolean;
+  inProgress: boolean;
+  profilePending: boolean;
+  profileFailed: boolean;
+}
+
+export interface StepSourceSnapshot {
+  fileIds: string[];
+  entriesByFileId: Map<string, { sha256: string | null; pipeline_version: string | null }>;
+}
+
+/** True when a file selected for paper upload has a supported extension (pdf, docx, txt, md). */
+export function isPaperUploadFileAccepted(file: Pick<File, "name">): boolean {
+  const lower = file.name.trim().toLowerCase();
+  return lower.endsWith(".pdf") || lower.endsWith(".docx") || lower.endsWith(".txt") || lower.endsWith(".md");
+}
+
+/** True when the backend signals that the Papers integration is turned off (503 `PAPERS_OFF`). */
 export function isPapersDisabledError(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
   return error.code === "PAPERS_OFF" || error.status === 503;
 }
 
 /**
- * Determines whether the Papers tab and paper UI should be shown:
- * hidden whenever `GET /projects/{p}/papers` reports `enabled: false` OR fails with 503 `PAPERS_OFF`
- * (or 404 before the backend route is deployed).
+ * Determines whether the Papers group and paper UI should be shown:
+ * hidden whenever `GET /projects/{p}/papers` reports `enabled: false` OR fails with 503 `PAPERS_OFF`.
  */
 export function isPapersFeatureEnabled(input: {
   papersEnabled: boolean | null | undefined;
@@ -71,10 +110,10 @@ export function isPapersFeatureEnabled(input: {
 }
 
 /**
- * Infers the `scope` parameter sent to `POST /explore/sessions/{s}/ask`:
- * - both datasets and papers selected -> user's segmented control selection (`preferredScope`)
- * - only papers selected -> `"papers"`
- * - only datasets (or neither) -> `"data"`
+ * Infers the `scope` parameter sent to `POST /explore/sessions/{s}/ask` (Amendment F2):
+ * - both datasets and papers checked -> user's segmented control selection (`preferredScope`, default `"auto"`)
+ * - only papers checked -> `"papers"`
+ * - only datasets checked (or neither) -> `"data"`
  */
 export function inferAskScope(input: {
   hasDatasets: boolean;
@@ -90,18 +129,59 @@ export function inferAskScope(input: {
   return "data";
 }
 
-/** Segmented control ("Ask about: Papers | Data") is shown only when the session has both datasets and papers. */
+/** Segmented control (`Auto | Data | Papers`) is shown only when the session has both datasets and papers checked. */
 export function shouldShowScopeSelector(input: { hasDatasets: boolean; hasPapers: boolean }): boolean {
   return input.hasDatasets && input.hasPapers;
+}
+
+/** Formats the composer placeholder describing the checked sources (e.g. `"Ask about 1 dataset and 2 papers…"`). */
+export function formatCheckedSourcesPlaceholder(input: {
+  datasetCount: number;
+  paperCount: number;
+  mode?: "answer" | "report";
+}): string {
+  const { datasetCount, paperCount, mode = "answer" } = input;
+  const datasetPart = datasetCount > 0 ? `${datasetCount} ${datasetCount === 1 ? "dataset" : "datasets"}` : null;
+  const paperPart = paperCount > 0 ? `${paperCount} ${paperCount === 1 ? "paper" : "papers"}` : null;
+
+  if (!datasetPart && !paperPart) {
+    return "Select a dataset or paper in Sources to ask…";
+  }
+  if (datasetPart && paperPart) {
+    return `Ask about ${datasetPart} and ${paperPart}…`;
+  }
+  if (datasetPart) {
+    return mode === "report" ? `Ask for a multi-chart report on ${datasetPart}…` : `Ask about ${datasetPart}…`;
+  }
+  return `Ask about ${paperPart}…`;
 }
 
 export function isPaperAnswerStep(step: Pick<ExploreStep, "kind"> | null | undefined): boolean {
   return step?.kind === "paper_answer";
 }
 
+export function isUnsupportedStep(step: Pick<ExploreStep, "status"> | null | undefined): boolean {
+  return step?.status === "unsupported";
+}
+
+/** Resolves which branch answered a step (`"data" | "papers" | null`) for the answer chip & re-ask control. */
+export function getStepAnsweredFrom(step: ExploreStep | null | undefined): ExploreAnsweredFrom | null {
+  if (!step) return null;
+  if (step.status === "unsupported" || step.status === "running" || step.status === "cancelled") {
+    return null;
+  }
+  const explicit = step.answered_from ?? step.payload?.answered_from ?? step.paper_answer?.answered_from ?? null;
+  if (explicit === "data" || explicit === "papers") {
+    return explicit;
+  }
+  if (step.kind === "paper_answer") return "papers";
+  if (step.status === "ok") return "data";
+  return null;
+}
+
 /**
- * Extracts normalized `{ answer, citations, not_found, retrieval }` from a `paper_answer` step,
- * supporting both top-level step fields and nested `payload` / `paper_answer` objects.
+ * Extracts normalized `{ answer, citations, not_found, answered_from, source_file_ids, sources_snapshot, retrieval }`
+ * from a `paper_answer` step, supporting both top-level step fields and nested `payload` / `paper_answer` objects.
  */
 export function getPaperAnswerPayload(step: ExploreStep): PaperAnswerPayload {
   const nested = step.payload ?? step.paper_answer ?? null;
@@ -113,20 +193,161 @@ export function getPaperAnswerPayload(step: ExploreStep): PaperAnswerPayload {
   const citations =
     Array.isArray(step.citations) && step.citations.length > 0 ? step.citations : (nested?.citations ?? []);
   const notFound = typeof step.not_found === "boolean" ? step.not_found : Boolean(nested?.not_found);
+  const answeredFrom = step.answered_from ?? nested?.answered_from ?? null;
+  const sourceFileIds = step.source_file_ids ?? nested?.source_file_ids;
+  const sourceHashes = step.source_hashes ?? nested?.source_hashes;
+  const sourcesSnapshot = step.sources_snapshot ?? nested?.sources_snapshot;
+  const snapshot = step.snapshot ?? nested?.snapshot ?? null;
   const retrieval = step.retrieval ?? nested?.retrieval ?? null;
   return {
     answer,
     citations,
     not_found: notFound,
+    answered_from: answeredFrom,
+    ...(sourceFileIds ? { source_file_ids: sourceFileIds } : {}),
+    ...(sourceHashes !== undefined ? { source_hashes: sourceHashes } : {}),
+    ...(sourcesSnapshot ? { sources_snapshot: sourcesSnapshot } : {}),
+    ...(snapshot ? { snapshot } : {}),
     retrieval,
   };
 }
 
+/** Extracts the immutable source snapshot recorded on a `paper_answer` step at ask time (Amendment F4). */
+export function getStepSourceSnapshot(step: ExploreStep): StepSourceSnapshot {
+  const payload = getPaperAnswerPayload(step);
+  let rawSnapshot: Record<string, unknown> | null = null;
+  if (payload.snapshot && typeof payload.snapshot === "object") {
+    rawSnapshot = payload.snapshot;
+  } else if (step.snapshot && typeof step.snapshot === "object") {
+    rawSnapshot = step.snapshot;
+  }
+
+  const entriesByFileId = new Map<string, { sha256: string | null; pipeline_version: string | null }>();
+  const orderedIds: string[] = [];
+  const addId = (id: string) => {
+    if (!id) return;
+    if (!entriesByFileId.has(id)) {
+      orderedIds.push(id);
+      entriesByFileId.set(id, { sha256: null, pipeline_version: null });
+    }
+  };
+
+  const addSnapshotEntries = (entries: readonly PaperSourceSnapshotEntry[] | undefined) => {
+    if (!entries) return;
+    for (const entry of entries) {
+      addId(entry.project_file_id);
+      const current = entriesByFileId.get(entry.project_file_id);
+      if (current) {
+        entriesByFileId.set(entry.project_file_id, {
+          sha256: entry.sha256 ?? current.sha256,
+          pipeline_version: entry.pipeline_version ?? current.pipeline_version,
+        });
+      }
+    }
+  };
+
+  for (const id of payload.source_file_ids ?? []) addId(id);
+  if (rawSnapshot && Array.isArray(rawSnapshot.source_file_ids)) {
+    for (const id of rawSnapshot.source_file_ids) {
+      if (typeof id === "string") addId(id);
+    }
+  }
+
+  addSnapshotEntries(payload.sources_snapshot);
+  if (rawSnapshot && Array.isArray(rawSnapshot.sources)) {
+    for (const rawEntry of rawSnapshot.sources) {
+      if (rawEntry && typeof rawEntry === "object") {
+        const rec = rawEntry as Record<string, unknown>;
+        let fid: string | null = null;
+        if (typeof rec.project_file_id === "string" && rec.project_file_id) fid = rec.project_file_id;
+        else if (typeof rec.file_id === "string" && rec.file_id) fid = rec.file_id;
+        if (fid === null) continue;
+        addId(fid);
+        const current = entriesByFileId.get(fid);
+        entriesByFileId.set(fid, {
+          sha256: typeof rec.sha256 === "string" ? rec.sha256 : (current?.sha256 ?? null),
+          pipeline_version:
+            typeof rec.pipeline_version === "string" ? rec.pipeline_version : (current?.pipeline_version ?? null),
+        });
+      }
+    }
+  }
+
+  const hashesRecord =
+    payload.source_hashes ??
+    (rawSnapshot?.source_hashes && typeof rawSnapshot.source_hashes === "object"
+      ? (rawSnapshot.source_hashes as Record<string, unknown>)
+      : null);
+  if (hashesRecord) {
+    for (const [fid, hash] of Object.entries(hashesRecord)) {
+      addId(fid);
+      if (typeof hash === "string" && hash.trim()) {
+        const current = entriesByFileId.get(fid);
+        entriesByFileId.set(fid, {
+          sha256: hash,
+          pipeline_version: current?.pipeline_version ?? null,
+        });
+      }
+    }
+  }
+
+  // Fallback to cited file IDs when explicit snapshot ids weren't recorded on legacy steps.
+  if (orderedIds.length === 0) {
+    for (const citation of payload.citations) {
+      addId(citation.project_file_id);
+    }
+  }
+
+  return { fileIds: orderedIds, entriesByFileId };
+}
+
+/**
+ * True when any paper in the step's ask-time snapshot was removed from the index or reindexed since the step ran.
+ * Returns `false` while the project papers query is still loading so we never flash false notices.
+ */
+export function hasStepSourcesChanged(
+  step: ExploreStep,
+  papersByFileId: ReadonlyMap<string, PaperIndexItem> | undefined,
+  papersLoaded: boolean,
+): boolean {
+  if (!papersLoaded || !papersByFileId) return false;
+  const snapshot = getStepSourceSnapshot(step);
+  if (snapshot.fileIds.length === 0) return false;
+
+  const stepCreatedMs = Date.parse(step.created_at);
+
+  for (const fileId of snapshot.fileIds) {
+    const current = papersByFileId.get(fileId);
+    if (!current || current.status === "deleting") {
+      return true;
+    }
+    const recorded = snapshot.entriesByFileId.get(fileId);
+    if (recorded?.sha256 && current.sha256 && recorded.sha256 !== current.sha256) {
+      return true;
+    }
+    if (
+      recorded?.pipeline_version &&
+      current.pipeline_version &&
+      recorded.pipeline_version !== current.pipeline_version
+    ) {
+      return true;
+    }
+    if (!recorded?.sha256 && current.indexed_at && Number.isFinite(stepCreatedMs)) {
+      const indexedMs = Date.parse(current.indexed_at);
+      if (Number.isFinite(indexedMs) && indexedMs > stepCreatedMs + 1_000) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 export function getPaperDisplayTitle(
-  paper: Pick<PaperIndexItem, "title" | "filename" | "project_file_id"> | null | undefined,
+  paper: Pick<PaperIndexItem, "title" | "filename" | "project_file_id" | "profile_preview"> | null | undefined,
 ): string {
   if (!paper) return "Untitled document";
-  return paper.title?.trim() || paper.filename?.trim() || paper.project_file_id;
+  return paper.title?.trim() || paper.profile_preview?.title?.trim() || paper.filename?.trim() || paper.project_file_id;
 }
 
 export function getCitationDisplayTitle(
@@ -140,6 +361,22 @@ export function getCitationDisplayTitle(
   return citation.project_file_id;
 }
 
+/** Formats the compact profile preview line shown under each paper in Sources (e.g. `"NLP · dense retrieval, QA"`). */
+export function formatPaperProfilePreviewLine(
+  paper: Pick<PaperIndexItem, "profile_preview"> | null | undefined,
+): string | null {
+  const preview = paper?.profile_preview;
+  if (!preview) return null;
+  const parts: string[] = [];
+  const field = preview.field?.trim();
+  if (field) parts.push(field);
+  const topics = preview.topics.map((t) => t.trim()).filter(Boolean);
+  if (topics.length > 0) {
+    parts.push(topics.slice(0, 2).join(", "));
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 /**
  * Normalizes a backend parse progress value into an integer percentage `0..100`:
  * accepts either a `0..1` fraction (e.g. `0.62` -> `62`) or a `0..100` percentage (e.g. `62` -> `62`).
@@ -151,12 +388,110 @@ export function formatPaperProgress(progress: number | null | undefined): number
   return Math.max(0, Math.min(100, Math.round(pct)));
 }
 
-export function hasInProgressPapers(papers: readonly Pick<PaperIndexItem, "status">[]): boolean {
-  return papers.some((paper) => paper.status === "queued" || paper.status === "parsing");
+/** Derives status dot tone, label, checkability, and profile pending/error flags (Amendment F1). */
+export function getPaperStatusMeta(
+  paper: Pick<PaperIndexItem, "status" | "progress" | "profile_error">,
+): PaperStatusMeta {
+  const hasProfileError = Boolean(paper.profile_error?.trim());
+  switch (paper.status) {
+    case "ready":
+      return {
+        tone: "ready",
+        label: "Ready",
+        checkable: true,
+        inProgress: false,
+        profilePending: false,
+        profileFailed: hasProfileError,
+      };
+    case "profiling":
+      return {
+        tone: "working",
+        label: "Profile pending",
+        checkable: true,
+        inProgress: true,
+        profilePending: true,
+        profileFailed: false,
+      };
+    case "searchable":
+      return {
+        tone: hasProfileError ? "ready" : "pending",
+        label: hasProfileError ? "Searchable" : "Profile pending",
+        checkable: true,
+        inProgress: !hasProfileError,
+        profilePending: !hasProfileError,
+        profileFailed: hasProfileError,
+      };
+    case "embedding":
+      return {
+        tone: "working",
+        label: "Embedding",
+        checkable: false,
+        inProgress: true,
+        profilePending: false,
+        profileFailed: false,
+      };
+    case "parsing": {
+      const pct = formatPaperProgress(paper.progress);
+      return {
+        tone: "working",
+        label: pct !== null ? `Parsing ${pct}%` : "Parsing",
+        checkable: false,
+        inProgress: true,
+        profilePending: false,
+        profileFailed: false,
+      };
+    }
+    case "queued":
+      return {
+        tone: "muted",
+        label: "Queued",
+        checkable: false,
+        inProgress: true,
+        profilePending: false,
+        profileFailed: false,
+      };
+    case "failed":
+      return {
+        tone: "error",
+        label: "Failed",
+        checkable: false,
+        inProgress: false,
+        profilePending: false,
+        profileFailed: false,
+      };
+    case "deleting":
+      return {
+        tone: "muted",
+        label: "Removing",
+        checkable: false,
+        inProgress: false,
+        profilePending: false,
+        profileFailed: false,
+      };
+    default:
+      return {
+        tone: "muted",
+        label: String(paper.status || "Queued"),
+        checkable: false,
+        inProgress: false,
+        profilePending: false,
+        profileFailed: false,
+      };
+  }
 }
 
-export function isPaperSelectable(paper: Pick<PaperIndexItem, "status"> | null | undefined): boolean {
-  return paper?.status === "ready";
+export function hasInProgressPapers(
+  papers: readonly Pick<PaperIndexItem, "status" | "progress" | "profile_error">[],
+): boolean {
+  return papers.some((paper) => getPaperStatusMeta(paper).inProgress);
+}
+
+/** A paper can be checked in Sources from `searchable` onward (`searchable`, `profiling`, `ready`) per Amendment F1. */
+export function isPaperSelectable(
+  paper: Pick<PaperIndexItem, "status" | "progress" | "profile_error"> | null | undefined,
+): boolean {
+  if (!paper) return false;
+  return getPaperStatusMeta(paper).checkable;
 }
 
 /** Filters project files to pdf/docx/text documents not yet indexed in `papers`. */
@@ -226,8 +561,47 @@ export function parseCitationTokens(
   return segments;
 }
 
+/** Returns all `[x0, y0, x1, y1]` boxes for a citation, preferring `bboxes` over legacy single `bbox`. */
+export function getCitationBboxes(citation: Pick<PaperCitation, "bbox" | "bboxes"> | null | undefined): PaperBbox[] {
+  if (!citation) return [];
+  if (Array.isArray(citation.bboxes) && citation.bboxes.length > 0) {
+    return citation.bboxes;
+  }
+  return citation.bbox ? [citation.bbox] : [];
+}
+
+/** Returns page-tagged bboxes for a citation so the PDF viewer can filter highlights by `currentPage`. */
+export function getCitationPositionedBboxes(
+  citation: Pick<PaperCitation, "page" | "bbox" | "bboxes" | "positioned_bboxes"> | null | undefined,
+): PaperPositionedBbox[] {
+  if (!citation) return [];
+  if (Array.isArray(citation.positioned_bboxes) && citation.positioned_bboxes.length > 0) {
+    return citation.positioned_bboxes.map((entry) => ({
+      page: entry.page ?? citation.page,
+      rect: entry.rect,
+    }));
+  }
+  return getCitationBboxes(citation).map((rect) => ({ page: citation.page, rect }));
+}
+
+/** Filters page-tagged bboxes for a given 1-based PDF page (falling back to `fallbackPage` when page is null). */
+export function filterBboxesForPage(
+  positioned: readonly PaperPositionedBbox[],
+  currentPage: number,
+  fallbackPage: number,
+): PaperBbox[] {
+  const out: PaperBbox[] = [];
+  for (const entry of positioned) {
+    const boxPage = entry.page ?? fallbackPage;
+    if (boxPage === currentPage) {
+      out.push(entry.rect);
+    }
+  }
+  return out;
+}
+
 /**
- * Scales a `[x0, y0, x1, y1]` bounding box in PDF points (top-left origin as returned by RagFlow)
+ * Scales a `[x0, y0, x1, y1]` bounding box in PDF points (top-left origin)
  * onto the rendered PDF page viewport in CSS pixels and percentages.
  */
 export function scalePdfBbox(
@@ -279,4 +653,37 @@ export function scalePdfBbox(
     widthPct: (boxWidthPt / pageWidthPt) * 100,
     heightPct: (boxHeightPt / pageHeightPt) * 100,
   };
+}
+
+/**
+ * Scales all bounding boxes for a citation, preferring payload `page_width` / `page_height` (Amendment F3)
+ * and falling back to the rendered pdf.js page dimensions.
+ */
+export function scalePdfBboxes(
+  bboxes: readonly PaperBbox[],
+  viewport: PdfViewportMetrics,
+  payloadPageDims?: { pageWidthPt?: number | null; pageHeightPt?: number | null },
+): ScaledPdfHighlightRect[] {
+  const effectiveViewport: PdfViewportMetrics = {
+    ...viewport,
+    pageWidthPt:
+      typeof payloadPageDims?.pageWidthPt === "number" &&
+      Number.isFinite(payloadPageDims.pageWidthPt) &&
+      payloadPageDims.pageWidthPt > 0
+        ? payloadPageDims.pageWidthPt
+        : viewport.pageWidthPt,
+    pageHeightPt:
+      typeof payloadPageDims?.pageHeightPt === "number" &&
+      Number.isFinite(payloadPageDims.pageHeightPt) &&
+      payloadPageDims.pageHeightPt > 0
+        ? payloadPageDims.pageHeightPt
+        : viewport.pageHeightPt,
+  };
+
+  const rects: ScaledPdfHighlightRect[] = [];
+  for (const box of bboxes) {
+    const scaled = scalePdfBbox(box, effectiveViewport);
+    if (scaled) rects.push(scaled);
+  }
+  return rects;
 }

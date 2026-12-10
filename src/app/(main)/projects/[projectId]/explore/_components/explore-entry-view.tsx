@@ -40,7 +40,7 @@ import {
   MAX_EXPLORE_TABLES,
   type ResolvedThreadSource,
 } from "./explore-model";
-import { getPaperDisplayTitle } from "./explore-papers";
+import { getPaperDisplayTitle, isPaperSelectable } from "./explore-papers";
 import { ExploreTablePickerList } from "./explore-source-picker";
 
 export interface EntryChatTurn {
@@ -161,14 +161,16 @@ export function ExploreEntryView({
 
   let entrySubtitle = "Choose an existing session from History to review saved results.";
   if (hasLoadedSources) {
-    if (askScope === "papers") {
+    if (askScope === "auto" && hasLoadedData && hasLoadedPapers) {
+      entrySubtitle = "Ask a question about your checked datasets and papers, or switch scope below.";
+    } else if (askScope === "papers") {
       entrySubtitle = "Ask a question to get cited answers directly from your selected papers.";
     } else {
       entrySubtitle = "Ask a question to generate charts, tables, and Python code from your loaded datasets.";
     }
   } else if (canAsk) {
     entrySubtitle = papersEnabled
-      ? "Choose a dataset or indexed paper from this project, or drop a data file here."
+      ? "Check datasets or papers in Sources to start asking, or upload a file."
       : "Choose a dataset from this project, or drop a file here.";
   }
 
@@ -284,7 +286,7 @@ export function ExploreEntryView({
 
                 {loadedPapers.map((paper) => {
                   const title = getPaperDisplayTitle(paper);
-                  const notReady = paper.status !== "ready";
+                  const notReady = !isPaperSelectable(paper);
                   return (
                     <div
                       key={paper.project_file_id}

@@ -3,7 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/types/api";
 
 import apiService from "../core";
-import { EXPLORE_ASK_TIMEOUT_MS, exploreSessionSchema, exploreStepSchema, fetchExplore } from "./fetch-explore";
+import {
+  EXPLORE_ASK_TIMEOUT_MS,
+  exploreSessionSchema,
+  exploreStepSchema,
+  fetchExplore,
+  parseExploreSuggestions,
+} from "./fetch-explore";
 import {
   fetchPapers,
   getProjectFileContentUrl,
@@ -11,6 +17,7 @@ import {
   paperBboxSchema,
   paperCitationSchema,
   paperIndexItemSchema,
+  parsePaperProfileRecord,
   parsePapersListResponse,
 } from "./fetch-papers";
 
@@ -88,12 +95,12 @@ describe("fetchPapers service and tolerant schemas", () => {
     expect((custom as Record<string, unknown>).extra_backend_field).toBe("kept");
   });
 
-  it("tolerantly parses bbox in [x0,y0,x1,y1], RagFlow [page,x0,x1,y0,y1], nested positions, and object forms", () => {
+  it("tolerantly parses bbox in [x0,y0,x1,y1], contract 5-tuple [page,x0,y0,x1,y1], nested positions, and object forms", () => {
     expect(paperBboxSchema.parse([72, 140, 540, 210])).toEqual([72, 140, 540, 210]);
     expect(paperBboxSchema.parse(["72", "140", "540", "210"])).toEqual([72, 140, 540, 210]);
-    // RagFlow raw 5-tuple [page, x0, x1, y0, y1] -> normalized [x0, y0, x1, y1]
-    expect(paperBboxSchema.parse([2, 72, 540, 140, 210])).toEqual([72, 140, 540, 210]);
-    expect(paperBboxSchema.parse([[2, 72, 540, 140, 210]])).toEqual([72, 140, 540, 210]);
+    // Backend contract 5-tuple [page, x0, y0, x1, y1] (1-based page, top-left PDF points)
+    expect(paperBboxSchema.parse([2, 72, 140, 540, 210])).toEqual([72, 140, 540, 210]);
+    expect(paperBboxSchema.parse([[2, 72, 140, 540, 210]])).toEqual([72, 140, 540, 210]);
     expect(paperBboxSchema.parse({ x0: 10, y0: 20, x1: 110, y1: 80 })).toEqual([10, 20, 110, 80]);
     expect(paperBboxSchema.parse(null)).toBeNull();
     expect(paperBboxSchema.parse(undefined)).toBeNull();
@@ -235,10 +242,11 @@ describe("fetchPapers service and tolerant schemas", () => {
       answer: "",
       citations: [],
       not_found: false,
+      answered_from: null,
       retrieval: null,
     });
 
-    // fetchExplore.ask forwards scope
+    // fetchExplore.ask forwards scope ("auto" | "data" | "papers")
     mockedApi.post.mockResolvedValueOnce({ data: { data: topLevelStep, meta: {} } } as never);
     await fetchExplore.ask("proj-1", "sess-p1", {
       question: "How does DPR retrieve passages?",
@@ -254,5 +262,120 @@ describe("fetchPapers service and tolerant schemas", () => {
       },
       { signal: undefined, timeout: EXPLORE_ASK_TIMEOUT_MS },
     );
+
+    mockedApi.post.mockResolvedValueOnce({
+      data: {
+        data: {
+          ...topLevelStep,
+          id: "step-unsup",
+          status: "unsupported",
+          message: "This question needs both data and papers.",
+        },
+        meta: {},
+      },
+    } as never);
+    const unsupRes = await fetchExplore.ask("proj-1", "sess-p1", {
+      question: "Compare dataset revenue with paper table 2",
+      scope: "auto",
+    });
+    expect(unsupRes.data.status).toBe("unsupported");
+  });
+
+  it("parses v2 paper statuses, profile_preview, multi-bboxes + support, profile GET/PATCH, and session suggestions", async () => {
+    const v2Paper = paperIndexItemSchema.parse({
+      project_file_id: "file-v2",
+      filename: "dpr.pdf",
+      status: "searchable",
+      profile_error: "LLM timeout",
+      chunk_count: 24,
+      profile_preview: {
+        field: "Natural Language Processing",
+        topics: ["open-domain QA", "dense retrieval"],
+        paper_type: "empirical",
+        summary: "DPR trains dual encoders.",
+      },
+    });
+    expect(v2Paper.status).toBe("searchable");
+    expect(v2Paper.profile_error).toBe("LLM timeout");
+    expect(v2Paper.profile_preview?.field).toBe("Natural Language Processing");
+
+    const v2Citation = paperCitationSchema.parse({
+      n: 1,
+      project_file_id: "file-v2",
+      page: 5,
+      bboxes: [
+        [5, 72, 120, 540, 160],
+        [6, 72, 164, 480, 200],
+      ],
+      page_width: 612,
+      page_height: 792,
+      quote: "Top-20 accuracy 78.4 on NQ.",
+      support: "weak",
+    });
+    expect(v2Citation.bboxes).toEqual([
+      [72, 120, 540, 160],
+      [72, 164, 480, 200],
+    ]);
+    expect(v2Citation.positioned_bboxes).toEqual([
+      { page: 5, rect: [72, 120, 540, 160] },
+      { page: 6, rect: [72, 164, 480, 200] },
+    ]);
+    expect(v2Citation.bbox).toEqual([72, 120, 540, 160]);
+    expect(v2Citation.page_width).toBe(612);
+    expect(v2Citation.page_height).toBe(792);
+    expect(v2Citation.support).toBe("weak");
+
+    // Profile GET / PATCH
+    const profilePayload = {
+      project_file_id: "file-v2",
+      edited_by: null,
+      updated_at: "2026-12-10T11:00:00Z",
+      profile: {
+        title: "Dense Passage Retrieval",
+        authors: ["Karpukhin", "Oguz"],
+        year: 2020,
+        field: "NLP",
+        topics: ["dense retrieval"],
+        paper_type: "empirical",
+        methods: ["BERT dual encoder"],
+        datasets: ["Natural Questions", "TriviaQA"],
+        key_findings: [{ text: "Top-20 accuracy 78.4 vs 59.1 BM25 on NQ", page: 5 }],
+        limitations: ["Requires large batch sizes"],
+        summary: "DPR learns dense representations for QA.",
+      },
+    };
+    mockedApi.get.mockResolvedValueOnce({ data: { data: profilePayload, meta: {} } } as never);
+    const profRes = await fetchPapers.getProfile("proj-1", "file-v2");
+    expect(mockedApi.get).toHaveBeenCalledWith("/projects/proj-1/papers/file-v2/profile", undefined, {
+      signal: undefined,
+    });
+    expect(profRes.data?.profile.key_findings[0]).toMatchObject({ page: 5 });
+
+    mockedApi.patch.mockResolvedValueOnce({
+      data: { data: { ...profilePayload, edited_by: "user-1" }, meta: {} },
+    } as never);
+    const patched = await fetchPapers.updateProfile("proj-1", "file-v2", { summary: "Updated summary" });
+    expect(mockedApi.patch).toHaveBeenCalledWith("/projects/proj-1/papers/file-v2/profile", {
+      summary: "Updated summary",
+    });
+    expect(patched.data?.edited_by).toBe("user-1");
+
+    // Flat profile response also parses cleanly
+    const flat = parsePaperProfileRecord({ field: "Physics", topics: ["optics"] });
+    expect(flat?.profile.field).toBe("Physics");
+    expect(flat?.profile.key_findings).toEqual([]);
+
+    // Suggestions GET
+    mockedApi.get.mockResolvedValueOnce({
+      data: { data: { suggestions: ["Revenue by state?", "Which paper uses TriviaQA?"] }, meta: {} },
+    } as never);
+    const sugRes = await fetchExplore.getSuggestions("proj-1", "sess-p1");
+    expect(mockedApi.get).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-p1/suggestions", undefined, {
+      signal: undefined,
+    });
+    expect(sugRes.data.map((s) => s.text)).toEqual(["Revenue by state?", "Which paper uses TriviaQA?"]);
+    expect(parseExploreSuggestions([{ question: "Compare methods", scope: "papers" }])).toEqual([
+      { text: "Compare methods", scope: "papers" },
+    ]);
   });
 });

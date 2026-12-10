@@ -13,7 +13,7 @@ import {
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Database, PanelRight, Sparkles, Table2, Upload } from "lucide-react";
+import { Database, PanelLeft, PanelRight, Sparkles, Table2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -59,7 +59,7 @@ import {
   type PapersListResponse,
 } from "@/lib/api/services/fetch-papers";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
-import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
+import { fetchProjectFiles } from "@/lib/api/services/fetch-project-files";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
 import { ApiError } from "@/types/api";
 
@@ -72,6 +72,7 @@ import {
   type StudioErrorAction,
   type StudioInlineError,
 } from "../../workspaces/_components/data-studio/data-studio-errors";
+import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import { useCanWrite } from "../../workspaces/_components/use-can-write";
 import { ExploreAccessDenied } from "./explore-access-denied";
 import { describeExploreAskError, isRecoverableAskDrop, recoverAskAfterDrop } from "./explore-ask-recovery";
@@ -93,6 +94,7 @@ import {
   resolveIngestSessionCapacity,
   transitionIngestJob,
 } from "./explore-ingest";
+import { ExploreIngestList } from "./explore-ingest-list";
 import {
   buildExploreStarterPrompts,
   buildExploreStarterQuestions,
@@ -126,7 +128,6 @@ import {
   openReportChartResultPanel,
   openReportPanel,
   openResultPanel,
-  openSourcesPanel,
   readStoredPanelWidth,
   setPanelTab,
   toggleHistoryPanel,
@@ -134,14 +135,19 @@ import {
 } from "./explore-panel";
 import {
   type ActivePaperCitationTarget,
+  getCitationBboxes,
   getCitationDisplayTitle,
+  getCitationPositionedBboxes,
   getPaperAnswerPayload,
   getPaperDisplayTitle,
   hasInProgressPapers,
   inferAskScope,
   isPaperAnswerStep,
+  isPaperSelectable,
   isPapersDisabledError,
   isPapersFeatureEnabled,
+  isPaperUploadFileAccepted,
+  PAPER_UPLOAD_ACCEPT,
   shouldShowScopeSelector,
 } from "./explore-papers";
 import {
@@ -166,7 +172,7 @@ import {
   shouldContinueTitlePoll,
   shouldStartInitialAutoTitlePoll,
 } from "./explore-session-history";
-import type { ExploreSourcePickerTab } from "./explore-source-picker";
+import { ExploreSourcePicker } from "./explore-source-picker";
 import { cancelAskWithFallback, generateAskRequestId, isAskCancelledError } from "./explore-timer";
 import { stripExploreBootstrapQuery } from "./explore-url";
 import { canFollowUpStep } from "./thread-tree";
@@ -188,6 +194,21 @@ function useIsBelowMd(): boolean {
   }, []);
 
   return belowMd;
+}
+
+function useIsBelowLg(): boolean {
+  const [belowLg, setBelowLg] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const update = () => setBelowLg(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+
+  return belowLg;
 }
 
 /** Headless per-step poller reusing `useExploreReportPolling` while `explanation_status === "pending"`. */
@@ -258,6 +279,9 @@ export function ExploreStudio({
   const canReadDatasets = !accessDeniedByContext;
   const canAsk = canWrite && canReadDatasets;
   const isBelowMd = useIsBelowMd();
+  const isBelowLg = useIsBelowLg();
+  const [desktopSourcesOpen, setDesktopSourcesOpen] = useState(true);
+  const [mobileSourcesOpen, setMobileSourcesOpen] = useState(false);
 
   const sourcesQuery = useExploreSourcesQuery(projectId, canReadDatasets);
   const sessionsQuery = useExploreSessionsQuery(projectId, canReadDatasets);
@@ -363,31 +387,31 @@ export function ExploreStudio({
     [activePaperFileIds, papersByFileId, projectId],
   );
   const readySelectedPaperCount = useMemo(
-    () => loadedPapers.filter((paper) => paper.status === "ready").length,
+    () => loadedPapers.filter((paper) => isPaperSelectable(paper)).length,
     [loadedPapers],
   );
   const hasLoadedData = activeVersionIds.length > 0;
   const hasLoadedPapers = activePaperFileIds.length > 0;
+  const hasCheckablePapers = readySelectedPaperCount > 0;
   const hasLoadedSources = hasLoadedData || hasLoadedPapers;
 
-  const [preferredScope, setPreferredScope] = useState<ExploreAskScope>("papers");
-  const [sourcesSubTab, setSourcesSubTab] = useState<ExploreSourcePickerTab>("datasets");
+  const [preferredScope, setPreferredScope] = useState<ExploreAskScope>("auto");
   const [busyPaperId, setBusyPaperId] = useState<string | null>(null);
-  const [indexingFileId, setIndexingFileId] = useState<string | null>(null);
+  const [uploadingPaper, setUploadingPaper] = useState(false);
   const [confirmingCitationKeys, setConfirmingCitationKeys] = useState<Set<string>>(() => new Set());
 
   const effectiveScope = useMemo(
     () =>
       inferAskScope({
         hasDatasets: hasLoadedData,
-        hasPapers: hasLoadedPapers,
+        hasPapers: hasCheckablePapers,
         preferredScope,
       }),
-    [hasLoadedData, hasLoadedPapers, preferredScope],
+    [hasCheckablePapers, hasLoadedData, preferredScope],
   );
   const showScopeSelector = shouldShowScopeSelector({
     hasDatasets: hasLoadedData,
-    hasPapers: hasLoadedPapers,
+    hasPapers: hasCheckablePapers,
   });
 
   // Right detail panel state (Result / Data / Sources) + persisted resizable width
@@ -559,6 +583,7 @@ export function ExploreStudio({
   } | null>(null);
   const ingestAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const paperFileInputRef = useRef<HTMLInputElement>(null);
   const turnSeqRef = useRef(0);
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   const activeVersionIdsRef = useRef<readonly string[]>(activeVersionIds);
@@ -957,15 +982,24 @@ export function ExploreStudio({
 
   const handleOpenPaperCitation = useCallback(
     (step: ExploreStep, citation: PaperCitation) => {
+      const bboxes = getCitationBboxes(citation);
+      const positionedBboxes = getCitationPositionedBboxes(citation);
       const target: ActivePaperCitationTarget = {
         stepId: step.id,
         n: citation.n,
+        paperId: citation.project_file_id,
         projectFileId: citation.project_file_id,
         title: getCitationDisplayTitle(citation, papersByFileId),
         page: citation.page ?? 1,
-        bbox: citation.bbox,
+        bbox: bboxes[0] ?? citation.bbox,
+        bboxes,
+        positionedBboxes,
+        pageWidthPt: citation.page_width ?? null,
+        pageHeightPt: citation.page_height ?? null,
         quote: citation.quote,
+        support: citation.support ?? null,
         confirmed: citation.confirmed,
+        viewMode: "pdf",
       };
       setPanel((current) => openPaperPanel(current, target));
     },
@@ -976,13 +1010,21 @@ export function ExploreStudio({
     const target: ActivePaperCitationTarget = {
       stepId: null,
       n: null,
+      paperId: paper.project_file_id,
       projectFileId: paper.project_file_id,
       title: getPaperDisplayTitle(paper),
       page: 1,
       bbox: null,
+      bboxes: [],
+      positionedBboxes: [],
+      pageWidthPt: null,
+      pageHeightPt: null,
       quote: "",
+      support: null,
       confirmed: false,
+      viewMode: "guide",
     };
+    setMobileSourcesOpen(false);
     setPanel((current) => openPaperPanel(current, target));
   }, []);
 
@@ -1007,11 +1049,18 @@ export function ExploreStudio({
     if (!step) return raw;
     const matched = getPaperAnswerPayload(step).citations.find((c) => c.n === raw.n);
     if (!matched) return raw;
+    const bboxes = getCitationBboxes(matched);
+    const positionedBboxes = getCitationPositionedBboxes(matched);
     return {
       ...raw,
       confirmed: matched.confirmed,
       quote: matched.quote || raw.quote,
-      bbox: matched.bbox ?? raw.bbox,
+      bbox: bboxes[0] ?? matched.bbox ?? raw.bbox,
+      bboxes: bboxes.length > 0 ? bboxes : raw.bboxes,
+      positionedBboxes: positionedBboxes.length > 0 ? positionedBboxes : raw.positionedBboxes,
+      pageWidthPt: matched.page_width ?? raw.pageWidthPt,
+      pageHeightPt: matched.page_height ?? raw.pageHeightPt,
+      support: matched.support ?? raw.support,
       page: matched.page ?? raw.page,
     };
   }, [panel.paperTarget, stepsById]);
@@ -1081,12 +1130,21 @@ export function ExploreStudio({
     setPanel((current) => openDataPanel(current, versionId ?? null));
   }, []);
 
-  const handleOpenSourcesTab = useCallback((subTab?: ExploreSourcePickerTab) => {
-    if (subTab) {
-      setSourcesSubTab(subTab);
+  const handleOpenSourcesTab = useCallback(() => {
+    if (isBelowLg) {
+      setMobileSourcesOpen(true);
+    } else {
+      setDesktopSourcesOpen(true);
     }
-    setPanel((current) => openSourcesPanel(current));
-  }, []);
+  }, [isBelowLg]);
+
+  const handleToggleSourcesPanel = useCallback(() => {
+    if (isBelowLg) {
+      setMobileSourcesOpen((open) => !open);
+    } else {
+      setDesktopSourcesOpen((open) => !open);
+    }
+  }, [isBelowLg]);
 
   const handleToggleHistoryTab = useCallback(() => {
     setPanel((current) => toggleHistoryPanel(current));
@@ -1234,7 +1292,6 @@ export function ExploreStudio({
     if (!canAsk || activeVersionIds.includes(source.version_id)) return;
     const nextIds = toggleSourceSelection(activeVersionIds, source, sourcesByVersion);
     if (nextIds.length <= activeVersionIds.length) return;
-    setPreferredScope("data");
     await updateSessionVersionIds(nextIds, {
       versionId: source.version_id,
       confirmation: formatLoadedConfirmation(source),
@@ -1321,8 +1378,7 @@ export function ExploreStudio({
   };
 
   const handleLoadPaper = async (paper: PaperIndexItem) => {
-    if (!canAsk || paper.status !== "ready" || activePaperFileIds.includes(paper.project_file_id)) return;
-    setPreferredScope("papers");
+    if (!canAsk || !isPaperSelectable(paper) || activePaperFileIds.includes(paper.project_file_id)) return;
     const nextIds = [...activePaperFileIds, paper.project_file_id];
     await updateSessionPaperFileIds(nextIds, {
       paperId: paper.id,
@@ -1336,38 +1392,74 @@ export function ExploreStudio({
     await updateSessionPaperFileIds(nextIds, { paperId: paper.id });
   };
 
-  const handleIndexFile = async (file: ProjectFileItem) => {
+  const handleSelectAllPapers = async (nextPaperFileIds: string[]) => {
     if (!canAsk) return;
-    setIndexingFileId(file.id);
-    try {
-      const indexed = (await fetchPapers.index(projectId, { project_file_id: file.id })).data;
-      queryClient.setQueryData<PapersListResponse>(paperKeys.all(projectId), (prev) => {
-        const current = prev ?? { enabled: true, items: [] };
-        const items = [indexed, ...current.items.filter((item) => item.id !== indexed.id)];
-        return { enabled: true, items };
-      });
-      toast.success("Indexing started", { description: file.filename });
-      void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
-    } catch (error) {
-      if (isPapersDisabledError(error)) {
-        setPapersForceDisabled(true);
-      }
-      toast.error(error instanceof Error && error.message ? error.message : "Could not index this document.");
-    } finally {
-      setIndexingFileId(null);
-    }
+    await updateSessionPaperFileIds(nextPaperFileIds, { paperId: "all" });
   };
+
+  const openPaperFilePicker = useCallback(() => {
+    if (!canAsk || !papersEnabled) return;
+    paperFileInputRef.current?.click();
+  }, [canAsk, papersEnabled]);
+
+  const handleUploadPaperFiles = useCallback(
+    async (files: FileList | null) => {
+      if (!canAsk || !papersEnabled || !files?.length) return;
+      const accepted: File[] = [];
+      for (const file of Array.from(files)) {
+        if (!isPaperUploadFileAccepted(file)) {
+          toast.error("Unsupported document format. Upload a PDF, DOCX, TXT, or Markdown file.", {
+            description: file.name,
+          });
+          continue;
+        }
+        accepted.push(file);
+      }
+      if (accepted.length === 0) return;
+
+      setUploadingPaper(true);
+      let uploadedCount = 0;
+      let lastFilename = "";
+      try {
+        for (const file of accepted) {
+          try {
+            await fetchProjectFiles.upload(projectId, file);
+            uploadedCount += 1;
+            lastFilename = file.name;
+          } catch (error) {
+            toast.error(error instanceof Error && error.message ? error.message : "Could not upload document.", {
+              description: file.name,
+            });
+          }
+        }
+        if (uploadedCount === 1) {
+          toast.success("Paper uploaded — indexing started", { description: lastFilename });
+        } else if (uploadedCount > 1) {
+          toast.success(`${uploadedCount} papers uploaded — indexing started.`);
+        }
+        if (uploadedCount > 0) {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) }),
+            queryClient.invalidateQueries({ queryKey: projectKeys.fileLists(projectId) }),
+          ]);
+        }
+      } finally {
+        setUploadingPaper(false);
+      }
+    },
+    [canAsk, papersEnabled, projectId, queryClient],
+  );
 
   const handleReindexPaper = async (paper: PaperIndexItem) => {
     if (!canAsk) return;
-    setBusyPaperId(paper.id);
+    setBusyPaperId(paper.project_file_id);
     try {
-      const updated = (await fetchPapers.reindex(projectId, paper.id)).data;
+      const updated = (await fetchPapers.reindex(projectId, paper.project_file_id)).data;
       queryClient.setQueryData<PapersListResponse>(paperKeys.all(projectId), (prev) => {
         const current = prev ?? { enabled: true, items: [] };
         return {
           enabled: current.enabled,
-          items: current.items.map((item) => (item.id === updated.id ? updated : item)),
+          items: current.items.map((item) => (item.project_file_id === updated.project_file_id ? updated : item)),
         };
       });
       toast.success("Re-indexing started", { description: getPaperDisplayTitle(paper) });
@@ -1384,14 +1476,14 @@ export function ExploreStudio({
 
   const handleRemovePaperFromIndex = async (paper: PaperIndexItem) => {
     if (!canAsk) return;
-    setBusyPaperId(paper.id);
+    setBusyPaperId(paper.project_file_id);
     try {
-      await fetchPapers.remove(projectId, paper.id);
+      await fetchPapers.remove(projectId, paper.project_file_id);
       queryClient.setQueryData<PapersListResponse>(paperKeys.all(projectId), (prev) => {
         if (!prev) return prev;
         return {
           ...prev,
-          items: prev.items.filter((item) => item.id !== paper.id),
+          items: prev.items.filter((item) => item.project_file_id !== paper.project_file_id),
         };
       });
       if (activePaperFileIds.includes(paper.project_file_id) && activeSessionId) {
@@ -1691,7 +1783,12 @@ export function ExploreStudio({
   const ask = async (question: string, options?: { parentId?: string | null; scope?: ExploreAskScope }) => {
     const trimmed = question.trim();
     const targetScope = options?.scope ?? effectiveScope;
-    const canRunScope = targetScope === "papers" ? readySelectedPaperCount > 0 : activeVersionIds.length > 0;
+    let canRunScope = activeVersionIds.length > 0;
+    if (targetScope === "auto") {
+      canRunScope = activeVersionIds.length > 0 || readySelectedPaperCount > 0;
+    } else if (targetScope === "papers") {
+      canRunScope = readySelectedPaperCount > 0;
+    }
     if (!trimmed || !canAsk || !canRunScope) return;
 
     clearCancelFallbackTimer();
@@ -1822,6 +1919,15 @@ export function ExploreStudio({
         }
       }
 
+      if (
+        error instanceof ApiError &&
+        (error.code === "PAPER_NOT_SEARCHABLE" ||
+          error.code === "PAPER_INDEX_CHANGED" ||
+          error.code === "PAPER_SOURCE_CHANGED")
+      ) {
+        void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
+      }
+
       setAskFailure({
         question: trimmed,
         parentId,
@@ -1916,6 +2022,15 @@ export function ExploreStudio({
         void queryClient.invalidateQueries({ queryKey: exploreKeys.session(projectId, sid) });
       }
 
+      if (
+        error instanceof ApiError &&
+        (error.code === "PAPER_NOT_SEARCHABLE" ||
+          error.code === "PAPER_INDEX_CHANGED" ||
+          error.code === "PAPER_SOURCE_CHANGED")
+      ) {
+        void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
+      }
+
       setAskFailure({
         question: trimmed,
         parentId,
@@ -1945,6 +2060,10 @@ export function ExploreStudio({
       return;
     }
     void ask(question, { parentId: options?.parentId, scope: targetScope });
+  };
+
+  const handleReaskWithScope = (step: ExploreStep, scope: "data" | "papers") => {
+    submitPrompt(step.question, { parentId: step.parent_step_id, scope, mode: "answer" });
   };
 
   const stopReport = (step: ExploreStep) => {
@@ -2271,11 +2390,11 @@ export function ExploreStudio({
 
   const entryComposerReason = deriveExploreComposerReason({
     canAsk,
-    selectedCount: hasLoadedSources ? activeVersionIds.length : 1,
+    selectedCount: activeVersionIds.length,
     hasUnreadableSelected: hasLoadedData ? hasUnreadableSelected : false,
     hasMultiSealedSelected: hasLoadedData ? hasMultiSealedSelected : false,
     formulatorUnavailable,
-    scope: hasLoadedSources ? effectiveScope : "data",
+    scope: hasLoadedSources ? effectiveScope : "auto",
     selectedPaperCount: activePaperFileIds.length,
     readyPaperCount: readySelectedPaperCount,
     papersUnavailable,
@@ -2385,6 +2504,72 @@ export function ExploreStudio({
     return <ExploreStudioSkeleton />;
   }
 
+  const sourcesSidebarBody = (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Database className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="font-semibold text-foreground text-xs">Sources</span>
+          {loadedTableCount + activePaperFileIds.length > 0 && (
+            <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
+              {loadedTableCount + activePaperFileIds.length}
+            </Badge>
+          )}
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Close Sources panel"
+          onClick={() => {
+            if (isBelowLg) setMobileSourcesOpen(false);
+            else setDesktopSourcesOpen(false);
+          }}
+          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+        >
+          <X />
+        </Button>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3">
+        <div className="flex min-w-0 flex-col gap-3">
+          {sourcesError && <StudioErrorAlert error={sourcesError} onAction={handleErrorAction} />}
+          {askError && <StudioErrorAlert error={askError} onAction={handleErrorAction} />}
+          {ingestJobs.length > 0 && (
+            <ExploreIngestList jobs={ingestJobs} onRetry={handleRetryIngest} onDismiss={handleDismissIngest} />
+          )}
+          <ExploreSourcePicker
+            projectId={projectId}
+            papersEnabled={papersEnabled}
+            sources={sources}
+            sourcesLoading={sourcesQuery.isPending}
+            loadedVersionIds={activeVersionIds}
+            papers={papers}
+            papersLoading={papersQuery.isPending}
+            loadedPaperFileIds={activePaperFileIds}
+            canAsk={canAsk}
+            busyVersionId={busyVersionId}
+            busyPaperId={busyPaperId}
+            uploadingPaper={uploadingPaper}
+            busy={busy}
+            searchable
+            onLoadVersion={handleLoadVersion}
+            onRemoveVersion={handleRemoveVersion}
+            onUploadFile={canUploadFiles ? openFilePicker : undefined}
+            onImportFromConnection={canAsk ? openConnectionImport : undefined}
+            onLoadPaper={handleLoadPaper}
+            onRemovePaper={handleRemovePaper}
+            onSelectAllPapers={handleSelectAllPapers}
+            onUploadPaper={canAsk && papersEnabled ? openPaperFilePicker : undefined}
+            onReindexPaper={handleReindexPaper}
+            onRemovePaperFromIndex={handleRemovePaperFromIndex}
+            onOpenPaper={handleOpenPaperDocument}
+          />
+        </div>
+      </div>
+    </div>
+  );
+
   const detailPanel = (
     <ExploreDetailPanel
       projectId={projectId}
@@ -2426,10 +2611,9 @@ export function ExploreStudio({
       papers={papers}
       papersLoading={papersQuery.isPending}
       loadedPaperFileIds={activePaperFileIds}
-      sourcesSubTab={sourcesSubTab}
-      onSourcesSubTabChange={setSourcesSubTab}
+      showSourcesTab={false}
       busyPaperId={busyPaperId}
-      indexingFileId={indexingFileId}
+      uploadingPaper={uploadingPaper}
       ingestJobs={ingestJobs}
       canAsk={canAsk}
       canUploadFiles={canUploadFiles}
@@ -2450,7 +2634,8 @@ export function ExploreStudio({
       onRemoveVersion={handleRemoveVersion}
       onLoadPaper={handleLoadPaper}
       onRemovePaper={handleRemovePaper}
-      onIndexFile={handleIndexFile}
+      onSelectAllPapers={handleSelectAllPapers}
+      onUploadPaper={canAsk && papersEnabled ? openPaperFilePicker : undefined}
       onReindexPaper={handleReindexPaper}
       onRemovePaperFromIndex={handleRemovePaperFromIndex}
       onOpenPaper={handleOpenPaperDocument}
@@ -2489,20 +2674,38 @@ export function ExploreStudio({
           />
         ))}
       {canAsk && (
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={fileAccept}
-          disabled={!canUploadFiles}
-          multiple
-          className="hidden"
-          tabIndex={-1}
-          aria-hidden="true"
-          onChange={(event) => {
-            handleFilesSelected(event.target.files);
-            event.target.value = "";
-          }}
-        />
+        <>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept={fileAccept}
+            disabled={!canUploadFiles}
+            multiple
+            className="hidden"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(event) => {
+              handleFilesSelected(event.target.files);
+              event.target.value = "";
+            }}
+          />
+          {papersEnabled && (
+            <input
+              ref={paperFileInputRef}
+              type="file"
+              accept={PAPER_UPLOAD_ACCEPT}
+              disabled={uploadingPaper}
+              multiple
+              className="hidden"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(event) => {
+                void handleUploadPaperFiles(event.target.files);
+                event.target.value = "";
+              }}
+            />
+          )}
+        </>
       )}
 
       {/* Julius-style top bar: session title top-left, Data/Sources/History panel triggers + '+' top-right */}
@@ -2577,13 +2780,14 @@ export function ExploreStudio({
 
           <Button
             type="button"
-            variant={panel.open && panel.tab === "sources" ? "secondary" : "ghost"}
+            variant={(isBelowLg ? mobileSourcesOpen : desktopSourcesOpen) ? "secondary" : "ghost"}
             size="xs"
-            onClick={() => handleOpenSourcesTab()}
-            aria-label="Open Sources"
+            onClick={handleToggleSourcesPanel}
+            aria-label="Toggle Sources panel"
+            aria-pressed={isBelowLg ? mobileSourcesOpen : desktopSourcesOpen}
             className="h-7 gap-1.5 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
           >
-            <Database data-icon="inline-start" />
+            <PanelLeft data-icon="inline-start" />
             <span className="hidden sm:inline">Sources</span>
             {loadedTableCount + activePaperFileIds.length > 0 && (
               <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
@@ -2633,8 +2837,17 @@ export function ExploreStudio({
         </div>
       </header>
 
-      {/* Main Julius workspace: centred chat when panel is closed; left chat + resizable right panel when open */}
+      {/* Main 3-column NotebookLM workspace: left Sources panel (Sheet below lg) + center chat + right detail panel (Sheet below md) */}
       <div ref={workspaceContainerRef} className="flex min-h-0 w-full min-w-0 flex-1 overflow-hidden">
+        {!isBelowLg && desktopSourcesOpen && (
+          <aside
+            aria-label="Sources panel"
+            className="hidden min-h-0 w-72 shrink-0 flex-col overflow-hidden border-r bg-background lg:flex xl:w-80"
+          >
+            {sourcesSidebarBody}
+          </aside>
+        )}
+
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {!showConversation ? (
             <ExploreEntryView
@@ -2671,8 +2884,8 @@ export function ExploreStudio({
                 }
               }}
               onOpenDataTab={(versionId) => handleOpenDataTab(versionId)}
-              onOpenSourcesTab={() => handleOpenSourcesTab("datasets")}
-              onOpenPapersTab={() => handleOpenSourcesTab("papers")}
+              onOpenSourcesTab={handleOpenSourcesTab}
+              onOpenPapersTab={handleOpenSourcesTab}
               onOpenPaper={handleOpenPaperDocument}
               onRemovePaper={handleRemovePaper}
               onUploadFile={canUploadFiles ? openFilePicker : undefined}
@@ -2737,6 +2950,9 @@ export function ExploreStudio({
               openedStepId={panel.tab === "result" && !panel.reportChartId ? panel.stepId : null}
               openedReportStepId={panel.tab === "report" ? (panelReportStep?.id ?? panel.reportStepId) : null}
               activeCitationKey={activeCitationKey}
+              papersEnabled={papersEnabled}
+              papersLoaded={papersQuery.isSuccess}
+              hasBothSourceKinds={hasLoadedData && hasCheckablePapers}
               papersByFileId={papersByFileId}
               confirmingCitationKeys={confirmingCitationKeys}
               panelOpen={panel.open}
@@ -2756,7 +2972,8 @@ export function ExploreStudio({
               onOpenReport={handleOpenReportStep}
               onOpenPaperCitation={handleOpenPaperCitation}
               onConfirmPaperCitation={handleConfirmPaperCitation}
-              onOpenSources={() => handleOpenSourcesTab("papers")}
+              onReaskWithScope={handleReaskWithScope}
+              onOpenSources={handleOpenSourcesTab}
               onAskAboutStep={handleAskAboutStep}
               onExplainStep={(step) => handleExplainStep(step.id)}
               onRetryStep={(failedStep) =>
@@ -2896,6 +3113,21 @@ export function ExploreStudio({
           onComplete={handleConnectionImportComplete}
         />
       )}
+
+      {/* Below lg (including 390px): left Sheet for Sources */}
+      <Sheet open={mobileSourcesOpen && isBelowLg} onOpenChange={setMobileSourcesOpen}>
+        <SheetContent
+          side="left"
+          showCloseButton={false}
+          className="flex h-dvh w-[min(22rem,92vw)] flex-col gap-0 p-0 sm:max-w-sm"
+        >
+          <SheetTitle className="sr-only">Sources</SheetTitle>
+          <SheetDescription className="sr-only">
+            Check datasets and papers to include in this Explore session.
+          </SheetDescription>
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{sourcesSidebarBody}</div>
+        </SheetContent>
+      </Sheet>
 
       {/* Below md: full-screen Sheet for the right panel */}
       <Sheet
