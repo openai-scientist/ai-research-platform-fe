@@ -11,6 +11,7 @@ import {
   BarChart3,
   Database,
   FileText,
+  History,
   Lock,
   Package,
   Plug,
@@ -31,6 +32,7 @@ import { PACKAGE_RESOURCE_ROLES, type PackageResourceRole } from "@/lib/api/serv
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 import type {
   ExploreReportChartBlock,
+  ExploreSession,
   ExploreSessionDataColumn,
   ExploreSessionDataTable,
   ExploreSource,
@@ -45,6 +47,7 @@ import {
 } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import { formatResultCell, inferColumnPercentMode } from "./explore-format";
+import { ExploreHistoryPanel } from "./explore-history-panel";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
 import {
@@ -427,6 +430,16 @@ export function ExploreDetailPanel({
   onImportFromConnection,
   onRetryIngest,
   onDismissIngest,
+  sessions = [],
+  currentSessionId = null,
+  currentFirstQuestion = null,
+  generatingTitleSessionIds,
+  regenerateTitleAvailable = true,
+  onSelectSession,
+  onNewSession,
+  onRenameSession,
+  onRegenerateTitle,
+  onDeleteSession,
 }: {
   projectId: string;
   activeTab: ExplorePanelTab;
@@ -479,6 +492,16 @@ export function ExploreDetailPanel({
   onImportFromConnection?: () => void;
   onRetryIngest?: (job: ExploreIngestJob) => void;
   onDismissIngest?: (jobId: string) => void;
+  sessions?: readonly ExploreSession[];
+  currentSessionId?: string | null;
+  currentFirstQuestion?: string | null;
+  generatingTitleSessionIds?: ReadonlySet<string>;
+  regenerateTitleAvailable?: boolean;
+  onSelectSession?: (sessionId: string) => void;
+  onNewSession?: () => void;
+  onRenameSession?: (sessionId: string, title: string) => Promise<void>;
+  onRegenerateTitle?: (session: ExploreSession) => Promise<void> | void;
+  onDeleteSession?: (sessionId: string) => Promise<void>;
 }) {
   const tables = sessionData?.tables ?? [];
   const emptyInsightSet = useMemo(() => new Set<string>(), []);
@@ -675,22 +698,25 @@ export function ExploreDetailPanel({
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden bg-muted/15"
     >
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background px-2.5 sm:px-3">
-        <TabsList variant="line" className="h-full min-w-0 gap-0.5 p-0 sm:gap-1">
-          <TabsTrigger value="result" className="h-full whitespace-nowrap px-2 text-xs sm:px-2.5">
+        <TabsList
+          variant="line"
+          className="h-full min-w-0 flex-1 justify-start gap-0.5 overflow-x-auto p-0 [scrollbar-width:none] sm:gap-1 [&::-webkit-scrollbar]:hidden"
+        >
+          <TabsTrigger value="result" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
             <BarChart3 data-icon="inline-start" />
             Result
           </TabsTrigger>
           {showReportTab && (
-            <TabsTrigger value="report" className="h-full whitespace-nowrap px-2 text-xs sm:px-2.5">
+            <TabsTrigger value="report" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
               <FileText data-icon="inline-start" />
               Report
             </TabsTrigger>
           )}
-          <TabsTrigger value="data" className="h-full whitespace-nowrap px-2 text-xs sm:px-2.5">
+          <TabsTrigger value="data" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
             <Table2 data-icon="inline-start" />
             Data
           </TabsTrigger>
-          <TabsTrigger value="sources" className="h-full whitespace-nowrap px-2 text-xs sm:px-2.5">
+          <TabsTrigger value="sources" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
             <Database data-icon="inline-start" />
             <span>Sources</span>
             {loadedTableCount > 0 && (
@@ -698,6 +724,10 @@ export function ExploreDetailPanel({
                 {loadedTableCount}
               </Badge>
             )}
+          </TabsTrigger>
+          <TabsTrigger value="history" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+            <History data-icon="inline-start" />
+            History
           </TabsTrigger>
         </TabsList>
 
@@ -863,6 +893,25 @@ export function ExploreDetailPanel({
             />
           </div>
         </div>
+      </TabsContent>
+
+      <TabsContent value="history" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <ExploreHistoryPanel
+          sessions={sessions}
+          currentSessionId={currentSessionId}
+          currentFirstQuestion={currentFirstQuestion}
+          sourcesByVersion={sourcesByVersion}
+          canAsk={canAsk}
+          busy={busy}
+          generatingTitleSessionIds={generatingTitleSessionIds}
+          regenerateTitleAvailable={regenerateTitleAvailable}
+          onSelectSession={(sessionId) => onSelectSession?.(sessionId)}
+          onNewSession={() => onNewSession?.()}
+          onRenameSession={onRenameSession ?? (async () => undefined)}
+          onRegenerateTitle={onRegenerateTitle}
+          onDeleteSession={onDeleteSession ?? (async () => undefined)}
+          onClose={onClose}
+        />
       </TabsContent>
     </Tabs>
   );

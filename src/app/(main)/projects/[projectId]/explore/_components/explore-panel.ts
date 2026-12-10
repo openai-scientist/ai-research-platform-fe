@@ -1,4 +1,4 @@
-export type ExplorePanelTab = "result" | "report" | "data" | "sources";
+export type ExplorePanelTab = "result" | "report" | "data" | "sources" | "history";
 
 export interface ExplorePanelState {
   open: boolean;
@@ -68,6 +68,21 @@ export function openSourcesPanel(state: ExplorePanelState): ExplorePanelState {
     open: true,
     tab: "sources",
   };
+}
+
+export function openHistoryPanel(state: ExplorePanelState): ExplorePanelState {
+  return {
+    ...state,
+    open: true,
+    tab: "history",
+  };
+}
+
+export function toggleHistoryPanel(state: ExplorePanelState): ExplorePanelState {
+  if (state.open && state.tab === "history") {
+    return closeExplorePanel(state);
+  }
+  return openHistoryPanel(state);
 }
 
 export function setPanelTab(state: ExplorePanelState, tab: ExplorePanelTab): ExplorePanelState {

@@ -9,12 +9,14 @@ import {
   EXPLORE_PANEL_WIDTH_STORAGE_KEY,
   INITIAL_EXPLORE_PANEL_STATE,
   openDataPanel,
+  openHistoryPanel,
   openReportChartResultPanel,
   openReportPanel,
   openResultPanel,
   openSourcesPanel,
   readStoredPanelWidth,
   setPanelTab,
+  toggleHistoryPanel,
   writeStoredPanelWidth,
 } from "./explore-panel";
 
@@ -104,6 +106,19 @@ describe("explore-panel tab state and width persistence", () => {
     expect(closed.open).toBe(false);
     expect(closed.stepId).toBe("rep-7");
     expect(closed.reportStepId).toBe("rep-7");
+
+    const openedHistory = openHistoryPanel(closed);
+    expect(openedHistory.open).toBe(true);
+    expect(openedHistory.tab).toBe("history");
+    expect(openedHistory.stepId).toBe("rep-7");
+    expect(openedHistory.reportStepId).toBe("rep-7");
+
+    const toggledClosed = toggleHistoryPanel(openedHistory);
+    expect(toggledClosed.open).toBe(false);
+
+    const toggledOpenFromData = toggleHistoryPanel(switchedToData);
+    expect(toggledOpenFromData.open).toBe(true);
+    expect(toggledOpenFromData.tab).toBe("history");
   });
 
   it("enforces min 360px right panel width and leaves room for chat across viewports", () => {

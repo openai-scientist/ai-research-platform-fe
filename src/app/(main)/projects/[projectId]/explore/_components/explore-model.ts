@@ -15,6 +15,7 @@ import {
   isNumericType,
 } from "../../workspaces/_components/data-studio/studio-model";
 import { encodedField } from "./ask-chart-spec";
+import { DEFAULT_SESSION_TITLE, formatDatasetNamesTitle, resolveSessionDatasetNames } from "./explore-session-history";
 import { buildStepTree, type ColumnMark, goalText, type StepNode } from "./thread-tree";
 
 export const MIN_EXPLORE_SOURCES = 1;
@@ -909,27 +910,47 @@ export function formatSessionTime(iso: string | null | undefined, timeZone?: str
   return `${hh}:${mm} ${day} ${month}`;
 }
 
-/** Display title for a session: its custom title, else its first question, else `"Analysis session"`. */
+/**
+ * Display title for a session: its server title as-is (including legacy titles if present),
+ * else its first question (defensive fallback when title is empty), else attached dataset name(s),
+ * else `"New analysis"`. Never synthesizes `"Session N"`.
+ */
 export function sessionLabel(
-  session: Pick<ExploreSession, "title" | "first_question"> | null | undefined,
+  session:
+    | (Pick<ExploreSession, "title" | "first_question"> &
+        Partial<Pick<ExploreSession, "dataset_names" | "dataset_version_ids">>)
+    | null
+    | undefined,
   fallbackFirstQuestion?: string | null,
+  fallbackDatasetNames?: readonly string[] | null,
 ): string {
-  return (
-    session?.title.trim() || session?.first_question?.trim() || fallbackFirstQuestion?.trim() || "Analysis session"
+  const title = session?.title.trim();
+  if (title) return title;
+  const firstQuestion = session?.first_question?.trim() || fallbackFirstQuestion?.trim();
+  if (firstQuestion) return firstQuestion;
+  const datasetTitle = formatDatasetNamesTitle(
+    session?.dataset_names && session.dataset_names.length > 0 ? session.dataset_names : fallbackDatasetNames,
   );
+  if (datasetTitle) return datasetTitle;
+  return DEFAULT_SESSION_TITLE;
 }
 
 /**
  * Tooltip / summary text pairing session title and its compact 24-hour timestamp:
- * `"Analysis session · 17:19 9 Dec"` (or `"<custom title> · 17:19 9 Dec"` when renamed).
+ * `"New analysis · 17:19 9 Dec"` (or `"<title> · 17:19 9 Dec"`).
  */
 export function formatSessionHeaderLabel(
-  session: Pick<ExploreSession, "title" | "first_question" | "created_at"> | null | undefined,
+  session:
+    | (Pick<ExploreSession, "title" | "first_question" | "created_at"> &
+        Partial<Pick<ExploreSession, "dataset_names" | "dataset_version_ids">>)
+    | null
+    | undefined,
   fallbackCreatedAt?: string | null,
   timeZone?: string,
   fallbackFirstQuestion?: string | null,
+  fallbackDatasetNames?: readonly string[] | null,
 ): string {
-  const title = sessionLabel(session, fallbackFirstQuestion);
+  const title = sessionLabel(session, fallbackFirstQuestion, fallbackDatasetNames);
   const stamp = formatSessionTime(session?.created_at ?? fallbackCreatedAt ?? null, timeZone);
   return stamp ? `${title} · ${stamp}` : title;
 }
@@ -957,18 +978,24 @@ export function shouldShowSessionSearch(sessionCount: number): boolean {
   return sessionCount > SESSION_SEARCH_THRESHOLD;
 }
 
-/** Filters sessions in the Sessions popover by title or first question. */
-export function filterExploreSessions<T extends Pick<ExploreSession, "title" | "first_question">>(
+/** Filters sessions by title, first question, or dataset names (including lookup via `sourcesByVersion`). */
+export function filterExploreSessions<
+  T extends Pick<ExploreSession, "title" | "first_question"> &
+    Partial<Pick<ExploreSession, "dataset_names" | "dataset_version_ids">>,
+>(
   sessions: readonly T[],
   query: string,
+  sourcesByVersion?: ReadonlyMap<string, Pick<ExploreSource, "dataset_name">>,
 ): T[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [...sessions];
   return sessions.filter((session) => {
-    const label = sessionLabel(session).toLowerCase();
+    const datasetNames = resolveSessionDatasetNames(session, sourcesByVersion);
+    const label = sessionLabel(session, null, datasetNames).toLowerCase();
     if (label.includes(needle)) return true;
     const firstQ = session.first_question?.trim().toLowerCase();
-    return Boolean(firstQ?.includes(needle));
+    if (firstQ?.includes(needle)) return true;
+    return datasetNames.some((name) => name.toLowerCase().includes(needle));
   });
 }
 

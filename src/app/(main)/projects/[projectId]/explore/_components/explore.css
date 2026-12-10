@@ -30,10 +30,34 @@
   }
 }
 
+.explore-title-shimmer {
+  background-image: linear-gradient(90deg, var(--foreground) 0%, var(--muted-foreground) 45%, var(--foreground) 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: explore-title-shimmer-sweep 1.8s ease-in-out infinite;
+}
+
+@keyframes explore-title-shimmer-sweep {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .explore-message-enter,
   .explore-panel-enter {
     animation: none;
+  }
+
+  .explore-title-shimmer {
+    animation: none;
+    background-image: none;
+    color: var(--muted-foreground);
   }
 }
 

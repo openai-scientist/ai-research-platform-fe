@@ -12,6 +12,7 @@ import {
   type ExplainExploreStepInput,
   type ExploreChartInsight,
   type ExploreExplanationStatus,
+  type ExploreSession,
   type ExploreSessionDataTable,
   type ExploreSessionDetail,
   type ExploreStep,
@@ -22,6 +23,8 @@ import {
 import { ApiError } from "@/types/api";
 
 export const EXPLORE_REPORT_POLL_INTERVAL_MS = 1_500;
+export const EXPLORE_TITLE_POLL_INTERVAL_MS = 1_500;
+export const EXPLORE_TITLE_POLL_TIMEOUT_MS = 20_000;
 
 export const exploreKeys = {
   all: (projectId: string) => [...projectKeys.detail(projectId), "explore"] as const,
@@ -59,7 +62,21 @@ const SILENT_EXPLORE_CODES = [
   "EXPLANATION_RUNNING",
   "TOO_MANY_TABLES",
   "PACKAGE_SEALED_UNSUPPORTED",
+  "TITLE_IS_USER",
 ] as const;
+
+/** Replaces a session item inside the cached session list without reordering. */
+export function upsertExploreSessionInList(
+  sessions: ExploreSession[] | undefined,
+  updated: ExploreSession,
+): ExploreSession[] | undefined {
+  if (!sessions) return sessions;
+  const idx = sessions.findIndex((item) => item.id === updated.id);
+  if (idx < 0) return sessions;
+  const next = sessions.slice();
+  next[idx] = updated;
+  return next;
+}
 
 /** Replaces an existing step in a cached session detail or appends it if new. */
 export function upsertExploreStepInDetail(
@@ -479,4 +496,255 @@ export function useExploreReportPolling(options: {
   return {
     pollNow: () => pollerRef.current?.pollNow(),
   };
+}
+
+export interface SessionTitlePollerOptions {
+  fetchSession: (signal: AbortSignal) => Promise<ExploreSession>;
+  shouldContinue: (session: ExploreSession, elapsedMs: number) => boolean;
+  onSession: (session: ExploreSession) => void;
+  onSettled?: (session: ExploreSession | null, reason: "changed" | "timeout" | "unavailable") => void;
+  intervalMs?: number;
+  timeoutMs?: number;
+  now?: () => number;
+  isHidden?: () => boolean;
+}
+
+export interface SessionTitlePoller {
+  start: () => void;
+  pause: () => void;
+  resume: () => void;
+  stop: () => void;
+  isActive: () => boolean;
+}
+
+/**
+ * Pure timer-driven poller for async Explore session auto-title generation / regeneration:
+ * - Polls `GET /sessions/{id}` every ~1.5 s without overlapping in-flight requests
+ * - Stops immediately once `shouldContinue(session, elapsedMs)` returns false, on 404, or after `timeoutMs` (20 s)
+ * - Pauses while the tab is hidden and resumes on visibility/focus
+ */
+export function createSessionTitlePoller(options: SessionTitlePollerOptions): SessionTitlePoller {
+  const intervalMs = options.intervalMs ?? EXPLORE_TITLE_POLL_INTERVAL_MS;
+  const timeoutMs = options.timeoutMs ?? EXPLORE_TITLE_POLL_TIMEOUT_MS;
+  const now = options.now ?? (() => Date.now());
+  const isHidden = options.isHidden ?? (() => false);
+
+  const startedAtMs = now();
+  let disposed = false;
+  let paused = false;
+  let inFlight = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+  let abortController: AbortController | null = null;
+
+  const clearTimers = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (deadlineTimer !== null) {
+      clearTimeout(deadlineTimer);
+      deadlineTimer = null;
+    }
+  };
+
+  const abortInFlight = () => {
+    if (abortController) {
+      abortController.abort();
+      abortController = null;
+    }
+    inFlight = false;
+  };
+
+  const finish = (session: ExploreSession | null, reason: "changed" | "timeout" | "unavailable") => {
+    if (disposed) return;
+    disposed = true;
+    clearTimers();
+    abortInFlight();
+    options.onSettled?.(session, reason);
+  };
+
+  const armDeadline = () => {
+    if (disposed || deadlineTimer !== null) return;
+    const remaining = Math.max(0, timeoutMs - (now() - startedAtMs));
+    if (remaining === 0) {
+      finish(null, "timeout");
+      return;
+    }
+    deadlineTimer = setTimeout(() => {
+      deadlineTimer = null;
+      finish(null, "timeout");
+    }, remaining);
+  };
+
+  const scheduleNext = () => {
+    if (disposed || paused || isHidden()) return;
+    const elapsed = now() - startedAtMs;
+    if (elapsed >= timeoutMs) {
+      finish(null, "timeout");
+      return;
+    }
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    const delay = Math.min(intervalMs, Math.max(0, timeoutMs - elapsed));
+    timer = setTimeout(() => {
+      timer = null;
+      void runPoll();
+    }, delay);
+  };
+
+  const runPoll = async () => {
+    if (disposed || paused || isHidden() || inFlight) return;
+    const elapsedBefore = now() - startedAtMs;
+    if (elapsedBefore >= timeoutMs) {
+      finish(null, "timeout");
+      return;
+    }
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+
+    const controller = new AbortController();
+    abortController = controller;
+    inFlight = true;
+
+    try {
+      const session = await options.fetchSession(controller.signal);
+      if (disposed || controller.signal.aborted) return;
+      inFlight = false;
+      abortController = null;
+
+      options.onSession(session);
+      const elapsedAfter = now() - startedAtMs;
+      if (!options.shouldContinue(session, elapsedAfter)) {
+        finish(session, elapsedAfter >= timeoutMs ? "timeout" : "changed");
+        return;
+      }
+      scheduleNext();
+    } catch (error) {
+      if (disposed || controller.signal.aborted) return;
+      inFlight = false;
+      abortController = null;
+
+      if (error instanceof ApiError && (error.status === 404 || error.code === "NOT_FOUND")) {
+        finish(null, "unavailable");
+        return;
+      }
+      scheduleNext();
+    }
+  };
+
+  return {
+    start: () => {
+      if (disposed) return;
+      armDeadline();
+      paused = isHidden();
+      if (!paused) scheduleNext();
+    },
+    pause: () => {
+      if (disposed) return;
+      paused = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      abortInFlight();
+    },
+    resume: () => {
+      if (disposed || isHidden()) return;
+      const elapsed = now() - startedAtMs;
+      if (elapsed >= timeoutMs) {
+        finish(null, "timeout");
+        return;
+      }
+      const wasPaused = paused;
+      paused = false;
+      if (wasPaused || !inFlight) {
+        void runPoll();
+      }
+    },
+    stop: () => {
+      disposed = true;
+      clearTimers();
+      abortInFlight();
+    },
+    isActive: () => !disposed && !paused,
+  };
+}
+
+/**
+ * Polls `GET /sessions/{id}` while a session's auto-title is being generated or regenerated,
+ * updating both the session detail cache and the sessions list cache in place.
+ */
+export function useExploreSessionTitlePolling(options: {
+  projectId: string;
+  sessionId: string | null;
+  enabled: boolean;
+  pollKey: number;
+  shouldContinue: (session: ExploreSession, elapsedMs: number) => boolean;
+  onSettled?: (session: ExploreSession | null, reason: "changed" | "timeout" | "unavailable") => void;
+}) {
+  const { projectId, sessionId, enabled, pollKey, shouldContinue, onSettled } = options;
+  const queryClient = useQueryClient();
+  const shouldContinueRef = useRef(shouldContinue);
+  const onSettledRef = useRef(onSettled);
+
+  shouldContinueRef.current = shouldContinue;
+  onSettledRef.current = onSettled;
+
+  useEffect(() => {
+    if (!enabled || !projectId || !sessionId || pollKey <= 0) return;
+
+    const isHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+
+    const poller = createSessionTitlePoller({
+      fetchSession: async (signal) => (await fetchExplore.getSession(projectId, sessionId, signal)).data.session,
+      shouldContinue: (session, elapsedMs) => shouldContinueRef.current(session, elapsedMs),
+      onSession: (session) => {
+        queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, sessionId), (prev) =>
+          prev ? { ...prev, session } : prev,
+        );
+        queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) =>
+          upsertExploreSessionInList(prev, session),
+        );
+      },
+      onSettled: (session, reason) => {
+        if (session) {
+          void queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
+        }
+        onSettledRef.current?.(session, reason);
+      },
+      isHidden,
+    });
+
+    poller.start();
+
+    const handleVisibilityChange = () => {
+      if (isHidden()) poller.pause();
+      else poller.resume();
+    };
+    const handleFocus = () => {
+      if (!isHidden()) poller.resume();
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", handleFocus);
+    }
+
+    return () => {
+      poller.stop();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", handleFocus);
+      }
+    };
+  }, [enabled, pollKey, projectId, queryClient, sessionId]);
 }

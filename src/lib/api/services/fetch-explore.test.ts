@@ -6,6 +6,7 @@ import apiService from "../core";
 import {
   EXPLORE_ASK_TIMEOUT_MS,
   exploreSessionDataTableSchema,
+  exploreSessionSchema,
   exploreStepSchema,
   fetchExplore,
 } from "./fetch-explore";
@@ -572,6 +573,74 @@ describe("fetchExplore service", () => {
     await expect(fetchExplore.explainStep("proj-1", "sess-1", "step-exp-1")).rejects.toMatchObject({
       status: 409,
       code: "EXPLANATION_RUNNING",
+    });
+  });
+
+  it("parses title_source, first_question, and dataset_names defensively and calls POST /sessions/{id}/title/regenerate", async () => {
+    const modernSession = exploreSessionSchema.parse({
+      id: "sess-modern",
+      title: "Wine alcohol by class",
+      title_source: "auto",
+      first_question: "Compare alcohol across wine classes",
+      dataset_names: ["UCI Wine", "Bank Marketing"],
+      created_at: "2026-12-09T17:19:00Z",
+      created_by: "u-1",
+      last_activity_at: "2026-12-09T17:25:00Z",
+      dataset_version_ids: ["ver-1", "ver-2"],
+      step_count: 2,
+    });
+    expect(modernSession.title_source).toBe("auto");
+    expect(modernSession.first_question).toBe("Compare alcohol across wine classes");
+    expect(modernSession.dataset_names).toEqual(["UCI Wine", "Bank Marketing"]);
+
+    // Legacy backend payloads omitting the new fields still parse cleanly
+    const legacySession = exploreSessionSchema.parse({
+      id: "sess-legacy",
+      title: "Session 4",
+      created_at: "2026-12-09T17:19:00Z",
+      created_by: "u-1",
+      last_activity_at: null,
+      dataset_version_ids: ["ver-1"],
+      step_count: 0,
+    });
+    expect(legacySession.title).toBe("Session 4");
+    expect(legacySession.title_source).toBeUndefined();
+    expect(legacySession.dataset_names).toBeUndefined();
+
+    // PATCH with empty title resets to automatic naming
+    mockedApi.patch.mockResolvedValueOnce({
+      data: { data: { ...modernSession, title: "UCI Wine", title_source: "data" }, meta: {} },
+    } as never);
+    const resetRes = await fetchExplore.updateSession("proj-1", "sess-modern", { title: "" });
+    expect(mockedApi.patch).toHaveBeenCalledWith("/projects/proj-1/explore/sessions/sess-modern", { title: "" });
+    expect(resetRes.data.title_source).toBe("data");
+
+    // POST /sessions/{id}/title/regenerate (202 with full session body)
+    mockedApi.post.mockResolvedValueOnce({
+      data: { data: { ...modernSession, title: "Alcohol levels by wine variety", title_source: "auto" }, meta: {} },
+    } as never);
+    const regenWithSession = await fetchExplore.regenerateSessionTitle("proj-1", "sess-modern");
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      "/projects/proj-1/explore/sessions/sess-modern/title/regenerate",
+      {},
+      { signal: undefined },
+    );
+    expect(regenWithSession.data?.title).toBe("Alcohol levels by wine variety");
+
+    // POST /sessions/{id}/title/regenerate (202 with minimal async ack body)
+    mockedApi.post.mockResolvedValueOnce({
+      data: { data: { queued: true }, meta: {} },
+    } as never);
+    const regenAck = await fetchExplore.regenerateSessionTitle("proj-1", "sess-modern");
+    expect(regenAck.data).toBeNull();
+
+    // 409 TITLE_IS_USER propagates with exact code
+    mockedApi.post.mockRejectedValueOnce(
+      new ApiError(409, "TITLE_IS_USER", "Custom user titles are not automatically regenerated."),
+    );
+    await expect(fetchExplore.regenerateSessionTitle("proj-1", "sess-modern")).rejects.toMatchObject({
+      status: 409,
+      code: "TITLE_IS_USER",
     });
   });
 });

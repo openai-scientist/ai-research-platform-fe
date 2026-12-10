@@ -71,10 +71,16 @@ export interface ExploreSource {
   resources?: ExploreSourceResource[] | null;
 }
 
+export type ExploreSessionTitleSource = "default" | "data" | "auto" | "user";
+
+export const exploreSessionTitleSourceSchema = z.enum(["default", "data", "auto", "user"]);
+
 export const exploreSessionSchema = z.object({
   id: z.string(),
   title: z.string(),
+  title_source: exploreSessionTitleSourceSchema.nullable().optional(),
   first_question: z.string().nullable().optional(),
+  dataset_names: z.array(z.string()).nullable().optional(),
   created_at: z.string(),
   created_by: z.string(),
   last_activity_at: z.string().nullable(),
@@ -85,7 +91,9 @@ export const exploreSessionSchema = z.object({
 export interface ExploreSession {
   id: string;
   title: string;
+  title_source?: ExploreSessionTitleSource | null;
   first_question?: string | null;
+  dataset_names?: string[] | null;
   created_at: string;
   created_by: string;
   last_activity_at: string | null;
@@ -407,7 +415,7 @@ export interface CreateExploreSessionInput {
 }
 
 export interface UpdateExploreSessionInput {
-  title?: string;
+  title?: string | null;
   dataset_version_ids?: string[];
 }
 
@@ -514,6 +522,25 @@ export const fetchExplore = {
 
   deleteSession: async (projectId: string, sessionId: string): Promise<void> => {
     await apiService.delete(sessionPath(projectId, sessionId));
+  },
+
+  /** Requests async title regeneration (`POST /sessions/{id}/title/regenerate`, 202; 409 TITLE_IS_USER). */
+  regenerateSessionTitle: async (
+    projectId: string,
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ExploreSession | null>> => {
+    const raw = (
+      await apiService.post<ApiResult<unknown>>(`${sessionPath(projectId, sessionId)}/title/regenerate`, {}, { signal })
+    ).data;
+    if (!raw || typeof raw !== "object") {
+      return { success: true, message: "", data: null, meta: { request_id: "", pagination: null } };
+    }
+    const parsed = exploreSessionSchema.safeParse(raw.data);
+    return {
+      ...raw,
+      data: parsed.success ? (parsed.data as ExploreSession) : null,
+    };
   },
 
   /** An explorer failure still comes back as a stored step with status `error`. */

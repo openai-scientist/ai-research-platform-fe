@@ -58,7 +58,7 @@ import {
   summarizeStepTables,
   toggleSourceSelection,
 } from "./explore-model";
-import { ExploreSessionControls, ExploreSessionList } from "./explore-session-controls";
+import { ExploreSessionControls } from "./explore-session-controls";
 import { ExploreTablePickerList } from "./explore-source-picker";
 import { exploreUrl } from "./explore-url";
 import { StepResult } from "./step-result";
@@ -839,14 +839,14 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
       dataset_version_ids: ["v1", "v2"],
       step_count: 5,
     };
-    expect(sessionLabel(untitledSession)).toBe("Analysis session");
-    expect(formatSessionHeaderLabel(untitledSession, null, "UTC")).toBe("Analysis session · 17:19 9 Dec");
+    expect(sessionLabel(untitledSession)).toBe("New analysis");
+    expect(formatSessionHeaderLabel(untitledSession, null, "UTC")).toBe("New analysis · 17:19 9 Dec");
     expect(sessionMeta(untitledSession, "UTC")).toBe("17:19 9 Dec · 2 tables · 5 questions");
 
     const namedSession: ExploreSession = { ...untitledSession, title: "Wine study" };
     expect(sessionLabel(namedSession)).toBe("Wine study");
     expect(formatSessionHeaderLabel(namedSession, null, "UTC")).toBe("Wine study · 17:19 9 Dec");
-    expect(formatSessionHeaderLabel(null, "2026-12-09T17:19:00Z", "UTC")).toBe("Analysis session · 17:19 9 Dec");
+    expect(formatSessionHeaderLabel(null, "2026-12-09T17:19:00Z", "UTC")).toBe("New analysis · 17:19 9 Dec");
   });
 
   it("distinguishes entry vs loaded layout state from active dataset version ids", () => {
@@ -1087,7 +1087,7 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(dataTabHtml).toContain(">3<");
   });
 
-  it("renders ExploreSessionControls, ExploreSessionList (with >8 search threshold & inline actions), ExploreEntryView, and ExploreDetailPanel", () => {
+  it("renders ExploreSessionControls (panel toggle, no popover), ExploreEntryView, and ExploreDetailPanel", () => {
     const session: ExploreSession = {
       id: "sess-1",
       title: "",
@@ -1119,98 +1119,22 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
 
     const controlsHtml = renderToStaticMarkup(
       createElement(ExploreSessionControls, {
-        sessions: [session, namedSession],
         currentSession: namedSession,
         draftCreatedAt: "2026-12-09T17:19:00Z",
+        historyOpen: true,
         canAsk: true,
         busy: false,
-        onSelectSession: () => undefined,
+        onToggleHistory: () => undefined,
         onNewSession: () => undefined,
-        onRenameSession: async () => undefined,
-        onDeleteSession: async () => undefined,
       }),
     );
     expect(controlsHtml).toContain("Wine study");
-    expect(controlsHtml).toContain('aria-label="Sessions"');
+    expect(controlsHtml).toContain('aria-label="Session history"');
+    expect(controlsHtml).toContain('aria-pressed="true"');
     expect(controlsHtml).toContain('aria-label="New session"');
+    expect(controlsHtml).not.toContain('data-slot="popover-trigger"');
     expect(controlsHtml).not.toContain("Export");
     expect(controlsHtml).not.toContain("Explore /");
-
-    const listFewHtml = renderToStaticMarkup(
-      createElement(ExploreSessionList, {
-        sessions: [session, namedSession],
-        currentSessionId: "sess-1",
-        canAsk: true,
-        busy: false,
-        editingSessionId: null,
-        titleDraft: "",
-        savingRename: false,
-        searchQuery: "",
-        onSearchQueryChange: () => undefined,
-        onSelectSession: () => undefined,
-        onStartRename: () => undefined,
-        onTitleDraftChange: () => undefined,
-        onCommitRename: () => undefined,
-        onCancelRename: () => undefined,
-        onRequestDelete: () => undefined,
-      }),
-    );
-    expect(listFewHtml).toContain("Average alcohol by class");
-    expect(listFewHtml).toContain("3 questions");
-    expect(listFewHtml).toContain("Wine study");
-    expect(listFewHtml).toContain("0 questions");
-    expect(listFewHtml).toContain('aria-current="true"');
-    expect(listFewHtml).toContain('aria-label="Rename Wine study"');
-    expect(listFewHtml).toContain('aria-label="Delete Wine study"');
-    expect(listFewHtml).not.toContain('aria-label="Search sessions"');
-
-    const editingListHtml = renderToStaticMarkup(
-      createElement(ExploreSessionList, {
-        sessions: [session, namedSession],
-        currentSessionId: "sess-1",
-        canAsk: true,
-        busy: false,
-        editingSessionId: "sess-2",
-        titleDraft: "Updated wine study",
-        savingRename: false,
-        searchQuery: "",
-        onSearchQueryChange: () => undefined,
-        onSelectSession: () => undefined,
-        onStartRename: () => undefined,
-        onTitleDraftChange: () => undefined,
-        onCommitRename: () => undefined,
-        onCancelRename: () => undefined,
-        onRequestDelete: () => undefined,
-      }),
-    );
-    expect(editingListHtml).toContain('aria-label="Session title"');
-    expect(editingListHtml).toContain("Updated wine study");
-
-    const nineSessions = Array.from({ length: 9 }, (_, i) => ({
-      ...namedSession,
-      id: `sess-${i + 1}`,
-      title: `Session ${i + 1}`,
-    }));
-    const listManyHtml = renderToStaticMarkup(
-      createElement(ExploreSessionList, {
-        sessions: nineSessions,
-        currentSessionId: "sess-1",
-        canAsk: true,
-        busy: false,
-        editingSessionId: null,
-        titleDraft: "",
-        savingRename: false,
-        searchQuery: "",
-        onSearchQueryChange: () => undefined,
-        onSelectSession: () => undefined,
-        onStartRename: () => undefined,
-        onTitleDraftChange: () => undefined,
-        onCommitRename: () => undefined,
-        onCancelRename: () => undefined,
-        onRequestDelete: () => undefined,
-      }),
-    );
-    expect(listManyHtml).toContain('aria-label="Search sessions"');
 
     const entryEmptyHtml = renderToStaticMarkup(
       createElement(ExploreEntryView, {
