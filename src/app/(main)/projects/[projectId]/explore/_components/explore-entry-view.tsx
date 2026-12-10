@@ -21,6 +21,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
+import type { ExploreAskScope, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
@@ -39,6 +40,7 @@ import {
   MAX_EXPLORE_TABLES,
   type ResolvedThreadSource,
 } from "./explore-model";
+import { getPaperDisplayTitle } from "./explore-papers";
 import { ExploreTablePickerList } from "./explore-source-picker";
 
 export interface EntryChatTurn {
@@ -64,6 +66,9 @@ export function ExploreEntryView({
   sourcesLoading,
   sourcesError,
   loadedVersionIds = [],
+  papersEnabled = false,
+  loadedPapers = [],
+  askScope = "data",
   columnsByVersion,
   turns,
   loadConfirmations = [],
@@ -81,6 +86,9 @@ export function ExploreEntryView({
   onAskStarter,
   onOpenDataTab,
   onOpenSourcesTab,
+  onOpenPapersTab,
+  onOpenPaper,
+  onRemovePaper,
   onUploadFile,
   onImportFromConnection,
   onRetryIngest,
@@ -96,6 +104,9 @@ export function ExploreEntryView({
   sourcesLoading: boolean;
   sourcesError: StudioInlineError | null;
   loadedVersionIds?: readonly string[];
+  papersEnabled?: boolean;
+  loadedPapers?: readonly PaperIndexItem[];
+  askScope?: ExploreAskScope;
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   turns: readonly EntryChatTurn[];
   loadConfirmations?: readonly ExploreLoadConfirmation[];
@@ -113,6 +124,9 @@ export function ExploreEntryView({
   onAskStarter?: (question: string, mode?: ExploreComposerMode) => void;
   onOpenDataTab?: (versionId?: string) => void;
   onOpenSourcesTab?: () => void;
+  onOpenPapersTab?: () => void;
+  onOpenPaper?: (paper: PaperIndexItem) => void;
+  onRemovePaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onUploadFile?: () => void;
   onImportFromConnection?: () => void;
   onRetryIngest?: (job: ExploreIngestJob) => void;
@@ -132,15 +146,23 @@ export function ExploreEntryView({
   }, [ingestJobs.length, turns.length]);
 
   const hasLoadedData = loadedVersionIds.length > 0;
+  const hasLoadedPapers = loadedPapers.length > 0;
+  const hasLoadedSources = hasLoadedData || hasLoadedPapers;
   const hasEntryTurns = turns.length > 0;
   const resolvedStarterPrompts: readonly ExploreStarterPrompt[] =
     starterPrompts ?? starterQuestions.map((text) => ({ text, mode: "answer" as const }));
 
   let entrySubtitle = "Choose an existing session from History to review saved results.";
-  if (hasLoadedData) {
-    entrySubtitle = "Ask a question to generate charts, tables, and Python code from your loaded datasets.";
+  if (hasLoadedSources) {
+    if (askScope === "papers") {
+      entrySubtitle = "Ask a question to get cited answers directly from your selected papers.";
+    } else {
+      entrySubtitle = "Ask a question to generate charts, tables, and Python code from your loaded datasets.";
+    }
   } else if (canAsk) {
-    entrySubtitle = "Choose a dataset from this project, or drop a file here.";
+    entrySubtitle = papersEnabled
+      ? "Choose a dataset or indexed paper from this project, or drop a data file here."
+      : "Choose a dataset from this project, or drop a file here.";
   }
 
   return (
@@ -167,7 +189,7 @@ export function ExploreEntryView({
               <ExploreAgentAvatar size="lg" />
               <div className="flex flex-col items-center gap-1">
                 <h1 className="font-semibold text-foreground text-xl tracking-tight">
-                  {hasLoadedData ? "What would you like to explore?" : "Start exploring your data"}
+                  {hasLoadedSources ? "What would you like to explore?" : "Start exploring your project"}
                 </h1>
                 <p className="max-w-lg text-muted-foreground text-sm leading-relaxed">{entrySubtitle}</p>
               </div>
@@ -177,9 +199,9 @@ export function ExploreEntryView({
             <div className="w-full">{composer}</div>
 
             {/* Source chips centred under the composer */}
-            {hasLoadedData ? (
+            {hasLoadedSources ? (
               <section
-                aria-label="Loaded session datasets"
+                aria-label="Loaded session sources"
                 className="flex w-full flex-wrap items-center justify-center gap-1.5"
               >
                 {resolvedSources.map(({ versionId, source }) => {
@@ -255,6 +277,51 @@ export function ExploreEntryView({
                   );
                 })}
 
+                {loadedPapers.map((paper) => {
+                  const title = getPaperDisplayTitle(paper);
+                  const notReady = paper.status !== "ready";
+                  return (
+                    <div
+                      key={paper.project_file_id}
+                      className={cn(
+                        "inline-flex h-7 max-w-full items-center gap-1 rounded-full bg-card pr-1 pl-2.5 text-xs ring-1 ring-border transition-colors",
+                        notReady && "bg-muted/50 text-muted-foreground",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onOpenPaper?.(paper)}
+                        title={title}
+                        className={cn(
+                          "inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-left transition-colors hover:text-primary",
+                          FOCUS,
+                        )}
+                      >
+                        <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <span className="max-w-44 truncate font-medium text-foreground">{title}</span>
+                        {notReady && (
+                          <span className="font-mono text-[10px] text-muted-foreground capitalize">{paper.status}</span>
+                        )}
+                      </button>
+
+                      {canAsk && onRemovePaper && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-label={`Remove ${title} from session`}
+                          onClick={() => void onRemovePaper(paper)}
+                          className={cn(
+                            "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50",
+                            FOCUS,
+                          )}
+                        >
+                          <X className="size-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
                 {canAsk && (
                   <Button
                     type="button"
@@ -265,7 +332,7 @@ export function ExploreEntryView({
                     className="h-7 rounded-full border-dashed px-2.5 text-muted-foreground text-xs hover:text-foreground"
                   >
                     <Plus data-icon="inline-start" />
-                    Add data
+                    {papersEnabled ? "Add sources" : "Add data"}
                   </Button>
                 )}
               </section>
@@ -281,6 +348,18 @@ export function ExploreEntryView({
                   <Database data-icon="inline-start" className="text-muted-foreground" />
                   Browse project datasets
                 </Button>
+                {papersEnabled && onOpenPapersTab && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={onOpenPapersTab}
+                    className="h-7 rounded-full bg-card px-3 font-normal text-xs"
+                  >
+                    <FileText data-icon="inline-start" className="text-muted-foreground" />
+                    Browse papers
+                  </Button>
+                )}
                 {canAsk && onUploadFile && (
                   <Button
                     type="button"
@@ -319,7 +398,7 @@ export function ExploreEntryView({
             )}
 
             {/* Starter questions centred under source chips */}
-            {hasLoadedData && resolvedStarterPrompts.length > 0 && onAskStarter && (
+            {hasLoadedSources && resolvedStarterPrompts.length > 0 && onAskStarter && (
               <section aria-label="Starter questions" className="flex w-full flex-col items-center gap-2 pt-1">
                 <span className="text-muted-foreground text-xs">Try asking</span>
                 <div className="flex w-full flex-wrap items-center justify-center gap-2">
@@ -349,7 +428,7 @@ export function ExploreEntryView({
               </section>
             )}
 
-            {!hasLoadedData && (
+            {!hasLoadedSources && (
               <div className="flex w-full flex-wrap items-center justify-center gap-2 pt-1">
                 <Button
                   type="button"

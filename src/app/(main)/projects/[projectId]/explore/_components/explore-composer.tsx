@@ -29,7 +29,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
+import type { ExploreAskScope } from "@/lib/api/services/fetch-papers";
 
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
@@ -126,6 +128,7 @@ export function ExploreComposer({
   sources = [],
   sourcesLoading = false,
   loadedVersionIds = [],
+  loadedPaperCount = 0,
   columnsByVersion,
   busyVersionId = null,
   pickerBusy = false,
@@ -136,6 +139,9 @@ export function ExploreComposer({
   mode = "answer",
   reportAvailable = true,
   onModeChange,
+  askScope = "data",
+  showScopeSelector = false,
+  onScopeChange,
   onOpenSources,
   onClearContext,
   onErrorAction,
@@ -166,6 +172,7 @@ export function ExploreComposer({
   sources?: readonly ExploreSource[];
   sourcesLoading?: boolean;
   loadedVersionIds?: readonly string[];
+  loadedPaperCount?: number;
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   busyVersionId?: string | null;
   pickerBusy?: boolean;
@@ -176,6 +183,9 @@ export function ExploreComposer({
   mode?: ExploreComposerMode;
   reportAvailable?: boolean;
   onModeChange?: (mode: ExploreComposerMode) => void;
+  askScope?: ExploreAskScope;
+  showScopeSelector?: boolean;
+  onScopeChange?: (scope: ExploreAskScope) => void;
   onOpenSources?: () => void;
   onClearContext: () => void;
   onErrorAction: (action: StudioErrorAction) => void;
@@ -283,17 +293,33 @@ export function ExploreComposer({
 
   const isEntry = variant === "entry";
   const isFloating = variant === "floating";
-  const effectiveMode: ExploreComposerMode = reportAvailable ? mode : "answer";
-  const showModeToggle = !running && reportAvailable && Boolean(onModeChange);
+  const isPaperScope = askScope === "papers";
+  const effectiveMode: ExploreComposerMode = !isPaperScope && reportAvailable ? mode : "answer";
+  const showModeToggle = !running && !isPaperScope && reportAvailable && Boolean(onModeChange);
   const followUpsHeading = selectedStepNumber ? "Follow-ups" : "Ideas";
   const followUpsVisible = showFollowUps && followUps.length > 0 && !blocked && !running;
   const tableCount = useMemo(() => countLoadedTables(loadedVersionIds, sources), [loadedVersionIds, sources]);
   const showWorkingStrip = running && runningStartedAtMs !== null;
   const elapsedText = showWorkingStrip ? formatWorkingElapsed(runningStartedAtMs, nowMs) : null;
 
+  const sourcesCountLabel = useMemo(() => {
+    const parts: string[] = [];
+    if (tableCount > 0 || loadedPaperCount === 0) {
+      parts.push(`${tableCount} ${tableCount === 1 ? "table" : "tables"}`);
+    }
+    if (loadedPaperCount > 0) {
+      parts.push(`${loadedPaperCount} ${loadedPaperCount === 1 ? "paper" : "papers"}`);
+    }
+    return parts.join(" · ");
+  }, [loadedPaperCount, tableCount]);
+
   let placeholder =
     effectiveMode === "report" ? "Ask for a multi-chart report on your data…" : "Ask a follow-up or a new question…";
-  if (isEntry) {
+  if (isPaperScope) {
+    placeholder = isEntry
+      ? "Ask a question about your selected papers…"
+      : "Ask a follow-up or a new question about your papers…";
+  } else if (isEntry) {
     if (tableCount > 0) {
       placeholder =
         effectiveMode === "report" ? "Ask for a multi-chart report on your data…" : "Ask a question about your data…";
@@ -401,9 +427,11 @@ export function ExploreComposer({
                   : "bg-muted/60 text-muted-foreground ring-border/70",
               )}
             >
-              {hasSelectedStep ? (
-                <CornerDownRight className="size-3 shrink-0 text-primary" aria-hidden="true" />
-              ) : (
+              {hasSelectedStep && <CornerDownRight className="size-3 shrink-0 text-primary" aria-hidden="true" />}
+              {!hasSelectedStep && isPaperScope && (
+                <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              )}
+              {!hasSelectedStep && !isPaperScope && (
                 <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
               )}
               <span className="truncate" title={contextLabel}>
@@ -520,9 +548,7 @@ export function ExploreComposer({
                       className="h-7 gap-1 whitespace-nowrap px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
                     >
                       <Database data-icon="inline-start" />
-                      <span className="tabular-nums">
-                        {tableCount} {tableCount === 1 ? "table" : "tables"}
-                      </span>
+                      <span className="tabular-nums">{sourcesCountLabel}</span>
                     </Button>
                   ) : (
                     <Popover open={isPickerOpen} onOpenChange={setPickerOpen}>
@@ -535,9 +561,7 @@ export function ExploreComposer({
                           className="h-7 gap-1 whitespace-nowrap px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
                         >
                           <Database data-icon="inline-start" />
-                          <span className="tabular-nums">
-                            {tableCount} {tableCount === 1 ? "table" : "tables"}
-                          </span>
+                          <span className="tabular-nums">{sourcesCountLabel}</span>
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent side="top" align="start" className="w-[min(28rem,calc(100vw-2rem))] p-3">
@@ -598,6 +622,44 @@ export function ExploreComposer({
                     ? `Follow-up on ${selectedStepNumber}`
                     : "Exploratory answers · outside every workflow"}
                 </span>
+              )}
+
+              {!running && showScopeSelector && onScopeChange && (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <span className="hidden whitespace-nowrap text-[11px] text-muted-foreground sm:inline">
+                    Ask about:
+                  </span>
+                  <ToggleGroup
+                    type="single"
+                    size="sm"
+                    spacing={0}
+                    value={askScope}
+                    onValueChange={(value) => {
+                      if (value === "papers" || value === "data") {
+                        onScopeChange(value);
+                      }
+                    }}
+                    aria-label="Ask about"
+                    className="h-7 rounded-lg bg-muted/70 p-0.5 ring-1 ring-border/70"
+                  >
+                    <ToggleGroupItem
+                      value="papers"
+                      disabled={blocked}
+                      className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+                    >
+                      <FileText className="size-3 shrink-0" aria-hidden="true" />
+                      <span>Papers</span>
+                    </ToggleGroupItem>
+                    <ToggleGroupItem
+                      value="data"
+                      disabled={blocked}
+                      className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+                    >
+                      <Table2 className="size-3 shrink-0" aria-hidden="true" />
+                      <span>Data</span>
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                </div>
               )}
 
               {showModeToggle && onModeChange && (

@@ -38,6 +38,8 @@ import type {
   ExploreSource,
   ExploreStep,
 } from "@/lib/api/services/fetch-explore";
+import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
+import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 
 import { PackageBadge, ResourceRoleBadge } from "../../_components/dataset-package-badge";
 import {
@@ -61,7 +63,7 @@ import {
 import type { ExplorePanelTab } from "./explore-panel";
 import { insightTargetKey } from "./explore-report";
 import { ExploreReportView } from "./explore-report-view";
-import { ExploreTablePickerList } from "./explore-source-picker";
+import { ExploreSourcePicker, type ExploreSourcePickerTab } from "./explore-source-picker";
 import { StepResult } from "./step-result";
 
 const numberFormat = new Intl.NumberFormat("en-US");
@@ -411,6 +413,14 @@ export function ExploreDetailPanel({
   sourceActionError = null,
   loadedVersionIds,
   columnsByVersion,
+  papersEnabled = false,
+  papers = [],
+  papersLoading = false,
+  loadedPaperFileIds = [],
+  sourcesSubTab,
+  onSourcesSubTabChange,
+  busyPaperId = null,
+  indexingFileId = null,
   ingestJobs = [],
   canAsk,
   canUploadFiles,
@@ -426,6 +436,12 @@ export function ExploreDetailPanel({
   onSelectCodeLines,
   onLoadVersion,
   onRemoveVersion,
+  onLoadPaper,
+  onRemovePaper,
+  onIndexFile,
+  onReindexPaper,
+  onRemovePaperFromIndex,
+  onOpenPaper,
   onUploadFile,
   onImportFromConnection,
   onRetryIngest,
@@ -473,6 +489,14 @@ export function ExploreDetailPanel({
   sourceActionError?: StudioInlineError | null;
   loadedVersionIds: readonly string[];
   columnsByVersion: ReadonlyMap<string, readonly string[]>;
+  papersEnabled?: boolean;
+  papers?: readonly PaperIndexItem[];
+  papersLoading?: boolean;
+  loadedPaperFileIds?: readonly string[];
+  sourcesSubTab?: ExploreSourcePickerTab;
+  onSourcesSubTabChange?: (tab: ExploreSourcePickerTab) => void;
+  busyPaperId?: string | null;
+  indexingFileId?: string | null;
   ingestJobs?: readonly ExploreIngestJob[];
   canAsk: boolean;
   canUploadFiles: boolean;
@@ -488,6 +512,12 @@ export function ExploreDetailPanel({
   onSelectCodeLines?: (stepId: string, range: [number, number], chartId?: string | null) => void;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
+  onLoadPaper?: (paper: PaperIndexItem) => Promise<void> | void;
+  onRemovePaper?: (paper: PaperIndexItem) => Promise<void> | void;
+  onIndexFile?: (file: ProjectFileItem) => Promise<void> | void;
+  onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
+  onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
+  onOpenPaper?: (paper: PaperIndexItem) => void;
   onUploadFile?: () => void;
   onImportFromConnection?: () => void;
   onRetryIngest?: (job: ExploreIngestJob) => void;
@@ -521,6 +551,8 @@ export function ExploreDetailPanel({
     () => countLoadedTables(loadedVersionIds, sourcesByVersion),
     [loadedVersionIds, sourcesByVersion],
   );
+  const loadedPaperCount = loadedPaperFileIds.length;
+  const totalLoadedSourcesCount = loadedTableCount + loadedPaperCount;
 
   let dataBody: ReactNode;
   if (loadedVersionIds.length === 0) {
@@ -719,9 +751,9 @@ export function ExploreDetailPanel({
           <TabsTrigger value="sources" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
             <Database data-icon="inline-start" />
             <span>Sources</span>
-            {loadedTableCount > 0 && (
+            {totalLoadedSourcesCount > 0 && (
               <Badge variant="secondary" className="ml-0.5 h-4 px-1 font-mono text-[10px] tabular-nums">
-                {loadedTableCount}
+                {totalLoadedSourcesCount}
               </Badge>
             )}
           </TabsTrigger>
@@ -830,7 +862,9 @@ export function ExploreDetailPanel({
             <div className="flex flex-col gap-0.5">
               <h3 className="font-semibold text-foreground text-sm">Session sources</h3>
               <p className="text-muted-foreground text-xs tabular-nums">
-                {loadedTableCount} of {MAX_EXPLORE_TABLES} tables loaded in this session
+                {loadedTableCount} of {MAX_EXPLORE_TABLES} tables
+                {papersEnabled ? ` · ${loadedPaperCount} ${loadedPaperCount === 1 ? "paper" : "papers"}` : ""} loaded in
+                this session
               </p>
             </div>
           </div>
@@ -838,60 +872,81 @@ export function ExploreDetailPanel({
           {sourcesError && <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />}
           {sourceActionError && <StudioErrorAlert error={sourceActionError} onAction={onErrorAction} />}
 
-          {canAsk && (canUploadFiles || onImportFromConnection) && (
-            <div className="flex flex-col gap-2.5 rounded-xl border border-border border-dashed bg-card px-3.5 py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="font-medium text-foreground text-xs">Add new data to this session</span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {canUploadFiles && acceptedTypesLabel
-                      ? `Drop ${acceptedTypesLabel} files here or import from a connection.`
-                      : "Import a dataset from a connected data source."}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {canUploadFiles && onUploadFile && (
-                    <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onUploadFile}>
-                      <Upload data-icon="inline-start" />
-                      Upload file
-                    </Button>
-                  )}
-                  {onImportFromConnection && (
-                    <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onImportFromConnection}>
-                      <Plug data-icon="inline-start" />
-                      Connection
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
+          <ExploreSourcePicker
+            projectId={projectId}
+            papersEnabled={papersEnabled}
+            activeTab={sourcesSubTab}
+            onTabChange={onSourcesSubTabChange}
+            datasetsHeader={
+              <>
+                {canAsk && (canUploadFiles || onImportFromConnection) && (
+                  <div className="flex flex-col gap-2.5 rounded-xl border border-border border-dashed bg-card px-3.5 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <span className="font-medium text-foreground text-xs">Add new data to this session</span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {canUploadFiles && acceptedTypesLabel
+                            ? `Drop ${acceptedTypesLabel} files here or import from a connection.`
+                            : "Import a dataset from a connected data source."}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {canUploadFiles && onUploadFile && (
+                          <Button type="button" size="xs" variant="outline" disabled={busy} onClick={onUploadFile}>
+                            <Upload data-icon="inline-start" />
+                            Upload file
+                          </Button>
+                        )}
+                        {onImportFromConnection && (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={onImportFromConnection}
+                          >
+                            <Plug data-icon="inline-start" />
+                            Connection
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
-          {ingestJobs.length > 0 && (
-            <ExploreIngestList
-              jobs={ingestJobs}
-              onRetry={onRetryIngest ?? (() => undefined)}
-              onDismiss={onDismissIngest ?? (() => undefined)}
-            />
-          )}
-
-          <div className="rounded-xl bg-card p-3 ring-1 ring-border">
-            <ExploreTablePickerList
-              projectId={projectId}
-              sources={sources}
-              loading={sourcesLoading}
-              loadedVersionIds={loadedVersionIds}
-              canAsk={canAsk}
-              busyVersionId={busyVersionId}
-              busy={busy}
-              searchable
-              columnsByVersion={columnsByVersion}
-              onLoadVersion={onLoadVersion}
-              onRemoveVersion={onRemoveVersion}
-              onUploadFile={canUploadFiles ? onUploadFile : undefined}
-              onImportFromConnection={canAsk ? onImportFromConnection : undefined}
-            />
-          </div>
+                {ingestJobs.length > 0 && (
+                  <ExploreIngestList
+                    jobs={ingestJobs}
+                    onRetry={onRetryIngest ?? (() => undefined)}
+                    onDismiss={onDismissIngest ?? (() => undefined)}
+                  />
+                )}
+              </>
+            }
+            sources={sources}
+            sourcesLoading={sourcesLoading}
+            loadedVersionIds={loadedVersionIds}
+            columnsByVersion={columnsByVersion}
+            papers={papers}
+            papersLoading={papersLoading}
+            loadedPaperFileIds={loadedPaperFileIds}
+            canAsk={canAsk}
+            busyVersionId={busyVersionId}
+            busyPaperId={busyPaperId}
+            indexingFileId={indexingFileId}
+            busy={busy}
+            searchable
+            onLoadVersion={onLoadVersion}
+            onRemoveVersion={onRemoveVersion}
+            onUploadFile={canUploadFiles ? onUploadFile : undefined}
+            onImportFromConnection={canAsk ? onImportFromConnection : undefined}
+            onLoadPaper={onLoadPaper ?? (() => undefined)}
+            onRemovePaper={onRemovePaper ?? (() => undefined)}
+            onIndexFile={onIndexFile}
+            onReindexPaper={onReindexPaper}
+            onRemovePaperFromIndex={onRemovePaperFromIndex}
+            onOpenPaper={onOpenPaper}
+          />
         </div>
       </TabsContent>
 

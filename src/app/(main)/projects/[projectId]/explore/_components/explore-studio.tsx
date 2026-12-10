@@ -37,6 +37,7 @@ import {
   useExploreSessionTitlePolling,
   useExploreSourcesQuery,
 } from "@/hooks/use-explore";
+import { paperKeys, usePapersStatusPolling, useProjectPapersQuery } from "@/hooks/use-papers";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
@@ -49,7 +50,14 @@ import {
   type ExploreStep,
   fetchExplore,
 } from "@/lib/api/services/fetch-explore";
+import {
+  type ExploreAskScope,
+  fetchPapers,
+  type PaperIndexItem,
+  type PapersListResponse,
+} from "@/lib/api/services/fetch-papers";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
+import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
 import { ApiError } from "@/types/api";
 
@@ -122,6 +130,15 @@ import {
   writeStoredPanelWidth,
 } from "./explore-panel";
 import {
+  getPaperDisplayTitle,
+  hasInProgressPapers,
+  inferAskScope,
+  isPaperAnswerStep,
+  isPapersDisabledError,
+  isPapersFeatureEnabled,
+  shouldShowScopeSelector,
+} from "./explore-papers";
+import {
   hasOpenableReport,
   insightTargetKey,
   isInsightUnavailableError,
@@ -143,6 +160,7 @@ import {
   shouldContinueTitlePoll,
   shouldStartInitialAutoTitlePoll,
 } from "./explore-session-history";
+import type { ExploreSourcePickerTab } from "./explore-source-picker";
 import { cancelAskWithFallback, generateAskRequestId, isAskCancelledError } from "./explore-timer";
 import { stripExploreBootstrapQuery } from "./explore-url";
 import { canFollowUpStep } from "./thread-tree";
@@ -237,14 +255,34 @@ export function ExploreStudio({
 
   const sourcesQuery = useExploreSourcesQuery(projectId, canReadDatasets);
   const sessionsQuery = useExploreSessionsQuery(projectId, canReadDatasets);
+  const papersQuery = useProjectPapersQuery(projectId, canReadDatasets);
 
   const sources = sourcesQuery.data ?? [];
   const sessionList = sessionsQuery.data ?? [];
+  const [papersForceDisabled, setPapersForceDisabled] = useState(false);
+  const papersEnabled =
+    !papersForceDisabled &&
+    isPapersFeatureEnabled({
+      papersEnabled: papersQuery.data?.enabled,
+      papersQueryError: papersQuery.error,
+    });
+  const papers = useMemo(
+    () => (papersEnabled ? (papersQuery.data?.items ?? []) : []),
+    [papersEnabled, papersQuery.data?.items],
+  );
+  const papersByFileId = useMemo(() => new Map(papers.map((paper) => [paper.project_file_id, paper])), [papers]);
+
+  usePapersStatusPolling({
+    projectId,
+    enabled: papersEnabled && hasInProgressPapers(papers),
+    onPapersDisabled: () => setPapersForceDisabled(true),
+  });
 
   // Draft session mode is active only when arriving via ?load=<id> before the session is persisted.
   const [creatingNewSession, setCreatingNewSession] = useState<boolean>(() => Boolean(initialVersionId));
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [draftVersionIds, setDraftVersionIds] = useState<string[]>(() => (initialVersionId ? [initialVersionId] : []));
+  const [draftPaperFileIds, setDraftPaperFileIds] = useState<string[]>([]);
   const [draftCreatedAt, setDraftCreatedAt] = useState<string>("");
 
   useEffect(() => {
@@ -289,7 +327,61 @@ export function ExploreStudio({
     () => (currentSession ? currentSession.dataset_version_ids : draftVersionIds),
     [currentSession, draftVersionIds],
   );
+  const activePaperFileIds = useMemo(
+    () => (currentSession ? (currentSession.paper_file_ids ?? []) : draftPaperFileIds),
+    [currentSession, draftPaperFileIds],
+  );
+  const loadedPapers = useMemo<PaperIndexItem[]>(
+    () =>
+      activePaperFileIds.map(
+        (fileId) =>
+          papersByFileId.get(fileId) ?? {
+            id: fileId,
+            project_id: projectId,
+            project_file_id: fileId,
+            filename: null,
+            title: null,
+            doi: null,
+            sha256: null,
+            ragflow_dataset_id: null,
+            ragflow_document_id: null,
+            status: "ready",
+            progress: null,
+            error: null,
+            chunk_count: null,
+            indexed_at: null,
+            created_at: null,
+            updated_at: null,
+          },
+      ),
+    [activePaperFileIds, papersByFileId, projectId],
+  );
+  const readySelectedPaperCount = useMemo(
+    () => loadedPapers.filter((paper) => paper.status === "ready").length,
+    [loadedPapers],
+  );
   const hasLoadedData = activeVersionIds.length > 0;
+  const hasLoadedPapers = activePaperFileIds.length > 0;
+  const hasLoadedSources = hasLoadedData || hasLoadedPapers;
+
+  const [preferredScope, setPreferredScope] = useState<ExploreAskScope>("papers");
+  const [sourcesSubTab, setSourcesSubTab] = useState<ExploreSourcePickerTab>("datasets");
+  const [busyPaperId, setBusyPaperId] = useState<string | null>(null);
+  const [indexingFileId, setIndexingFileId] = useState<string | null>(null);
+
+  const effectiveScope = useMemo(
+    () =>
+      inferAskScope({
+        hasDatasets: hasLoadedData,
+        hasPapers: hasLoadedPapers,
+        preferredScope,
+      }),
+    [hasLoadedData, hasLoadedPapers, preferredScope],
+  );
+  const showScopeSelector = shouldShowScopeSelector({
+    hasDatasets: hasLoadedData,
+    hasPapers: hasLoadedPapers,
+  });
 
   // Right detail panel state (Result / Data / Sources) + persisted resizable width
   const [panel, setPanel] = useState<ExplorePanelState>(INITIAL_EXPLORE_PANEL_STATE);
@@ -817,6 +909,7 @@ export function ExploreStudio({
       setIngestJobs([]);
       if (startNewSession) {
         setDraftVersionIds([]);
+        setDraftPaperFileIds([]);
         setDraftCreatedAt(new Date().toISOString());
       }
     },
@@ -867,6 +960,7 @@ export function ExploreStudio({
   const handleAskAboutStep = useCallback((step: ExploreStep) => {
     if (!canFollowUpStep(step)) return;
     setFollowUpStepId(step.id);
+    setPreferredScope(isPaperAnswerStep(step) ? "papers" : "data");
     setFollowHidden(false);
     setIdeasOpen(false);
     setComposerFocusToken((n) => n + 1);
@@ -876,7 +970,10 @@ export function ExploreStudio({
     setPanel((current) => openDataPanel(current, versionId ?? null));
   }, []);
 
-  const handleOpenSourcesTab = useCallback(() => {
+  const handleOpenSourcesTab = useCallback((subTab?: ExploreSourcePickerTab) => {
+    if (subTab) {
+      setSourcesSubTab(subTab);
+    }
     setPanel((current) => openSourcesPanel(current));
   }, []);
 
@@ -1026,6 +1123,7 @@ export function ExploreStudio({
     if (!canAsk || activeVersionIds.includes(source.version_id)) return;
     const nextIds = toggleSourceSelection(activeVersionIds, source, sourcesByVersion);
     if (nextIds.length <= activeVersionIds.length) return;
+    setPreferredScope("data");
     await updateSessionVersionIds(nextIds, {
       versionId: source.version_id,
       confirmation: formatLoadedConfirmation(source),
@@ -1039,6 +1137,169 @@ export function ExploreStudio({
       setPanel((current) => ({ ...current, dataVersionId: null }));
     }
     await updateSessionVersionIds(nextIds, { versionId: source.version_id });
+  };
+
+  const updateSessionPaperFileIds = async (
+    nextPaperIds: string[],
+    options: { paperId: string; confirmation?: string },
+  ) => {
+    if (!canAsk) return;
+    setAskError(null);
+    setBusy(true);
+    setBusyPaperId(options.paperId);
+    try {
+      if (!activeSessionId) {
+        if (nextPaperIds.length === 0) {
+          setDraftPaperFileIds([]);
+          return;
+        }
+        const created = (
+          await fetchExplore.createSession(projectId, {
+            ...(activeVersionIds.length > 0 ? { dataset_version_ids: activeVersionIds } : {}),
+            paper_file_ids: nextPaperIds,
+          })
+        ).data;
+        queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
+          created,
+          ...(prev ?? []).filter((s) => s.id !== created.id),
+        ]);
+        queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, created.id), {
+          session: created,
+          steps: [],
+        });
+        setCreatingNewSession(false);
+        setSessionId(created.id);
+        setDraftVersionIds([]);
+        setDraftPaperFileIds([]);
+        setEntryTurns([]);
+        if (options.confirmation) {
+          turnSeqRef.current += 1;
+          const confirmationText = options.confirmation;
+          setLoadConfirmations((prev) => [...prev, { id: `load-${turnSeqRef.current}`, text: confirmationText }]);
+        }
+        await invalidateExploreCaches(created.id);
+        return;
+      }
+
+      const updated = (await fetchExplore.updateSession(projectId, activeSessionId, { paper_file_ids: nextPaperIds }))
+        .data;
+      queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) =>
+        prev ? prev.map((s) => (s.id === updated.id ? updated : s)) : prev,
+      );
+      queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, activeSessionId), (prev) =>
+        prev ? { ...prev, session: updated } : prev,
+      );
+      if (nextPaperIds.length > 0) {
+        setEntryTurns([]);
+      }
+      if (options.confirmation) {
+        turnSeqRef.current += 1;
+        const confirmationText = options.confirmation;
+        setLoadConfirmations((prev) => [...prev, { id: `load-${turnSeqRef.current}`, text: confirmationText }]);
+      }
+      await invalidateExploreCaches(activeSessionId);
+    } catch (error) {
+      if (isPapersDisabledError(error)) {
+        setPapersForceDisabled(true);
+      }
+      toast.error(error instanceof Error && error.message ? error.message : "Could not update session papers.");
+    } finally {
+      setBusy(false);
+      setBusyPaperId(null);
+    }
+  };
+
+  const handleLoadPaper = async (paper: PaperIndexItem) => {
+    if (!canAsk || paper.status !== "ready" || activePaperFileIds.includes(paper.project_file_id)) return;
+    setPreferredScope("papers");
+    const nextIds = [...activePaperFileIds, paper.project_file_id];
+    await updateSessionPaperFileIds(nextIds, {
+      paperId: paper.id,
+      confirmation: `Added paper "${getPaperDisplayTitle(paper)}"`,
+    });
+  };
+
+  const handleRemovePaper = async (paper: PaperIndexItem) => {
+    if (!canAsk || !activePaperFileIds.includes(paper.project_file_id)) return;
+    const nextIds = activePaperFileIds.filter((id) => id !== paper.project_file_id);
+    await updateSessionPaperFileIds(nextIds, { paperId: paper.id });
+  };
+
+  const handleIndexFile = async (file: ProjectFileItem) => {
+    if (!canAsk) return;
+    setIndexingFileId(file.id);
+    try {
+      const indexed = (await fetchPapers.index(projectId, { project_file_id: file.id })).data;
+      queryClient.setQueryData<PapersListResponse>(paperKeys.all(projectId), (prev) => {
+        const current = prev ?? { enabled: true, items: [] };
+        const items = [indexed, ...current.items.filter((item) => item.id !== indexed.id)];
+        return { enabled: true, items };
+      });
+      toast.success("Indexing started", { description: file.filename });
+      void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
+    } catch (error) {
+      if (isPapersDisabledError(error)) {
+        setPapersForceDisabled(true);
+      }
+      toast.error(error instanceof Error && error.message ? error.message : "Could not index this document.");
+    } finally {
+      setIndexingFileId(null);
+    }
+  };
+
+  const handleReindexPaper = async (paper: PaperIndexItem) => {
+    if (!canAsk) return;
+    setBusyPaperId(paper.id);
+    try {
+      const updated = (await fetchPapers.reindex(projectId, paper.id)).data;
+      queryClient.setQueryData<PapersListResponse>(paperKeys.all(projectId), (prev) => {
+        const current = prev ?? { enabled: true, items: [] };
+        return {
+          enabled: current.enabled,
+          items: current.items.map((item) => (item.id === updated.id ? updated : item)),
+        };
+      });
+      toast.success("Re-indexing started", { description: getPaperDisplayTitle(paper) });
+      void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
+    } catch (error) {
+      if (isPapersDisabledError(error)) {
+        setPapersForceDisabled(true);
+      }
+      toast.error(error instanceof Error && error.message ? error.message : "Could not retry indexing.");
+    } finally {
+      setBusyPaperId(null);
+    }
+  };
+
+  const handleRemovePaperFromIndex = async (paper: PaperIndexItem) => {
+    if (!canAsk) return;
+    setBusyPaperId(paper.id);
+    try {
+      await fetchPapers.remove(projectId, paper.id);
+      queryClient.setQueryData<PapersListResponse>(paperKeys.all(projectId), (prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          items: prev.items.filter((item) => item.id !== paper.id),
+        };
+      });
+      if (activePaperFileIds.includes(paper.project_file_id) && activeSessionId) {
+        const nextPaperIds = activePaperFileIds.filter((id) => id !== paper.project_file_id);
+        await fetchExplore
+          .updateSession(projectId, activeSessionId, { paper_file_ids: nextPaperIds })
+          .catch(() => null);
+        await invalidateExploreCaches(activeSessionId);
+      }
+      toast.success("Paper removed from index", { description: getPaperDisplayTitle(paper) });
+      void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
+    } catch (error) {
+      if (isPapersDisabledError(error)) {
+        setPapersForceDisabled(true);
+      }
+      toast.error(error instanceof Error && error.message ? error.message : "Could not remove paper from index.");
+    } finally {
+      setBusyPaperId(null);
+    }
   };
 
   const dispatchIngestJob = useCallback((jobId: string, event: ExploreIngestEvent) => {
@@ -1316,9 +1577,11 @@ export function ExploreStudio({
     [appendEntryTurn],
   );
 
-  const ask = async (question: string, options?: { parentId?: string | null }) => {
+  const ask = async (question: string, options?: { parentId?: string | null; scope?: ExploreAskScope }) => {
     const trimmed = question.trim();
-    if (!trimmed || !canAsk || activeVersionIds.length === 0) return;
+    const targetScope = options?.scope ?? effectiveScope;
+    const canRunScope = targetScope === "papers" ? readySelectedPaperCount > 0 : activeVersionIds.length > 0;
+    if (!trimmed || !canAsk || !canRunScope) return;
 
     clearCancelFallbackTimer();
     askAbortRef.current?.abort();
@@ -1347,7 +1610,8 @@ export function ExploreStudio({
       if (!sid) {
         const createdSession = (
           await fetchExplore.createSession(projectId, {
-            dataset_version_ids: activeVersionIds,
+            ...(activeVersionIds.length > 0 ? { dataset_version_ids: activeVersionIds } : {}),
+            ...(activePaperFileIds.length > 0 ? { paper_file_ids: activePaperFileIds } : {}),
           })
         ).data;
         if (controller.signal.aborted) return;
@@ -1367,13 +1631,14 @@ export function ExploreStudio({
         setCreatingNewSession(false);
         setSessionId(sid);
         setDraftVersionIds([]);
+        setDraftPaperFileIds([]);
       }
 
       const step = (
         await fetchExplore.ask(
           projectId,
           sid,
-          { question: trimmed, parent_step_id: parentId, request_id: requestId },
+          { question: trimmed, parent_step_id: parentId, request_id: requestId, scope: targetScope },
           controller.signal,
         )
       ).data;
@@ -1557,13 +1822,18 @@ export function ExploreStudio({
     }
   };
 
-  const submitPrompt = (question: string, options?: { mode?: ExploreComposerMode; parentId?: string | null }) => {
-    const effectiveMode: ExploreComposerMode = reportAvailable ? (options?.mode ?? composerMode) : "answer";
+  const submitPrompt = (
+    question: string,
+    options?: { mode?: ExploreComposerMode; parentId?: string | null; scope?: ExploreAskScope },
+  ) => {
+    const targetScope = options?.scope ?? effectiveScope;
+    const effectiveMode: ExploreComposerMode =
+      targetScope === "data" && reportAvailable ? (options?.mode ?? composerMode) : "answer";
     if (effectiveMode === "report") {
       void runReport(question, { parentId: options?.parentId });
       return;
     }
-    void ask(question, { parentId: options?.parentId });
+    void ask(question, { parentId: options?.parentId, scope: targetScope });
   };
 
   const stopReport = (step: ExploreStep) => {
@@ -1885,13 +2155,19 @@ export function ExploreStudio({
     askFailure ?? (askError ? { question: null, parentId: null, error: askError } : null);
 
   const formulatorUnavailable = askError?.code === "FORMULATOR_OFF" || askFailure?.error.code === "FORMULATOR_OFF";
+  const papersUnavailable =
+    !papersEnabled || askError?.code === "PAPERS_OFF" || askFailure?.error.code === "PAPERS_OFF";
 
   const entryComposerReason = deriveExploreComposerReason({
     canAsk,
-    selectedCount: hasLoadedData ? activeVersionIds.length : 1,
+    selectedCount: hasLoadedSources ? activeVersionIds.length : 1,
     hasUnreadableSelected: hasLoadedData ? hasUnreadableSelected : false,
     hasMultiSealedSelected: hasLoadedData ? hasMultiSealedSelected : false,
     formulatorUnavailable,
+    scope: hasLoadedSources ? effectiveScope : "data",
+    selectedPaperCount: activePaperFileIds.length,
+    readyPaperCount: readySelectedPaperCount,
+    papersUnavailable,
   });
 
   const loadedComposerReason = deriveExploreComposerReason({
@@ -1900,18 +2176,63 @@ export function ExploreStudio({
     hasUnreadableSelected,
     hasMultiSealedSelected,
     formulatorUnavailable,
+    scope: effectiveScope,
+    selectedPaperCount: activePaperFileIds.length,
+    readyPaperCount: readySelectedPaperCount,
+    papersUnavailable,
   });
 
-  const contextLabel = formatExploreContextLabel(activeSources, followUpStep ? stepTitle(followUpStep) : null);
-  const starterQuestions = useMemo(() => buildExploreStarterQuestions(starterInputs), [starterInputs]);
+  const paperContextLabel = useMemo(() => {
+    if (loadedPapers.length === 0) return "No papers selected";
+    if (loadedPapers.length === 1) {
+      return `${getPaperDisplayTitle(loadedPapers[0])} · paper`;
+    }
+    return `${loadedPapers.length} papers`;
+  }, [loadedPapers]);
+
+  const contextLabel =
+    effectiveScope === "papers" && !followUpStep
+      ? paperContextLabel
+      : formatExploreContextLabel(activeSources, followUpStep ? stepTitle(followUpStep) : null);
+
+  const paperStarterQuestions = useMemo(() => {
+    if (loadedPapers.length === 1) {
+      const title = getPaperDisplayTitle(loadedPapers[0]);
+      return [
+        `Summarize the main findings of ${title}`,
+        `What methodology and datasets are described in ${title}?`,
+        `What limitations or open questions does ${title} report?`,
+      ];
+    }
+    return [
+      "Compare the main methods across the selected papers",
+      "Summarize the key empirical results and metrics",
+      "What limitations do the selected papers highlight?",
+    ];
+  }, [loadedPapers]);
+
+  const starterQuestions = useMemo(
+    () => (effectiveScope === "papers" ? paperStarterQuestions : buildExploreStarterQuestions(starterInputs)),
+    [effectiveScope, paperStarterQuestions, starterInputs],
+  );
   const starterPrompts = useMemo(
-    () => buildExploreStarterPrompts(starterInputs, { includeReports: reportAvailable }),
-    [reportAvailable, starterInputs],
+    () =>
+      effectiveScope === "papers"
+        ? paperStarterQuestions.map((text) => ({ text, mode: "answer" as const }))
+        : buildExploreStarterPrompts(starterInputs, { includeReports: reportAvailable }),
+    [effectiveScope, paperStarterQuestions, reportAvailable, starterInputs],
   );
-  const followUpSuggestions = useMemo(
-    () => (followUpStep ? buildFollowUpSuggestions(followUpStep, schemaColumns) : starterQuestions),
-    [followUpStep, schemaColumns, starterQuestions],
-  );
+  const followUpSuggestions = useMemo(() => {
+    if (!followUpStep) return starterQuestions;
+    if (isPaperAnswerStep(followUpStep)) {
+      return [
+        "Give more detail on the methodology",
+        "What exact numbers or metrics support this?",
+        "Are there any limitations or caveats mentioned?",
+      ];
+    }
+    return buildFollowUpSuggestions(followUpStep, schemaColumns);
+  }, [followUpStep, schemaColumns, starterQuestions]);
   const isRunning = pending !== null || runningReportStep !== null;
   const activeRunningStartedAtMs =
     pending?.startedAtMs ??
@@ -1921,7 +2242,7 @@ export function ExploreStudio({
   const showFollowUps = !isRunning && canAsk && !loadedComposerReason && (followUpStep ? !followHidden : ideasOpen);
 
   const showConversation =
-    hasLoadedData &&
+    hasLoadedSources &&
     (sessionSteps.length > 0 || pending !== null || stoppedTurn !== null || loadedAskFailure !== null || stepsLoading);
 
   const currentDatasetNames = useMemo(
@@ -1987,6 +2308,14 @@ export function ExploreStudio({
       sourceActionError={askError}
       loadedVersionIds={activeVersionIds}
       columnsByVersion={columnsByVersion}
+      papersEnabled={papersEnabled}
+      papers={papers}
+      papersLoading={papersQuery.isPending}
+      loadedPaperFileIds={activePaperFileIds}
+      sourcesSubTab={sourcesSubTab}
+      onSourcesSubTabChange={setSourcesSubTab}
+      busyPaperId={busyPaperId}
+      indexingFileId={indexingFileId}
       ingestJobs={ingestJobs}
       canAsk={canAsk}
       canUploadFiles={canUploadFiles}
@@ -2005,6 +2334,11 @@ export function ExploreStudio({
       onSelectCodeLines={handleSelectPanelCodeLines}
       onLoadVersion={handleLoadVersion}
       onRemoveVersion={handleRemoveVersion}
+      onLoadPaper={handleLoadPaper}
+      onRemovePaper={handleRemovePaper}
+      onIndexFile={handleIndexFile}
+      onReindexPaper={handleReindexPaper}
+      onRemovePaperFromIndex={handleRemovePaperFromIndex}
       onUploadFile={canUploadFiles ? openFilePicker : undefined}
       onImportFromConnection={canAsk ? openConnectionImport : undefined}
       onRetryIngest={handleRetryIngest}
@@ -2130,15 +2464,15 @@ export function ExploreStudio({
             type="button"
             variant={panel.open && panel.tab === "sources" ? "secondary" : "ghost"}
             size="xs"
-            onClick={handleOpenSourcesTab}
+            onClick={() => handleOpenSourcesTab()}
             aria-label="Open Sources"
             className="h-7 gap-1.5 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
           >
             <Database data-icon="inline-start" />
             <span className="hidden sm:inline">Sources</span>
-            {loadedTableCount > 0 && (
+            {loadedTableCount + activePaperFileIds.length > 0 && (
               <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
-                {loadedTableCount}
+                {loadedTableCount + activePaperFileIds.length}
               </Badge>
             )}
           </Button>
@@ -2191,6 +2525,9 @@ export function ExploreStudio({
               sourcesLoading={sourcesQuery.isPending}
               sourcesError={sourcesError}
               loadedVersionIds={activeVersionIds}
+              papersEnabled={papersEnabled}
+              loadedPapers={loadedPapers}
+              askScope={effectiveScope}
               columnsByVersion={columnsByVersion}
               turns={entryTurns}
               loadConfirmations={loadConfirmations}
@@ -2206,16 +2543,18 @@ export function ExploreStudio({
               onCompareDatasets={handleCompareDatasets}
               onWhatCanIAsk={handleWhatCanIAsk}
               onAskStarter={(question, mode) => {
-                if (mode === "report" && reportAvailable) {
+                if (effectiveScope === "data" && mode === "report" && reportAvailable) {
                   setComposerMode("report");
                   void runReport(question, { parentId: null });
                 } else {
                   setComposerMode("answer");
-                  void ask(question, { parentId: null });
+                  void ask(question, { parentId: null, scope: effectiveScope });
                 }
               }}
               onOpenDataTab={(versionId) => handleOpenDataTab(versionId)}
-              onOpenSourcesTab={handleOpenSourcesTab}
+              onOpenSourcesTab={() => handleOpenSourcesTab("datasets")}
+              onOpenPapersTab={() => handleOpenSourcesTab("papers")}
+              onRemovePaper={handleRemovePaper}
               onUploadFile={canUploadFiles ? openFilePicker : undefined}
               onImportFromConnection={canAsk ? openConnectionImport : undefined}
               onRetryIngest={handleRetryIngest}
@@ -2232,12 +2571,13 @@ export function ExploreStudio({
                   followUps={[]}
                   showFollowUps={false}
                   onHideFollowUps={() => undefined}
-                  running={busy && !hasLoadedData}
+                  running={busy && !hasLoadedSources}
                   reason={entryComposerReason}
                   error={askError}
                   sources={sources}
                   sourcesLoading={sourcesQuery.isPending}
                   loadedVersionIds={activeVersionIds}
+                  loadedPaperCount={activePaperFileIds.length}
                   columnsByVersion={columnsByVersion}
                   busyVersionId={busyVersionId}
                   pickerBusy={busy}
@@ -2245,17 +2585,20 @@ export function ExploreStudio({
                   mode={composerMode}
                   reportAvailable={reportAvailable}
                   onModeChange={setComposerMode}
-                  onOpenSources={handleOpenSourcesTab}
+                  askScope={effectiveScope}
+                  showScopeSelector={showScopeSelector}
+                  onScopeChange={setPreferredScope}
+                  onOpenSources={() => handleOpenSourcesTab()}
                   onClearContext={() => undefined}
                   onErrorAction={handleErrorAction}
                   onLoadVersion={canAsk ? handleLoadVersion : undefined}
                   onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
                   onUploadFile={canUploadFiles ? openFilePicker : undefined}
                   onImportFromConnection={canAsk ? openConnectionImport : undefined}
-                  onTabPrompt={!hasLoadedData ? handleTabPrompt : undefined}
-                  onIdeaClick={!hasLoadedData ? handleWhatCanIAsk : undefined}
+                  onTabPrompt={!hasLoadedSources ? handleTabPrompt : undefined}
+                  onIdeaClick={!hasLoadedSources ? handleWhatCanIAsk : undefined}
                   onSubmit={(text) => {
-                    if (hasLoadedData) {
+                    if (hasLoadedSources) {
                       submitPrompt(text, { parentId: null });
                     } else {
                       handleEntrySubmit(text);
@@ -2294,11 +2637,16 @@ export function ExploreStudio({
                 submitPrompt(failedStep.question, {
                   mode: isReportStep(failedStep) ? "report" : "answer",
                   parentId: failedStep.parent_step_id,
+                  scope: isPaperAnswerStep(failedStep) ? "papers" : effectiveScope,
                 })
               }
               onEditStep={(failedStep) => {
                 setFollowUpStepId(failedStep.parent_step_id);
-                if (isReportStep(failedStep) && reportAvailable) {
+                if (isPaperAnswerStep(failedStep)) {
+                  setPreferredScope("papers");
+                  setComposerMode("answer");
+                } else if (isReportStep(failedStep) && reportAvailable) {
+                  setPreferredScope("data");
                   setComposerMode("report");
                 } else {
                   setComposerMode("answer");
@@ -2335,6 +2683,7 @@ export function ExploreStudio({
                   sources={sources}
                   sourcesLoading={sourcesQuery.isPending}
                   loadedVersionIds={activeVersionIds}
+                  loadedPaperCount={activePaperFileIds.length}
                   columnsByVersion={columnsByVersion}
                   busyVersionId={busyVersionId}
                   pickerBusy={busy}
@@ -2343,7 +2692,10 @@ export function ExploreStudio({
                   mode={composerMode}
                   reportAvailable={reportAvailable}
                   onModeChange={setComposerMode}
-                  onOpenSources={handleOpenSourcesTab}
+                  askScope={effectiveScope}
+                  showScopeSelector={showScopeSelector}
+                  onScopeChange={setPreferredScope}
+                  onOpenSources={() => handleOpenSourcesTab()}
                   onClearContext={() => setFollowUpStepId(null)}
                   onErrorAction={handleErrorAction}
                   onLoadVersion={canAsk ? handleLoadVersion : undefined}
