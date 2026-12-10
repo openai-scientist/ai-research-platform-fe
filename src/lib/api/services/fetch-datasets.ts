@@ -208,6 +208,8 @@ export interface DatasetVersionUsage {
 export type DatasetVersionUsageResponse = ApiResult<DatasetVersionUsage[]>;
 export type DatasetVersionDetailResponse = ApiResult<DatasetVersionItem>;
 
+const PACKAGE_LONG_REQUEST_TIMEOUT_MS = 240_000;
+
 const datasetsPath = (projectId: string) => `${projectPath(projectId)}/datasets`;
 const datasetPath = (projectId: string, datasetId: string) =>
   `${datasetsPath(projectId)}/${encodeURIComponent(datasetId)}`;
@@ -395,6 +397,7 @@ export const fetchDatasets = {
       `${datasetPath(projectId, datasetId)}/versions/package`,
       form,
       onProgress,
+      { timeout: PACKAGE_LONG_REQUEST_TIMEOUT_MS },
     );
     const parsed = parsePackageVersionDetail(response.data.data);
     if (!parsed) throw new Error("Unexpected Data Package version response from server.");
@@ -410,6 +413,7 @@ export const fetchDatasets = {
     const response = await apiService.patch<ApiResult<unknown>>(
       `${versionPath(projectId, datasetId, versionId)}/package`,
       body,
+      { timeout: PACKAGE_LONG_REQUEST_TIMEOUT_MS },
     );
     const parsed = parsePackageVersionDetail(response.data.data);
     if (!parsed) throw new Error("Unexpected Data Package version response from server.");
@@ -439,7 +443,7 @@ export const fetchDatasets = {
     const response = await apiService.get<ApiResult<unknown>>(
       `${versionPath(projectId, datasetId, versionId)}/relations/suggest`,
       undefined,
-      { signal },
+      { signal, timeout: PACKAGE_LONG_REQUEST_TIMEOUT_MS },
     );
     const parsed = parsePackageRelationSuggestion(response.data.data);
     if (!parsed) throw new Error("Unexpected relation suggestion response from server.");

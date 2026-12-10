@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import {
   formatPackageError,
+  hasRelationSuggestionResources,
   isPackageRouteUnavailable,
   type PackageExportFormat,
   type PatchPackageRequest,
@@ -79,6 +80,7 @@ export function usePackageRelationSuggestionsQuery(
     queryKey: packageRelationSuggestionsQueryKey(projectId, datasetId, versionId),
     queryFn: ({ signal }) => fetchDatasets.suggestRelations(projectId, datasetId, versionId as string, signal),
     enabled: typeof window !== "undefined" && Boolean(projectId && datasetId && versionId && enabled),
+    staleTime: 5 * 60_000,
     retry: (count, error) =>
       !isPackageRouteUnavailable(error) &&
       !(error instanceof ApiError && error.code === "NOT_A_PACKAGE") &&
@@ -122,7 +124,7 @@ export function useCreatePackageVersionMutation(projectId: string, onProgress?: 
       }
     },
     retry: false,
-    onSuccess: async (_data, variables) => {
+    onSuccess: async (response, variables) => {
       await Promise.all(
         [
           projectKeys.detail(projectId),
@@ -131,6 +133,17 @@ export function useCreatePackageVersionMutation(projectId: string, onProgress?: 
           adminKeys.all,
         ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       );
+      if (hasRelationSuggestionResources(response.data.relations)) {
+        queryClient.setQueryData<PackageRelationSuggestionResponse>(
+          packageRelationSuggestionsQueryKey(projectId, variables.datasetId, response.data.id),
+          {
+            success: true,
+            message: response.message,
+            meta: response.meta,
+            data: response.data.relations,
+          },
+        );
+      }
     },
   });
 }
@@ -155,7 +168,7 @@ export function usePatchPackageMutation(projectId: string) {
       }
     },
     retry: false,
-    onSuccess: async (_data, variables) => {
+    onSuccess: async (response, variables) => {
       await Promise.all(
         [
           projectKeys.detail(projectId),
@@ -164,6 +177,17 @@ export function usePatchPackageMutation(projectId: string) {
           adminKeys.all,
         ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       );
+      if (hasRelationSuggestionResources(response.data.relations)) {
+        queryClient.setQueryData<PackageRelationSuggestionResponse>(
+          packageRelationSuggestionsQueryKey(projectId, variables.datasetId, response.data.id),
+          {
+            success: true,
+            message: response.message,
+            meta: response.meta,
+            data: response.data.relations,
+          },
+        );
+      }
     },
     onError: (error) => {
       if (isPackageRouteUnavailable(error)) {

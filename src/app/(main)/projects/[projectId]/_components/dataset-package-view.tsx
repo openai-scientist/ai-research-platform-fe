@@ -21,6 +21,7 @@ import { useDatasetAccessRefresh, useProjectAccess } from "@/hooks/use-project-a
 import { projectKeys } from "@/lib/api/query-keys";
 import {
   formatPackageError,
+  hasRelationSuggestionResources,
   isPackageRouteUnavailable,
   isTabularFormat,
   type PackageResource,
@@ -296,7 +297,7 @@ export function DatasetPackageView({
   const detailQuery = usePackageVersionDetailQuery(projectId, dataset.id, version.id, true);
   const fallbackDetail = useMemo(() => fallbackDetailFromVersion(version), [version]);
   const detail = detailQuery.data?.data ?? fallbackDetail;
-  const embeddedRelations = detail?.relations ?? null;
+  const embeddedRelations = hasRelationSuggestionResources(detail?.relations) ? detail.relations : null;
   const suggestQuery = usePackageRelationSuggestionsQuery(
     projectId,
     dataset.id,

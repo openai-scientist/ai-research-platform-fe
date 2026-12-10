@@ -191,8 +191,12 @@ export class ApiService {
       method: "POST",
       url,
       data,
-      onUploadProgress: ({ loaded, total }) => {
-        if (total) onProgress?.(Math.round((loaded * 100) / total));
+      onUploadProgress: ({ loaded, total, progress }) => {
+        if (total && total > 0) {
+          onProgress?.(Math.min(100, Math.round((loaded * 100) / total)));
+        } else if (typeof progress === "number" && Number.isFinite(progress)) {
+          onProgress?.(Math.min(100, Math.round(progress * 100)));
+        }
       },
     });
   }

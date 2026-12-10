@@ -53,6 +53,7 @@ import {
   formatCombineRefusal,
   formatPackageError,
   getPackageSubmitBlockReason,
+  hasRelationSuggestionResources,
   isPackageRouteUnavailable,
   isTabularFormat,
   type JoinKeyOption,
@@ -307,6 +308,45 @@ export function usePackageBuilderDraft({
   };
 }
 
+export function PackageUploadProgress({
+  progress,
+  uploading = false,
+}: {
+  progress: number | null;
+  uploading?: boolean;
+}) {
+  if (progress === null && !uploading) return null;
+  const isProcessing = progress !== null && progress >= 100;
+  const showDeterminate = progress !== null && progress < 100;
+
+  return (
+    <div className="flex flex-col gap-1.5" data-slot="package-upload-progress">
+      <div className="flex items-center justify-between text-muted-foreground text-xs tabular-nums">
+        {isProcessing ? (
+          <span className="inline-flex items-center gap-1.5">
+            <Spinner className="size-3" />
+            <span>Processing…</span>
+          </span>
+        ) : (
+          <span>Uploading package files…</span>
+        )}
+        {showDeterminate && <span>{progress}%</span>}
+      </div>
+      {showDeterminate ? (
+        <Progress value={progress} className="h-1.5" aria-label="Package upload progress" />
+      ) : (
+        <div
+          role="progressbar"
+          aria-label={isProcessing ? "Processing package" : "Uploading package files"}
+          className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted"
+        >
+          <div className="h-full w-2/5 animate-pulse rounded-full bg-primary" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function LookupKeyControl({
   row,
   keyOptions,
@@ -530,7 +570,9 @@ export function DatasetPackageBuilderDialog({
   const serverTargetDatasetId = uploadedTarget?.datasetId ?? initialVersion?.dataset_id ?? datasetId ?? "";
   const serverTargetVersionId = uploadedTarget?.version.id ?? initialVersion?.id;
   const embeddedServerSuggestion: PackageRelationSuggestion | null =
-    uploadedTarget?.version.relations ?? initialVersion?.relations ?? initialSuggestion ?? null;
+    (hasRelationSuggestionResources(uploadedTarget?.version.relations) ? uploadedTarget.version.relations : null) ??
+    (hasRelationSuggestionResources(initialVersion?.relations) ? initialVersion.relations : null) ??
+    (hasRelationSuggestionResources(initialSuggestion) ? initialSuggestion : null);
 
   // Use `POST /versions/package` `data.relations` right away when present; fall back to `GET .../relations/suggest`.
   const suggestQuery = usePackageRelationSuggestionsQuery(
@@ -642,9 +684,12 @@ export function DatasetPackageBuilderDialog({
     if (version.resources.length > 0 && version.combine) return version;
     try {
       const fetched = (await fetchDatasets.getVersionDetail(projectId, targetDatasetId, version.id)).data;
+      const mergedRelations =
+        (hasRelationSuggestionResources(fetched.relations) ? fetched.relations : null) ??
+        (hasRelationSuggestionResources(version.relations) ? version.relations : null);
       return {
         ...fetched,
-        relations: fetched.relations ?? version.relations ?? null,
+        relations: mergedRelations,
       };
     } catch {
       return version;
@@ -1384,15 +1429,7 @@ export function DatasetPackageBuilderDialog({
               </Tabs>
             )}
 
-            {uploadProgress !== null && (
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between text-muted-foreground text-xs tabular-nums">
-                  <span>{uploadProgress < 100 ? "Uploading package files…" : "Detecting relationships…"}</span>
-                  <span>{uploadProgress}%</span>
-                </div>
-                <Progress value={uploadProgress} className="h-1.5" aria-label="Package upload progress" />
-              </div>
-            )}
+            <PackageUploadProgress progress={uploadProgress} uploading={createVersion.isPending} />
           </div>
         </div>
 

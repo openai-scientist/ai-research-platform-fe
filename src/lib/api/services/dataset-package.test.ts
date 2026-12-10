@@ -937,6 +937,7 @@ describe("fetchDatasets BE-1 package endpoints", () => {
       expect.objectContaining({
         method: "POST",
         url: "/projects/p%201/datasets/d%2F1/versions/package",
+        timeout: 240_000,
       }),
     );
     const uploadedForm = send.mock.calls.at(-1)?.[0]?.data as FormData;
@@ -959,6 +960,7 @@ describe("fetchDatasets BE-1 package endpoints", () => {
         method: "PATCH",
         url: "/projects/p%201/datasets/d%2F1/versions/v%2F1/package",
         data: { resources: [{ name: "orders", role: "primary", key: null }], metadata: { title: "Updated" } },
+        timeout: 240_000,
       }),
     );
 
@@ -1048,6 +1050,7 @@ describe("fetchDatasets BE-1 package endpoints", () => {
       expect.objectContaining({
         method: "GET",
         url: "/projects/p%201/datasets/d%2F1/versions/v%2F1/relations/suggest",
+        timeout: 240_000,
       }),
     );
     expect(suggested.data.primary).toBe("olist_order_items_dataset");
@@ -1988,5 +1991,130 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
       ["sales-2024", "primary"],
       ["sales-2025", "stack"],
     ]);
+  });
+
+  it("preserves Olist aside reasons from both upload relations and suggest payloads and tolerates null confidence (REL-07)", () => {
+    const rawRelations = {
+      primary: "olist-order-items-dataset",
+      resources: [
+        {
+          name: "olist-order-items-dataset",
+          role: "primary",
+          key: null,
+          via: null,
+          cardinality: null,
+          coverage: null,
+          unique_on_lookup: null,
+          confidence: null,
+          reason: null,
+        },
+        {
+          name: "olist-geolocation-dataset",
+          role: "aside",
+          key: null,
+          via: null,
+          cardinality: null,
+          coverage: null,
+          unique_on_lookup: null,
+          confidence: "none",
+          reason: "No sufficiently matching shared key with the combined table was found",
+        },
+        {
+          name: "olist-order-payments-dataset",
+          role: "aside",
+          key: "order_id",
+          via: "olist-order-items-dataset",
+          cardinality: "one-to-many",
+          coverage: 1.0,
+          unique_on_lookup: false,
+          confidence: "none",
+          reason: "order_id repeats in olist-order-payments-dataset",
+        },
+        {
+          name: "olist-order-reviews-dataset",
+          role: "aside",
+          key: "order_id",
+          via: "olist-order-items-dataset",
+          cardinality: "one-to-many",
+          coverage: 0.99,
+          unique_on_lookup: false,
+          confidence: "none",
+          reason: "order_id repeats in olist-order-reviews-dataset",
+        },
+        {
+          name: "notes-extra",
+          role: "aside",
+          key: null,
+          via: null,
+          cardinality: null,
+          coverage: null,
+          unique_on_lookup: null,
+          confidence: "none",
+          reason: null,
+        },
+      ],
+      stacks: [],
+      sampled: true,
+    };
+
+    const fromSuggest = parsePackageRelationSuggestion(rawRelations);
+    expect(fromSuggest).not.toBeNull();
+
+    const fromUpload = parsePackageVersionDetail({
+      id: "ver-olist-rel07",
+      dataset_id: "ds-1",
+      version_number: 2,
+      layout: "package",
+      resources: [
+        {
+          name: "olist-order-items-dataset",
+          format: "csv",
+          role: "primary",
+          row_count: 112650,
+          column_names: ["order_id", "product_id", "seller_id", "price"],
+        },
+        {
+          name: "olist-geolocation-dataset",
+          format: "csv",
+          role: "aside",
+          row_count: 1000163,
+          column_names: ["geolocation_zip_code_prefix", "lat", "lng"],
+        },
+        {
+          name: "olist-order-payments-dataset",
+          format: "csv",
+          role: "aside",
+          row_count: 103886,
+          column_names: ["order_id", "payment_type"],
+        },
+        {
+          name: "olist-order-reviews-dataset",
+          format: "csv",
+          role: "aside",
+          row_count: 99224,
+          column_names: ["order_id", "review_score"],
+        },
+        {
+          name: "notes-extra",
+          format: "csv",
+          role: "aside",
+          row_count: 5,
+          column_names: ["note"],
+        },
+      ],
+      relations: rawRelations,
+    });
+    expect(fromUpload?.relations).toEqual(fromSuggest);
+
+    for (const suggestion of [fromSuggest, fromUpload?.relations]) {
+      const model = buildRelationDiagramModel(fromUpload?.resources ?? [], suggestion);
+      expect(model.sampled).toBe(true);
+      expect(model.asides.map((a) => [a.node.name, a.reason])).toEqual([
+        ["olist-geolocation-dataset", "No sufficiently matching shared key with the combined table was found"],
+        ["olist-order-payments-dataset", "order_id repeats in olist-order-payments-dataset"],
+        ["olist-order-reviews-dataset", "order_id repeats in olist-order-reviews-dataset"],
+        ["notes-extra", "kept with package"],
+      ]);
+    }
   });
 });

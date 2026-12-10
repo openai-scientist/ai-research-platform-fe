@@ -453,27 +453,34 @@ export type CombineReport = z.output<typeof combineReportSchema>;
 export const suggestedRelationResourceSchema = z
   .object({
     name: z.string().min(1),
-    role: packageResourceRoleSchema.optional(),
+    role: packageResourceRoleSchema.nullable().optional(),
     key: z.string().nullable().optional(),
     via: z.string().nullable().optional(),
     cardinality: z.string().nullable().optional(),
     coverage: z.number().nullable().optional(),
     unique_on_lookup: z.boolean().nullable().optional(),
-    confidence: z.enum(PACKAGE_RELATION_CONFIDENCES).optional(),
+    confidence: z.string().nullable().optional(),
     reason: z.string().nullable().optional(),
   })
   .passthrough()
-  .transform((raw) => ({
-    name: raw.name,
-    role: raw.role ?? ("aside" as PackageResourceRole),
-    key: raw.key?.trim() ? raw.key.trim() : null,
-    via: raw.via?.trim() ? raw.via.trim() : null,
-    cardinality: raw.cardinality?.trim() ? raw.cardinality.trim() : null,
-    coverage: typeof raw.coverage === "number" && Number.isFinite(raw.coverage) ? raw.coverage : null,
-    unique_on_lookup: typeof raw.unique_on_lookup === "boolean" ? raw.unique_on_lookup : null,
-    confidence: raw.confidence ?? ("none" as PackageRelationConfidence),
-    reason: raw.reason?.trim() ? raw.reason.trim() : null,
-  }));
+  .transform((raw) => {
+    const normalizedConfidence = raw.confidence?.trim().toLowerCase();
+    let confidence: PackageRelationConfidence = "none";
+    if (normalizedConfidence === "high" || normalizedConfidence === "check") {
+      confidence = normalizedConfidence;
+    }
+    return {
+      name: raw.name,
+      role: raw.role ?? ("aside" as PackageResourceRole),
+      key: raw.key?.trim() ? raw.key.trim() : null,
+      via: raw.via?.trim() ? raw.via.trim() : null,
+      cardinality: raw.cardinality?.trim() ? raw.cardinality.trim() : null,
+      coverage: typeof raw.coverage === "number" && Number.isFinite(raw.coverage) ? raw.coverage : null,
+      unique_on_lookup: typeof raw.unique_on_lookup === "boolean" ? raw.unique_on_lookup : null,
+      confidence,
+      reason: raw.reason?.trim() ? raw.reason.trim() : null,
+    };
+  });
 
 export type SuggestedRelationResource = z.output<typeof suggestedRelationResourceSchema>;
 
@@ -485,12 +492,12 @@ export type SuggestedRelationResource = z.output<typeof suggestedRelationResourc
 export const suggestedStackGroupSchema = z
   .object({
     head: z.string().min(1),
-    resources: z.array(z.string().min(1)).optional().default([]),
+    resources: z.array(z.string().min(1)).nullable().optional(),
   })
   .passthrough()
   .transform((group) => {
     const head = group.head.trim();
-    const members = group.resources.map((item) => item.trim()).filter(Boolean);
+    const members = (group.resources ?? []).map((item) => item.trim()).filter(Boolean);
     if (head && !members.includes(head)) members.unshift(head);
     return { head, resources: members };
   });
@@ -517,6 +524,13 @@ export const packageRelationSuggestionSchema = z
   }));
 
 export type PackageRelationSuggestion = z.output<typeof packageRelationSuggestionSchema>;
+
+/** True when a parsed relation suggestion actually contains per-resource metadata (roles, keys, aside reasons). */
+export function hasRelationSuggestionResources(
+  suggestion: PackageRelationSuggestion | null | undefined,
+): suggestion is PackageRelationSuggestion {
+  return Boolean(suggestion && suggestion.resources.length > 0);
+}
 
 export const packageVersionDetailSchema = z
   .object({

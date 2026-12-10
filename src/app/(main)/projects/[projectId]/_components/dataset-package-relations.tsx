@@ -844,7 +844,7 @@ function AsideItemRow({
         <span className="break-words font-medium text-foreground text-xs">{item.node.name}</span>
         <span className="shrink-0 font-mono text-[10px] text-muted-foreground uppercase">{item.node.format}</span>
       </div>
-      <span className="break-words text-muted-foreground text-xs sm:text-right">{item.reason}</span>
+      <span className="min-w-0 break-words text-muted-foreground text-xs sm:text-right">{item.reason}</span>
     </div>
   );
 

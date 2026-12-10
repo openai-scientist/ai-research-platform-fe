@@ -25,7 +25,12 @@ vi.mock("radix-ui", async (importOriginal) => {
   };
 });
 
-import { type BuilderResourceRow, DatasetPackageBuilderDialog, resolvePatchResources } from "./dataset-package-builder";
+import {
+  type BuilderResourceRow,
+  DatasetPackageBuilderDialog,
+  PackageUploadProgress,
+  resolvePatchResources,
+} from "./dataset-package-builder";
 
 function renderDialog(props: Parameters<typeof DatasetPackageBuilderDialog>[0]): string {
   const client = new QueryClient({
@@ -965,5 +970,230 @@ describe("DatasetPackageBuilderDialog layout", () => {
     expect(html).toContain("Auto diagram");
     expect(html).toContain('data-slot="customize-role-table"');
     expect(html).toContain("sticky top-0 z-10 bg-muted");
+  });
+
+  it("renders payload aside reasons from both upload relations and suggest route, falling back only when reason is null (REL-07)", () => {
+    const olistRelations: PackageRelationSuggestion = {
+      primary: "olist-order-items-dataset",
+      resources: [
+        {
+          name: "olist-order-items-dataset",
+          role: "primary",
+          key: null,
+          via: null,
+          cardinality: null,
+          coverage: null,
+          unique_on_lookup: null,
+          confidence: "none",
+          reason: null,
+        },
+        {
+          name: "olist-geolocation-dataset",
+          role: "aside",
+          key: null,
+          via: null,
+          cardinality: null,
+          coverage: null,
+          unique_on_lookup: null,
+          confidence: "none",
+          reason: "No sufficiently matching shared key with the combined table was found",
+        },
+        {
+          name: "olist-order-payments-dataset",
+          role: "aside",
+          key: "order_id",
+          via: "olist-order-items-dataset",
+          cardinality: "one-to-many",
+          coverage: 1.0,
+          unique_on_lookup: false,
+          confidence: "none",
+          reason: "order_id repeats in olist-order-payments-dataset",
+        },
+        {
+          name: "olist-order-reviews-dataset",
+          role: "aside",
+          key: "order_id",
+          via: "olist-order-items-dataset",
+          cardinality: "one-to-many",
+          coverage: 0.99,
+          unique_on_lookup: false,
+          confidence: "none",
+          reason: "order_id repeats in olist-order-reviews-dataset",
+        },
+        {
+          name: "notes-extra",
+          role: "aside",
+          key: null,
+          via: null,
+          cardinality: null,
+          coverage: null,
+          unique_on_lookup: null,
+          confidence: "none",
+          reason: null,
+        },
+      ],
+      stacks: [],
+      sampled: true,
+    };
+
+    const baseOlistVersion: PackageVersionDetail = {
+      id: "ver-olist-reasons",
+      dataset_id: "ds-1",
+      version_number: 2,
+      original_filename: "archive.zip",
+      size_bytes: 4096,
+      sha256: "abc",
+      package_sha256: "abc",
+      descriptor_key: null,
+      row_count: 112650,
+      column_names: ["order_id", "product_id", "seller_id", "price"],
+      created_by_user_id: "u-1",
+      created_at: "2026-12-10T12:00:00Z",
+      layout: "package",
+      resource_count: 5,
+      descriptor: null,
+      resources: [
+        {
+          id: "r-items",
+          name: "olist-order-items-dataset",
+          path: "olist-order-items-dataset.csv",
+          original_filename: "olist-order-items-dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 1000,
+          row_count: 112650,
+          column_names: ["order_id", "product_id", "seller_id", "price"],
+          schema: null,
+          role: "primary",
+          key: null,
+          position: 0,
+          sha256: "a",
+          md5: null,
+        },
+        {
+          id: "r-geo",
+          name: "olist-geolocation-dataset",
+          path: "olist-geolocation-dataset.csv",
+          original_filename: "olist-geolocation-dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 900,
+          row_count: 1000163,
+          column_names: ["geolocation_zip_code_prefix", "lat", "lng"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 1,
+          sha256: "b",
+          md5: null,
+        },
+        {
+          id: "r-pay",
+          name: "olist-order-payments-dataset",
+          path: "olist-order-payments-dataset.csv",
+          original_filename: "olist-order-payments-dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 500,
+          row_count: 103886,
+          column_names: ["order_id", "payment_type"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 2,
+          sha256: "c",
+          md5: null,
+        },
+        {
+          id: "r-rev",
+          name: "olist-order-reviews-dataset",
+          path: "olist-order-reviews-dataset.csv",
+          original_filename: "olist-order-reviews-dataset.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 600,
+          row_count: 99224,
+          column_names: ["order_id", "review_score"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 3,
+          sha256: "d",
+          md5: null,
+        },
+        {
+          id: "r-notes",
+          name: "notes-extra",
+          path: "notes-extra.csv",
+          original_filename: "notes-extra.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 50,
+          row_count: 5,
+          column_names: ["note"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 4,
+          sha256: "e",
+          md5: null,
+        },
+      ],
+      combine: {
+        status: "ok",
+        total_rows: 112650,
+        total_columns: 7,
+        primary_resource: "olist-order-items-dataset",
+        contributions: [],
+        refusals: [],
+        approximate: false,
+      },
+      relations: null,
+    };
+
+    // 1. Upload response with embedded `data.relations`
+    const htmlFromUpload = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      datasetId: "ds-1",
+      datasetName: "Olist",
+      initialVersion: { ...baseOlistVersion, relations: olistRelations },
+    });
+
+    // 2. Suggest endpoint passed via `initialSuggestion` (when version detail has no embedded relations)
+    const htmlFromSuggest = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      datasetId: "ds-1",
+      datasetName: "Olist",
+      initialVersion: baseOlistVersion,
+      initialSuggestion: olistRelations,
+    });
+
+    for (const html of [htmlFromUpload, htmlFromSuggest]) {
+      const asideSection = html.split('data-slot="relations-aside-list"')[1] ?? "";
+      expect(asideSection).toContain("No sufficiently matching shared key with the combined table was found");
+      expect(asideSection).toContain("order_id repeats in olist-order-payments-dataset");
+      expect(asideSection).toContain("order_id repeats in olist-order-reviews-dataset");
+      // Fallback appears only for the single aside resource whose reason is null.
+      expect(asideSection.match(/kept with package/g)).toHaveLength(1);
+    }
+  });
+
+  it("shows determinate upload percent while sending bytes and switches to indeterminate Processing… once sent", () => {
+    const uploadingHtml = renderToStaticMarkup(createElement(PackageUploadProgress, { progress: 14, uploading: true }));
+    expect(uploadingHtml).toContain("Uploading package files…");
+    expect(uploadingHtml).toContain("14%");
+    expect(uploadingHtml).not.toContain("Processing…");
+
+    const processingHtml = renderToStaticMarkup(
+      createElement(PackageUploadProgress, { progress: 100, uploading: true }),
+    );
+    expect(processingHtml).toContain("Processing…");
+    expect(processingHtml).not.toContain("100%");
+    expect(processingHtml).toContain('role="progressbar"');
+    expect(processingHtml).not.toContain("aria-valuenow");
   });
 });
