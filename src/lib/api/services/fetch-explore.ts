@@ -5,6 +5,13 @@ import type { ApiResult } from "@/types/api";
 import apiService from "../core";
 import { projectPath } from "../request";
 import type { AskRow, FormulatorChart } from "./fetch-data-ask";
+import {
+  type ExploreAskScope,
+  type PaperAnswerPayload,
+  type PaperCitation,
+  paperAnswerPayloadSchema,
+  paperCitationSchema,
+} from "./fetch-papers";
 
 export const exploreSourceSealSchema = z.object({
   workspace_id: z.string(),
@@ -85,6 +92,8 @@ export const exploreSessionSchema = z.object({
   created_by: z.string(),
   last_activity_at: z.string().nullable(),
   dataset_version_ids: z.array(z.string()),
+  paper_file_ids: z.array(z.string()).optional(),
+  paper_names: z.array(z.string()).nullable().optional(),
   step_count: z.number(),
 });
 
@@ -98,6 +107,8 @@ export interface ExploreSession {
   created_by: string;
   last_activity_at: string | null;
   dataset_version_ids: string[];
+  paper_file_ids?: string[];
+  paper_names?: string[] | null;
   step_count: number;
 }
 
@@ -129,7 +140,7 @@ const formulatorChartSchema = z
   .passthrough()
   .nullable();
 
-export type ExploreStepKind = "answer" | "report";
+export type ExploreStepKind = "answer" | "report" | "paper_answer";
 export type ExploreStepStatus = "ok" | "error" | "running" | "cancelled";
 export type ExploreExplanationStatus = "pending" | "ready" | "failed";
 export type ExploreReportProgressType = "explore" | "chart" | "summary" | "report" | "error" | (string & {});
@@ -272,7 +283,7 @@ export const exploreStepSchema = z.object({
   id: z.string(),
   session_id: z.string(),
   parent_step_id: z.string().nullable().optional().default(null),
-  kind: z.enum(["answer", "report"]).optional().default("answer"),
+  kind: z.enum(["answer", "report", "paper_answer"]).optional().default("answer"),
   question: z.string(),
   status: z.enum(["ok", "error", "running", "cancelled"]),
   message: z.string().nullable().optional().default(null),
@@ -301,6 +312,13 @@ export const exploreStepSchema = z.object({
   insight: exploreChartInsightSchema.nullable().optional().default(null),
   progress: z.array(exploreReportProgressSchema).optional().default([]),
   report: exploreReportSchema.nullable().optional().default(null),
+  /** Optional fields populated on `paper_answer` steps (either top-level or nested under `payload` / `paper_answer`). */
+  answer: z.string().nullable().optional(),
+  citations: z.array(paperCitationSchema).optional(),
+  not_found: z.boolean().optional(),
+  retrieval: z.record(z.string(), z.unknown()).nullable().optional(),
+  payload: paperAnswerPayloadSchema.nullable().optional(),
+  paper_answer: paperAnswerPayloadSchema.nullable().optional(),
   created_at: z.string(),
   created_by: z.string(),
 });
@@ -310,7 +328,7 @@ export interface ExploreStep {
   id: string;
   session_id: string;
   parent_step_id: string | null;
-  /** `"answer"` (default when absent on legacy rows) or `"report"` (multi-chart background analysis). */
+  /** `"answer"` (default when absent on legacy rows), `"report"`, or `"paper_answer"`. */
   kind?: ExploreStepKind;
   question: string;
   status: ExploreStepStatus;
@@ -344,6 +362,13 @@ export interface ExploreStep {
   progress?: ExploreReportProgressItem[];
   /** Built multi-block report on report steps (null while running). */
   report?: ExploreReport | null;
+  /** Paper-answer fields (top-level or nested under `payload` / `paper_answer`). */
+  answer?: string | null;
+  citations?: PaperCitation[];
+  not_found?: boolean;
+  retrieval?: Record<string, unknown> | null;
+  payload?: PaperAnswerPayload | null;
+  paper_answer?: PaperAnswerPayload | null;
   created_at: string;
   created_by: string;
 }
@@ -412,17 +437,20 @@ export interface CancelExploreAskResponse {
 export interface CreateExploreSessionInput {
   title?: string;
   dataset_version_ids?: string[];
+  paper_file_ids?: string[];
 }
 
 export interface UpdateExploreSessionInput {
   title?: string | null;
   dataset_version_ids?: string[];
+  paper_file_ids?: string[];
 }
 
 export interface AskExploreInput {
   question: string;
   parent_step_id?: string | null;
   request_id?: string | null;
+  scope?: ExploreAskScope;
 }
 
 export interface AnalyzeExploreInput {
@@ -476,6 +504,7 @@ export const fetchExplore = {
       await apiService.post<ApiResult<ExploreSession>>(sessionsPath(projectId), {
         ...(input.title ? { title: input.title } : {}),
         ...(input.dataset_version_ids !== undefined ? { dataset_version_ids: input.dataset_version_ids } : {}),
+        ...(input.paper_file_ids !== undefined ? { paper_file_ids: input.paper_file_ids } : {}),
       })
     ).data;
     return parseResultData(exploreSessionSchema as z.ZodType<ExploreSession>, res);
@@ -550,11 +579,12 @@ export const fetchExplore = {
     input: AskExploreInput,
     signal?: AbortSignal,
   ): Promise<ApiResult<ExploreStep>> => {
-    const body: { question: string; parent_step_id?: string; request_id?: string } = {
+    const body: { question: string; parent_step_id?: string; request_id?: string; scope?: ExploreAskScope } = {
       question: input.question,
     };
     if (input.parent_step_id) body.parent_step_id = input.parent_step_id;
     if (input.request_id) body.request_id = input.request_id;
+    if (input.scope) body.scope = input.scope;
 
     const res = (
       await apiService.post<ApiResult<ExploreStep>>(`${sessionPath(projectId, sessionId)}/ask`, body, {

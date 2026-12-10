@@ -203,6 +203,25 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
         actions: [{ kind: "retry", label: "Check again" }],
       };
 
+    case "PAPERS_OFF":
+      return {
+        code,
+        title: "Papers search unavailable",
+        message,
+        actions: [{ kind: "retry", label: "Dismiss" }],
+      };
+
+    case "NO_READY_PAPERS":
+      return {
+        code,
+        title: "No ready papers selected",
+        message:
+          error instanceof Error && error.message.trim()
+            ? message
+            : "Select at least one indexed paper with Ready status before asking about papers.",
+        actions: [{ kind: "choose_data", label: "Choose papers" }],
+      };
+
     case "AGENT_UNAVAILABLE":
       return {
         code,

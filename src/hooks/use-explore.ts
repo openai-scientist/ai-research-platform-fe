@@ -63,6 +63,8 @@ const SILENT_EXPLORE_CODES = [
   "TOO_MANY_TABLES",
   "PACKAGE_SEALED_UNSUPPORTED",
   "TITLE_IS_USER",
+  "PAPERS_OFF",
+  "NO_READY_PAPERS",
 ] as const;
 
 /** Replaces a session item inside the cached session list without reordering. */
@@ -147,6 +149,39 @@ export function patchExploreStepExplanationStatusInDetail(
 
   const nextSteps = detail.steps.slice();
   nextSteps[idx] = { ...target, explanation_status: status };
+  return { ...detail, steps: nextSteps };
+}
+
+/** Marks citation `[n]` on a `paper_answer` step as confirmed evidence in the cached session detail. */
+export function patchExploreStepCitationConfirmedInDetail(
+  detail: ExploreSessionDetail | undefined,
+  stepId: string,
+  n: number,
+  evidenceId?: string | null,
+): ExploreSessionDetail | undefined {
+  if (!detail) return detail;
+  const idx = detail.steps.findIndex((item) => item.id === stepId);
+  if (idx < 0) return detail;
+
+  const target = detail.steps[idx];
+  const markList = (list: ExploreStep["citations"]) =>
+    list?.map((citation) =>
+      citation.n === n
+        ? { ...citation, confirmed: true, evidence_id: evidenceId ?? citation.evidence_id ?? null }
+        : citation,
+    );
+
+  const updated: ExploreStep = {
+    ...target,
+    ...(target.citations ? { citations: markList(target.citations) } : {}),
+    ...(target.payload ? { payload: { ...target.payload, citations: markList(target.payload.citations) ?? [] } } : {}),
+    ...(target.paper_answer
+      ? { paper_answer: { ...target.paper_answer, citations: markList(target.paper_answer.citations) ?? [] } }
+      : {}),
+  };
+
+  const nextSteps = detail.steps.slice();
+  nextSteps[idx] = updated;
   return { ...detail, steps: nextSteps };
 }
 

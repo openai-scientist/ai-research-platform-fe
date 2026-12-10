@@ -7,6 +7,7 @@ import type {
   ExploreSourceSeal,
   ExploreStep,
 } from "@/lib/api/services/fetch-explore";
+import type { ExploreAskScope } from "@/lib/api/services/fetch-papers";
 import { ApiError } from "@/types/api";
 
 import {
@@ -677,6 +678,10 @@ export function stepTitle(
   step: Pick<ExploreStep, "refined_goal" | "chart" | "columns"> &
     Partial<Pick<ExploreStep, "kind" | "report" | "question">>,
 ): string {
+  if (step.kind === "paper_answer") {
+    if (step.question?.trim()) return clip(step.question.trim());
+    return "Paper answer";
+  }
   if (step.kind === "report") {
     const reportTitle = step.report?.title?.trim();
     if (reportTitle) return clip(reportTitle);
@@ -853,9 +858,25 @@ export function deriveExploreComposerReason(input: {
   hasUnreadableSelected: boolean;
   hasMultiSealedSelected: boolean;
   formulatorUnavailable: boolean;
+  scope?: ExploreAskScope;
+  selectedPaperCount?: number;
+  readyPaperCount?: number;
+  papersUnavailable?: boolean;
 }): ComposerReason | null {
   if (!input.canAsk) {
     return { text: "You have read-only access and cannot ask questions.", tone: "muted" };
+  }
+  if (input.scope === "papers") {
+    if (input.papersUnavailable) {
+      return { text: "Paper search is not available on this server.", tone: "error" };
+    }
+    if ((input.selectedPaperCount ?? 0) === 0) {
+      return { text: "Select at least one indexed paper to start asking.", tone: "muted" };
+    }
+    if ((input.readyPaperCount ?? 0) === 0) {
+      return { text: "Wait for a selected paper to finish indexing before asking.", tone: "muted" };
+    }
+    return null;
   }
   if (input.formulatorUnavailable) {
     return { text: "Data Formulator is not available on this server.", tone: "error" };
