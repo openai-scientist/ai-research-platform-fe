@@ -36,6 +36,7 @@ import type {
   ExploreReportProgressType,
   ExploreStep,
 } from "@/lib/api/services/fetch-explore";
+import type { ExploreAskScope, PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
 import { AskerAvatar } from "../../workspaces/_components/data-studio/asker-avatar";
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
@@ -55,6 +56,8 @@ import {
   summarizeStepTables,
   type ThreadChainItem,
 } from "./explore-model";
+import { ExplorePaperAnswer } from "./explore-paper-answer";
+import { isPaperAnswerStep } from "./explore-papers";
 import {
   formatReportCountsLabel,
   hasOpenableReport,
@@ -392,8 +395,16 @@ function AnswerActions({
   );
 }
 
-/** Pending assistant block while asking: "Running 1 step" -> "Generating code" + existing WorkingNode loader. */
-function PendingAnswerBlock({ startedAtMs, mode = "answer" }: { startedAtMs: number; mode?: ExploreComposerMode }) {
+/** Pending assistant block while asking: adapts to Data Answer, Report, or Papers retrieval. */
+function PendingAnswerBlock({
+  startedAtMs,
+  mode = "answer",
+  scope = "data",
+}: {
+  startedAtMs: number;
+  mode?: ExploreComposerMode;
+  scope?: ExploreAskScope;
+}) {
   const [showGenerating, setShowGenerating] = useState(false);
 
   useEffect(() => {
@@ -405,6 +416,26 @@ function PendingAnswerBlock({ startedAtMs, mode = "answer" }: { startedAtMs: num
     const timer = window.setTimeout(() => setShowGenerating(true), Math.max(0, 900 - elapsed));
     return () => window.clearTimeout(timer);
   }, [startedAtMs]);
+
+  if (scope === "papers") {
+    return (
+      <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
+        <div className="flex flex-col gap-1 text-muted-foreground text-xs">
+          <div className="flex items-center gap-2">
+            <Search className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Searching selected papers</span>
+          </div>
+          {showGenerating && (
+            <div className="explore-message-enter flex items-center gap-2 text-foreground/85">
+              <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span>Writing cited answer</span>
+            </div>
+          )}
+        </div>
+        <WorkingNode statusLabel="Searching selected papers…" />
+      </div>
+    );
+  }
 
   return (
     <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
@@ -754,6 +785,9 @@ export function ExploreChat({
   stepsLoading,
   openedStepId,
   openedReportStepId = null,
+  activeCitationKey = null,
+  papersByFileId,
+  confirmingCitationKeys,
   panelOpen,
   pending,
   stoppedTurn = null,
@@ -769,6 +803,9 @@ export function ExploreChat({
   onOpenStep,
   onOpenStepCodeLines,
   onOpenReport,
+  onOpenPaperCitation,
+  onConfirmPaperCitation,
+  onOpenSources,
   onAskAboutStep,
   onExplainStep,
   onRetryStep,
@@ -785,6 +822,9 @@ export function ExploreChat({
   stepsLoading: boolean;
   openedStepId: string | null;
   openedReportStepId?: string | null;
+  activeCitationKey?: string | null;
+  papersByFileId?: ReadonlyMap<string, PaperIndexItem>;
+  confirmingCitationKeys?: ReadonlySet<string>;
   panelOpen: boolean;
   pending: PendingExploreStep | null;
   stoppedTurn?: ExploreStoppedTurn | null;
@@ -800,6 +840,9 @@ export function ExploreChat({
   onOpenStep: (step: ExploreStep) => void;
   onOpenStepCodeLines?: (step: ExploreStep, range: [number, number]) => void;
   onOpenReport?: (step: ExploreStep) => void;
+  onOpenPaperCitation?: (step: ExploreStep, citation: PaperCitation) => void;
+  onConfirmPaperCitation?: (step: ExploreStep, citation: PaperCitation) => Promise<void> | void;
+  onOpenSources?: () => void;
   onAskAboutStep: (step: ExploreStep) => void;
   onExplainStep?: (step: ExploreStep) => void;
   onRetryStep: (step: ExploreStep) => void;
@@ -908,6 +951,7 @@ export function ExploreChat({
           {chain.map((item) => {
             const { step } = item;
             const reportStep = isReportStep(step);
+            const paperAnswerStep = isPaperAnswerStep(step);
             const runningReport = isRunningReportStep(step);
             const failed = step.status === "error";
             const isOpened = panelOpen && openedStepId === step.id;
@@ -915,9 +959,12 @@ export function ExploreChat({
 
             let assistantBody: ReactNode;
             if (failed) {
-              const fallbackErrorMessage = reportStep
-                ? "The report failed to finish."
-                : "The code Data Formulator wrote failed to run.";
+              let fallbackErrorMessage = "The code Data Formulator wrote failed to run.";
+              if (reportStep) {
+                fallbackErrorMessage = "The report failed to finish.";
+              } else if (paperAnswerStep) {
+                fallbackErrorMessage = "Could not answer this question from the selected papers.";
+              }
               const errorMessage = step.message && step.message.length > 0 ? step.message : fallbackErrorMessage;
               assistantBody = (
                 <div
@@ -966,6 +1013,21 @@ export function ExploreChat({
                   askDisabled={askDisabled || hasBrokenSource}
                   onOpenReport={() => (onOpenReport ?? onOpenStep)(step)}
                   onAskAbout={() => onAskAboutStep(step)}
+                />
+              );
+            } else if (paperAnswerStep) {
+              assistantBody = (
+                <ExplorePaperAnswer
+                  step={step}
+                  papersByFileId={papersByFileId}
+                  activeCitationKey={activeCitationKey}
+                  confirmingCitationKeys={confirmingCitationKeys}
+                  canAsk={canAsk}
+                  askDisabled={askDisabled}
+                  onOpenCitation={(targetStep, citation) => onOpenPaperCitation?.(targetStep, citation)}
+                  onConfirmCitation={onConfirmPaperCitation}
+                  onAskAbout={() => onAskAboutStep(step)}
+                  onOpenSources={onOpenSources}
                 />
               );
             } else {
@@ -1020,7 +1082,7 @@ export function ExploreChat({
                 question={pending.question}
                 parentNumber={pending.parentId ? (numberById.get(pending.parentId) ?? null) : null}
               />
-              <PendingAnswerBlock startedAtMs={pending.startedAtMs} mode={pending.mode} />
+              <PendingAnswerBlock startedAtMs={pending.startedAtMs} mode={pending.mode} scope={pending.scope} />
             </div>
           )}
 

@@ -26,6 +26,7 @@ import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import {
   exploreKeys,
+  patchExploreStepCitationConfirmedInDetail,
   patchExploreStepExplanationStatusInDetail,
   patchExploreStepInsightInDetail,
   upsertExploreSessionInList,
@@ -53,6 +54,7 @@ import {
 import {
   type ExploreAskScope,
   fetchPapers,
+  type PaperCitation,
   type PaperIndexItem,
   type PapersListResponse,
 } from "@/lib/api/services/fetch-papers";
@@ -368,6 +370,7 @@ export function ExploreStudio({
   const [sourcesSubTab, setSourcesSubTab] = useState<ExploreSourcePickerTab>("datasets");
   const [busyPaperId, setBusyPaperId] = useState<string | null>(null);
   const [indexingFileId, setIndexingFileId] = useState<string | null>(null);
+  const [confirmingCitationKeys, setConfirmingCitationKeys] = useState<Set<string>>(() => new Set());
 
   const effectiveScope = useMemo(
     () =>
@@ -914,6 +917,38 @@ export function ExploreStudio({
       }
     },
     [clearCancelFallbackTimer],
+  );
+
+  const handleConfirmPaperCitation = useCallback(
+    async (step: ExploreStep, citation: PaperCitation) => {
+      if (!canAsk || !activeSessionId || citation.confirmed) return;
+      const key = `${step.id}:${citation.n}`;
+      if (confirmingCitationKeys.has(key)) return;
+
+      const targetSessionId = activeSessionId;
+      setConfirmingCitationKeys((prev) => {
+        const next = new Set(prev);
+        next.add(key);
+        return next;
+      });
+      try {
+        const evidence = (await fetchPapers.confirmCitation(projectId, targetSessionId, step.id, citation.n)).data;
+        queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, targetSessionId), (prev) =>
+          patchExploreStepCitationConfirmedInDetail(prev, step.id, citation.n, evidence.id),
+        );
+        toast.success("Citation added to evidence");
+      } catch (error) {
+        toast.error(error instanceof Error && error.message ? error.message : "Could not add citation to evidence.");
+      } finally {
+        setConfirmingCitationKeys((prev) => {
+          if (!prev.has(key)) return prev;
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+      }
+    },
+    [activeSessionId, canAsk, confirmingCitationKeys, projectId, queryClient],
   );
 
   const handleOpenStepResult = useCallback((step: ExploreStep) => {
@@ -1598,7 +1633,7 @@ export function ExploreStudio({
     let sid = activeSessionId;
     let sessionBeforeAsk = currentSession;
     activeAskRef.current = { sessionId: sid, requestId, question: trimmed, parentId };
-    setPending({ parentId, question: trimmed, requestId, startedAtMs, stopping: false });
+    setPending({ parentId, question: trimmed, requestId, startedAtMs, stopping: false, scope: targetScope });
     setStoppedTurn(null);
     setAskError(null);
     setAskFailure(null);
@@ -2616,6 +2651,8 @@ export function ExploreStudio({
               stepsLoading={stepsLoading}
               openedStepId={panel.tab === "result" && !panel.reportChartId ? panel.stepId : null}
               openedReportStepId={panel.tab === "report" ? (panelReportStep?.id ?? panel.reportStepId) : null}
+              papersByFileId={papersByFileId}
+              confirmingCitationKeys={confirmingCitationKeys}
               panelOpen={panel.open}
               pending={pending}
               stoppedTurn={stoppedTurn}
@@ -2631,6 +2668,8 @@ export function ExploreStudio({
               onOpenStep={handleOpenStepResult}
               onOpenStepCodeLines={handleOpenStepCodeLines}
               onOpenReport={handleOpenReportStep}
+              onConfirmPaperCitation={handleConfirmPaperCitation}
+              onOpenSources={() => handleOpenSourcesTab("papers")}
               onAskAboutStep={handleAskAboutStep}
               onExplainStep={(step) => handleExplainStep(step.id)}
               onRetryStep={(failedStep) =>

@@ -49,6 +49,7 @@ export interface PendingExploreStep {
   startedAtMs: number;
   stopping?: boolean;
   mode?: ExploreComposerMode;
+  scope?: ExploreAskScope;
 }
 
 export interface ExploreLoadConfirmation {
