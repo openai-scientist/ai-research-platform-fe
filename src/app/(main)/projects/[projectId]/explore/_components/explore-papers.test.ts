@@ -13,13 +13,16 @@ import { ExploreChat } from "./explore-chat";
 import { ExploreComposer } from "./explore-composer";
 import { deriveExploreComposerReason } from "./explore-model";
 import { ExplorePaperAnswer } from "./explore-paper-answer";
+import { ExplorePaperGuide } from "./explore-paper-guide";
 import {
   buildCitationMap,
+  filterBboxesForPage,
   filterIndexableProjectFiles,
   formatCheckedSourcesPlaceholder,
   formatPaperProfilePreviewLine,
   formatPaperProgress,
   getCitationBboxes,
+  getCitationPositionedBboxes,
   getPaperAnswerPayload,
   getPaperStatusMeta,
   getStepAnsweredFrom,
@@ -344,6 +347,23 @@ describe("citation mapping and PDF bbox scaling math", () => {
     expect(multiScaled[1].topPct).toBeCloseTo(15, 4);
     expect(getCitationBboxes({ bbox: [1, 2, 3, 4], bboxes: [[5, 6, 7, 8]] })).toEqual([[5, 6, 7, 8]]);
     expect(getCitationBboxes({ bbox: [1, 2, 3, 4], bboxes: [] })).toEqual([[1, 2, 3, 4]]);
+
+    // Per-page bbox filtering for multi-page citations (contract 5-tuples [page, x0, y0, x1, y1])
+    const positioned = getCitationPositionedBboxes({
+      page: 4,
+      bbox: [10, 20, 100, 60],
+      bboxes: [
+        [10, 20, 100, 60],
+        [10, 70, 100, 110],
+      ],
+      positioned_bboxes: [
+        { page: 4, rect: [10, 20, 100, 60] },
+        { page: 5, rect: [10, 70, 100, 110] },
+      ],
+    });
+    expect(filterBboxesForPage(positioned, 4, 4)).toEqual([[10, 20, 100, 60]]);
+    expect(filterBboxesForPage(positioned, 5, 4)).toEqual([[10, 70, 100, 110]]);
+    expect(filterBboxesForPage(positioned, 6, 4)).toEqual([]);
   });
 });
 
@@ -740,5 +760,123 @@ describe("not_found rendering and Papers tab visibility", () => {
     expect(chatHtml).toContain("This question needs both data and papers");
     expect(chatHtml).toContain("Ask with Data");
     expect(chatHtml).toContain("Ask with Papers");
+  });
+
+  it("renders ExplorePaperGuide for full profiles with key-finding page links, empty fields, pending, and profile_error", () => {
+    const fullGuideHtml = renderToStaticMarkup(
+      createElement(ExplorePaperGuide, {
+        paper: makePaper({ status: "ready" }),
+        title: "Dense Passage Retrieval",
+        profileRecord: {
+          project_file_id: "file-1",
+          edited_by: "user-1",
+          updated_at: "2026-12-10T11:00:00Z",
+          model: "gpt-4o-mini",
+          prompt_version: "v1",
+          profile: {
+            title: "Dense Passage Retrieval for Open-Domain QA",
+            authors: ["Karpukhin", "Oguz"],
+            year: 2020,
+            field: "Natural Language Processing",
+            paper_type: "empirical",
+            topics: ["open-domain QA", "dense retrieval"],
+            research_questions: ["Can dense retrieval outperform BM25?"],
+            methods: ["BERT dual encoder", "in-batch negatives"],
+            datasets: ["Natural Questions", "TriviaQA"],
+            key_findings: [{ text: "Top-20 accuracy 78.4 vs 59.1 BM25 on NQ", page: 5, chunk_id: "ch-5" }],
+            limitations: ["Requires large in-batch negatives"],
+            style: { tone: "formal", math_density: "medium", evidence: "benchmark tables" },
+            summary: "DPR trains dual encoders for dense retrieval.",
+            keywords: ["DPR", "FAISS"],
+          },
+        },
+        loading: false,
+        canEdit: true,
+        onOpenPage: () => undefined,
+        onOpenPdf: () => undefined,
+        onSaveProfile: () => undefined,
+      }),
+    );
+    expect(fullGuideHtml).toContain("Dense Passage Retrieval for Open-Domain QA");
+    expect(fullGuideHtml).toContain("Natural Language Processing");
+    expect(fullGuideHtml).toContain("empirical");
+    expect(fullGuideHtml).toContain("2020");
+    expect(fullGuideHtml).toContain("Edited");
+    expect(fullGuideHtml).toContain("Edit");
+    expect(fullGuideHtml).toContain("Open PDF");
+    expect(fullGuideHtml).toContain("DPR trains dual encoders for dense retrieval.");
+    expect(fullGuideHtml).toContain("open-domain QA");
+    expect(fullGuideHtml).toContain("BERT dual encoder");
+    expect(fullGuideHtml).toContain("Natural Questions");
+    expect(fullGuideHtml).toContain("Top-20 accuracy 78.4 vs 59.1 BM25 on NQ");
+    expect(fullGuideHtml).toContain("p. 5");
+    expect(fullGuideHtml).toContain("Requires large in-batch negatives");
+
+    // Empty fields render cleanly without crashing or showing blank section headings
+    const emptyGuideHtml = renderToStaticMarkup(
+      createElement(ExplorePaperGuide, {
+        paper: makePaper({ status: "ready", profile_preview: null }),
+        title: "Sparse Paper",
+        profileRecord: {
+          project_file_id: "file-1",
+          edited_by: null,
+          updated_at: null,
+          model: null,
+          prompt_version: null,
+          profile: {
+            title: null,
+            authors: [],
+            year: null,
+            field: null,
+            paper_type: null,
+            topics: [],
+            research_questions: [],
+            methods: [],
+            datasets: [],
+            key_findings: [],
+            limitations: [],
+            style: null,
+            summary: null,
+            keywords: [],
+          },
+        },
+        loading: false,
+        canEdit: false,
+        onOpenPage: () => undefined,
+        onOpenPdf: () => undefined,
+      }),
+    );
+    expect(emptyGuideHtml).toContain("Sparse Paper");
+    expect(emptyGuideHtml).toContain("No source guide yet");
+    expect(emptyGuideHtml).not.toContain("Key findings");
+    expect(emptyGuideHtml).not.toContain("Limitations");
+
+    // Pending & profile_error states (Amendment F1)
+    const pendingGuideHtml = renderToStaticMarkup(
+      createElement(ExplorePaperGuide, {
+        paper: makePaper({ status: "profiling", profile_preview: null }),
+        title: "Profiling Paper",
+        profileRecord: null,
+        loading: false,
+        canEdit: true,
+        onOpenPage: () => undefined,
+        onOpenPdf: () => undefined,
+      }),
+    );
+    expect(pendingGuideHtml).toContain("Profile pending");
+
+    const errorGuideHtml = renderToStaticMarkup(
+      createElement(ExplorePaperGuide, {
+        paper: makePaper({ status: "searchable", profile_error: "Model rate limit", profile_preview: null }),
+        title: "Searchable Paper",
+        profileRecord: null,
+        loading: false,
+        canEdit: true,
+        onOpenPage: () => undefined,
+        onOpenPdf: () => undefined,
+      }),
+    );
+    expect(errorGuideHtml).toContain("Profile generation failed: Model rate limit");
+    expect(errorGuideHtml).toContain("The paper remains searchable");
   });
 });

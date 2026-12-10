@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 
@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExploreSessionDataState } from "@/hooks/use-explore";
 import { PACKAGE_RESOURCE_ROLES, type PackageResourceRole } from "@/lib/api/services/dataset-package-schemas";
@@ -39,7 +40,7 @@ import type {
   ExploreSource,
   ExploreStep,
 } from "@/lib/api/services/fetch-explore";
-import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
+import type { PaperIndexItem, PaperProfileRecord, UpdatePaperProfileInput } from "@/lib/api/services/fetch-papers";
 
 import { PackageBadge, ResourceRoleBadge } from "../../_components/dataset-package-badge";
 import {
@@ -61,6 +62,7 @@ import {
   type ThreadChainItem,
 } from "./explore-model";
 import type { ExplorePanelTab } from "./explore-panel";
+import { ExplorePaperGuide } from "./explore-paper-guide";
 import type { ActivePaperCitationTarget } from "./explore-papers";
 import { ExplorePdfViewer } from "./explore-pdf-viewer";
 import { insightTargetKey } from "./explore-report";
@@ -393,8 +395,13 @@ export function ExploreDetailPanel({
   reportChainItem = null,
   reportAvailable = true,
   paperTarget = null,
+  paperProfileRecord = null,
+  paperProfileLoading = false,
+  paperProfileSaving = false,
   confirmingPaperTarget = false,
   onConfirmPaperTarget,
+  onSavePaperProfile,
+  onJumpToPaperPage,
   inspectingReportChartId = null,
   resultSourceStepId = null,
   loadingInsightKeys,
@@ -471,8 +478,13 @@ export function ExploreDetailPanel({
   reportChainItem?: ThreadChainItem | null;
   reportAvailable?: boolean;
   paperTarget?: ActivePaperCitationTarget | null;
+  paperProfileRecord?: PaperProfileRecord | null;
+  paperProfileLoading?: boolean;
+  paperProfileSaving?: boolean;
   confirmingPaperTarget?: boolean;
   onConfirmPaperTarget?: (target: ActivePaperCitationTarget) => Promise<void> | void;
+  onSavePaperProfile?: (projectFileId: string, patch: UpdatePaperProfileInput) => Promise<void> | void;
+  onJumpToPaperPage?: (page: number) => void;
   inspectingReportChartId?: string | null;
   resultSourceStepId?: string | null;
   loadingInsightKeys?: ReadonlySet<string>;
@@ -561,6 +573,24 @@ export function ExploreDetailPanel({
   );
   const loadedPaperCount = loadedPaperFileIds.length;
   const totalLoadedSourcesCount = loadedTableCount + loadedPaperCount;
+
+  const defaultPaperView: "guide" | "pdf" =
+    paperTarget?.viewMode ?? (paperTarget && paperTarget.n !== null ? "pdf" : "guide");
+  const [paperView, setPaperView] = useState<"guide" | "pdf">(defaultPaperView);
+
+  const paperTargetSyncKey = paperTarget
+    ? `${paperTarget.projectFileId}:${paperTarget.stepId ?? ""}:${paperTarget.n ?? ""}:${paperTarget.page}:${paperTarget.viewMode ?? ""}`
+    : "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sync Paper sub-view whenever a new paper or citation target is opened
+  useEffect(() => {
+    if (!paperTarget) return;
+    setPaperView(paperTarget.viewMode ?? (paperTarget.n !== null ? "pdf" : "guide"));
+  }, [paperTargetSyncKey]);
+
+  const activePaperItem = useMemo(
+    () => (paperTarget ? (papers.find((p) => p.project_file_id === paperTarget.projectFileId) ?? null) : null),
+    [paperTarget, papers],
+  );
 
   let dataBody: ReactNode;
   if (loadedVersionIds.length === 0) {
@@ -864,13 +894,73 @@ export function ExploreDetailPanel({
 
       {showPaperTab && (
         <TabsContent value="paper" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <ExplorePdfViewer
-            projectId={projectId}
-            target={paperTarget}
-            canAsk={canAsk}
-            confirming={confirmingPaperTarget}
-            onConfirmCitation={onConfirmPaperTarget}
-          />
+          {paperTarget ? (
+            <>
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-background/80 px-3 py-1.5">
+                <ToggleGroup
+                  type="single"
+                  size="sm"
+                  spacing={0}
+                  value={paperView}
+                  onValueChange={(value) => {
+                    if (value === "guide" || value === "pdf") setPaperView(value);
+                  }}
+                  aria-label="Paper detail view"
+                  className="h-7 rounded-lg bg-muted/70 p-0.5 ring-1 ring-border/70"
+                >
+                  <ToggleGroupItem
+                    value="guide"
+                    className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+                  >
+                    <BookOpen className="size-3 shrink-0" aria-hidden="true" />
+                    <span>Source guide</span>
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="pdf"
+                    className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+                  >
+                    <FileText className="size-3 shrink-0" aria-hidden="true" />
+                    <span>PDF</span>
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </div>
+
+              {paperView === "guide" ? (
+                <ExplorePaperGuide
+                  paper={activePaperItem}
+                  title={paperTarget.title}
+                  profileRecord={paperProfileRecord}
+                  loading={paperProfileLoading}
+                  saving={paperProfileSaving}
+                  canEdit={canAsk}
+                  onOpenPdf={() => setPaperView("pdf")}
+                  onOpenPage={(page) => {
+                    onJumpToPaperPage?.(page);
+                    setPaperView("pdf");
+                  }}
+                  onSaveProfile={
+                    onSavePaperProfile ? (patch) => onSavePaperProfile(paperTarget.projectFileId, patch) : undefined
+                  }
+                />
+              ) : (
+                <ExplorePdfViewer
+                  projectId={projectId}
+                  target={paperTarget}
+                  canAsk={canAsk}
+                  confirming={confirmingPaperTarget}
+                  onConfirmCitation={onConfirmPaperTarget}
+                />
+              )}
+            </>
+          ) : (
+            <ExplorePdfViewer
+              projectId={projectId}
+              target={null}
+              canAsk={canAsk}
+              confirming={confirmingPaperTarget}
+              onConfirmCitation={onConfirmPaperTarget}
+            />
+          )}
         </TabsContent>
       )}
 

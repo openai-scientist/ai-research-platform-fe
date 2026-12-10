@@ -37,8 +37,9 @@ import {
   useExploreSessionsQuery,
   useExploreSessionTitlePolling,
   useExploreSourcesQuery,
+  useExploreSuggestionsQuery,
 } from "@/hooks/use-explore";
-import { paperKeys, usePapersStatusPolling, useProjectPapersQuery } from "@/hooks/use-papers";
+import { paperKeys, usePaperProfileQuery, usePapersStatusPolling, useProjectPapersQuery } from "@/hooks/use-papers";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
@@ -56,7 +57,9 @@ import {
   fetchPapers,
   type PaperCitation,
   type PaperIndexItem,
+  type PaperProfileRecord,
   type PapersListResponse,
+  type UpdatePaperProfileInput,
 } from "@/lib/api/services/fetch-papers";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { fetchProjectFiles } from "@/lib/api/services/fetch-project-files";
@@ -398,6 +401,7 @@ export function ExploreStudio({
   const [preferredScope, setPreferredScope] = useState<ExploreAskScope>("auto");
   const [busyPaperId, setBusyPaperId] = useState<string | null>(null);
   const [uploadingPaper, setUploadingPaper] = useState(false);
+  const [savingPaperProfile, setSavingPaperProfile] = useState(false);
   const [confirmingCitationKeys, setConfirmingCitationKeys] = useState<Set<string>>(() => new Set());
 
   const effectiveScope = useMemo(
@@ -430,6 +434,28 @@ export function ExploreStudio({
     projectId,
     activeSessionId,
     canReadDatasets && Boolean(activeSessionId) && hasLoadedData && panel.open,
+  );
+
+  const suggestionsSourceKey = useMemo(() => {
+    const dsKey = [...activeVersionIds].sort().join(",");
+    const paperKey = [...activePaperFileIds].sort().join(",");
+    return dsKey || paperKey ? `${dsKey}|${paperKey}` : "";
+  }, [activePaperFileIds, activeVersionIds]);
+
+  const suggestionsQuery = useExploreSuggestionsQuery(
+    projectId,
+    activeSessionId,
+    suggestionsSourceKey,
+    canReadDatasets && Boolean(activeSessionId) && (hasLoadedData || hasCheckablePapers),
+  );
+  const sessionSuggestions = suggestionsQuery.data ?? [];
+
+  const activePaperFileIdForProfile =
+    panel.open && panel.tab === "paper" ? (panel.paperTarget?.projectFileId ?? null) : null;
+  const paperProfileQuery = usePaperProfileQuery(
+    projectId,
+    activePaperFileIdForProfile,
+    papersEnabled && Boolean(activePaperFileIdForProfile),
   );
 
   const datasetAccessDenied = isExploreAccessDenied({
@@ -1040,6 +1066,42 @@ export function ExploreStudio({
     },
     [handleConfirmPaperCitation, stepsById],
   );
+
+  const handleSavePaperProfile = useCallback(
+    async (projectFileId: string, patch: UpdatePaperProfileInput) => {
+      if (!canAsk) return;
+      setSavingPaperProfile(true);
+      try {
+        const updated = (await fetchPapers.updateProfile(projectId, projectFileId, patch)).data;
+        if (updated) {
+          queryClient.setQueryData<PaperProfileRecord | null>(paperKeys.profile(projectId, projectFileId), updated);
+        }
+        toast.success("Source guide updated");
+        void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
+      } catch (error) {
+        toast.error(error instanceof Error && error.message ? error.message : "Could not update source guide.");
+      } finally {
+        setSavingPaperProfile(false);
+      }
+    },
+    [canAsk, projectId, queryClient],
+  );
+
+  const handleJumpToPaperPage = useCallback((page: number) => {
+    setPanel((current) => {
+      if (!current.paperTarget) return current;
+      return {
+        ...current,
+        open: true,
+        tab: "paper",
+        paperTarget: {
+          ...current.paperTarget,
+          page: Math.max(1, page),
+          viewMode: "pdf",
+        },
+      };
+    });
+  }, []);
 
   const resolvedPaperTarget = useMemo<ActivePaperCitationTarget | null>(() => {
     const raw = panel.paperTarget;
@@ -2582,8 +2644,13 @@ export function ExploreStudio({
       reportChainItem={panelReportChainItem}
       reportAvailable={reportAvailable}
       paperTarget={resolvedPaperTarget}
+      paperProfileRecord={paperProfileQuery.data ?? null}
+      paperProfileLoading={paperProfileQuery.isPending}
+      paperProfileSaving={savingPaperProfile}
       confirmingPaperTarget={confirmingPaperTarget}
       onConfirmPaperTarget={handleConfirmPaperTarget}
+      onSavePaperProfile={handleSavePaperProfile}
+      onJumpToPaperPage={handleJumpToPaperPage}
       inspectingReportChartId={inspectingReportChartId}
       resultSourceStepId={panelResultSourceStepId}
       loadingInsightKeys={loadingInsightKeys}
@@ -2911,6 +2978,7 @@ export function ExploreStudio({
                   sourcesLoading={sourcesQuery.isPending}
                   loadedVersionIds={activeVersionIds}
                   loadedPaperCount={activePaperFileIds.length}
+                  suggestions={sessionSuggestions}
                   columnsByVersion={columnsByVersion}
                   busyVersionId={busyVersionId}
                   pickerBusy={busy}
@@ -3027,6 +3095,7 @@ export function ExploreStudio({
                   sourcesLoading={sourcesQuery.isPending}
                   loadedVersionIds={activeVersionIds}
                   loadedPaperCount={activePaperFileIds.length}
+                  suggestions={sessionSuggestions}
                   columnsByVersion={columnsByVersion}
                   busyVersionId={busyVersionId}
                   pickerBusy={busy}
