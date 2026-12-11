@@ -37,6 +37,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
+  useCreateDatasetPackageMutation,
   useCreatePackageVersionMutation,
   usePackageRelationSuggestionsQuery,
   usePatchPackageMutation,
@@ -44,6 +45,8 @@ import {
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import {
+  AMBIGUOUS_UPLOAD_WARNING_DESCRIPTION,
+  AMBIGUOUS_UPLOAD_WARNING_TITLE,
   applyHighConfidenceSuggestions,
   applySinglePrimaryRole,
   availableJoinKeysForResource,
@@ -55,6 +58,7 @@ import {
   formatPackageError,
   getPackageSubmitBlockReason,
   hasRelationSuggestionResources,
+  isAmbiguousUploadResponseError,
   isPackageRouteUnavailable,
   isTabularFormat,
   type JoinKeyOption,
@@ -127,7 +131,7 @@ export function usePackageBuilderDraft({
   singleZip,
   initialViewMode = "auto",
 }: UsePackageBuilderDraftOptions) {
-  const [targetMode, setTargetMode] = useState<"new" | "existing">(singleZip ? "existing" : "new");
+  const [targetMode, setTargetMode] = useState<"new" | "existing">("new");
   const [selectedDatasetId, setSelectedDatasetId] = useState("");
   const [name, setName] = useState(() =>
     initialVersion
@@ -180,7 +184,7 @@ export function usePackageBuilderDraft({
     setRolesEdited(false);
     setViewMode(initialViewMode);
     setLocalSuggestion(null);
-    setTargetMode(singleZip ? "existing" : "new");
+    setTargetMode("new");
     setSelectedDatasetId("");
 
     if (initialVersion) {
@@ -626,6 +630,7 @@ export function DatasetPackageBuilderDialog({
 
   const appliedServerSuggestionForVersion = useRef<string | null>(null);
 
+  const createDatasetPackage = useCreateDatasetPackageMutation(projectId, setUploadProgress);
   const createVersion = useCreatePackageVersionMutation(projectId, setUploadProgress);
   const patchPackage = usePatchPackageMutation(projectId);
 
@@ -666,7 +671,12 @@ export function DatasetPackageBuilderDialog({
         !suggestQuery.isError,
     );
 
-  const busy = creatingDataset || retryingDetail || createVersion.isPending || patchPackage.isPending;
+  const busy =
+    creatingDataset ||
+    retryingDetail ||
+    createDatasetPackage.isPending ||
+    createVersion.isPending ||
+    patchPackage.isPending;
 
   useEffect(() => {
     if (!open) {
@@ -795,23 +805,66 @@ export function DatasetPackageBuilderDialog({
   async function handleZipUpload() {
     const zipFile = initialFiles[0];
     if (!zipFile) return;
-    const targetDatasetId = datasetId ?? selectedDatasetId;
-    if (!targetDatasetId) {
+    const creatingNew = needsDatasetTarget && targetMode === "new";
+    const trimmedName = name.trim();
+    if (creatingNew && trimmedName.length < 2) {
+      toast.error("Dataset name must be at least 2 characters.");
+      return;
+    }
+    let targetDatasetId = datasetId ?? selectedDatasetId;
+    if (!creatingNew && !targetDatasetId) {
       toast.error("Choose an existing dataset to add this zip package version to.");
       return;
     }
-    const targetDatasetName =
-      datasetName ?? existingDatasets.find((item) => item.id === targetDatasetId)?.name ?? undefined;
+    let targetDatasetName =
+      datasetName ?? existingDatasets.find((item) => item.id === targetDatasetId)?.name ?? trimmedName;
     setDetailLoadError(null);
     try {
-      const createdVersion = await createVersion.mutateAsync({ datasetId: targetDatasetId, files: [zipFile] });
+      let baseVersion: PackageVersionDetail;
+      if (creatingNew) {
+        const created = await createDatasetPackage.mutateAsync({
+          name: trimmedName,
+          description: metadata.description.trim() || undefined,
+          files: [zipFile],
+        });
+        targetDatasetId = created.data.id || created.meta.upload.dataset_id;
+        targetDatasetName = created.data.name || trimmedName;
+        const versionId = created.data.latest_version?.id || created.meta.upload.version_id;
+        if (!versionId) {
+          throw new Error("Server did not return the new package version identifier.");
+        }
+        baseVersion = {
+          id: versionId,
+          dataset_id: targetDatasetId,
+          version_number: created.data.latest_version?.version_number ?? 1,
+          original_filename: created.data.latest_version?.original_filename ?? zipFile.name,
+          size_bytes: created.data.latest_version?.size_bytes ?? zipFile.size,
+          sha256: created.data.latest_version?.sha256 ?? "",
+          package_sha256: null,
+          descriptor_key: null,
+          row_count: created.data.latest_version?.row_count ?? 0,
+          column_names: created.data.latest_version?.column_names ?? [],
+          created_by_user_id: created.data.latest_version?.created_by_user_id ?? "",
+          created_at: created.data.latest_version?.created_at ?? "",
+          layout: "package",
+          resource_count: created.data.latest_version?.resource_count ?? 0,
+          descriptor: null,
+          resources: [],
+          combine: null,
+          relations: null,
+        };
+      } else {
+        const createdVersion = await createVersion.mutateAsync({ datasetId: targetDatasetId, files: [zipFile] });
+        baseVersion = createdVersion.data;
+      }
+
       const pendingTarget = {
         datasetId: targetDatasetId,
         datasetName: targetDatasetName,
-        version: createdVersion.data,
+        version: baseVersion,
       };
       try {
-        const fullDetail = await fetchFullVersionDetail(targetDatasetId, createdVersion.data);
+        const fullDetail = await fetchFullVersionDetail(targetDatasetId, baseVersion);
         setDetailLoadError(null);
         setUploadedTarget({ ...pendingTarget, version: fullDetail });
         setRows(rowsFromVersionDetail(fullDetail));
@@ -827,12 +880,23 @@ export function DatasetPackageBuilderDialog({
         );
         setUploadedTarget(pendingTarget);
         setRows([]);
-        setMetadata(metadataFormFromDescriptor(createdVersion.data.descriptor));
+        setMetadata(metadataFormFromDescriptor(baseVersion.descriptor));
         setRolesEdited(false);
         setDetailLoadError(message);
         toast.error(message);
       }
     } catch (error) {
+      if (isAmbiguousUploadResponseError(error)) {
+        void Promise.all(
+          [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
+            queryClient.invalidateQueries({ queryKey }),
+          ),
+        );
+        toast.warning(AMBIGUOUS_UPLOAD_WARNING_TITLE, {
+          description: AMBIGUOUS_UPLOAD_WARNING_DESCRIPTION,
+        });
+        return;
+      }
       if (isPackageRouteUnavailable(error)) {
         toast.info(formatPackageError(error));
         onOpenChange(false);
@@ -914,30 +978,31 @@ export function DatasetPackageBuilderDialog({
     }
 
     try {
+      let serverDetail: PackageVersionDetail;
       if (creatingNew) {
-        const seedFile = primaryRow?.file ?? rows.find((row) => row.isTabular)?.file;
-        if (!seedFile) {
-          toast.error(PACKAGE_ERROR_MESSAGES.PACKAGE_NO_TABLE);
-          return;
-        }
         setCreatingDataset(true);
-        const createdDataset = await fetchDatasets.create(projectId, {
+        const created = await createDatasetPackage.mutateAsync({
           name: trimmedName,
           description: metadata.description.trim() || undefined,
-          file: seedFile,
+          files: filesToUpload,
         });
-        targetDatasetId = createdDataset.data.id;
-        resolvedLabel = createdDataset.data.name;
+        targetDatasetId = created.data.id || created.meta.upload.dataset_id;
+        resolvedLabel = created.data.name || trimmedName;
+        const versionId = created.data.latest_version?.id || created.meta.upload.version_id;
         setCreatingDataset(false);
+        if (!versionId) {
+          throw new Error("Server did not return the new package version identifier.");
+        }
+        serverDetail = (await fetchDatasets.getVersionDetail(projectId, targetDatasetId, versionId)).data;
+      } else {
+        const createdVersion = await createVersion.mutateAsync({
+          datasetId: targetDatasetId,
+          files: filesToUpload,
+        });
+        serverDetail = await fetchFullVersionDetail(targetDatasetId, createdVersion.data).catch(
+          () => createdVersion.data,
+        );
       }
-
-      const createdVersion = await createVersion.mutateAsync({
-        datasetId: targetDatasetId,
-        files: filesToUpload,
-      });
-      const serverDetail = await fetchFullVersionDetail(targetDatasetId, createdVersion.data).catch(
-        () => createdVersion.data,
-      );
       const targetVersionId = serverDetail.id;
 
       let patchedDetail: PackageVersionDetail | null = null;
@@ -976,6 +1041,17 @@ export function DatasetPackageBuilderDialog({
       onOpenChange(false);
       onSuccess?.({ datasetId: targetDatasetId, versionId: targetVersionId });
     } catch (error) {
+      if (isAmbiguousUploadResponseError(error)) {
+        void Promise.all(
+          [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
+            queryClient.invalidateQueries({ queryKey }),
+          ),
+        );
+        toast.warning(AMBIGUOUS_UPLOAD_WARNING_TITLE, {
+          description: AMBIGUOUS_UPLOAD_WARNING_DESCRIPTION,
+        });
+        return;
+      }
       if (isPackageRouteUnavailable(error)) {
         toast.info(formatPackageError(error));
         onOpenChange(false);
@@ -1010,7 +1086,7 @@ export function DatasetPackageBuilderDialog({
     detectingRelations ||
     Boolean(detailLoadError) ||
     Boolean(submitBlockReason) ||
-    (awaitingZipUpload && needsDatasetTarget && !selectedDatasetId);
+    (awaitingZipUpload && needsDatasetTarget && (targetMode === "new" ? name.trim().length < 2 : !selectedDatasetId));
 
   const addFilesButton = canAddMoreLocalFiles ? (
     <label className="inline-flex">
@@ -1073,7 +1149,7 @@ export function DatasetPackageBuilderDialog({
           <div className="flex min-w-0 flex-col gap-5">
             {needsDatasetTarget && !uploadedTarget && (
               <FieldGroup>
-                {!singleZip && existingDatasets.length > 0 && (
+                {existingDatasets.length > 0 && (
                   <Field>
                     <FieldLabel>Destination</FieldLabel>
                     <ToggleGroup
@@ -1096,7 +1172,7 @@ export function DatasetPackageBuilderDialog({
                   </Field>
                 )}
 
-                {!singleZip && targetMode === "new" ? (
+                {targetMode === "new" ? (
                   <Field>
                     <FieldLabel htmlFor="package-dataset-name">Dataset name</FieldLabel>
                     <Input

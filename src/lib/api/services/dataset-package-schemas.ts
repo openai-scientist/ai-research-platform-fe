@@ -2717,3 +2717,46 @@ export function applyHighConfidenceSuggestions<T extends EditableRoleResource>(
     return { ...row, role: "aside" as const, key: null };
   });
 }
+
+export const AMBIGUOUS_UPLOAD_WARNING_TITLE = "Upload status uncertain";
+export const AMBIGUOUS_UPLOAD_WARNING_DESCRIPTION =
+  "The connection dropped before the server replied, so the collection may already have been saved. Refreshing the dataset list — check it before uploading again to avoid duplicates.";
+export const ABORTED_COLLECTION_UPLOAD_WARNING_TITLE = "Upload stopped in browser";
+export const ABORTED_COLLECTION_UPLOAD_WARNING_DESCRIPTION =
+  "Stopping in the browser does not roll back work the server already committed. Refreshing the dataset list — check it before uploading again.";
+
+/**
+ * True when an atomic dataset package upload failed without a definitive server refusal
+ * (e.g. network drop, timeout, or 502/503/504 gateway error where the backend may already
+ * have committed). Callers must refresh dataset lists and surface uncertainty without auto-retrying.
+ */
+export function isAmbiguousUploadResponseError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  if (error instanceof ApiError) {
+    if (
+      error.status === 0 ||
+      error.status === 408 ||
+      error.status === 502 ||
+      error.status === 503 ||
+      error.status === 504
+    ) {
+      return true;
+    }
+    if (error.code === "NETWORK_ERROR" || error.code === "TIMEOUT") {
+      return true;
+    }
+    return false;
+  }
+  const maybeRecord = error as { code?: unknown; name?: unknown; response?: unknown };
+  if (
+    maybeRecord.name === "CanceledError" ||
+    maybeRecord.name === "AbortError" ||
+    maybeRecord.code === "ERR_CANCELED"
+  ) {
+    return false;
+  }
+  if (maybeRecord.code === "ECONNABORTED" || maybeRecord.code === "ERR_NETWORK" || maybeRecord.code === "ETIMEDOUT") {
+    return true;
+  }
+  return false;
+}

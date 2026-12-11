@@ -20,9 +20,13 @@ import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { usePackageFeatureAvailable } from "@/hooks/use-dataset-packages";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import {
+  ABORTED_COLLECTION_UPLOAD_WARNING_DESCRIPTION,
+  ABORTED_COLLECTION_UPLOAD_WARNING_TITLE,
+  AMBIGUOUS_UPLOAD_WARNING_DESCRIPTION,
+  AMBIGUOUS_UPLOAD_WARNING_TITLE,
   formatPackageError,
+  isAmbiguousUploadResponseError,
   isPackageRouteUnavailable,
-  isTabularFormat,
   MAX_PACKAGE_RESOURCES,
   PACKAGE_ERROR_MESSAGES,
 } from "@/lib/api/services/dataset-package-schemas";
@@ -47,13 +51,7 @@ type QueuedUpload = {
   errorMessage?: string;
 };
 
-type CollectionUploadPhase = "idle" | "creating" | "uploading" | "processing";
-
-function isTabularFileCandidate(file: File): boolean {
-  const dot = file.name.lastIndexOf(".");
-  if (dot <= 0) return false;
-  return isTabularFormat(file.name.slice(dot + 1).toLowerCase());
-}
+type CollectionUploadPhase = "idle" | "uploading" | "processing";
 
 /** The dataset name a file gets: its name without the extension, kept within the 2 to 160 characters allowed. */
 export function datasetNameFor(fileName: string) {
@@ -228,33 +226,16 @@ export function DatasetUpload({
       toast.error("Dataset name must be at least 2 characters.");
       return;
     }
-    const seedFile = pendingPackageFiles.find(isTabularFileCandidate);
-    if (!seedFile) {
-      toast.error(PACKAGE_ERROR_MESSAGES.PACKAGE_NO_TABLE);
-      return;
-    }
 
     const controller = new AbortController();
     collectionAbortRef.current = controller;
-    setCollectionPhase("creating");
+    setCollectionPhase("uploading");
     setCollectionProgress(null);
 
     try {
-      const createdDataset = await fetchDatasets.create(
+      const created = await fetchDatasets.createPackage(
         projectId,
-        { name: trimmedName, file: seedFile },
-        undefined,
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-
-      setCollectionPhase("uploading");
-      setCollectionProgress(null);
-
-      await fetchDatasets.createPackageVersion(
-        projectId,
-        createdDataset.data.id,
-        pendingPackageFiles,
+        { name: trimmedName, files: pendingPackageFiles },
         (progress) => {
           if (controller.signal.aborted) return;
           if (progress >= 100) {
@@ -266,25 +247,53 @@ export function DatasetUpload({
         },
         controller.signal,
       );
+      if (controller.signal.aborted) return;
 
+      const targetDatasetId = created.data.id || created.meta.upload.dataset_id;
       await Promise.all(
         [
           projectKeys.detail(projectId),
           projectKeys.lists(),
-          projectKeys.dataset(projectId, createdDataset.data.id),
+          projectKeys.dataset(projectId, targetDatasetId),
           adminKeys.all,
         ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
       );
 
-      toast.success("Dataset collection uploaded", {
-        description: `${createdDataset.data.name} · ${pendingPackageFiles.length} files`,
+      const outcome = created.meta.upload.outcome;
+      const fileCountLabel =
+        pendingPackageFiles.length === 1 && isZipFile(pendingPackageFiles[0])
+          ? pendingPackageFiles[0].name
+          : `${pendingPackageFiles.length} files`;
+      let outcomeTitle = "Dataset collection uploaded";
+      if (outcome === "created_version") outcomeTitle = "New collection version added";
+      else if (outcome === "created_copy") outcomeTitle = "Dataset collection uploaded as copy";
+      toast.success(outcomeTitle, {
+        description: `${created.data.name} · ${fileCountLabel}`,
       });
       setPendingPackageFiles([]);
       setCollectionName("");
-      router.push(`/projects/${projectId}/datasets/${createdDataset.data.id}`);
+      router.push(`/projects/${projectId}/datasets/${targetDatasetId}`);
     } catch (error) {
       if (controller.signal.aborted || axios.isCancel(error)) {
-        toast.info("Dataset collection upload cancelled");
+        // Browser abort cannot guarantee server rollback; refresh project datasets before any manual retry.
+        void Promise.all(
+          [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
+            queryClient.invalidateQueries({ queryKey }),
+          ),
+        );
+        toast.warning(ABORTED_COLLECTION_UPLOAD_WARNING_TITLE, {
+          description: ABORTED_COLLECTION_UPLOAD_WARNING_DESCRIPTION,
+        });
+      } else if (isAmbiguousUploadResponseError(error)) {
+        // Server may have committed before the connection dropped; refresh list before any manual retry.
+        void Promise.all(
+          [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
+            queryClient.invalidateQueries({ queryKey }),
+          ),
+        );
+        toast.warning(AMBIGUOUS_UPLOAD_WARNING_TITLE, {
+          description: AMBIGUOUS_UPLOAD_WARNING_DESCRIPTION,
+        });
       } else if (isPackageRouteUnavailable(error)) {
         toast.info(formatPackageError(error));
       } else {
@@ -317,44 +326,44 @@ export function DatasetUpload({
     () => pendingPackageFiles.reduce((sum, file) => sum + file.size, 0),
     [pendingPackageFiles],
   );
-  const pendingQueueItems = useMemo<FileUploadQueueItem[]>(
-    () =>
-      pendingPackageFiles.map((file, idx) => ({
-        id: `${file.name}:${file.size}:${file.lastModified}:${idx}`,
-        name: file.name,
-        size: file.size,
-        status: collectionPhase === "idle" ? "ready" : collectionPhase === "processing" ? "processing" : "uploading",
-        progress: null,
-        detail:
-          collectionPhase === "creating"
-            ? "Creating dataset…"
-            : collectionPhase === "uploading"
-              ? "Uploading with collection…"
-              : collectionPhase === "processing"
-                ? "Saving tables…"
-                : null,
-        cancellable: false,
-      })),
-    [collectionPhase, pendingPackageFiles],
-  );
+  const pendingQueueItems = useMemo<FileUploadQueueItem[]>(() => {
+    let status: FileUploadQueueItem["status"] = "uploading";
+    let detail: string | null = null;
+    if (collectionPhase === "idle") {
+      status = "ready";
+    } else if (collectionPhase === "processing") {
+      status = "processing";
+      detail = "Saving tables…";
+    } else {
+      detail = "Uploading with collection…";
+    }
+    return pendingPackageFiles.map((file, idx) => ({
+      id: `${file.name}:${file.size}:${file.lastModified}:${idx}`,
+      name: file.name,
+      size: file.size,
+      status,
+      progress: null,
+      detail,
+      cancellable: false,
+    }));
+  }, [collectionPhase, pendingPackageFiles]);
   const singleUploadQueueItems = useMemo<FileUploadQueueItem[]>(
     () =>
-      uploads.map((item) => ({
-        id: item.id,
-        name: item.file.name,
-        size: item.file.size,
-        status: item.status,
-        progress: item.progress,
-        detail:
-          item.status === "done"
-            ? `Added as ${item.datasetName}`
-            : item.status === "failed"
-              ? (item.errorMessage ?? "Upload failed")
-              : item.status === "processing"
-                ? "Checking file…"
-                : undefined,
-        cancellable: item.status === "queued" || item.status === "uploading",
-      })),
+      uploads.map((item) => {
+        let detail: string | undefined;
+        if (item.status === "done") detail = `Added as ${item.datasetName}`;
+        else if (item.status === "failed") detail = item.errorMessage ?? "Upload failed";
+        else if (item.status === "processing") detail = "Checking file…";
+        return {
+          id: item.id,
+          name: item.file.name,
+          size: item.file.size,
+          status: item.status,
+          progress: item.progress,
+          detail,
+          cancellable: item.status === "queued" || item.status === "uploading",
+        };
+      }),
     [uploads],
   );
 
@@ -443,42 +452,38 @@ export function DatasetUpload({
                     </span>
                     <span className="text-muted-foreground text-xs tabular-nums">
                       {isPendingSingleZip
-                        ? `${formatSize(pendingTotalBytes)} · inspect archive tables and optional relationships`
+                        ? `${formatSize(pendingTotalBytes)} · upload directly as 1 dataset, or inspect archive tables first`
                         : `${formatSize(pendingTotalBytes)} total · inspect each table right away; configure relationships later if needed`}
                     </span>
                   </div>
                 </div>
-                {!isPendingSingleZip && (
-                  <div className="flex max-w-md items-center gap-2 pt-0.5">
-                    <Input
-                      value={collectionName}
-                      disabled={collectionBusy}
-                      onChange={(event) => setCollectionName(event.target.value)}
-                      placeholder="Dataset collection name"
-                      aria-label="Dataset collection name"
-                      maxLength={160}
-                      className="h-8 bg-background text-xs"
-                    />
-                  </div>
-                )}
+                <div className="flex max-w-md items-center gap-2 pt-0.5">
+                  <Input
+                    value={collectionName}
+                    disabled={collectionBusy}
+                    onChange={(event) => setCollectionName(event.target.value)}
+                    placeholder="Dataset collection name"
+                    aria-label="Dataset collection name"
+                    maxLength={160}
+                    className="h-8 bg-background text-xs"
+                  />
+                </div>
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {!isPendingSingleZip ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={collectionBusy || collectionName.trim().length < 2}
-                    onClick={() => void uploadCollectionAsDataset()}
-                    className="whitespace-nowrap"
-                  >
-                    {collectionBusy ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
-                    {collectionBusy ? "Uploading…" : "Upload as 1 dataset"}
-                  </Button>
-                ) : null}
                 <Button
                   type="button"
-                  variant={isPendingSingleZip ? "default" : "outline"}
+                  size="sm"
+                  disabled={collectionBusy || collectionName.trim().length < 2}
+                  onClick={() => void uploadCollectionAsDataset()}
+                  className="whitespace-nowrap"
+                >
+                  {collectionBusy ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
+                  {collectionBusy ? "Uploading…" : "Upload as 1 dataset"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
                   size="sm"
                   disabled={collectionBusy}
                   onClick={() => {
@@ -546,7 +551,6 @@ export function DatasetUpload({
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                     <Spinner className="size-3 text-primary" aria-hidden="true" />
-                    {collectionPhase === "creating" && "Creating dataset…"}
                     {collectionPhase === "uploading" && "Uploading files…"}
                     {collectionPhase === "processing" && "Processing and storing tables on server…"}
                   </span>

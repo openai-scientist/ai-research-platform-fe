@@ -14,6 +14,7 @@ import {
   type PatchPackageRequest,
 } from "@/lib/api/services/dataset-package-schemas";
 import {
+  type CreateDatasetPackageRequest,
   fetchDatasets,
   type PackageRelationSuggestionResponse,
   type PackageVersionDetailResponse,
@@ -109,6 +110,36 @@ export function usePackageVersionDetailQuery(
       !isPackageRouteUnavailable(error) &&
       !(error instanceof ApiError && error.code === "NOT_A_PACKAGE") &&
       shouldRetryApiQuery(count, error),
+  });
+}
+
+export function useCreateDatasetPackageMutation(projectId: string, onProgress?: (progress: number) => void) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      name,
+      description,
+      files,
+      signal,
+    }: CreateDatasetPackageRequest & { signal?: AbortSignal }) => {
+      try {
+        return await fetchDatasets.createPackage(projectId, { name, description, files }, onProgress, signal);
+      } catch (error) {
+        if (isPackageRouteUnavailable(error)) markPackageFeatureUnavailable();
+        throw error;
+      }
+    },
+    retry: false,
+    onSuccess: async (response) => {
+      await Promise.all(
+        [
+          projectKeys.detail(projectId),
+          projectKeys.lists(),
+          projectKeys.dataset(projectId, response.data.id),
+          adminKeys.all,
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
+    },
   });
 }
 

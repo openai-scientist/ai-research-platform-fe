@@ -133,6 +133,12 @@ export interface CreateDatasetRequest {
   file: File;
 }
 
+export interface CreateDatasetPackageRequest {
+  name: string;
+  description?: string;
+  files: File[];
+}
+
 export type PackageVersionDetailResponse = ApiResult<PackageVersionDetail>;
 export type PackageRelationSuggestionResponse = ApiResult<PackageRelationSuggestion>;
 export type ResourcePreviewResponse = ApiResult<ResourcePreviewData>;
@@ -282,6 +288,25 @@ export const fetchDatasets = {
     const response = await apiService.upload<DatasetUploadResponse>(datasetsPath(projectId), form, onProgress, {
       signal,
     });
+    return response.data;
+  },
+  /** Atomically creates a new dataset collection/package (multiple files or one .zip) without a placeholder raw version. */
+  createPackage: async (
+    projectId: string,
+    data: CreateDatasetPackageRequest,
+    onProgress?: (progress: number) => void,
+    signal?: AbortSignal,
+  ): Promise<DatasetUploadResponse> => {
+    const form = new FormData();
+    form.append("name", data.name);
+    if (data.description !== undefined) form.append("description", data.description);
+    for (const file of data.files) form.append("files", file);
+    const response = await apiService.upload<DatasetUploadResponse>(
+      `${datasetsPath(projectId)}/package`,
+      form,
+      onProgress,
+      { timeout: PACKAGE_LONG_REQUEST_TIMEOUT_MS, signal },
+    );
     return response.data;
   },
   update: async (projectId: string, datasetId: string, data: UpdateDatasetRequest): Promise<DatasetDetailResponse> => {

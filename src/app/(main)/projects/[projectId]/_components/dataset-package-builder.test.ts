@@ -4,7 +4,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import type { PackageRelationSuggestion, PackageVersionDetail } from "@/lib/api/services/dataset-package-schemas";
+import apiService from "@/lib/api/core";
+import {
+  ABORTED_COLLECTION_UPLOAD_WARNING_DESCRIPTION,
+  ABORTED_COLLECTION_UPLOAD_WARNING_TITLE,
+  AMBIGUOUS_UPLOAD_WARNING_DESCRIPTION,
+  AMBIGUOUS_UPLOAD_WARNING_TITLE,
+  isAmbiguousUploadResponseError,
+  type PackageRelationSuggestion,
+  type PackageVersionDetail,
+} from "@/lib/api/services/dataset-package-schemas";
+import { fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { ApiError } from "@/types/api";
 
 vi.mock("radix-ui", async (importOriginal) => {
   const actual = await importOriginal<typeof import("radix-ui")>();
@@ -1333,5 +1344,85 @@ describe("DatasetPackageBuilderDialog layout", () => {
       { name: "sales-2024", role: "stack", key: null, position: 1 },
       { name: "lookup-ab", role: "lookup", key: "product_id", position: 2 },
     ]);
+  });
+
+  it("wires atomic POST /datasets/package for ZIP/multi-file creation and distinguishes ambiguous lost responses", async () => {
+    // Ambiguous lost-response classification: network drops / timeouts / 502-504 -> true; 4xx / cancel -> false
+    expect(isAmbiguousUploadResponseError(new ApiError(0, "NETWORK_ERROR", "Network Error"))).toBe(true);
+    expect(isAmbiguousUploadResponseError(new ApiError(504, "GATEWAY_TIMEOUT", "Gateway Timeout"))).toBe(true);
+    expect(isAmbiguousUploadResponseError(new ApiError(502, "BAD_GATEWAY", "Bad Gateway"))).toBe(true);
+    expect(isAmbiguousUploadResponseError({ code: "ECONNABORTED" })).toBe(true);
+    expect(isAmbiguousUploadResponseError({ code: "ERR_NETWORK" })).toBe(true);
+
+    expect(isAmbiguousUploadResponseError(new ApiError(413, "PAYLOAD_TOO_LARGE", "Too large"))).toBe(false);
+    expect(isAmbiguousUploadResponseError(new ApiError(422, "PACKAGE_NO_TABLE", "No table"))).toBe(false);
+    expect(isAmbiguousUploadResponseError({ name: "CanceledError", code: "ERR_CANCELED" })).toBe(false);
+
+    // Truthful warning copy never claims rollback on browser abort or definitive failure on lost response
+    expect(AMBIGUOUS_UPLOAD_WARNING_TITLE).toBe("Upload status uncertain");
+    expect(AMBIGUOUS_UPLOAD_WARNING_DESCRIPTION).toContain("check it before uploading again");
+    expect(ABORTED_COLLECTION_UPLOAD_WARNING_TITLE).toBe("Upload stopped in browser");
+    expect(ABORTED_COLLECTION_UPLOAD_WARNING_DESCRIPTION).toContain("does not roll back");
+
+    // Atomic createPackage sends name, optional description, and repeated files to POST /projects/{p}/datasets/package
+    const uploadSpy = vi.spyOn(apiService, "upload").mockResolvedValueOnce({
+      data: {
+        success: true,
+        message: "Created",
+        data: {
+          id: "ds-atomic-1",
+          project_id: "proj-1",
+          name: "Retail Archive",
+          description: "Q4 tables",
+          latest_version: {
+            id: "ver-pkg-1",
+            version_number: 1,
+            layout: "package",
+            resource_count: 2,
+          },
+        },
+        meta: {
+          upload: {
+            outcome: "created_dataset",
+            dataset_id: "ds-atomic-1",
+            version_id: "ver-pkg-1",
+          },
+        },
+      },
+    } as never);
+
+    try {
+      const zipFile = new File(["PK"], "retail.zip", { type: "application/zip" });
+      const res = await fetchDatasets.createPackage("proj-1", {
+        name: "Retail Archive",
+        description: "Q4 tables",
+        files: [zipFile],
+      });
+      expect(res.data.id).toBe("ds-atomic-1");
+      expect(res.data.latest_version?.id).toBe("ver-pkg-1");
+      expect(res.meta.upload.outcome).toBe("created_dataset");
+
+      expect(uploadSpy).toHaveBeenCalledTimes(1);
+      const [calledUrl, calledForm] = uploadSpy.mock.calls[0];
+      expect(calledUrl).toBe("/projects/proj-1/datasets/package");
+      expect(calledForm).toBeInstanceOf(FormData);
+      const form = calledForm as FormData;
+      expect(form.get("name")).toBe("Retail Archive");
+      expect(form.get("description")).toBe("Q4 tables");
+      expect(form.getAll("files")).toHaveLength(1);
+    } finally {
+      uploadSpy.mockRestore();
+    }
+
+    // Single ZIP in builder dialog now supports creating a new dataset directly without forcing an existing dataset
+    const zipHtml = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      initialFiles: [new File(["PK"], "retail-bundle.zip", { type: "application/zip" })],
+    });
+    expect(zipHtml).toContain("Dataset name");
+    expect(zipHtml).toContain("Upload &amp; inspect zip");
+    expect(zipHtml).toContain("retail-bundle.zip");
   });
 });
