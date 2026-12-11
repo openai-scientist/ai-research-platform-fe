@@ -26,11 +26,10 @@ export interface ExplanationCopy {
 }
 
 /**
- * Single source of truth for detailed explanation labels.
- * The app has no i18n framework yet, so Vietnamese labels are the active default
- * with English fallbacks kept alongside them here.
+ * Single source of truth for detailed explanation UI chrome labels.
+ * Platform UI copy defaults to English while preserving model/user answer content verbatim.
  */
-export const DEFAULT_EXPLANATION_LOCALE: ExplanationLocale = "vi";
+export const DEFAULT_EXPLANATION_LOCALE: ExplanationLocale = "en";
 
 export const EXPLANATION_COPY: Record<ExplanationLocale, ExplanationCopy> = {
   vi: {
@@ -55,8 +54,8 @@ export const EXPLANATION_COPY: Record<ExplanationLocale, ExplanationCopy> = {
     blockTitle: "Detailed explanation",
     sections: {
       result: "Result",
-      method: "Method",
-      why: "Why this happened",
+      method: "How it was calculated",
+      why: "Why this happens",
       meaning: "What it means",
       caveats: "Caveats",
     },

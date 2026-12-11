@@ -162,24 +162,24 @@ describe("section defaults and centralized labels", () => {
     expect(initial.caveats).toBe(false);
   });
 
-  it("keeps Vietnamese labels as default with English fallbacks in one place", () => {
-    expect(DEFAULT_EXPLANATION_LOCALE).toBe("vi");
-    expect(getExplanationCopy()).toBe(EXPLANATION_COPY.vi);
-    expect(getExplanationCopy("vi").blockTitle).toBe("Giải thích chi tiết");
-    expect(getExplanationCopy("vi").sections).toEqual({
-      result: "Kết quả",
-      method: "Cách tính",
-      why: "Vì sao ra như vậy",
-      meaning: "Ý nghĩa",
-      caveats: "Lưu ý",
+  it("defaults to English UI labels while keeping Vietnamese fallbacks available when explicitly requested", () => {
+    expect(DEFAULT_EXPLANATION_LOCALE).toBe("en");
+    expect(getExplanationCopy()).toBe(EXPLANATION_COPY.en);
+    expect(getExplanationCopy("en").blockTitle).toBe("Detailed explanation");
+    expect(getExplanationCopy("en").sections).toEqual({
+      result: "Result",
+      method: "How it was calculated",
+      why: "Why this happens",
+      meaning: "What it means",
+      caveats: "Caveats",
     });
-    expect(getExplanationCopy("vi").pendingLabel).toBe("Đang viết giải thích…");
-    expect(getExplanationCopy("vi").retryAction).toBe("Thử lại");
-    expect(getExplanationCopy("vi").rewriteAction).toBe("Viết lại giải thích");
+    expect(getExplanationCopy("en").pendingLabel).toBe("Writing detailed explanation…");
+    expect(getExplanationCopy("en").retryAction).toBe("Retry");
+    expect(getExplanationCopy("en").rewriteAction).toBe("Rewrite explanation");
 
-    expect(getExplanationCopy("en")).toBe(EXPLANATION_COPY.en);
+    expect(getExplanationCopy("vi")).toBe(EXPLANATION_COPY.vi);
     expect(getExplanationCopy("en-US").blockTitle).toBe("Detailed explanation");
-    expect(getExplanationCopy("unknown")).toBe(EXPLANATION_COPY.vi);
+    expect(getExplanationCopy("unknown")).toBe(EXPLANATION_COPY.en);
   });
 
   it("returns only non-empty visible sections in canonical order", () => {
@@ -399,7 +399,7 @@ describe("detailed explanation UI rendering", () => {
     );
 
     expect(html).toContain("Sinh viên dẫn đầu");
-    expect(html).not.toContain("Giải thích chi tiết");
+    expect(html).not.toContain("Detailed explanation");
   });
 
   it("renders pending WorkingNode loader, failed quiet note with retry, and hides actions on 404", () => {
@@ -410,9 +410,10 @@ describe("detailed explanation UI rendering", () => {
         onExplain: () => undefined,
       }),
     );
-    expect(pendingHtml).toContain("Giải thích chi tiết");
-    expect(pendingHtml).toContain("Đang viết giải thích…");
+    expect(pendingHtml).toContain("Detailed explanation");
+    expect(pendingHtml).toContain("Writing detailed explanation…");
     expect(pendingHtml).toContain("ds-working");
+    expect(pendingHtml).toContain('data-explanation-variant="flat"');
 
     const failedHtml = renderToStaticMarkup(
       createElement(DetailedExplanationBlock, {
@@ -422,11 +423,11 @@ describe("detailed explanation UI rendering", () => {
         onExplain: () => undefined,
       }),
     );
-    expect(failedHtml).toContain("Chưa tạo được giải thích chi tiết");
-    expect(failedHtml).toContain("Thử lại");
+    expect(failedHtml).toContain("Could not write a detailed explanation for this answer.");
+    expect(failedHtml).toContain("Retry");
     expect(failedHtml).not.toContain('role="alert"');
 
-    // Defensive 404 hides Thử lại / Viết lại giải thích
+    // Defensive 404 hides Retry / Rewrite explanation
     const unavailableFailedHtml = renderToStaticMarkup(
       createElement(DetailedExplanationBlock, {
         step: makeAnswerStep({ explanation_status: "failed" }),
@@ -435,7 +436,7 @@ describe("detailed explanation UI rendering", () => {
         onExplain: () => undefined,
       }),
     );
-    expect(unavailableFailedHtml).not.toContain("Thử lại");
+    expect(unavailableFailedHtml).not.toContain("Retry");
 
     const unavailableReadyHtml = renderToStaticMarkup(
       createElement(DetailedExplanationBlock, {
@@ -445,10 +446,10 @@ describe("detailed explanation UI rendering", () => {
         onExplain: () => undefined,
       }),
     );
-    expect(unavailableReadyHtml).not.toContain("Viết lại giải thích");
+    expect(unavailableReadyHtml).not.toContain("Rewrite explanation");
   });
 
-  it("renders all 5 sections with Kết quả and Ý nghĩa open by default, plus numbered method steps, formulas, code lines, and caveats when opened", () => {
+  it("renders all 5 sections with English UI labels while preserving model content verbatim", () => {
     const readyStep = makeAnswerStep({ explanation_status: "ready", explanation_detail: SAMPLE_DETAIL });
 
     const defaultHtml = renderToStaticMarkup(
@@ -460,24 +461,25 @@ describe("detailed explanation UI rendering", () => {
         onOpenCodeLines: () => undefined,
       }),
     );
-    expect(defaultHtml).toContain("Giải thích chi tiết");
-    expect(defaultHtml).toContain("Viết lại giải thích");
-    expect(defaultHtml).toContain("Kết quả");
-    expect(defaultHtml).toContain("Cách tính");
-    expect(defaultHtml).toContain("Vì sao ra như vậy");
-    expect(defaultHtml).toContain("Ý nghĩa");
-    expect(defaultHtml).toContain("Lưu ý");
+    expect(defaultHtml).toContain("Detailed explanation");
+    expect(defaultHtml).toContain("Rewrite explanation");
+    expect(defaultHtml).toContain("Result");
+    expect(defaultHtml).toContain("How it was calculated");
+    expect(defaultHtml).toContain("Why this happens");
+    expect(defaultHtml).toContain("What it means");
+    expect(defaultHtml).toContain("Caveats");
+    expect(defaultHtml).not.toContain("Giải thích chi tiết");
 
-    // Result and Meaning are open by default; Method, Why, and Caveats are collapsed
+    // Result and What it means are open by default; How it was calculated, Why, and Caveats are collapsed
     expect(defaultHtml).toMatch(/data-explanation-section="result"[^>]*aria-expanded="true"/);
     expect(defaultHtml).toMatch(/data-explanation-section="meaning"[^>]*aria-expanded="true"/);
     expect(defaultHtml).toMatch(/data-explanation-section="method"[^>]*aria-expanded="false"/);
     expect(defaultHtml).toMatch(/data-explanation-section="why"[^>]*aria-expanded="false"/);
     expect(defaultHtml).toMatch(/data-explanation-section="caveats"[^>]*aria-expanded="false"/);
-    // Smart number rounding via explore-rich-text inside Kết quả
+    // Smart number rounding via explore-rich-text inside Result (preserves model text verbatim)
     expect(defaultHtml).toContain("28.7%");
 
-    // When Cách tính and Lưu ý are expanded, renders numbered list, KaTeX + mono formulas, code-line chips, and quiet caveats
+    // When expanded, renders numbered list, KaTeX + mono formulas, English Line chips, and model text verbatim
     const expandedHtml = renderToStaticMarkup(
       createElement(DetailedExplanationBlock, {
         step: readyStep,
@@ -490,8 +492,8 @@ describe("detailed explanation UI rendering", () => {
     expect(expandedHtml).toContain("Lọc tài khoản có số dư dương");
     expect(expandedHtml).toContain("balance &gt; 0");
     expect(expandedHtml).toContain("katex");
-    expect(expandedHtml).toContain("Dòng 1");
-    expect(expandedHtml).toContain("Dòng 2–3");
+    expect(expandedHtml).toContain("Line 1");
+    expect(expandedHtml).toContain("Lines 2–3");
     expect(expandedHtml).toContain("Tương quan giữa nghề nghiệp và đăng ký không đồng nghĩa quan hệ nhân quả.");
   });
 
@@ -510,7 +512,7 @@ describe("detailed explanation UI rendering", () => {
 
     expect(html).toContain('data-numbers="true"');
     expect(html).toContain('data-marked="true"');
-    expect(html).toContain("Giải thích chi tiết");
+    expect(html).toContain("Detailed explanation");
     expect(html).toContain("Sinh viên dẫn đầu");
   });
 });

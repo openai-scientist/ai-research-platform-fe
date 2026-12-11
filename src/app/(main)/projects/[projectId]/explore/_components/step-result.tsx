@@ -37,7 +37,7 @@ import {
 import { FormattedRichText } from "./explore-rich-text";
 import { type ColumnMark, csvFileName, toCsv } from "./thread-tree";
 
-const CARD = "rounded-xl bg-card shadow-2xs ring-1 ring-foreground/10";
+const SURFACE = "rounded-xl border border-border/80 bg-muted/20 dark:border-border/65 dark:bg-muted/15";
 
 function TypeMark({ mark }: { mark: ColumnMark }) {
   if (mark === "date") return <CalendarDays className="size-3 shrink-0 text-muted-foreground" aria-label="date" />;
@@ -378,41 +378,43 @@ export function StepResult({
       </div>
 
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden" role="tabpanel">
-        <div className="mx-auto flex w-full min-w-0 max-w-[960px] flex-col gap-4 px-4 py-6 sm:px-6">
+        <div className="mx-auto flex w-full min-w-0 max-w-[960px] flex-col gap-5 px-4 py-5 sm:px-6">
           {activePlan ? (
-            <figure className={`flex min-w-0 flex-col gap-3 p-4 ${CARD}`}>
+            <figure className="flex min-w-0 flex-col gap-3.5">
               <figcaption className="flex flex-col gap-1">
-                <b className="font-semibold text-foreground text-sm">{title}</b>
+                <b className="font-semibold text-[15px] text-foreground leading-snug">{title}</b>
                 {subtitleRow}
               </figcaption>
               {explanation && <ExplanationBlock text={explanation} />}
-              {activeEncoding && (
-                <ChartEncodingShelf
-                  encoding={activeEncoding}
-                  columnInfos={columnInfos}
-                  rows={step.rows}
-                  disabled={rowsHidden}
-                  isModified={isEncodingModified}
-                  onChange={handleEncodingChange}
-                  onReset={handleResetEncoding}
+              <div className={`flex min-w-0 flex-col gap-3 p-3.5 ${SURFACE}`}>
+                {activeEncoding && (
+                  <ChartEncodingShelf
+                    encoding={activeEncoding}
+                    columnInfos={columnInfos}
+                    rows={step.rows}
+                    disabled={rowsHidden}
+                    isModified={isEncodingModified}
+                    onChange={handleEncodingChange}
+                    onReset={handleResetEncoding}
+                  />
+                )}
+                <div ref={chartCaptureRef} className="min-w-0 overflow-hidden rounded-lg bg-card p-1.5">
+                  <AskChart plan={activePlan} />
+                </div>
+                <ChartInsightSection
+                  insight={step.insight}
+                  loading={insightLoading}
+                  unavailable={insightUnavailable}
+                  featureAvailable={insightAvailable}
+                  canExplain={canWrite}
+                  onExplain={onExplainChart}
                 />
-              )}
-              <div ref={chartCaptureRef} className="min-w-0 overflow-hidden rounded-lg bg-card pt-1">
-                <AskChart plan={activePlan} />
               </div>
-              <ChartInsightSection
-                insight={step.insight}
-                loading={insightLoading}
-                unavailable={insightUnavailable}
-                featureAvailable={insightAvailable}
-                canExplain={canWrite}
-                onExplain={onExplainChart}
-              />
             </figure>
           ) : (
-            <div className={`flex flex-col gap-2 px-4 py-3 ${CARD}`}>
+            <div className="flex flex-col gap-2.5">
               <div className="flex flex-col gap-1">
-                <b className="font-semibold text-foreground text-sm">{title}</b>
+                <b className="font-semibold text-[15px] text-foreground leading-snug">{title}</b>
                 {subtitleRow}
               </div>
               {explanation && <ExplanationBlock text={explanation} />}
@@ -442,7 +444,7 @@ export function StepResult({
           />
 
           {rowsHidden && (
-            <div role="status" className={`flex flex-col gap-3 px-4 py-4 ${CARD}`}>
+            <div role="status" className={`flex flex-col gap-3 px-4 py-3.5 ${SURFACE}`}>
               <div className="flex items-start gap-2.5">
                 <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
                   <EyeOff className="size-3.5" aria-hidden="true" />
@@ -473,10 +475,10 @@ export function StepResult({
           )}
 
           {!rowsHidden && step.rows.length > 0 && (
-            <div className={`flex w-fit min-w-0 max-w-full flex-col overflow-hidden ${CARD}`}>
+            <div className="flex w-fit min-w-0 max-w-full flex-col overflow-hidden rounded-xl border border-border/80 bg-background/60 dark:border-border/65">
               <div className="max-h-96 min-w-0 overflow-auto">
                 <table className="w-auto min-w-full border-separate border-spacing-0 text-sm">
-                  <thead className="sticky top-0 z-10 bg-card">
+                  <thead className="sticky top-0 z-10 bg-muted/70 backdrop-blur-xs dark:bg-muted/45">
                     <tr>
                       <th className="h-9 w-10 border-b px-3 text-center font-normal text-muted-foreground text-xs">
                         #
@@ -502,7 +504,7 @@ export function StepResult({
                   <tbody>
                     {step.rows.map((row, index) => (
                       // biome-ignore lint/suspicious/noArrayIndexKey: result rows have no stable key
-                      <tr key={index} className="hover:bg-muted/50">
+                      <tr key={index} className="hover:bg-muted/45">
                         <td className="h-9 border-b px-3 text-center text-muted-foreground text-xs tabular-nums">
                           {index + 1}
                         </td>
@@ -533,7 +535,7 @@ export function StepResult({
           )}
 
           {!rowsHidden && step.rows.length === 0 && (
-            <div className={`px-4 py-6 text-center text-muted-foreground text-sm ${CARD}`}>
+            <div className="border-border/75 border-t py-6 text-center text-muted-foreground text-sm">
               The query returned no rows.
             </div>
           )}

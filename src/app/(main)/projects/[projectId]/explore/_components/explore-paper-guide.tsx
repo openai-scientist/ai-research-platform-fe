@@ -3,7 +3,24 @@
 import { type FormEvent, useEffect, useState } from "react";
 
 import { cn } from "cn";
-import { AlertCircle, BookOpen, Check, Clock, CloudOff, FileText, Pencil, RotateCcw, X } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  Clock,
+  CloudOff,
+  Database,
+  FileText,
+  FlaskConical,
+  HelpCircle,
+  Pencil,
+  RotateCcw,
+  Sparkles,
+  Tag,
+  X,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -262,13 +279,13 @@ export function ExplorePaperGuide({
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden overscroll-contain p-4"
     >
       {/* Header */}
-      <div className="flex flex-col gap-2">
-        <div className="flex items-start justify-between gap-2">
+      <div className="flex flex-col gap-2.5 border-border/70 border-b pb-3.5">
+        <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <h3 className="font-semibold text-foreground text-sm leading-snug">{displayTitle}</h3>
-            {authorsLine && <p className="text-muted-foreground text-xs leading-snug">{authorsLine}</p>}
+            <h3 className="font-semibold text-base text-foreground leading-snug tracking-tight">{displayTitle}</h3>
+            {authorsLine && <p className="text-muted-foreground text-xs leading-relaxed">{authorsLine}</p>}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
             {canEditProfile && (
               <Button
                 type="button"
@@ -291,22 +308,28 @@ export function ExplorePaperGuide({
         {hasMetaBadges && (
           <div className="flex flex-wrap items-center gap-1.5">
             {effectiveProfile?.field && (
-              <Badge variant="secondary" className="h-5 px-2 font-normal text-[11px]">
+              <Badge
+                variant="secondary"
+                className="h-5.5 bg-violet-500/12 px-2 font-medium text-[11px] text-violet-800 ring-1 ring-violet-500/20 dark:bg-violet-500/18 dark:text-violet-300 dark:ring-violet-500/30"
+              >
                 {effectiveProfile.field}
               </Badge>
             )}
             {effectiveProfile?.paper_type && (
-              <Badge variant="outline" className="h-5 px-2 font-normal text-[11px] capitalize">
+              <Badge
+                variant="outline"
+                className="h-5.5 border-border/80 bg-muted/35 px-2 font-normal text-[11px] text-foreground/85 capitalize"
+              >
                 {effectiveProfile.paper_type}
               </Badge>
             )}
             {effectiveProfile?.year && (
-              <Badge variant="outline" className="h-5 px-2 font-mono font-normal text-[11px] tabular-nums">
+              <Badge variant="outline" className="h-5.5 px-2 font-medium font-mono text-[11px] tabular-nums">
                 {effectiveProfile.year}
               </Badge>
             )}
             {profileRecord?.edited_by && (
-              <Badge variant="outline" className="h-5 px-2 font-normal text-[10.5px] text-muted-foreground">
+              <Badge variant="outline" className="h-5.5 px-2 font-normal text-[10.5px] text-muted-foreground">
                 Edited
               </Badge>
             )}
@@ -566,20 +589,32 @@ export function ExplorePaperGuide({
       )}
 
       {!editing && hasContent && (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-5">
           {effectiveProfile?.summary?.trim() && (
-            <section aria-label="Summary" className="flex flex-col gap-1.5">
-              <h4 className="font-medium text-muted-foreground text-xs">Summary</h4>
-              <p className="text-foreground/95 text-xs leading-relaxed">{effectiveProfile.summary.trim()}</p>
+            <section aria-label="Summary" className="flex flex-col gap-2">
+              <h4 className="flex items-center gap-1.5 font-semibold text-foreground text-xs tracking-tight">
+                <BookOpen className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                <span>Summary</span>
+              </h4>
+              <p className="border-violet-500/45 border-l-2 pl-3.5 text-[13px] text-foreground/95 leading-relaxed">
+                {effectiveProfile.summary.trim()}
+              </p>
             </section>
           )}
 
           {effectiveProfile && effectiveProfile.topics.length > 0 && (
-            <section aria-label="Topics" className="flex flex-col gap-1.5">
-              <h4 className="font-medium text-muted-foreground text-xs">Topics</h4>
+            <section aria-label="Topics" className="flex flex-col gap-2">
+              <h4 className="flex items-center gap-1.5 font-semibold text-foreground text-xs tracking-tight">
+                <Tag className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                <span>Topics</span>
+              </h4>
               <div className="flex flex-wrap gap-1.5">
                 {effectiveProfile.topics.map((topic) => (
-                  <Badge key={topic} variant="secondary" className="font-normal text-[11px]">
+                  <Badge
+                    key={topic}
+                    variant="secondary"
+                    className="bg-violet-500/10 font-medium text-[11.5px] text-violet-800 ring-1 ring-violet-500/20 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-500/25"
+                  >
                     {topic}
                   </Badge>
                 ))}
@@ -588,63 +623,96 @@ export function ExplorePaperGuide({
           )}
 
           {effectiveProfile && effectiveProfile.research_questions.length > 0 && (
-            <section aria-label="Research questions" className="flex flex-col gap-1.5">
-              <h4 className="font-medium text-muted-foreground text-xs">Research questions</h4>
-              <ul className="flex list-disc flex-col gap-1 pl-4 text-foreground/90 text-xs leading-relaxed">
-                {effectiveProfile.research_questions.map((question) => (
-                  <li key={question}>{question}</li>
+            <section aria-label="Research questions" className="flex flex-col gap-2 border-border/60 border-t pt-4">
+              <h4 className="flex items-center gap-1.5 font-semibold text-foreground text-xs tracking-tight">
+                <HelpCircle className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                <span>Research questions</span>
+              </h4>
+              <ol className="flex flex-col gap-2">
+                {effectiveProfile.research_questions.map((question, index) => (
+                  <li key={question} className="flex min-w-0 items-start gap-2.5 text-[13px] leading-relaxed">
+                    <span className="mt-0.5 inline-flex h-5 shrink-0 items-center rounded bg-sky-500/12 px-1.5 font-mono font-semibold text-[10.5px] text-sky-700 tabular-nums dark:bg-sky-500/18 dark:text-sky-300">
+                      Q{index + 1}
+                    </span>
+                    <span className="min-w-0 flex-1 text-foreground/95">{question}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          {effectiveProfile && effectiveProfile.methods.length > 0 && (
+            <section aria-label="Methods" className="flex flex-col gap-2 border-border/60 border-t pt-4">
+              <h4 className="flex items-center gap-1.5 font-semibold text-foreground text-xs tracking-tight">
+                <FlaskConical className="size-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                <span>Methods</span>
+              </h4>
+              <ol data-profile-methods-list="true" className="flex flex-col gap-2">
+                {effectiveProfile.methods.map((method, index) => (
+                  <li key={method} className="flex min-w-0 items-start gap-2.5 text-[13px] leading-relaxed">
+                    <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-md bg-indigo-500/12 font-mono font-semibold text-[10.5px] text-indigo-700 tabular-nums dark:bg-indigo-500/18 dark:text-indigo-300">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    <span className="min-w-0 flex-1 text-foreground/95">{method}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          {effectiveProfile && effectiveProfile.datasets.length > 0 && (
+            <section aria-label="Datasets" className="flex flex-col gap-2 border-border/60 border-t pt-4">
+              <h4 className="flex items-center gap-1.5 font-semibold text-foreground text-xs tracking-tight">
+                <Database className="size-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+                <span>Datasets</span>
+              </h4>
+              <ul className="flex flex-wrap gap-2">
+                {effectiveProfile.datasets.map((dataset) => (
+                  <li
+                    key={dataset}
+                    className="inline-flex max-w-full items-start gap-1.5 rounded-lg bg-teal-500/8 px-2.5 py-1.5 text-teal-900 text-xs leading-snug ring-1 ring-teal-500/20 dark:bg-teal-500/12 dark:text-teal-200 dark:ring-teal-500/25"
+                  >
+                    <Database className="mt-0.5 size-3 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+                    <span className="wrap-break-word min-w-0 font-medium">{dataset}</span>
+                  </li>
                 ))}
               </ul>
             </section>
           )}
 
-          {effectiveProfile && effectiveProfile.methods.length > 0 && (
-            <section aria-label="Methods" className="flex flex-col gap-1.5">
-              <h4 className="font-medium text-muted-foreground text-xs">Methods</h4>
-              <div className="flex flex-wrap gap-1.5">
-                {effectiveProfile.methods.map((method) => (
-                  <Badge key={method} variant="outline" className="font-normal text-[11px]">
-                    {method}
-                  </Badge>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {effectiveProfile && effectiveProfile.datasets.length > 0 && (
-            <section aria-label="Datasets" className="flex flex-col gap-1.5">
-              <h4 className="font-medium text-muted-foreground text-xs">Datasets</h4>
-              <div className="flex flex-wrap gap-1.5">
-                {effectiveProfile.datasets.map((dataset) => (
-                  <Badge key={dataset} variant="outline" className="font-normal text-[11px]">
-                    {dataset}
-                  </Badge>
-                ))}
-              </div>
-            </section>
-          )}
-
           {effectiveProfile && effectiveProfile.key_findings.length > 0 && (
-            <section aria-label="Key findings" className="flex flex-col gap-1.5">
-              <h4 className="font-medium text-muted-foreground text-xs">Key findings</h4>
-              <ul className="flex flex-col gap-1.5">
+            <section aria-label="Key findings" className="flex flex-col gap-2 border-border/60 border-t pt-4">
+              <h4 className="flex items-center gap-1.5 font-semibold text-foreground text-xs tracking-tight">
+                <Sparkles className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <span>Key findings</span>
+              </h4>
+              <ul className="flex flex-col divide-y divide-border/60">
                 {effectiveProfile.key_findings.map((finding, idx) => (
                   <li
                     // biome-ignore lint/suspicious/noArrayIndexKey: static findings list
                     key={`${finding.text}-${idx}`}
-                    className="flex items-start justify-between gap-2 rounded-xl border border-border/65 bg-background/85 px-3 py-2 text-xs"
+                    className="flex items-start justify-between gap-3 py-2.5 text-[13px] first:pt-1 last:pb-0"
                   >
-                    <span className="min-w-0 flex-1 text-foreground/95 leading-relaxed">{finding.text}</span>
+                    <span className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <span
+                        className="mt-2 size-1.5 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400"
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0 flex-1 text-foreground leading-relaxed">{finding.text}</span>
+                    </span>
                     {finding.page !== null && (
                       <button
                         type="button"
                         onClick={() => onOpenPage(finding.page as number)}
+                        title={`Jump to page ${finding.page} in PDF`}
+                        aria-label={`Open page ${finding.page} in PDF`}
                         className={cn(
-                          "shrink-0 cursor-pointer rounded-md bg-primary/10 px-1.5 py-0.5 font-medium font-mono text-[10.5px] text-primary tabular-nums transition-colors hover:bg-primary/18",
+                          "mt-0.5 inline-flex shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-md bg-violet-500/12 px-2 py-0.5 font-medium font-mono text-[11px] text-violet-700 tabular-nums ring-1 ring-violet-500/25 transition-colors hover:bg-violet-500/20 hover:text-violet-900 dark:bg-violet-500/18 dark:text-violet-300 dark:ring-violet-500/35 dark:hover:bg-violet-500/28 dark:hover:text-violet-100",
                           FOCUS,
                         )}
                       >
-                        p. {finding.page}
+                        <span>p. {finding.page}</span>
+                        <ArrowUpRight className="size-3 shrink-0" aria-hidden="true" />
                       </button>
                     )}
                   </li>
@@ -655,12 +723,20 @@ export function ExplorePaperGuide({
 
           {effectiveProfile && effectiveProfile.limitations.length > 0 && (
             <>
-              <Separator className="bg-border/55" />
-              <section aria-label="Limitations" className="flex flex-col gap-1.5">
-                <h4 className="font-medium text-muted-foreground text-xs">Limitations</h4>
-                <ul className="flex list-disc flex-col gap-1 pl-4 text-muted-foreground text-xs leading-relaxed">
+              <Separator className="bg-border/60" />
+              <section aria-label="Limitations" className="flex flex-col gap-2">
+                <h4 className="flex items-center gap-1.5 font-semibold text-foreground text-xs tracking-tight">
+                  <AlertTriangle className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                  <span>Limitations</span>
+                </h4>
+                <ul className="flex flex-col gap-2">
                   {effectiveProfile.limitations.map((limitation) => (
-                    <li key={limitation}>{limitation}</li>
+                    <li
+                      key={limitation}
+                      className="border-amber-500/45 border-l-2 pl-3 text-[13px] text-foreground/85 leading-relaxed"
+                    >
+                      {limitation}
+                    </li>
                   ))}
                 </ul>
               </section>
@@ -668,11 +744,14 @@ export function ExplorePaperGuide({
           )}
 
           {effectiveProfile && effectiveProfile.keywords.length > 0 && (
-            <section aria-label="Keywords" className="flex flex-wrap items-center gap-1 pt-1">
+            <section
+              aria-label="Keywords"
+              className="flex flex-wrap items-center gap-1.5 border-border/60 border-t pt-3"
+            >
               {effectiveProfile.keywords.map((keyword) => (
                 <span
                   key={keyword}
-                  className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
+                  className="rounded-md bg-muted/75 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground"
                 >
                   {keyword}
                 </span>

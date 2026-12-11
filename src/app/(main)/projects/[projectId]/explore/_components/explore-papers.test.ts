@@ -853,9 +853,11 @@ describe("not_found rendering and Papers tab visibility", () => {
     expect(fullGuideHtml).toContain("DPR trains dual encoders for dense retrieval.");
     expect(fullGuideHtml).toContain("open-domain QA");
     expect(fullGuideHtml).toContain("BERT dual encoder");
+    expect(fullGuideHtml).toContain('data-profile-methods-list="true"');
     expect(fullGuideHtml).toContain("Natural Questions");
     expect(fullGuideHtml).toContain("Top-20 accuracy 78.4 vs 59.1 BM25 on NQ");
     expect(fullGuideHtml).toContain("p. 5");
+    expect(fullGuideHtml).toContain('aria-label="Open page 5 in PDF"');
     expect(fullGuideHtml).toContain("Requires large in-batch negatives");
 
     // Empty fields render cleanly without crashing or showing blank section headings

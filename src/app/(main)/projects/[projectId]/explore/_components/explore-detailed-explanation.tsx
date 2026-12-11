@@ -153,12 +153,13 @@ function MethodStepItem({
 }
 
 /**
- * Collapsible `"Giải thích chi tiết"` block rendered below an answer's short explanation lead:
+ * Collapsible `"Detailed explanation"` block rendered below an answer's short explanation lead:
  * - Absent fields -> renders nothing (defensive until backend lands)
- * - `pending` -> `"Đang viết giải thích…"` with the existing `WorkingNode` loader
- * - `failed` -> quiet muted note + `"Thử lại"` action (hidden on 404 or read-only)
- * - `ready` -> five titled collapsible sections (`Kết quả` and `Ý nghĩa` open by default) +
- *   small `"Viết lại giải thích"` action
+ * - `pending` -> `"Writing detailed explanation…"` with the existing `WorkingNode` loader
+ * - `failed` -> quiet muted note + `"Retry"` action (hidden on 404 or read-only)
+ * - `ready` -> five titled collapsible sections (`Result` and `What it means` open by default) +
+ *   small `"Rewrite explanation"` action
+ * - Defaults to `variant="flat"` (hairline section dividers, no outer card box) to avoid nested card clutter.
  */
 export function DetailedExplanationBlock({
   step,
@@ -167,6 +168,7 @@ export function DetailedExplanationBlock({
   forcePending = false,
   requesting = false,
   locale = DEFAULT_EXPLANATION_LOCALE,
+  variant = "flat",
   initialOpenSections,
   onExplain,
   onOpenCodeLines,
@@ -177,6 +179,7 @@ export function DetailedExplanationBlock({
   forcePending?: boolean;
   requesting?: boolean;
   locale?: ExplanationLocale;
+  variant?: "flat" | "card";
   initialOpenSections?: Partial<Record<ExplanationSectionKey, boolean>>;
   onExplain?: () => void;
   onOpenCodeLines?: (range: [number, number]) => void;
@@ -196,16 +199,26 @@ export function DetailedExplanationBlock({
   }
 
   const showExplainAction = Boolean(canExplain && explainAvailable && onExplain);
+  const isCard = variant === "card";
 
   return (
     <section
       aria-label={copy.blockTitle}
-      className="flex min-w-0 flex-col overflow-hidden rounded-xl bg-card/70 ring-1 ring-border"
+      data-explanation-variant={variant}
+      className={cn(
+        "flex min-w-0 flex-col",
+        isCard ? "overflow-hidden rounded-xl bg-muted/20 ring-1 ring-border/75" : "border-border/75 border-t pt-3.5",
+      )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b bg-muted/25 px-3 py-2">
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-x-2 gap-y-1",
+          isCard ? "border-border/60 border-b bg-muted/30 px-3 py-2" : "pb-2",
+        )}
+      >
         <div className="flex min-w-0 items-center gap-1.5">
-          <BookOpen className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <h4 className="truncate font-medium text-foreground text-xs">{copy.blockTitle}</h4>
+          <BookOpen className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+          <h4 className="truncate font-semibold text-foreground text-xs tracking-tight">{copy.blockTitle}</h4>
         </div>
 
         {viewState.kind === "ready" && showExplainAction && (
@@ -217,20 +230,23 @@ export function DetailedExplanationBlock({
             onClick={onExplain}
             className="h-6 gap-1 whitespace-nowrap px-2 text-[11px] text-muted-foreground hover:text-foreground"
           >
-            <RefreshCw data-icon="inline-start" className={cn("size-3", requesting && "animate-spin")} />
+            <RefreshCw
+              data-icon="inline-start"
+              className={cn("size-3", requesting && "animate-spin motion-reduce:animate-none")}
+            />
             <span>{requesting ? copy.rewritingAction : copy.rewriteAction}</span>
           </Button>
         )}
       </div>
 
       {viewState.kind === "pending" && (
-        <div className="p-3" aria-live="polite">
+        <div className={cn(isCard ? "p-3" : "py-2")} aria-live="polite">
           <WorkingNode statusLabel={copy.pendingLabel} />
         </div>
       )}
 
       {viewState.kind === "failed" && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+        <div className={cn("flex flex-wrap items-center justify-between gap-2", isCard ? "px-3 py-2.5" : "py-2")}>
           <p className="min-w-0 flex-1 text-muted-foreground text-xs leading-relaxed">{copy.failedNote}</p>
           {showExplainAction && (
             <Button
@@ -241,7 +257,10 @@ export function DetailedExplanationBlock({
               onClick={onExplain}
               className="h-7 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs"
             >
-              <RotateCcw data-icon="inline-start" className={cn("size-3", requesting && "animate-spin")} />
+              <RotateCcw
+                data-icon="inline-start"
+                className={cn("size-3", requesting && "animate-spin motion-reduce:animate-none")}
+              />
               <span>{copy.retryAction}</span>
             </Button>
           )}
@@ -249,7 +268,7 @@ export function DetailedExplanationBlock({
       )}
 
       {viewState.kind === "ready" && (
-        <div className="divide-y divide-border/70">
+        <div className="divide-y divide-border/60">
           {viewState.sections.map((sectionKey) => {
             const isOpen = openSections[sectionKey];
             const sectionTitle = copy.sections[sectionKey];
@@ -279,15 +298,16 @@ export function DetailedExplanationBlock({
                     type="button"
                     data-explanation-section={sectionKey}
                     className={cn(
-                      "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-muted/35",
+                      "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md py-2 text-left transition-colors hover:bg-muted/40",
+                      isCard ? "px-3" : "px-1.5",
                       FOCUS,
                     )}
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
                       <ChevronRight
                         className={cn(
-                          "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                          isOpen && "rotate-90",
+                          "size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+                          isOpen && "rotate-90 text-foreground",
                         )}
                         aria-hidden="true"
                       />
@@ -301,10 +321,10 @@ export function DetailedExplanationBlock({
                   </button>
                 </CollapsibleTrigger>
 
-                <CollapsibleContent className="px-3 pt-0.5 pb-3">
+                <CollapsibleContent className={cn("pt-0.5 pb-3", isCard ? "px-3" : "px-1.5")}>
                   {sectionKey === "result" && (
                     <div className="pl-5">
-                      <ExploreMarkdown text={viewState.detail.result} className="text-[13px]" />
+                      <ExploreMarkdown text={viewState.detail.result} className="text-[13px] text-foreground/95" />
                     </div>
                   )}
 
@@ -327,25 +347,28 @@ export function DetailedExplanationBlock({
 
                   {sectionKey === "why" && (
                     <div className="pl-5">
-                      <ExploreMarkdown text={viewState.detail.why} className="text-[13px]" />
+                      <ExploreMarkdown text={viewState.detail.why} className="text-[13px] text-foreground/95" />
                     </div>
                   )}
 
                   {sectionKey === "meaning" && (
                     <div className="pl-5">
-                      <ExploreMarkdown text={viewState.detail.meaning} className="text-[13px]" />
+                      <ExploreMarkdown text={viewState.detail.meaning} className="text-[13px] text-foreground/95" />
                     </div>
                   )}
 
                   {sectionKey === "caveats" && (
-                    <ul className="flex flex-col gap-1.5 pl-5">
+                    <ul className="flex flex-col gap-2 pl-5">
                       {caveats.map((caveat, index) => (
                         <li
                           // biome-ignore lint/suspicious/noArrayIndexKey: ordered caveats from explanation_detail
                           key={index}
-                          className="flex min-w-0 items-start gap-2 rounded-lg bg-muted/45 px-2.5 py-2 text-muted-foreground text-xs leading-relaxed ring-1 ring-border/70"
+                          className="flex min-w-0 items-start gap-2 border-amber-500/40 border-l-2 pl-2.5 text-foreground/85 text-xs leading-relaxed"
                         >
-                          <Info className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/80" aria-hidden="true" />
+                          <Info
+                            className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                            aria-hidden="true"
+                          />
                           <ExploreInlineMarkdown text={caveat} className="wrap-break-word min-w-0 flex-1" />
                         </li>
                       ))}
