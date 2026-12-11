@@ -88,11 +88,13 @@ function CitationChip({
   const authorsLabel = formatCitationAuthors(citation.authors);
   const ariaLabel = `Citation ${citation.n}: ${paperTitle}${pageLabel ? `, ${pageLabel}` : ""}`;
 
-  let chipTone = "bg-muted/85 text-foreground/80 hover:bg-primary/15 hover:text-primary";
+  let chipTone =
+    "bg-violet-500/12 text-violet-800 hover:bg-violet-500/20 dark:bg-violet-500/18 dark:text-violet-200 dark:hover:bg-violet-500/28";
   if (active) {
-    chipTone = "bg-primary text-primary-foreground shadow-2xs";
+    chipTone = "bg-violet-600 text-white shadow-2xs dark:bg-violet-500 dark:text-white";
   } else if (highlighted) {
-    chipTone = "bg-primary/18 text-primary ring-1 ring-primary/35";
+    chipTone =
+      "bg-violet-500/22 text-violet-900 ring-1 ring-violet-500/40 dark:bg-violet-500/28 dark:text-violet-100 dark:ring-violet-400/45";
   }
 
   return (
@@ -649,8 +651,12 @@ export function ExplorePaperAnswer({
   const headerMeta = (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
-        <Badge variant="secondary" data-answered-from="papers" className="h-5 gap-1 px-1.5 font-medium text-[10.5px]">
-          <FileText className="size-3 shrink-0" aria-hidden="true" />
+        <Badge
+          variant="secondary"
+          data-answered-from="papers"
+          className="h-5 gap-1 border border-violet-500/25 bg-violet-500/10 px-1.5 font-medium text-[10.5px] text-violet-800 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200"
+        >
+          <FileText className="size-3 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
           Papers
         </Badge>
         {progressItems.length > 0 ? (

@@ -35,7 +35,27 @@ export interface PaperPositionedBbox {
 export type PaperCitationSupport = "strong" | "weak";
 export type ExploreAnsweredFrom = "data" | "papers";
 
-function normalizeSinglePositionedBbox(raw: unknown): PaperPositionedBbox | null {
+function toNullableNumber(raw: unknown): unknown {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : raw;
+  }
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : raw;
+  }
+  return raw;
+}
+
+const nullableFiniteNumberSchema = z.preprocess(toNullableNumber, z.number().finite().nullable());
+const nullableIntSchema = z.preprocess(toNullableNumber, z.number().int().nullable());
+const nullableNonNegativeIntSchema = z.preprocess(toNullableNumber, z.number().int().nonnegative().nullable());
+const nullablePositiveIntSchema = z.preprocess(toNullableNumber, z.number().int().positive().nullable());
+const nullablePositiveNumberSchema = z.preprocess(toNullableNumber, z.number().positive().nullable());
+
+export function normalizeSinglePositionedBbox(raw: unknown): PaperPositionedBbox | null {
   if (raw === null || raw === undefined) return null;
 
   if (Array.isArray(raw)) {
@@ -56,12 +76,19 @@ function normalizeSinglePositionedBbox(raw: unknown): PaperPositionedBbox | null
 
   if (typeof raw === "object") {
     const obj = raw as Record<string, unknown>;
+    if ("rect" in obj && Array.isArray(obj.rect)) {
+      const inner = normalizeSinglePositionedBbox(obj.rect);
+      if (!inner) return null;
+      const rawPage = obj.page === null || obj.page === undefined ? Number.NaN : Number(obj.page);
+      const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.trunc(rawPage) : inner.page;
+      return { page, rect: inner.rect };
+    }
     const x0 = Number(obj.x0 ?? obj.left);
     const y0 = Number(obj.y0 ?? obj.top);
     const x1 = Number(obj.x1 ?? obj.right);
     const y1 = Number(obj.y1 ?? obj.bottom);
     if ([x0, y0, x1, y1].every((n) => Number.isFinite(n))) {
-      const rawPage = Number(obj.page);
+      const rawPage = obj.page === null || obj.page === undefined ? Number.NaN : Number(obj.page);
       const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.trunc(rawPage) : null;
       return { page, rect: [x0, y0, x1, y1] };
     }
@@ -70,7 +97,7 @@ function normalizeSinglePositionedBbox(raw: unknown): PaperPositionedBbox | null
   return null;
 }
 
-function normalizeBboxInput(raw: unknown): PaperBbox | null {
+export function normalizeBboxInput(raw: unknown): PaperBbox | null {
   if (raw === null || raw === undefined) return null;
   if (Array.isArray(raw) && raw.length > 0 && (Array.isArray(raw[0]) || typeof raw[0] === "object")) {
     return normalizeSinglePositionedBbox(raw[0])?.rect ?? null;
@@ -78,7 +105,7 @@ function normalizeBboxInput(raw: unknown): PaperBbox | null {
   return normalizeSinglePositionedBbox(raw)?.rect ?? null;
 }
 
-function normalizePositionedBboxesInput(raw: unknown): PaperPositionedBbox[] {
+export function normalizePositionedBboxesInput(raw: unknown): PaperPositionedBbox[] {
   if (raw === null || raw === undefined) return [];
   if (Array.isArray(raw)) {
     const single = normalizeSinglePositionedBbox(raw);
@@ -120,7 +147,7 @@ export const paperProfilePreviewSchema = z
   .object({
     title: z.string().nullable().optional().default(null),
     authors: z.array(z.string()).optional().default([]),
-    year: z.coerce.number().int().nullable().optional().default(null),
+    year: nullableIntSchema.optional().default(null),
     field: z.string().nullable().optional().default(null),
     topics: z.array(z.string()).optional().default([]),
     paper_type: z.string().nullable().optional().default(null),
@@ -141,7 +168,7 @@ export interface PaperProfilePreview {
 export const paperProfileKeyFindingSchema = z
   .object({
     text: z.string(),
-    page: z.coerce.number().int().positive().nullable().optional().default(null),
+    page: nullablePositiveIntSchema.optional().default(null),
     chunk_id: z.string().nullable().optional().default(null),
   })
   .passthrough();
@@ -170,7 +197,7 @@ export const paperProfileSchema = z
   .object({
     title: z.string().nullable().optional().default(null),
     authors: z.array(z.string()).optional().default([]),
-    year: z.coerce.number().int().nullable().optional().default(null),
+    year: nullableIntSchema.optional().default(null),
     field: z.string().nullable().optional().default(null),
     topics: z.array(z.string()).optional().default([]),
     paper_type: z.string().nullable().optional().default(null),
@@ -257,10 +284,10 @@ export const paperIndexItemSchema = z
     ragflow_dataset_id: z.string().nullable().optional().default(null),
     ragflow_document_id: z.string().nullable().optional().default(null),
     status: paperIndexStatusSchema.optional().default("queued"),
-    progress: z.coerce.number().nullable().optional().default(null),
+    progress: nullableFiniteNumberSchema.optional().default(null),
     error: z.string().nullable().optional().default(null),
     profile_error: z.string().nullable().optional().default(null),
-    chunk_count: z.coerce.number().int().nonnegative().nullable().optional().default(null),
+    chunk_count: nullableNonNegativeIntSchema.optional().default(null),
     profile_preview: paperProfilePreviewSchema.nullable().optional().default(null),
     profile: paperProfilePreviewSchema.nullable().optional(),
     classification: z.unknown().optional(),
@@ -314,14 +341,18 @@ export const paperCitationSchema = z
     filename: z.string().nullable().optional().default(null),
     title: z.string().nullable().optional().default(null),
     paper: z.string().nullable().optional().default(null),
-    page: z.coerce.number().int().positive().nullable().optional().default(null),
+    page: nullablePositiveIntSchema.optional().default(null),
     bbox: paperBboxSchema.optional().default(null),
     bboxes: paperPositionedBboxesSchema.optional().default([]),
-    page_width: z.coerce.number().positive().nullable().optional().default(null),
-    page_height: z.coerce.number().positive().nullable().optional().default(null),
-    quote: z.string().optional().default(""),
+    page_width: nullablePositiveNumberSchema.optional().default(null),
+    page_height: nullablePositiveNumberSchema.optional().default(null),
+    quote: z
+      .string()
+      .nullable()
+      .optional()
+      .transform((v) => v ?? ""),
     chunk_id: z.string().nullable().optional().default(null),
-    score: z.coerce.number().nullable().optional().default(null),
+    score: nullableFiniteNumberSchema.optional().default(null),
     support: z.enum(["strong", "weak"]).nullable().optional().default(null),
     section_heading: z.string().nullable().optional().default(null),
     authors: z
@@ -421,7 +452,7 @@ export const paperEvidenceSchema = z
     n: z.coerce.number().int().positive(),
     project_file_id: z.string(),
     sha256: z.string().nullable().optional().default(null),
-    page: z.coerce.number().int().positive().nullable().optional().default(null),
+    page: nullablePositiveIntSchema.optional().default(null),
     bbox: paperBboxSchema.optional().default(null),
     bboxes: paperBboxesSchema.optional().default([]),
     quote: z.string().optional().default(""),

@@ -13,10 +13,8 @@ import {
   History,
   Lock,
   Package,
-  Plug,
   Plus,
   Table2,
-  Upload,
   X,
 } from "lucide-react";
 
@@ -387,142 +385,106 @@ export function ExploreEntryView({
               </section>
             )}
 
-            {/* Simplified assistant-ui welcome suggestions + quiet inline utility row when no source is checked yet */}
+            {/* Calm, compact starter shortcuts + non-empty recent sessions when no source is selected yet */}
             {!hasLoadedSources && (
-              <div className="flex w-full flex-col items-center gap-3.5">
-                <div className="grid w-full @md:grid-cols-2 grid-cols-1 gap-2">
+              <div className="flex w-full flex-col items-center gap-4">
+                <div className="flex w-full flex-wrap items-center justify-center gap-1.5">
                   <button
                     type="button"
                     onClick={onShowDatasets}
                     className={cn(
-                      "flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-border/65 bg-muted/20 px-3.5 py-3 text-left transition-[background-color,border-color,transform] duration-150 ease-out hover:border-border hover:bg-muted/50 active:scale-[0.995] motion-reduce:transform-none",
+                      "inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-border/80 bg-background px-3 font-normal text-foreground/85 text-xs transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-foreground/25 hover:bg-secondary/70 hover:text-foreground active:scale-[0.99] motion-reduce:transform-none dark:border-border/70 dark:bg-card/60 dark:hover:bg-muted/60",
                       FOCUS,
                     )}
                   >
-                    <Database className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="font-medium text-foreground text-xs leading-snug">
-                        Show me the datasets in this project
-                      </span>
-                      <span className="text-[11.5px] text-muted-foreground leading-snug">
-                        Inspect available tables and pick what to analyze
-                      </span>
-                    </span>
+                    <Database className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span>Show me the datasets in this project</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={onCompareDatasets}
                     className={cn(
-                      "flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-border/65 bg-muted/20 px-3.5 py-3 text-left transition-[background-color,border-color,transform] duration-150 ease-out hover:border-border hover:bg-muted/50 active:scale-[0.995] motion-reduce:transform-none",
+                      "inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-border/80 bg-background px-3 font-normal text-foreground/85 text-xs transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-foreground/25 hover:bg-secondary/70 hover:text-foreground active:scale-[0.99] motion-reduce:transform-none dark:border-border/70 dark:bg-card/60 dark:hover:bg-muted/60",
                       FOCUS,
                     )}
                   >
-                    <Table2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="font-medium text-foreground text-xs leading-snug">
-                        Compare two datasets side by side
-                      </span>
-                      <span className="text-[11.5px] text-muted-foreground leading-snug">
-                        Load multiple tables and explore shared patterns
-                      </span>
-                    </span>
+                    <Table2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span>Compare two datasets side by side</span>
                   </button>
-                </div>
 
-                <div className="flex w-full flex-wrap items-center justify-center gap-x-1 gap-y-1">
-                  {canAsk && onUploadFile && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      onClick={onUploadFile}
-                      className="h-7 whitespace-nowrap rounded-lg px-2.5 font-normal text-muted-foreground text-xs hover:text-foreground"
-                    >
-                      <Upload data-icon="inline-start" />
-                      Upload a file
-                    </Button>
-                  )}
-                  {canAsk && onImportFromConnection && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      onClick={onImportFromConnection}
-                      className="h-7 whitespace-nowrap rounded-lg px-2.5 font-normal text-muted-foreground text-xs hover:text-foreground"
-                    >
-                      <Plug data-icon="inline-start" />
-                      Import from a connection
-                    </Button>
-                  )}
                   <Button
                     type="button"
                     variant="ghost"
                     size="xs"
                     onClick={onWhatCanIAsk}
-                    className="h-7 whitespace-nowrap rounded-lg px-2.5 font-normal text-muted-foreground text-xs hover:text-foreground"
+                    className="h-8 whitespace-nowrap rounded-full px-2.5 font-normal text-muted-foreground text-xs hover:bg-secondary/70 hover:text-foreground"
                   >
                     <HelpCircle data-icon="inline-start" />
                     What can I ask?
                   </Button>
                 </div>
 
-                {recentSessions.length > 0 && onSelectSession && (
-                  <section
-                    aria-label="Recent sessions"
-                    data-recent-sessions="true"
-                    className="mt-1 flex w-full flex-col gap-1.5 border-border/55 border-t pt-4"
-                  >
-                    <div className="flex items-center justify-between gap-2 px-1">
-                      <span className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
-                        <History className="size-3.5 shrink-0" aria-hidden="true" />
-                        <span>Recent sessions</span>
-                      </span>
-                      {onOpenHistory && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="xs"
-                          onClick={onOpenHistory}
-                          className="h-6 whitespace-nowrap px-1.5 font-normal text-[11px] text-muted-foreground hover:text-foreground"
-                        >
-                          All history
-                          <ArrowRight data-icon="inline-end" />
-                        </Button>
-                      )}
-                    </div>
-                    <ul className="flex flex-col gap-0.5">
-                      {recentSessions.slice(0, 3).map((session) => {
-                        const datasetNames = sourcesByVersion
-                          ? resolveSessionDatasetNames(session, sourcesByVersion)
-                          : [];
-                        const title = sessionLabel(session, null, datasetNames);
-                        const meta = sessionPopoverMeta(session);
-                        return (
-                          <li key={session.id}>
-                            <button
-                              type="button"
-                              onClick={() => onSelectSession(session.id)}
-                              className={cn(
-                                "group flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted/50",
-                                FOCUS,
-                              )}
-                            >
-                              <span className="min-w-0 truncate text-foreground/90 text-xs group-hover:text-foreground">
-                                {title}
-                              </span>
-                              <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{meta}</span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </section>
-                )}
+                {(() => {
+                  const activeRecent = recentSessions.filter((session) => session.step_count > 0);
+                  if (activeRecent.length === 0 || !onSelectSession) return null;
+                  return (
+                    <section
+                      aria-label="Recent sessions"
+                      data-recent-sessions="true"
+                      className="mt-1 flex w-full flex-col gap-1 border-border/55 border-t pt-3.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 px-1">
+                        <span className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
+                          <History className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span>Recent sessions</span>
+                        </span>
+                        {onOpenHistory && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            onClick={onOpenHistory}
+                            className="h-6 whitespace-nowrap px-1.5 font-normal text-[11px] text-muted-foreground hover:text-foreground"
+                          >
+                            All history
+                            <ArrowRight data-icon="inline-end" />
+                          </Button>
+                        )}
+                      </div>
+                      <ul className="flex flex-col gap-0.5">
+                        {activeRecent.slice(0, 3).map((session) => {
+                          const datasetNames = sourcesByVersion
+                            ? resolveSessionDatasetNames(session, sourcesByVersion)
+                            : [];
+                          const title = sessionLabel(session, null, datasetNames);
+                          const meta = sessionPopoverMeta(session);
+                          return (
+                            <li key={session.id}>
+                              <button
+                                type="button"
+                                onClick={() => onSelectSession(session.id)}
+                                className={cn(
+                                  "group flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-muted/50",
+                                  FOCUS,
+                                )}
+                              >
+                                <span className="min-w-0 truncate text-foreground/90 text-xs group-hover:text-foreground">
+                                  {title}
+                                </span>
+                                <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{meta}</span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  );
+                })()}
               </div>
             )}
 
-            {loadConfirmations.length > 0 && (
+            {loadConfirmations.length > 0 && hasLoadedSources && (
               <div className="flex w-full flex-col items-center gap-1">
                 {loadConfirmations.map((item) => (
                   <div

@@ -126,10 +126,12 @@ import {
   isExploreAccessDenied,
   isSourceUnreadable,
   type PendingExploreStep,
+  removeLoadConfirmation,
   resolveThreadSources,
   sessionLabel,
   stepTitle,
   toggleSourceSelection,
+  upsertLoadConfirmation,
 } from "./explore-model";
 import {
   clampExplorePanelWidth,
@@ -239,6 +241,8 @@ function ExplanationStepPoller({
   return null;
 }
 
+const LOAD_CONFIRMATION_TTL_MS = 4_500;
+
 export function ExploreStudioSkeleton() {
   return (
     <div
@@ -285,7 +289,7 @@ export function ExploreStudio({
   const sourcesQuery = useExploreSourcesQuery(projectId, canReadDatasets);
   const sessionsQuery = useExploreSessionsQuery(projectId, canReadDatasets);
   const papersQuery = useProjectPapersQuery(projectId, canReadDatasets);
-  const projectDocumentsQuery = useProjectDocumentsQuery(projectId, canReadDatasets && sourcesDialogOpen);
+  const projectDocumentsQuery = useProjectDocumentsQuery(projectId, canReadDatasets);
   const confirmDocumentClassificationMutation = useConfirmDocumentClassificationMutation(projectId);
   const requestDocumentClassificationMutation = useRequestDocumentClassificationMutation(projectId);
 
@@ -591,6 +595,43 @@ export function ExploreStudio({
   const [busyVersionId, setBusyVersionId] = useState<string | null>(null);
   const [entryTurns, setEntryTurns] = useState<EntryChatTurn[]>([]);
   const [loadConfirmations, setLoadConfirmations] = useState<ExploreLoadConfirmation[]>([]);
+  const loadConfirmationTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const clearLoadConfirmationTimers = useCallback(() => {
+    for (const timer of loadConfirmationTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    loadConfirmationTimersRef.current.clear();
+  }, []);
+
+  const pushLoadConfirmation = useCallback((id: string, text: string) => {
+    const existingTimer = loadConfirmationTimersRef.current.get(id);
+    if (existingTimer) clearTimeout(existingTimer);
+    setLoadConfirmations((prev) => upsertLoadConfirmation(prev, { id, text }));
+    const timer = setTimeout(() => {
+      loadConfirmationTimersRef.current.delete(id);
+      setLoadConfirmations((prev) => removeLoadConfirmation(prev, id));
+    }, LOAD_CONFIRMATION_TTL_MS);
+    loadConfirmationTimersRef.current.set(id, timer);
+  }, []);
+
+  const dismissLoadConfirmation = useCallback((id: string) => {
+    const existingTimer = loadConfirmationTimersRef.current.get(id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      loadConfirmationTimersRef.current.delete(id);
+    }
+    setLoadConfirmations((prev) => removeLoadConfirmation(prev, id));
+  }, []);
+
+  useEffect(() => clearLoadConfirmationTimers, [clearLoadConfirmationTimers]);
+
+  useEffect(() => {
+    if (activeVersionIds.length === 0 && activePaperFileIds.length === 0 && loadConfirmations.length > 0) {
+      clearLoadConfirmationTimers();
+      setLoadConfirmations([]);
+    }
+  }, [activePaperFileIds.length, activeVersionIds.length, clearLoadConfirmationTimers, loadConfirmations.length]);
   const [ingestJobs, setIngestJobs] = useState<ExploreIngestJob[]>([]);
   const [connectionImportOpen, setConnectionImportOpen] = useState(false);
   const [connectionImportBusy, setConnectionImportBusy] = useState(false);
@@ -1201,8 +1242,8 @@ export function ExploreStudio({
     setSourcesDialogOpen(true);
   }, []);
 
-  const handleToggleSourcesOverlay = useCallback(() => {
-    setSourcesDialogOpen((prev) => !prev);
+  const handleToggleSourcesOverlay = useCallback((mode?: "open" | "toggle") => {
+    setSourcesDialogOpen((prev) => (mode === "open" ? true : !prev));
   }, []);
 
   const handleToggleHistoryTab = useCallback(() => {
@@ -1307,11 +1348,9 @@ export function ExploreStudio({
         setDraftVersionIds([]);
         setEntryTurns([]);
         if (options.confirmation) {
-          turnSeqRef.current += 1;
-          const confirmationText = options.confirmation;
-          setLoadConfirmations((prev) => [...prev, { id: `load-${turnSeqRef.current}`, text: confirmationText }]);
+          pushLoadConfirmation(`ds:${options.versionId}`, options.confirmation);
         }
-        await invalidateExploreCaches(created.id);
+        void queryClient.invalidateQueries({ queryKey: exploreKeys.sessionData(projectId, created.id) });
         return;
       }
 
@@ -1328,11 +1367,11 @@ export function ExploreStudio({
         setEntryTurns([]);
       }
       if (options.confirmation) {
-        turnSeqRef.current += 1;
-        const confirmationText = options.confirmation;
-        setLoadConfirmations((prev) => [...prev, { id: `load-${turnSeqRef.current}`, text: confirmationText }]);
+        pushLoadConfirmation(`ds:${options.versionId}`, options.confirmation);
+      } else {
+        dismissLoadConfirmation(`ds:${options.versionId}`);
       }
-      await invalidateExploreCaches(activeSessionId);
+      void queryClient.invalidateQueries({ queryKey: exploreKeys.sessionData(projectId, activeSessionId) });
     } catch (error) {
       setAskError(
         describeStudioError(error, {
@@ -1400,11 +1439,8 @@ export function ExploreStudio({
         setDraftPaperFileIds([]);
         setEntryTurns([]);
         if (options.confirmation) {
-          turnSeqRef.current += 1;
-          const confirmationText = options.confirmation;
-          setLoadConfirmations((prev) => [...prev, { id: `load-${turnSeqRef.current}`, text: confirmationText }]);
+          pushLoadConfirmation(`paper:${options.paperId}`, options.confirmation);
         }
-        await invalidateExploreCaches(created.id);
         return;
       }
 
@@ -1420,11 +1456,10 @@ export function ExploreStudio({
         setEntryTurns([]);
       }
       if (options.confirmation) {
-        turnSeqRef.current += 1;
-        const confirmationText = options.confirmation;
-        setLoadConfirmations((prev) => [...prev, { id: `load-${turnSeqRef.current}`, text: confirmationText }]);
+        pushLoadConfirmation(`paper:${options.paperId}`, options.confirmation);
+      } else {
+        dismissLoadConfirmation(`paper:${options.paperId}`);
       }
-      await invalidateExploreCaches(activeSessionId);
     } catch (error) {
       if (isPapersDisabledError(error)) {
         setPapersForceDisabled(true);
@@ -2431,9 +2466,20 @@ export function ExploreStudio({
     const runningNow = pending !== null || runningReportStep !== null;
     if (!runningNow || typeof window === "undefined") return;
     const onWindowKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="popover-content"]')) {
+      if (
+        target?.closest(
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-sources-overlay]',
+        )
+      ) {
+        return;
+      }
+      if (
+        document.querySelector(
+          '[data-slot="popover-content"][data-state="open"], [data-sources-overlay], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
+        )
+      ) {
         return;
       }
       if (target?.tagName === "INPUT") return;
@@ -2656,8 +2702,7 @@ export function ExploreStudio({
   const showFollowUps = !isRunning && canAsk && !loadedComposerReason && (followUpStep ? !followHidden : ideasOpen);
 
   const showConversation =
-    hasLoadedSources &&
-    (sessionSteps.length > 0 || pending !== null || stoppedTurn !== null || loadedAskFailure !== null || stepsLoading);
+    sessionSteps.length > 0 || pending !== null || stoppedTurn !== null || loadedAskFailure !== null || stepsLoading;
 
   const currentDatasetNames = useMemo(
     () =>
@@ -3055,7 +3100,7 @@ export function ExploreStudio({
                   followUps={[]}
                   showFollowUps={false}
                   onHideFollowUps={() => undefined}
-                  running={busy && !hasLoadedSources}
+                  running={isRunning}
                   reason={entryComposerReason}
                   error={askError}
                   sources={sources}

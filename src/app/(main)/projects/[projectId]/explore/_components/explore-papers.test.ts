@@ -4,8 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { ExploreSession, ExploreStep } from "@/lib/api/services/fetch-explore";
-import type { PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
+import { type ExploreSession, type ExploreStep, exploreSessionDetailSchema } from "@/lib/api/services/fetch-explore";
+import { type PaperCitation, type PaperIndexItem, paperCitationSchema } from "@/lib/api/services/fetch-papers";
 import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 import { ApiError } from "@/types/api";
 
@@ -1245,5 +1245,164 @@ describe("not_found rendering and Papers tab visibility", () => {
       }),
     );
     expect(entryEmptyHtml).not.toContain('data-recent-sessions="true"');
+  });
+
+  it("parses backend paper_answer citations with nullable page_width/page_height, nullable step fields, and 5-tuple bboxes", () => {
+    const rawDetail = {
+      session: {
+        id: "sess-paper-3",
+        title: "Attention Is All You Need",
+        created_at: "2026-12-11T08:00:00Z",
+        created_by: "user-1",
+        last_activity_at: "2026-12-11T08:05:00Z",
+        dataset_version_ids: [],
+        paper_file_ids: ["file-attn"],
+        step_count: 1,
+      },
+      steps: [
+        {
+          id: "step-attn-1",
+          session_id: "sess-paper-3",
+          parent_step_id: null,
+          kind: "paper_answer",
+          question: "Summarize attention in a table",
+          status: "ok",
+          message: null,
+          code: null,
+          rows: null,
+          rows_hidden: null,
+          row_count: null,
+          columns: null,
+          chart: null,
+          tables: null,
+          part: null,
+          rows_read: null,
+          with_outcome: null,
+          refined_goal: null,
+          df_version: null,
+          progress: null,
+          paper_answer: {
+            answer: "| Mechanism | Detail |\n| --- | --- |\n| Attention | Scaled dot-product [1] |",
+            not_found: false,
+            answered_from: "papers",
+            citations: [
+              {
+                n: 1,
+                project_file_id: "file-attn",
+                filename: "attention-is-all-you-need.pdf",
+                page: 3,
+                bboxes: [[3, 107.64, 702.61, 505.25, 722.07]],
+                page_width: null,
+                page_height: null,
+                quote: "3.2 Attention An attention function can be described as mapping a query...",
+                score: null,
+                support: "strong",
+              },
+            ],
+          },
+          created_at: "2026-12-11T08:05:00Z",
+          created_by: "user-1",
+        },
+      ],
+    };
+
+    const parsed = exploreSessionDetailSchema.safeParse(rawDetail);
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+
+    const step = parsed.data.steps[0] as ExploreStep;
+    const payload = getPaperAnswerPayload(step);
+    expect(payload.citations).toHaveLength(1);
+    const citation = payload.citations[0];
+    expect(citation.page).toBe(3);
+    expect(citation.page_width).toBeNull();
+    expect(citation.page_height).toBeNull();
+    expect(citation.score).toBeNull();
+    expect(citation.positioned_bboxes).toEqual([{ page: 3, rect: [107.64, 702.61, 505.25, 722.07] }]);
+    expect(citation.bboxes).toEqual([[107.64, 702.61, 505.25, 722.07]]);
+
+    // Scales accurately to page 3 (612x792 US Letter) at 100% and 150% zoom
+    const page3Boxes = filterBboxesForPage(getCitationPositionedBboxes(citation), 3, 3);
+    expect(page3Boxes).toEqual([[107.64, 702.61, 505.25, 722.07]]);
+
+    const rects100 = scalePdfBboxes(page3Boxes, {
+      pageWidthPt: 612,
+      pageHeightPt: 792,
+      renderedWidth: 612,
+      renderedHeight: 792,
+    });
+    expect(rects100).toHaveLength(1);
+    expect(rects100[0].leftPct).toBeCloseTo((107.64 / 612) * 100, 2);
+    expect(rects100[0].topPct).toBeCloseTo((702.61 / 792) * 100, 2);
+    expect(rects100[0].widthPct).toBeCloseTo(((505.25 - 107.64) / 612) * 100, 2);
+    expect(rects100[0].heightPct).toBeCloseTo(((722.07 - 702.61) / 792) * 100, 2);
+
+    const rects150 = scalePdfBboxes(page3Boxes, {
+      pageWidthPt: 612,
+      pageHeightPt: 792,
+      renderedWidth: 918,
+      renderedHeight: 1188,
+    });
+    expect(rects150[0].leftPct).toBeCloseTo(rects100[0].leftPct, 4);
+    expect(rects150[0].topPct).toBeCloseTo(rects100[0].topPct, 4);
+    expect(rects150[0].left).toBeCloseTo(rects100[0].left * 1.5, 2);
+    expect(rects150[0].top).toBeCloseTo(rects100[0].top * 1.5, 2);
+  });
+
+  it("defensively normalizes unparsed 5-tuple bboxes, filters multi-page boxes, handles PDF rotation, and never fabricates empty highlights", () => {
+    // Raw unparsed citation with 5-tuples spanning page 3 (two boxes) and page 4 (one box)
+    const rawCitation = {
+      page: 3,
+      bbox: null,
+      bboxes: [
+        [3, 107.64, 702.61, 505.25, 722.07],
+        [3, 107.64, 726.0, 420.0, 744.5],
+        [4, 72.0, 96.0, 540.0, 132.0],
+      ],
+    };
+
+    const positioned = getCitationPositionedBboxes(rawCitation);
+    expect(positioned).toHaveLength(3);
+    expect(filterBboxesForPage(positioned, 3, 3)).toHaveLength(2);
+    expect(filterBboxesForPage(positioned, 4, 3)).toHaveLength(1);
+    expect(filterBboxesForPage(positioned, 2, 3)).toHaveLength(0);
+    expect(getCitationBboxes(rawCitation)).toHaveLength(3);
+
+    // Rotated page uses PDF.js convertToViewportRectangle when provided
+    const rotatedRect = scalePdfBbox([100, 200, 300, 250], {
+      pageWidthPt: 612,
+      pageHeightPt: 792,
+      renderedWidth: 792,
+      renderedHeight: 612,
+      rotation: 90,
+      viewBox: [0, 0, 612, 792],
+      // 90 deg clockwise mapping of [pdfX0, pdfYBottom, pdfX1, pdfYTop] onto 792x612 viewport
+      convertToViewportRectangle: ([x0, yBottom, x1, yTop]) => [792 - yTop, x0, 792 - yBottom, x1],
+    });
+    expect(rotatedRect).not.toBeNull();
+    expect(rotatedRect?.left).toBeCloseTo(200, 2);
+    expect(rotatedRect?.width).toBeCloseTo(50, 2);
+    expect(rotatedRect?.top).toBeCloseTo(100, 2);
+    expect(rotatedRect?.height).toBeCloseTo(200, 2);
+
+    // Citation with no bboxes produces zero highlights (no fabricated overlay)
+    const emptyCitation = paperCitationSchema.parse({
+      n: 2,
+      project_file_id: "file-attn",
+      page: 3,
+      bboxes: [],
+      page_width: null,
+      page_height: null,
+      quote: "Unboxed quote",
+    });
+    expect(getCitationPositionedBboxes(emptyCitation)).toEqual([]);
+    expect(
+      scalePdfBboxes(filterBboxesForPage(getCitationPositionedBboxes(emptyCitation), 3, 3), {
+        pageWidthPt: 612,
+        pageHeightPt: 792,
+        renderedWidth: 612,
+        renderedHeight: 792,
+      }),
+    ).toEqual([]);
   });
 });

@@ -1341,3 +1341,16 @@ export function inferPreviewColumnMark(rows: readonly (readonly string[])[], col
   if (values.every((v) => PREVIEW_ISO_DATE.test(v) && !Number.isNaN(Date.parse(v)))) return "date";
   return "Abc";
 }
+
+const MAX_LOAD_CONFIRMATIONS = 2;
+
+/** Deduplicates a transient load confirmation by key/text so repeated toggles never stack duplicate lines. */
+export function upsertLoadConfirmation<T extends { id: string; text: string }>(prev: readonly T[], next: T): T[] {
+  const filtered = prev.filter((item) => item.id !== next.id && item.text !== next.text);
+  return [...filtered, next].slice(-MAX_LOAD_CONFIRMATIONS);
+}
+
+/** Removes a source's transient load confirmation immediately when the source is deselected. */
+export function removeLoadConfirmation<T extends { id: string; text: string }>(prev: readonly T[], id: string): T[] {
+  return prev.filter((item) => item.id !== id);
+}

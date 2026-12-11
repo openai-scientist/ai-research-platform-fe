@@ -321,10 +321,22 @@ export const exploreStepSchema = z.object({
   status: z.enum(["ok", "error", "running", "cancelled", "unsupported"]),
   message: z.string().nullable().optional().default(null),
   code: z.string().nullable().optional().default(null),
-  rows: z.array(askRowSchema).optional().default([]),
-  rows_hidden: z.boolean().optional(),
+  rows: z
+    .array(askRowSchema)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
+  rows_hidden: z
+    .boolean()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
   row_count: z.number().nullable().optional().default(null),
-  columns: z.array(z.string()).optional().default([]),
+  columns: z
+    .array(z.string())
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
   chart: formulatorChartSchema.optional().default(null),
   explanation: z.string().nullable().optional(),
   explanation_status: exploreExplanationStatusSchema.nullable().optional().default(null),
@@ -334,26 +346,62 @@ export const exploreStepSchema = z.object({
     .nullable()
     .optional()
     .default(null),
-  tables: z.array(exploreStepTableSchema).optional(),
-  part: z.enum(["all", "exploration"]).optional(),
-  rows_read: z.number().optional(),
-  with_outcome: z.boolean().optional(),
+  tables: z
+    .array(exploreStepTableSchema)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  part: z
+    .enum(["all", "exploration"])
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  rows_read: z
+    .number()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  with_outcome: z
+    .boolean()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
   label: z.string().nullable().optional(),
   df_version: z.string().nullable().optional().default(null),
   started_at: z.string().nullable().optional(),
   duration_ms: z.number().nullable().optional(),
   insight: exploreChartInsightSchema.nullable().optional().default(null),
-  progress: z.array(exploreReportProgressSchema).optional().default([]),
+  progress: z
+    .array(exploreReportProgressSchema)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? []),
   report: exploreReportSchema.nullable().optional().default(null),
   /** Optional fields populated on `paper_answer` / routed steps (top-level or nested under `payload` / `paper_answer`). */
   answered_from: z.enum(["data", "papers"]).nullable().optional(),
-  source_file_ids: z.array(z.string()).optional(),
+  source_file_ids: z
+    .array(z.string())
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
   source_hashes: z.record(z.string(), z.string()).nullable().optional(),
-  sources_snapshot: z.array(paperSourceSnapshotEntrySchema).optional(),
+  sources_snapshot: z
+    .array(paperSourceSnapshotEntrySchema)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
   snapshot: z.record(z.string(), z.unknown()).nullable().optional(),
   answer: z.string().nullable().optional(),
-  citations: z.array(paperCitationSchema).optional(),
-  not_found: z.boolean().optional(),
+  citations: z
+    .array(paperCitationSchema)
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
+  not_found: z
+    .boolean()
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
   retrieval: z.record(z.string(), z.unknown()).nullable().optional(),
   payload: paperAnswerPayloadSchema.nullable().optional(),
   paper_answer: paperAnswerPayloadSchema.nullable().optional(),

@@ -13,7 +13,10 @@ import {
 } from "@/lib/api/services/fetch-project-files";
 
 import { ExploreChat } from "../explore/_components/explore-chat";
+import { ExploreEntryView } from "../explore/_components/explore-entry-view";
+import { shouldHistoryWindowEscapeClose } from "../explore/_components/explore-history-panel";
 import { ExploreIngestList } from "../explore/_components/explore-ingest-list";
+import { removeLoadConfirmation, upsertLoadConfirmation } from "../explore/_components/explore-model";
 import { ExploreSourcePicker } from "../explore/_components/explore-source-picker";
 import { ExploreSourcesPanelBody } from "../explore/_components/explore-sources-dialog";
 import {
@@ -514,5 +517,148 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     expect(htmlDatasetsOnly).not.toContain('role="tab"');
     expect(htmlDatasetsOnly).not.toContain("Documents");
     expect(htmlDatasetsOnly).toContain("No sources selected");
+  });
+
+  it("renders selectable rows with accessible role=checkbox and trailing check without visible checkbox boxes", () => {
+    const html = renderToStaticMarkup(
+      createElement(ExploreSourcePicker, {
+        projectId: "proj-1",
+        papersEnabled: true,
+        sources: [
+          {
+            dataset_id: "ds-1",
+            dataset_name: "study",
+            version_id: "ver-1",
+            version_label: "raw v1",
+            rows: 100,
+            columns: 5,
+            source_kind: "raw",
+            readable: true,
+            reason: null,
+            sealed_in: [],
+          },
+        ],
+        sourcesLoading: false,
+        loadedVersionIds: ["ver-1"],
+        papers: [makePaper({ id: "p-1", project_file_id: "f-1", title: "Attention Is All You Need" })],
+        papersLoading: false,
+        loadedPaperFileIds: ["f-1"],
+        canAsk: true,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onLoadPaper: () => undefined,
+        onRemovePaper: () => undefined,
+      }),
+    );
+
+    expect(html).not.toContain('data-slot="checkbox"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('data-selected="true"');
+    expect(html).toContain('aria-label="Select dataset study"');
+    expect(html).toContain('aria-label="Select paper Attention Is All You Need"');
+  });
+
+  it("prevents History panel Escape handler from closing when a topmost overlay such as Sources popover is open", () => {
+    expect(
+      shouldHistoryWindowEscapeClose({
+        key: "Escape",
+        defaultPrevented: false,
+        editing: false,
+        deleting: false,
+        targetTagName: "INPUT",
+        targetInsideOverlay: true,
+        hasOpenOverlay: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldHistoryWindowEscapeClose({
+        key: "Escape",
+        defaultPrevented: false,
+        editing: false,
+        deleting: false,
+        targetTagName: "BODY",
+        targetInsideOverlay: false,
+        hasOpenOverlay: true,
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldHistoryWindowEscapeClose({
+        key: "Escape",
+        defaultPrevented: false,
+        editing: false,
+        deleting: false,
+        targetTagName: "BODY",
+        targetInsideOverlay: false,
+        hasOpenOverlay: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("deduplicates and cleans up transient load confirmations and filters empty sessions from start screen", () => {
+    const first = upsertLoadConfirmation([], { id: "ds:v1", text: "Loaded bank-full · 45,211 rows · 17 cols" });
+    const deduped = upsertLoadConfirmation(first, { id: "ds:v1", text: "Loaded bank-full · 45,211 rows · 17 cols" });
+    expect(deduped).toHaveLength(1);
+
+    const removed = removeLoadConfirmation(deduped, "ds:v1");
+    expect(removed).toHaveLength(0);
+
+    const entryHtml = renderToStaticMarkup(
+      createElement(ExploreEntryView, {
+        projectId: "proj-1",
+        sources: [],
+        resolvedSources: [],
+        sourcesLoading: false,
+        sourcesError: null,
+        loadedVersionIds: [],
+        columnsByVersion: new Map(),
+        turns: [],
+        loadConfirmations: [{ id: "ds:v1", text: "Loaded bank-full · 45,211 rows · 17 cols" }],
+        recentSessions: [
+          {
+            id: "s-empty",
+            title: "New analysis",
+            dataset_version_ids: [],
+            paper_file_ids: [],
+            step_count: 0,
+            created_by: "user-1",
+            created_at: "2026-12-11T00:00:00Z",
+            last_activity_at: "2026-12-11T00:00:00Z",
+          },
+          {
+            id: "s-real",
+            title: "How many rows are in each learner_id",
+            dataset_version_ids: ["v1"],
+            paper_file_ids: [],
+            step_count: 2,
+            created_by: "user-1",
+            created_at: "2026-12-10T00:00:00Z",
+            last_activity_at: "2026-12-10T00:00:00Z",
+          },
+        ],
+        starterQuestions: [],
+        canAsk: true,
+        busyVersionId: null,
+        busy: false,
+        onErrorAction: () => undefined,
+        onShowDatasets: () => undefined,
+        onCompareDatasets: () => undefined,
+        onWhatCanIAsk: () => undefined,
+        onAskStarter: () => undefined,
+        onOpenDataTab: () => undefined,
+        onOpenSourcesTab: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onSelectSession: () => undefined,
+        composer: createElement("div", null, "composer"),
+      }),
+    );
+
+    // Stale loaded notices hidden when no sources are selected; empty 0-question sessions filtered out
+    expect(entryHtml).not.toContain("Loaded bank-full");
+    expect(entryHtml).not.toContain("0 questions");
+    expect(entryHtml).toContain("How many rows are in each learner_id");
+    expect(entryHtml).toContain("Show me the datasets in this project");
   });
 });

@@ -1,14 +1,17 @@
 import type { ExploreStep } from "@/lib/api/services/fetch-explore";
-import type {
-  ExploreAnsweredFrom,
-  ExploreAskScope,
-  PaperAnswerPayload,
-  PaperBbox,
-  PaperCitation,
-  PaperCitationSupport,
-  PaperIndexItem,
-  PaperPositionedBbox,
-  PaperSourceSnapshotEntry,
+import {
+  type ExploreAnsweredFrom,
+  type ExploreAskScope,
+  normalizeBboxInput,
+  normalizePositionedBboxesInput,
+  normalizeSinglePositionedBbox,
+  type PaperAnswerPayload,
+  type PaperBbox,
+  type PaperCitation,
+  type PaperCitationSupport,
+  type PaperIndexItem,
+  type PaperPositionedBbox,
+  type PaperSourceSnapshotEntry,
 } from "@/lib/api/services/fetch-papers";
 import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 import { ApiError } from "@/types/api";
@@ -55,6 +58,12 @@ export interface PdfViewportMetrics {
   renderedWidth: number;
   /** Rendered canvas/page height in CSS pixels. */
   renderedHeight: number;
+  /** Optional PDF page rotation in degrees (0, 90, 180, 270) from PDF.js. */
+  rotation?: number;
+  /** Optional unrotated PDF MediaBox/CropBox `[x0, y0, x1, y1]` from `page.view`. */
+  viewBox?: [number, number, number, number];
+  /** Optional PDF.js `PageViewport.convertToViewportRectangle` bound to the current scale & rotation. */
+  convertToViewportRectangle?: (pdfRect: [number, number, number, number]) => number[];
 }
 
 export interface ScaledPdfHighlightRect {
@@ -561,27 +570,57 @@ export function parseCitationTokens(
   return segments;
 }
 
-/** Returns all `[x0, y0, x1, y1]` boxes for a citation, preferring `bboxes` over legacy single `bbox`. */
-export function getCitationBboxes(citation: Pick<PaperCitation, "bbox" | "bboxes"> | null | undefined): PaperBbox[] {
+/** Returns all normalized `[x0, y0, x1, y1]` boxes for a citation, supporting 4-tuple, raw 5-tuple, and legacy `bbox`. */
+export function getCitationBboxes(
+  citation: { bbox?: unknown; bboxes?: unknown; positioned_bboxes?: unknown } | null | undefined,
+): PaperBbox[] {
   if (!citation) return [];
-  if (Array.isArray(citation.bboxes) && citation.bboxes.length > 0) {
-    return citation.bboxes;
-  }
-  return citation.bbox ? [citation.bbox] : [];
+  const positioned = getCitationPositionedBboxes({
+    page: null,
+    bbox: citation.bbox,
+    bboxes: citation.bboxes,
+    positioned_bboxes: citation.positioned_bboxes,
+  });
+  return positioned.map((entry) => entry.rect);
 }
 
-/** Returns page-tagged bboxes for a citation so the PDF viewer can filter highlights by `currentPage`. */
+/**
+ * Returns page-tagged 4-tuple bboxes for a citation so the PDF viewer can filter highlights by `currentPage`.
+ * Defensively normalizes raw backend 5-tuples `[page, x0, y0, x1, y1]`, 4-tuples `[x0, y0, x1, y1]`,
+ * and `{ page, rect }` / `{ page, x0, y0, x1, y1 }` entries even when a step bypassed Zod parsing.
+ */
 export function getCitationPositionedBboxes(
-  citation: Pick<PaperCitation, "page" | "bbox" | "bboxes" | "positioned_bboxes"> | null | undefined,
+  citation: { page?: number | null; bbox?: unknown; bboxes?: unknown; positioned_bboxes?: unknown } | null | undefined,
 ): PaperPositionedBbox[] {
   if (!citation) return [];
-  if (Array.isArray(citation.positioned_bboxes) && citation.positioned_bboxes.length > 0) {
-    return citation.positioned_bboxes.map((entry) => ({
-      page: entry.page ?? citation.page,
+  const fallbackPage =
+    typeof citation.page === "number" && Number.isFinite(citation.page) && citation.page >= 1
+      ? Math.trunc(citation.page)
+      : null;
+
+  const fromPositioned = normalizePositionedBboxesInput(citation.positioned_bboxes);
+  if (fromPositioned.length > 0) {
+    return fromPositioned.map((entry) => ({
+      page: entry.page ?? fallbackPage,
       rect: entry.rect,
     }));
   }
-  return getCitationBboxes(citation).map((rect) => ({ page: citation.page, rect }));
+
+  const fromBboxes = normalizePositionedBboxesInput(citation.bboxes);
+  if (fromBboxes.length > 0) {
+    return fromBboxes.map((entry) => ({
+      page: entry.page ?? fallbackPage,
+      rect: entry.rect,
+    }));
+  }
+
+  const single = normalizeSinglePositionedBbox(citation.bbox);
+  if (single) {
+    return [{ page: single.page ?? fallbackPage, rect: single.rect }];
+  }
+
+  const legacyRect = normalizeBboxInput(citation.bbox);
+  return legacyRect ? [{ page: fallbackPage, rect: legacyRect }] : [];
 }
 
 /** Filters page-tagged bboxes for a given 1-based PDF page (falling back to `fallbackPage` when page is null). */
@@ -592,9 +631,11 @@ export function filterBboxesForPage(
 ): PaperBbox[] {
   const out: PaperBbox[] = [];
   for (const entry of positioned) {
-    const boxPage = entry.page ?? fallbackPage;
+    const normalized = normalizeSinglePositionedBbox(entry);
+    if (!normalized) continue;
+    const boxPage = normalized.page ?? fallbackPage;
     if (boxPage === currentPage) {
-      out.push(entry.rect);
+      out.push(normalized.rect);
     }
   }
   return out;
@@ -603,13 +644,23 @@ export function filterBboxesForPage(
 /**
  * Scales a `[x0, y0, x1, y1]` bounding box in PDF points (top-left origin)
  * onto the rendered PDF page viewport in CSS pixels and percentages.
+ * Uses the PDF.js viewport transform when available for rotated pages or non-zero MediaBox origins.
  */
 export function scalePdfBbox(
-  bbox: PaperBbox | null | undefined,
+  bbox: PaperBbox | readonly number[] | null | undefined,
   viewport: PdfViewportMetrics,
 ): ScaledPdfHighlightRect | null {
-  if (bbox?.length !== 4) return null;
-  const { pageWidthPt, pageHeightPt, renderedWidth, renderedHeight } = viewport;
+  const normalized = normalizeSinglePositionedBbox(bbox);
+  if (!normalized) return null;
+  const {
+    pageWidthPt,
+    pageHeightPt,
+    renderedWidth,
+    renderedHeight,
+    rotation = 0,
+    viewBox,
+    convertToViewportRectangle,
+  } = viewport;
   if (
     !Number.isFinite(pageWidthPt) ||
     !Number.isFinite(pageHeightPt) ||
@@ -623,8 +674,47 @@ export function scalePdfBbox(
     return null;
   }
 
-  const [rawX0, rawY0, rawX1, rawY1] = bbox;
+  const [rawX0, rawY0, rawX1, rawY1] = normalized.rect;
   if (![rawX0, rawY0, rawX1, rawY1].every((v) => Number.isFinite(v))) return null;
+
+  const normalizedRotation = ((rotation % 360) + 360) % 360;
+  if (convertToViewportRectangle && viewBox && viewBox.length === 4) {
+    const [vx0, vy0, vx1, vy1] = viewBox;
+    const rawPageW = Math.abs(vx1 - vx0);
+    const rawPageH = Math.abs(vy1 - vy0);
+    const matchesUnrotatedMediaBox =
+      normalizedRotation === 0 || (Math.abs(pageWidthPt - rawPageW) <= 2 && Math.abs(pageHeightPt - rawPageH) <= 2);
+
+    if (matchesUnrotatedMediaBox && rawPageW > 0 && rawPageH > 0) {
+      // Top-left PDF points -> PDF user-space (bottom-left origin relative to viewBox)
+      const scalePtX = rawPageW / pageWidthPt;
+      const scalePtY = rawPageH / pageHeightPt;
+      const pdfX0 = vx0 + Math.min(rawX0, rawX1) * scalePtX;
+      const pdfX1 = vx0 + Math.max(rawX0, rawX1) * scalePtX;
+      const pdfYTop = vy1 - Math.min(rawY0, rawY1) * scalePtY;
+      const pdfYBottom = vy1 - Math.max(rawY0, rawY1) * scalePtY;
+      const transformed = convertToViewportRectangle([pdfX0, pdfYBottom, pdfX1, pdfYTop]);
+      if (transformed.length === 4 && transformed.every((n) => Number.isFinite(n))) {
+        const left = Math.max(0, Math.min(renderedWidth, Math.min(transformed[0], transformed[2])));
+        const right = Math.max(0, Math.min(renderedWidth, Math.max(transformed[0], transformed[2])));
+        const top = Math.max(0, Math.min(renderedHeight, Math.min(transformed[1], transformed[3])));
+        const bottom = Math.max(0, Math.min(renderedHeight, Math.max(transformed[1], transformed[3])));
+        const width = right - left;
+        const height = bottom - top;
+        if (width <= 0 || height <= 0) return null;
+        return {
+          left,
+          top,
+          width,
+          height,
+          leftPct: (left / renderedWidth) * 100,
+          topPct: (top / renderedHeight) * 100,
+          widthPct: (width / renderedWidth) * 100,
+          heightPct: (height / renderedHeight) * 100,
+        };
+      }
+    }
+  }
 
   const minX = Math.max(0, Math.min(pageWidthPt, Math.min(rawX0, rawX1)));
   const maxX = Math.max(0, Math.min(pageWidthPt, Math.max(rawX0, rawX1)));

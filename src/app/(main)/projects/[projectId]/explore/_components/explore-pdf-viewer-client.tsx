@@ -15,6 +15,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { Document, Page, pdfjs } from "react-pdf";
+import type { PageCallback } from "react-pdf/dist/shared/types.js";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -27,7 +28,7 @@ import { getProjectFileContentUrl } from "@/lib/api/services/fetch-papers";
 import {
   type ActivePaperCitationTarget,
   filterBboxesForPage,
-  getCitationBboxes,
+  getCitationPositionedBboxes,
   type PdfViewportMetrics,
   scalePdfBboxes,
 } from "./explore-papers";
@@ -44,6 +45,11 @@ const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 0.25;
 const DEFAULT_CONTAINER_WIDTH = 480;
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
+
+interface LoadedPdfPageMetrics extends PdfViewportMetrics {
+  /** Identifies `${projectFileId}:${pageNumber}` so metrics stay valid across re-renders on the same page. */
+  pageKey: string;
+}
 
 export interface ExplorePdfViewerProps {
   projectId: string;
@@ -62,25 +68,35 @@ export function ExplorePdfViewerClient({
 }: ExplorePdfViewerProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
+  const lastScrolledKeyRef = useRef<string | null>(null);
 
   const [containerWidth, setContainerWidth] = useState<number>(DEFAULT_CONTAINER_WIDTH);
   const [numPages, setNumPages] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(target?.page ?? 1);
   const [pageInput, setPageInput] = useState<string>(String(target?.page ?? 1));
   const [zoom, setZoom] = useState<number>(1);
-  const [pageMetrics, setPageMetrics] = useState<PdfViewportMetrics | null>(null);
+  const [pageMetrics, setPageMetrics] = useState<LoadedPdfPageMetrics | null>(null);
   const [loadFailed, setLoadFailed] = useState<boolean>(false);
   const [reloadToken, setReloadToken] = useState<number>(0);
 
-  // Sync page when a new citation or document target is clicked.
+  const targetProjectFileId = target?.projectFileId ?? null;
+  const targetPage = target?.page ?? 1;
+  const targetCitationN = target?.n ?? null;
+  const targetStepId = target?.stepId ?? null;
+
+  const targetSyncKey = targetProjectFileId
+    ? `${targetProjectFileId}:${targetPage}:${targetCitationN ?? ""}:${targetStepId ?? ""}`
+    : null;
+
+  // Sync page only when the actual citation/document identity changes; never wipe loaded page metrics for the same page.
   useEffect(() => {
-    if (!target) return;
-    const nextPage = Math.max(1, target.page);
+    if (!targetSyncKey) return;
+    const nextPage = Math.max(1, targetPage);
     setCurrentPage(nextPage);
     setPageInput(String(nextPage));
-    setPageMetrics(null);
     setLoadFailed(false);
-  }, [target?.projectFileId, target?.page, target?.n, target?.stepId, target]);
+    lastScrolledKeyRef.current = null;
+  }, [targetSyncKey, targetPage]);
 
   // Observe available scroll area width so the PDF fits cleanly on desktop panels and 390px mobile sheets.
   useEffect(() => {
@@ -99,36 +115,101 @@ export function ExplorePdfViewerClient({
   const documentOptions = useMemo(() => ({ withCredentials: true }), []);
 
   const contentUrl = useMemo(() => {
-    if (!target) return null;
-    const base = getProjectFileContentUrl(projectId, target.projectFileId);
+    if (!targetProjectFileId) return null;
+    const base = getProjectFileContentUrl(projectId, targetProjectFileId);
     return reloadToken > 0 ? `${base}?r=${reloadToken}` : base;
-  }, [projectId, reloadToken, target]);
+  }, [projectId, reloadToken, targetProjectFileId]);
 
   const baseFitWidth = Math.max(240, containerWidth - 32);
   const renderedWidth = Math.round(baseFitWidth * zoom);
 
+  const activePageKey = targetProjectFileId ? `${targetProjectFileId}:${currentPage}` : null;
+  const activePageMetrics = pageMetrics && activePageKey && pageMetrics.pageKey === activePageKey ? pageMetrics : null;
+
+  const updatePageMetrics = useCallback(
+    (page: PageCallback) => {
+      if (!targetProjectFileId) return;
+      const originalWidth = page.originalWidth;
+      const originalHeight = page.originalHeight;
+      const width = page.width;
+      const height = page.height;
+      if (
+        !Number.isFinite(originalWidth) ||
+        !Number.isFinite(originalHeight) ||
+        !Number.isFinite(width) ||
+        !Number.isFinite(height) ||
+        originalWidth <= 0 ||
+        originalHeight <= 0 ||
+        width <= 0 ||
+        height <= 0
+      ) {
+        return;
+      }
+      const scale = width / originalWidth;
+      const viewport = typeof page.getViewport === "function" ? page.getViewport({ scale }) : null;
+      const viewBox =
+        Array.isArray(page.view) && page.view.length === 4
+          ? ([page.view[0], page.view[1], page.view[2], page.view[3]] as [number, number, number, number])
+          : undefined;
+      setPageMetrics({
+        pageKey: `${targetProjectFileId}:${page.pageNumber}`,
+        pageWidthPt: originalWidth,
+        pageHeightPt: originalHeight,
+        renderedWidth: width,
+        renderedHeight: height,
+        rotation: typeof page.rotate === "number" ? page.rotate : 0,
+        viewBox,
+        convertToViewportRectangle: viewport
+          ? ([x0, yBottom, x1, yTop]) => {
+              const p1 = viewport.convertToViewportPoint(x0, yBottom);
+              const p2 = viewport.convertToViewportPoint(x1, yTop);
+              return [Number(p1[0]), Number(p1[1]), Number(p2[0]), Number(p2[1])];
+            }
+          : undefined,
+      });
+    },
+    [targetProjectFileId],
+  );
+
   const pageBboxes = useMemo(() => {
     if (!target) return [];
-    if (target.positionedBboxes && target.positionedBboxes.length > 0) {
-      return filterBboxesForPage(target.positionedBboxes, currentPage, target.page);
-    }
-    if (currentPage !== target.page) return [];
-    return getCitationBboxes({ bbox: target.bbox, bboxes: target.bboxes });
+    const positioned = getCitationPositionedBboxes({
+      page: target.page,
+      bbox: target.bbox,
+      bboxes: target.bboxes,
+      positioned_bboxes: target.positionedBboxes,
+    });
+    if (positioned.length === 0) return [];
+    return filterBboxesForPage(positioned, currentPage, target.page);
   }, [currentPage, target]);
 
   const highlightRects = useMemo(() => {
-    if (pageBboxes.length === 0 || !target || !pageMetrics) return [];
-    return scalePdfBboxes(pageBboxes, pageMetrics, {
+    if (pageBboxes.length === 0 || !target || !activePageMetrics) return [];
+    return scalePdfBboxes(pageBboxes, activePageMetrics, {
       pageWidthPt: target.pageWidthPt,
       pageHeightPt: target.pageHeightPt,
     });
-  }, [pageBboxes, pageMetrics, target]);
+  }, [activePageMetrics, pageBboxes, target]);
 
-  // Smoothly center the first highlight rectangle when jumping to a citation.
+  // Center the first highlight rectangle once per citation/page arrival (not repeatedly on zoom/resize).
+  const scrollKey =
+    targetProjectFileId && highlightRects.length > 0
+      ? `${targetProjectFileId}:${targetStepId ?? ""}:${targetCitationN ?? ""}:${currentPage}`
+      : null;
+
   useEffect(() => {
-    if (highlightRects.length === 0 || !highlightRef.current) return;
-    highlightRef.current.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
-  }, [highlightRects]);
+    if (!scrollKey || !highlightRef.current || lastScrolledKeyRef.current === scrollKey) return;
+    lastScrolledKeyRef.current = scrollKey;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    highlightRef.current.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "center",
+      inline: "nearest",
+    });
+  }, [scrollKey]);
 
   const goToPage = useCallback(
     (next: number) => {
@@ -394,14 +475,8 @@ export function ExplorePdfViewerClient({
                   width={renderedWidth}
                   renderTextLayer
                   renderAnnotationLayer
-                  onLoadSuccess={(page) => {
-                    setPageMetrics({
-                      pageWidthPt: page.originalWidth,
-                      pageHeightPt: page.originalHeight,
-                      renderedWidth: page.width,
-                      renderedHeight: page.height,
-                    });
-                  }}
+                  onLoadSuccess={updatePageMetrics}
+                  onRenderSuccess={updatePageMetrics}
                   onRenderError={(error) => {
                     toast.error(error?.message || "Could not render this PDF page.");
                   }}
@@ -419,17 +494,27 @@ export function ExplorePdfViewerClient({
                     ref={idx === 0 ? highlightRef : undefined}
                     role="note"
                     data-testid="pdf-bbox-highlight"
-                    aria-label={target.n !== null ? `Highlighted citation ${target.n}` : "Highlighted passage"}
+                    data-page={currentPage}
+                    aria-label={
+                      target.n !== null
+                        ? `Highlighted citation ${target.n} on page ${currentPage}`
+                        : `Highlighted passage on page ${currentPage}`
+                    }
                     style={{
                       left: `${rect.leftPct}%`,
                       top: `${rect.topPct}%`,
                       width: `${rect.widthPct}%`,
                       height: `${rect.heightPct}%`,
                     }}
-                    className="pointer-events-none absolute z-10 rounded-xs bg-amber-400/30 ring-2 ring-amber-500/85 dark:bg-amber-300/25 dark:ring-amber-400/90"
+                    className="pointer-events-none absolute z-10 rounded-xs bg-amber-400/35 ring-2 ring-amber-500/90 transition-[left,top,width,height] duration-150 ease-out motion-reduce:transition-none dark:bg-amber-300/30 dark:ring-amber-400/95"
                   >
                     {idx === 0 && target.n !== null && (
-                      <span className="absolute -top-5 left-0 rounded bg-amber-500 px-1 py-px font-mono font-semibold text-[10px] text-white shadow-xs">
+                      <span
+                        className={cn(
+                          "absolute left-0 rounded bg-amber-500 px-1 py-px font-mono font-semibold text-[10px] text-white shadow-xs",
+                          rect.topPct < 4 ? "top-0.5" : "-top-5",
+                        )}
+                      >
                         [{target.n}]
                       </span>
                     )}

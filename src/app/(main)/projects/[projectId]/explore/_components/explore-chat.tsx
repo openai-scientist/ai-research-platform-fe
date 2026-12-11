@@ -141,8 +141,12 @@ function StepWorkSummary({
   if (!workedLabel && !stepTimeLabel && !hasCode && !hasProgress && !showDataChip) return null;
 
   const dataChip = showDataChip ? (
-    <Badge variant="secondary" data-answered-from="data" className="h-5 gap-1 px-1.5 font-medium text-[10.5px]">
-      <Database className="size-3 shrink-0" aria-hidden="true" />
+    <Badge
+      variant="secondary"
+      data-answered-from="data"
+      className="h-5 gap-1 border border-teal-500/25 bg-teal-500/10 px-1.5 font-medium text-[10.5px] text-teal-800 dark:border-teal-500/30 dark:bg-teal-500/15 dark:text-teal-200"
+    >
+      <Database className="size-3 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
       Data
     </Badge>
   ) : null;
@@ -303,11 +307,15 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
   const tableSummary = summarizeStepTables(step);
   const summaryLine = formatStepRailSummary(step);
   const hasMiniTable = !plan && !step.rows_hidden && step.rows.length > 0 && step.columns.length > 0;
-  let thumbNode: ReactNode = <Table2 className="size-4 text-muted-foreground" aria-hidden="true" />;
+  let thumbNode: ReactNode = <Table2 className="size-4 text-teal-700 dark:text-teal-300" aria-hidden="true" />;
+  let thumbTone =
+    "bg-teal-500/10 text-teal-700 ring-teal-500/25 dark:bg-teal-500/15 dark:text-teal-300 dark:ring-teal-500/30";
   if (plan) {
     thumbNode = <ChartThumb plan={plan} />;
+    thumbTone = "bg-sky-500/10 text-sky-700 ring-sky-500/25 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30";
   } else if (step.rows_hidden) {
     thumbNode = <EyeOff className="size-4 text-muted-foreground" aria-hidden="true" />;
+    thumbTone = "bg-secondary/80 text-muted-foreground ring-border dark:bg-muted/45 dark:ring-border/70";
   }
 
   return (
@@ -320,12 +328,14 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
         "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border bg-card text-left transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.995] motion-reduce:transform-none",
         FOCUS,
         opened
-          ? "border-foreground/35 shadow-sm ring-1 ring-foreground/12 dark:border-primary/55 dark:shadow-xs dark:ring-primary/25"
+          ? "border-sky-500/45 shadow-sm ring-1 ring-sky-500/20 dark:border-sky-400/50 dark:shadow-xs dark:ring-sky-400/20"
           : "border-border shadow-xs hover:border-foreground/25 hover:bg-card hover:shadow-sm dark:border-border/70 dark:shadow-2xs dark:hover:border-foreground/20 dark:hover:bg-accent/15",
       )}
     >
       <div className="flex min-w-0 items-center gap-3 px-3.5 py-2.5">
-        <span className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-secondary/80 px-1 text-primary ring-1 ring-border dark:bg-muted/45 dark:ring-border/70">
+        <span
+          className={cn("grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg px-1 ring-1", thumbTone)}
+        >
           {thumbNode}
         </span>
 
@@ -335,8 +345,11 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
               {item.title}
             </span>
             {plan && (
-              <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 font-normal text-[10px] capitalize">
-                <BarChart3 className="mr-0.5 size-2.5" aria-hidden="true" />
+              <Badge
+                variant="secondary"
+                className="h-4.5 shrink-0 border border-sky-500/25 bg-sky-500/10 px-1.5 font-normal text-[10px] text-sky-800 capitalize dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200"
+              >
+                <BarChart3 className="mr-0.5 size-2.5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
                 {plan.kind}
               </Badge>
             )}
@@ -788,13 +801,13 @@ function ReportChatBlock({
               "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border bg-card text-left transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.995] motion-reduce:transform-none",
               FOCUS,
               opened
-                ? "border-foreground/35 shadow-sm ring-1 ring-foreground/12 dark:border-primary/55 dark:shadow-xs dark:ring-primary/25"
+                ? "border-indigo-500/45 shadow-sm ring-1 ring-indigo-500/20 dark:border-indigo-400/50 dark:shadow-xs dark:ring-indigo-400/20"
                 : "border-border shadow-xs hover:border-foreground/25 hover:bg-card hover:shadow-sm dark:border-border/70 dark:shadow-2xs dark:hover:border-foreground/20 dark:hover:bg-accent/15",
             )}
           >
             <div className="flex min-w-0 items-center justify-between gap-2 border-border/80 border-b bg-secondary/65 px-3.5 py-2 dark:border-border/70 dark:bg-muted/25">
               <span className="flex min-w-0 items-center gap-2">
-                <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <FileText className="size-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
                 <span className="truncate font-medium text-foreground text-xs">{reportTitle}</span>
               </span>
               <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-foreground/70 text-xs transition-colors group-hover/card:text-foreground dark:text-muted-foreground">
@@ -804,11 +817,11 @@ function ReportChatBlock({
             </div>
 
             <div className="flex min-w-0 items-center gap-3 px-3.5 py-3">
-              <span className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-secondary/80 px-1 text-primary ring-1 ring-border dark:bg-muted/45 dark:ring-border/70">
+              <span className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-indigo-500/10 px-1 text-indigo-700 ring-1 ring-indigo-500/25 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30">
                 {summary.firstChartPlan ? (
                   <ChartThumb plan={summary.firstChartPlan} />
                 ) : (
-                  <FileText className="size-4 text-muted-foreground" aria-hidden="true" />
+                  <FileText className="size-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
                 )}
               </span>
 

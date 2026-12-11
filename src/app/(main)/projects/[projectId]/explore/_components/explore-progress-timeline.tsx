@@ -137,20 +137,28 @@ export function ProgressSourceChips({ sources }: { sources: readonly ExploreProg
 
   return (
     <div className="flex flex-wrap items-center gap-1.5 pt-1" data-progress-sources="true">
-      {visible.map((source) => (
-        <span
-          key={`${source.kind}:${source.id || source.label}`}
-          title={source.label}
-          className="inline-flex max-w-52 items-center gap-1.5 rounded-md border border-border/65 bg-muted/40 px-2 py-0.5 text-[11px] text-foreground/90"
-        >
-          {source.kind === "paper" ? (
-            <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-          ) : (
-            <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-          )}
-          <span className="truncate">{source.label}</span>
-        </span>
-      ))}
+      {visible.map((source) => {
+        const isPaper = source.kind === "paper";
+        return (
+          <span
+            key={`${source.kind}:${source.id || source.label}`}
+            title={source.label}
+            className={cn(
+              "inline-flex max-w-52 items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px]",
+              isPaper
+                ? "border-violet-500/25 bg-violet-500/10 text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200"
+                : "border-teal-500/25 bg-teal-500/10 text-teal-900 dark:border-teal-500/30 dark:bg-teal-500/15 dark:text-teal-200",
+            )}
+          >
+            {isPaper ? (
+              <FileText className="size-3 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+            ) : (
+              <Table2 className="size-3 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+            )}
+            <span className="truncate">{source.label}</span>
+          </span>
+        );
+      })}
       {hidden.length > 0 && (
         <span
           title={hidden.map((item) => item.label).join(", ")}
@@ -183,18 +191,18 @@ export function ExploreProgressTimeline({
         const isActive = activeLast && isLast;
         const isError = entry.type === "error";
 
-        let dotTone = "bg-muted-foreground/50";
+        let dotTone = "bg-emerald-500";
         if (isError) {
           dotTone = "bg-destructive";
         } else if (isActive) {
-          dotTone = "bg-primary";
+          dotTone = "bg-sky-500";
         }
 
         let textTone = "text-muted-foreground";
         if (isError) {
           textTone = "text-destructive";
         } else if (isActive) {
-          textTone = "font-medium text-foreground";
+          textTone = "font-medium text-sky-700 dark:text-sky-300";
         }
 
         return (
@@ -218,7 +226,7 @@ export function ExploreProgressTimeline({
                 <span className="flex h-[18px] shrink-0 items-center">
                   <ProgressStepIcon
                     type={entry.type}
-                    className={isActive ? "text-primary" : "text-muted-foreground/75"}
+                    className={isActive ? "text-sky-600 dark:text-sky-400" : "text-muted-foreground/80"}
                   />
                 </span>
                 <span className="min-w-0 break-words">

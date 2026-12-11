@@ -29,7 +29,6 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { FieldLegend, FieldSet } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -815,13 +814,13 @@ const PAPER_DOT_COLOR: Record<PaperStatusDotTone, string> = {
   ready: "bg-emerald-500",
   pending: "bg-amber-500",
   error: "bg-destructive",
-  working: "bg-primary",
+  working: "bg-sky-500",
   muted: "bg-muted-foreground/50",
 };
 
 function PaperStatusDot({ tone, inProgress }: { tone: PaperStatusDotTone; inProgress: boolean }) {
   if (tone === "working" && inProgress) {
-    return <Spinner className="size-3 shrink-0 text-primary" aria-hidden="true" />;
+    return <Spinner className="size-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />;
   }
   return <span className={cn("size-2 shrink-0 rounded-full", PAPER_DOT_COLOR[tone])} aria-hidden="true" />;
 }
@@ -881,107 +880,56 @@ function DatasetCheckboxRow({
       activeVersion.reason === "PACKAGE_FILE_MISSING" ||
       activeVersion.reason === "RESOURCE_FILE_MISSING");
 
-  const handleCheckedChange = (nextChecked: boolean | "indeterminate") => {
+  const handleToggle = () => {
     if (checkboxDisabled) return;
-    if (nextChecked === true) {
+    if (!isLoaded) {
       void onLoadVersion(activeVersion);
-    } else if (isLoaded) {
+    } else {
       void onRemoveVersion(activeVersion);
     }
   };
 
-  const checkboxNode = (
-    <Checkbox
-      id={`source-ds-${activeVersion.version_id}`}
-      checked={isLoaded}
-      disabled={checkboxDisabled}
-      aria-label={`Select dataset ${activeVersion.dataset_name}`}
-      onCheckedChange={handleCheckedChange}
-      className="mt-0.5 shrink-0"
-    />
-  );
-
   const showErrorDot = unreadable || sealInfo.kind === "sealed_several";
 
-  return (
-    <div
-      data-source-layout={isPackage ? "package" : "dataset"}
+  const selectButton = (
+    <button
+      id={`source-ds-${activeVersion.version_id}`}
+      type="button"
+      aria-pressed={isLoaded}
+      disabled={checkboxDisabled}
+      aria-label={`Select dataset ${activeVersion.dataset_name}`}
+      onClick={handleToggle}
       className={cn(
-        "group/row flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors duration-150",
-        isLoaded ? "bg-muted/75 dark:bg-muted/55" : "hover:bg-muted/45",
+        "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left outline-none disabled:cursor-not-allowed disabled:opacity-60",
+        !checkboxDisabled && "cursor-pointer",
+        FOCUS,
       )}
     >
-      {capacityDisabledReason ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="inline-flex">{checkboxNode}</span>
-          </TooltipTrigger>
-          <TooltipContent side="right" className="max-w-xs">
-            {capacityDisabledReason}
-          </TooltipContent>
-        </Tooltip>
-      ) : (
-        checkboxNode
-      )}
-
       <span
         className={cn(
           "grid size-7 shrink-0 place-items-center rounded-lg transition-colors",
           isLoaded
-            ? "bg-background text-foreground shadow-2xs ring-1 ring-border/70 dark:bg-muted dark:ring-border/60"
-            : "bg-muted/70 text-muted-foreground group-hover/row:text-foreground",
+            ? "bg-teal-500/15 text-teal-700 ring-1 ring-teal-500/30 dark:bg-teal-500/20 dark:text-teal-300 dark:ring-teal-500/35"
+            : "bg-muted/70 text-muted-foreground group-hover/row:text-teal-700 dark:group-hover/row:text-teal-300",
         )}
         aria-hidden="true"
       >
         {isPackage ? <Package className="size-3.5" /> : <Table2 className="size-3.5" />}
       </span>
 
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <label
-            htmlFor={`source-ds-${activeVersion.version_id}`}
-            className={cn(
-              "min-w-0 flex-1 truncate font-medium text-[13px] leading-tight",
-              selectable ? "text-foreground" : "text-foreground/75",
-              !checkboxDisabled && "cursor-pointer",
-            )}
-            title={activeVersion.dataset_name}
-          >
-            {activeVersion.dataset_name}
-          </label>
-          {isItemBusy && <Spinner className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />}
-          {!isItemBusy && showErrorDot && (
-            <span className="size-2 shrink-0 rounded-full bg-destructive" aria-hidden="true" />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span
+          className={cn(
+            "min-w-0 truncate font-medium text-[13px] leading-tight",
+            selectable ? "text-foreground" : "text-foreground/75",
           )}
-        </div>
+          title={activeVersion.dataset_name}
+        >
+          {activeVersion.dataset_name}
+        </span>
 
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
-          {versions.length > 1 ? (
-            <Select value={activeVersion.version_id} onValueChange={setSelectedVersionId}>
-              <SelectTrigger
-                size="sm"
-                aria-label={`Version for ${activeVersion.dataset_name}`}
-                className="h-4.5 gap-0.5 border-0 bg-muted/60 px-1 py-0 font-mono text-[10px] text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper" align="start">
-                <SelectGroup>
-                  {versions.map((version) => (
-                    <SelectItem key={version.version_id} value={version.version_id} className="text-xs">
-                      <span className="font-mono text-[11px]">{version.version_label}</span>
-                      {loadedVersionIds.includes(version.version_id) && (
-                        <span className="ml-1.5 text-[10.5px] text-emerald-700 dark:text-emerald-400">selected</span>
-                      )}
-                      {isSourceUnreadable(version) && (
-                        <span className="ml-1.5 text-[10.5px] text-muted-foreground">(unreadable)</span>
-                      )}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          ) : (
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
+          {versions.length <= 1 && (
             <span className="shrink-0 font-mono text-[10px]">{activeVersion.version_label}</span>
           )}
 
@@ -1005,17 +953,10 @@ function DatasetCheckboxRow({
           )}
 
           {!unreadable && sealInfo.kind === "sealed_one" && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge variant="secondary" className="h-4 gap-0.5 px-1 font-normal text-[10px]">
-                  <Lock className="size-2.5" aria-hidden="true" />
-                  Sealed
-                </Badge>
-              </TooltipTrigger>
-              <TooltipContent side="top" className="max-w-xs">
-                {sealInfo.badge}: {sealInfo.explanation}
-              </TooltipContent>
-            </Tooltip>
+            <Badge variant="secondary" className="h-4 gap-0.5 px-1 font-normal text-[10px]">
+              <Lock className="size-2.5" aria-hidden="true" />
+              Sealed
+            </Badge>
           )}
 
           {!unreadable && sealInfo.kind === "sealed_several" && (
@@ -1027,26 +968,87 @@ function DatasetCheckboxRow({
               {sealInfo.badge}
             </Badge>
           )}
-        </div>
+        </span>
+      </span>
+    </button>
+  );
 
-        {unavailableReason && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground leading-snug">
-            <span>{unavailableReason}</span>
-            {showUploadLink && (
-              <Link
-                href={datasetDetailHref(projectId, activeVersion.dataset_id)}
-                className={cn(
-                  "inline-flex items-center gap-0.5 font-medium text-foreground underline underline-offset-2 hover:text-foreground/80",
-                  FOCUS,
-                )}
-              >
-                Upload again
-                <ArrowUpRight className="size-3" aria-hidden="true" />
-              </Link>
-            )}
-          </div>
+  return (
+    <div
+      data-source-layout={isPackage ? "package" : "dataset"}
+      data-selected={isLoaded ? "true" : undefined}
+      className={cn(
+        "group/row flex min-w-0 flex-col gap-1 rounded-xl px-2 py-1.5 transition-colors duration-150",
+        isLoaded
+          ? "bg-teal-500/8 ring-1 ring-teal-500/25 dark:bg-teal-500/12 dark:ring-teal-500/30"
+          : "hover:bg-muted/45",
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        {capacityDisabledReason ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="flex min-w-0 flex-1">{selectButton}</span>
+            </TooltipTrigger>
+            <TooltipContent side="right" className="max-w-xs">
+              {capacityDisabledReason}
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          selectButton
         )}
+
+        {versions.length > 1 && (
+          <Select value={activeVersion.version_id} onValueChange={setSelectedVersionId}>
+            <SelectTrigger
+              size="sm"
+              aria-label={`Version for ${activeVersion.dataset_name}`}
+              className="h-5.5 shrink-0 gap-0.5 border-0 bg-muted/70 px-1.5 py-0 font-mono text-[10.5px] text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" align="end">
+              <SelectGroup>
+                {versions.map((version) => (
+                  <SelectItem key={version.version_id} value={version.version_id} className="text-xs">
+                    <span className="font-mono text-[11px]">{version.version_label}</span>
+                    {loadedVersionIds.includes(version.version_id) && (
+                      <span className="ml-1.5 text-[10.5px] text-emerald-700 dark:text-emerald-400">selected</span>
+                    )}
+                    {isSourceUnreadable(version) && (
+                      <span className="ml-1.5 text-[10.5px] text-muted-foreground">(unreadable)</span>
+                    )}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        )}
+
+        <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
+          {isItemBusy && <Spinner className="size-3.5 text-muted-foreground" />}
+          {!isItemBusy && showErrorDot && <span className="size-2 rounded-full bg-destructive" />}
+          {!isItemBusy && !showErrorDot && isLoaded && <Check className="size-4 text-teal-600 dark:text-teal-400" />}
+        </span>
       </div>
+
+      {unavailableReason && (
+        <div className="flex flex-wrap items-center gap-1.5 pl-9.5 text-[11px] text-muted-foreground leading-snug">
+          <span>{unavailableReason}</span>
+          {showUploadLink && (
+            <Link
+              href={datasetDetailHref(projectId, activeVersion.dataset_id)}
+              className={cn(
+                "inline-flex items-center gap-0.5 font-medium text-foreground underline underline-offset-2 hover:text-foreground/80",
+                FOCUS,
+              )}
+            >
+              Upload again
+              <ArrowUpRight className="size-3" aria-hidden="true" />
+            </Link>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1090,150 +1092,161 @@ function PaperCheckboxRow({
   return (
     <div
       className={cn(
-        "group/row flex flex-col gap-1 rounded-xl px-2.5 py-2 transition-colors duration-150",
-        isChecked ? "bg-muted/75 dark:bg-muted/55" : "hover:bg-muted/45",
+        "group/row flex min-w-0 flex-col gap-1 rounded-xl px-2 py-1.5 transition-colors duration-150",
+        isChecked
+          ? "bg-violet-500/8 ring-1 ring-violet-500/25 dark:bg-violet-500/12 dark:ring-violet-500/30"
+          : "hover:bg-muted/45",
       )}
       data-paper-status={paper.status}
+      data-selected={isChecked ? "true" : undefined}
     >
-      <div className="flex items-center gap-2.5">
-        <Checkbox
+      <div className="flex min-w-0 items-center gap-2">
+        <button
           id={`source-paper-${paper.project_file_id}`}
-          checked={isChecked}
+          type="button"
+          aria-pressed={isChecked}
           disabled={checkboxDisabled}
           aria-label={`Select paper ${title}`}
-          onCheckedChange={(next) => {
-            if (!checkboxDisabled) onToggle(next === true);
+          onClick={() => {
+            if (!checkboxDisabled) onToggle(!isChecked);
           }}
-          className="shrink-0"
-        />
-
-        <span
           className={cn(
-            "grid size-7 shrink-0 place-items-center rounded-lg transition-colors",
-            isChecked
-              ? "bg-background text-foreground shadow-2xs ring-1 ring-border/70 dark:bg-muted dark:ring-border/60"
-              : "bg-muted/70 text-muted-foreground group-hover/row:text-foreground",
+            "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left outline-none disabled:cursor-not-allowed disabled:opacity-60",
+            !checkboxDisabled && "cursor-pointer",
+            FOCUS,
           )}
-          aria-hidden="true"
         >
-          <FileText className="size-3.5" />
-        </span>
+          <span
+            className={cn(
+              "grid size-7 shrink-0 place-items-center rounded-lg transition-colors",
+              isChecked
+                ? "bg-violet-500/15 text-violet-700 ring-1 ring-violet-500/30 dark:bg-violet-500/20 dark:text-violet-300 dark:ring-violet-500/35"
+                : "bg-muted/70 text-muted-foreground group-hover/row:text-violet-700 dark:group-hover/row:text-violet-300",
+            )}
+            aria-hidden="true"
+          >
+            <FileText className="size-3.5" />
+          </span>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {onOpenPaper ? (
-              <button
-                type="button"
-                onClick={() => onOpenPaper(paper)}
-                title={title}
-                className={cn(
-                  "min-w-0 flex-1 cursor-pointer truncate rounded-xs text-left font-medium text-[13px] text-foreground leading-tight transition-colors hover:text-primary",
-                  FOCUS,
-                )}
-              >
-                {title}
-              </button>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="min-w-0 truncate font-medium text-[13px] text-foreground leading-tight" title={title}>
+              {title}
+            </span>
+
+            {profileLine ? (
+              <span className="truncate text-[11px] text-muted-foreground" title={profileLine}>
+                {profileLine}
+              </span>
             ) : (
-              <span
-                className="min-w-0 flex-1 truncate font-medium text-[13px] text-foreground leading-tight"
-                title={title}
-              >
-                {title}
+              paper.status !== "ready" && (
+                <span className="text-[11px] text-muted-foreground tabular-nums">{meta.label}</span>
+              )
+            )}
+
+            {meta.profilePending && profileLine && (
+              <span className="text-[10.5px] text-muted-foreground">Profile pending</span>
+            )}
+
+            {meta.profileFailed && (
+              <span className="flex items-center gap-1 text-[10.5px] text-amber-700 leading-snug dark:text-amber-400">
+                <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
+                <span className="truncate" title={paper.profile_error ?? undefined}>
+                  Profile unavailable{paper.profile_error ? `: ${paper.profile_error}` : ""}
+                </span>
               </span>
             )}
+          </span>
+        </button>
 
-            {classification && (
-              <DocumentClassificationPopover
-                projectId={projectId}
-                fileId={paper.project_file_id}
-                filename={paper.filename ?? title}
-                classification={classification}
-                canWrite={canAsk}
-                papersEnabled={papersEnabled}
-                align="end"
-              />
-            )}
+        <div className="flex shrink-0 items-center gap-1">
+          {classification && (
+            <DocumentClassificationPopover
+              projectId={projectId}
+              fileId={paper.project_file_id}
+              filename={paper.filename ?? title}
+              classification={classification}
+              canWrite={canAsk}
+              papersEnabled={papersEnabled}
+              align="end"
+            />
+          )}
 
-            {(isItemBusy || paper.status !== "ready") && (
+          {onOpenPaper && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`Open ${title}`}
+                  onClick={() => onOpenPaper(paper)}
+                  className="size-6 shrink-0 text-muted-foreground opacity-70 transition-opacity hover:text-foreground group-focus-within/row:opacity-100 group-hover/row:opacity-100"
+                >
+                  <ArrowUpRight className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">Open source guide &amp; PDF</TooltipContent>
+            </Tooltip>
+          )}
+
+          {canRemoveIndex && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={busy || isItemBusy}
+                  aria-label={`Remove ${title} from index`}
+                  onClick={() => void onRemovePaperFromIndex(paper)}
+                  className="size-6 shrink-0 text-muted-foreground opacity-70 transition-opacity hover:text-destructive group-focus-within/row:opacity-100 group-hover/row:opacity-100"
+                >
+                  <Trash2 />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">Remove from index (keeps project file)</TooltipContent>
+            </Tooltip>
+          )}
+
+          <span className="flex size-5 shrink-0 items-center justify-center">
+            {isItemBusy && <Spinner className="size-3.5 text-muted-foreground" aria-hidden="true" />}
+            {!isItemBusy && paper.status !== "ready" && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <span role="img" className="inline-flex shrink-0 items-center" aria-label={`Status: ${meta.label}`}>
-                    {isItemBusy ? (
-                      <Spinner className="size-3 text-muted-foreground" aria-hidden="true" />
-                    ) : (
-                      <PaperStatusDot tone={meta.tone} inProgress={meta.inProgress} />
-                    )}
+                  <span role="img" className="inline-flex items-center" aria-label={`Status: ${meta.label}`}>
+                    <PaperStatusDot tone={meta.tone} inProgress={meta.inProgress} />
                   </span>
                 </TooltipTrigger>
                 <TooltipContent side="top">{meta.label}</TooltipContent>
               </Tooltip>
             )}
-          </div>
+            {!isItemBusy && paper.status === "ready" && isChecked && (
+              <Check className="size-4 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+            )}
+          </span>
+        </div>
+      </div>
 
-          {profileLine ? (
-            <span className="truncate text-[11px] text-muted-foreground" title={profileLine}>
-              {profileLine}
-            </span>
-          ) : (
-            paper.status !== "ready" && (
-              <span className="text-[11px] text-muted-foreground tabular-nums">{meta.label}</span>
-            )
-          )}
-
-          {meta.profilePending && profileLine && (
-            <span className="text-[10.5px] text-muted-foreground">Profile pending</span>
-          )}
-
-          {meta.profileFailed && (
-            <span className="flex items-center gap-1 text-[10.5px] text-amber-700 leading-snug dark:text-amber-400">
-              <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
-              <span className="truncate" title={paper.profile_error ?? undefined}>
-                Profile unavailable{paper.profile_error ? `: ${paper.profile_error}` : ""}
-              </span>
-            </span>
-          )}
-
-          {paper.status === "failed" && (
-            <div className="mt-0.5 flex flex-wrap items-center gap-2">
-              <p className="min-w-0 flex-1 text-[11px] text-destructive leading-snug">
-                {paper.error?.trim() || "Indexing failed."}
-              </p>
-              {canAsk && onReindexPaper && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  disabled={busy || isItemBusy}
-                  onClick={() => void onReindexPaper(paper)}
-                  className="h-6 shrink-0 whitespace-nowrap px-2 text-[11px]"
-                >
-                  {isItemBusy ? <Spinner data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
-                  Retry
-                </Button>
-              )}
-            </div>
+      {paper.status === "failed" && (
+        <div className="mt-0.5 flex flex-wrap items-center gap-2 pl-9.5">
+          <p className="min-w-0 flex-1 text-[11px] text-destructive leading-snug">
+            {paper.error?.trim() || "Indexing failed."}
+          </p>
+          {canAsk && onReindexPaper && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={busy || isItemBusy}
+              onClick={() => void onReindexPaper(paper)}
+              className="h-6 shrink-0 whitespace-nowrap px-2 text-[11px]"
+            >
+              {isItemBusy ? <Spinner data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
+              Retry
+            </Button>
           )}
         </div>
-
-        {canRemoveIndex && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                disabled={busy || isItemBusy}
-                aria-label={`Remove ${title} from index`}
-                onClick={() => void onRemovePaperFromIndex(paper)}
-                className="size-6 shrink-0 text-muted-foreground hover:text-destructive"
-              >
-                <Trash2 />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">Remove from index (keeps project file)</TooltipContent>
-          </Tooltip>
-        )}
-      </div>
+      )}
     </div>
   );
 }
@@ -1465,7 +1478,7 @@ export function ExploreSourcePicker({
 
         {/* Group 1: Datasets */}
         {showDatasetsSection && (
-          <FieldSet className="gap-1.5">
+          <FieldSet className="min-w-0 gap-1.5">
             {!hideSectionHeader && (
               <div className="flex items-center justify-between gap-2 px-0.5">
                 <FieldLegend
@@ -1580,7 +1593,7 @@ export function ExploreSourcePicker({
         {/* Group 2: Documents (canonical project-files repository; confirmed papers become searchable) */}
         {showDocumentsSection && papersEnabled && (
           <FieldSet
-            className={cn("gap-1.5", section === "all" && "border-border/60 border-t pt-3")}
+            className={cn("min-w-0 gap-1.5", section === "all" && "border-border/60 border-t pt-3")}
             data-sources-group="papers"
           >
             {!hideSectionHeader && (
@@ -1597,23 +1610,20 @@ export function ExploreSourcePicker({
                   )}
                 </FieldLegend>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-1">
                   {canAsk && checkablePaperFileIds.length > 0 && (
-                    <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground">
-                      <Checkbox
-                        id={`source-papers-select-all-${projectId}`}
-                        checked={selectAllState}
-                        disabled={busy}
-                        aria-label="Select all indexed documents"
-                        onCheckedChange={handleSelectAllChange}
-                      />
-                      <label
-                        htmlFor={`source-papers-select-all-${projectId}`}
-                        className="cursor-pointer whitespace-nowrap"
-                      >
-                        Select all
-                      </label>
-                    </div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={busy}
+                      aria-pressed={selectAllState === true}
+                      aria-label="Select all indexed documents"
+                      onClick={() => handleSelectAllChange(selectAllState !== true)}
+                      className="h-6 whitespace-nowrap rounded-md px-1.5 font-medium text-[11px] text-foreground/75 hover:bg-muted hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
+                    >
+                      {selectAllState === true ? "Clear all" : "Select all"}
+                    </Button>
                   )}
 
                   {canAsk && onUploadPaper && (
@@ -1796,7 +1806,7 @@ export function ExploreSourcePicker({
         {/* Documents review fallback when paper indexing is temporarily offline */}
         {showDocumentsSection && hasOfflineDocuments && (
           <FieldSet
-            className={cn("gap-1.5", section === "all" && "border-border/60 border-t pt-3")}
+            className={cn("min-w-0 gap-1.5", section === "all" && "border-border/60 border-t pt-3")}
             data-sources-group="documents-offline"
           >
             <div className="flex items-center justify-between gap-2">

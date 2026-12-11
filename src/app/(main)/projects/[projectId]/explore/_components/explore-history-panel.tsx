@@ -71,6 +71,33 @@ export interface ExploreHistoryPanelProps {
  * first-question previews, dataset chips, auto-title sparkle & regenerate, inline rename
  * (empty resets to automatic naming), delete confirmation, touch "..." menu, and keyboard nav.
  */
+const TOPMOST_OVERLAY_SELECTOR =
+  '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"], [data-slot="popover-content"], [data-sources-overlay]';
+
+const OPEN_OVERLAY_SELECTOR =
+  '[data-slot="popover-content"][data-state="open"], [data-sources-overlay], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+
+/**
+ * Pure guard for the History panel's global Escape shortcut:
+ * returns false whenever a topmost overlay (popover, dialog, menu, listbox, Sources picker)
+ * is open or owns focus, so Escape dismisses only the topmost layer and never collapses the panel.
+ */
+export function shouldHistoryWindowEscapeClose(options: {
+  key: string;
+  defaultPrevented: boolean;
+  editing: boolean;
+  deleting: boolean;
+  targetTagName: string | null;
+  targetInsideOverlay: boolean;
+  hasOpenOverlay: boolean;
+}): boolean {
+  if (options.key !== "Escape") return false;
+  if (options.defaultPrevented || options.editing || options.deleting) return false;
+  if (options.targetInsideOverlay || options.hasOpenOverlay) return false;
+  if (options.targetTagName === "TEXTAREA") return false;
+  return true;
+}
+
 export function ExploreHistoryPanel({
   sessions,
   currentSessionId,
@@ -145,15 +172,21 @@ export function ExploreHistoryPanel({
     }
   }, [editingSessionId]);
 
-  // Global Esc to close the History panel when no rename/dialog/menu is active.
+  // Global Esc to close the History panel only when no topmost overlay or inline edit is active.
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onWindowKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (editingSessionId !== null || deletingSession !== null) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
-      if (target?.tagName === "TEXTAREA") return;
+      const shouldClose = shouldHistoryWindowEscapeClose({
+        key: event.key,
+        defaultPrevented: event.defaultPrevented,
+        editing: editingSessionId !== null,
+        deleting: deletingSession !== null,
+        targetTagName: target?.tagName ?? null,
+        targetInsideOverlay: Boolean(target?.closest(TOPMOST_OVERLAY_SELECTOR)),
+        hasOpenOverlay: Boolean(document.querySelector(OPEN_OVERLAY_SELECTOR)),
+      });
+      if (!shouldClose) return;
       event.preventDefault();
       onClose();
     };

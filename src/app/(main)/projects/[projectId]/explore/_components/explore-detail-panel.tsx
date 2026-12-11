@@ -72,6 +72,15 @@ import { StepResult } from "./step-result";
 
 const numberFormat = new Intl.NumberFormat("en-US");
 const NUMERIC_DTYPE_RE = /(int|float|double|decimal|number|numeric|uint)/i;
+const DATE_DTYPE_RE = /(date|time|timestamp)/i;
+const BOOL_DTYPE_RE = /(bool)/i;
+
+function getDtypeBadgeTone(dtype: string): string {
+  if (NUMERIC_DTYPE_RE.test(dtype)) return "text-sky-700 dark:text-sky-300";
+  if (DATE_DTYPE_RE.test(dtype)) return "text-amber-700 dark:text-amber-300";
+  if (BOOL_DTYPE_RE.test(dtype)) return "text-emerald-700 dark:text-emerald-300";
+  return "text-muted-foreground";
+}
 const KNOWN_PACKAGE_ROLES = new Set<string>(PACKAGE_RESOURCE_ROLES);
 
 function isKnownPackageRole(role: string | null | undefined): role is PackageResourceRole {
@@ -231,7 +240,7 @@ function SessionDataTableView({
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-card px-3.5 py-2.5 ring-1 ring-border">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Table2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <Table2 className="size-4 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
           {packageName && (
             <span className="truncate text-muted-foreground text-xs" title={packageName}>
               {packageName} /
@@ -291,7 +300,9 @@ function SessionDataTableView({
                     className="inline-flex items-center gap-1.5 rounded-md bg-card px-2 py-1 text-foreground text-xs ring-1 ring-border"
                   >
                     <span className="font-mono">{col.name}</span>
-                    {col.dtype && <span className="font-mono text-[10px] text-muted-foreground">{col.dtype}</span>}
+                    {col.dtype && (
+                      <span className={cn("font-mono text-[10px]", getDtypeBadgeTone(col.dtype))}>{col.dtype}</span>
+                    )}
                   </span>
                 ),
               )}
@@ -780,23 +791,35 @@ export function ExploreDetailPanel({
           className="h-full min-w-0 flex-1 justify-start gap-0.5 overflow-x-auto p-0 [scrollbar-width:none] sm:gap-1 [&::-webkit-scrollbar]:hidden"
         >
           <TabsTrigger value="result" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
-            <BarChart3 data-icon="inline-start" />
+            <BarChart3
+              data-icon="inline-start"
+              className={activeTab === "result" ? "text-sky-600 dark:text-sky-400" : undefined}
+            />
             Result
           </TabsTrigger>
           {showReportTab && (
             <TabsTrigger value="report" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
-              <FileText data-icon="inline-start" />
+              <FileText
+                data-icon="inline-start"
+                className={activeTab === "report" ? "text-indigo-600 dark:text-indigo-400" : undefined}
+              />
               Report
             </TabsTrigger>
           )}
           {showPaperTab && (
             <TabsTrigger value="paper" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
-              <BookOpen data-icon="inline-start" />
+              <BookOpen
+                data-icon="inline-start"
+                className={activeTab === "paper" ? "text-violet-600 dark:text-violet-400" : undefined}
+              />
               Paper
             </TabsTrigger>
           )}
           <TabsTrigger value="data" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
-            <Table2 data-icon="inline-start" />
+            <Table2
+              data-icon="inline-start"
+              className={activeTab === "data" ? "text-teal-600 dark:text-teal-400" : undefined}
+            />
             Data
           </TabsTrigger>
           {showSourcesTab && (

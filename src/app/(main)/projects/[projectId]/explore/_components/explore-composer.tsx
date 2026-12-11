@@ -221,7 +221,7 @@ export function ExploreComposer({
   showScopeSelector?: boolean;
   onScopeChange?: (scope: ExploreAskScope) => void;
   onPickSuggestion?: (text: string) => void;
-  onOpenSources?: () => void;
+  onOpenSources?: (mode?: "open" | "toggle") => void;
   /** Optional desktop wrapper anchoring the Sources Popover immediately above the composer form. */
   renderSourcesAnchor?: (formNode: ReactNode) => ReactNode;
   onClearContext: () => void;
@@ -242,6 +242,7 @@ export function ExploreComposer({
   const [localPickerOpen, setLocalPickerOpen] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => runningStartedAtMs ?? Date.now());
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const pendingOpenSourcesRef = useRef<boolean>(false);
 
   const isPickerOpen = pickerOpen ?? localPickerOpen;
   const setPickerOpen = onPickerOpenChange ?? setLocalPickerOpen;
@@ -494,10 +495,10 @@ export function ExploreComposer({
               aria-live="polite"
               className="explore-collapsible-enter flex items-center justify-between gap-2 border-border/60 border-b bg-muted/30 px-4 py-1.5 text-xs"
             >
-              <span className="flex items-center gap-2 font-medium text-muted-foreground">
+              <span className="flex items-center gap-2 font-medium text-sky-700 dark:text-sky-300">
                 <span className="relative flex size-2 shrink-0" aria-hidden="true">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-60" />
-                  <span className="relative inline-flex size-2 rounded-full bg-primary" />
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-sky-500 opacity-60" />
+                  <span className="relative inline-flex size-2 rounded-full bg-sky-500" />
                 </span>
                 <span>{stopping ? "Stopping…" : "Working"}</span>
               </span>
@@ -551,7 +552,7 @@ export function ExploreComposer({
                           data-composer-source-chip="true"
                           aria-haspopup="dialog"
                           aria-expanded={sourcesOpen}
-                          onClick={onOpenSources}
+                          onClick={() => onOpenSources?.("toggle")}
                           className={cn(
                             "inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-destructive/35 bg-destructive/10 px-2.5 text-destructive text-xs transition-colors hover:bg-destructive/15 disabled:pointer-events-none disabled:opacity-60",
                             FOCUS,
@@ -576,7 +577,7 @@ export function ExploreComposer({
                           showRemove ? "pr-1 pl-2" : "px-2",
                           unavailable
                             ? "border-destructive/40 bg-destructive/8 text-destructive hover:border-destructive/55"
-                            : "border-border bg-secondary/85 text-foreground hover:border-foreground/25 hover:bg-secondary dark:border-border/65 dark:bg-muted/45 dark:text-foreground/90 dark:hover:border-border dark:hover:bg-muted/70",
+                            : "border-teal-500/25 bg-teal-500/10 text-teal-900 hover:border-teal-500/40 hover:bg-teal-500/15 dark:border-teal-500/30 dark:bg-teal-500/15 dark:text-teal-200 dark:hover:border-teal-500/45 dark:hover:bg-teal-500/22",
                         )}
                       >
                         <button
@@ -586,16 +587,28 @@ export function ExploreComposer({
                           aria-haspopup="dialog"
                           aria-expanded={sourcesOpen}
                           title={`${isPackage ? "Dataset package" : "Dataset"} · ${source.dataset_name}`}
-                          onClick={onOpenSources}
+                          onClick={() => onOpenSources?.("toggle")}
                           className={cn(
                             "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full text-left disabled:pointer-events-none disabled:opacity-60",
                             FOCUS,
                           )}
                         >
                           {isPackage ? (
-                            <Package className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            <Package
+                              className={cn(
+                                "size-3 shrink-0",
+                                unavailable ? "text-destructive" : "text-teal-600 dark:text-teal-400",
+                              )}
+                              aria-hidden="true"
+                            />
                           ) : (
-                            <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            <Table2
+                              className={cn(
+                                "size-3 shrink-0",
+                                unavailable ? "text-destructive" : "text-teal-600 dark:text-teal-400",
+                              )}
+                              aria-hidden="true"
+                            />
                           )}
                           <span className="max-w-44 truncate font-medium">{source.dataset_name}</span>
                           {sealInfo.kind !== "unsealed" && (
@@ -633,8 +646,8 @@ export function ExploreComposer({
                         "inline-flex h-6 max-w-full items-center gap-0.5 rounded-full border text-xs transition-colors",
                         showRemove ? "pr-1 pl-2" : "px-2",
                         notReady
-                          ? "border-border bg-secondary/55 text-muted-foreground hover:border-foreground/25 dark:border-border/60 dark:bg-muted/30"
-                          : "border-border bg-secondary/85 text-foreground hover:border-foreground/25 hover:bg-secondary dark:border-border/65 dark:bg-muted/45 dark:text-foreground/90 dark:hover:border-border dark:hover:bg-muted/70",
+                          ? "border-amber-500/30 bg-amber-500/10 text-amber-900 hover:border-amber-500/45 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-200"
+                          : "border-violet-500/25 bg-violet-500/10 text-violet-900 hover:border-violet-500/40 hover:bg-violet-500/15 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200 dark:hover:border-violet-500/45 dark:hover:bg-violet-500/22",
                       )}
                     >
                       <button
@@ -644,13 +657,19 @@ export function ExploreComposer({
                         aria-haspopup="dialog"
                         aria-expanded={sourcesOpen}
                         title={`Manage sources · ${title}`}
-                        onClick={onOpenSources}
+                        onClick={() => onOpenSources?.("toggle")}
                         className={cn(
                           "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full text-left disabled:pointer-events-none disabled:opacity-60",
                           FOCUS,
                         )}
                       >
-                        <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <FileText
+                          className={cn(
+                            "size-3 shrink-0",
+                            notReady ? "text-amber-600 dark:text-amber-400" : "text-violet-600 dark:text-violet-400",
+                          )}
+                          aria-hidden="true"
+                        />
                         <span className="max-w-44 truncate font-medium">{title}</span>
                         {notReady && (
                           <span className="shrink-0 font-mono text-[10px] text-muted-foreground capitalize">
@@ -685,7 +704,7 @@ export function ExploreComposer({
                     aria-haspopup="dialog"
                     aria-expanded={sourcesOpen}
                     aria-label="Manage sources"
-                    onClick={onOpenSources}
+                    onClick={() => onOpenSources?.("toggle")}
                     className={cn(
                       "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-border/90 border-dashed bg-background px-2 font-normal text-foreground/75 text-xs transition-[background-color,border-color,color,transform] duration-150 hover:border-foreground/35 hover:bg-secondary/75 hover:text-foreground active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 motion-reduce:transform-none dark:border-border/70 dark:bg-transparent dark:text-muted-foreground dark:hover:border-border dark:hover:bg-muted/55 dark:hover:text-foreground",
                       FOCUS,
@@ -780,22 +799,33 @@ export function ExploreComposer({
                             <Paperclip />
                           </Button>
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent side="top" align="start" className="min-w-56">
+                        <DropdownMenuContent
+                          side="top"
+                          align="start"
+                          className="w-max min-w-60"
+                          onCloseAutoFocus={(event) => {
+                            if (!pendingOpenSourcesRef.current) return;
+                            event.preventDefault();
+                            pendingOpenSourcesRef.current = false;
+                            if (onOpenSources) onOpenSources("open");
+                            else setPickerOpen(true);
+                          }}
+                        >
                           <DropdownMenuGroup>
                             {onUploadFile && (
-                              <DropdownMenuItem onSelect={onUploadFile}>
+                              <DropdownMenuItem onSelect={onUploadFile} className="whitespace-nowrap">
                                 <Upload />
                                 {onUploadPaper ? "Upload a dataset" : "Upload a file"}
                               </DropdownMenuItem>
                             )}
                             {onUploadPaper && (
-                              <DropdownMenuItem onSelect={onUploadPaper}>
+                              <DropdownMenuItem onSelect={onUploadPaper} className="whitespace-nowrap">
                                 <FileText />
                                 Upload a document
                               </DropdownMenuItem>
                             )}
                             {onImportFromConnection && (
-                              <DropdownMenuItem onSelect={onImportFromConnection}>
+                              <DropdownMenuItem onSelect={onImportFromConnection} className="whitespace-nowrap">
                                 <Plug />
                                 Import from a connection
                               </DropdownMenuItem>
@@ -804,9 +834,9 @@ export function ExploreComposer({
                           <DropdownMenuSeparator />
                           <DropdownMenuGroup>
                             <DropdownMenuItem
+                              className="whitespace-nowrap"
                               onSelect={() => {
-                                if (onOpenSources) onOpenSources();
-                                else setPickerOpen(true);
+                                pendingOpenSourcesRef.current = true;
                               }}
                             >
                               <Database />
@@ -824,7 +854,7 @@ export function ExploreComposer({
                         title="Attach datasets"
                         disabled={attachDisabled}
                         onClick={() => {
-                          if (onOpenSources) onOpenSources();
+                          if (onOpenSources) onOpenSources("toggle");
                           else setPickerOpen(true);
                         }}
                         className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
@@ -843,7 +873,7 @@ export function ExploreComposer({
                           data-composer-sources-trigger="true"
                           aria-haspopup="dialog"
                           aria-expanded={sourcesOpen}
-                          onClick={onOpenSources}
+                          onClick={() => onOpenSources?.("toggle")}
                           className={cn(
                             "h-7 gap-1.5 whitespace-nowrap rounded-lg px-2.5 font-normal text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] motion-reduce:transform-none",
                             tableCount === 0 && loadedPaperCount === 0
@@ -930,7 +960,7 @@ export function ExploreComposer({
                     data-composer-sources-trigger="true"
                     aria-haspopup="dialog"
                     aria-expanded={sourcesOpen}
-                    onClick={onOpenSources}
+                    onClick={() => onOpenSources?.("toggle")}
                     className="h-7 gap-1.5 whitespace-nowrap rounded-lg border border-border/70 bg-muted/35 px-2.5 font-normal text-foreground/85 text-xs transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:bg-muted/65 hover:text-foreground active:scale-[0.98] motion-reduce:transform-none"
                   >
                     <Database data-icon="inline-start" />
@@ -971,14 +1001,14 @@ export function ExploreComposer({
                       <ToggleGroupItem
                         value="data"
                         disabled={blocked}
-                        className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-border/60 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:ring-0"
+                        className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-teal-700 data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-teal-500/30 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:text-teal-300 dark:data-[state=on]:ring-teal-500/35"
                       >
                         Data
                       </ToggleGroupItem>
                       <ToggleGroupItem
                         value="papers"
                         disabled={blocked}
-                        className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-border/60 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:ring-0"
+                        className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-violet-700 data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-violet-500/30 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:text-violet-300 dark:data-[state=on]:ring-violet-500/35"
                       >
                         Papers
                       </ToggleGroupItem>
@@ -1000,11 +1030,17 @@ export function ExploreComposer({
                         "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                         FOCUS,
                         effectiveMode === "answer"
-                          ? "bg-card text-foreground shadow-xs ring-1 ring-border/60 dark:bg-background dark:ring-0"
+                          ? "bg-card text-foreground shadow-xs ring-1 ring-border/70 dark:bg-background dark:ring-border/60"
                           : "text-foreground/70 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
                       )}
                     >
-                      <MessageSquare className="size-3 shrink-0" aria-hidden="true" />
+                      <MessageSquare
+                        className={cn(
+                          "size-3 shrink-0",
+                          effectiveMode === "answer" && "text-sky-600 dark:text-sky-400",
+                        )}
+                        aria-hidden="true"
+                      />
                       <span>Answer</span>
                     </button>
                     <button
@@ -1016,11 +1052,17 @@ export function ExploreComposer({
                         "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                         FOCUS,
                         effectiveMode === "report"
-                          ? "bg-card text-foreground shadow-xs ring-1 ring-border/60 dark:bg-background dark:ring-0"
+                          ? "bg-indigo-500/12 text-indigo-800 shadow-xs ring-1 ring-indigo-500/30 dark:bg-indigo-500/18 dark:text-indigo-200 dark:ring-indigo-500/35"
                           : "text-foreground/70 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
                       )}
                     >
-                      <FileText className="size-3 shrink-0" aria-hidden="true" />
+                      <FileText
+                        className={cn(
+                          "size-3 shrink-0",
+                          effectiveMode === "report" && "text-indigo-600 dark:text-indigo-400",
+                        )}
+                        aria-hidden="true"
+                      />
                       <span>Report</span>
                     </button>
                   </fieldset>

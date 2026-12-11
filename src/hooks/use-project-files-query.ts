@@ -64,6 +64,8 @@ export function useProjectDocumentsQuery(projectId: string, enabled = true) {
       enabled: enabled && Boolean(projectId),
       silentErrorCodes: ["FORBIDDEN", "NOT_FOUND"],
       refetchOnWindowFocus: false,
+      staleTime: 30_000,
+      placeholderData: (prev) => prev,
       refetchInterval: (query) => {
         const items = query.state.data;
         if (items?.some((item) => isClassificationInProgress(item.classification))) {

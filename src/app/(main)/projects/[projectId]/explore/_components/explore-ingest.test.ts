@@ -224,7 +224,7 @@ describe("Explore ingest state machine (drop / upload / connection -> wait for v
     expect(html).toContain("Try again");
   });
 
-  it("shows upload/import entry actions and drop hint only to writers, hiding them for read-only members", () => {
+  it("shows drop hint only to writers on the simplified start screen, hiding it for read-only members", () => {
     const writerHtml = renderToStaticMarkup(
       createElement(ExploreEntryView, {
         projectId: "proj-1",
@@ -245,8 +245,9 @@ describe("Explore ingest state machine (drop / upload / connection -> wait for v
       }),
     );
     expect(writerHtml).toContain("or drop a file here");
-    expect(writerHtml).toContain("Upload a file");
-    expect(writerHtml).toContain("Import from a connection");
+    expect(writerHtml).toContain("Show me the datasets in this project");
+    expect(writerHtml).not.toContain("Upload a file");
+    expect(writerHtml).not.toContain("Import from a connection");
 
     const viewerHtml = renderToStaticMarkup(
       createElement(ExploreEntryView, {

@@ -2,10 +2,10 @@
 
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
+import { cn } from "cn";
 import { Database, FileText, Plug, Search, Upload, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -264,20 +264,20 @@ export function ExploreSourcesPanelBody({
     }
   } else {
     tabActions = (
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1">
         {canAsk && papersEnabled && checkablePaperFileIds.length > 0 && (
-          <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground">
-            <Checkbox
-              id={`sources-tab-select-all-${projectId}`}
-              checked={selectAllState}
-              disabled={busy}
-              aria-label="Select all indexed documents"
-              onCheckedChange={handleSelectAllChange}
-            />
-            <label htmlFor={`sources-tab-select-all-${projectId}`} className="cursor-pointer whitespace-nowrap">
-              Select all
-            </label>
-          </div>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={busy}
+            aria-pressed={selectAllState === true}
+            aria-label="Select all indexed documents"
+            onClick={() => handleSelectAllChange(selectAllState !== true)}
+            className="h-6 whitespace-nowrap rounded-md px-1.5 font-medium text-[11px] text-foreground/75 hover:bg-muted hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
+          >
+            {selectAllState === true ? "Clear all" : "Select all"}
+          </Button>
         )}
         {canAsk && papersEnabled && onUploadPaper && (
           <Button
@@ -352,11 +352,17 @@ export function ExploreSourcesPanelBody({
                 value="datasets"
                 className="h-6 gap-1.5 whitespace-nowrap rounded-md px-2.5 font-medium text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs"
               >
-                <Database className="size-3 shrink-0" aria-hidden="true" />
+                <Database
+                  className={cn(
+                    "size-3 shrink-0",
+                    effectiveTab === "datasets" ? "text-teal-600 dark:text-teal-400" : undefined,
+                  )}
+                  aria-hidden="true"
+                />
                 <span>Datasets</span>
                 {loadedTableCount > 0 && (
                   <span
-                    className="font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                    className="font-mono text-[10.5px] text-teal-700 tabular-nums dark:text-teal-300"
                     title={`${loadedTableCount} of ${MAX_EXPLORE_TABLES} tables selected`}
                   >
                     {loadedTableCount}/{MAX_EXPLORE_TABLES}
@@ -367,10 +373,18 @@ export function ExploreSourcesPanelBody({
                 value="documents"
                 className="h-6 gap-1.5 whitespace-nowrap rounded-md px-2.5 font-medium text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs"
               >
-                <FileText className="size-3 shrink-0" aria-hidden="true" />
+                <FileText
+                  className={cn(
+                    "size-3 shrink-0",
+                    effectiveTab === "documents" ? "text-violet-600 dark:text-violet-400" : undefined,
+                  )}
+                  aria-hidden="true"
+                />
                 <span>Documents</span>
                 {loadedPaperCount > 0 ? (
-                  <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">{loadedPaperCount}</span>
+                  <span className="font-mono text-[10.5px] text-violet-700 tabular-nums dark:text-violet-300">
+                    {loadedPaperCount}
+                  </span>
                 ) : (
                   unconfirmedDocCount > 0 && (
                     <span
@@ -538,7 +552,8 @@ export function ExploreSourcesPopover({ open, onOpenChange, children, ...sharedP
         side="top"
         align="start"
         sideOffset={8}
-        collisionPadding={12}
+        avoidCollisions
+        collisionPadding={{ top: 16, right: 16, bottom: 16, left: 16 }}
         data-sources-overlay="popover"
         aria-label="Sources selector"
         onInteractOutside={(event) => {
@@ -547,14 +562,14 @@ export function ExploreSourcesPopover({ open, onOpenChange, children, ...sharedP
             event.preventDefault();
           }
         }}
-        className="flex w-[min(430px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden rounded-2xl border border-border/85 bg-popover p-0 shadow-lg ring-0 duration-150 motion-reduce:animate-none motion-reduce:transition-none"
+        className="flex max-h-[min(30rem,calc(var(--radix-popover-content-available-height,100dvh)-8px))] min-h-0 w-[min(460px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden rounded-2xl border border-border/85 bg-popover p-0 shadow-lg ring-0 duration-150 motion-reduce:animate-none motion-reduce:transition-none"
       >
         {open && (
           <ExploreSourcesPanelBody
             {...sharedProps}
             open={open}
             onClose={() => onOpenChange(false)}
-            scrollClassName="max-h-[min(21rem,44dvh)] min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-2.5 py-2.5"
+            scrollClassName="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-2.5 py-2.5"
           />
         )}
       </PopoverContent>
@@ -577,7 +592,7 @@ export function ExploreSourcesDialog({ open, onOpenChange, isMobile, ...sharedPr
           side="bottom"
           showCloseButton={false}
           data-sources-overlay="sheet"
-          className="flex h-[82dvh] max-h-[82dvh] flex-col gap-0 overflow-hidden rounded-t-2xl bg-popover p-0 motion-reduce:animate-none motion-reduce:transition-none"
+          className="flex h-[min(82dvh,38rem)] max-h-[calc(100dvh-2rem)] min-h-0 flex-col gap-0 overflow-hidden rounded-t-2xl bg-popover p-0 motion-reduce:animate-none motion-reduce:transition-none"
         >
           <SheetTitle className="sr-only">Sources</SheetTitle>
           <SheetDescription className="sr-only">{accessibleDescription}</SheetDescription>
@@ -600,7 +615,7 @@ export function ExploreSourcesDialog({ open, onOpenChange, isMobile, ...sharedPr
       <DialogContent
         showCloseButton={false}
         data-sources-overlay="dialog"
-        className="flex max-h-[min(78dvh,38rem)] w-full max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border border-border/85 bg-popover p-0 shadow-xl duration-150 motion-reduce:animate-none motion-reduce:transition-none sm:max-w-[440px]"
+        className="flex max-h-[min(78dvh,38rem)] min-h-0 w-full max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden rounded-2xl border border-border/85 bg-popover p-0 shadow-xl duration-150 motion-reduce:animate-none motion-reduce:transition-none sm:max-w-[460px]"
       >
         <DialogTitle className="sr-only">Sources</DialogTitle>
         <DialogDescription className="sr-only">{accessibleDescription}</DialogDescription>
