@@ -156,6 +156,7 @@ export function ExploreMarkdownTable({
   readonly className?: string;
 }) {
   if (table.headers.length === 0) return null;
+  const hasHeaderText = table.headers.some((header) => header.trim().length > 0);
 
   return (
     <div
@@ -163,23 +164,25 @@ export function ExploreMarkdownTable({
       className={cn("my-1 min-w-0 overflow-x-auto rounded-xl border border-border/70 bg-card/85 shadow-2xs", className)}
     >
       <table className="w-full border-collapse text-xs">
-        <thead>
-          <tr className="border-border/65 border-b bg-muted/40">
-            {table.headers.map((header, colIndex) => (
-              <th
-                // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown table header order
-                key={colIndex}
-                scope="col"
-                className={cn(
-                  "whitespace-nowrap px-3 py-2 font-medium text-foreground",
-                  tableCellAlignClass(table.alignments[colIndex] ?? "left"),
-                )}
-              >
-                <ExploreInlineMarkdown text={header} />
-              </th>
-            ))}
-          </tr>
-        </thead>
+        {hasHeaderText && (
+          <thead>
+            <tr className="border-border/65 border-b bg-muted/40">
+              {table.headers.map((header, colIndex) => (
+                <th
+                  // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown table header order
+                  key={colIndex}
+                  scope="col"
+                  className={cn(
+                    "whitespace-nowrap px-3 py-2 font-medium text-foreground",
+                    tableCellAlignClass(table.alignments[colIndex] ?? "left"),
+                  )}
+                >
+                  <ExploreInlineMarkdown text={header} />
+                </th>
+              ))}
+            </tr>
+          </thead>
+        )}
         <tbody>
           {table.rows.map((row, rowIndex) => (
             <tr

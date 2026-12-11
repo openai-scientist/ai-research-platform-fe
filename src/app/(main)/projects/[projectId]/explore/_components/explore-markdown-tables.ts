@@ -153,52 +153,145 @@ function splitCollapsedPipeRows(trimmed: string): string[] | null {
   return segments.length >= 2 ? segments : null;
 }
 
+/** Finds the index of the first unescaped `|` outside inline backtick spans, or `-1` if none exists. */
+function findFirstTopLevelPipe(trimmed: string): number {
+  let inBackticks = false;
+  let backtickLen = 0;
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === "`") {
+      let run = 1;
+      while (i + run < trimmed.length && trimmed[i + run] === "`") {
+        run += 1;
+      }
+      if (!inBackticks) {
+        inBackticks = true;
+        backtickLen = run;
+      } else if (run === backtickLen) {
+        inBackticks = false;
+        backtickLen = 0;
+      }
+      i += run - 1;
+      continue;
+    }
+    if (!inBackticks && ch === "\\" && i + 1 < trimmed.length && trimmed[i + 1] === "|") {
+      i += 1;
+      continue;
+    }
+    if (!inBackticks && ch === "|") {
+      return i;
+    }
+  }
+  return -1;
+}
+
 /**
- * Attempts to recover a collapsed single-line GFM table such as:
- * `| Cultivar | Samples | Share | | --- | ---: | ---: | | cultivar_1 | 59 | 33% |`
- * Returns `null` unless the line strictly validates as a header + GFM delimiter + matching rows.
+ * Attempts to recover a collapsed single-line GFM table, supporting:
+ * 1. Collapsed tables with a GFM delimiter row (with optional leading/trailing prose on the same line):
+ *    `Here is a summary [1]: | Col A | Col B | | --- | ---: | | Foo | 42 [1] |`
+ * 2. Legacy pre-3ec619d9f flattened paper-answer tables whose uncited header/delimiter rows were dropped
+ *    by sentence filtering, leaving >= 2 strict pipe-bounded rows of equal column count (>= 2):
+ *    `| Self-Attention | O(n^2) [1] | | Recurrent | O(n) [2] |`
+ *    (recovers with an empty header row so no fake column headings are invented and all rows stay in `tbody`).
+ * Returns `null` unless strict structural validation passes, leaving normal prose and code untouched.
  */
 function expandCollapsedTableLine(rawLine: string): string[] | null {
   const trimmed = rawLine.trim();
-  if (!trimmed.startsWith("|") || !DELIMITER_HINT_RE.test(trimmed)) return null;
+  const firstPipe = findFirstTopLevelPipe(trimmed);
+  if (firstPipe === -1) return null;
 
-  const candidateRows = splitCollapsedPipeRows(trimmed);
+  const leadingProse = firstPipe > 0 ? trimmed.slice(0, firstPipe).trim() : "";
+  const tableCandidate = trimmed.slice(firstPipe).trim();
+  if (!tableCandidate.startsWith("|")) return null;
+
+  const candidateRows = splitCollapsedPipeRows(tableCandidate);
   if (!candidateRows || candidateRows.length < 2) return null;
 
   const headerCells = splitMarkdownTableRow(candidateRows[0]);
-  const alignments = parseTableDelimiterRow(candidateRows[1]);
-  if (!headerCells || !alignments || headerCells.length !== alignments.length) {
-    return null;
-  }
-  if (headerCells.every((cell) => cell.length === 0)) return null;
+  const alignments = DELIMITER_HINT_RE.test(candidateRows[1]) ? parseTableDelimiterRow(candidateRows[1]) : null;
 
-  // Validate any trailing prose appended after the last row's closing pipe.
-  const expanded: string[] = [candidateRows[0], candidateRows[1]];
+  // Path 1: Standard collapsed GFM table with an explicit delimiter row.
+  if (headerCells && alignments && headerCells.length === alignments.length) {
+    if (headerCells.every((cell) => cell.length === 0)) return null;
+
+    const expanded: string[] = [];
+    if (leadingProse) {
+      expanded.push(leadingProse, "");
+    }
+    expanded.push(candidateRows[0], candidateRows[1]);
+    let trailingProse: string | null = null;
+
+    for (let i = 2; i < candidateRows.length; i += 1) {
+      const row = candidateRows[i];
+      const isLast = i === candidateRows.length - 1;
+      let tableRow = row;
+
+      if (isLast && !row.endsWith("|")) {
+        const lastPipe = row.lastIndexOf("|");
+        if (lastPipe > 0) {
+          const maybeRow = row.slice(0, lastPipe + 1).trim();
+          const maybeTail = row.slice(lastPipe + 1).trim();
+          const maybeCells = splitMarkdownTableRow(maybeRow);
+          if (maybeCells && maybeCells.length === alignments.length && maybeTail) {
+            tableRow = maybeRow;
+            trailingProse = maybeTail;
+          }
+        }
+      }
+
+      const cells = splitMarkdownTableRow(tableRow);
+      if (!cells || cells.length === 0) return null;
+      expanded.push(tableRow);
+    }
+
+    if (trailingProse) {
+      expanded.push("", trailingProse);
+    }
+    return expanded;
+  }
+
+  // Path 2: Legacy headerless flattened table (strictly >= 2 outer-pipe-bounded rows with identical colCount >= 2).
+  if (!headerCells || headerCells.length < 2) return null;
+  const colCount = headerCells.length;
+  const bodyRows: string[] = [];
   let trailingProse: string | null = null;
 
-  for (let i = 2; i < candidateRows.length; i += 1) {
+  for (let i = 0; i < candidateRows.length; i += 1) {
     const row = candidateRows[i];
     const isLast = i === candidateRows.length - 1;
     let tableRow = row;
 
-    if (isLast && !row.endsWith("|")) {
-      const lastPipe = row.lastIndexOf("|");
-      if (lastPipe > 0) {
-        const maybeRow = row.slice(0, lastPipe + 1).trim();
-        const maybeTail = row.slice(lastPipe + 1).trim();
-        const maybeCells = splitMarkdownTableRow(maybeRow);
-        if (maybeCells && maybeCells.length === alignments.length && maybeTail) {
-          tableRow = maybeRow;
-          trailingProse = maybeTail;
-        }
-      }
+    if (!tableRow.startsWith("|")) return null;
+    if (isLast && !tableRow.endsWith("|")) {
+      const lastPipe = tableRow.lastIndexOf("|");
+      if (lastPipe <= 0) return null;
+      const maybeRow = tableRow.slice(0, lastPipe + 1).trim();
+      const maybeTail = tableRow.slice(lastPipe + 1).trim();
+      const maybeCells = splitMarkdownTableRow(maybeRow);
+      if (!maybeCells || maybeCells.length !== colCount || !maybeTail) return null;
+      tableRow = maybeRow;
+      trailingProse = maybeTail;
+    } else if (!tableRow.endsWith("|")) {
+      return null;
     }
 
+    if (parseTableDelimiterRow(tableRow) !== null) return null;
     const cells = splitMarkdownTableRow(tableRow);
-    if (!cells || cells.length === 0) return null;
-    expanded.push(tableRow);
+    if (!cells || cells.length !== colCount) return null;
+    if (cells.filter((cell) => cell.length > 0).length < 2) return null;
+    bodyRows.push(tableRow);
   }
 
+  if (bodyRows.length < 2) return null;
+
+  const emptyHeaderRow = `| ${Array<string>(colCount).fill("").join(" | ")} |`;
+  const syntheticDelimiterRow = `| ${Array<string>(colCount).fill("---").join(" | ")} |`;
+  const expanded: string[] = [];
+  if (leadingProse) {
+    expanded.push(leadingProse, "");
+  }
+  expanded.push(emptyHeaderRow, syntheticDelimiterRow, ...bodyRows);
   if (trailingProse) {
     expanded.push("", trailingProse);
   }
@@ -210,7 +303,7 @@ function expandCollapsedTableLine(rawLine: string): string[] | null {
  * GFM tables while strictly preserving fenced code blocks, inline code, and normal prose.
  */
 export function normalizeCollapsedGfmTables(markdown: string): string {
-  if (!markdown.includes("|") || !markdown.includes("---")) {
+  if (!markdown.includes("|")) {
     return markdown;
   }
 
@@ -270,7 +363,7 @@ export function parseGfmTableAt(
   const headers = splitMarkdownTableRow(headerLine);
   const alignments = parseTableDelimiterRow(delimiterLine);
   if (!headers || !alignments || headers.length !== alignments.length) return null;
-  if (headers.every((cell) => cell.length === 0)) return null;
+  const allHeadersEmpty = headers.every((cell) => cell.length === 0);
 
   const colCount = headers.length;
   const rows: string[][] = [];
@@ -295,6 +388,8 @@ export function parseGfmTableAt(
     cursor += 1;
   }
 
+  if (allHeadersEmpty && rows.length === 0) return null;
+
   return {
     table: { headers, alignments, rows },
     nextIndex: cursor,
@@ -303,7 +398,7 @@ export function parseGfmTableAt(
 
 /** True when `markdown` contains at least one valid (or collapsed recoverable) GFM table outside code fences. */
 export function containsMarkdownTable(markdown: string): boolean {
-  if (!markdown.includes("|") || !markdown.includes("---")) return false;
+  if (!markdown.includes("|")) return false;
   const normalized = normalizeCollapsedGfmTables(markdown);
   const lines = normalized.split(/\r?\n/);
   let activeFence: { char: string; len: number } | null = null;

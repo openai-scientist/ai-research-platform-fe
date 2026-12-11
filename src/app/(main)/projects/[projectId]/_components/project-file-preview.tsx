@@ -11,8 +11,9 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDownloadProjectFileMutation } from "@/hooks/use-project-files-query";
-import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
+import { isClassifiableDocumentKind, type ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 
+import { DocumentClassificationPopover } from "./document-classification-control";
 import { PdfPreview } from "./pdf-preview";
 import { saveProjectFile } from "./project-file-download";
 import { ProjectFilePreviewTable } from "./project-file-preview-table";
@@ -21,11 +22,13 @@ import { useProjectFilePreview } from "./use-project-file-preview";
 export default function ProjectFilePreview({
   projectId,
   file,
+  canWrite = false,
   onClose,
   restoreFocus,
 }: {
   projectId: string;
   file: ProjectFileItem;
+  canWrite?: boolean;
   onClose: () => void;
   restoreFocus: () => void;
 }) {
@@ -34,6 +37,7 @@ export default function ProjectFilePreview({
     useProjectFilePreview(projectId, file);
   const download = useDownloadProjectFileMutation(projectId);
   const table = preview.kind === "table" || preview.kind === "excel" ? preview.table : null;
+  const classifiable = isClassifiableDocumentKind(file.kind);
   const previewDescription = {
     pdf: "PDF preview",
     docx: "Word document",
@@ -162,6 +166,16 @@ export default function ProjectFilePreview({
           <DialogDescription>{previewDescription}</DialogDescription>
         </DialogHeader>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+          {classifiable ? (
+            <DocumentClassificationPopover
+              projectId={projectId}
+              fileId={file.id}
+              filename={file.filename}
+              classification={file.classification}
+              canWrite={canWrite}
+              align="start"
+            />
+          ) : null}
           {preview.kind === "excel" && preview.sheets.length > 0 ? (
             <Select
               value={String(preview.index)}

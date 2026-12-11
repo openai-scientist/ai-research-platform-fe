@@ -11,15 +11,39 @@ import {
 } from "@/lib/api/services/dataset-package-schemas";
 
 export const RELATION_NODE_WIDTH = 224;
+/** Maximum pill width on the desktop React Flow canvas; long join keys truncate cleanly inside this bound. */
+export const MAX_EDGE_LABEL_WIDTH = 236;
 const STACK_GROUP_PAD_X = 14;
 const STACK_GROUP_HEADER_H = 34;
 const STACK_GROUP_PAD_BOTTOM = 14;
 const STACK_GAP_Y = 24;
-const DAGRE_RANKSEP = 160;
-const DAGRE_NODESEP = 44;
+const MIN_DAGRE_RANKSEP = 224;
+const MAX_DAGRE_RANKSEP = 328;
+/** Minimum horizontal clearance reserved on both sides of the edge pill so connector line and arrowhead stay visible. */
+const EDGE_LEAD_CLEARANCE = 92;
+const DAGRE_NODESEP = 56;
 const MIN_CANVAS_HEIGHT = 260;
 const MAX_CANVAS_HEIGHT = 520;
 const MINIMAP_NODE_THRESHOLD = 6;
+
+/** Estimates rendered single-line pixel width for a compact canvas edge label (`KeyRound` + monospace text + padding). */
+export function estimateEdgeLabelWidth(compactLabel: string): number {
+  const trimmed = compactLabel.trim();
+  if (!trimmed) return 96;
+  const estimated = Math.round(36 + trimmed.length * 6.8);
+  return Math.max(96, Math.min(MAX_EDGE_LABEL_WIDTH, estimated));
+}
+
+/** Computes horizontal separation between connected table columns so edge labels never overlap node borders. */
+export function computeRanksepForLabels(compactLabels: readonly string[]): number {
+  if (compactLabels.length === 0) return MIN_DAGRE_RANKSEP;
+  let widest = 0;
+  for (const label of compactLabels) {
+    const width = estimateEdgeLabelWidth(label);
+    if (width > widest) widest = width;
+  }
+  return Math.max(MIN_DAGRE_RANKSEP, Math.min(MAX_DAGRE_RANKSEP, widest + EDGE_LEAD_CLEARANCE));
+}
 
 export interface ResourceFlowNodeData extends Record<string, unknown> {
   node: RelationDiagramNode;
@@ -108,7 +132,7 @@ function estimateNodeHeight(
   node: RelationDiagramNode,
   options?: { suggested?: boolean; reason?: string | null },
 ): number {
-  const nameLines = Math.max(1, Math.ceil(node.name.length / 24));
+  const nameLines = Math.max(1, Math.ceil(node.name.length / 22));
   const hasStats = node.row_count !== null || node.column_names.length > 0;
   const reasonText = options?.suggested ? (options.reason?.trim() ?? "") : "";
   const reasonLines = reasonText ? Math.max(1, Math.ceil(reasonText.length / 30)) : 0;
@@ -122,6 +146,7 @@ interface BranchEntry {
   side: "left" | "right";
   width: number;
   height: number;
+  compactEdgeLabel: string;
 }
 
 function collectWingBranches(
@@ -137,6 +162,11 @@ function collectWingBranches(
       side,
       width: RELATION_NODE_WIDTH,
       height: estimateNodeHeight(branch.node, { suggested: branch.suggested, reason: branch.reason }),
+      compactEdgeLabel: formatCompactRelationEdgeLabel({
+        key: branch.key,
+        cardinality: branch.cardinality,
+        unique_on_lookup: branch.unique_on_lookup,
+      }),
     });
     collectWingBranches(branch.children, branch.node.name, side, out);
   }
@@ -162,11 +192,12 @@ function layoutWing(
   primaryName: string,
   rankdir: "LR" | "RL",
 ): Map<string, BoxPosition> {
+  const ranksep = computeRanksepForLabels(entries.map((entry) => entry.compactEdgeLabel));
   const graph = new Graph();
   graph.setDefaultEdgeLabel(() => ({}));
   graph.setGraph({
     rankdir,
-    ranksep: DAGRE_RANKSEP,
+    ranksep,
     nodesep: DAGRE_NODESEP,
     marginx: 0,
     marginy: 0,
@@ -437,12 +468,7 @@ export function buildRelationFlowLayout(model: RelationDiagramModel): RelationFl
     const targetId = resourceNodeId(entry.providerName);
     const sourceHandle = entry.side === "left" ? "rs" : "ls";
     const targetHandle = entry.side === "left" ? "lt" : "rt";
-
-    const compactEdgeLabel = formatCompactRelationEdgeLabel({
-      key: entry.branch.key,
-      cardinality: entry.branch.cardinality,
-      unique_on_lookup: entry.branch.unique_on_lookup,
-    });
+    const compactEdgeLabel = entry.compactEdgeLabel;
 
     edges.push({
       id: `edge:lookup:${entry.branch.node.name}->${entry.providerName}`,

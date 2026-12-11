@@ -22,6 +22,82 @@ function parseRetryAfter(raw: string | null | undefined): number | null {
   return null;
 }
 
+function formatUploadMegabytes(bytes: number): string {
+  const mib = bytes / (1024 * 1024);
+  if (mib >= 10) return `${Math.round(mib)} MiB`;
+  if (mib >= 1) return `${mib.toFixed(1)} MiB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
+}
+
+/** Measures total bytes of `Blob` / `File` entries attached to a `FormData` upload payload. */
+export function measureFormDataFileBytes(data: unknown): number {
+  if (typeof FormData === "undefined" || !(data instanceof FormData)) return 0;
+  let total = 0;
+  for (const value of data.values()) {
+    if (typeof Blob !== "undefined" && value instanceof Blob) {
+      total += value.size;
+    }
+  }
+  return total;
+}
+
+/**
+ * Maps an axios error with no HTTP response (`!error.response`) into an accurate `ApiError`.
+ * Large multipart uploads rejected early with HTTP 413 or dropped by a proxy often surface in browsers
+ * as a TCP connection reset (`ERR_NETWORK`) with no readable response; report actionable size/upload guidance
+ * rather than claiming the server is unreachable.
+ */
+export function createNoResponseApiError(options: {
+  axiosCode?: string | null;
+  isMultipartUpload: boolean;
+  uploadBytes?: number;
+}): ApiError {
+  if (options.axiosCode === "ECONNABORTED" || options.axiosCode === "ETIMEDOUT") {
+    return new ApiError(0, "TIMEOUT", "The request timed out before the server responded. Please try again.");
+  }
+  if (options.isMultipartUpload) {
+    const sizeNote =
+      typeof options.uploadBytes === "number" && options.uploadBytes > 0
+        ? ` (${formatUploadMegabytes(options.uploadBytes)})`
+        : "";
+    return new ApiError(
+      0,
+      "UPLOAD_INTERRUPTED",
+      `The upload${sizeNote} was rejected or interrupted before the server finished responding. This commonly happens when the files exceed the server's upload size limit. Try fewer or smaller files and try again.`,
+    );
+  }
+  return new ApiError(0, "NETWORK_ERROR", "Unable to connect to the server. Please try again.");
+}
+
+function extractResponseErrorFields(
+  status: number,
+  rawBody: unknown,
+): {
+  code: string;
+  message: string;
+  details: ApiFailure["error"]["details"];
+  requestId: string | null;
+  reason: string | null;
+} {
+  const body = rawBody && typeof rawBody === "object" ? (rawBody as Partial<ApiFailure> & { detail?: unknown }) : null;
+  const detailText = typeof body?.detail === "string" && body.detail.trim() ? body.detail.trim() : null;
+  const bodyMessage = typeof body?.message === "string" && body.message.trim() ? body.message.trim() : null;
+
+  const isPayloadTooLarge = status === 413;
+  const fallbackCode = isPayloadTooLarge ? "REQUEST_BODY_TOO_LARGE" : "HTTP_ERROR";
+  const fallbackMessage = isPayloadTooLarge
+    ? "The uploaded files exceed the server's size limit. Remove or compress large files and try again."
+    : "The server encountered an error. Please try again.";
+
+  return {
+    code: body?.error?.code ?? fallbackCode,
+    message: bodyMessage ?? detailText ?? fallbackMessage,
+    details: body?.error?.details ?? [],
+    requestId: body?.meta?.request_id ?? null,
+    reason: body?.error?.reason ?? null,
+  };
+}
+
 export class ApiService {
   private readonly baseURL: string;
   private readonly client: AxiosInstance;
@@ -80,9 +156,14 @@ export class ApiService {
             error.response.data = null;
           }
         }
+        const isMultipartUpload = typeof FormData !== "undefined" && error.config?.data instanceof FormData;
         const apiError = error.response
           ? this.responseError(error.response)
-          : new ApiError(0, "NETWORK_ERROR", "Unable to connect to the server. Please try again.");
+          : createNoResponseApiError({
+              axiosCode: error.code,
+              isMultipartUpload,
+              uploadBytes: isMultipartUpload ? measureFormDataFileBytes(error.config?.data) : 0,
+            });
         this.handleApiError(apiError, error.config?.url);
         return Promise.reject(apiError);
       },
@@ -104,38 +185,39 @@ export class ApiService {
   }
 
   private responseError(response: AxiosResponse<unknown>): ApiError {
-    const body = response.data as Partial<ApiFailure> | null | undefined;
+    const fields = extractResponseErrorFields(response.status, response.data);
     const retryHeader = response.headers["retry-after"];
     const retryAfter = parseRetryAfter(retryHeader == null ? null : String(retryHeader));
     return new ApiError(
       response.status,
-      body?.error?.code ?? "HTTP_ERROR",
-      body?.message ?? "The server encountered an error. Please try again.",
-      body?.error?.details ?? [],
-      body?.meta?.request_id ?? response.headers["x-request-id"] ?? null,
+      fields.code,
+      fields.message,
+      fields.details,
+      fields.requestId ?? response.headers["x-request-id"] ?? null,
       retryAfter,
-      body?.error?.reason ?? null,
+      fields.reason,
     );
   }
 
   private async fetchResponseError(response: Response): Promise<ApiError> {
-    let body: Partial<ApiFailure> | null = null;
+    let body: unknown = null;
     try {
       const text = await response.text();
       if (text.trim()) {
-        body = JSON.parse(text) as Partial<ApiFailure>;
+        body = JSON.parse(text) as unknown;
       }
     } catch {
       body = null;
     }
+    const fields = extractResponseErrorFields(response.status, body);
     return new ApiError(
       response.status,
-      body?.error?.code ?? "HTTP_ERROR",
-      body?.message ?? "The server encountered an error. Please try again.",
-      body?.error?.details ?? [],
-      body?.meta?.request_id ?? response.headers.get("x-request-id") ?? null,
+      fields.code,
+      fields.message,
+      fields.details,
+      fields.requestId ?? response.headers.get("x-request-id") ?? null,
       parseRetryAfter(response.headers.get("retry-after")),
-      body?.error?.reason ?? null,
+      fields.reason,
     );
   }
 

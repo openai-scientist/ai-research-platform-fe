@@ -252,7 +252,8 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
         <ProjectFilePreview
           key={previewFile.id}
           projectId={project.id}
-          file={previewFile}
+          file={paged.rows.find((item) => item.id === previewFile.id) ?? previewFile}
+          canWrite={canWrite}
           onClose={() => setPreviewFile(null)}
           restoreFocus={() => {
             const trigger = previewTriggerRef.current;

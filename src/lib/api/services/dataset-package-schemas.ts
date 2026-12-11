@@ -907,6 +907,25 @@ export function formatPackageError(error: unknown, fallback = "Something went wr
     if (error.code in PACKAGE_ERROR_MESSAGES) {
       return PACKAGE_ERROR_MESSAGES[error.code as PackageErrorCode];
     }
+    if (
+      error.status === 413 ||
+      error.code === "REQUEST_BODY_TOO_LARGE" ||
+      error.code === "DATASET_TOO_LARGE" ||
+      error.code === "FILE_TOO_LARGE" ||
+      error.code === "PAYLOAD_TOO_LARGE"
+    ) {
+      const serverMessage = error.message?.trim();
+      if (serverMessage && serverMessage !== "The server encountered an error. Please try again.") {
+        if (serverMessage === "Request body exceeds the allowed size" || serverMessage === "The package is too large") {
+          return `${serverMessage}. Remove large files or split the package into smaller uploads and try again.`;
+        }
+        return serverMessage;
+      }
+      return "The package exceeds the server's upload size limit. Remove large files or split the package and try again.";
+    }
+    if (error.code === "UPLOAD_INTERRUPTED") {
+      return error.message;
+    }
     if (error.reason) {
       return formatCombineRefusal({
         reason: error.reason,

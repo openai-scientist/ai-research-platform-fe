@@ -14,8 +14,8 @@ const nextConfig = {
   },
   experimental: {
     // Requests passed on to the backend are held in memory first, up to this much: room for the
-    // backend's largest upload (50 MiB) plus the multipart envelope. The backend enforces the limit.
-    proxyClientMaxBodySize: "60mb",
+    // backend's largest Data Package upload (256 MiB) plus multipart framing. The backend enforces the limit.
+    proxyClientMaxBodySize: "270mb",
     // Next's dev rewrite proxy defaults to 30s, which cuts off slow Explore /ask model-gateway runs
     // even when the backend finishes with 201. Keep the proxy open past the 180s minimum.
     proxyTimeout: 240_000,

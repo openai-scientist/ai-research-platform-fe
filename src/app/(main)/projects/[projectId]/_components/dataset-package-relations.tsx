@@ -615,6 +615,8 @@ interface EdgeConnectorPillProps {
   branch: RelationLookupBranch;
   /** Optional shortened chip text (e.g. `"order_id · N→1"`); full `branch.edgeLabel` appears on hover and in the popover. */
   displayLabel?: string;
+  /** Keep icon, key, and cardinality on a single compact line (used on the React Flow canvas to prevent border overlap). */
+  singleLine?: boolean;
   allResources: readonly RelationDiagramResource[];
   editable: boolean;
   disabled: boolean;
@@ -626,6 +628,7 @@ interface EdgeConnectorPillProps {
 function EdgeConnectorPill({
   branch,
   displayLabel,
+  singleLine = false,
   allResources,
   editable,
   disabled,
@@ -641,14 +644,18 @@ function EdgeConnectorPill({
   }
 
   const shownLabel = displayLabel ?? branch.edgeLabel;
-  const hasExpandedTooltip = shownLabel !== branch.edgeLabel;
+  const hasExpandedTooltip = shownLabel !== branch.edgeLabel || singleLine;
+  const sepIndex = singleLine ? shownLabel.lastIndexOf(" · ") : -1;
+  const primaryPart = sepIndex > 0 ? shownLabel.slice(0, sepIndex) : shownLabel;
+  const trailingPart = sepIndex > 0 ? shownLabel.slice(sepIndex + 3) : null;
 
   const pillContent = (
     <span
       data-slot="relation-edge"
       title={hasExpandedTooltip ? branch.edgeLabel : undefined}
       className={cn(
-        "inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border px-2 py-0.5 text-[11px] leading-snug transition-colors",
+        "inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] leading-none transition-colors",
+        singleLine ? "flex-nowrap" : "flex-wrap leading-snug",
         pillToneClass,
         editable && "cursor-pointer hover:border-foreground/40 hover:bg-muted/80",
       )}
@@ -662,7 +669,23 @@ function EdgeConnectorPill({
         )}
         aria-hidden="true"
       />
-      <span className="break-words font-mono">{shownLabel}</span>
+      {singleLine ? (
+        <>
+          <span className="min-w-0 truncate font-mono">{primaryPart}</span>
+          {trailingPart && (
+            <>
+              <span className="shrink-0 text-muted-foreground/75" aria-hidden="true">
+                ·
+              </span>
+              <span className="shrink-0 font-medium font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                {trailingPart}
+              </span>
+            </>
+          )}
+        </>
+      ) : (
+        <span className="break-words font-mono">{shownLabel}</span>
+      )}
     </span>
   );
 
@@ -780,7 +803,7 @@ const TARGET_ARROW_ANGLE: Record<Position, number> = {
 function arrowHeadPath(x: number, y: number, angle: number): string {
   const pt = (along: number, across: number) =>
     `${x - along * Math.cos(angle) + across * Math.sin(angle)} ${y - along * Math.sin(angle) - across * Math.cos(angle)}`;
-  return `M ${x} ${y} L ${pt(8, 4)} L ${pt(8, -4)} Z`;
+  return `M ${x} ${y} L ${pt(9, 4.5)} L ${pt(9, -4.5)} Z`;
 }
 
 function RelationFlowEdgeView({
@@ -836,11 +859,12 @@ function RelationFlowEdgeView({
             style={{
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
             }}
-            className="nodrag nopan pointer-events-auto absolute flex max-w-44 flex-col items-center gap-1"
+            className="nodrag nopan pointer-events-auto absolute z-10 flex max-w-[236px] flex-col items-center gap-1"
           >
             <EdgeConnectorPill
               branch={data.branch}
               displayLabel={data.compactEdgeLabel}
+              singleLine
               allResources={ctx.allResources}
               editable={ctx.editable}
               disabled={ctx.disabled}
@@ -891,7 +915,7 @@ function FitViewOnChange({ fitKey }: { fitKey: string }) {
     const timer = window.setTimeout(() => {
       const nodes = flow.getNodes();
       if (!nodes.length) return;
-      void flow.fitView({ padding: 0.08, maxZoom: 1, minZoom: 0.65, duration: 180 });
+      void flow.fitView({ padding: 0.12, maxZoom: 1, minZoom: 0.4, duration: 180 });
     }, 60);
     return () => window.clearTimeout(timer);
   }, [fitKey, flow, width, height]);
@@ -928,7 +952,7 @@ function RelationFlowCanvas({
             nodeTypes={RELATION_NODE_TYPES}
             edgeTypes={RELATION_EDGE_TYPES}
             fitView
-            fitViewOptions={{ padding: 0.08, maxZoom: 1, minZoom: 0.65 }}
+            fitViewOptions={{ padding: 0.12, maxZoom: 1, minZoom: 0.4 }}
             nodesDraggable={false}
             nodesConnectable={false}
             elementsSelectable={false}
@@ -939,7 +963,7 @@ function RelationFlowCanvas({
             zoomOnDoubleClick
             zoomOnScroll={false}
             preventScrolling={false}
-            minZoom={0.55}
+            minZoom={0.35}
             maxZoom={1.6}
             proOptions={{ hideAttribution: true }}
             className={cn(

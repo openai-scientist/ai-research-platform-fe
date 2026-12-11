@@ -12,7 +12,7 @@ import {
 import { PackageResourcePreviewTable } from "@/app/(main)/projects/[projectId]/_components/dataset-package-view";
 import { ApiError } from "@/types/api";
 
-import apiService from "../core";
+import apiService, { createNoResponseApiError } from "../core";
 import { respond, success } from "../test-utils";
 import {
   applyHighConfidenceSuggestions,
@@ -2179,5 +2179,37 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
         ["notes-extra", "kept with package"],
       ]);
     }
+  });
+
+  it("formats HTTP 413 payload-too-large and interrupted multipart upload errors with actionable size guidance", () => {
+    const bodyTooLarge = new ApiError(413, "REQUEST_BODY_TOO_LARGE", "Request body exceeds the allowed size");
+    expect(formatPackageError(bodyTooLarge)).toContain("Request body exceeds the allowed size");
+    expect(formatPackageError(bodyTooLarge)).toContain("smaller uploads");
+
+    const packageTooLarge = new ApiError(413, "DATASET_TOO_LARGE", "The package is too large");
+    expect(formatPackageError(packageTooLarge)).toContain("The package is too large");
+    expect(formatPackageError(packageTooLarge)).toContain("Remove large files");
+
+    const plain413 = new ApiError(413, "HTTP_ERROR", "The server encountered an error. Please try again.");
+    expect(formatPackageError(plain413)).toContain("upload size limit");
+
+    const interruptedUpload = createNoResponseApiError({
+      axiosCode: "ERR_NETWORK",
+      isMultipartUpload: true,
+      uploadBytes: 112 * 1024 * 1024,
+    });
+    expect(interruptedUpload.code).toBe("UPLOAD_INTERRUPTED");
+    expect(interruptedUpload.message).toContain("112 MiB");
+    expect(interruptedUpload.message).toContain("upload size limit");
+    expect(interruptedUpload.message).not.toContain("Unable to connect");
+    expect(formatPackageError(interruptedUpload)).toBe(interruptedUpload.message);
+
+    const timeoutErr = createNoResponseApiError({ axiosCode: "ECONNABORTED", isMultipartUpload: true });
+    expect(timeoutErr.code).toBe("TIMEOUT");
+    expect(timeoutErr.message).toContain("timed out");
+
+    const regularNetErr = createNoResponseApiError({ axiosCode: "ERR_NETWORK", isMultipartUpload: false });
+    expect(regularNetErr.code).toBe("NETWORK_ERROR");
+    expect(regularNetErr.message).toContain("Unable to connect");
   });
 });

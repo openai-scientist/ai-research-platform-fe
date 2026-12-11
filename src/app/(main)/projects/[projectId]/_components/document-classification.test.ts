@@ -25,6 +25,7 @@ import {
   formatDocumentUploadToast,
   getDocumentClassificationMeta,
 } from "./document-classification-control";
+import { PdfPreview } from "./pdf-preview";
 
 function makeClassification(overrides: Partial<DocumentClassification> = {}): DocumentClassification {
   return {
@@ -660,5 +661,20 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     expect(entryHtml).not.toContain("0 questions");
     expect(entryHtml).toContain("How many rows are in each learner_id");
     expect(entryHtml).toContain("Show me the datasets in this project");
+  });
+
+  it("renders PdfPreview with flex-1 full-height container and iframe so the preview dialog fills available height", () => {
+    const html = renderToStaticMarkup(
+      createElement(PdfPreview, {
+        url: "blob:https://example.test/paper-1",
+        filename: "attention-is-all-you-need.pdf",
+        className: "min-h-0 flex-1 rounded-lg border",
+      }),
+    );
+    expect(html).toContain('data-slot="pdf-preview-frame"');
+    // Container receives flex-1 min-h-0 so it expands inside the flex DialogContent instead of collapsing to 150px.
+    expect(html).toMatch(/data-slot="pdf-preview-frame"[^>]*min-h-0[^>]*flex-1/);
+    // Iframe fills 100% of the expanded container.
+    expect(html).toMatch(/<iframe[^>]*size-full[^>]*flex-1/);
   });
 });

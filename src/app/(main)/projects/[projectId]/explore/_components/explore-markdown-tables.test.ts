@@ -256,4 +256,116 @@ describe("progress timeline formatting and report timestamp alignment", () => {
     expect(html).toContain('data-markdown-table="true"');
     expect(html).not.toContain("| --- |");
   });
+
+  it("recovers historical pre-3ec619d9f flattened paper tables (with leading prose or stripped headers) without touching prose or code", () => {
+    // Case 1: Leading prose on the same line before a collapsed GFM table with delimiter.
+    const withLead =
+      "Key layers from the paper [1]: | Layer Type | Complexity | | --- | --- | | Self-Attention | O(n^2) [1] | | Recurrent | O(n) [1] |";
+    const normalizedLead = normalizeCollapsedGfmTables(withLead);
+    expect(normalizedLead).toBe(
+      [
+        "Key layers from the paper [1]:",
+        "",
+        "| Layer Type | Complexity |",
+        "| --- | --- |",
+        "| Self-Attention | O(n^2) [1] |",
+        "| Recurrent | O(n) [1] |",
+      ].join("\n"),
+    );
+
+    // Case 2: Pre-3ec619d9f saved answer where uncited header & separator rows were dropped, leaving >= 2 flat pipe rows.
+    const legacyFlat =
+      "Architecture summary [1]. | Self-Attention | Scaled dot-product attention [1] | | Multi-Head | Eight parallel heads [2] | These results match Section 3 [2].";
+    const normalizedLegacy = normalizeCollapsedGfmTables(legacyFlat);
+    expect(normalizedLegacy).toBe(
+      [
+        "Architecture summary [1].",
+        "",
+        "|  |  |",
+        "| --- | --- |",
+        "| Self-Attention | Scaled dot-product attention [1] |",
+        "| Multi-Head | Eight parallel heads [2] |",
+        "",
+        "These results match Section 3 [2].",
+      ].join("\n"),
+    );
+    expect(containsMarkdownTable(legacyFlat)).toBe(true);
+
+    // ExploreMarkdown renders recovered legacy table cleanly with tbody rows and no fabricated header row.
+    const mdHtml = renderToStaticMarkup(createElement(ExploreMarkdown, { text: legacyFlat }));
+    expect(mdHtml).toContain('data-markdown-table="true"');
+    expect(mdHtml).toContain("<table");
+    expect(mdHtml).not.toContain("<thead");
+    expect(mdHtml).toContain("Self-Attention");
+    expect(mdHtml).toContain("Multi-Head");
+    expect(mdHtml).toContain("Architecture summary");
+    expect(mdHtml).toContain("These results match Section");
+
+    // ExplorePaperAnswer also renders the legacy table as HTML with interactive citation chips and hidden empty thead.
+    const paperStep = makeStep({
+      id: "step-legacy-table",
+      kind: "paper_answer",
+      paper_answer: {
+        answer: legacyFlat,
+        not_found: false,
+        answered_from: "papers",
+        citations: [
+          {
+            n: 1,
+            project_file_id: "file-1",
+            filename: "attention.pdf",
+            title: "Attention Is All You Need",
+            paper: null,
+            page: 3,
+            bbox: null,
+            bboxes: [],
+            quote: "3.2 Attention",
+            chunk_id: "c1",
+            score: 0.9,
+            confirmed: false,
+            evidence_id: null,
+          },
+          {
+            n: 2,
+            project_file_id: "file-1",
+            filename: "attention.pdf",
+            title: "Attention Is All You Need",
+            paper: null,
+            page: 4,
+            bbox: null,
+            bboxes: [],
+            quote: "Multi-head attention",
+            chunk_id: "c2",
+            score: 0.85,
+            confirmed: false,
+            evidence_id: null,
+          },
+        ],
+        retrieval: null,
+      },
+    });
+    const paperHtml = renderToStaticMarkup(
+      createElement(ExplorePaperAnswer, {
+        step: paperStep,
+        canAsk: true,
+        askDisabled: false,
+        onOpenCitation: () => undefined,
+        onAskAbout: () => undefined,
+      }),
+    );
+    expect(paperHtml).toContain("<table");
+    expect(paperHtml).toContain("Self-Attention");
+    expect(paperHtml).toContain("Multi-Head");
+    expect(paperHtml).toContain('aria-label="Citation 1:');
+    expect(paperHtml).toContain('aria-label="Citation 2:');
+
+    // Normal prose and code blocks with pipes must still remain untouched.
+    const ordinaryProse = "Compare |A| and |B| when x || y holds.";
+    expect(normalizeCollapsedGfmTables(ordinaryProse)).toBe(ordinaryProse);
+    expect(containsMarkdownTable(ordinaryProse)).toBe(false);
+
+    const fencedLegacy = ["```txt", "| Self-Attention | O(n^2) | | Recurrent | O(n) |", "```"].join("\n");
+    expect(normalizeCollapsedGfmTables(fencedLegacy)).toBe(fencedLegacy);
+    expect(containsMarkdownTable(fencedLegacy)).toBe(false);
+  });
 });

@@ -8,6 +8,8 @@ import {
 
 import {
   buildRelationFlowLayout,
+  computeRanksepForLabels,
+  estimateEdgeLabelWidth,
   type RelationFlowNode,
   resourceNodeId,
   stackGroupNodeId,
@@ -488,5 +490,49 @@ describe("buildRelationFlowLayout (React Flow + Dagre)", () => {
     expect(layout.nodes).toEqual([]);
     expect(layout.edges).toEqual([]);
     expect(layout.showMiniMap).toBe(false);
+  });
+
+  it("reserves clear horizontal spacing around long relationship edge labels so labels never overlap node borders", () => {
+    const resources = [
+      {
+        name: "olist-products-dataset",
+        format: "csv",
+        role: "primary" as const,
+        key: null,
+        row_count: 32972,
+        column_names: ["product_id", "product_category_name"],
+      },
+      {
+        name: "product-category-name-translation",
+        format: "csv",
+        role: "lookup" as const,
+        key: "product_category_name",
+        row_count: 71,
+        column_names: ["product_category_name", "product_category_name_english"],
+      },
+    ];
+    const layout = buildRelationFlowLayout(buildRelationDiagramModel(resources));
+    expect(layout.nodes).toHaveLength(2);
+    expect(layout.edges).toHaveLength(1);
+
+    const primaryNode = layout.nodes.find((n) => n.id === resourceNodeId("olist-products-dataset"));
+    const lookupNode = layout.nodes.find((n) => n.id === resourceNodeId("product-category-name-translation"));
+    expect(primaryNode).toBeDefined();
+    expect(lookupNode).toBeDefined();
+
+    if (primaryNode && lookupNode) {
+      const pBox = absoluteBox(primaryNode, layout.nodes);
+      const lBox = absoluteBox(lookupNode, layout.nodes);
+      const horizontalGap = lBox.x - (pBox.x + pBox.width);
+      const labelWidth = estimateEdgeLabelWidth(layout.edges[0]?.data?.compactEdgeLabel ?? "");
+      // Ensure clear connector line + arrowhead space on both sides of the edge label pill.
+      expect(horizontalGap).toBeGreaterThanOrEqual(labelWidth + 72);
+    }
+
+    expect(computeRanksepForLabels(["id · N→1"])).toBe(224);
+    expect(computeRanksepForLabels(["product_category_name · N→1"])).toBeGreaterThanOrEqual(300);
+    expect(computeRanksepForLabels(["extremely_long_join_column_identifier_name_value · N→1"])).toBeLessThanOrEqual(
+      328,
+    );
   });
 });

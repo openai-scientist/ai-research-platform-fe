@@ -479,6 +479,7 @@ export function ExplorePaperAnswer({
                     <table className="w-full border-collapse text-xs">{children}</table>
                   </div>
                 ),
+                thead: ({ children }) => <thead className="[&:not(:has(th:not(:empty)))]:hidden">{children}</thead>,
                 th: ({ children }) => (
                   <th className="border-b bg-muted/40 px-2.5 py-1.5 text-left font-medium text-foreground">
                     {withChips(children)}
