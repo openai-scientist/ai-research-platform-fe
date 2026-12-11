@@ -26,7 +26,6 @@ import {
   Paperclip,
   Plug,
   Plus,
-  Sparkles,
   Square,
   Table2,
   Upload,
@@ -475,7 +474,6 @@ export function ExploreComposer({
               }}
               className="h-7 max-w-72 shrink-0 justify-start rounded-full border-border/70 bg-muted/25 px-3 font-normal text-foreground/90 text-xs shadow-none hover:border-border hover:bg-muted/55"
             >
-              <Sparkles data-icon="inline-start" className="text-muted-foreground" />
               <span className="truncate">{item.text}</span>
             </Button>
           ))}

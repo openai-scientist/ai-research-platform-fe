@@ -16,7 +16,6 @@ import {
   fromThreadMessageLike,
   MessagePrimitive,
   MessageProvider,
-  type SourceMessagePartComponent,
   type TextMessagePartComponent,
   type ThreadAssistantMessagePart,
   ThreadPrimitive,
@@ -24,8 +23,6 @@ import {
 import { cn } from "cn";
 import {
   AlertTriangle,
-  BookmarkCheck,
-  BookmarkPlus,
   Check,
   ChevronRight,
   Clock,
@@ -43,7 +40,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
-import { Spinner } from "@/components/ui/spinner";
 import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 import type { PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
@@ -59,7 +55,6 @@ import { ExploreProgressTimeline } from "./explore-progress-timeline";
 import { formatStepTime, formatWorkedLabel } from "./explore-timer";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
-const MAX_INITIAL_VISIBLE_CITATIONS = 4;
 
 function formatCitationAuthors(authors: readonly string[] | undefined): string | null {
   if (!authors || authors.length === 0) return null;
@@ -86,7 +81,7 @@ function CitationChip({
   const pageLabel = citation.page ? `p. ${citation.page}` : null;
   const sectionLabel = citation.section_heading?.trim() || null;
   const authorsLabel = formatCitationAuthors(citation.authors);
-  const ariaLabel = `Citation ${citation.n}: ${paperTitle}${pageLabel ? `, ${pageLabel}` : ""}`;
+  const ariaLabel = `Citation ${citation.n}: ${paperTitle}${pageLabel ? `, ${pageLabel}` : ""}${citation.support === "weak" ? ", weak support" : ""}`;
 
   let chipTone =
     "bg-violet-500/12 text-violet-800 hover:bg-violet-500/20 dark:bg-violet-500/18 dark:text-violet-200 dark:hover:bg-violet-500/28";
@@ -323,12 +318,10 @@ export function ExplorePaperAnswer({
   papersByFileId,
   papersLoaded = false,
   activeCitationKey = null,
-  confirmingCitationKeys,
   canAsk,
   askDisabled,
   canReaskWithData = false,
   onOpenCitation,
-  onConfirmCitation,
   onAskAbout,
   onOpenSources,
   onReaskWithData,
@@ -358,29 +351,7 @@ export function ExplorePaperAnswer({
   const progressItems = step.progress ?? [];
   const [copied, setCopied] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
-  const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [hoveredCitationN, setHoveredCitationN] = useState<number | null>(null);
-
-  const hasOverflowCitations = payload.citations.length > MAX_INITIAL_VISIBLE_CITATIONS;
-  const hiddenCitationsCount = Math.max(0, payload.citations.length - MAX_INITIAL_VISIBLE_CITATIONS);
-  const hiddenCitationNumbers = useMemo(
-    () => new Set(payload.citations.slice(MAX_INITIAL_VISIBLE_CITATIONS).map((citation) => citation.n)),
-    [payload.citations],
-  );
-  const activeCitationInOverflow = useMemo(() => {
-    if (!hasOverflowCitations) return false;
-    if (hoveredCitationN !== null && hiddenCitationNumbers.has(hoveredCitationN)) return true;
-    if (!activeCitationKey) return false;
-    for (const n of hiddenCitationNumbers) {
-      if (activeCitationKey === `${step.id}:${n}`) return true;
-    }
-    return false;
-  }, [activeCitationKey, hasOverflowCitations, hiddenCitationNumbers, hoveredCitationN, step.id]);
-  const showAllSources = !hasOverflowCitations || sourcesExpanded || activeCitationInOverflow;
-  const visibleSourceIds = useMemo(() => {
-    const slice = showAllSources ? payload.citations : payload.citations.slice(0, MAX_INITIAL_VISIBLE_CITATIONS);
-    return new Set(slice.map((citation) => `${step.id}-cite-${citation.n}`));
-  }, [payload.citations, showAllSources, step.id]);
 
   useEffect(() => {
     if (!copied) return;
@@ -418,11 +389,6 @@ export function ExplorePaperAnswer({
       { type: "complete", reason: "stop" },
     );
   }, [papersByFileId, payload.answer, payload.citations, step.created_at, step.id]);
-
-  const citationBySourceId = useMemo(
-    () => new Map(payload.citations.map((citation) => [`${step.id}-cite-${citation.n}`, citation])),
-    [payload.citations, step.id],
-  );
 
   const TextPart: TextMessagePartComponent = useMemo(
     () =>
@@ -496,153 +462,6 @@ export function ExplorePaperAnswer({
         );
       },
     [activeCitationKey, citationMap, hoveredCitationN, onOpenCitation, papersByFileId, step],
-  );
-
-  const SourcePart: SourceMessagePartComponent = useMemo(
-    () =>
-      function PaperSourceItem({ id, title }) {
-        if (!visibleSourceIds.has(id)) return null;
-        const citation = citationBySourceId.get(id);
-        if (!citation) return null;
-
-        const key = `${step.id}:${citation.n}`;
-        const isActive = activeCitationKey === key;
-        const isHighlighted = hoveredCitationN === citation.n;
-        const isConfirming = confirmingCitationKeys?.has(key) ?? false;
-        const displayTitle = title || getCitationDisplayTitle(citation, papersByFileId);
-        const pageLabel = citation.page ? `p. ${citation.page}` : null;
-        const sectionLabel = citation.section_heading?.trim() || null;
-        const authorsLabel = formatCitationAuthors(citation.authors);
-
-        let cardSurface = "border-border/65 bg-card/90 hover:border-border hover:bg-card";
-        if (isActive) {
-          cardSurface = "border-primary/55 bg-card shadow-2xs ring-1 ring-primary/25";
-        } else if (isHighlighted) {
-          cardSurface = "border-primary/40 bg-accent/30 shadow-2xs";
-        }
-
-        let badgeTone = "bg-muted text-muted-foreground";
-        if (isActive) {
-          badgeTone = "bg-primary text-primary-foreground";
-        } else if (isHighlighted) {
-          badgeTone = "bg-primary/18 text-primary";
-        }
-
-        return (
-          <div
-            className={cn(
-              "explore-collapsible-enter flex flex-col justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.995] motion-reduce:transform-none",
-              cardSurface,
-            )}
-          >
-            <button
-              type="button"
-              onClick={() => onOpenCitation(step, citation)}
-              onMouseEnter={() => setHoveredCitationN(citation.n)}
-              onMouseLeave={() => setHoveredCitationN(null)}
-              onFocus={() => setHoveredCitationN(citation.n)}
-              onBlur={() => setHoveredCitationN(null)}
-              className={cn("flex min-w-0 flex-1 cursor-pointer flex-col gap-1.5 rounded-sm text-left", FOCUS)}
-            >
-              <span className="flex w-full min-w-0 items-center justify-between gap-2">
-                <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                  <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span className="min-w-0 truncate font-medium text-foreground text-xs" title={displayTitle}>
-                    {displayTitle}
-                  </span>
-                </span>
-                <span className="flex shrink-0 items-center gap-1.5">
-                  {pageLabel && (
-                    <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                      {pageLabel}
-                    </span>
-                  )}
-                  <span
-                    className={cn(
-                      "inline-flex h-5 min-w-6 shrink-0 items-center justify-center rounded-md px-1 font-medium font-mono text-[10.5px] transition-colors",
-                      badgeTone,
-                    )}
-                  >
-                    [{citation.n}]
-                  </span>
-                </span>
-              </span>
-
-              {citation.support === "weak" && (
-                <Badge
-                  variant="outline"
-                  className="h-4 w-fit shrink-0 border-amber-500/40 px-1.5 font-normal text-[10px] text-amber-700 dark:text-amber-400"
-                >
-                  weak support
-                </Badge>
-              )}
-
-              {(sectionLabel || authorsLabel) && (
-                <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
-                  {sectionLabel && (
-                    <span className="truncate font-medium text-foreground/75" title={sectionLabel}>
-                      {sectionLabel}
-                    </span>
-                  )}
-                  {sectionLabel && authorsLabel && <span aria-hidden="true">·</span>}
-                  {authorsLabel && (
-                    <span className="truncate" title={authorsLabel}>
-                      {authorsLabel}
-                    </span>
-                  )}
-                </span>
-              )}
-
-              {citation.quote.trim() && (
-                <span className="line-clamp-2 text-muted-foreground text-xs leading-relaxed">
-                  &ldquo;{citation.quote.trim()}&rdquo;
-                </span>
-              )}
-            </button>
-
-            {(citation.confirmed || (canAsk && onConfirmCitation)) && (
-              <div className="flex shrink-0 items-center justify-end border-border/45 border-t pt-2">
-                {citation.confirmed ? (
-                  <Badge
-                    variant="secondary"
-                    className="h-6 gap-1 whitespace-nowrap bg-emerald-500/10 px-2 font-medium text-[11px] text-emerald-700 dark:text-emerald-400"
-                  >
-                    <BookmarkCheck className="size-3" aria-hidden="true" />
-                    In evidence
-                  </Badge>
-                ) : (
-                  canAsk &&
-                  onConfirmCitation && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      disabled={isConfirming}
-                      onClick={() => void onConfirmCitation(step, citation)}
-                      className="h-6 whitespace-nowrap px-2 text-[11px] text-muted-foreground hover:text-foreground"
-                    >
-                      {isConfirming ? <Spinner data-icon="inline-start" /> : <BookmarkPlus data-icon="inline-start" />}
-                      {isConfirming ? "Adding…" : "Add to evidence"}
-                    </Button>
-                  )
-                )}
-              </div>
-            )}
-          </div>
-        );
-      },
-    [
-      activeCitationKey,
-      canAsk,
-      citationBySourceId,
-      confirmingCitationKeys,
-      hoveredCitationN,
-      onConfirmCitation,
-      onOpenCitation,
-      papersByFileId,
-      step,
-      visibleSourceIds,
-    ],
   );
 
   const EmptyPart = useMemo(() => () => null, []);
@@ -749,34 +568,6 @@ export function ExplorePaperAnswer({
           <MessagePrimitive.Root className="flex min-w-0 flex-col gap-3">
             {/* Answer markdown with inline [n] citation chips */}
             <MessagePrimitive.Parts components={{ Text: TextPart, Source: EmptyPart, Empty: EmptyPart }} />
-
-            {/* Sources cards rendered from assistant-ui SourceMessagePart primitives */}
-            {payload.citations.length > 0 && (
-              <section aria-label="Sources" className="flex min-w-0 flex-col gap-2 pt-0.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
-                    <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span className="tabular-nums">Sources ({payload.citations.length})</span>
-                  </div>
-                  {hasOverflowCitations && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      data-sources-overflow-toggle="true"
-                      aria-expanded={showAllSources}
-                      onClick={() => setSourcesExpanded((prev) => !prev)}
-                      className="h-6 whitespace-nowrap px-2 font-normal text-[11px] text-muted-foreground tabular-nums hover:text-foreground"
-                    >
-                      {showAllSources ? "Show fewer" : `+${hiddenCitationsCount} more`}
-                    </Button>
-                  )}
-                </div>
-                <div className={cn("grid min-w-0 grid-cols-1 gap-2", payload.citations.length > 1 && "sm:grid-cols-2")}>
-                  <MessagePrimitive.Parts components={{ Text: EmptyPart, Source: SourcePart, Empty: EmptyPart }} />
-                </div>
-              </section>
-            )}
           </MessagePrimitive.Root>
         </MessageProvider>
       </ThreadPrimitive.ViewportProvider>

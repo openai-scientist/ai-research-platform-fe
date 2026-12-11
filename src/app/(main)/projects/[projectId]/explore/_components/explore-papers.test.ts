@@ -398,7 +398,7 @@ describe("not_found rendering and Papers tab visibility", () => {
     expect(html).not.toContain("Sources (");
   });
 
-  it("renders paper_answer with inline citation chips, Sources list, and Add to evidence / In evidence states", () => {
+  it("renders paper_answer with inline citation chips and no source card grid", () => {
     const answeredStep = makePaperStep({
       answer: "Transformers rely entirely on attention [1] and DPR retrieves dense passages [2].",
       citations: [
@@ -448,11 +448,10 @@ describe("not_found rendering and Papers tab visibility", () => {
     expect(html).toContain('data-paper-answer-state="answered"');
     expect(html).toContain("[1]");
     expect(html).toContain("[2]");
-    expect(html).toContain("Sources (2)");
+    expect(html).not.toContain("Sources (2)");
     expect(html).toContain("Attention Is All You Need");
     expect(html).toContain("p. 2");
-    expect(html).toContain("Add to evidence");
-    expect(html).toContain("In evidence");
+    expect(html).not.toContain("Add to evidence");
   });
 
   it("renders unified checkbox Sources panel (Datasets + Papers), hides Papers when disabled, and covers F1 statuses", () => {
@@ -1172,23 +1171,8 @@ describe("not_found rendering and Papers tab visibility", () => {
         onAskAbout: () => undefined,
       }),
     );
-    expect(collapsedHtml).toContain('data-sources-overflow-toggle="true"');
-    expect(collapsedHtml).toContain("+2 more");
-    expect(collapsedHtml).toContain("Quote from paper 4.");
-    expect(collapsedHtml).not.toContain("Quote from paper 5.");
-
-    const activeOverflowHtml = renderToStaticMarkup(
-      createElement(ExplorePaperAnswer, {
-        step: manyStep,
-        activeCitationKey: "step-many:5",
-        canAsk: true,
-        askDisabled: false,
-        onOpenCitation: () => undefined,
-        onAskAbout: () => undefined,
-      }),
-    );
-    expect(activeOverflowHtml).toContain("Show fewer");
-    expect(activeOverflowHtml).toContain("Quote from paper 5.");
+    expect(collapsedHtml).not.toContain('data-sources-overflow-toggle="true"');
+    expect(collapsedHtml).toContain("Citation 6:");
 
     const recentSessions: ExploreSession[] = [
       {
