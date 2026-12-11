@@ -32,7 +32,7 @@ import {
   PACKAGE_ERROR_MESSAGES,
 } from "@/lib/api/services/dataset-package-schemas";
 import { connectionProvider } from "@/lib/api/services/fetch-data-connections";
-import { type DatasetUploadOutcome, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { type CollectionProgress, type DatasetUploadOutcome, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
 
 import { ConnectionLogo } from "./data-connections/connection-display";
@@ -83,6 +83,7 @@ export function DatasetUpload({
   const [pendingPackageFiles, setPendingPackageFiles] = useState<File[]>([]);
   const [collectionName, setCollectionName] = useState("");
   const [collectionPhase, setCollectionPhase] = useState<CollectionUploadPhase>("idle");
+  const [fileProgress, setFileProgress] = useState<CollectionProgress | null>(null);
   const [collectionProgress, setCollectionProgress] = useState<number | null>(null);
   const collectionAbortRef = useRef<AbortController | null>(null);
   const [builderFiles, setBuilderFiles] = useState<File[]>([]);
@@ -238,6 +239,7 @@ export function DatasetUpload({
     collectionAbortRef.current = controller;
     setCollectionPhase("uploading");
     setCollectionProgress(null);
+    setFileProgress(null);
 
     try {
       const created = await fetchDatasets.createPackage(
@@ -253,6 +255,7 @@ export function DatasetUpload({
           }
         },
         controller.signal,
+        setFileProgress,
       );
       if (controller.signal.aborted) return;
 
@@ -340,7 +343,7 @@ export function DatasetUpload({
       status = "ready";
     } else if (collectionPhase === "processing") {
       status = "processing";
-      detail = "Saving tables…";
+      detail = "Processing collection…";
     } else {
       detail = "Uploading with collection…";
     }
@@ -348,13 +351,18 @@ export function DatasetUpload({
       id: `${file.name}:${file.size}:${file.lastModified}:${idx}`,
       name: file.name,
       size: file.size,
-      status,
+      status:
+        fileProgress?.files[idx]?.status === "committed"
+          ? "done"
+          : fileProgress?.files[idx]?.status === "failed" || fileProgress?.files[idx]?.status === "rolled_back"
+            ? "failed"
+            : status,
       progress: null,
-      detail,
+      detail: fileProgress?.files[idx]?.status.replaceAll("_", " ") ?? detail,
       cancellable: false,
       kind: isZipFile(file) ? "archive" : "table",
     }));
-  }, [collectionPhase, pendingPackageFiles]);
+  }, [collectionPhase, fileProgress, pendingPackageFiles]);
   const singleUploadQueueItems = useMemo<FileUploadQueueItem[]>(
     () =>
       uploads.map((item) => {

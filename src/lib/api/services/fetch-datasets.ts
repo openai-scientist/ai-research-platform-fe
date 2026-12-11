@@ -1,4 +1,4 @@
-import type { ApiResult } from "@/types/api";
+import { ApiError, type ApiResult } from "@/types/api";
 
 import { connectionRequest } from "../connection-runtime";
 import apiService from "../core";
@@ -19,6 +19,83 @@ import {
   type ResourcePreviewData,
 } from "./dataset-package-schemas";
 import type { ConnectionProviderId, ConnectionSource } from "./fetch-data-connections";
+
+export type CollectionFilePhase =
+  | "waiting"
+  | "inspecting"
+  | "inspected"
+  | "saving"
+  | "stored_pending_commit"
+  | "committed"
+  | "failed"
+  | "rolled_back"
+  | "not_processed"
+  | "cancelled"
+  | "unknown";
+export interface CollectionProgress {
+  status: string;
+  files: { name: string; status: CollectionFilePhase }[];
+  dataset_id: string | null;
+  version_id: string | null;
+}
+
+async function trackCollectionUpload<T>(
+  projectId: string,
+  files: File[],
+  onState: ((state: CollectionProgress | null) => void) | undefined,
+  upload: (id?: string) => Promise<T>,
+): Promise<T> {
+  if (!onState) return upload();
+  onState(null);
+  let id: string;
+  try {
+    const response = await apiService.post<ApiResult<{ id: string }>>(`${datasetsPath(projectId)}/package/progress`, {
+      files: files.map((file) => file.name),
+    });
+    id = response.data.data.id;
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+      onState(null);
+      return upload();
+    }
+    throw error;
+  }
+  let active = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const poll = async () => {
+    let delay = 1000;
+    try {
+      const response = await apiService.get<ApiResult<CollectionProgress>>(
+        `${datasetsPath(projectId)}/package/progress/${encodeURIComponent(id)}`,
+      );
+      if (active) onState(response.data.data);
+    } catch (error) {
+      if (active) onState(null);
+      if (error instanceof ApiError && error.status === 404) return;
+      if (error instanceof ApiError && error.status === 429) delay = Math.max(1000, (error.retryAfter ?? 5) * 1000);
+    }
+    if (active) timer = setTimeout(poll, delay);
+  };
+  void poll();
+  try {
+    return await upload(id);
+  } catch (error) {
+    active = false;
+    if (timer) clearTimeout(timer);
+    try {
+      const response = await apiService.get<ApiResult<CollectionProgress>>(
+        `${datasetsPath(projectId)}/package/progress/${encodeURIComponent(id)}`,
+      );
+      onState(response.data.data);
+    } catch {
+      onState(null);
+    }
+    throw error;
+  } finally {
+    active = false;
+    if (timer) clearTimeout(timer);
+  }
+}
 
 /** What a version read from a data connection keeps about that connection, as it was then. */
 export interface ConnectionOrigin {
@@ -296,18 +373,22 @@ export const fetchDatasets = {
     data: CreateDatasetPackageRequest,
     onProgress?: (progress: number) => void,
     signal?: AbortSignal,
+    onState?: (state: CollectionProgress | null) => void,
   ): Promise<DatasetUploadResponse> => {
-    const form = new FormData();
-    form.append("name", data.name);
-    if (data.description !== undefined) form.append("description", data.description);
-    for (const file of data.files) form.append("files", file);
-    const response = await apiService.upload<DatasetUploadResponse>(
-      `${datasetsPath(projectId)}/package`,
-      form,
-      onProgress,
-      { timeout: PACKAGE_LONG_REQUEST_TIMEOUT_MS, signal },
-    );
-    return response.data;
+    return trackCollectionUpload(projectId, data.files, onState, async (id) => {
+      const form = new FormData();
+      form.append("name", data.name);
+      if (data.description !== undefined) form.append("description", data.description);
+      for (const file of data.files) form.append("files", file);
+      if (id) form.append("progress_id", id);
+      const response = await apiService.upload<DatasetUploadResponse>(
+        `${datasetsPath(projectId)}/package`,
+        form,
+        onProgress,
+        { timeout: PACKAGE_LONG_REQUEST_TIMEOUT_MS, signal },
+      );
+      return response.data;
+    });
   },
   update: async (projectId: string, datasetId: string, data: UpdateDatasetRequest): Promise<DatasetDetailResponse> => {
     const response = await apiService.patch<DatasetDetailResponse>(datasetPath(projectId, datasetId), data);
@@ -419,18 +500,22 @@ export const fetchDatasets = {
     files: File[],
     onProgress?: (progress: number) => void,
     signal?: AbortSignal,
+    onState?: (state: CollectionProgress | null) => void,
   ): Promise<PackageVersionDetailResponse> => {
-    const form = new FormData();
-    for (const file of files) form.append("files", file);
-    const response = await apiService.upload<ApiResult<unknown>>(
-      `${datasetPath(projectId, datasetId)}/versions/package`,
-      form,
-      onProgress,
-      { timeout: PACKAGE_LONG_REQUEST_TIMEOUT_MS, signal },
-    );
-    const parsed = parsePackageVersionDetail(response.data.data);
-    if (!parsed) throw new Error("Unexpected Data Package version response from server.");
-    return { ...response.data, data: parsed };
+    return trackCollectionUpload(projectId, files, onState, async (id) => {
+      const form = new FormData();
+      for (const file of files) form.append("files", file);
+      if (id) form.append("progress_id", id);
+      const response = await apiService.upload<ApiResult<unknown>>(
+        `${datasetPath(projectId, datasetId)}/versions/package`,
+        form,
+        onProgress,
+        { timeout: PACKAGE_LONG_REQUEST_TIMEOUT_MS, signal },
+      );
+      const parsed = parsePackageVersionDetail(response.data.data);
+      if (!parsed) throw new Error("Unexpected Data Package version response from server.");
+      return { ...response.data, data: parsed };
+    });
   },
   /** Updates resource roles, lookup keys, and Data Package metadata on an unused package version. */
   patchPackage: async (

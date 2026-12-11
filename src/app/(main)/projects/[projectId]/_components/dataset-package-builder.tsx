@@ -582,6 +582,9 @@ export function DatasetPackageBuilderDialog({
   const existingDatasets = existingDatasetsQuery.data?.data ?? [];
   const firstExistingDatasetId = existingDatasets[0]?.id ?? "";
 
+  const [fileProgress, setFileProgress] = useState<
+    import("@/lib/api/services/fetch-datasets").CollectionProgress | null
+  >(null);
   const [creatingDataset, setCreatingDataset] = useState(false);
   const [detailLoadError, setDetailLoadError] = useState<string | null>(null);
   const [retryingDetail, setRetryingDetail] = useState(false);
@@ -630,8 +633,8 @@ export function DatasetPackageBuilderDialog({
 
   const appliedServerSuggestionForVersion = useRef<string | null>(null);
 
-  const createDatasetPackage = useCreateDatasetPackageMutation(projectId, setUploadProgress);
-  const createVersion = useCreatePackageVersionMutation(projectId, setUploadProgress);
+  const createDatasetPackage = useCreateDatasetPackageMutation(projectId, setUploadProgress, setFileProgress);
+  const createVersion = useCreatePackageVersionMutation(projectId, setUploadProgress, setFileProgress);
   const patchPackage = usePatchPackageMutation(projectId);
 
   const serverTargetDatasetId = uploadedTarget?.datasetId ?? initialVersion?.dataset_id ?? datasetId ?? "";
@@ -1635,7 +1638,20 @@ export function DatasetPackageBuilderDialog({
               </Tabs>
             )}
 
-            <PackageUploadProgress progress={uploadProgress} uploading={createVersion.isPending} />
+            <PackageUploadProgress
+              progress={uploadProgress}
+              uploading={createVersion.isPending || createDatasetPackage.isPending}
+            />
+            {(createVersion.isPending || createDatasetPackage.isPending) && fileProgress && (
+              <ul aria-label="File processing status" className="flex flex-col gap-1 text-xs text-muted-foreground">
+                {fileProgress.files.map((file, index) => (
+                  <li key={`${index}:${file.name}`} className="flex justify-between gap-3">
+                    <span className="truncate">{file.name}</span>
+                    <span className="shrink-0">{file.status.replaceAll("_", " ")}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
 

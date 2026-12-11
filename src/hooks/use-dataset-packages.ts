@@ -113,7 +113,11 @@ export function usePackageVersionDetailQuery(
   });
 }
 
-export function useCreateDatasetPackageMutation(projectId: string, onProgress?: (progress: number) => void) {
+export function useCreateDatasetPackageMutation(
+  projectId: string,
+  onProgress?: (progress: number) => void,
+  onState?: (state: import("@/lib/api/services/fetch-datasets").CollectionProgress | null) => void,
+) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({
@@ -123,7 +127,7 @@ export function useCreateDatasetPackageMutation(projectId: string, onProgress?: 
       signal,
     }: CreateDatasetPackageRequest & { signal?: AbortSignal }) => {
       try {
-        return await fetchDatasets.createPackage(projectId, { name, description, files }, onProgress, signal);
+        return await fetchDatasets.createPackage(projectId, { name, description, files }, onProgress, signal, onState);
       } catch (error) {
         if (isPackageRouteUnavailable(error)) markPackageFeatureUnavailable();
         throw error;
@@ -143,12 +147,16 @@ export function useCreateDatasetPackageMutation(projectId: string, onProgress?: 
   });
 }
 
-export function useCreatePackageVersionMutation(projectId: string, onProgress?: (progress: number) => void) {
+export function useCreatePackageVersionMutation(
+  projectId: string,
+  onProgress?: (progress: number) => void,
+  onState?: (state: import("@/lib/api/services/fetch-datasets").CollectionProgress | null) => void,
+) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ datasetId, files, signal }: { datasetId: string; files: File[]; signal?: AbortSignal }) => {
       try {
-        return await fetchDatasets.createPackageVersion(projectId, datasetId, files, onProgress, signal);
+        return await fetchDatasets.createPackageVersion(projectId, datasetId, files, onProgress, signal, onState);
       } catch (error) {
         if (isPackageRouteUnavailable(error)) markPackageFeatureUnavailable();
         throw error;

@@ -243,7 +243,7 @@ export function FileUploadQueue({
                 {statusCopy && (
                   <span
                     className={cn(
-                      "hidden max-w-44 truncate text-xs tabular-nums sm:inline",
+                      "max-w-44 truncate text-xs tabular-nums",
                       item.status === "failed" && "text-destructive",
                       item.status === "done" && "text-emerald-700 dark:text-emerald-400",
                       item.status !== "failed" && item.status !== "done" && "text-muted-foreground",

@@ -976,6 +976,63 @@ describe("fetchDatasets BE-1 package endpoints", () => {
     vi.spyOn(apiService, "request").mockImplementation(send);
   });
 
+  it("attaches the progress token and reports server file phases for a collection", async () => {
+    const config = {} as InternalAxiosRequestConfig;
+    let finishUpload: ((value: ReturnType<typeof respond>) => void) | undefined;
+    send.mockImplementation((request: { method: string; url: string }) => {
+      if (request.url.endsWith("/progress") && request.method === "POST")
+        return Promise.resolve(respond(config, success({ id: "token" })));
+      if (request.url.endsWith("/progress/token"))
+        return Promise.resolve(
+          respond(
+            config,
+            success({
+              status: "processing",
+              files: [{ name: "a.csv", status: "stored_pending_commit" }],
+              dataset_id: null,
+              version_id: null,
+            }),
+          ),
+        );
+      return new Promise((resolve) => {
+        finishUpload = resolve;
+      });
+    });
+    const states = vi.fn();
+    const upload = fetchDatasets.createPackage(
+      "p",
+      { name: "Data", files: [new File(["a"], "a.csv")] },
+      undefined,
+      undefined,
+      states,
+    );
+    await vi.waitFor(() =>
+      expect(states).toHaveBeenCalledWith(
+        expect.objectContaining({ files: [expect.objectContaining({ status: "stored_pending_commit" })] }),
+      ),
+    );
+    const request = send.mock.calls.find(([value]) => value.url.endsWith("/package"))?.[0];
+    expect((request.data as FormData).get("progress_id")).toBe("token");
+    finishUpload?.(respond(config, success({ id: "dataset" })));
+    await upload;
+  });
+
+  it("keeps existing version uploads compatible with servers without progress", async () => {
+    const config = {} as InternalAxiosRequestConfig;
+    send.mockImplementation((request: { url: string }) => {
+      if (request.url.endsWith("/progress")) return Promise.reject(new ApiError(404, "NOT_FOUND", "Unavailable"));
+      return Promise.resolve(
+        respond(
+          config,
+          success({ id: "version", dataset_id: "dataset", version_number: 1, layout: "package", resources: [] }),
+        ),
+      );
+    });
+    await fetchDatasets.createPackageVersion("p", "dataset", [new File(["a"], "a.csv")], undefined, undefined, vi.fn());
+    const request = send.mock.calls.find(([value]) => value.url.endsWith("/versions/package"))?.[0];
+    expect((request.data as FormData).has("progress_id")).toBe(false);
+  });
+
   it("calls all 5 exact BE-1 routes with encoded IDs", async () => {
     const config = {} as InternalAxiosRequestConfig;
     const versionPayload = {
