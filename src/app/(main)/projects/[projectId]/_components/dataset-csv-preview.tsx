@@ -18,12 +18,14 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useApiQuery } from "@/hooks/use-api";
 import { useDatasetAccessRefresh, useProjectAccess } from "@/hooks/use-project-access";
 import { projectKeys } from "@/lib/api/query-keys";
 import { isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 
+import { DatasetColumnProfile } from "./dataset-column-profile";
 import { ListState } from "./workspace-ui";
 
 /** What the backend writes in place of a cell it hides when personal data is masked. */
@@ -130,51 +132,64 @@ export function DatasetCsvPreview({
         </div>
       )}
       {rows.length > 1 && (
-        <DialogScrollArea
-          horizontal
-          contentLabel="CSV preview table"
-          className={cn(
-            "rounded-lg border border-border",
-            inline ? "max-h-[max(16rem,calc(100dvh-22rem))] sm:max-h-[max(16rem,calc(100dvh-19rem))]" : "max-h-[55dvh]",
-          )}
-          contentClassName="p-0!"
-        >
-          <Table>
-            <TableHeader className="sticky top-0 bg-muted">
-              <TableRow>
-                <TableHead className="w-12">Row</TableHead>
-                {rows[0].map((column, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: Column positions are fixed in this immutable preview.
-                  <TableHead key={index} className="min-w-36 whitespace-normal break-words">
-                    <span className="inline-flex items-center gap-1.5">
-                      {column || `Column ${index + 1}`}
-                      {/* A column hidden from top to bottom says so in its header. */}
-                      {rows.length > 1 && rows.slice(1).every((row) => row[index] === REDACTED) && (
-                        <EyeOff className="size-3.5 text-muted-foreground" aria-label={MASKED_LABEL}>
-                          <title>{MASKED_LABEL}</title>
-                        </EyeOff>
-                      )}
-                    </span>
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.slice(1).map((row, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: Row coordinates are stable in this unsorted preview.
-                <TableRow key={index}>
-                  <TableCell className="align-top text-muted-foreground">{index + 1}</TableCell>
-                  {rows[0].map((_, column) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: Duplicate CSV values are valid; column position identifies each cell.
-                    <TableCell key={column} className="max-w-80 whitespace-pre-wrap break-words align-top">
-                      {row[column] === REDACTED ? <MaskedCell /> : (row[column] ?? "")}
-                    </TableCell>
+        <Tabs defaultValue="rows" className="min-w-0">
+          <TabsList variant="line">
+            <TabsTrigger value="rows">Rows</TabsTrigger>
+            <TabsTrigger value="column">Column</TabsTrigger>
+          </TabsList>
+          <TabsContent value="rows" className="min-w-0">
+            <DialogScrollArea
+              horizontal
+              contentLabel="CSV preview table"
+              className={cn(
+                "rounded-lg border border-border",
+                inline
+                  ? "max-h-[max(16rem,calc(100dvh-22rem))] sm:max-h-[max(16rem,calc(100dvh-19rem))]"
+                  : "max-h-[55dvh]",
+              )}
+              contentClassName="p-0!"
+            >
+              <Table>
+                <TableHeader className="sticky top-0 bg-muted">
+                  <TableRow>
+                    <TableHead className="w-12">Row</TableHead>
+                    {rows[0].map((column, index) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: Column positions are fixed in this immutable preview.
+                      <TableHead key={index} className="min-w-36 whitespace-normal break-words">
+                        <span className="inline-flex items-center gap-1.5">
+                          {column || `Column ${index + 1}`}
+                          {/* A column hidden from top to bottom says so in its header. */}
+                          {rows.length > 1 && rows.slice(1).every((row) => row[index] === REDACTED) && (
+                            <EyeOff className="size-3.5 text-muted-foreground" aria-label={MASKED_LABEL}>
+                              <title>{MASKED_LABEL}</title>
+                            </EyeOff>
+                          )}
+                        </span>
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.slice(1).map((row, index) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: Row coordinates are stable in this unsorted preview.
+                    <TableRow key={index}>
+                      <TableCell className="align-top text-muted-foreground">{index + 1}</TableCell>
+                      {rows[0].map((_, column) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: Duplicate CSV values are valid; column position identifies each cell.
+                        <TableCell key={column} className="max-w-80 whitespace-pre-wrap break-words align-top">
+                          {row[column] === REDACTED ? <MaskedCell /> : (row[column] ?? "")}
+                        </TableCell>
+                      ))}
+                    </TableRow>
                   ))}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </DialogScrollArea>
+                </TableBody>
+              </Table>
+            </DialogScrollArea>
+          </TabsContent>
+          <TabsContent value="column">
+            <DatasetColumnProfile projectId={projectId} datasetId={datasetId} versionId={version.id} />
+          </TabsContent>
+        </Tabs>
       )}
       {note && (
         <p className="text-muted-foreground text-xs">

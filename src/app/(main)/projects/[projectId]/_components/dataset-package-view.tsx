@@ -32,6 +32,7 @@ import {
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { ApiError } from "@/types/api";
 
+import { DatasetColumnProfile } from "./dataset-column-profile";
 import { formatSize, timeAgo } from "./dataset-format";
 import { ResourceRoleBadge } from "./dataset-package-badge";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
@@ -159,6 +160,7 @@ function PackageResourcePreviewGrid({
   revealed: boolean;
   onMaskingAvailable: (available: boolean) => void;
 }) {
+  const [view, setView] = useState("detail");
   const access = useProjectAccess(projectId);
   const canRead = Boolean(access.context?.permissions.can_read_raw_datasets);
   const tabular = isTabularFormat(resource.format);
@@ -237,7 +239,47 @@ function PackageResourcePreviewGrid({
         title="Resource rows"
         retry={query.refetch}
       />
-      {preview && hasRows && <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />}
+      {preview && hasRows && (
+        <Tabs value={view} onValueChange={setView} className="min-w-0">
+          <TabsList variant="line" className="justify-start">
+            <TabsTrigger value="detail">Detail</TabsTrigger>
+            <TabsTrigger value="compact">Compact</TabsTrigger>
+            <TabsTrigger value="column">Column</TabsTrigger>
+          </TabsList>
+          <TabsContent value="detail" className="min-w-0">
+            <div className="flex flex-wrap gap-x-5 gap-y-1 border-y bg-muted/25 px-3 py-3 text-muted-foreground text-xs">
+              <span>{resource.row_count?.toLocaleString("en-US") ?? "Unknown"} rows</span>
+              <span>{preview.columns.length} columns</span>
+              <span>Preview of {preview.rows.length} rows</span>
+            </div>
+            {preview.masking_available ? (
+              <p className="px-3 py-2 text-muted-foreground text-xs">
+                Column profiles are unavailable while preview masking is enabled.
+              </p>
+            ) : (
+              <DatasetColumnProfile
+                projectId={projectId}
+                datasetId={datasetId}
+                versionId={versionId}
+                resourceName={resource.name}
+                compact
+              />
+            )}
+            <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
+          </TabsContent>
+          <TabsContent value="compact" className="min-w-0">
+            <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
+          </TabsContent>
+          <TabsContent value="column">
+            <DatasetColumnProfile
+              projectId={projectId}
+              datasetId={datasetId}
+              versionId={versionId}
+              resourceName={resource.name}
+            />
+          </TabsContent>
+        </Tabs>
+      )}
       {preview?.truncated && (
         <p className="text-muted-foreground text-xs">
           Showing the first {preview.rows.length} rows. Export the Data Package to access the full table.
@@ -400,11 +442,12 @@ export function DatasetPackageView({
       {/* Individual tables & resources FIRST so collections can be inspected and used immediately */}
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Tables &amp; files</CardTitle>
-          <CardDescription>
-            {orderedResources.length} {orderedResources.length === 1 ? "file" : "files"} in v{detail.version_number}.
-            Select any table below to inspect its columns and preview rows immediately.
-          </CardDescription>
+          <CardTitle className="min-w-0 break-words">
+            {activeResource?.original_filename ?? activeResource?.name ?? "Tables & files"}{" "}
+            {activeResource && (
+              <span className="font-normal text-muted-foreground">({formatSize(activeResource.bytes)})</span>
+            )}
+          </CardTitle>
           {maskingAvailable && (
             <CardAction>
               <Button
@@ -440,7 +483,10 @@ export function DatasetPackageView({
               className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]"
             >
               <div className="min-w-0 overflow-x-auto lg:order-2 lg:overflow-visible">
-                <p className="mb-2 hidden font-medium text-sm lg:block">Data explorer</p>
+                <p className="mb-2 font-medium text-sm">Data explorer</p>
+                <p className="mb-2 text-muted-foreground text-xs">
+                  Version {detail.version_number} · {formatSize(detail.size_bytes)}
+                </p>
                 <TabsList className="w-max min-w-full justify-start lg:h-auto lg:w-full lg:flex-col lg:items-stretch lg:gap-1 lg:bg-transparent lg:p-0">
                   {orderedResources.map((resource) => (
                     <TabsTrigger
@@ -462,6 +508,13 @@ export function DatasetPackageView({
                     </TabsTrigger>
                   ))}
                 </TabsList>
+                <div className="mt-4 hidden flex-col gap-2 border-t pt-4 lg:flex">
+                  <p className="font-medium text-sm">Summary</p>
+                  <p className="text-muted-foreground text-xs">{orderedResources.length} files</p>
+                  <p className="text-muted-foreground text-xs">
+                    {orderedResources.reduce((sum, resource) => sum + resource.column_names.length, 0)} columns
+                  </p>
+                </div>
               </div>
               {orderedResources.map((resource) => (
                 <TabsContent
