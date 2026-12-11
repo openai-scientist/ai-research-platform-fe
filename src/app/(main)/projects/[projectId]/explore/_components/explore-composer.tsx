@@ -445,7 +445,17 @@ export function ExploreComposer({
               </span>
               <span>{stopping ? "Stopping…" : "Working"}</span>
             </span>
-            <span className="font-mono text-muted-foreground text-xs tabular-nums">{elapsedText}</span>
+            <span className="flex items-center gap-2.5 text-muted-foreground text-xs">
+              {!stopping && (
+                <span className="hidden items-center gap-1 text-[11px] sm:inline-flex">
+                  <kbd className="rounded border border-border/75 bg-background/80 px-1 py-px font-mono text-[10px] text-foreground/80">
+                    Esc
+                  </kbd>
+                  <span>to stop</span>
+                </span>
+              )}
+              <span className="font-mono tabular-nums">{elapsedText}</span>
+            </span>
           </div>
         )}
 

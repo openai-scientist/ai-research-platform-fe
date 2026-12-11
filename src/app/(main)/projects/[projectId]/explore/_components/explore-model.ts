@@ -1,5 +1,6 @@
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 import type {
+  ExploreReportProgressItem,
   ExploreSession,
   ExploreSessionDataTable,
   ExploreSource,
@@ -50,6 +51,10 @@ export interface PendingExploreStep {
   stopping?: boolean;
   mode?: ExploreComposerMode;
   scope?: ExploreAskScope;
+  /** Real progress events received via `POST .../ask/stream` SSE (never fabricated). */
+  progress?: readonly ExploreReportProgressItem[];
+  /** True once `start` or `progress` has been received from `/ask/stream`. */
+  streaming?: boolean;
 }
 
 export interface ExploreLoadConfirmation {

@@ -316,6 +316,12 @@ export const paperCitationSchema = z
     chunk_id: z.string().nullable().optional().default(null),
     score: z.coerce.number().nullable().optional().default(null),
     support: z.enum(["strong", "weak"]).nullable().optional().default(null),
+    section_heading: z.string().nullable().optional().default(null),
+    authors: z
+      .array(z.string())
+      .nullable()
+      .optional()
+      .transform((items) => (items ? items.map((a) => a.trim()).filter(Boolean) : [])),
     confirmed: z.boolean().optional().default(false),
     evidence_id: z.string().nullable().optional().default(null),
   })
@@ -350,6 +356,8 @@ export interface PaperCitation {
   chunk_id: string | null;
   score: number | null;
   support?: PaperCitationSupport | null;
+  section_heading?: string | null;
+  authors?: string[];
   confirmed: boolean;
   evidence_id: string | null;
 }

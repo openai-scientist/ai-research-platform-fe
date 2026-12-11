@@ -4,7 +4,6 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 
 import { cn } from "cn";
 import {
-  Activity,
   AlertCircle,
   ArrowDown,
   ArrowUpRight,
@@ -21,7 +20,6 @@ import {
   FileText,
   Info,
   Layers,
-  ListChecks,
   PanelRightOpen,
   RotateCw,
   Search,
@@ -35,11 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
-import type {
-  ExploreReportProgressItem,
-  ExploreReportProgressType,
-  ExploreStep,
-} from "@/lib/api/services/fetch-explore";
+import type { ExploreReportProgressItem, ExploreStep } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope, PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
 import { AskerAvatar } from "../../workspaces/_components/data-studio/asker-avatar";
@@ -67,6 +61,7 @@ import {
   isUnsupportedStep,
   UNSUPPORTED_STEP_FALLBACK_MESSAGE,
 } from "./explore-papers";
+import { ExploreProgressTimeline } from "./explore-progress-timeline";
 import {
   formatReportCountsLabel,
   hasOpenableReport,
@@ -77,7 +72,7 @@ import {
 } from "./explore-report";
 import { ReportMarkdownBlock } from "./explore-report-view";
 import { FormattedRichText } from "./explore-rich-text";
-import { formatWorkedLabel } from "./explore-timer";
+import { formatWorkedLabel, formatWorkingElapsed } from "./explore-timer";
 import { WorkingNode } from "./working-node";
 
 import "../../workspaces/_components/data-studio/rail.css";
@@ -133,22 +128,27 @@ function UserQuestionBubble({
 /**
  * Compact `"Worked 0:22"` / step line above an answer:
  * - Defensively hides the timing text when `duration_ms` is null/absent (legacy rows)
- * - Collapsible to show generated Python code when `code` is present
+ * - Collapsible to show generated Python code when `code` is present and/or persisted real progress steps
  */
 function StepWorkSummary({
   durationMs,
   code,
+  progress,
   showDataChip = false,
 }: {
   durationMs?: number | null;
   code: string | null;
+  progress?: readonly ExploreReportProgressItem[];
   showDataChip?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [codeOpen, setCodeOpen] = useState(false);
+  const [progressOpen, setProgressOpen] = useState(false);
   const workedLabel = formatWorkedLabel(durationMs);
   const hasCode = Boolean(code && code.trim().length > 0);
+  const progressItems = progress ?? [];
+  const hasProgress = progressItems.length > 0;
 
-  if (!workedLabel && !hasCode && !showDataChip) return null;
+  if (!workedLabel && !hasCode && !hasProgress && !showDataChip) return null;
 
   const dataChip = showDataChip ? (
     <Badge variant="secondary" data-answered-from="data" className="h-5 gap-1 px-1.5 font-medium text-[10.5px]">
@@ -157,7 +157,7 @@ function StepWorkSummary({
     </Badge>
   ) : null;
 
-  if (!hasCode) {
+  if (!hasCode && !hasProgress) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
         {dataChip}
@@ -171,13 +171,17 @@ function StepWorkSummary({
     );
   }
 
+  const stepsLabel = `${progressItems.length} ${progressItems.length === 1 ? "step" : "steps"}`;
+
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="flex min-w-0 flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         {dataChip}
-        <CollapsibleTrigger asChild>
+        {hasCode && (
           <button
             type="button"
+            aria-expanded={codeOpen}
+            onClick={() => setCodeOpen((prev) => !prev)}
             className={cn(
               "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
               FOCUS,
@@ -186,14 +190,39 @@ function StepWorkSummary({
             <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="tabular-nums">{workedLabel ? `${workedLabel} · Code` : "Generated code"}</span>
             <ChevronRight
-              className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
+              className={cn("size-3.5 shrink-0 transition-transform", codeOpen && "rotate-90")}
               aria-hidden="true"
             />
           </button>
-        </CollapsibleTrigger>
+        )}
+        {hasProgress && (
+          <button
+            type="button"
+            aria-expanded={progressOpen}
+            onClick={() => setProgressOpen((prev) => !prev)}
+            className={cn(
+              "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
+              FOCUS,
+            )}
+          >
+            <Clock className="size-3 shrink-0" aria-hidden="true" />
+            <span className="tabular-nums">
+              {!hasCode && workedLabel ? `${workedLabel} · ${stepsLabel}` : stepsLabel}
+            </span>
+            <ChevronRight
+              className={cn("size-3 shrink-0 transition-transform", progressOpen && "rotate-90")}
+              aria-hidden="true"
+            />
+          </button>
+        )}
       </div>
-      <CollapsibleContent>{code && <CodeBlock code={code} language="python" maxHeight={260} />}</CollapsibleContent>
-    </Collapsible>
+      {hasProgress && progressOpen && (
+        <div className="rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
+          <ExploreProgressTimeline items={progressItems} />
+        </div>
+      )}
+      {hasCode && codeOpen && code && <CodeBlock code={code} language="python" maxHeight={260} />}
+    </div>
   );
 }
 
@@ -447,50 +476,72 @@ function AnswerActions({
   );
 }
 
-/** Pending assistant block while asking: adapts to Data Answer, Report, or Papers retrieval. */
+/**
+ * Pending assistant block while asking:
+ * - When real SSE `progress` events arrive from `POST .../ask/stream`, renders a truthful collapsible
+ *   vertical timeline with authorized source chips and live elapsed time (no fabricated steps).
+ * - Before the first progress event arrives (or on non-streaming fallback), shows only a truthful
+ *   initial waiting line + `WorkingNode`.
+ */
 function PendingAnswerBlock({
   startedAtMs,
   mode = "answer",
   scope = "data",
+  progress,
+  stopping = false,
 }: {
   startedAtMs: number;
   mode?: ExploreComposerMode;
   scope?: ExploreAskScope;
+  progress?: readonly ExploreReportProgressItem[];
+  stopping?: boolean;
 }) {
-  const [showGenerating, setShowGenerating] = useState(false);
+  const [expanded, setExpanded] = useState(true);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    const elapsed = Date.now() - startedAtMs;
-    if (elapsed >= 900) {
-      setShowGenerating(true);
-      return;
-    }
-    const timer = window.setTimeout(() => setShowGenerating(true), Math.max(0, 900 - elapsed));
-    return () => window.clearTimeout(timer);
-  }, [startedAtMs]);
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const progressItems = progress ?? [];
+  const elapsedLabel = formatWorkingElapsed(startedAtMs, nowMs);
+
+  if (progressItems.length > 0) {
+    return (
+      <div className="explore-message-enter flex min-w-0 flex-col gap-2" aria-live="polite" data-live-progress="true">
+        <Collapsible open={expanded} onOpenChange={setExpanded} className="flex min-w-0 flex-col gap-2">
+          <CollapsibleTrigger asChild>
+            <button
+              type="button"
+              className={cn(
+                "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
+                FOCUS,
+              )}
+            >
+              <ChevronRight
+                className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")}
+                aria-hidden="true"
+              />
+              <span className="font-medium text-foreground/90">{stopping ? "Stopping" : "Thinking"}</span>
+              <span className="font-mono text-muted-foreground tabular-nums">{elapsedLabel}</span>
+            </button>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <ExploreProgressTimeline items={progressItems} activeLast={!stopping} />
+          </CollapsibleContent>
+        </Collapsible>
+      </div>
+    );
+  }
 
   if (scope === "auto") {
     return (
       <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
-        <div className="relative flex flex-col gap-1.5 pl-4 text-muted-foreground text-xs before:absolute before:top-2 before:bottom-2 before:left-[4.5px] before:w-px before:bg-border/70">
-          <div className="relative flex items-center gap-2">
-            <span
-              className="absolute -left-4 size-2 rounded-full bg-muted-foreground/50 ring-2 ring-background"
-              aria-hidden="true"
-            />
-            <Search className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>Choosing the best source for your question</span>
-          </div>
-          {showGenerating && (
-            <div className="explore-message-enter relative flex items-center gap-2 font-medium text-foreground/90">
-              <span
-                className="absolute -left-4 size-2 rounded-full bg-primary ring-2 ring-background"
-                aria-hidden="true"
-              />
-              <Activity className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <span>Preparing answer</span>
-            </div>
-          )}
+        <div className="flex items-center gap-2 text-muted-foreground text-xs">
+          <Search className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Choosing the best source for your question</span>
         </div>
         <WorkingNode statusLabel="Analyzing your question…" />
       </div>
@@ -500,25 +551,9 @@ function PendingAnswerBlock({
   if (scope === "papers") {
     return (
       <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
-        <div className="relative flex flex-col gap-1.5 pl-4 text-muted-foreground text-xs before:absolute before:top-2 before:bottom-2 before:left-[4.5px] before:w-px before:bg-border/70">
-          <div className="relative flex items-center gap-2">
-            <span
-              className="absolute -left-4 size-2 rounded-full bg-muted-foreground/50 ring-2 ring-background"
-              aria-hidden="true"
-            />
-            <Search className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>Searching selected papers</span>
-          </div>
-          {showGenerating && (
-            <div className="explore-message-enter relative flex items-center gap-2 font-medium text-foreground/90">
-              <span
-                className="absolute -left-4 size-2 rounded-full bg-primary ring-2 ring-background"
-                aria-hidden="true"
-              />
-              <FileText className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <span>Writing cited answer</span>
-            </div>
-          )}
+        <div className="flex items-center gap-2 text-muted-foreground text-xs">
+          <Search className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Searching selected papers</span>
         </div>
         <WorkingNode statusLabel="Searching selected papers…" />
       </div>
@@ -527,53 +562,20 @@ function PendingAnswerBlock({
 
   return (
     <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
-      <div className="relative flex flex-col gap-1.5 pl-4 text-muted-foreground text-xs before:absolute before:top-2 before:bottom-2 before:left-[4.5px] before:w-px before:bg-border/70">
-        <div className="relative flex items-center gap-2">
-          <span
-            className="absolute -left-4 size-2 rounded-full bg-muted-foreground/50 ring-2 ring-background"
-            aria-hidden="true"
-          />
-          {mode === "report" ? (
-            <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-          ) : (
-            <BarChart2 className="size-3.5 shrink-0" aria-hidden="true" />
-          )}
-          <span>{mode === "report" ? "Starting report" : "Running 1 step"}</span>
-        </div>
-        {showGenerating && mode !== "report" && (
-          <div className="explore-message-enter relative flex items-center gap-2 font-medium text-foreground/90">
-            <span
-              className="absolute -left-4 size-2 rounded-full bg-primary ring-2 ring-background"
-              aria-hidden="true"
-            />
-            <Code2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <span>Generating code</span>
-          </div>
+      <div className="flex items-center gap-2 text-muted-foreground text-xs">
+        {mode === "report" ? (
+          <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <BarChart2 className="size-3.5 shrink-0" aria-hidden="true" />
         )}
+        <span>{mode === "report" ? "Starting report" : "Running 1 step"}</span>
       </div>
       <WorkingNode statusLabel={mode === "report" ? "Starting multi-step report…" : undefined} />
     </div>
   );
 }
 
-function ProgressStepIcon({ type, className }: { type: ExploreReportProgressType; className?: string }) {
-  switch (type) {
-    case "explore":
-      return <Search className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
-    case "chart":
-      return <BarChart3 className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
-    case "summary":
-      return <ListChecks className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
-    case "report":
-      return <FileText className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
-    case "error":
-      return <AlertCircle className={cn("size-3.5 shrink-0 text-destructive", className)} aria-hidden="true" />;
-    default:
-      return <Activity className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
-  }
-}
-
-/** Julius-style live progress list for a running report step ("Running 3 steps" + per-step icons + WorkingNode). */
+/** Julius-style live progress list for a running report step ("Running 3 steps" + vertical rail + WorkingNode). */
 function RunningReportBlock({ step }: { step: ExploreStep }) {
   const progress = step.progress ?? [];
   const stepCount = Math.max(1, progress.length);
@@ -581,7 +583,7 @@ function RunningReportBlock({ step }: { step: ExploreStep }) {
 
   return (
     <div className="explore-message-enter flex min-w-0 flex-col gap-2.5" aria-live="polite">
-      <div className="flex flex-col gap-1.5 text-xs">
+      <div className="flex flex-col gap-2 text-xs">
         <div className="flex items-center gap-2 font-medium text-muted-foreground">
           <Layers className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="tabular-nums">
@@ -589,36 +591,7 @@ function RunningReportBlock({ step }: { step: ExploreStep }) {
           </span>
         </div>
 
-        {progress.length > 0 && (
-          <ul className="relative flex min-w-0 flex-col gap-2 pl-4 before:absolute before:top-2 before:bottom-2 before:left-[4.5px] before:w-px before:bg-border/70">
-            {progress.map((entry, index) => {
-              const isNewest = index === progress.length - 1;
-              return (
-                <li
-                  // biome-ignore lint/suspicious/noArrayIndexKey: append-only progress log
-                  key={`${entry.at}-${index}`}
-                  className={cn(
-                    "explore-message-enter relative flex min-w-0 items-center gap-2",
-                    isNewest ? "font-medium text-foreground" : "text-muted-foreground",
-                  )}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "absolute -left-4 size-2 rounded-full ring-2 ring-background",
-                      isNewest ? "bg-primary" : "bg-muted-foreground/45",
-                    )}
-                  />
-                  <ProgressStepIcon
-                    type={entry.type}
-                    className={isNewest ? "text-primary" : "text-muted-foreground/75"}
-                  />
-                  <span className="min-w-0 truncate">{entry.label}</span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        {progress.length > 0 && <ExploreProgressTimeline items={progress} activeLast />}
       </div>
 
       <WorkingNode statusLabel={latest?.label ?? "Exploring your dataset…"} />
@@ -672,19 +645,9 @@ function ReportProgressSummary({
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <ul className="relative flex flex-col gap-1.5 rounded-xl border border-border/65 bg-muted/25 py-2.5 pr-3 pl-6 text-muted-foreground text-xs before:absolute before:top-3.5 before:bottom-3.5 before:left-[13.5px] before:w-px before:bg-border/70">
-          {items.map((entry, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: static completed progress log
-            <li key={`${entry.at}-${index}`} className="relative flex min-w-0 items-center gap-2">
-              <span
-                aria-hidden="true"
-                className="absolute -left-3.5 size-1.5 rounded-full bg-muted-foreground/55 ring-2 ring-background"
-              />
-              <ProgressStepIcon type={entry.type} className="text-muted-foreground/75" />
-              <span className="min-w-0 truncate">{entry.label}</span>
-            </li>
-          ))}
-        </ul>
+        <div className="rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
+          <ExploreProgressTimeline items={items} />
+        </div>
       </CollapsibleContent>
     </Collapsible>
   );
@@ -1125,38 +1088,43 @@ export function ExploreChat({
               }
               const errorMessage = step.message && step.message.length > 0 ? step.message : fallbackErrorMessage;
               assistantBody = (
-                <div
-                  role="alert"
-                  className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-destructive/10 px-3.5 py-3 text-destructive text-xs leading-relaxed ring-1 ring-destructive/30"
-                >
-                  <div className="flex items-start gap-2">
-                    <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                    <span className="min-w-0 flex-1">{errorMessage}</span>
-                  </div>
-                  {canAsk && (
-                    <div className="flex flex-wrap items-center gap-1.5 pl-6">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={askDisabled || hasBrokenSource}
-                        onClick={() => onRetryStep(step)}
-                        className="h-6 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        Retry
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        disabled={askDisabled || hasBrokenSource}
-                        onClick={() => onEditStep(step)}
-                        className="h-6 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        Edit
-                      </Button>
-                    </div>
+                <div className="flex min-w-0 flex-col gap-2">
+                  {step.progress && step.progress.length > 0 && (
+                    <ReportProgressSummary durationMs={step.duration_ms} progress={step.progress} />
                   )}
+                  <div
+                    role="alert"
+                    className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-destructive/10 px-3.5 py-3 text-destructive text-xs leading-relaxed ring-1 ring-destructive/30"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                      <span className="min-w-0 flex-1">{errorMessage}</span>
+                    </div>
+                    {canAsk && (
+                      <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={askDisabled || hasBrokenSource}
+                          onClick={() => onRetryStep(step)}
+                          className="h-6 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          Retry
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={askDisabled || hasBrokenSource}
+                          onClick={() => onEditStep(step)}
+                          className="h-6 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        >
+                          Edit
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             } else if (runningReport) {
@@ -1194,7 +1162,12 @@ export function ExploreChat({
             } else {
               assistantBody = (
                 <div className="flex min-w-0 flex-col gap-2.5">
-                  <StepWorkSummary durationMs={step.duration_ms} code={step.code} showDataChip={showDataChip} />
+                  <StepWorkSummary
+                    durationMs={step.duration_ms}
+                    code={step.code}
+                    progress={step.progress}
+                    showDataChip={showDataChip}
+                  />
 
                   <ResultArtifactCard item={item} opened={isOpened} onOpen={() => onOpenStep(step)} />
 
@@ -1245,7 +1218,13 @@ export function ExploreChat({
                 question={pending.question}
                 parentNumber={pending.parentId ? (numberById.get(pending.parentId) ?? null) : null}
               />
-              <PendingAnswerBlock startedAtMs={pending.startedAtMs} mode={pending.mode} scope={pending.scope} />
+              <PendingAnswerBlock
+                startedAtMs={pending.startedAtMs}
+                mode={pending.mode}
+                scope={pending.scope}
+                progress={pending.progress}
+                stopping={pending.stopping}
+              />
             </div>
           )}
 

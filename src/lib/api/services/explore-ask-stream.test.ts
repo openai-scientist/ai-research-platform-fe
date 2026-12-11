@@ -1,0 +1,410 @@
+import { createElement } from "react";
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { isRecoverableAskDrop } from "@/app/(main)/projects/[projectId]/explore/_components/explore-ask-recovery";
+import { ExploreChat } from "@/app/(main)/projects/[projectId]/explore/_components/explore-chat";
+import { ExploreComposer } from "@/app/(main)/projects/[projectId]/explore/_components/explore-composer";
+import { ExplorePaperAnswer } from "@/app/(main)/projects/[projectId]/explore/_components/explore-paper-answer";
+import { ApiError } from "@/types/api";
+
+import apiService from "../core";
+import {
+  appendExploreProgress,
+  isStreamEndpointUnavailableError,
+  parseExploreAskStreamFrame,
+  SseFrameParser,
+  streamExploreAsk,
+} from "./explore-ask-stream";
+import type { ExploreStep } from "./fetch-explore";
+
+vi.mock("../core", () => ({
+  default: {
+    get: vi.fn(),
+    post: vi.fn(),
+    patch: vi.fn(),
+    delete: vi.fn(),
+    fetchStream: vi.fn(),
+  },
+}));
+
+const mockedApi = vi.mocked(apiService);
+
+function makeChunkedSseResponse(chunks: readonly string[], contentType = "text/event-stream; charset=utf-8"): Response {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-type": contentType },
+  });
+}
+
+function makeStep(overrides: Partial<ExploreStep> = {}): ExploreStep {
+  return {
+    id: "step-stream-1",
+    session_id: "sess-1",
+    parent_step_id: null,
+    kind: "paper_answer",
+    question: "How does DPR retrieve passages?",
+    status: "ok",
+    message: null,
+    code: null,
+    rows: [],
+    row_count: null,
+    columns: [],
+    chart: null,
+    refined_goal: null,
+    df_version: null,
+    duration_ms: 4200,
+    progress: [
+      {
+        at: "2026-12-11T04:00:01Z",
+        type: "route",
+        label: "Routing question to selected papers",
+      },
+      {
+        at: "2026-12-11T04:00:02Z",
+        type: "retrieve",
+        label: "Searching 2 papers",
+        sources: [
+          { id: "file-1", label: "Dense Passage Retrieval", kind: "paper" },
+          { id: "file-2", label: "Attention Is All You Need", kind: "paper" },
+        ],
+      },
+    ],
+    answer: "DPR encodes questions and passages with BERT dual encoders [1].",
+    citations: [
+      {
+        n: 1,
+        project_file_id: "file-1",
+        filename: "dpr.pdf",
+        title: "Dense Passage Retrieval",
+        paper: null,
+        page: 2,
+        bbox: [72, 144, 540, 216],
+        quote: "We use two independent BERT encoders.",
+        chunk_id: "ch-1",
+        score: 0.92,
+        support: "strong",
+        section_heading: "3 Method",
+        authors: ["Vladimir Karpukhin", "Barlas Oguz", "Sewon Min", "Patrick Lewis"],
+        confirmed: false,
+        evidence_id: null,
+      },
+    ],
+    created_at: "2026-12-11T04:00:05Z",
+    created_by: "user-1",
+    ...overrides,
+  };
+}
+
+describe("SseFrameParser and streamExploreAsk wire contract", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("reassembles fragmented SSE frames, CRLF split across chunks, UTF-8 text, and comment keepalives", () => {
+    const parser = new SseFrameParser();
+    const step = makeStep();
+
+    const fullPayload = [
+      ": keepalive\r\n\r\n",
+      `event: start\r\ndata: {"request_id":"req-srv-1"}\r\n\r\n`,
+      `event: progress\ndata: {"at":"2026-12-11T04:00:01Z","type":"retrieve",\ndata: "label":"Đang tìm trong tài liệu","sources":[{"id":"f1","label":"Paper A","kind":"paper"}]}\n\n`,
+      ": heartbeat\n\n",
+      `event: result\r\ndata: ${JSON.stringify(step)}\r\n\r\n`,
+    ].join("");
+
+    // Split into awkward 7-character chunks (including splitting CRLF and multi-byte JSON)
+    const frames = [];
+    for (let i = 0; i < fullPayload.length; i += 7) {
+      frames.push(...parser.push(fullPayload.slice(i, i + 7)));
+    }
+    frames.push(...parser.flush());
+
+    expect(frames).toHaveLength(3);
+    const parsed = frames.map(parseExploreAskStreamFrame);
+    expect(parsed[0]).toEqual({ event: "start", data: { request_id: "req-srv-1" } });
+    expect(parsed[1]).toEqual({
+      event: "progress",
+      data: {
+        at: "2026-12-11T04:00:01Z",
+        type: "retrieve",
+        label: "Đang tìm trong tài liệu",
+        sources: [{ id: "f1", label: "Paper A", kind: "paper" }],
+      },
+    });
+    expect(parsed[2]?.event).toBe("result");
+    if (parsed[2]?.event === "result") {
+      expect(parsed[2].data.id).toBe("step-stream-1");
+      expect(parsed[2].data.citations?.[0]?.section_heading).toBe("3 Method");
+      expect(parsed[2].data.citations?.[0]?.authors).toEqual([
+        "Vladimir Karpukhin",
+        "Barlas Oguz",
+        "Sewon Min",
+        "Patrick Lewis",
+      ]);
+    }
+  });
+
+  it("streams start, progress with authorized sources, and persisted result step via apiService.fetchStream", async () => {
+    const persistedStep = makeStep();
+    mockedApi.fetchStream.mockResolvedValueOnce(
+      makeChunkedSseResponse([
+        `: keepalive\n\n`,
+        `event: start\ndata: {"request_id":"srv-req-42"}\n\n`,
+        `event: progress\ndata: {"at":"2026-12-11T04:00:01Z","type":"route","label":"Routing question"}\n\n`,
+        `event: progress\ndata: {"at":"2026-12-11T04:00:02Z","type":"retrieve","label":"Searching 2 papers","sources":[{"id":"file-1","label":"Dense Passage Retrieval","kind":"paper"},{"id":"ver-1","label":"Bank dataset","kind":"dataset"}]}\n\n`,
+        `event: result\ndata: ${JSON.stringify(persistedStep)}\n\n`,
+      ]),
+    );
+
+    const starts: string[] = [];
+    const progressEvents: Array<{ type: string; label: string; sources?: number }> = [];
+
+    const outcome = await streamExploreAsk(
+      "/projects/p1/explore/sessions/s1/ask/stream",
+      { question: "How does DPR retrieve passages?", request_id: "client-req-1", scope: "auto" },
+      {
+        onStart: (ev) => starts.push(ev.request_id),
+        onProgress: (ev) => progressEvents.push({ type: ev.type, label: ev.label, sources: ev.sources?.length }),
+      },
+    );
+
+    expect(mockedApi.fetchStream).toHaveBeenCalledWith(
+      "/projects/p1/explore/sessions/s1/ask/stream",
+      expect.objectContaining({
+        method: "POST",
+        data: {
+          question: "How does DPR retrieve passages?",
+          request_id: "client-req-1",
+          scope: "auto",
+        },
+      }),
+    );
+    expect(starts).toEqual(["srv-req-42"]);
+    expect(progressEvents).toEqual([
+      { type: "route", label: "Routing question", sources: undefined },
+      { type: "retrieve", label: "Searching 2 papers", sources: 2 },
+    ]);
+    expect(outcome.requestId).toBe("srv-req-42");
+    expect(outcome.step.id).toBe("step-stream-1");
+  });
+
+  it("treats HTTP 200 plus SSE error event as ApiError failure while resolving persisted error steps via result event", async () => {
+    // Case A: exception after stream headers -> event: error {code, message}
+    mockedApi.fetchStream.mockResolvedValueOnce(
+      makeChunkedSseResponse([
+        `event: start\ndata: {"request_id":"req-err-1"}\n\n`,
+        `event: progress\ndata: {"at":"2026-12-11T04:00:01Z","type":"retrieve","label":"Reading sources"}\n\n`,
+        `event: error\ndata: {"code":"ASK_CANCELLED","message":"Question was cancelled."}\n\n`,
+      ]),
+    );
+
+    await expect(
+      streamExploreAsk("/projects/p1/explore/sessions/s1/ask/stream", { question: "Cancelled ask" }),
+    ).rejects.toMatchObject({
+      code: "ASK_CANCELLED",
+      message: "Question was cancelled.",
+    });
+
+    // Case B: explorer returns a persisted error step -> event: result with step.status === "error"
+    const persistedErrorStep = makeStep({
+      id: "step-err-persisted",
+      kind: "answer",
+      status: "error",
+      message: "Column 'missing_col' not found.",
+      progress: [
+        { at: "2026-12-11T04:00:01Z", type: "code", label: "Running generated Python" },
+        { at: "2026-12-11T04:00:02Z", type: "error", label: "Execution failed" },
+      ],
+    });
+    mockedApi.fetchStream.mockResolvedValueOnce(
+      makeChunkedSseResponse([
+        `event: start\ndata: {"request_id":"req-err-2"}\n\n`,
+        `event: result\ndata: ${JSON.stringify(persistedErrorStep)}\n\n`,
+      ]),
+    );
+
+    const res = await streamExploreAsk("/projects/p1/explore/sessions/s1/ask/stream", { question: "Broken query" });
+    expect(res.step.id).toBe("step-err-persisted");
+    expect(res.step.status).toBe("error");
+    expect(res.step.message).toBe("Column 'missing_col' not found.");
+    expect(res.step.progress).toHaveLength(2);
+  });
+
+  it("handles premature EOF as recoverable STREAM_INCOMPLETE, supports AbortSignal cancellation, and detects fallback status codes", async () => {
+    // Premature EOF without result or error
+    mockedApi.fetchStream.mockResolvedValueOnce(
+      makeChunkedSseResponse([
+        `event: start\ndata: {"request_id":"req-eof"}\n\n`,
+        `event: progress\ndata: {"at":"2026-12-11T04:00:01Z","type":"route","label":"Routing"}\n\n`,
+      ]),
+    );
+
+    let caughtError: unknown;
+    try {
+      await streamExploreAsk("/projects/p1/explore/sessions/s1/ask/stream", { question: "Dropped mid-stream" });
+    } catch (error) {
+      caughtError = error;
+    }
+    expect(caughtError).toBeInstanceOf(ApiError);
+    expect((caughtError as ApiError).code).toBe("STREAM_INCOMPLETE");
+    expect(isRecoverableAskDrop(caughtError)).toBe(true);
+
+    // Abort mid-stream
+    const abortController = new AbortController();
+    const blockingStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(`event: start\ndata: {"request_id":"req-abort"}\n\n`));
+        abortController.signal.addEventListener("abort", () => {
+          controller.error(new DOMException("Aborted", "AbortError"));
+        });
+      },
+    });
+    mockedApi.fetchStream.mockResolvedValueOnce(
+      new Response(blockingStream, { status: 200, headers: { "content-type": "text/event-stream" } }),
+    );
+
+    const streamPromise = streamExploreAsk(
+      "/projects/p1/explore/sessions/s1/ask/stream",
+      { question: "Abort me" },
+      {
+        signal: abortController.signal,
+        onStart: () => abortController.abort(),
+      },
+    );
+    await expect(streamPromise).rejects.toMatchObject({ name: "AbortError" });
+
+    // Route unavailable detection for graceful fallback to POST /ask
+    expect(isStreamEndpointUnavailableError(new ApiError(404, "NOT_FOUND", "Not found"))).toBe(true);
+    expect(isStreamEndpointUnavailableError(new ApiError(405, "METHOD_NOT_ALLOWED", "Not allowed"))).toBe(true);
+    expect(isStreamEndpointUnavailableError(new ApiError(501, "NOT_IMPLEMENTED", "Not implemented"))).toBe(true);
+    expect(isStreamEndpointUnavailableError(new ApiError(409, "EXPLORER_BUSY", "Busy"))).toBe(false);
+    expect(isStreamEndpointUnavailableError(new ApiError(500, "INTERNAL_ERROR", "Err"))).toBe(false);
+
+    // Dedupe identical consecutive progress entries
+    const first = { at: "t1", type: "route", label: "Routing" };
+    expect(appendExploreProgress([first], first)).toHaveLength(1);
+    expect(appendExploreProgress([first], { at: "t2", type: "retrieve", label: "Searching" })).toHaveLength(2);
+  });
+});
+
+describe("Truthful streaming timeline, citation metadata, and Esc-to-stop UI rendering", () => {
+  it("renders live Thinking timeline with authorized source chips, persisted error step progress, citation metadata, and Esc hint", () => {
+    const persistedError = makeStep({
+      id: "step-err-ui",
+      kind: "answer",
+      status: "error",
+      message: "Division by zero.",
+      duration_ms: 3100,
+      progress: [
+        { at: "t1", type: "code", label: "Generated analysis code" },
+        { at: "t2", type: "error", label: "Execution raised ZeroDivisionError" },
+      ],
+    });
+
+    const chatHtml = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(ExploreChat, {
+          projectId: "proj-1",
+          steps: [persistedError],
+          stepsLoading: false,
+          openedStepId: null,
+          panelOpen: false,
+          pending: {
+            parentId: null,
+            question: "Compare methods across papers",
+            requestId: "req-live-1",
+            startedAtMs: Date.now() - 7000,
+            streaming: true,
+            scope: "papers",
+            progress: [
+              {
+                at: "2026-12-11T04:00:01Z",
+                type: "retrieve",
+                label: "Searching 5 papers",
+                sources: [
+                  { id: "f1", label: "Paper One", kind: "paper" },
+                  { id: "f2", label: "Paper Two", kind: "paper" },
+                  { id: "f3", label: "Paper Three", kind: "paper" },
+                  { id: "f4", label: "Paper Four", kind: "paper" },
+                  { id: "f5", label: "Paper Five", kind: "paper" },
+                ],
+              },
+              {
+                at: "2026-12-11T04:00:03Z",
+                type: "synthesize",
+                label: "Drafting cited answer",
+              },
+            ],
+          },
+          canAsk: true,
+          askDisabled: true,
+          hasBrokenSource: false,
+          onOpenStep: () => undefined,
+          onAskAboutStep: () => undefined,
+          onRetryStep: () => undefined,
+          onEditStep: () => undefined,
+          composer: null,
+        }),
+      ),
+    );
+
+    expect(chatHtml).toContain('data-live-progress="true"');
+    expect(chatHtml).toContain("Thinking");
+    expect(chatHtml).toContain("Searching 5 papers");
+    expect(chatHtml).toContain("Paper One");
+    expect(chatHtml).toContain("+1 more");
+    expect(chatHtml).toContain("Drafting cited answer");
+    // Persisted error step shows collapsible progress summary + error alert
+    expect(chatHtml).toContain("2 steps");
+    expect(chatHtml).toContain("Division by zero.");
+
+    const paperHtml = renderToStaticMarkup(
+      createElement(ExplorePaperAnswer, {
+        step: makeStep(),
+        canAsk: true,
+        askDisabled: false,
+        onOpenCitation: () => undefined,
+        onAskAbout: () => undefined,
+      }),
+    );
+    expect(paperHtml).toContain("3 Method");
+    expect(paperHtml).toContain("Vladimir Karpukhin, Barlas Oguz, Sewon Min et al.");
+    expect(paperHtml).toContain("2 steps");
+
+    const composerRunningHtml = renderToStaticMarkup(
+      createElement(ExploreComposer, {
+        contextLabel: "1 dataset",
+        hasSelectedStep: false,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
+        running: true,
+        runningStartedAtMs: Date.now() - 4000,
+        stopping: false,
+        reason: null,
+        error: null,
+        onClearContext: () => undefined,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(composerRunningHtml).toContain("Esc");
+    expect(composerRunningHtml).toContain("to stop");
+  });
+});

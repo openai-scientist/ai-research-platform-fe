@@ -9,7 +9,21 @@ export type { RequestParams } from "@/types/api";
 
 type RequestOptions = Omit<AxiosRequestConfig, "url" | "method" | "data" | "params">;
 
+function parseRetryAfter(raw: string | null | undefined): number | null {
+  if (raw == null) return null;
+  const retrySeconds = Number(raw);
+  if (Number.isFinite(retrySeconds)) {
+    return Math.max(0, Math.ceil(retrySeconds));
+  }
+  const retryDate = Date.parse(String(raw));
+  if (Number.isFinite(retryDate)) {
+    return Math.max(0, Math.ceil((retryDate - Date.now()) / 1000));
+  }
+  return null;
+}
+
 export class ApiService {
+  private readonly baseURL: string;
   private readonly client: AxiosInstance;
   private csrfToken: string | null = null;
   private csrfRequest: Promise<string> | null = null;
@@ -19,6 +33,7 @@ export class ApiService {
   private reauthHandler: (() => Promise<boolean>) | null = null;
 
   constructor(baseURL: string, timeout = 30000) {
+    this.baseURL = baseURL.replace(/\/+$/, "");
     this.client = axios.create({ baseURL, timeout, withCredentials: true });
     this.setupInterceptors();
   }
@@ -91,14 +106,7 @@ export class ApiService {
   private responseError(response: AxiosResponse<unknown>): ApiError {
     const body = response.data as Partial<ApiFailure> | null | undefined;
     const retryHeader = response.headers["retry-after"];
-    const retrySeconds = retryHeader == null ? NaN : Number(retryHeader);
-    const retryDate = retryHeader == null ? NaN : Date.parse(String(retryHeader));
-    let retryAfter: number | null = null;
-    if (Number.isFinite(retrySeconds)) {
-      retryAfter = Math.max(0, Math.ceil(retrySeconds));
-    } else if (Number.isFinite(retryDate)) {
-      retryAfter = Math.max(0, Math.ceil((retryDate - Date.now()) / 1000));
-    }
+    const retryAfter = parseRetryAfter(retryHeader == null ? null : String(retryHeader));
     return new ApiError(
       response.status,
       body?.error?.code ?? "HTTP_ERROR",
@@ -106,6 +114,27 @@ export class ApiService {
       body?.error?.details ?? [],
       body?.meta?.request_id ?? response.headers["x-request-id"] ?? null,
       retryAfter,
+      body?.error?.reason ?? null,
+    );
+  }
+
+  private async fetchResponseError(response: Response): Promise<ApiError> {
+    let body: Partial<ApiFailure> | null = null;
+    try {
+      const text = await response.text();
+      if (text.trim()) {
+        body = JSON.parse(text) as Partial<ApiFailure>;
+      }
+    } catch {
+      body = null;
+    }
+    return new ApiError(
+      response.status,
+      body?.error?.code ?? "HTTP_ERROR",
+      body?.message ?? "The server encountered an error. Please try again.",
+      body?.error?.details ?? [],
+      body?.meta?.request_id ?? response.headers.get("x-request-id") ?? null,
+      parseRetryAfter(response.headers.get("retry-after")),
       body?.error?.reason ?? null,
     );
   }
@@ -180,6 +209,72 @@ export class ApiService {
   delete<T>(url: string, options?: RequestOptions): Promise<AxiosResponse<T>> {
     return this.request<T>({ ...options, method: "DELETE", url });
   }
+  /**
+   * Opens a streaming `fetch` request against the same API origin with credentials, CSRF token
+   * (and one automatic CSRF refresh retry), and standard `ApiError` / auth-expiry handling.
+   */
+  async fetchStream(
+    url: string,
+    options: {
+      method?: "GET" | "POST";
+      data?: unknown;
+      signal?: AbortSignal;
+      headers?: Record<string, string>;
+    } = {},
+  ): Promise<Response> {
+    const method = (options.method ?? "POST").toUpperCase();
+    const targetUrl = `${this.baseURL}${url.startsWith("/") ? url : `/${url}`}`;
+
+    const execute = async (): Promise<Response> => {
+      const headers = new Headers(options.headers);
+      if (!headers.has("Accept")) {
+        headers.set("Accept", "text/event-stream");
+      }
+      if (options.data !== undefined && !headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
+      if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !PUBLIC_AUTH_PATHS.includes(url)) {
+        headers.set("X-CSRF-Token", await this.getCsrfToken());
+      }
+
+      let response: Response;
+      try {
+        response = await fetch(targetUrl, {
+          method,
+          credentials: "include",
+          cache: "no-store",
+          headers,
+          body: options.data !== undefined ? JSON.stringify(options.data) : undefined,
+          signal: options.signal,
+        });
+      } catch (error) {
+        if (options.signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+          throw error;
+        }
+        const netErr = new ApiError(0, "NETWORK_ERROR", "Unable to connect to the server. Please try again.");
+        this.handleApiError(netErr, url);
+        throw netErr;
+      }
+
+      if (!response.ok) {
+        const apiError = await this.fetchResponseError(response);
+        this.handleApiError(apiError, url);
+        throw apiError;
+      }
+
+      return response;
+    };
+
+    try {
+      return await execute();
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== "CSRF_INVALID" || options.signal?.aborted) {
+        throw error;
+      }
+      return execute();
+    }
+  }
+
   upload<T>(
     url: string,
     data: FormData,

@@ -27,6 +27,7 @@ import {
   BookmarkCheck,
   BookmarkPlus,
   Check,
+  ChevronRight,
   Clock,
   Copy,
   CornerDownRight,
@@ -40,6 +41,7 @@ import remarkGfm from "remark-gfm";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Spinner } from "@/components/ui/spinner";
 import type { ExploreStep } from "@/lib/api/services/fetch-explore";
@@ -52,9 +54,16 @@ import {
   hasStepSourcesChanged,
   parseCitationTokens,
 } from "./explore-papers";
+import { ExploreProgressTimeline } from "./explore-progress-timeline";
 import { formatWorkedLabel } from "./explore-timer";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
+
+function formatCitationAuthors(authors: readonly string[] | undefined): string | null {
+  if (!authors || authors.length === 0) return null;
+  if (authors.length <= 3) return authors.join(", ");
+  return `${authors.slice(0, 3).join(", ")} et al.`;
+}
 
 /** Inline `[n]` citation chip with hover/focus preview (filename, page, quote), linked source highlight, and click-to-open PDF. */
 function CitationChip({
@@ -73,6 +82,8 @@ function CitationChip({
   onClick: () => void;
 }) {
   const pageLabel = citation.page ? `p. ${citation.page}` : null;
+  const sectionLabel = citation.section_heading?.trim() || null;
+  const authorsLabel = formatCitationAuthors(citation.authors);
   const ariaLabel = `Citation ${citation.n}: ${paperTitle}${pageLabel ? `, ${pageLabel}` : ""}`;
 
   let chipTone = "bg-muted/85 text-foreground/80 hover:bg-primary/15 hover:text-primary";
@@ -127,6 +138,21 @@ function CitationChip({
               )}
             </div>
           </div>
+
+          {(sectionLabel || authorsLabel) && (
+            <div className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+              {sectionLabel && (
+                <span className="truncate font-medium text-foreground/80" title={sectionLabel}>
+                  {sectionLabel}
+                </span>
+              )}
+              {authorsLabel && (
+                <span className="truncate" title={authorsLabel}>
+                  {authorsLabel}
+                </span>
+              )}
+            </div>
+          )}
 
           {citation.quote.trim() && (
             <blockquote className="line-clamp-4 border-primary/40 border-l-2 pl-2 text-muted-foreground text-xs italic leading-relaxed">
@@ -324,7 +350,9 @@ export function ExplorePaperAnswer({
     [papersByFileId, papersLoaded, step],
   );
   const workedLabel = formatWorkedLabel(step.duration_ms);
+  const progressItems = step.progress ?? [];
   const [copied, setCopied] = useState(false);
+  const [progressOpen, setProgressOpen] = useState(false);
   const [hoveredCitationN, setHoveredCitationN] = useState<number | null>(null);
 
   useEffect(() => {
@@ -454,6 +482,8 @@ export function ExplorePaperAnswer({
         const isConfirming = confirmingCitationKeys?.has(key) ?? false;
         const displayTitle = title || getCitationDisplayTitle(citation, papersByFileId);
         const pageLabel = citation.page ? `p. ${citation.page}` : null;
+        const sectionLabel = citation.section_heading?.trim() || null;
+        const authorsLabel = formatCitationAuthors(citation.authors);
 
         let cardSurface = "border-border/65 bg-card/90 hover:border-border hover:bg-card";
         if (isActive) {
@@ -518,6 +548,22 @@ export function ExplorePaperAnswer({
                 </Badge>
               )}
 
+              {(sectionLabel || authorsLabel) && (
+                <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
+                  {sectionLabel && (
+                    <span className="truncate font-medium text-foreground/75" title={sectionLabel}>
+                      {sectionLabel}
+                    </span>
+                  )}
+                  {sectionLabel && authorsLabel && <span aria-hidden="true">·</span>}
+                  {authorsLabel && (
+                    <span className="truncate" title={authorsLabel}>
+                      {authorsLabel}
+                    </span>
+                  )}
+                </span>
+              )}
+
               {citation.quote.trim() && (
                 <span className="line-clamp-2 text-muted-foreground text-xs leading-relaxed">
                   &ldquo;{citation.quote.trim()}&rdquo;
@@ -571,27 +617,58 @@ export function ExplorePaperAnswer({
 
   const EmptyPart = useMemo(() => () => null, []);
 
+  const stepsLabel = `${progressItems.length} ${progressItems.length === 1 ? "step" : "steps"}`;
+
   const headerMeta = (
-    <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
-      <Badge variant="secondary" data-answered-from="papers" className="h-5 gap-1 px-1.5 font-medium text-[10.5px]">
-        <FileText className="size-3 shrink-0" aria-hidden="true" />
-        Papers
-      </Badge>
-      {workedLabel && (
-        <span className="inline-flex items-center gap-1 tabular-nums">
-          <Clock className="size-3 shrink-0" aria-hidden="true" />
-          <span>{workedLabel}</span>
-        </span>
-      )}
-      {sourcesChanged && (
-        <span
-          role="note"
-          data-source-changed="true"
-          className="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400"
-        >
-          <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-          <span>Source changed since this answer</span>
-        </span>
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2 text-muted-foreground text-xs">
+        <Badge variant="secondary" data-answered-from="papers" className="h-5 gap-1 px-1.5 font-medium text-[10.5px]">
+          <FileText className="size-3 shrink-0" aria-hidden="true" />
+          Papers
+        </Badge>
+        {progressItems.length > 0 ? (
+          <Collapsible open={progressOpen} onOpenChange={setProgressOpen}>
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  "inline-flex w-fit cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
+                  FOCUS,
+                )}
+              >
+                <Clock className="size-3 shrink-0" aria-hidden="true" />
+                <span className="tabular-nums">{workedLabel ? `${workedLabel} · ${stepsLabel}` : stepsLabel}</span>
+                <ChevronRight
+                  className={cn("size-3 shrink-0 transition-transform", progressOpen && "rotate-90")}
+                  aria-hidden="true"
+                />
+              </button>
+            </CollapsibleTrigger>
+          </Collapsible>
+        ) : (
+          workedLabel && (
+            <span className="inline-flex items-center gap-1 tabular-nums">
+              <Clock className="size-3 shrink-0" aria-hidden="true" />
+              <span>{workedLabel}</span>
+            </span>
+          )
+        )}
+        {sourcesChanged && (
+          <span
+            role="note"
+            data-source-changed="true"
+            className="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400"
+          >
+            <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+            <span>Source changed since this answer</span>
+          </span>
+        )}
+      </div>
+
+      {progressItems.length > 0 && progressOpen && (
+        <div className="rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
+          <ExploreProgressTimeline items={progressItems} />
+        </div>
       )}
     </div>
   );

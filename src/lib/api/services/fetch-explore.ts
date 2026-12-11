@@ -146,7 +146,17 @@ const formulatorChartSchema = z
 export type ExploreStepKind = "answer" | "report" | "paper_answer";
 export type ExploreStepStatus = "ok" | "error" | "running" | "cancelled" | "unsupported";
 export type ExploreExplanationStatus = "pending" | "ready" | "failed";
-export type ExploreReportProgressType = "explore" | "chart" | "summary" | "report" | "error" | (string & {});
+export type ExploreReportProgressType =
+  | "route"
+  | "retrieve"
+  | "synthesize"
+  | "code"
+  | "explore"
+  | "chart"
+  | "summary"
+  | "report"
+  | "error"
+  | (string & {});
 
 export const exploreExplanationStatusSchema = z.enum(["pending", "ready", "failed"]);
 
@@ -194,16 +204,36 @@ export interface ExploreChartInsight {
   takeaways: string[];
 }
 
+export type ExploreProgressSourceKind = "dataset" | "paper" | (string & {});
+
+export const exploreProgressSourceSchema = z.object({
+  id: z.string().optional().default(""),
+  label: z.string(),
+  kind: z.enum(["dataset", "paper"]).or(z.string()).optional().default("dataset"),
+});
+
+export interface ExploreProgressSource {
+  id: string;
+  label: string;
+  kind: ExploreProgressSourceKind;
+}
+
 export const exploreReportProgressSchema = z.object({
   at: z.string().optional().default(""),
-  type: z.enum(["explore", "chart", "summary", "report", "error"]).or(z.string()).optional().default("explore"),
+  type: z
+    .enum(["route", "retrieve", "synthesize", "code", "explore", "chart", "summary", "report", "error"])
+    .or(z.string())
+    .optional()
+    .default("explore"),
   label: z.string(),
+  sources: z.array(exploreProgressSourceSchema).optional(),
 });
 
 export interface ExploreReportProgressItem {
   at: string;
   type: ExploreReportProgressType;
   label: string;
+  sources?: ExploreProgressSource[];
 }
 
 export type ExploreChartSpec = FormulatorChart | Record<string, unknown>;

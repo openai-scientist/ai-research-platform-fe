@@ -19,7 +19,7 @@ export function isRecoverableAskDrop(error: unknown): boolean {
   if (error instanceof Error && (error.name === "CanceledError" || error.name === "AbortError")) return false;
 
   if (error instanceof ApiError) {
-    if (error.status === 0 || error.code === "NETWORK_ERROR") return true;
+    if (error.status === 0 || error.code === "NETWORK_ERROR" || error.code === "STREAM_INCOMPLETE") return true;
     // Proxy timeouts (e.g. Next dev proxy 500/502/504) return a non-JSON body which ApiService tags as HTTP_ERROR.
     if (error.code === "HTTP_ERROR" && (error.status === 0 || error.status >= 500)) return true;
     return false;
@@ -130,7 +130,12 @@ export async function recoverAskAfterDrop(options: {
  *   misleading `"HTTP_ERROR"` badge; they explain that the connection timed out and offer Try again / Dismiss.
  */
 export function describeExploreAskError(error: unknown, context: StudioErrorContext): StudioInlineError {
-  if (error instanceof ApiError && error.code !== "HTTP_ERROR" && error.code !== "NETWORK_ERROR") {
+  if (
+    error instanceof ApiError &&
+    error.code !== "HTTP_ERROR" &&
+    error.code !== "NETWORK_ERROR" &&
+    error.code !== "STREAM_INCOMPLETE"
+  ) {
     return describeStudioError(error, context);
   }
 

@@ -187,4 +187,43 @@ describe("session API client", () => {
     config.onUploadProgress?.({ loaded: 5, total: 10, bytes: 5, lengthComputable: true });
     expect(progress).toHaveBeenCalledWith(50);
   });
+
+  it("streams with credentials and CSRF token, retrying once on CSRF_INVALID", async () => {
+    api.setCsrfToken("old-csrf");
+    adapter.mockImplementation(async (config) =>
+      respond(config, success(config.url === "/auth/csrf-token" ? { csrf_token: "fresh-csrf" } : null)),
+    );
+
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(failure("CSRF_INVALID", "Bad CSRF")), {
+          status: 403,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response('event: start\ndata: {"request_id":"r1"}\n\n', {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const response = await api.fetchStream("/projects/p/explore/sessions/s/ask/stream", {
+        method: "POST",
+        data: { question: "Hello" },
+      });
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const firstInit = fetchMock.mock.calls[0][1];
+      const secondInit = fetchMock.mock.calls[1][1];
+      expect(firstInit?.credentials).toBe("include");
+      expect(new Headers(firstInit?.headers).get("X-CSRF-Token")).toBe("old-csrf");
+      expect(new Headers(secondInit?.headers).get("X-CSRF-Token")).toBe("fresh-csrf");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

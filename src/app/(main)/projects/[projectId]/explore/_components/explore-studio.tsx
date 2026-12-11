@@ -42,6 +42,11 @@ import {
 import { paperKeys, usePaperProfileQuery, usePapersStatusPolling, useProjectPapersQuery } from "@/hooks/use-papers";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
+import {
+  appendExploreProgress,
+  askExploreStream,
+  isStreamEndpointUnavailableError,
+} from "@/lib/api/services/explore-ask-stream";
 import type { SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import {
@@ -558,6 +563,7 @@ export function ExploreStudio({
 
   // Follow-up context (`parent_step_id`), composer mode, pending ask, running report, stopped turn, ingest jobs
   const [composerMode, setComposerMode] = useState<ExploreComposerMode>("answer");
+  const [askStreamAvailable, setAskStreamAvailable] = useState(true);
   const [reportAvailable, setReportAvailable] = useState(true);
   const [insightAvailable, setInsightAvailable] = useState(true);
   const [explainAvailable, setExplainAvailable] = useState(true);
@@ -599,6 +605,7 @@ export function ExploreStudio({
   const [composerFocusToken, setComposerFocusToken] = useState(0);
 
   const askAbortRef = useRef<AbortController | null>(null);
+  const askRunSeqRef = useRef(0);
   const cancelRequestedRef = useRef(false);
   const cancelFallbackTimerRef = useRef<number | null>(null);
   const activeAskRef = useRef<{
@@ -606,6 +613,7 @@ export function ExploreStudio({
     requestId: string;
     question: string;
     parentId: string | null;
+    streaming?: boolean;
   } | null>(null);
   const ingestAbortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -694,6 +702,7 @@ export function ExploreStudio({
     const controller = new AbortController();
     ingestAbortRef.current = controller;
     return () => {
+      askRunSeqRef.current += 1;
       clearCancelFallbackTimer();
       askAbortRef.current?.abort();
       controller.abort();
@@ -937,6 +946,7 @@ export function ExploreStudio({
 
   const resetSessionView = useCallback(
     (nextSessionId: string | null, startNewSession = false, options?: { keepHistoryOpen?: boolean }) => {
+      askRunSeqRef.current += 1;
       clearCancelFallbackTimer();
       askAbortRef.current?.abort();
       cancelRequestedRef.current = false;
@@ -1854,10 +1864,14 @@ export function ExploreStudio({
     if (!trimmed || !canAsk || !canRunScope) return;
 
     clearCancelFallbackTimer();
+    askRunSeqRef.current += 1;
+    const runToken = askRunSeqRef.current;
     askAbortRef.current?.abort();
     const controller = new AbortController();
     askAbortRef.current = controller;
     cancelRequestedRef.current = false;
+
+    const isCurrentRun = () => askRunSeqRef.current === runToken && !controller.signal.aborted;
 
     const parentId = options && "parentId" in options ? (options.parentId ?? null) : (followUpStep?.id ?? null);
     const requestId = generateAskRequestId();
@@ -1867,8 +1881,17 @@ export function ExploreStudio({
 
     let sid = activeSessionId;
     let sessionBeforeAsk = currentSession;
-    activeAskRef.current = { sessionId: sid, requestId, question: trimmed, parentId };
-    setPending({ parentId, question: trimmed, requestId, startedAtMs, stopping: false, scope: targetScope });
+    activeAskRef.current = { sessionId: sid, requestId, question: trimmed, parentId, streaming: false };
+    setPending({
+      parentId,
+      question: trimmed,
+      requestId,
+      startedAtMs,
+      stopping: false,
+      scope: targetScope,
+      progress: [],
+      streaming: false,
+    });
     setStoppedTurn(null);
     setAskError(null);
     setAskFailure(null);
@@ -1884,7 +1907,7 @@ export function ExploreStudio({
             ...(activePaperFileIds.length > 0 ? { paper_file_ids: activePaperFileIds } : {}),
           })
         ).data;
-        if (controller.signal.aborted) return;
+        if (!isCurrentRun()) return;
         sid = createdSession.id;
         sessionBeforeAsk = createdSession;
         if (activeAskRef.current) {
@@ -1904,15 +1927,57 @@ export function ExploreStudio({
         setDraftPaperFileIds([]);
       }
 
-      const step = (
-        await fetchExplore.ask(
-          projectId,
-          sid,
-          { question: trimmed, parent_step_id: parentId, request_id: requestId, scope: targetScope },
-          controller.signal,
-        )
-      ).data;
-      if (controller.signal.aborted) return;
+      const askPayload = {
+        question: trimmed,
+        parent_step_id: parentId,
+        request_id: requestId,
+        scope: targetScope,
+      };
+      let step: ExploreStep;
+      if (askStreamAvailable) {
+        let sawStreamEvent = false;
+        try {
+          const streamed = await askExploreStream(projectId, sid, askPayload, {
+            signal: controller.signal,
+            onStart: (startEvent) => {
+              sawStreamEvent = true;
+              if (!isCurrentRun()) return;
+              if (activeAskRef.current) {
+                activeAskRef.current.requestId = startEvent.request_id;
+                activeAskRef.current.streaming = true;
+              }
+              setPending((current) =>
+                current && current.startedAtMs === startedAtMs
+                  ? { ...current, requestId: startEvent.request_id, streaming: true }
+                  : current,
+              );
+            },
+            onProgress: (item) => {
+              sawStreamEvent = true;
+              if (!isCurrentRun()) return;
+              if (activeAskRef.current) {
+                activeAskRef.current.streaming = true;
+              }
+              setPending((current) =>
+                current && current.startedAtMs === startedAtMs
+                  ? { ...current, streaming: true, progress: appendExploreProgress(current.progress, item) }
+                  : current,
+              );
+            },
+          });
+          step = streamed.step;
+        } catch (streamError) {
+          if (!sawStreamEvent && isStreamEndpointUnavailableError(streamError) && isCurrentRun()) {
+            setAskStreamAvailable(false);
+            step = (await fetchExplore.ask(projectId, sid, askPayload, controller.signal)).data;
+          } else {
+            throw streamError;
+          }
+        }
+      } else {
+        step = (await fetchExplore.ask(projectId, sid, askPayload, controller.signal)).data;
+      }
+      if (!isCurrentRun()) return;
 
       queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, sid), (prev) =>
         upsertExploreStepInDetail(prev, step),
@@ -1933,6 +1998,8 @@ export function ExploreStudio({
         setPanel((current) => (current.open && current.tab === "result" ? openResultPanel(current, step.id) : current));
       }
     } catch (error) {
+      if (askRunSeqRef.current !== runToken) return;
+
       if (isAskCancelledError(error) || (controller.signal.aborted && cancelRequestedRef.current)) {
         setStoppedTurn({ question: trimmed, parentId });
         if (sid) {
@@ -1954,6 +2021,7 @@ export function ExploreStudio({
           parentStepId: parentId,
           signal: controller.signal,
         });
+        if (askRunSeqRef.current !== runToken) return;
         if (controller.signal.aborted) {
           if (cancelRequestedRef.current) {
             setStoppedTurn({ question: trimmed, parentId });
@@ -2001,9 +2069,11 @@ export function ExploreStudio({
         }),
       });
     } finally {
-      clearCancelFallbackTimer();
-      activeAskRef.current = null;
-      setPending(null);
+      if (askRunSeqRef.current === runToken) {
+        clearCancelFallbackTimer();
+        activeAskRef.current = null;
+        setPending(null);
+      }
     }
   };
 
@@ -2012,6 +2082,8 @@ export function ExploreStudio({
     if (!trimmed || !canAsk || activeVersionIds.length === 0 || !reportAvailable) return;
 
     clearCancelFallbackTimer();
+    askRunSeqRef.current += 1;
+    const runToken = askRunSeqRef.current;
     askAbortRef.current?.abort();
     const controller = new AbortController();
     askAbortRef.current = controller;
@@ -2104,9 +2176,11 @@ export function ExploreStudio({
         }),
       });
     } finally {
-      clearCancelFallbackTimer();
-      activeAskRef.current = null;
-      setPending(null);
+      if (askRunSeqRef.current === runToken) {
+        clearCancelFallbackTimer();
+        activeAskRef.current = null;
+        setPending(null);
+      }
     }
   };
 
@@ -2305,6 +2379,14 @@ export function ExploreStudio({
     const targetSessionId = active.sessionId;
     const targetRequestId = active.requestId;
 
+    if (active.streaming) {
+      // Disconnecting the SSE stream cancels work before persistence, and posting /cancel guarantees
+      // cancellation even when an intermediary proxy buffers disconnect events.
+      void fetchExplore.cancelAsk(projectId, targetSessionId, targetRequestId).catch(() => undefined);
+      askAbortRef.current?.abort();
+      return;
+    }
+
     void cancelAskWithFallback({
       cancelRequest: async () => (await fetchExplore.cancelAsk(projectId, targetSessionId, targetRequestId)).data,
       abortClient: () => {
@@ -2322,6 +2404,27 @@ export function ExploreStudio({
       }
     });
   };
+
+  const stopAskRef = useRef(stopAsk);
+  stopAskRef.current = stopAsk;
+
+  useEffect(() => {
+    const runningNow = pending !== null || runningReportStep !== null;
+    if (!runningNow || typeof window === "undefined") return;
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [data-slot="popover-content"]')) {
+        return;
+      }
+      if (target?.tagName === "INPUT") return;
+      if (panel.open && panel.tab === "history") return;
+      event.preventDefault();
+      stopAskRef.current();
+    };
+    window.addEventListener("keydown", onWindowKeyDown);
+    return () => window.removeEventListener("keydown", onWindowKeyDown);
+  }, [panel.open, panel.tab, pending, runningReportStep]);
 
   const handleErrorAction = (action: StudioErrorAction) => {
     const failedAsk = askFailure;
