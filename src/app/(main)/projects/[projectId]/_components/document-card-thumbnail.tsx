@@ -73,9 +73,7 @@ async function renderPdfFirstPageThumbnail(url: string, signal: AbortSignal): Pr
   if (typeof window === "undefined" || typeof document === "undefined") return { kind: "fallback" };
   const { pdfjs } = await import("react-pdf");
   if (signal.aborted) return { kind: "fallback" };
-  if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-    pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-  }
+  pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
 
   const loadingTask = pdfjs.getDocument({
     url,
