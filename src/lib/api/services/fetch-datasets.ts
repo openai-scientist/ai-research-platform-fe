@@ -273,12 +273,15 @@ export const fetchDatasets = {
     projectId: string,
     data: CreateDatasetRequest,
     onProgress?: (progress: number) => void,
+    signal?: AbortSignal,
   ): Promise<DatasetUploadResponse> => {
     const form = new FormData();
     form.append("name", data.name);
     if (data.description !== undefined) form.append("description", data.description);
     form.append("file", data.file);
-    const response = await apiService.upload<DatasetUploadResponse>(datasetsPath(projectId), form, onProgress);
+    const response = await apiService.upload<DatasetUploadResponse>(datasetsPath(projectId), form, onProgress, {
+      signal,
+    });
     return response.data;
   },
   update: async (projectId: string, datasetId: string, data: UpdateDatasetRequest): Promise<DatasetDetailResponse> => {
@@ -390,6 +393,7 @@ export const fetchDatasets = {
     datasetId: string,
     files: File[],
     onProgress?: (progress: number) => void,
+    signal?: AbortSignal,
   ): Promise<PackageVersionDetailResponse> => {
     const form = new FormData();
     for (const file of files) form.append("files", file);
@@ -397,7 +401,7 @@ export const fetchDatasets = {
       `${datasetPath(projectId, datasetId)}/versions/package`,
       form,
       onProgress,
-      { timeout: PACKAGE_LONG_REQUEST_TIMEOUT_MS },
+      { timeout: PACKAGE_LONG_REQUEST_TIMEOUT_MS, signal },
     );
     const parsed = parsePackageVersionDetail(response.data.data);
     if (!parsed) throw new Error("Unexpected Data Package version response from server.");

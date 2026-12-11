@@ -115,9 +115,9 @@ export function usePackageVersionDetailQuery(
 export function useCreatePackageVersionMutation(projectId: string, onProgress?: (progress: number) => void) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ datasetId, files }: { datasetId: string; files: File[] }) => {
+    mutationFn: async ({ datasetId, files, signal }: { datasetId: string; files: File[]; signal?: AbortSignal }) => {
       try {
-        return await fetchDatasets.createPackageVersion(projectId, datasetId, files, onProgress);
+        return await fetchDatasets.createPackageVersion(projectId, datasetId, files, onProgress, signal);
       } catch (error) {
         if (isPackageRouteUnavailable(error)) markPackageFeatureUnavailable();
         throw error;

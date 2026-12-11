@@ -1,21 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
+import axios from "axios";
 import { cn } from "cn";
-import { Check, FileSpreadsheet, FileUp, Package, Plug, RotateCw, Upload, X } from "lucide-react";
+import { FileUp, Layers, Package, Plug, SlidersHorizontal, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { Spinner } from "@/components/ui/spinner";
 import { useAllDataConnections } from "@/hooks/use-data-connections";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { usePackageFeatureAvailable } from "@/hooks/use-dataset-packages";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
+import {
+  formatPackageError,
+  isPackageRouteUnavailable,
+  isTabularFormat,
+  MAX_PACKAGE_RESOURCES,
+  PACKAGE_ERROR_MESSAGES,
+} from "@/lib/api/services/dataset-package-schemas";
 import { connectionProvider } from "@/lib/api/services/fetch-data-connections";
 import { type DatasetUploadOutcome, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
@@ -23,17 +33,27 @@ import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } fro
 import { ConnectionLogo } from "./data-connections/connection-display";
 import { formatSize } from "./dataset-format";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
-import { isZipFile } from "./dataset-package-inspect";
+import { isZipFile, packageNameFor } from "./dataset-package-inspect";
+import { FileUploadQueue, type FileUploadQueueItem } from "./file-upload-queue";
 import { useWindowFileDrop } from "./use-window-file-drop";
 
 type QueuedUpload = {
   id: string;
   file: File;
-  progress: number;
-  status: "queued" | "uploading" | "done" | "failed";
+  progress: number | null;
+  status: "queued" | "uploading" | "processing" | "done" | "failed" | "cancelled";
   datasetId?: string;
   datasetName?: string;
+  errorMessage?: string;
 };
+
+type CollectionUploadPhase = "idle" | "creating" | "uploading" | "processing";
+
+function isTabularFileCandidate(file: File): boolean {
+  const dot = file.name.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return isTabularFormat(file.name.slice(dot + 1).toLowerCase());
+}
 
 /** The dataset name a file gets: its name without the extension, kept within the 2 to 160 characters allowed. */
 export function datasetNameFor(fileName: string) {
@@ -62,13 +82,19 @@ export function DatasetUpload({
   const baseAccept = datasetFileAccept(fileTypes.types);
   const accept = packageAvailable ? `${baseAccept},.zip,application/zip` : baseAccept;
   const [pendingPackageFiles, setPendingPackageFiles] = useState<File[]>([]);
+  const [collectionName, setCollectionName] = useState("");
+  const [collectionPhase, setCollectionPhase] = useState<CollectionUploadPhase>("idle");
+  const [collectionProgress, setCollectionProgress] = useState<number | null>(null);
+  const collectionAbortRef = useRef<AbortController | null>(null);
   const [builderFiles, setBuilderFiles] = useState<File[]>([]);
   const [builderOpen, setBuilderOpen] = useState(false);
-  const canDrop = fileTypes.ready && fileTypes.types.length > 0 && !dragDisabled && !builderOpen;
+  const collectionBusy = collectionPhase !== "idle";
+  const canDrop = fileTypes.ready && fileTypes.types.length > 0 && !dragDisabled && !builderOpen && !collectionBusy;
   const connections = useAllDataConnections(projectId).data ?? [];
   const input = useRef<HTMLInputElement>(null);
   const [uploads, setUploads] = useState<QueuedUpload[]>([]);
   const running = useRef(false);
+  const activeUploadRef = useRef<{ id: string; controller: AbortController } | null>(null);
   const section = useRef<HTMLElement>(null);
   // Links to #upload-dataset (from the project overview) bring this into view and flash it.
   const [highlight, setHighlight] = useState(false);
@@ -109,14 +135,23 @@ export function DatasetUpload({
       return;
     }
     running.current = true;
-    patch(next.id, { status: "uploading", progress: 0 });
+    const controller = new AbortController();
+    activeUploadRef.current = { id: next.id, controller };
+    patch(next.id, { status: "uploading", progress: null, errorMessage: undefined });
     void (async () => {
       const base = datasetNameFor(next.file.name);
       try {
         const { data: dataset, meta } = await fetchDatasets.create(
           projectId,
           { name: base, file: next.file },
-          (progress) => patch(next.id, { progress }),
+          (progress) => {
+            if (controller.signal.aborted) return;
+            patch(
+              next.id,
+              progress >= 100 ? { status: "processing", progress: 100 } : { status: "uploading", progress },
+            );
+          },
+          controller.signal,
         );
         patch(next.id, { status: "done", progress: 100, datasetId: dataset.id, datasetName: dataset.name });
         finished.current[meta.upload.outcome] += 1;
@@ -128,16 +163,30 @@ export function DatasetUpload({
         // Finished rows make room once the table shows the new dataset.
         setTimeout(() => setUploads((list) => list.filter((item) => item.id !== next.id)), 2500);
       } catch (error) {
-        patch(next.id, { status: "failed" });
-        toast.error(error instanceof Error ? error.message : "Unable to upload the dataset. Please try again.", {
-          description: next.file.name,
-        });
+        if (controller.signal.aborted || axios.isCancel(error)) {
+          patch(next.id, { status: "cancelled", progress: null });
+        } else {
+          const message = error instanceof Error ? error.message : "Unable to upload the dataset. Please try again.";
+          patch(next.id, { status: "failed", errorMessage: message });
+          toast.error(message, { description: next.file.name });
+        }
       } finally {
+        if (activeUploadRef.current?.id === next.id) {
+          activeUploadRef.current = null;
+        }
         running.current = false;
         setUploads((list) => [...list]);
       }
     })();
   }, [uploads, projectId, queryClient, patch]);
+
+  const cancelSingleUpload = useCallback((id: string) => {
+    if (activeUploadRef.current?.id === id) {
+      activeUploadRef.current.controller.abort();
+      return;
+    }
+    setUploads((list) => list.filter((item) => item.id !== id));
+  }, []);
 
   const queueSingleFiles = useCallback(
     (files: readonly File[]) => {
@@ -145,7 +194,7 @@ export function DatasetUpload({
       for (const file of files) {
         const reason = datasetFileRejection(file, fileTypes.types);
         if (reason) toast.error(reason, { description: file.name });
-        else accepted.push({ id: crypto.randomUUID(), file, progress: 0, status: "queued" });
+        else accepted.push({ id: crypto.randomUUID(), file, progress: null, status: "queued" });
       }
       if (accepted.length) setUploads((list) => [...list, ...accepted]);
     },
@@ -154,22 +203,106 @@ export function DatasetUpload({
 
   const add = useCallback(
     (files: FileList | null) => {
-      if (!fileTypes.ready || !files?.length) return;
+      if (!fileTypes.ready || !files?.length || collectionBusy) return;
       const list = Array.from(files);
       const isSingleZip = list.length === 1 && isZipFile(list[0]);
-      // Single non-zip file stays exactly as today: upload immediately as a single dataset.
+      // Single non-zip file stays fast: upload immediately as a single dataset.
       if (packageAvailable && (list.length > 1 || isSingleZip)) {
+        if (list.length > MAX_PACKAGE_RESOURCES) {
+          toast.error(PACKAGE_ERROR_MESSAGES.PACKAGE_TOO_MANY_RESOURCES);
+          return;
+        }
         setPendingPackageFiles(list);
+        setCollectionName(packageNameFor(list));
         return;
       }
       queueSingleFiles(list);
     },
-    [fileTypes.ready, packageAvailable, queueSingleFiles],
+    [collectionBusy, fileTypes.ready, packageAvailable, queueSingleFiles],
   );
+
+  const uploadCollectionAsDataset = useCallback(async () => {
+    if (collectionBusy || pendingPackageFiles.length === 0) return;
+    const trimmedName = collectionName.trim();
+    if (trimmedName.length < 2) {
+      toast.error("Dataset name must be at least 2 characters.");
+      return;
+    }
+    const seedFile = pendingPackageFiles.find(isTabularFileCandidate);
+    if (!seedFile) {
+      toast.error(PACKAGE_ERROR_MESSAGES.PACKAGE_NO_TABLE);
+      return;
+    }
+
+    const controller = new AbortController();
+    collectionAbortRef.current = controller;
+    setCollectionPhase("creating");
+    setCollectionProgress(null);
+
+    try {
+      const createdDataset = await fetchDatasets.create(
+        projectId,
+        { name: trimmedName, file: seedFile },
+        undefined,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+
+      setCollectionPhase("uploading");
+      setCollectionProgress(null);
+
+      await fetchDatasets.createPackageVersion(
+        projectId,
+        createdDataset.data.id,
+        pendingPackageFiles,
+        (progress) => {
+          if (controller.signal.aborted) return;
+          if (progress >= 100) {
+            setCollectionPhase("processing");
+            setCollectionProgress(100);
+          } else {
+            setCollectionProgress(progress);
+          }
+        },
+        controller.signal,
+      );
+
+      await Promise.all(
+        [
+          projectKeys.detail(projectId),
+          projectKeys.lists(),
+          projectKeys.dataset(projectId, createdDataset.data.id),
+          adminKeys.all,
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
+
+      toast.success("Dataset collection uploaded", {
+        description: `${createdDataset.data.name} · ${pendingPackageFiles.length} files`,
+      });
+      setPendingPackageFiles([]);
+      setCollectionName("");
+      router.push(`/projects/${projectId}/datasets/${createdDataset.data.id}`);
+    } catch (error) {
+      if (controller.signal.aborted || axios.isCancel(error)) {
+        toast.info("Dataset collection upload cancelled");
+      } else if (isPackageRouteUnavailable(error)) {
+        toast.info(formatPackageError(error));
+      } else {
+        toast.error(formatPackageError(error, "Could not upload the file collection. Please try again."));
+      }
+    } finally {
+      if (collectionAbortRef.current === controller) {
+        collectionAbortRef.current = null;
+      }
+      setCollectionPhase("idle");
+      setCollectionProgress(null);
+    }
+  }, [collectionBusy, collectionName, pendingPackageFiles, projectId, queryClient, router]);
 
   useEffect(() => {
     if (!packageAvailable && pendingPackageFiles.length > 0) {
       setPendingPackageFiles([]);
+      setCollectionName("");
     }
   }, [packageAvailable, pendingPackageFiles.length]);
 
@@ -177,8 +310,53 @@ export function DatasetUpload({
 
   const shownConnections = connections.filter((connection) => connection.kind !== "google").slice(0, 3);
   const acceptedTypesLabel = describeDatasetFileTypes(fileTypes.types);
+  const isPendingSingleZip = pendingPackageFiles.length === 1 && isZipFile(pendingPackageFiles[0]);
   const canUploadPendingSeparately =
     pendingPackageFiles.length > 1 && pendingPackageFiles.some((file) => !isZipFile(file));
+  const pendingTotalBytes = useMemo(
+    () => pendingPackageFiles.reduce((sum, file) => sum + file.size, 0),
+    [pendingPackageFiles],
+  );
+  const pendingQueueItems = useMemo<FileUploadQueueItem[]>(
+    () =>
+      pendingPackageFiles.map((file, idx) => ({
+        id: `${file.name}:${file.size}:${file.lastModified}:${idx}`,
+        name: file.name,
+        size: file.size,
+        status: collectionPhase === "idle" ? "ready" : collectionPhase === "processing" ? "processing" : "uploading",
+        progress: null,
+        detail:
+          collectionPhase === "creating"
+            ? "Creating dataset…"
+            : collectionPhase === "uploading"
+              ? "Uploading with collection…"
+              : collectionPhase === "processing"
+                ? "Saving tables…"
+                : null,
+        cancellable: false,
+      })),
+    [collectionPhase, pendingPackageFiles],
+  );
+  const singleUploadQueueItems = useMemo<FileUploadQueueItem[]>(
+    () =>
+      uploads.map((item) => ({
+        id: item.id,
+        name: item.file.name,
+        size: item.file.size,
+        status: item.status,
+        progress: item.progress,
+        detail:
+          item.status === "done"
+            ? `Added as ${item.datasetName}`
+            : item.status === "failed"
+              ? (item.errorMessage ?? "Upload failed")
+              : item.status === "processing"
+                ? "Checking file…"
+                : undefined,
+        cancellable: item.status === "queued" || item.status === "uploading",
+      })),
+    [uploads],
+  );
 
   return (
     <>
@@ -239,122 +417,193 @@ export function DatasetUpload({
               <span className="text-muted-foreground text-xs">
                 {acceptedTypesLabel} files · up to 50 MiB
                 {packageAvailable
-                  ? " · drop several files or a .zip to create a Data Package"
+                  ? " · drop several files to upload as one multi-table dataset"
                   : " · existing names follow the project's version/copy policy"}
               </span>
             </span>
           </button>
         </div>
         {packageAvailable && pendingPackageFiles.length > 0 && (
-          <div className="flex flex-col gap-3 border-t bg-muted/25 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sky-500/15 text-sky-700 dark:text-sky-300">
-                <Package className="size-4" aria-hidden="true" />
-              </span>
-              <div className="flex min-w-0 flex-col">
-                <span className="font-medium text-sm">
-                  {pendingPackageFiles.length === 1
-                    ? `${pendingPackageFiles[0].name} ready to pack`
-                    : `${pendingPackageFiles.length} files selected`}
-                </span>
-                <span className="truncate text-muted-foreground text-xs">
-                  {pendingPackageFiles.length === 1
-                    ? "Create a Data Package from this archive to assign table roles and metadata."
-                    : pendingPackageFiles.map((file) => file.name).join(", ")}
-                </span>
-              </div>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  setBuilderFiles(pendingPackageFiles);
-                  setPendingPackageFiles([]);
-                  setBuilderOpen(true);
-                }}
-              >
-                <Package data-icon="inline-start" />
-                Create a package
-              </Button>
-              {canUploadPendingSeparately && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    const separate = pendingPackageFiles;
-                    setPendingPackageFiles([]);
-                    queueSingleFiles(separate);
-                  }}
-                >
-                  Upload separately
-                </Button>
-              )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Dismiss selected files"
-                onClick={() => setPendingPackageFiles([])}
-              >
-                <X />
-              </Button>
-            </div>
-          </div>
-        )}
-        {uploads.length > 0 && (
-          <ul className="flex flex-col divide-y border-t" aria-label="Uploads">
-            {uploads.map((item) => (
-              <li key={item.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-                <FileSpreadsheet className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                  <div className="flex min-w-0 items-baseline justify-between gap-3">
-                    <span className="truncate" title={item.file.name}>
-                      {item.file.name}
+          <div className="flex flex-col border-t bg-muted/20">
+            <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-end sm:justify-between">
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-sky-500/12 text-sky-700 dark:text-sky-300">
+                    {isPendingSingleZip ? (
+                      <Package className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <Layers className="size-3.5" aria-hidden="true" />
+                    )}
+                  </span>
+                  <div className="flex min-w-0 flex-col">
+                    <span className="font-medium text-sm leading-tight">
+                      {isPendingSingleZip
+                        ? `${pendingPackageFiles[0].name} ready to import`
+                        : `Upload ${pendingPackageFiles.length} files as one dataset`}
                     </span>
-                    <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                      {item.status === "queued" && `Waiting · ${formatSize(item.file.size)}`}
-                      {item.status === "uploading" &&
-                        (item.progress < 100
-                          ? `${item.progress}% of ${formatSize(item.file.size)}`
-                          : "Checking the file…")}
-                      {item.status === "failed" && <span className="text-destructive">Upload failed</span>}
-                      {item.status === "done" && (
-                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                          <Check className="size-3.5" aria-hidden="true" />
-                          Added as {item.datasetName}
-                        </span>
-                      )}
+                    <span className="text-muted-foreground text-xs tabular-nums">
+                      {isPendingSingleZip
+                        ? `${formatSize(pendingTotalBytes)} · inspect archive tables and optional relationships`
+                        : `${formatSize(pendingTotalBytes)} total · inspect each table right away; configure relationships later if needed`}
                     </span>
                   </div>
-                  {item.status === "uploading" && (
-                    <Progress value={item.progress} className="h-1" aria-label={`Uploading ${item.file.name}`} />
-                  )}
                 </div>
-                {item.status === "failed" && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Retry ${item.file.name}`}
-                      onClick={() => patch(item.id, { status: "queued", progress: 0 })}
-                    >
-                      <RotateCw />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Remove ${item.file.name}`}
-                      onClick={() => setUploads((list) => list.filter((upload) => upload.id !== item.id))}
-                    >
-                      <X />
-                    </Button>
+                {!isPendingSingleZip && (
+                  <div className="flex max-w-md items-center gap-2 pt-0.5">
+                    <Input
+                      value={collectionName}
+                      disabled={collectionBusy}
+                      onChange={(event) => setCollectionName(event.target.value)}
+                      placeholder="Dataset collection name"
+                      aria-label="Dataset collection name"
+                      maxLength={160}
+                      className="h-8 bg-background text-xs"
+                    />
                   </div>
                 )}
-              </li>
-            ))}
-          </ul>
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {!isPendingSingleZip ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={collectionBusy || collectionName.trim().length < 2}
+                    onClick={() => void uploadCollectionAsDataset()}
+                    className="whitespace-nowrap"
+                  >
+                    {collectionBusy ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
+                    {collectionBusy ? "Uploading…" : "Upload as 1 dataset"}
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  variant={isPendingSingleZip ? "default" : "outline"}
+                  size="sm"
+                  disabled={collectionBusy}
+                  onClick={() => {
+                    setBuilderFiles(pendingPackageFiles);
+                    setPendingPackageFiles([]);
+                    setCollectionName("");
+                    setBuilderOpen(true);
+                  }}
+                  className="whitespace-nowrap"
+                >
+                  {isPendingSingleZip ? (
+                    <Package data-icon="inline-start" />
+                  ) : (
+                    <SlidersHorizontal data-icon="inline-start" />
+                  )}
+                  {isPendingSingleZip ? "Inspect & import archive" : "Configure relationships"}
+                </Button>
+                {canUploadPendingSeparately && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={collectionBusy}
+                    onClick={() => {
+                      const separate = pendingPackageFiles;
+                      setPendingPackageFiles([]);
+                      setCollectionName("");
+                      queueSingleFiles(separate);
+                    }}
+                    className="whitespace-nowrap"
+                  >
+                    Upload separately
+                  </Button>
+                )}
+                {collectionBusy && collectionPhase !== "processing" ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => collectionAbortRef.current?.abort()}
+                    className="whitespace-nowrap text-muted-foreground hover:text-foreground"
+                  >
+                    Cancel upload
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    disabled={collectionBusy}
+                    aria-label="Dismiss selected files"
+                    onClick={() => {
+                      setPendingPackageFiles([]);
+                      setCollectionName("");
+                    }}
+                  >
+                    <X />
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {collectionBusy && (
+              <div className="flex flex-col gap-1.5 border-border/70 border-t bg-background/60 px-4 py-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                    <Spinner className="size-3 text-primary" aria-hidden="true" />
+                    {collectionPhase === "creating" && "Creating dataset…"}
+                    {collectionPhase === "uploading" && "Uploading files…"}
+                    {collectionPhase === "processing" && "Processing and storing tables on server…"}
+                  </span>
+                  <span className="text-muted-foreground tabular-nums">
+                    {collectionPhase === "uploading" && collectionProgress !== null
+                      ? `${collectionProgress}% of ${formatSize(pendingTotalBytes)}`
+                      : formatSize(pendingTotalBytes)}
+                  </span>
+                </div>
+                {collectionPhase === "uploading" && collectionProgress !== null ? (
+                  <Progress value={collectionProgress} className="h-1.5" aria-label="Uploading dataset collection" />
+                ) : (
+                  <div
+                    role="status"
+                    aria-label="Uploading dataset collection"
+                    className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                  >
+                    <div className="h-full w-1/3 animate-pulse rounded-full bg-primary/70 motion-reduce:animate-none" />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <FileUploadQueue
+              title="Files"
+              items={pendingQueueItems}
+              onRemove={
+                collectionBusy
+                  ? undefined
+                  : (id) => {
+                      const idx = pendingQueueItems.findIndex((item) => item.id === id);
+                      if (idx < 0) return;
+                      setPendingPackageFiles((current) => {
+                        const next = current.filter((_, index) => index !== idx);
+                        if (next.length === 1 && !isZipFile(next[0])) {
+                          queueSingleFiles(next);
+                          setCollectionName("");
+                          return [];
+                        }
+                        if (next.length === 0) setCollectionName("");
+                        return next;
+                      });
+                    }
+              }
+              className="bg-card"
+            />
+          </div>
+        )}
+        {singleUploadQueueItems.length > 0 && (
+          <FileUploadQueue
+            title="Files"
+            items={singleUploadQueueItems}
+            onCancel={cancelSingleUpload}
+            onRetry={(id) => patch(id, { status: "queued", progress: null, errorMessage: undefined })}
+            onRemove={(id) => setUploads((list) => list.filter((upload) => upload.id !== id))}
+            className="border-t bg-card"
+          />
         )}
         <div className="flex flex-wrap items-center gap-2 border-t bg-muted/30 px-4 py-3">
           <Button

@@ -108,7 +108,16 @@ const rawPackageResourceSchema = z
     row_count: z.number().int().nonnegative().nullable().optional(),
     column_names: z.array(z.string()).nullable().optional(),
     schema: packageTableSchema.nullable().optional(),
-    role: packageResourceRoleSchema.optional(),
+    role: z
+      .string()
+      .nullable()
+      .optional()
+      .transform((value): PackageResourceRole => {
+        if (value === "primary" || value === "stack" || value === "lookup" || value === "aside") {
+          return value;
+        }
+        return "aside";
+      }),
     key: z.string().nullable().optional(),
     position: z.number().int().nonnegative().optional(),
   })
@@ -210,6 +219,7 @@ export const packageDescriptorSchema = z
     homepage: z.string().nullable().optional(),
     doi: z.string().nullable().optional(),
     resources: z.array(z.unknown()).nullable().optional(),
+    "logos:combination_confirmed": z.boolean().nullable().optional(),
   })
   .passthrough()
   .transform((raw) => {
@@ -232,6 +242,9 @@ export const packageDescriptorSchema = z
       homepage: raw.homepage ?? null,
       doi: raw.doi ?? null,
       resource_count: raw.resources?.length ?? null,
+      ...(typeof raw["logos:combination_confirmed"] === "boolean"
+        ? { combination_confirmed: raw["logos:combination_confirmed"] }
+        : {}),
     };
   });
 
@@ -314,7 +327,16 @@ export const combineContributionSchema = z
     resource: z.string().optional(),
     label: z.string().optional(),
     name: z.string().optional(),
-    role: packageResourceRoleSchema.optional(),
+    role: z
+      .string()
+      .nullable()
+      .optional()
+      .transform((value): PackageResourceRole => {
+        if (value === "primary" || value === "stack" || value === "lookup" || value === "aside") {
+          return value;
+        }
+        return "aside";
+      }),
     rows_added: z.number().int().nonnegative().nullable().optional(),
     row_count: z.number().int().nonnegative().nullable().optional(),
     rows: z.number().int().nonnegative().nullable().optional(),
@@ -369,7 +391,7 @@ const combinePrimarySchema = z
  */
 export const combineReportSchema = z
   .object({
-    status: z.enum(["ok", "ready", "refused", "pending"]).optional(),
+    status: z.enum(["ok", "ready", "refused", "pending", "unconfigured"]).optional(),
     ok: z.boolean().optional(),
     primary: combinePrimarySchema.nullable().optional(),
     parts: z.array(combineContributionSchema).nullable().optional(),
@@ -436,8 +458,9 @@ export const combineReportSchema = z
       else if (typeof raw.columns === "number") totalColumns = raw.columns;
     }
 
-    let normalizedStatus: "ok" | "refused" | "pending" = "ok";
-    if (raw.status === "refused" || raw.ok === false || refusals.length > 0) normalizedStatus = "refused";
+    let normalizedStatus: "ok" | "refused" | "pending" | "unconfigured" = "ok";
+    if (raw.status === "unconfigured") normalizedStatus = "unconfigured";
+    else if (raw.status === "refused" || raw.ok === false || refusals.length > 0) normalizedStatus = "refused";
     else if (raw.status === "pending") normalizedStatus = "pending";
 
     return {
@@ -780,6 +803,39 @@ export function getPackageFileCount(version: VersionPackageLike | null | undefin
     return version.descriptor.resources.length;
   }
   return null;
+}
+
+/**
+ * True when a multi-file dataset version has explicit relationships or a combined output configured.
+ * Respects `descriptor.combination_confirmed` (`logos:combination_confirmed`) and `combine.status === "unconfigured"`
+ * from the collection backend contract, while preserving legacy packages with lookup/stack roles or refusals.
+ */
+export function hasExplicitPackageCombination(
+  detail:
+    | {
+        descriptor?: { combination_confirmed?: boolean | null } | null;
+        resources?: ReadonlyArray<Pick<PackageResource, "role">> | null;
+        combine?: Pick<CombineReport, "status" | "contributions" | "refusals"> | null;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!detail) return false;
+  if (detail.descriptor?.combination_confirmed === false || detail.combine?.status === "unconfigured") {
+    return false;
+  }
+  if (detail.descriptor?.combination_confirmed === true) {
+    return true;
+  }
+  const resources = detail.resources ?? [];
+  if (resources.some((resource) => resource.role === "lookup" || resource.role === "stack")) {
+    return true;
+  }
+  const combine = detail.combine;
+  if (!combine) return false;
+  if (combine.status === "refused" && combine.refusals.length > 0) return true;
+  if (combine.contributions.some((step) => step.role === "lookup" || step.role === "stack")) return true;
+  return false;
 }
 
 /** Formats `"Data package · N files"` (singular `"1 file"`) or `"Data package"` when file count is unknown. */

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { cn } from "cn";
-import { Check, Copy, Eye, EyeOff, FileText, KeyRound, Pencil, ShieldCheck } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, FileText, GitBranch, KeyRound, Pencil, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { DialogScrollArea } from "@/components/dialog-scroll-area";
@@ -21,6 +21,7 @@ import { useDatasetAccessRefresh, useProjectAccess } from "@/hooks/use-project-a
 import { projectKeys } from "@/lib/api/query-keys";
 import {
   formatPackageError,
+  hasExplicitPackageCombination,
   hasRelationSuggestionResources,
   isPackageRouteUnavailable,
   isTabularFormat,
@@ -376,6 +377,7 @@ export function DatasetPackageView({
         descriptor.homepage),
   );
   const packageHash = detail.package_sha256 ?? (detail.sha256 || null);
+  const hasExplicitCombination = hasExplicitPackageCombination(detail);
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -395,23 +397,13 @@ export function DatasetPackageView({
         </div>
       )}
 
-      {/* Full-width Relations diagram + Combine report */}
-      <DatasetPackageRelations
-        resources={orderedResources}
-        suggestion={relationSuggestion}
-        combineReport={detail.combine}
-        selectedResource={activeResource?.name}
-        onSelectResource={setSelectedResourceName}
-      />
-      <DatasetPackageCombineReport report={detail.combine} />
-
-      {/* Resources tabs with preview grid */}
+      {/* Individual tables & resources FIRST so collections can be inspected and used immediately */}
       <Card size="sm">
         <CardHeader>
-          <CardTitle>Resources</CardTitle>
+          <CardTitle>Tables &amp; files</CardTitle>
           <CardDescription>
             {orderedResources.length} {orderedResources.length === 1 ? "file" : "files"} in v{detail.version_number}.
-            Select a resource tab to inspect its schema and preview rows.
+            Select any table below to inspect its columns and preview rows immediately.
           </CardDescription>
           {maskingAvailable && (
             <CardAction>
@@ -438,7 +430,7 @@ export function DatasetPackageView({
             <Empty className="border border-dashed py-8">
               <EmptyHeader>
                 <EmptyTitle>No resources listed</EmptyTitle>
-                <EmptyDescription>This package version does not contain any files yet.</EmptyDescription>
+                <EmptyDescription>This dataset version does not contain any files yet.</EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : (
@@ -452,9 +444,11 @@ export function DatasetPackageView({
                   {orderedResources.map((resource) => (
                     <TabsTrigger key={resource.name} value={resource.name} className="flex-none gap-1.5 px-2.5">
                       <span className="max-w-44 truncate">{resource.name}</span>
-                      <span className="rounded bg-muted px-1 py-px text-[10px] text-muted-foreground capitalize">
-                        {resource.role}
-                      </span>
+                      {hasExplicitCombination && (
+                        <span className="rounded bg-muted px-1 py-px text-[10px] text-muted-foreground capitalize">
+                          {resource.role}
+                        </span>
+                      )}
                     </TabsTrigger>
                   ))}
                 </TabsList>
@@ -462,7 +456,7 @@ export function DatasetPackageView({
               {orderedResources.map((resource) => (
                 <TabsContent key={resource.name} value={resource.name} className="mt-3 flex min-w-0 flex-col gap-3">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border bg-muted/25 px-3 py-2 text-xs">
-                    <ResourceRoleBadge role={resource.role} />
+                    {hasExplicitCombination && <ResourceRoleBadge role={resource.role} />}
                     <Badge variant="outline" className="font-mono text-[11px] uppercase">
                       {resource.format}
                     </Badge>
@@ -501,6 +495,49 @@ export function DatasetPackageView({
           )}
         </CardContent>
       </Card>
+
+      {/* Relationships & combination: preserved in full when configured, optional & non-blocking otherwise */}
+      {hasExplicitCombination ? (
+        <>
+          <DatasetPackageRelations
+            resources={orderedResources}
+            suggestion={relationSuggestion}
+            combineReport={detail.combine}
+            selectedResource={activeResource?.name}
+            onSelectResource={setSelectedResourceName}
+          />
+          <DatasetPackageCombineReport report={detail.combine} />
+        </>
+      ) : (
+        <Card size="sm" data-slot="optional-relationships-card">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <GitBranch className="size-4 text-muted-foreground" aria-hidden="true" />
+              <span>Relationships &amp; combination</span>
+              <Badge variant="secondary" className="h-5 px-1.5 font-normal text-[11px]">
+                Optional
+              </Badge>
+            </CardTitle>
+            <CardDescription>
+              Inspect each table above on its own. Optionally configure lookup joins or stack matching tables when you
+              want a combined view for downstream analysis.
+            </CardDescription>
+            {canWrite && (
+              <CardAction>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 whitespace-nowrap"
+                  onClick={() => onEditOpenChange(true)}
+                >
+                  <Pencil data-icon="inline-start" />
+                  Configure relationships
+                </Button>
+              </CardAction>
+            )}
+          </CardHeader>
+        </Card>
+      )}
 
       {/* Integrity hashes + Package metadata */}
       <div className="grid min-w-0 gap-4 lg:grid-cols-2">
