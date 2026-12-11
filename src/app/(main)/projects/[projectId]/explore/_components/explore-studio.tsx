@@ -238,7 +238,7 @@ export function ExploreStudioSkeleton() {
     <div
       role="status"
       aria-label="Loading Explore"
-      className="-m-4 flex min-h-[34rem] min-w-0 flex-col overflow-hidden bg-canvas md:-m-6 lg:h-[calc(100dvh-3rem)]"
+      className="-m-4 flex min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6 lg:h-[calc(100dvh-3rem)]"
     >
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-6">
         <Skeleton className="size-12 rounded-2xl" />
@@ -2779,7 +2779,7 @@ export function ExploreStudio({
     <section
       aria-label="Explore datasets"
       style={affectTheme}
-      className="relative -m-4 flex h-[calc(100dvh-3rem)] min-h-[34rem] min-w-0 flex-col overflow-hidden bg-canvas md:-m-6"
+      className="relative -m-4 flex h-[calc(100dvh-3rem)] min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6"
     >
       {activeSessionId &&
         pendingExplanationPollIds.map((pollStepId) => (
@@ -2828,7 +2828,7 @@ export function ExploreStudio({
       )}
 
       {/* Calm top bar: seamless Julius-style header without harsh horizontal divider */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 bg-canvas px-4 sm:px-5">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 bg-background px-4 sm:px-5">
         <div className="flex min-w-0 flex-1 items-center gap-1">
           <TooltipProvider>
             <Tooltip>
@@ -3186,7 +3186,7 @@ export function ExploreStudio({
             <aside
               aria-label="Explore detail panel"
               style={{ "--explore-panel-width": `${panelWidth}px` } as CSSProperties}
-              className="explore-detail-panel explore-panel-enter hidden min-h-0 min-w-0 flex-col overflow-hidden bg-card md:mt-1 md:mr-3 md:mb-3 md:flex md:rounded-2xl md:border md:border-border md:shadow-sm dark:md:border-border/65 dark:md:shadow-2xs"
+              className="explore-detail-panel explore-panel-enter hidden min-h-0 min-w-0 flex-col overflow-hidden bg-card md:mt-1 md:mr-3 md:mb-3 md:flex md:rounded-2xl md:border md:border-border/85 md:shadow-xs dark:md:border-border/65 dark:md:shadow-2xs"
             >
               {detailPanel}
             </aside>
