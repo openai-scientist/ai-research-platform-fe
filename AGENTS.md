@@ -134,7 +134,7 @@ Keep a component inside its route until it is reused by another feature. Do not 
 
 ## Contributions
 
-- Use conventional commit prefixes such as `feat:`, `fix:`, `refactor:`, `docs:`, and `chore:`.
+- Use Conventional Commits for every commit: `<type>(<scope>): <short description>`. Choose a meaningful scope and the type that matches the change, such as `feat`, `fix`, `refactor`, `docs`, `test`, `perf`, `build`, or `chore` (for example, `fix(explore): keep source picker within the viewport`).
 - Include screenshots for new screens and material visual changes. Include mobile and dark-theme states when relevant.
 - Explain new reusable patterns or dependencies in the pull request.
 - Follow `CONTRIBUTING.md` for the contribution workflow.
