@@ -607,6 +607,7 @@ export function DocumentClassificationDialog({
   canWrite,
   papersEnabled = true,
   badgeClassName,
+  triggerLabel,
 }: {
   projectId: string;
   fileId: string;
@@ -616,6 +617,8 @@ export function DocumentClassificationDialog({
   papersEnabled?: boolean;
   align?: "start" | "center" | "end";
   badgeClassName?: string;
+  /** Optional pill button label (e.g. `"Review"`) rendered in place of the default classification badge. */
+  triggerLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [override, setOverride] = useState<DocumentClassification | null>(null);
@@ -632,11 +635,13 @@ export function DocumentClassificationDialog({
         }}
         aria-label={`Review document type for ${filename}: ${meta.badgeLabel}`}
         className={cn(
-          "inline-flex shrink-0 cursor-pointer items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+          triggerLabel
+            ? "inline-flex h-7 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full border border-border/85 bg-background px-3 font-medium text-foreground text-xs outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60"
+            : "inline-flex shrink-0 cursor-pointer items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
           badgeClassName,
         )}
       >
-        <DocumentClassificationBadge classification={displayClassification} />
+        {triggerLabel ? triggerLabel : <DocumentClassificationBadge classification={displayClassification} />}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg" onClick={(event) => event.stopPropagation()}>
@@ -673,6 +678,7 @@ export function DocumentClassificationRow({
   canWrite,
   papersEnabled,
   busy = false,
+  compact = false,
   onConfirm,
   onSuggest,
 }: {
@@ -683,12 +689,66 @@ export function DocumentClassificationRow({
   canWrite: boolean;
   papersEnabled: boolean;
   busy?: boolean;
+  /** Compact single-row layout for the Explore Sources popover (title + status subtitle + pill Review trigger). */
+  compact?: boolean;
   onConfirm?: (fileId: string, type: DocumentClassificationType, filename: string) => Promise<void> | void;
   onSuggest?: (fileId: string, filename: string) => Promise<void> | void;
 }) {
   const meta = getDocumentClassificationMeta(classification);
   const confirmedType = classification?.confirmed_type ?? null;
   const inProgress = isClassificationInProgress(classification);
+
+  if (compact) {
+    let statusLine = `${meta.suggestionLabel} · Needs review`;
+    if (confirmedType === "other") {
+      statusLine = "Other document";
+    } else if (confirmedType === "paper") {
+      statusLine = meta.inProgress ? "Research paper · Indexing…" : "Research paper";
+    } else if (classification?.status === "failed") {
+      statusLine = "Check failed · Needs review";
+    }
+
+    return (
+      <div
+        data-document-review-row="true"
+        data-doc-classification-status={classification?.status ?? "not_requested"}
+        data-doc-confirmed-type={confirmedType ?? "none"}
+        className="flex min-w-0 items-center justify-between gap-2.5 rounded-xl px-2 py-1.5 transition-colors duration-150 hover:bg-muted/45"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span
+            className="grid size-7 shrink-0 place-items-center rounded-lg bg-muted/65 text-muted-foreground"
+            aria-hidden="true"
+          >
+            <FileText className="size-3.5" />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="min-w-0 truncate font-medium text-[13px] text-foreground leading-tight" title={filename}>
+              {filename}
+            </span>
+            <span
+              className={cn(
+                "truncate text-[11px] leading-snug",
+                classification?.status === "failed" ? "text-destructive" : "text-muted-foreground",
+              )}
+            >
+              {statusLine}
+            </span>
+          </div>
+        </div>
+        <DocumentClassificationPopover
+          projectId={projectId}
+          fileId={fileId}
+          filename={filename}
+          classification={classification}
+          canWrite={canWrite}
+          papersEnabled={papersEnabled}
+          triggerLabel={confirmedType === null ? "Review" : "Change"}
+          align="end"
+        />
+      </div>
+    );
+  }
 
   return (
     <div

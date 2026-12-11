@@ -17,6 +17,7 @@ import { ExploreEntryView } from "./explore-entry-view";
 import {
   applySourceMentionToDraft,
   buildExploreStarterQuestions,
+  buildNextDatasetResources,
   buildRowsHiddenSuggestions,
   buildThreadChain,
   canSaveSourceSelection,
@@ -45,13 +46,16 @@ import {
   isExploreAccessDenied,
   isSourceSelectable,
   isTableLimitReached,
+  isUncombinedCollectionSource,
   MAX_EXPLORE_TABLES,
+  resolveAutoSelectedCollectionResource,
   resolveExploreLayoutState,
   resolveInitialGroupVersionId,
   resolveThreadSources,
   sessionLabel,
   sessionMeta,
   sessionPopoverMeta,
+  shouldSendDatasetResources,
   shouldShowSessionSearch,
   stepExplanation,
   stepTitle,
@@ -59,7 +63,8 @@ import {
   toggleSourceSelection,
 } from "./explore-model";
 import { ExploreSessionControls } from "./explore-session-controls";
-import { ExploreTablePickerList } from "./explore-source-picker";
+import { ExploreSourcePicker, ExploreTablePickerList } from "./explore-source-picker";
+import { ExploreSourcesPanelBody } from "./explore-sources-dialog";
 import { exploreUrl } from "./explore-url";
 import { StepResult } from "./step-result";
 import { columnMark } from "./thread-tree";
@@ -1409,5 +1414,216 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(inferPreviewColumnMark([["true"], ["false"]], 0)).toBe("T/F");
     expect(inferPreviewColumnMark([["2026-01-01"], ["2026-01-02"]], 0)).toBe("date");
     expect(inferPreviewColumnMark([["[REDACTED]"], ["Alice"]], 0)).toBe("Abc");
+  });
+
+  it("handles 1-table and multi-table uncombined collections, dataset_resources snapshots, deselection, and capacity", () => {
+    const singleFile = makeSource({ version_id: "v-file", layout: "file", resources: null });
+    const oneTableCollection = makeSource({
+      dataset_id: "ds-one",
+      dataset_name: "Single CSV Collection",
+      version_id: "v-one-col",
+      layout: "package",
+      combination_confirmed: false,
+      resource_count: 1,
+      resources: [{ name: "sales", role: "aside", row_count: 120 }],
+    });
+    const oneTableAsideImplicit = makeSource({
+      dataset_id: "ds-one-imp",
+      dataset_name: "Implicit Single Collection",
+      version_id: "v-one-imp",
+      layout: "package",
+      resource_count: 1,
+      resources: [{ name: "metrics", role: "aside", row_count: 50 }],
+    });
+    const multiTableCollection = makeSource({
+      dataset_id: "ds-multi",
+      dataset_name: "Uncombined Multi",
+      version_id: "v-multi-col",
+      layout: "package",
+      combine_status: "unconfigured",
+      resource_count: 12,
+      resources: Array.from({ length: 12 }, (_, idx) => ({
+        name: `table_${idx + 1}`,
+        role: "aside",
+        row_count: 10 + idx,
+      })),
+    });
+    const legacyConfirmedPackage = makeSource({
+      dataset_id: "ds-legacy",
+      dataset_name: "Confirmed Olist",
+      version_id: "v-legacy-pkg",
+      layout: "package",
+      resource_count: 2,
+      resources: [
+        { name: "orders", role: "primary", row_count: 1000 },
+        { name: "customers", role: "lookup", row_count: 500 },
+      ],
+    });
+
+    // Classification & sole-resource auto-selection
+    expect(isUncombinedCollectionSource(singleFile)).toBe(false);
+    expect(resolveAutoSelectedCollectionResource(singleFile)).toBeNull();
+
+    expect(isUncombinedCollectionSource(oneTableCollection)).toBe(true);
+    expect(resolveAutoSelectedCollectionResource(oneTableCollection)).toBe("sales");
+
+    expect(isUncombinedCollectionSource(oneTableAsideImplicit)).toBe(true);
+    expect(resolveAutoSelectedCollectionResource(oneTableAsideImplicit)).toBe("metrics");
+
+    expect(isUncombinedCollectionSource(multiTableCollection)).toBe(true);
+    expect(resolveAutoSelectedCollectionResource(multiTableCollection)).toBeNull();
+
+    expect(isUncombinedCollectionSource(legacyConfirmedPackage)).toBe(false);
+    expect(resolveAutoSelectedCollectionResource(legacyConfirmedPackage)).toBeNull();
+
+    // Uncombined 12-table collection counts as 1 table (never blocked by 10-table cap)
+    const allSources = [singleFile, oneTableCollection, multiTableCollection, legacyConfirmedPackage];
+    expect(getSourceDisabledReason(multiTableCollection, [], allSources)).toBeNull();
+    expect(countLoadedTables(["v-multi-col"], allSources, { "v-multi-col": ["table_1"] })).toBe(1);
+    expect(countLoadedTables(["v-legacy-pkg"], allSources)).toBe(2);
+
+    // Snapshot builder: attach sole resource, retain across independent dataset, switch version, deselect cleanly
+    const afterAddOne = buildNextDatasetResources(["v-one-col"], {}, { "v-one-col": ["sales"] });
+    expect(afterAddOne).toEqual({ "v-one-col": ["sales"] });
+    expect(shouldSendDatasetResources({}, afterAddOne)).toBe(true);
+
+    const afterAddIndependent = buildNextDatasetResources(["v-one-col", "v-file"], afterAddOne);
+    expect(afterAddIndependent).toEqual({ "v-one-col": ["sales"] });
+
+    const afterVersionSwap = buildNextDatasetResources(["v-multi-col", "v-file"], afterAddIndependent, {
+      "v-multi-col": ["table_3"],
+    });
+    expect(afterVersionSwap).toEqual({ "v-multi-col": ["table_3"] });
+
+    const afterRemoveAllCollections = buildNextDatasetResources(["v-file"], afterVersionSwap);
+    expect(afterRemoveAllCollections).toEqual({});
+    expect(shouldSendDatasetResources(afterVersionSwap, afterRemoveAllCollections)).toBe(true);
+    expect(shouldSendDatasetResources({}, {})).toBe(false);
+
+    // Picker renders recovery table picker for a 1-table uncombined collection missing dataset_resources
+    const brokenSingleCollectionHtml = renderToStaticMarkup(
+      withQueryClient(ExploreSourcePicker, {
+        projectId: "proj-1",
+        papersEnabled: false,
+        sources: [oneTableCollection, legacyConfirmedPackage],
+        sourcesLoading: false,
+        loadedVersionIds: ["v-one-col"],
+        datasetResources: {},
+        papers: [],
+        papersLoading: false,
+        loadedPaperFileIds: [],
+        canAsk: true,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onSelectDatasetResource: () => undefined,
+        onLoadPaper: () => undefined,
+        onRemovePaper: () => undefined,
+      }),
+    );
+    expect(brokenSingleCollectionHtml).toContain('data-collection-tables="v-one-col"');
+    expect(brokenSingleCollectionHtml).toContain("Select a table from this collection before asking");
+    expect(brokenSingleCollectionHtml).toContain("sales");
+    expect(brokenSingleCollectionHtml).toContain("Choose a single table (2)");
+
+    // When properly selected, shows the selected resource badge on the row and aria-pressed="true"
+    const selectedSingleCollectionHtml = renderToStaticMarkup(
+      withQueryClient(ExploreSourcePicker, {
+        projectId: "proj-1",
+        papersEnabled: false,
+        sources: [oneTableCollection],
+        sourcesLoading: false,
+        loadedVersionIds: ["v-one-col"],
+        datasetResources: { "v-one-col": ["sales"] },
+        papers: [],
+        papersLoading: false,
+        loadedPaperFileIds: [],
+        canAsk: true,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onSelectDatasetResource: () => undefined,
+        onLoadPaper: () => undefined,
+        onRemovePaper: () => undefined,
+      }),
+    );
+    expect(selectedSingleCollectionHtml).toContain('data-collection-tables="v-one-col"');
+    expect(selectedSingleCollectionHtml).not.toContain("Select a table from this collection before asking");
+    expect(selectedSingleCollectionHtml).toContain("sales");
+
+    // Compact Sources popover body matches compact header/search/tabs, dense review row, selected count, Done, no checkboxes
+    const compactSourcesHtml = renderToStaticMarkup(
+      withQueryClient(ExploreSourcesPanelBody, {
+        open: true,
+        onClose: () => undefined,
+        scrollClassName: "overflow-y-auto",
+        projectId: "proj-1",
+        papersEnabled: true,
+        loadedTableCount: 1,
+        loadedPaperCount: 0,
+        sources: [oneTableCollection],
+        sourcesLoading: false,
+        loadedVersionIds: ["v-one-col"],
+        datasetResources: { "v-one-col": ["sales"] },
+        defaultTab: "documents",
+        papers: [],
+        papersLoading: false,
+        loadedPaperFileIds: [],
+        projectDocuments: [
+          {
+            id: "doc-1",
+            project_id: "proj-1",
+            filename: "C05 Wine Codebook.txt",
+            kind: "text",
+            content_type: "text/plain",
+            size_bytes: 512,
+            sha256: "abc",
+            created_by_user_id: "u-1",
+            created_at: "2026-12-11T10:00:00Z",
+            classification: {
+              project_file_id: "doc-1",
+              sha256: "abc",
+              status: "suggested",
+              suggestion: "other",
+              confirmed_type: null,
+              rationale: "Codebook table",
+              input_scope: null,
+              model: null,
+              prompt_version: null,
+              attempts: 1,
+              error: null,
+              confirmed_by: null,
+              confirmed_at: null,
+              updated_at: null,
+              legacy_indexed: false,
+            },
+          },
+        ],
+        sourcesError: null,
+        askError: null,
+        ingestJobs: [],
+        canAsk: true,
+        busyVersionId: null,
+        busyPaperId: null,
+        uploadingPaper: false,
+        busy: false,
+        onErrorAction: () => undefined,
+        onRetryIngest: () => undefined,
+        onDismissIngest: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onSelectDatasetResource: () => undefined,
+        onLoadPaper: () => undefined,
+        onRemovePaper: () => undefined,
+        onSelectAllPapers: () => undefined,
+        onReindexPaper: () => undefined,
+        onRemovePaperFromIndex: () => undefined,
+        onOpenPaper: () => undefined,
+      }),
+    );
+    expect(compactSourcesHtml).toContain("Search sources…");
+    expect(compactSourcesHtml).toContain("Datasets");
+    expect(compactSourcesHtml).toContain("Documents");
+    expect(compactSourcesHtml).toContain("1 selected");
+    expect(compactSourcesHtml).toContain("Done");
+    expect(compactSourcesHtml).not.toContain('role="checkbox"');
   });
 });

@@ -601,8 +601,8 @@ export function ExploreDetailPanel({
   const activeTable = activeSelection?.entry.table ?? null;
   const hasPackageGroup = dataGroups.some((group) => group.isPackage);
   const loadedTableCount = useMemo(
-    () => countLoadedTables(loadedVersionIds, sourcesByVersion),
-    [loadedVersionIds, sourcesByVersion],
+    () => countLoadedTables(loadedVersionIds, sourcesByVersion, datasetResources),
+    [datasetResources, loadedVersionIds, sourcesByVersion],
   );
   const loadedPaperCount = loadedPaperFileIds.length;
   const totalLoadedSourcesCount = loadedTableCount + loadedPaperCount;

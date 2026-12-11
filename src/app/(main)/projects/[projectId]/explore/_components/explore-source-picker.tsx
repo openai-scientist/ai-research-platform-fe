@@ -65,7 +65,9 @@ import {
   isSourceSelectable,
   isSourceUnreadable,
   isTableLimitReached,
+  isUncombinedCollectionSource,
   MAX_EXPLORE_TABLES,
+  resolveAutoSelectedCollectionResource,
   resolveInitialGroupVersionId,
 } from "./explore-model";
 import {
@@ -359,6 +361,8 @@ export function InlineTablePreviewItem({
   const isLoaded = loadedVersionIds.includes(activeVersion.version_id);
   const isPackage = isPackageExploreSource(activeVersion);
   const packageResources = useMemo(() => getExploreSourceResources(activeVersion), [activeVersion]);
+  const isUncombinedCollection = isUncombinedCollectionSource(activeVersion);
+  const soleCollectionResource = resolveAutoSelectedCollectionResource(activeVersion);
   const unreadable = isSourceUnreadable(activeVersion);
   const selectable = isSourceSelectable(activeVersion);
   const sealInfo = getSourceSealInfo(activeVersion);
@@ -374,6 +378,12 @@ export function InlineTablePreviewItem({
   const unavailableReason = getSourceUnavailableReason(activeVersion);
   const capacityDisabledReason =
     !isLoaded && selectable ? getSourceDisabledReason(activeVersion, loadedVersionIds, allSources) : null;
+  let loadLabel = "Load table";
+  if (isUncombinedCollection) {
+    loadLabel = soleCollectionResource ? "Load table" : "Choose table";
+  } else if (isPackage) {
+    loadLabel = "Load package";
+  }
 
   let actionControl: ReactNode = null;
   if (canAsk && selectable) {
@@ -419,7 +429,7 @@ export function InlineTablePreviewItem({
                 disabled
                 className="h-7 whitespace-nowrap px-2.5 text-xs"
               >
-                {isPackage ? "Load package" : "Load table"}
+                {loadLabel}
               </Button>
             </span>
           </TooltipTrigger>
@@ -439,7 +449,7 @@ export function InlineTablePreviewItem({
           className="h-7 whitespace-nowrap px-2.5 text-xs"
         >
           {isItemBusy && <Spinner data-icon="inline-start" />}
-          {isPackage ? "Load package" : "Load table"}
+          {loadLabel}
         </Button>
       );
     }
@@ -873,23 +883,28 @@ function DatasetCheckboxRow({
   const unreadable = isSourceUnreadable(activeVersion);
   const selectable = isSourceSelectable(activeVersion);
   const selectedResourceNames = datasetResources?.[activeVersion.version_id] ?? [];
-  const isUncombinedCollection =
-    isPackage &&
-    packageResources.length > 1 &&
-    (activeVersion.combination_confirmed === false ||
-      packageResources.every((res) => !res.role || res.role === "aside"));
+  const isUncombinedCollection = isUncombinedCollectionSource(activeVersion);
+  const soleCollectionResource = resolveAutoSelectedCollectionResource(activeVersion);
+  const needsResourceSelection = isLoaded && isUncombinedCollection && selectedResourceNames.length === 0;
   const showCollectionTablePicker = Boolean(
-    isPackage && packageResources.length > 1 && onSelectDatasetResource && selectable,
+    isPackage &&
+      onSelectDatasetResource &&
+      selectable &&
+      (isUncombinedCollection ? packageResources.length >= 1 : packageResources.length > 1),
   );
   const tablesVisible =
     showCollectionTablePicker &&
-    (resourcesExpanded || (isLoaded && (isUncombinedCollection || selectedResourceNames.length > 0)));
+    (resourcesExpanded ||
+      needsResourceSelection ||
+      (isLoaded && (selectedResourceNames.length > 0 || (isUncombinedCollection && packageResources.length > 1))));
   const sealInfo = getSourceSealInfo(activeVersion);
   const dimsLine = formatTableDimensionsLine(activeVersion);
   const isItemBusy = busyVersionId === activeVersion.version_id;
   const unavailableReason = getSourceUnavailableReason(activeVersion);
   const capacityDisabledReason =
-    !isLoaded && selectable ? getSourceDisabledReason(activeVersion, loadedVersionIds, allSources) : null;
+    !isLoaded && selectable
+      ? getSourceDisabledReason(activeVersion, loadedVersionIds, allSources, datasetResources)
+      : null;
   const checkboxDisabled = !canAsk || busy || (!isLoaded && (!selectable || Boolean(capacityDisabledReason)));
   const showUploadLink =
     unreadable &&
@@ -901,7 +916,11 @@ function DatasetCheckboxRow({
   const handleToggle = () => {
     if (checkboxDisabled) return;
     if (!isLoaded) {
-      if (isUncombinedCollection && onSelectDatasetResource) {
+      if (soleCollectionResource && onSelectDatasetResource) {
+        void onSelectDatasetResource(activeVersion, soleCollectionResource);
+        return;
+      }
+      if (isUncombinedCollection && packageResources.length > 1 && onSelectDatasetResource) {
         setResourcesExpanded((prev) => !prev);
         return;
       }
@@ -956,10 +975,22 @@ function DatasetCheckboxRow({
           )}
 
           {isPackage ? (
-            <PackageBadge
-              count={packageResources.length > 0 ? packageResources.length : null}
-              className="h-4 px-1 text-[10px]"
-            />
+            <>
+              <PackageBadge
+                count={packageResources.length > 0 ? packageResources.length : null}
+                className="h-4 px-1 text-[10px]"
+              />
+              {isLoaded && selectedResourceNames.length > 0 && (
+                <span className="truncate font-mono text-[10.5px] text-teal-700 dark:text-teal-300">
+                  {selectedResourceNames[0]}
+                </span>
+              )}
+              {needsResourceSelection && (
+                <span className="truncate font-medium text-[10.5px] text-amber-700 dark:text-amber-300">
+                  Select a table
+                </span>
+              )}
+            </>
           ) : (
             <>
               {hasPackages && (
@@ -1021,7 +1052,13 @@ function DatasetCheckboxRow({
         )}
 
         {versions.length > 1 && (
-          <Select value={activeVersion.version_id} onValueChange={setSelectedVersionId}>
+          <Select
+            value={activeVersion.version_id}
+            onValueChange={(nextId) => {
+              setSelectedVersionId(nextId);
+              setResourcesExpanded(false);
+            }}
+          >
             <SelectTrigger
               size="sm"
               aria-label={`Version for ${activeVersion.dataset_name}`}
@@ -1051,14 +1088,19 @@ function DatasetCheckboxRow({
           {isItemBusy && <Spinner className="size-3.5 text-muted-foreground" />}
           {!isItemBusy && showErrorDot && <span className="size-2 rounded-full bg-destructive" />}
           {!isItemBusy && !showErrorDot && isLoaded && <Check className="size-4 text-teal-600 dark:text-teal-400" />}
-          {!isItemBusy && !showErrorDot && !isLoaded && isUncombinedCollection && showCollectionTablePicker && (
-            <ChevronDown
-              className={cn(
-                "size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none",
-                tablesVisible && "rotate-180",
-              )}
-            />
-          )}
+          {!isItemBusy &&
+            !showErrorDot &&
+            !isLoaded &&
+            isUncombinedCollection &&
+            !soleCollectionResource &&
+            showCollectionTablePicker && (
+              <ChevronDown
+                className={cn(
+                  "size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none",
+                  tablesVisible && "rotate-180",
+                )}
+              />
+            )}
         </span>
       </div>
 
@@ -1081,10 +1123,19 @@ function DatasetCheckboxRow({
           data-collection-tables={activeVersion.version_id}
           className="mt-0.5 ml-3.5 flex flex-col gap-1 border-border/60 border-l pl-3"
         >
-          <span className="text-[10.5px] text-muted-foreground">
-            {isUncombinedCollection
-              ? "Uncombined collection · select 1 table to explore"
-              : "Select 1 table from this package"}
+          <span
+            className={cn(
+              "text-[10.5px]",
+              needsResourceSelection ? "font-medium text-amber-700 dark:text-amber-300" : "text-muted-foreground",
+            )}
+          >
+            {(() => {
+              if (needsResourceSelection) return "Select a table from this collection before asking";
+              if (!isUncombinedCollection) return "Select 1 table from this package";
+              return packageResources.length === 1
+                ? "Collection table · 1 table selected when active"
+                : "Uncombined collection · select 1 table to explore";
+            })()}
           </span>
           <div className="flex flex-col gap-0.5">
             {packageResources.map((res) => {
@@ -1095,7 +1146,13 @@ function DatasetCheckboxRow({
                   type="button"
                   disabled={!canAsk || busy}
                   aria-pressed={isSelectedResource}
-                  onClick={() => void onSelectDatasetResource(activeVersion, res.name)}
+                  onClick={() => {
+                    if (isSelectedResource) {
+                      void onRemoveVersion(activeVersion);
+                      return;
+                    }
+                    void onSelectDatasetResource(activeVersion, res.name);
+                  }}
                   className={cn(
                     "flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60",
                     isSelectedResource
@@ -1435,9 +1492,12 @@ export function ExploreSourcePicker({
   const [showOtherDocs, setShowOtherDocs] = useState(false);
   const datasetGroups = useMemo(() => groupExploreSources(sources), [sources]);
   const filteredDatasetGroups = useMemo(() => filterExploreSourceGroups(datasetGroups, query), [datasetGroups, query]);
-  const loadedTableCount = useMemo(() => countLoadedTables(loadedVersionIds, sources), [loadedVersionIds, sources]);
+  const loadedTableCount = useMemo(
+    () => countLoadedTables(loadedVersionIds, sources, datasetResources),
+    [datasetResources, loadedVersionIds, sources],
+  );
   const hasPackages = useMemo(() => sources.some((source) => isPackageExploreSource(source)), [sources]);
-  const limitReached = isTableLimitReached(loadedVersionIds, sources);
+  const limitReached = loadedTableCount >= MAX_EXPLORE_TABLES;
 
   const projectDocumentsById = useMemo(() => new Map(projectDocuments.map((doc) => [doc.id, doc])), [projectDocuments]);
 
@@ -1826,22 +1886,24 @@ export function ExploreSourcePicker({
             )}
 
             {!papersLoading && filteredReviewDocuments.length > 0 && (
-              <div className="flex flex-col gap-1 pt-1" data-documents-review-group="true">
-                <div className="flex items-center justify-between gap-2 px-0.5">
-                  <span className="font-medium text-[11px] text-muted-foreground">
-                    From Documents · Confirm to index as paper
-                  </span>
-                  <Link
-                    href={documentsHref}
-                    className={cn(
-                      "inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground",
-                      FOCUS,
-                    )}
-                  >
-                    Manage
-                    <ArrowUpRight className="size-3" aria-hidden="true" />
-                  </Link>
-                </div>
+              <div className="flex flex-col gap-1" data-documents-review-group="true">
+                {!hideSectionHeader && (
+                  <div className="flex items-center justify-between gap-2 px-0.5 pt-1">
+                    <span className="font-medium text-[11px] text-muted-foreground">
+                      From Documents · Confirm to index as paper
+                    </span>
+                    <Link
+                      href={documentsHref}
+                      className={cn(
+                        "inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground",
+                        FOCUS,
+                      )}
+                    >
+                      Manage
+                      <ArrowUpRight className="size-3" aria-hidden="true" />
+                    </Link>
+                  </div>
+                )}
                 {filteredReviewDocuments.map((doc) => (
                   <DocumentClassificationRow
                     key={doc.id}
@@ -1852,6 +1914,7 @@ export function ExploreSourcePicker({
                     canWrite={canAsk}
                     papersEnabled={papersEnabled}
                     busy={busy ? true : busyPaperId === doc.id}
+                    compact={hideSectionHeader}
                     onConfirm={onConfirmDocumentClassification}
                     onSuggest={onRequestDocumentClassification}
                   />
@@ -1888,6 +1951,7 @@ export function ExploreSourcePicker({
                       canWrite={canAsk}
                       papersEnabled={papersEnabled}
                       busy={busy ? true : busyPaperId === doc.id}
+                      compact={hideSectionHeader}
                       onConfirm={onConfirmDocumentClassification}
                       onSuggest={onRequestDocumentClassification}
                     />

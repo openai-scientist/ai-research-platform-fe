@@ -135,10 +135,103 @@ export function getExploreSourceResources(
   return Array.isArray(source?.resources) ? source.resources : [];
 }
 
-/** Number of tables one dataset version loads into a session (1 per package resource, 1 for a single file). */
+/**
+ * True when an Explore source is an uncombined dataset collection (including single-table collections
+ * created by the new collection-first upload flow) that requires explicit `dataset_resources` selection.
+ * Preserves legacy/confirmed packages whose resources have confirmed combination roles (`primary`/`lookup`/`stack`).
+ */
+export function isUncombinedCollectionSource(
+  source:
+    | Partial<Pick<ExploreSource, "layout" | "resources" | "combination_confirmed" | "combine_status">>
+    | null
+    | undefined,
+): boolean {
+  if (!isPackageExploreSource(source)) return false;
+  const resources = getExploreSourceResources(source);
+  if (resources.length === 0) return false;
+  if (source?.combination_confirmed === false || source?.combine_status === "unconfigured") {
+    return true;
+  }
+  if (source?.combination_confirmed === true) {
+    return false;
+  }
+  return resources.every((res) => !res.role || res.role === "aside");
+}
+
+/**
+ * Returns the sole resource name for a 1-table uncombined collection so FE can auto-select it
+ * explicitly in `dataset_resources`, avoiding `409 PACKAGE_RESOURCE_REQUIRED`.
+ */
+export function resolveAutoSelectedCollectionResource(
+  source:
+    | Partial<Pick<ExploreSource, "layout" | "resources" | "combination_confirmed" | "combine_status">>
+    | null
+    | undefined,
+): string | null {
+  if (!isUncombinedCollectionSource(source)) return null;
+  const resources = getExploreSourceResources(source);
+  return resources.length === 1 ? (resources[0]?.name ?? null) : null;
+}
+
+/**
+ * Builds the canonical `dataset_resources` map for `POST`/`PATCH /explore/sessions`:
+ * - Retains existing resource selections for versions still present in `nextVersionIds`
+ * - Drops selections for removed or swapped versions
+ * - Applies explicit per-version overrides (`null` or empty array clears that version's entry)
+ */
+export function buildNextDatasetResources(
+  nextVersionIds: readonly string[],
+  currentResources: Readonly<Record<string, readonly string[]>> | null | undefined,
+  updates?: Readonly<Record<string, readonly string[] | null>>,
+): Record<string, string[]> {
+  const next: Record<string, string[]> = {};
+  for (const versionId of nextVersionIds) {
+    if (updates && Object.hasOwn(updates, versionId)) {
+      const override = updates[versionId];
+      if (override && override.length > 0) {
+        next[versionId] = [...override];
+      }
+      continue;
+    }
+    const existing = currentResources?.[versionId];
+    if (existing && existing.length > 0) {
+      next[versionId] = [...existing];
+    }
+  }
+  return next;
+}
+
+/** True when `dataset_resources` should be included in a session POST/PATCH payload (including clearing to `{}`). */
+export function shouldSendDatasetResources(
+  currentResources: Readonly<Record<string, readonly string[]>> | null | undefined,
+  nextResources: Readonly<Record<string, readonly string[]>>,
+): boolean {
+  if (Object.keys(nextResources).length > 0) return true;
+  return Boolean(currentResources && Object.keys(currentResources).length > 0);
+}
+
+/**
+ * Number of tables one dataset version loads into a session:
+ * - Explicit `selectedResourceNames` -> selected count (typically 1 for collection resource picks)
+ * - Uncombined collection (1 table per collection supported) -> 1
+ * - Confirmed package -> its resource count
+ * - Single-file dataset -> 1
+ */
 export function getExploreSourceTableCount(
-  source: Partial<Pick<ExploreSource, "layout" | "resource_count" | "resources">> | null | undefined,
+  source:
+    | Partial<
+        Pick<ExploreSource, "layout" | "resource_count" | "resources" | "combination_confirmed" | "combine_status">
+      >
+    | null
+    | undefined,
+  selectedResourceNames?: readonly string[] | null,
 ): number {
+  if (selectedResourceNames && selectedResourceNames.length > 0) {
+    return selectedResourceNames.length;
+  }
+  if (isUncombinedCollectionSource(source)) {
+    return 1;
+  }
   const resources = getExploreSourceResources(source);
   if (resources.length > 0) return resources.length;
   if (isPackageExploreSource(source) && typeof source?.resource_count === "number" && source.resource_count > 0) {
@@ -147,17 +240,18 @@ export function getExploreSourceTableCount(
   return 1;
 }
 
-/** Counts total loaded tables across `versionIds`, expanding package versions by their resource count. */
+/** Counts total loaded tables across `versionIds`, respecting explicit `dataset_resources` and uncombined collections. */
 export function countLoadedTables(
   versionIds: readonly string[],
   sources: readonly ExploreSource[] | ReadonlyMap<string, ExploreSource> = [],
+  datasetResources?: Readonly<Record<string, readonly string[]>> | null,
 ): number {
   const byId: ReadonlyMap<string, ExploreSource> = Array.isArray(sources)
     ? new Map(sources.map((source) => [source.version_id, source]))
     : (sources as ReadonlyMap<string, ExploreSource>);
   let total = 0;
   for (const id of versionIds) {
-    total += getExploreSourceTableCount(byId.get(id));
+    total += getExploreSourceTableCount(byId.get(id), datasetResources?.[id]);
   }
   return total;
 }
@@ -254,9 +348,10 @@ export function isSourceSelectable(
  */
 export function getSourceDisabledReason(
   source: Pick<ExploreSource, "version_id" | "readable" | "reason" | "sealed_in"> &
-    Partial<Pick<ExploreSource, "layout" | "resources">>,
+    Partial<Pick<ExploreSource, "layout" | "resources" | "combination_confirmed" | "combine_status">>,
   selectedVersionIds: readonly string[],
   sources: readonly ExploreSource[] | ReadonlyMap<string, ExploreSource> = [],
+  datasetResources?: Readonly<Record<string, readonly string[]>> | null,
 ): string | null {
   const isSelected = selectedVersionIds.includes(source.version_id);
   const unavailable = getSourceUnavailableReason(source);
@@ -264,8 +359,8 @@ export function getSourceDisabledReason(
     return unavailable;
   }
   if (!isSelected) {
-    const currentTables = countLoadedTables(selectedVersionIds, sources);
-    const sourceTables = getExploreSourceTableCount(source);
+    const currentTables = countLoadedTables(selectedVersionIds, sources, datasetResources);
+    const sourceTables = getExploreSourceTableCount(source, datasetResources?.[source.version_id]);
     if (currentTables >= MAX_EXPLORE_TABLES) {
       return `You can explore up to ${MAX_EXPLORE_TABLES} tables per session.`;
     }
@@ -281,13 +376,14 @@ export function getSourceDisabledReason(
 export function toggleSourceSelection(
   selectedVersionIds: readonly string[],
   source: Pick<ExploreSource, "version_id" | "readable" | "reason" | "sealed_in"> &
-    Partial<Pick<ExploreSource, "layout" | "resources">>,
+    Partial<Pick<ExploreSource, "layout" | "resources" | "combination_confirmed" | "combine_status">>,
   sources: readonly ExploreSource[] | ReadonlyMap<string, ExploreSource> = [],
+  datasetResources?: Readonly<Record<string, readonly string[]>> | null,
 ): string[] {
   if (selectedVersionIds.includes(source.version_id)) {
     return selectedVersionIds.filter((id) => id !== source.version_id);
   }
-  if (getSourceDisabledReason(source, selectedVersionIds, sources) !== null) {
+  if (getSourceDisabledReason(source, selectedVersionIds, sources, datasetResources) !== null) {
     return [...selectedVersionIds];
   }
   return [...selectedVersionIds, source.version_id];

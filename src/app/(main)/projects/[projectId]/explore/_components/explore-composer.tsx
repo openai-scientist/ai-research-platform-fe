@@ -148,6 +148,7 @@ export function ExploreComposer({
   sources = [],
   sourcesLoading = false,
   loadedVersionIds = [],
+  datasetResources,
   loadedPaperCount = 0,
   resolvedSources,
   loadedPapers,
@@ -201,6 +202,7 @@ export function ExploreComposer({
   sources?: readonly ExploreSource[];
   sourcesLoading?: boolean;
   loadedVersionIds?: readonly string[];
+  datasetResources?: Record<string, string[]>;
   loadedPaperCount?: number;
   resolvedSources?: readonly ResolvedThreadSource[];
   loadedPapers?: readonly PaperIndexItem[];
@@ -610,7 +612,12 @@ export function ExploreComposer({
                               aria-hidden="true"
                             />
                           )}
-                          <span className="max-w-44 truncate font-medium">{source.dataset_name}</span>
+                          <span className="max-w-44 truncate font-medium">
+                            {source.dataset_name}
+                            {datasetResources?.[source.version_id]?.[0]
+                              ? ` · ${datasetResources[source.version_id][0]}`
+                              : ""}
+                          </span>
                           {sealInfo.kind !== "unsealed" && (
                             <Lock className="size-2.5 shrink-0 text-muted-foreground" aria-label={sealInfo.badge} />
                           )}

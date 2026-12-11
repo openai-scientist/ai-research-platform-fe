@@ -2,8 +2,7 @@
 
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
-import { cn } from "cn";
-import { Database, FileText, Plug, Search, Upload, X } from "lucide-react";
+import { Database, Plug, Search, Upload, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -11,6 +10,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { DocumentClassificationType, ProjectFileItem } from "@/lib/api/services/fetch-project-files";
@@ -84,17 +84,17 @@ export interface ExploreSourcesPopoverProps extends ExploreSourcesPickerSharedPr
 }
 
 function formatSelectionSummary(loadedTableCount: number, loadedPaperCount: number, papersEnabled: boolean): string {
-  const parts: string[] = [];
-  if (loadedTableCount > 0) {
-    parts.push(`${loadedTableCount}/${MAX_EXPLORE_TABLES} tables`);
-  }
-  if (papersEnabled && loadedPaperCount > 0) {
-    parts.push(`${loadedPaperCount} ${loadedPaperCount === 1 ? "document" : "documents"}`);
-  }
-  if (parts.length === 0) {
+  const totalSelected = loadedTableCount + (papersEnabled ? loadedPaperCount : 0);
+  if (totalSelected === 0) {
     return "No sources selected";
   }
-  return `${parts.join(" · ")} selected`;
+  if (loadedTableCount > 0 && papersEnabled && loadedPaperCount > 0) {
+    return `${totalSelected} selected · ${loadedTableCount}/${MAX_EXPLORE_TABLES} tables · ${loadedPaperCount} ${loadedPaperCount === 1 ? "doc" : "docs"}`;
+  }
+  if (loadedTableCount > 0) {
+    return `${loadedTableCount} selected · ${loadedTableCount}/${MAX_EXPLORE_TABLES} tables`;
+  }
+  return `${loadedPaperCount} selected`;
 }
 
 /**
@@ -230,7 +230,7 @@ export function ExploreSourcesPanelBody({
     return matchedIds.size;
   }, [hasDocumentsTab, projectDocuments, trimmedQuery, visiblePapers]);
 
-  const searchPlaceholder = hasDocumentsTab ? "Search datasets and documents…" : "Search datasets…";
+  const searchPlaceholder = hasDocumentsTab ? "Search sources…" : "Search datasets…";
   const summaryLabel = formatSelectionSummary(loadedTableCount, loadedPaperCount, papersEnabled);
 
   const handleSelectAllChange = (next: boolean | "indeterminate") => {
@@ -244,30 +244,40 @@ export function ExploreSourcesPanelBody({
       tabActions = (
         <div className="flex shrink-0 items-center gap-0.5">
           {onUploadFile && (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={busy}
-              onClick={onUploadFile}
-              className="h-6 whitespace-nowrap rounded-md px-1.5 font-medium text-[11px] text-foreground/75 hover:bg-muted hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
-            >
-              <Upload data-icon="inline-start" />
-              Upload
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  disabled={busy}
+                  aria-label="Upload dataset files"
+                  onClick={onUploadFile}
+                  className="size-7 rounded-full text-foreground/75 hover:bg-muted hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
+                >
+                  <Upload className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">Upload dataset</TooltipContent>
+            </Tooltip>
           )}
           {onImportFromConnection && (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={busy}
-              onClick={onImportFromConnection}
-              className="h-6 whitespace-nowrap rounded-md px-1.5 font-medium text-[11px] text-foreground/75 hover:bg-muted hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
-            >
-              <Plug data-icon="inline-start" />
-              Connect
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  disabled={busy}
+                  aria-label="Import from data connection"
+                  onClick={onImportFromConnection}
+                  className="size-7 rounded-full text-foreground/75 hover:bg-muted hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
+                >
+                  <Plug className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">Import from connection</TooltipContent>
+            </Tooltip>
           )}
         </div>
       );
@@ -284,212 +294,153 @@ export function ExploreSourcesPanelBody({
             aria-pressed={selectAllState === true}
             aria-label="Select all indexed documents"
             onClick={() => handleSelectAllChange(selectAllState !== true)}
-            className="h-6 whitespace-nowrap rounded-md px-1.5 font-medium text-[11px] text-foreground/75 hover:bg-muted hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
+            className="h-7 whitespace-nowrap rounded-full px-2 font-medium text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             {selectAllState === true ? "Clear all" : "Select all"}
           </Button>
         )}
         {canAsk && papersEnabled && onUploadPaper && (
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            disabled={busy ? true : uploadingPaper}
-            aria-label="Upload document to Documents"
-            onClick={onUploadPaper}
-            className="h-6 whitespace-nowrap rounded-md px-1.5 font-medium text-[11px] text-foreground/75 hover:bg-muted hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
-          >
-            {uploadingPaper ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
-            {uploadingPaper ? "Uploading…" : "Upload"}
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                disabled={busy ? true : uploadingPaper}
+                aria-label="Upload document to Documents"
+                onClick={onUploadPaper}
+                className="size-7 rounded-full text-foreground/75 hover:bg-muted hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
+              >
+                {uploadingPaper ? <Spinner className="size-3.5" /> : <Upload className="size-3.5" />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{uploadingPaper ? "Uploading document…" : "Upload document"}</TooltipContent>
+          </Tooltip>
         )}
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* Compact borderless search bar */}
-      <div className="flex h-10 shrink-0 items-center gap-2 border-border/70 border-b px-3">
-        <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <input
-          type="search"
-          value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
-          placeholder={searchPlaceholder}
-          aria-label={searchPlaceholder}
-          className="min-w-0 flex-1 bg-transparent text-foreground text-xs outline-none placeholder:text-muted-foreground sm:text-[13px]"
-        />
-        {searchQuery && (
+    <TooltipProvider>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* Compact pill search bar + close button */}
+        <div className="flex shrink-0 items-center gap-2 px-3 pt-2.5 pb-1.5">
+          <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full bg-muted/65 px-3 ring-1 ring-transparent transition-colors focus-within:bg-background focus-within:ring-border">
+            <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder={searchPlaceholder}
+              aria-label={searchPlaceholder}
+              className="min-w-0 flex-1 bg-transparent text-foreground text-xs outline-none placeholder:text-muted-foreground sm:text-[13px]"
+            />
+            {searchQuery && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Clear search"
+                onClick={() => setSearchQuery("")}
+                className="size-5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3" />
+              </Button>
+            )}
+          </div>
           <Button
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label="Clear search"
-            onClick={() => setSearchQuery("")}
-            className="size-6 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
+            aria-label="Close sources"
+            onClick={onClose}
+            className="size-7 shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <X className="size-3.5" />
           </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Close sources"
-          onClick={onClose}
-          className="size-6 shrink-0 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <X className="size-3.5" />
-        </Button>
-      </div>
+        </div>
 
-      {/* Tabbed content (Datasets / Documents) */}
-      <Tabs
-        value={effectiveTab}
-        onValueChange={(value) => {
-          if (value === "datasets" || value === "documents") setActiveTab(value);
-        }}
-        className="flex min-h-0 min-w-0 flex-1 flex-col gap-0"
-      >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b px-3 py-1.5">
-          {hasDocumentsTab ? (
-            <TabsList
-              aria-label="Source type"
-              className="h-7 rounded-lg bg-secondary/90 p-0.5 ring-1 ring-border/60 dark:bg-muted/60 dark:ring-0"
-            >
-              <TabsTrigger
-                value="datasets"
-                className="h-6 gap-1.5 whitespace-nowrap rounded-md px-2.5 font-medium text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs"
-              >
-                <Database
-                  className={cn(
-                    "size-3 shrink-0",
-                    effectiveTab === "datasets" ? "text-teal-600 dark:text-teal-400" : undefined,
+        {/* Compact pill tabs (Datasets / Documents) + icon actions */}
+        <Tabs
+          value={effectiveTab}
+          onValueChange={(value) => {
+            if (value === "datasets" || value === "documents") setActiveTab(value);
+          }}
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-0"
+        >
+          <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-b px-3 pt-0.5 pb-2">
+            {hasDocumentsTab ? (
+              <TabsList aria-label="Source type" className="h-7 gap-1 bg-transparent p-0">
+                <TabsTrigger
+                  value="datasets"
+                  className="h-7 gap-1.5 whitespace-nowrap rounded-full px-3 font-medium text-muted-foreground text-xs shadow-none transition-colors hover:text-foreground data-[state=active]:bg-muted data-[state=active]:text-foreground data-[state=active]:shadow-none"
+                >
+                  <span>Datasets</span>
+                  {loadedTableCount > 0 && (
+                    <span
+                      className="font-mono text-[10.5px] text-teal-700 tabular-nums dark:text-teal-300"
+                      title={`${loadedTableCount} of ${MAX_EXPLORE_TABLES} tables selected`}
+                    >
+                      {loadedTableCount}
+                    </span>
                   )}
-                  aria-hidden="true"
-                />
+                </TabsTrigger>
+                <TabsTrigger
+                  value="documents"
+                  className="h-7 gap-1.5 whitespace-nowrap rounded-full px-3 font-medium text-muted-foreground text-xs shadow-none transition-colors hover:text-foreground data-[state=active]:bg-muted data-[state=active]:text-foreground data-[state=active]:shadow-none"
+                >
+                  <span>Documents</span>
+                  {loadedPaperCount > 0 ? (
+                    <span className="font-mono text-[10.5px] text-violet-700 tabular-nums dark:text-violet-300">
+                      {loadedPaperCount}
+                    </span>
+                  ) : (
+                    unconfirmedDocCount > 0 && (
+                      <span
+                        role="img"
+                        className="size-1.5 rounded-full bg-amber-500"
+                        title={`${unconfirmedDocCount} unconfirmed`}
+                        aria-label={`${unconfirmedDocCount} unconfirmed`}
+                      />
+                    )
+                  )}
+                </TabsTrigger>
+              </TabsList>
+            ) : (
+              <div className="flex items-center gap-1.5 px-1 font-medium text-foreground text-xs">
+                <Database className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span>Datasets</span>
                 {loadedTableCount > 0 && (
                   <span
-                    className="font-mono text-[10.5px] text-teal-700 tabular-nums dark:text-teal-300"
+                    className="font-mono text-[11px] text-muted-foreground tabular-nums"
                     title={`${loadedTableCount} of ${MAX_EXPLORE_TABLES} tables selected`}
                   >
                     {loadedTableCount}/{MAX_EXPLORE_TABLES}
                   </span>
                 )}
-              </TabsTrigger>
-              <TabsTrigger
-                value="documents"
-                className="h-6 gap-1.5 whitespace-nowrap rounded-md px-2.5 font-medium text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs"
-              >
-                <FileText
-                  className={cn(
-                    "size-3 shrink-0",
-                    effectiveTab === "documents" ? "text-violet-600 dark:text-violet-400" : undefined,
-                  )}
-                  aria-hidden="true"
-                />
-                <span>Documents</span>
-                {loadedPaperCount > 0 ? (
-                  <span className="font-mono text-[10.5px] text-violet-700 tabular-nums dark:text-violet-300">
-                    {loadedPaperCount}
-                  </span>
-                ) : (
-                  unconfirmedDocCount > 0 && (
-                    <span
-                      role="img"
-                      className="size-1.5 rounded-full bg-amber-500"
-                      title={`${unconfirmedDocCount} unconfirmed`}
-                      aria-label={`${unconfirmedDocCount} unconfirmed`}
-                    />
-                  )
-                )}
-              </TabsTrigger>
-            </TabsList>
-          ) : (
-            <div className="flex items-center gap-1.5 px-0.5 font-medium text-foreground text-xs">
-              <Database className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span>Datasets</span>
-              {loadedTableCount > 0 && (
-                <span
-                  className="font-mono text-[11px] text-muted-foreground tabular-nums"
-                  title={`${loadedTableCount} of ${MAX_EXPLORE_TABLES} tables selected`}
-                >
-                  {loadedTableCount}/{MAX_EXPLORE_TABLES}
-                </span>
-              )}
-            </div>
-          )}
-
-          {tabActions}
-        </div>
-
-        <div data-sources-overlay-body="true" className={scrollClassName}>
-          <div className="flex min-w-0 flex-col gap-2.5">
-            {sourcesError && <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />}
-            {askError && <StudioErrorAlert error={askError} onAction={onErrorAction} />}
-            {ingestJobs.length > 0 && (
-              <ExploreIngestList jobs={ingestJobs} onRetry={onRetryIngest} onDismiss={onDismissIngest} />
+              </div>
             )}
 
-            <TabsContent value="datasets" className="mt-0 flex min-w-0 flex-col gap-2 outline-none">
-              <ExploreSourcePicker
-                projectId={projectId}
-                papersEnabled={papersEnabled}
-                sources={sources}
-                sourcesLoading={sourcesLoading}
-                loadedVersionIds={loadedVersionIds}
-                datasetResources={datasetResources}
-                papers={papers}
-                papersLoading={papersLoading}
-                loadedPaperFileIds={loadedPaperFileIds}
-                projectDocuments={projectDocuments}
-                canAsk={canAsk}
-                busyVersionId={busyVersionId}
-                busyPaperId={busyPaperId}
-                uploadingPaper={uploadingPaper}
-                busy={busy}
-                searchable={false}
-                externalQuery={searchQuery}
-                section="datasets"
-                hideSectionHeader
-                onLoadVersion={onLoadVersion}
-                onRemoveVersion={onRemoveVersion}
-                onSelectDatasetResource={onSelectDatasetResource}
-                onUploadFile={onUploadFile}
-                onImportFromConnection={onImportFromConnection}
-                onLoadPaper={onLoadPaper}
-                onRemovePaper={onRemovePaper}
-                onSelectAllPapers={onSelectAllPapers}
-                onUploadPaper={onUploadPaper}
-                onReindexPaper={onReindexPaper}
-                onRemovePaperFromIndex={onRemovePaperFromIndex}
-                onOpenPaper={onOpenPaper}
-                onConfirmDocumentClassification={onConfirmDocumentClassification}
-                onRequestDocumentClassification={onRequestDocumentClassification}
-              />
-              {trimmedQuery && matchingDatasetsCount === 0 && hasDocumentsTab && matchingDocumentsCount > 0 && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => setActiveTab("documents")}
-                  className="mx-auto h-7 text-xs"
-                >
-                  Show {matchingDocumentsCount} matching {matchingDocumentsCount === 1 ? "document" : "documents"}
-                </Button>
-              )}
-            </TabsContent>
+            {tabActions}
+          </div>
 
-            {hasDocumentsTab && (
-              <TabsContent value="documents" className="mt-0 flex min-w-0 flex-col gap-2 outline-none">
+          <div data-sources-overlay-body="true" className={scrollClassName}>
+            <div className="flex min-w-0 flex-col gap-2.5">
+              {sourcesError && <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />}
+              {askError && <StudioErrorAlert error={askError} onAction={onErrorAction} />}
+              {ingestJobs.length > 0 && (
+                <ExploreIngestList jobs={ingestJobs} onRetry={onRetryIngest} onDismiss={onDismissIngest} />
+              )}
+
+              <TabsContent value="datasets" className="mt-0 flex min-w-0 flex-col gap-2 outline-none">
                 <ExploreSourcePicker
                   projectId={projectId}
                   papersEnabled={papersEnabled}
                   sources={sources}
                   sourcesLoading={sourcesLoading}
                   loadedVersionIds={loadedVersionIds}
+                  datasetResources={datasetResources}
                   papers={papers}
                   papersLoading={papersLoading}
                   loadedPaperFileIds={loadedPaperFileIds}
@@ -501,10 +452,11 @@ export function ExploreSourcesPanelBody({
                   busy={busy}
                   searchable={false}
                   externalQuery={searchQuery}
-                  section="documents"
+                  section="datasets"
                   hideSectionHeader
                   onLoadVersion={onLoadVersion}
                   onRemoveVersion={onRemoveVersion}
+                  onSelectDatasetResource={onSelectDatasetResource}
                   onUploadFile={onUploadFile}
                   onImportFromConnection={onImportFromConnection}
                   onLoadPaper={onLoadPaper}
@@ -517,37 +469,86 @@ export function ExploreSourcesPanelBody({
                   onConfirmDocumentClassification={onConfirmDocumentClassification}
                   onRequestDocumentClassification={onRequestDocumentClassification}
                 />
-                {trimmedQuery && matchingDocumentsCount === 0 && matchingDatasetsCount > 0 && (
+                {trimmedQuery && matchingDatasetsCount === 0 && hasDocumentsTab && matchingDocumentsCount > 0 && (
                   <Button
                     type="button"
                     size="xs"
                     variant="ghost"
-                    onClick={() => setActiveTab("datasets")}
+                    onClick={() => setActiveTab("documents")}
                     className="mx-auto h-7 text-xs"
                   >
-                    Show {matchingDatasetsCount} matching {matchingDatasetsCount === 1 ? "dataset" : "datasets"}
+                    Show {matchingDocumentsCount} matching {matchingDocumentsCount === 1 ? "document" : "documents"}
                   </Button>
                 )}
               </TabsContent>
-            )}
-          </div>
-        </div>
-      </Tabs>
 
-      {/* Slim footer */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-border/70 border-t px-3 py-2">
-        <span className="truncate text-muted-foreground text-xs tabular-nums">{summaryLabel}</span>
-        <Button
-          type="button"
-          size="xs"
-          variant="secondary"
-          onClick={onClose}
-          className="h-7 whitespace-nowrap rounded-lg px-3 font-medium text-xs"
-        >
-          Done
-        </Button>
+              {hasDocumentsTab && (
+                <TabsContent value="documents" className="mt-0 flex min-w-0 flex-col gap-2 outline-none">
+                  <ExploreSourcePicker
+                    projectId={projectId}
+                    papersEnabled={papersEnabled}
+                    sources={sources}
+                    sourcesLoading={sourcesLoading}
+                    loadedVersionIds={loadedVersionIds}
+                    papers={papers}
+                    papersLoading={papersLoading}
+                    loadedPaperFileIds={loadedPaperFileIds}
+                    projectDocuments={projectDocuments}
+                    canAsk={canAsk}
+                    busyVersionId={busyVersionId}
+                    busyPaperId={busyPaperId}
+                    uploadingPaper={uploadingPaper}
+                    busy={busy}
+                    searchable={false}
+                    externalQuery={searchQuery}
+                    section="documents"
+                    hideSectionHeader
+                    onLoadVersion={onLoadVersion}
+                    onRemoveVersion={onRemoveVersion}
+                    onUploadFile={onUploadFile}
+                    onImportFromConnection={onImportFromConnection}
+                    onLoadPaper={onLoadPaper}
+                    onRemovePaper={onRemovePaper}
+                    onSelectAllPapers={onSelectAllPapers}
+                    onUploadPaper={onUploadPaper}
+                    onReindexPaper={onReindexPaper}
+                    onRemovePaperFromIndex={onRemovePaperFromIndex}
+                    onOpenPaper={onOpenPaper}
+                    onConfirmDocumentClassification={onConfirmDocumentClassification}
+                    onRequestDocumentClassification={onRequestDocumentClassification}
+                  />
+                  {trimmedQuery && matchingDocumentsCount === 0 && matchingDatasetsCount > 0 && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setActiveTab("datasets")}
+                      className="mx-auto h-7 text-xs"
+                    >
+                      Show {matchingDatasetsCount} matching {matchingDatasetsCount === 1 ? "dataset" : "datasets"}
+                    </Button>
+                  )}
+                </TabsContent>
+              )}
+            </div>
+          </div>
+        </Tabs>
+
+        {/* Slim footer */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-border/60 border-t px-3.5 py-2.5">
+          <span className="truncate text-muted-foreground text-xs tabular-nums">{summaryLabel}</span>
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            onClick={onClose}
+            className="h-7.5 whitespace-nowrap rounded-full px-4 font-medium text-xs"
+          >
+            Done
+          </Button>
+        </div>
       </div>
-    </div>
+    </TooltipProvider>
   );
 }
 
@@ -574,7 +575,7 @@ export function ExploreSourcesPopover({ open, onOpenChange, children, ...sharedP
             event.preventDefault();
           }
         }}
-        className="flex max-h-[min(30rem,calc(var(--radix-popover-content-available-height,100dvh)-8px))] min-h-0 w-[min(460px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden rounded-2xl border border-border/85 bg-popover p-0 shadow-lg ring-0 duration-150 motion-reduce:animate-none motion-reduce:transition-none"
+        className="flex max-h-[min(28rem,calc(var(--radix-popover-content-available-height,100dvh)-8px))] min-h-0 w-[min(430px,calc(100vw-2rem))] flex-col gap-0 overflow-hidden rounded-2xl border border-border/85 bg-popover p-0 shadow-lg ring-0 duration-150 motion-reduce:animate-none motion-reduce:transition-none"
       >
         {open && (
           <ExploreSourcesPanelBody

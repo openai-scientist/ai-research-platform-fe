@@ -116,6 +116,7 @@ import {
   buildExploreStarterPrompts,
   buildExploreStarterQuestions,
   buildFollowUpSuggestions,
+  buildNextDatasetResources,
   buildThreadChain,
   countLoadedTables,
   deriveExploreComposerReason,
@@ -126,10 +127,13 @@ import {
   formatSessionHeaderLabel,
   isExploreAccessDenied,
   isSourceUnreadable,
+  isUncombinedCollectionSource,
   type PendingExploreStep,
   removeLoadConfirmation,
+  resolveAutoSelectedCollectionResource,
   resolveThreadSources,
   sessionLabel,
+  shouldSendDatasetResources,
   stepTitle,
   toggleSourceSelection,
   upsertLoadConfirmation,
@@ -685,11 +689,13 @@ export function ExploreStudio({
   const turnSeqRef = useRef(0);
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   const activeVersionIdsRef = useRef<readonly string[]>(activeVersionIds);
+  const activeDatasetResourcesRef = useRef<Record<string, string[]>>(activeDatasetResources);
   const sourcesByVersionRef = useRef<ReadonlyMap<string, ExploreSource>>(sourcesByVersion);
   const bootstrapVersionRef = useRef<string | null>(null);
 
   activeSessionIdRef.current = activeSessionId;
   activeVersionIdsRef.current = activeVersionIds;
+  activeDatasetResourcesRef.current = activeDatasetResources;
   sourcesByVersionRef.current = sourcesByVersion;
 
   const clearCancelFallbackTimer = useCallback(() => {
@@ -794,14 +800,23 @@ export function ExploreStudio({
         window.history.replaceState(window.history.state, "", cleaned);
       }
     }
-    if (!canAsk || !access.context || bootstrapVersionRef.current === initialVersionId) return;
+    if (!canAsk || !access.context || sourcesQuery.isPending || bootstrapVersionRef.current === initialVersionId)
+      return;
     bootstrapVersionRef.current = initialVersionId;
+
+    const bootstrapSource = sourcesByVersion.get(initialVersionId);
+    const soleBootstrapResource = resolveAutoSelectedCollectionResource(bootstrapSource);
 
     let cancelled = false;
     void (async () => {
       setBusy(true);
       try {
-        const created = (await fetchExplore.createSession(projectId, { dataset_version_ids: [initialVersionId] })).data;
+        const created = (
+          await fetchExplore.createSession(projectId, {
+            dataset_version_ids: [initialVersionId],
+            ...(soleBootstrapResource ? { dataset_resources: { [initialVersionId]: [soleBootstrapResource] } } : {}),
+          })
+        ).data;
         if (cancelled) return;
         queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
           created,
@@ -813,9 +828,11 @@ export function ExploreStudio({
         });
         activeSessionIdRef.current = created.id;
         activeVersionIdsRef.current = created.dataset_version_ids;
+        activeDatasetResourcesRef.current = created.dataset_resources ?? EMPTY_DATASET_RESOURCES;
         setCreatingNewSession(false);
         setSessionId(created.id);
         setDraftVersionIds([]);
+        setDraftDatasetResources(EMPTY_DATASET_RESOURCES);
         await queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
       } catch (error) {
         if (cancelled) return;
@@ -834,7 +851,7 @@ export function ExploreStudio({
     return () => {
       cancelled = true;
     };
-  }, [access.context, canAsk, initialVersionId, projectId, queryClient]);
+  }, [access.context, canAsk, initialVersionId, projectId, queryClient, sourcesByVersion, sourcesQuery.isPending]);
 
   const followUpStep = useMemo(() => {
     if (!followUpStepId) return null;
@@ -1429,7 +1446,7 @@ export function ExploreStudio({
         const created = (
           await fetchExplore.createSession(projectId, {
             dataset_version_ids: nextVersionIds,
-            ...(options.datasetResources ? { dataset_resources: options.datasetResources } : {}),
+            ...(options.datasetResources !== undefined ? { dataset_resources: options.datasetResources } : {}),
           })
         ).data;
         queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
@@ -1458,7 +1475,7 @@ export function ExploreStudio({
       const updated = (
         await fetchExplore.updateSession(projectId, activeSessionId, {
           dataset_version_ids: nextVersionIds,
-          ...(options.datasetResources ? { dataset_resources: options.datasetResources } : {}),
+          ...(options.datasetResources !== undefined ? { dataset_resources: options.datasetResources } : {}),
         })
       ).data;
       queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) =>
@@ -1495,14 +1512,29 @@ export function ExploreStudio({
 
   const handleLoadVersion = async (source: ExploreSource) => {
     if (!canAsk || activeVersionIds.includes(source.version_id)) return;
-    const nextIds = toggleSourceSelection(activeVersionIds, source, sourcesByVersion);
+    const soleResource = resolveAutoSelectedCollectionResource(source);
+    if (isUncombinedCollectionSource(source) && !soleResource) {
+      setSourcesDialogOpen(true);
+      toast.info("Select one table from this collection in Sources.");
+      return;
+    }
+    const nextIds = toggleSourceSelection(activeVersionIds, source, sourcesByVersion, activeDatasetResources);
     if (nextIds.length <= activeVersionIds.length) return;
+    const nextResources = buildNextDatasetResources(
+      nextIds,
+      activeDatasetResources,
+      soleResource ? { [source.version_id]: [soleResource] } : undefined,
+    );
+    const sendResources = shouldSendDatasetResources(activeDatasetResources, nextResources);
     setExplicitMode("data");
     setPreferredScope("data");
     await updateSessionVersionIds(nextIds, {
       versionId: source.version_id,
-      confirmation: formatLoadedConfirmation(source),
-      openDataKey: source.version_id,
+      ...(sendResources ? { datasetResources: nextResources } : {}),
+      confirmation: soleResource
+        ? `Loaded "${soleResource}" from ${source.dataset_name}`
+        : formatLoadedConfirmation(source),
+      openDataKey: soleResource ? `${source.version_id}::${soleResource}` : source.version_id,
     });
   };
 
@@ -1511,17 +1543,12 @@ export function ExploreStudio({
     const isAlreadyLoaded = activeVersionIds.includes(source.version_id);
     const nextIds = isAlreadyLoaded
       ? activeVersionIds
-      : toggleSourceSelection(activeVersionIds, source, sourcesByVersion);
+      : toggleSourceSelection(activeVersionIds, source, sourcesByVersion, activeDatasetResources);
     if (!isAlreadyLoaded && nextIds.length <= activeVersionIds.length) return;
 
-    const nextResources: Record<string, string[]> = {};
-    for (const versionId of nextIds) {
-      if (versionId === source.version_id) {
-        nextResources[versionId] = [resourceName];
-      } else if (activeDatasetResources[versionId]?.length) {
-        nextResources[versionId] = activeDatasetResources[versionId];
-      }
-    }
+    const nextResources = buildNextDatasetResources(nextIds, activeDatasetResources, {
+      [source.version_id]: [resourceName],
+    });
 
     setExplicitMode("data");
     setPreferredScope("data");
@@ -1536,10 +1563,15 @@ export function ExploreStudio({
   const handleRemoveVersion = async (source: ExploreSource) => {
     if (!canAsk || !activeVersionIds.includes(source.version_id)) return;
     const nextIds = activeVersionIds.filter((id) => id !== source.version_id);
+    const nextResources = buildNextDatasetResources(nextIds, activeDatasetResources);
+    const sendResources = shouldSendDatasetResources(activeDatasetResources, nextResources);
     if (panel.dataVersionId === source.version_id || panel.dataVersionId?.startsWith(`${source.version_id}::`)) {
       setPanel((current) => ({ ...current, dataVersionId: null }));
     }
-    await updateSessionVersionIds(nextIds, { versionId: source.version_id });
+    await updateSessionVersionIds(nextIds, {
+      versionId: source.version_id,
+      ...(sendResources ? { datasetResources: nextResources } : {}),
+    });
   };
 
   const updateSessionPaperFileIds = async (
@@ -1559,6 +1591,9 @@ export function ExploreStudio({
         const created = (
           await fetchExplore.createSession(projectId, {
             ...(activeVersionIds.length > 0 ? { dataset_version_ids: activeVersionIds } : {}),
+            ...(activeVersionIds.length > 0 && Object.keys(activeDatasetResources).length > 0
+              ? { dataset_resources: activeDatasetResources }
+              : {}),
             paper_file_ids: nextPaperIds,
           })
         ).data;
@@ -1803,10 +1838,23 @@ export function ExploreStudio({
 
       dispatchIngestJob(jobId, { type: "VERSION_READY", source });
       const currentSid = activeSessionIdRef.current;
+      const soleResource = resolveAutoSelectedCollectionResource(source);
+      const currentResources = activeDatasetResourcesRef.current;
+      const nextResources = buildNextDatasetResources(
+        capacity.nextVersionIds,
+        currentResources,
+        soleResource ? { [source.version_id]: [soleResource] } : undefined,
+      );
+      const sendResources = shouldSendDatasetResources(currentResources, nextResources);
+      const openDataKey = soleResource ? `${source.version_id}::${soleResource}` : source.version_id;
 
       if (!currentSid) {
-        const created = (await fetchExplore.createSession(projectId, { dataset_version_ids: capacity.nextVersionIds }))
-          .data;
+        const created = (
+          await fetchExplore.createSession(projectId, {
+            dataset_version_ids: capacity.nextVersionIds,
+            ...(sendResources ? { dataset_resources: nextResources } : {}),
+          })
+        ).data;
         queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
           created,
           ...(prev ?? []).filter((s) => s.id !== created.id),
@@ -1817,14 +1865,16 @@ export function ExploreStudio({
         });
         activeSessionIdRef.current = created.id;
         activeVersionIdsRef.current = created.dataset_version_ids;
+        activeDatasetResourcesRef.current = created.dataset_resources ?? EMPTY_DATASET_RESOURCES;
         setCreatingNewSession(false);
         setSessionId(created.id);
         setDraftVersionIds([]);
+        setDraftDatasetResources(EMPTY_DATASET_RESOURCES);
         setEntryTurns([]);
         setExplicitMode("data");
         setPreferredScope("data");
         if (!isBelowMd) {
-          setPanel((current) => openDataPanel(current, source.version_id));
+          setPanel((current) => openDataPanel(current, openDataKey));
         }
         dispatchIngestJob(jobId, { type: "LOAD_SUCCEEDED", source });
         await invalidateExploreCaches(created.id);
@@ -1832,7 +1882,10 @@ export function ExploreStudio({
       }
 
       const updated = (
-        await fetchExplore.updateSession(projectId, currentSid, { dataset_version_ids: capacity.nextVersionIds })
+        await fetchExplore.updateSession(projectId, currentSid, {
+          dataset_version_ids: capacity.nextVersionIds,
+          ...(sendResources ? { dataset_resources: nextResources } : {}),
+        })
       ).data;
       queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) =>
         prev ? prev.map((s) => (s.id === updated.id ? updated : s)) : prev,
@@ -1841,11 +1894,12 @@ export function ExploreStudio({
         prev ? { ...prev, session: updated } : prev,
       );
       activeVersionIdsRef.current = updated.dataset_version_ids;
+      activeDatasetResourcesRef.current = updated.dataset_resources ?? EMPTY_DATASET_RESOURCES;
       setEntryTurns([]);
       setExplicitMode("data");
       setPreferredScope("data");
       if (!isBelowMd) {
-        setPanel((current) => openDataPanel(current, source.version_id));
+        setPanel((current) => openDataPanel(current, openDataKey));
       }
       dispatchIngestJob(jobId, { type: "LOAD_SUCCEEDED", source });
       await invalidateExploreCaches(currentSid);
@@ -2750,8 +2804,8 @@ export function ExploreStudio({
   );
   const hasBrokenSource = hasUnreadableSelected || hasMultiSealedSelected;
   const loadedTableCount = useMemo(
-    () => countLoadedTables(activeVersionIds, sourcesByVersion),
-    [activeVersionIds, sourcesByVersion],
+    () => countLoadedTables(activeVersionIds, sourcesByVersion, activeDatasetResources),
+    [activeDatasetResources, activeVersionIds, sourcesByVersion],
   );
 
   const sourcesError = useMemo(
@@ -3327,6 +3381,7 @@ export function ExploreStudio({
                   sources={sources}
                   sourcesLoading={sourcesQuery.isPending}
                   loadedVersionIds={activeVersionIds}
+                  datasetResources={activeDatasetResources}
                   loadedPaperCount={activePaperFileIds.length}
                   resolvedSources={resolvedSources}
                   loadedPapers={loadedPapers}
@@ -3451,6 +3506,7 @@ export function ExploreStudio({
                   sources={sources}
                   sourcesLoading={sourcesQuery.isPending}
                   loadedVersionIds={activeVersionIds}
+                  datasetResources={activeDatasetResources}
                   loadedPaperCount={activePaperFileIds.length}
                   resolvedSources={resolvedSources}
                   loadedPapers={loadedPapers}

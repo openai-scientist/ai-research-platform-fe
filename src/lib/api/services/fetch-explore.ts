@@ -56,6 +56,7 @@ export const exploreSourceSchema = z.object({
   resource_count: z.number().int().nonnegative().nullable().optional(),
   resources: z.array(exploreSourceResourceSchema).nullable().optional(),
   combination_confirmed: z.boolean().nullable().optional(),
+  combine_status: z.string().nullable().optional(),
 });
 
 /**
@@ -82,6 +83,8 @@ export interface ExploreSource {
   resources?: ExploreSourceResource[] | null;
   /** False for uncombined multi-file collections until relationships/combination are explicitly configured. */
   combination_confirmed?: boolean | null;
+  /** Optional combine status (`"unconfigured"` for new uncombined collections). */
+  combine_status?: string | null;
 }
 
 export type ExploreSessionTitleSource = "default" | "data" | "auto" | "user";

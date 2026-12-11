@@ -483,13 +483,13 @@ describe("truthful document upload toast & composer Sources popover body", () =>
       }),
     );
 
-    expect(htmlWithDocs).toContain("Search datasets and documents…");
+    expect(htmlWithDocs).toContain("Search sources…");
     expect(htmlWithDocs).toContain('role="tab"');
     expect(htmlWithDocs).toContain("Datasets");
     expect(htmlWithDocs).toContain("Documents");
     expect(htmlWithDocs).toContain("1/10");
     expect(htmlWithDocs).toContain("c05-wine-feature-scaling");
-    expect(htmlWithDocs).toContain("1/10 tables selected");
+    expect(htmlWithDocs).toContain("1 selected · 1/10 tables");
     expect(htmlWithDocs).toContain("Done");
 
     const htmlDatasetsOnly = renderToStaticMarkup(
