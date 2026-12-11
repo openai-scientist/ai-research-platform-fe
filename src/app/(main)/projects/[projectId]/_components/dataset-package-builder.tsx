@@ -47,7 +47,6 @@ import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import {
   AMBIGUOUS_UPLOAD_WARNING_DESCRIPTION,
   AMBIGUOUS_UPLOAD_WARNING_TITLE,
-  applyHighConfidenceSuggestions,
   applySinglePrimaryRole,
   availableJoinKeysForResource,
   buildLocalCombinePreview,
@@ -213,7 +212,7 @@ export function usePackageBuilderDraft({
       completed = true;
       const detected = suggestLocalRelations(inspected);
       setLocalSuggestion(detected);
-      setRows(applyHighConfidenceSuggestions(inspected, detected));
+      setRows(inspected);
       setInspecting(false);
     });
     return () => {
@@ -631,8 +630,6 @@ export function DatasetPackageBuilderDialog({
     initialViewMode,
   });
 
-  const appliedServerSuggestionForVersion = useRef<string | null>(null);
-
   const createDatasetPackage = useCreateDatasetPackageMutation(projectId, setUploadProgress, setFileProgress);
   const createVersion = useCreatePackageVersionMutation(projectId, setUploadProgress, setFileProgress);
   const patchPackage = usePatchPackageMutation(projectId);
@@ -687,25 +684,6 @@ export function DatasetPackageBuilderDialog({
       setRetryingDetail(false);
     }
   }, [open]);
-
-  // Apply high-confidence server suggestions once for a newly uploaded zip if the server hasn't already applied them.
-  useEffect(() => {
-    if (!uploadedTarget) {
-      appliedServerSuggestionForVersion.current = null;
-      return;
-    }
-    if (rolesEdited) return;
-    const suggestion = uploadedTarget.version.relations ?? suggestQuery.data?.data ?? null;
-    if (!suggestion) return;
-    if (appliedServerSuggestionForVersion.current === uploadedTarget.version.id) return;
-    appliedServerSuggestionForVersion.current = uploadedTarget.version.id;
-
-    setRows((current) => {
-      const alreadyHasRelations = current.some((item) => item.role === "lookup" || item.role === "stack");
-      if (alreadyHasRelations) return current;
-      return applyHighConfidenceSuggestions(current, suggestion);
-    });
-  }, [uploadedTarget, suggestQuery.data, rolesEdited, setRows]);
 
   // Pre-select the first existing dataset when targeting an existing dataset.
   useEffect(() => {
