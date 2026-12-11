@@ -579,6 +579,8 @@ describe("ExploreHistoryPanel & ExploreDetailPanel History tab SSR", () => {
       }),
     );
 
+    expect(html).toContain('data-history-toolbar="true"');
+    expect(html).toContain('data-history-count="true"');
     expect(html).toContain('aria-label="Search sessions"');
     expect(html).toContain("New session");
     expect(html).toContain("Today");
@@ -591,7 +593,10 @@ describe("ExploreHistoryPanel & ExploreDetailPanel History tab SSR", () => {
     expect(html).toContain("Prices");
     expect(html).toContain("+1");
     expect(html).toContain("4 questions");
+    expect(html).toContain('data-active="true"');
     expect(html).toContain('aria-current="true"');
+    expect(html).toContain("bg-sky-500/");
+    expect(html).toContain("bg-teal-500/");
     expect(html).toContain('aria-label="Auto-generated title"');
     expect(html).toContain('aria-label="Regenerate title for Alcohol levels by wine cultivar"');
     expect(html).toContain('aria-label="More actions for Alcohol levels by wine cultivar"');

@@ -27,7 +27,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExploreSession, ExploreSource } from "@/lib/api/services/fetch-explore";
 
@@ -354,10 +353,12 @@ export function ExploreHistoryPanel({
     );
   } else {
     listBody = (
-      <div className="flex flex-col gap-4 p-3">
+      <div className="flex flex-col gap-3.5 p-2.5">
         {dateGroups.map((group) => (
-          <section key={group.key} aria-label={group.label} className="flex flex-col gap-1.5">
-            <h3 className="px-1.5 font-medium text-muted-foreground text-xs">{group.label}</h3>
+          <section key={group.key} aria-label={group.label} className="flex flex-col gap-1">
+            <h3 className="px-2 pb-0.5 font-medium text-[11px] text-muted-foreground/85 uppercase tracking-wider">
+              {group.label}
+            </h3>
             <ul className="flex flex-col gap-1">
               {group.sessions.map((session) => {
                 const active = session.id === currentSessionId;
@@ -437,11 +438,13 @@ export function ExploreHistoryPanel({
                   );
                 }
 
-                let rowSurfaceClass = "bg-transparent hover:bg-background/70";
-                if (active) {
-                  rowSurfaceClass = "bg-background shadow-2xs ring-1 ring-border/80";
+                let rowSurfaceClass = "bg-transparent hover:bg-secondary/75 dark:hover:bg-muted/50";
+                if (active && highlighted) {
+                  rowSurfaceClass = "bg-sky-500/12 ring-1 ring-sky-500/45 dark:bg-sky-500/18 dark:ring-sky-400/50";
+                } else if (active) {
+                  rowSurfaceClass = "bg-sky-500/8 ring-1 ring-sky-500/30 dark:bg-sky-500/14 dark:ring-sky-400/35";
                 } else if (highlighted) {
-                  rowSurfaceClass = "bg-background/60 ring-1 ring-border/60";
+                  rowSurfaceClass = "bg-secondary/85 ring-1 ring-border/80 dark:bg-muted/60 dark:ring-border/70";
                 }
 
                 return (
@@ -455,9 +458,8 @@ export function ExploreHistoryPanel({
                       else rowRefs.current.delete(session.id);
                     }}
                     className={cn(
-                      "group/session-row relative flex items-start gap-1.5 rounded-xl px-3 py-2.5 transition-colors",
+                      "group/session-row relative flex items-start gap-1.5 rounded-lg px-2.5 py-2 transition-[background-color,box-shadow,color] duration-150",
                       rowSurfaceClass,
-                      highlighted && active && "ring-2 ring-ring/50",
                     )}
                   >
                     <button
@@ -473,11 +475,14 @@ export function ExploreHistoryPanel({
                       className={cn("flex min-w-0 flex-1 cursor-pointer flex-col gap-1 rounded-sm text-left", FOCUS)}
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
-                        {active && <Check className="size-3.5 shrink-0 text-primary" aria-hidden="true" />}
+                        {active && (
+                          <Check className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                        )}
                         <span
                           aria-busy={isGeneratingTitle || undefined}
                           className={cn(
-                            "min-w-0 truncate font-medium text-foreground text-xs",
+                            "min-w-0 truncate text-[13px] leading-snug",
+                            active ? "font-semibold text-foreground" : "font-medium text-foreground/90",
                             isGeneratingTitle && "explore-title-shimmer",
                           )}
                           title={title}
@@ -489,7 +494,10 @@ export function ExploreHistoryPanel({
                             <TooltipTrigger asChild>
                               <span
                                 role="img"
-                                className="inline-flex shrink-0 items-center text-muted-foreground"
+                                className={cn(
+                                  "inline-flex shrink-0 items-center",
+                                  active ? "text-sky-600/80 dark:text-sky-400/85" : "text-muted-foreground",
+                                )}
                                 aria-label="Auto-generated title"
                               >
                                 <Sparkles className="size-3" aria-hidden="true" />
@@ -501,7 +509,10 @@ export function ExploreHistoryPanel({
                       </span>
 
                       {previewQuestion && (
-                        <span className="truncate text-muted-foreground text-xs" title={previewQuestion}>
+                        <span
+                          className="truncate text-foreground/75 text-xs leading-snug dark:text-foreground/70"
+                          title={previewQuestion}
+                        >
                           {previewQuestion}
                         </span>
                       )}
@@ -512,7 +523,7 @@ export function ExploreHistoryPanel({
                             <Badge
                               key={name}
                               variant="secondary"
-                              className="h-4.5 max-w-[9.5rem] px-1.5 font-normal text-[10.5px]"
+                              className="h-4.5 max-w-[9.5rem] border border-teal-500/20 bg-teal-500/10 px-1.5 font-medium text-[10.5px] text-teal-800 dark:border-teal-500/25 dark:bg-teal-500/15 dark:text-teal-200"
                               title={name}
                             >
                               <span className="truncate">{name}</span>
@@ -521,7 +532,7 @@ export function ExploreHistoryPanel({
                           {hiddenDatasetCount > 0 && (
                             <Badge
                               variant="outline"
-                              className="h-4.5 px-1.5 font-normal text-[10.5px] tabular-nums"
+                              className="h-4.5 border-teal-500/25 px-1.5 font-medium text-[10.5px] text-teal-700 tabular-nums dark:text-teal-300"
                               title={datasetNames.join(", ")}
                             >
                               +{hiddenDatasetCount}
@@ -530,7 +541,9 @@ export function ExploreHistoryPanel({
                         </span>
                       )}
 
-                      <span className="truncate text-[11px] text-muted-foreground tabular-nums">{meta}</span>
+                      <span className="truncate text-[11px] text-foreground/60 tabular-nums dark:text-muted-foreground">
+                        {meta}
+                      </span>
                     </button>
 
                     {canAsk && (
@@ -672,53 +685,60 @@ export function ExploreHistoryPanel({
     <TooltipProvider>
       <div ref={panelRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {sessions.length > 0 && (
-          <div className="flex shrink-0 flex-col gap-2 border-border/55 border-b bg-background/60 px-3.5 py-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-muted-foreground text-xs tabular-nums">
-                {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
-              </span>
-              {canAsk && (
-                <Button
+          <div
+            data-history-toolbar="true"
+            className="flex shrink-0 items-center gap-1.5 border-border/65 border-b bg-card px-2.5 py-2 dark:border-border/50"
+          >
+            <div className="flex h-7.5 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-border/80 bg-muted/35 px-2 transition-[background-color,border-color,box-shadow] focus-within:border-foreground/30 focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/20 dark:border-border/70 dark:bg-muted/25 dark:focus-within:border-foreground/25 dark:focus-within:bg-background/90">
+              <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Search sessions…"
+                aria-label="Search sessions"
+                className="min-w-0 flex-1 bg-transparent text-foreground text-xs outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+              />
+              {searchQuery ? (
+                <button
                   type="button"
-                  size="xs"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={onNewSession}
-                  className="whitespace-nowrap rounded-lg bg-background shadow-none"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearchQuery("");
+                    searchInputRef.current?.focus();
+                  }}
+                  className={cn(
+                    "inline-flex size-4.5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                    FOCUS,
+                  )}
                 >
-                  <Plus data-icon="inline-start" />
-                  New session
-                </Button>
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              ) : (
+                <span
+                  data-history-count="true"
+                  title={`${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}`}
+                  className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                >
+                  {sessions.length}
+                </span>
               )}
             </div>
 
-            <InputGroup className="h-8 rounded-lg border-border/70 bg-background/90 shadow-none">
-              <InputGroupAddon align="inline-start">
-                <Search aria-hidden="true" />
-              </InputGroupAddon>
-              <InputGroupInput
-                ref={searchInputRef}
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search sessions, questions, or datasets…"
-                aria-label="Search sessions"
-                className="text-xs"
-              />
-              {searchQuery && (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label="Clear search"
-                    onClick={() => {
-                      setSearchQuery("");
-                      searchInputRef.current?.focus();
-                    }}
-                  >
-                    <X />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              )}
-            </InputGroup>
+            {canAsk && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={onNewSession}
+                className="h-7.5 shrink-0 gap-1 whitespace-nowrap rounded-lg border-border/80 bg-background px-2.5 font-medium text-foreground text-xs shadow-2xs transition-colors hover:bg-secondary dark:border-border/70 dark:bg-muted/35 dark:hover:bg-muted/65"
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                <span>New session</span>
+              </Button>
+            )}
           </div>
         )}
 
