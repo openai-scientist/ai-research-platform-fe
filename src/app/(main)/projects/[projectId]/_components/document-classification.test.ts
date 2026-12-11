@@ -1,0 +1,372 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
+import {
+  type DocumentClassification,
+  isClassifiableDocumentKind,
+  isClassificationInProgress,
+  type ProjectFileItem,
+  parseDocumentClassification,
+} from "@/lib/api/services/fetch-project-files";
+
+import { ExploreChat } from "../explore/_components/explore-chat";
+import { ExploreIngestList } from "../explore/_components/explore-ingest-list";
+import { ExploreSourcePicker } from "../explore/_components/explore-source-picker";
+import {
+  DocumentClassificationBadge,
+  DocumentClassificationRow,
+  getDocumentClassificationMeta,
+} from "./document-classification-control";
+
+function makeClassification(overrides: Partial<DocumentClassification> = {}): DocumentClassification {
+  return {
+    project_file_id: "file-1",
+    sha256: "abc123",
+    status: "not_requested",
+    suggestion: null,
+    rationale: null,
+    model: null,
+    prompt_version: null,
+    input_scope: null,
+    attempts: 0,
+    confirmed_type: null,
+    confirmed_by: null,
+    confirmed_at: null,
+    updated_at: null,
+    legacy_indexed: false,
+    error: null,
+    ...overrides,
+  };
+}
+
+function makeDoc(overrides: Partial<ProjectFileItem> = {}): ProjectFileItem {
+  return {
+    id: "file-1",
+    project_id: "proj-1",
+    filename: "study-notes.pdf",
+    kind: "pdf",
+    content_type: "application/pdf",
+    size_bytes: 2048,
+    sha256: "abc123",
+    created_by_user_id: "user-1",
+    created_at: "2026-12-11T00:00:00Z",
+    classification: makeClassification(),
+    ...overrides,
+  };
+}
+
+function makePaper(overrides: Partial<PaperIndexItem> = {}): PaperIndexItem {
+  return {
+    id: "paper-1",
+    project_id: "proj-1",
+    project_file_id: "file-1",
+    filename: "paper.pdf",
+    title: "Attention Is All You Need",
+    doi: null,
+    sha256: "abc123",
+    status: "ready",
+    progress: 1,
+    error: null,
+    chunk_count: 24,
+    profile_preview: null,
+    indexed_at: "2026-12-11T00:00:00Z",
+    created_at: "2026-12-11T00:00:00Z",
+    updated_at: "2026-12-11T00:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("document classification contract & helpers", () => {
+  it("parses the full backend classification payload including provenance and legacy_indexed", () => {
+    const parsed = parseDocumentClassification({
+      project_file_id: "f-42",
+      sha256: "deadbeef",
+      status: "suggested",
+      suggestion: "paper",
+      rationale: "Contains abstract, methodology, and bibliography.",
+      model: "gpt-4.1-mini",
+      prompt_version: "1",
+      input_scope: "pdf_first_2_pages",
+      attempts: 1,
+      confirmed_type: null,
+      confirmed_by: null,
+      confirmed_at: null,
+      updated_at: "2026-12-11T06:00:00Z",
+      legacy_indexed: true,
+      error: null,
+    });
+
+    expect(parsed).toEqual({
+      project_file_id: "f-42",
+      sha256: "deadbeef",
+      status: "suggested",
+      suggestion: "paper",
+      rationale: "Contains abstract, methodology, and bibliography.",
+      model: "gpt-4.1-mini",
+      prompt_version: "1",
+      input_scope: "pdf_first_2_pages",
+      attempts: 1,
+      confirmed_type: null,
+      confirmed_by: null,
+      confirmed_at: null,
+      updated_at: "2026-12-11T06:00:00Z",
+      legacy_indexed: true,
+      error: null,
+    });
+  });
+
+  it("limits classifiable document kinds to pdf, docx, and text", () => {
+    expect(isClassifiableDocumentKind("pdf")).toBe(true);
+    expect(isClassifiableDocumentKind("docx")).toBe(true);
+    expect(isClassifiableDocumentKind("text")).toBe(true);
+    expect(isClassifiableDocumentKind("csv")).toBe(false);
+    expect(isClassifiableDocumentKind("excel")).toBe(false);
+  });
+
+  it("keeps suggestion status independent from human confirmation", () => {
+    const confirmedWhileQueued = makeClassification({
+      status: "queued",
+      confirmed_type: "paper",
+    });
+    expect(isClassificationInProgress(confirmedWhileQueued)).toBe(true);
+    const meta = getDocumentClassificationMeta(confirmedWhileQueued);
+    expect(meta.badgeLabel).toBe("Research paper");
+    expect(meta.needsConfirmation).toBe(false);
+    expect(meta.suggestionLabel).toBe("AI check queued");
+
+    const legacyUnconfirmed = makeClassification({
+      status: "not_requested",
+      confirmed_type: null,
+      legacy_indexed: true,
+    });
+    const legacyMeta = getDocumentClassificationMeta(legacyUnconfirmed);
+    expect(legacyMeta.badgeLabel).toBe("Unconfirmed");
+    expect(legacyMeta.tone).toBe("warn");
+    expect(legacyMeta.confirmedLabel).toBe("Legacy index · unconfirmed");
+  });
+
+  it("renders truthful badges and inline actions for suggested, uncertain, failed, running, and confirmed states", () => {
+    const suggestedHtml = renderToStaticMarkup(
+      createElement(DocumentClassificationRow, {
+        projectId: "proj-1",
+        fileId: "f1",
+        filename: "vaswani.pdf",
+        classification: makeClassification({
+          status: "suggested",
+          suggestion: "paper",
+          rationale: "Structured academic paper with citations.",
+        }),
+        canWrite: true,
+        papersEnabled: true,
+        onConfirm: () => undefined,
+        onSuggest: () => undefined,
+      }),
+    );
+    expect(suggestedHtml).toContain("Suggested: Paper");
+    expect(suggestedHtml).toContain("Structured academic paper with citations.");
+    expect(suggestedHtml).toContain("Confirm paper");
+    expect(suggestedHtml).toContain("Not a paper");
+
+    const uncertainHtml = renderToStaticMarkup(
+      createElement(DocumentClassificationRow, {
+        projectId: "proj-1",
+        fileId: "f2",
+        filename: "scan.pdf",
+        classification: makeClassification({ status: "uncertain" }),
+        canWrite: true,
+        papersEnabled: true,
+        onConfirm: () => undefined,
+      }),
+    );
+    expect(uncertainHtml).toContain("Type unclear");
+    expect(uncertainHtml).toContain("Could not tell if this is a research paper.");
+
+    const failedHtml = renderToStaticMarkup(
+      createElement(DocumentClassificationRow, {
+        projectId: "proj-1",
+        fileId: "f3",
+        filename: "broken.pdf",
+        classification: makeClassification({ status: "failed", error: "Parser failed after 3 attempts." }),
+        canWrite: true,
+        papersEnabled: true,
+        onConfirm: () => undefined,
+        onSuggest: () => undefined,
+      }),
+    );
+    expect(failedHtml).toContain("Check failed");
+    expect(failedHtml).toContain("Parser failed after 3 attempts.");
+    expect(failedHtml).toContain("Retry");
+    expect(failedHtml).toContain("Confirm paper");
+
+    const runningHtml = renderToStaticMarkup(
+      createElement(DocumentClassificationBadge, {
+        classification: makeClassification({ status: "running" }),
+      }),
+    );
+    expect(runningHtml).toContain("Classifying");
+  });
+});
+
+describe("ExploreSourcePicker document confirmation & legacy compatibility", () => {
+  it("flags legacy indexed unconfirmed papers, excludes confirmed-other from selectable papers, and lists review documents", () => {
+    const html = renderToStaticMarkup(
+      createElement(ExploreSourcePicker, {
+        projectId: "proj-1",
+        papersEnabled: true,
+        sources: [],
+        sourcesLoading: false,
+        loadedVersionIds: [],
+        papers: [
+          makePaper({ id: "p-legacy", project_file_id: "f-legacy", title: "Legacy Paper" }),
+          makePaper({ id: "p-other", project_file_id: "f-other", title: "Meeting Minutes" }),
+        ],
+        papersLoading: false,
+        loadedPaperFileIds: [],
+        projectDocuments: [
+          makeDoc({
+            id: "f-legacy",
+            filename: "legacy.pdf",
+            classification: makeClassification({
+              project_file_id: "f-legacy",
+              status: "not_requested",
+              confirmed_type: null,
+              legacy_indexed: true,
+            }),
+          }),
+          makeDoc({
+            id: "f-other",
+            filename: "meeting-minutes.pdf",
+            classification: makeClassification({
+              project_file_id: "f-other",
+              status: "suggested",
+              suggestion: "other",
+              confirmed_type: "other",
+            }),
+          }),
+          makeDoc({
+            id: "f-new",
+            filename: "draft-preprint.pdf",
+            classification: makeClassification({
+              project_file_id: "f-new",
+              status: "suggested",
+              suggestion: "paper",
+              rationale: "Includes abstract and experiments section.",
+            }),
+          }),
+        ],
+        canAsk: true,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onLoadPaper: () => undefined,
+        onRemovePaper: () => undefined,
+        onConfirmDocumentClassification: () => undefined,
+        onRequestDocumentClassification: () => undefined,
+      }),
+    );
+
+    // Legacy indexed paper stays visible & selectable, yet visibly marked Unconfirmed
+    expect(html).toContain('aria-label="Select paper Legacy Paper"');
+    expect(html).toContain("Unconfirmed");
+
+    // Confirmed "other" document must NOT appear as a selectable paper checkbox
+    expect(html).not.toContain('aria-label="Select paper Meeting Minutes"');
+    expect(html).toContain("Other documents (1)");
+
+    // Unindexed canonical project document appears in review group with quick confirmation
+    expect(html).toContain("From Documents · Confirm to index as paper");
+    expect(html).toContain("draft-preprint.pdf");
+    expect(html).toContain("Suggested: Paper");
+    expect(html).toContain("Confirm paper");
+  });
+
+  it("allows confirming project documents when paper indexing is temporarily offline", () => {
+    const html = renderToStaticMarkup(
+      createElement(ExploreSourcePicker, {
+        projectId: "proj-1",
+        papersEnabled: false,
+        sources: [],
+        sourcesLoading: false,
+        loadedVersionIds: [],
+        papers: [],
+        papersLoading: false,
+        loadedPaperFileIds: [],
+        projectDocuments: [
+          makeDoc({
+            id: "f-offline",
+            filename: "queued-paper.pdf",
+            classification: makeClassification({
+              project_file_id: "f-offline",
+              status: "suggested",
+              suggestion: "paper",
+            }),
+          }),
+        ],
+        canAsk: true,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onLoadPaper: () => undefined,
+        onRemovePaper: () => undefined,
+        onConfirmDocumentClassification: () => undefined,
+      }),
+    );
+
+    expect(html).not.toContain('data-sources-group="papers"');
+    expect(html).toContain('data-sources-group="documents-offline"');
+    expect(html).toContain("Indexing offline");
+    expect(html).toContain("queued-paper.pdf");
+    expect(html).toContain("Confirm paper");
+  });
+});
+
+describe("Explore chat avatar removal", () => {
+  it("renders user question bubbles and ingest cards without chat avatars", () => {
+    const chatHtml = renderToStaticMarkup(
+      createElement(ExploreChat, {
+        steps: [],
+        stepsLoading: false,
+        openedStepId: null,
+        panelOpen: false,
+        pending: null,
+        stoppedTurn: { question: "Summarize the wine dataset", parentId: null },
+        canAsk: true,
+        askDisabled: false,
+        hasBrokenSource: false,
+        onOpenStep: () => undefined,
+        onAskAboutStep: () => undefined,
+        onRetryStep: () => undefined,
+        onEditStep: () => undefined,
+        composer: createElement("div", null, "composer"),
+      }),
+    );
+
+    expect(chatHtml).toContain("Summarize the wine dataset");
+    expect(chatHtml).not.toContain('data-slot="avatar"');
+
+    const ingestHtml = renderToStaticMarkup(
+      createElement(ExploreIngestList, {
+        jobs: [
+          {
+            id: "job-1",
+            kind: "upload",
+            fileName: "wine.csv",
+            datasetName: "wine",
+            datasetId: null,
+            versionId: null,
+            phase: "loading",
+            progress: 100,
+            message: null,
+            loadedConfirmation: null,
+          },
+        ],
+        onRetry: () => undefined,
+        onDismiss: () => undefined,
+      }),
+    );
+
+    expect(ingestHtml).toContain("Loading wine into this session");
+    expect(ingestHtml).not.toContain('data-slot="avatar"');
+  });
+});

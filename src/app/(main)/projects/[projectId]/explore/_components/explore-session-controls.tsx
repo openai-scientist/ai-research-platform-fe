@@ -70,7 +70,7 @@ export function ExploreSessionControls({
               aria-label="Session history"
               aria-pressed={historyOpen}
               onClick={onToggleHistory}
-              className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+              className="size-7 shrink-0 text-foreground/75 hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
             >
               <History />
             </Button>
@@ -88,7 +88,7 @@ export function ExploreSessionControls({
                 aria-label="New session"
                 disabled={busy}
                 onClick={onNewSession}
-                className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                className="size-7 shrink-0 text-foreground/75 hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
               >
                 <Plus />
               </Button>

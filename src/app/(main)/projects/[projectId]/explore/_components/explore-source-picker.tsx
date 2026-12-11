@@ -42,12 +42,18 @@ import { PACKAGE_RESOURCE_ROLES, type PackageResourceRole } from "@/lib/api/serv
 import { fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
+import type { DocumentClassificationType, ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 
 import { PackageBadge, ResourceRoleBadge } from "../../_components/dataset-package-badge";
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
+import {
+  DocumentClassificationPopover,
+  DocumentClassificationRow,
+} from "../../_components/document-classification-control";
 import { datasetDetailHref, datasetsListHref } from "../../workspaces/_components/data-studio/data-studio-errors";
 import {
   allGroupVersions,
+  countLoadedTables,
   type ExploreSourceGroup,
   filterExploreSourceGroups,
   formatTableDimensionsLine,
@@ -827,6 +833,7 @@ function DatasetCheckboxRow({
   group,
   allSources,
   loadedVersionIds,
+  hasPackages = false,
   canAsk,
   busyVersionId,
   busy,
@@ -837,6 +844,7 @@ function DatasetCheckboxRow({
   group: ExploreSourceGroup;
   allSources: readonly ExploreSource[];
   loadedVersionIds: readonly string[];
+  hasPackages?: boolean;
   canAsk: boolean;
   busyVersionId: string | null;
   busy: boolean;
@@ -903,6 +911,7 @@ function DatasetCheckboxRow({
 
   return (
     <div
+      data-source-layout={isPackage ? "package" : "dataset"}
       className={cn(
         "-mx-2 flex items-start gap-2.5 rounded-lg px-2 py-2 transition-[background-color,box-shadow] duration-150",
         isLoaded ? "bg-muted/50 shadow-2xs ring-1 ring-border/70" : "hover:bg-muted/35",
@@ -982,7 +991,17 @@ function DatasetCheckboxRow({
               className="h-4 px-1 text-[10px]"
             />
           ) : (
-            dimsLine && <span className="truncate tabular-nums">{dimsLine}</span>
+            <>
+              {hasPackages && (
+                <Badge
+                  variant="outline"
+                  className="h-4 border-border/70 px-1 font-normal text-[10px] text-muted-foreground"
+                >
+                  Dataset
+                </Badge>
+              )}
+              {dimsLine && <span className="truncate tabular-nums">{dimsLine}</span>}
+            </>
           )}
 
           {!unreadable && sealInfo.kind === "sealed_one" && (
@@ -1034,7 +1053,9 @@ function DatasetCheckboxRow({
 
 /** One paper row inside the unified NotebookLM-style Sources panel with checkbox, status dot, and profile preview. */
 function PaperCheckboxRow({
+  projectId,
   paper,
+  papersEnabled,
   isChecked,
   canAsk,
   busy,
@@ -1044,7 +1065,9 @@ function PaperCheckboxRow({
   onReindexPaper,
   onRemovePaperFromIndex,
 }: {
+  projectId: string;
   paper: PaperIndexItem;
+  papersEnabled: boolean;
   isChecked: boolean;
   canAsk: boolean;
   busy: boolean;
@@ -1062,6 +1085,7 @@ function PaperCheckboxRow({
     canAsk &&
     onRemovePaperFromIndex &&
     (paper.status === "ready" || paper.status === "searchable" || paper.status === "failed");
+  const classification = paper.classification;
 
   return (
     <div
@@ -1101,6 +1125,18 @@ function PaperCheckboxRow({
               <span className="min-w-0 flex-1 truncate font-medium text-foreground text-xs" title={title}>
                 {title}
               </span>
+            )}
+
+            {classification && (
+              <DocumentClassificationPopover
+                projectId={projectId}
+                fileId={paper.project_file_id}
+                filename={paper.filename ?? title}
+                classification={classification}
+                canWrite={canAsk}
+                papersEnabled={papersEnabled}
+                align="end"
+              />
             )}
 
             <Tooltip>
@@ -1203,6 +1239,7 @@ export function ExploreSourcePicker({
   papers,
   papersLoading,
   loadedPaperFileIds,
+  projectDocuments = [],
   canAsk,
   busyVersionId = null,
   busyPaperId = null,
@@ -1220,6 +1257,8 @@ export function ExploreSourcePicker({
   onReindexPaper,
   onRemovePaperFromIndex,
   onOpenPaper,
+  onConfirmDocumentClassification,
+  onRequestDocumentClassification,
 }: {
   projectId: string;
   papersEnabled: boolean;
@@ -1230,6 +1269,7 @@ export function ExploreSourcePicker({
   papers: readonly PaperIndexItem[];
   papersLoading: boolean;
   loadedPaperFileIds: readonly string[];
+  projectDocuments?: readonly ProjectFileItem[];
   canAsk: boolean;
   busyVersionId?: string | null;
   busyPaperId?: string | null;
@@ -1247,26 +1287,101 @@ export function ExploreSourcePicker({
   onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
   onOpenPaper?: (paper: PaperIndexItem) => void;
+  onConfirmDocumentClassification?: (
+    fileId: string,
+    type: DocumentClassificationType,
+    filename: string,
+  ) => Promise<void> | void;
+  onRequestDocumentClassification?: (fileId: string, filename: string) => Promise<void> | void;
 }) {
   const [query, setQuery] = useState("");
+  const [showOtherDocs, setShowOtherDocs] = useState(false);
   const datasetGroups = useMemo(() => groupExploreSources(sources), [sources]);
   const filteredDatasetGroups = useMemo(() => filterExploreSourceGroups(datasetGroups, query), [datasetGroups, query]);
+  const loadedTableCount = useMemo(() => countLoadedTables(loadedVersionIds, sources), [loadedVersionIds, sources]);
+  const hasPackages = useMemo(() => sources.some((source) => isPackageExploreSource(source)), [sources]);
   const limitReached = isTableLimitReached(loadedVersionIds, sources);
+
+  const projectDocumentsById = useMemo(() => new Map(projectDocuments.map((doc) => [doc.id, doc])), [projectDocuments]);
+
+  // Merge project-file classification onto indexed papers and exclude any confirmed as "other".
+  const enrichedPapers = useMemo(
+    () =>
+      papers.map((paper) => {
+        const mergedClassification =
+          paper.classification ?? projectDocumentsById.get(paper.project_file_id)?.classification;
+        return mergedClassification !== undefined ? { ...paper, classification: mergedClassification } : paper;
+      }),
+    [papers, projectDocumentsById],
+  );
+
+  const visiblePapers = useMemo(
+    () => enrichedPapers.filter((paper) => paper.classification?.confirmed_type !== "other"),
+    [enrichedPapers],
+  );
+  const visiblePaperFileIds = useMemo(
+    () => new Set(visiblePapers.map((paper) => paper.project_file_id)),
+    [visiblePapers],
+  );
 
   const filteredPapers = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return [...papers];
-    return papers.filter((paper) => {
+    if (!needle) return visiblePapers;
+    return visiblePapers.filter((paper) => {
       const title = getPaperDisplayTitle(paper).toLowerCase();
       const filename = paper.filename?.toLowerCase() ?? "";
       const preview = formatPaperProfilePreviewLine(paper)?.toLowerCase() ?? "";
       return title.includes(needle) || filename.includes(needle) || preview.includes(needle);
     });
-  }, [papers, query]);
+  }, [visiblePapers, query]);
+
+  const { reviewDocuments, otherDocuments } = useMemo(() => {
+    const review: ProjectFileItem[] = [];
+    const other: ProjectFileItem[] = [];
+    for (const doc of projectDocuments) {
+      if (visiblePaperFileIds.has(doc.id)) continue;
+      if (doc.classification?.confirmed_type === "other") {
+        other.push(doc);
+      } else {
+        review.push(doc);
+      }
+    }
+    // Also surface indexed items switched to "other" if not present in projectDocuments, so user can reclassify back.
+    const knownOtherIds = new Set(other.map((d) => d.id));
+    for (const paper of enrichedPapers) {
+      if (paper.classification?.confirmed_type === "other" && !knownOtherIds.has(paper.project_file_id)) {
+        other.push({
+          id: paper.project_file_id,
+          project_id: projectId,
+          filename: paper.filename ?? getPaperDisplayTitle(paper),
+          kind: "pdf",
+          content_type: "application/pdf",
+          size_bytes: 0,
+          sha256: paper.sha256 ?? "",
+          created_by_user_id: "",
+          created_at: paper.created_at ?? "",
+          classification: paper.classification,
+        });
+      }
+    }
+    return { reviewDocuments: review, otherDocuments: other };
+  }, [enrichedPapers, projectDocuments, projectId, visiblePaperFileIds]);
+
+  const filteredReviewDocuments = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return reviewDocuments;
+    return reviewDocuments.filter((doc) => doc.filename.toLowerCase().includes(needle));
+  }, [query, reviewDocuments]);
+
+  const filteredOtherDocuments = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return otherDocuments;
+    return otherDocuments.filter((doc) => doc.filename.toLowerCase().includes(needle));
+  }, [otherDocuments, query]);
 
   const checkablePaperFileIds = useMemo(
-    () => papers.filter((paper) => isPaperSelectable(paper)).map((paper) => paper.project_file_id),
-    [papers],
+    () => visiblePapers.filter((paper) => isPaperSelectable(paper)).map((paper) => paper.project_file_id),
+    [visiblePapers],
   );
   const checkedCheckableCount = useMemo(
     () => checkablePaperFileIds.filter((id) => loadedPaperFileIds.includes(id)).length,
@@ -1287,7 +1402,7 @@ export function ExploreSourcePicker({
       return;
     }
     // Fallback if caller did not wire batch select-all
-    const targets = papers.filter((paper) => isPaperSelectable(paper));
+    const targets = visiblePapers.filter((paper) => isPaperSelectable(paper));
     for (const paper of targets) {
       const isChecked = loadedPaperFileIds.includes(paper.project_file_id);
       if (selectAll && !isChecked) void onLoadPaper(paper);
@@ -1295,7 +1410,10 @@ export function ExploreSourcePicker({
     }
   };
 
-  const hasAnySources = sources.length > 0 || (papersEnabled && papers.length > 0);
+  const hasOfflineDocuments = !papersEnabled && (reviewDocuments.length > 0 || otherDocuments.length > 0);
+  const hasAnyDocuments = visiblePapers.length > 0 || reviewDocuments.length > 0 || otherDocuments.length > 0;
+  const hasAnySources = sources.length > 0 || (papersEnabled && hasAnyDocuments) || hasOfflineDocuments;
+  const documentsHref = `/projects/${encodeURIComponent(projectId)}/files`;
 
   return (
     <TooltipProvider>
@@ -1309,8 +1427,8 @@ export function ExploreSourcePicker({
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder={papersEnabled ? "Filter datasets and papers…" : "Filter datasets…"}
-              aria-label={papersEnabled ? "Filter datasets and papers" : "Filter datasets"}
+              placeholder={papersEnabled || hasOfflineDocuments ? "Filter datasets and documents…" : "Filter datasets…"}
+              aria-label={papersEnabled || hasOfflineDocuments ? "Filter datasets and documents" : "Filter datasets"}
               className="text-xs"
             />
           </InputGroup>
@@ -1325,9 +1443,13 @@ export function ExploreSourcePicker({
             >
               <Database className="size-3.5 shrink-0" aria-hidden="true" />
               <span>Datasets</span>
-              {loadedVersionIds.length > 0 && (
-                <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
-                  {loadedVersionIds.length}
+              {loadedTableCount > 0 && (
+                <Badge
+                  variant="secondary"
+                  className="h-4 px-1 font-mono text-[10px] tabular-nums"
+                  title={`${loadedTableCount} of ${MAX_EXPLORE_TABLES} tables selected`}
+                >
+                  {loadedTableCount}/{MAX_EXPLORE_TABLES}
                 </Badge>
               )}
             </FieldLegend>
@@ -1406,6 +1528,7 @@ export function ExploreSourcePicker({
                   group={group}
                   allSources={sources}
                   loadedVersionIds={loadedVersionIds}
+                  hasPackages={hasPackages}
                   canAsk={canAsk}
                   busyVersionId={busyVersionId}
                   busy={busy}
@@ -1418,12 +1541,12 @@ export function ExploreSourcePicker({
 
           {limitReached && (
             <p className="text-[11px] text-muted-foreground leading-snug">
-              Limit of {MAX_EXPLORE_TABLES} tables reached. Uncheck a dataset to add another.
+              Limit of {MAX_EXPLORE_TABLES} tables reached. Uncheck a dataset or package to add another.
             </p>
           )}
         </FieldSet>
 
-        {/* Group 2: Papers (hidden when papers feature is disabled) */}
+        {/* Group 2: Documents (canonical project-files repository; confirmed papers become searchable) */}
         {papersEnabled && (
           <>
             <Separator className="bg-border/55" />
@@ -1435,7 +1558,7 @@ export function ExploreSourcePicker({
                   className="mb-0 flex items-center gap-1.5 font-medium text-muted-foreground text-xs"
                 >
                   <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>Papers</span>
+                  <span>Documents</span>
                   {loadedPaperFileIds.length > 0 && (
                     <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
                       {loadedPaperFileIds.length}
@@ -1450,7 +1573,7 @@ export function ExploreSourcePicker({
                         id={`source-papers-select-all-${projectId}`}
                         checked={selectAllState}
                         disabled={busy}
-                        aria-label="Select all papers"
+                        aria-label="Select all indexed documents"
                         onCheckedChange={handleSelectAllChange}
                       />
                       <label
@@ -1468,36 +1591,67 @@ export function ExploreSourcePicker({
                       size="xs"
                       variant="ghost"
                       disabled={busy ? true : uploadingPaper}
+                      aria-label="Upload document to Documents"
                       onClick={onUploadPaper}
                       className="h-6 whitespace-nowrap rounded-md px-1.5 font-normal text-[11px] text-muted-foreground hover:text-foreground"
                     >
                       {uploadingPaper ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
-                      {uploadingPaper ? "Uploading…" : "Upload paper"}
+                      {uploadingPaper ? "Uploading…" : "Upload"}
                     </Button>
                   )}
                 </div>
               </div>
 
               {papersLoading && (
-                <div role="status" aria-label="Loading papers" className="flex flex-col gap-2 py-1">
+                <div role="status" aria-label="Loading documents" className="flex flex-col gap-2 py-1">
                   <Skeleton className="h-9 w-full rounded-lg" />
                   <Skeleton className="h-9 w-full rounded-lg" />
                 </div>
               )}
 
-              {!papersLoading && papers.length === 0 && (
+              {!papersLoading && !hasAnyDocuments && (
                 <p className="px-0.5 py-0.5 text-muted-foreground text-xs leading-relaxed">
-                  {canAsk && onUploadPaper
-                    ? "No papers yet. Upload a PDF, Word, or text file to search with citations."
-                    : "No project documents have been indexed yet."}
+                  {canAsk && onUploadPaper ? (
+                    <>
+                      No indexed documents yet. Upload a PDF, Word, or text file to{" "}
+                      <Link
+                        href={documentsHref}
+                        className={cn(
+                          "font-medium text-foreground underline underline-offset-2 hover:text-foreground/80",
+                          FOCUS,
+                        )}
+                      >
+                        Documents
+                      </Link>
+                      , then confirm research papers to search with citations.
+                    </>
+                  ) : (
+                    <>
+                      No project documents have been confirmed for cited search yet. Browse{" "}
+                      <Link
+                        href={documentsHref}
+                        className={cn(
+                          "font-medium text-foreground underline underline-offset-2 hover:text-foreground/80",
+                          FOCUS,
+                        )}
+                      >
+                        Documents
+                      </Link>
+                      .
+                    </>
+                  )}
                 </p>
               )}
 
-              {!papersLoading && papers.length > 0 && filteredPapers.length === 0 && (
-                <p className="py-2 text-center text-muted-foreground text-xs">
-                  No papers match &ldquo;{query.trim()}&rdquo;.
-                </p>
-              )}
+              {!papersLoading &&
+                hasAnyDocuments &&
+                filteredPapers.length === 0 &&
+                filteredReviewDocuments.length === 0 &&
+                filteredOtherDocuments.length === 0 && (
+                  <p className="py-2 text-center text-muted-foreground text-xs">
+                    No documents match &ldquo;{query.trim()}&rdquo;.
+                  </p>
+                )}
 
               {!papersLoading && filteredPapers.length > 0 && (
                 <div className="flex flex-col gap-1" data-slot="checkbox-group">
@@ -1507,7 +1661,9 @@ export function ExploreSourcePicker({
                     return (
                       <PaperCheckboxRow
                         key={paper.id}
+                        projectId={projectId}
                         paper={paper}
+                        papersEnabled={papersEnabled}
                         isChecked={isChecked}
                         canAsk={canAsk}
                         busy={busy}
@@ -1525,10 +1681,168 @@ export function ExploreSourcePicker({
                 </div>
               )}
 
+              {!papersLoading && filteredReviewDocuments.length > 0 && (
+                <div className="flex flex-col gap-1 pt-1" data-documents-review-group="true">
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <span className="font-medium text-[11px] text-muted-foreground">
+                      From Documents · Confirm to index as paper
+                    </span>
+                    <Link
+                      href={documentsHref}
+                      className={cn(
+                        "inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground",
+                        FOCUS,
+                      )}
+                    >
+                      Manage
+                      <ArrowUpRight className="size-3" aria-hidden="true" />
+                    </Link>
+                  </div>
+                  {filteredReviewDocuments.map((doc) => (
+                    <DocumentClassificationRow
+                      key={doc.id}
+                      projectId={projectId}
+                      fileId={doc.id}
+                      filename={doc.filename}
+                      classification={doc.classification}
+                      canWrite={canAsk}
+                      papersEnabled={papersEnabled}
+                      busy={busy ? true : busyPaperId === doc.id}
+                      onConfirm={onConfirmDocumentClassification}
+                      onSuggest={onRequestDocumentClassification}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {!papersLoading && filteredOtherDocuments.length > 0 && (
+                <div className="flex flex-col gap-1 pt-1" data-documents-other-group="true">
+                  <button
+                    type="button"
+                    onClick={() => setShowOtherDocs((prev) => !prev)}
+                    aria-expanded={showOtherDocs || Boolean(query.trim())}
+                    className={cn(
+                      "flex items-center gap-1 self-start rounded px-0.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground",
+                      FOCUS,
+                    )}
+                  >
+                    {showOtherDocs || query.trim() ? (
+                      <ChevronDown className="size-3 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="size-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>Other documents ({filteredOtherDocuments.length})</span>
+                  </button>
+                  {(showOtherDocs || Boolean(query.trim())) &&
+                    filteredOtherDocuments.map((doc) => (
+                      <DocumentClassificationRow
+                        key={doc.id}
+                        projectId={projectId}
+                        fileId={doc.id}
+                        filename={doc.filename}
+                        classification={doc.classification}
+                        canWrite={canAsk}
+                        papersEnabled={papersEnabled}
+                        busy={busy ? true : busyPaperId === doc.id}
+                        onConfirm={onConfirmDocumentClassification}
+                        onSuggest={onRequestDocumentClassification}
+                      />
+                    ))}
+                </div>
+              )}
+
               <p className="flex items-start gap-1.5 px-0.5 text-[11px] text-muted-foreground/85 leading-snug">
                 <Info className="mt-0.5 size-3 shrink-0 text-muted-foreground/75" aria-hidden="true" />
                 <span>{PAPER_AI_NOTICE}</span>
               </p>
+            </FieldSet>
+          </>
+        )}
+
+        {/* Documents review fallback when paper indexing is temporarily offline */}
+        {hasOfflineDocuments && (
+          <>
+            <Separator className="bg-border/55" />
+
+            <FieldSet className="gap-2" data-sources-group="documents-offline">
+              <div className="flex items-center justify-between gap-2">
+                <FieldLegend
+                  variant="label"
+                  className="mb-0 flex items-center gap-1.5 font-medium text-muted-foreground text-xs"
+                >
+                  <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>Documents</span>
+                  <Badge variant="outline" className="h-4 px-1 font-normal text-[10px] text-muted-foreground">
+                    Indexing offline
+                  </Badge>
+                </FieldLegend>
+                <Link
+                  href={documentsHref}
+                  className={cn(
+                    "inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground",
+                    FOCUS,
+                  )}
+                >
+                  Open Documents
+                  <ArrowUpRight className="size-3" aria-hidden="true" />
+                </Link>
+              </div>
+
+              <p className="px-0.5 text-[11px] text-muted-foreground leading-snug">
+                Paper indexing is offline. Confirming a research paper records your choice and queues indexing when the
+                service is available.
+              </p>
+
+              {filteredReviewDocuments.map((doc) => (
+                <DocumentClassificationRow
+                  key={doc.id}
+                  projectId={projectId}
+                  fileId={doc.id}
+                  filename={doc.filename}
+                  classification={doc.classification}
+                  canWrite={canAsk}
+                  papersEnabled={false}
+                  busy={busy ? true : busyPaperId === doc.id}
+                  onConfirm={onConfirmDocumentClassification}
+                  onSuggest={onRequestDocumentClassification}
+                />
+              ))}
+
+              {filteredOtherDocuments.length > 0 && (
+                <div className="flex flex-col gap-1 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowOtherDocs((prev) => !prev)}
+                    aria-expanded={showOtherDocs || Boolean(query.trim())}
+                    className={cn(
+                      "flex items-center gap-1 self-start rounded px-0.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground",
+                      FOCUS,
+                    )}
+                  >
+                    {showOtherDocs || query.trim() ? (
+                      <ChevronDown className="size-3 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="size-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>Other documents ({filteredOtherDocuments.length})</span>
+                  </button>
+                  {(showOtherDocs || Boolean(query.trim())) &&
+                    filteredOtherDocuments.map((doc) => (
+                      <DocumentClassificationRow
+                        key={doc.id}
+                        projectId={projectId}
+                        fileId={doc.id}
+                        filename={doc.filename}
+                        classification={doc.classification}
+                        canWrite={canAsk}
+                        papersEnabled={false}
+                        busy={busy ? true : busyPaperId === doc.id}
+                        onConfirm={onConfirmDocumentClassification}
+                        onSuggest={onRequestDocumentClassification}
+                      />
+                    ))}
+                </div>
+              )}
             </FieldSet>
           </>
         )}

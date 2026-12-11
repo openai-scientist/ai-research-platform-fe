@@ -15,6 +15,7 @@ import {
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
+import type { DocumentClassificationType, ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
@@ -37,6 +38,7 @@ export interface ExploreSourcesDialogProps {
   papers: readonly PaperIndexItem[];
   papersLoading: boolean;
   loadedPaperFileIds: readonly string[];
+  projectDocuments?: readonly ProjectFileItem[];
   sourcesError: StudioInlineError | null;
   askError: StudioInlineError | null;
   ingestJobs: readonly ExploreIngestJob[];
@@ -59,6 +61,12 @@ export interface ExploreSourcesDialogProps {
   onReindexPaper: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaperFromIndex: (paper: PaperIndexItem) => Promise<void> | void;
   onOpenPaper: (paper: PaperIndexItem) => void;
+  onConfirmDocumentClassification?: (
+    fileId: string,
+    type: DocumentClassificationType,
+    filename: string,
+  ) => Promise<void> | void;
+  onRequestDocumentClassification?: (fileId: string, filename: string) => Promise<void> | void;
 }
 
 function formatSelectionSummary(loadedTableCount: number, loadedPaperCount: number, papersEnabled: boolean): string {
@@ -67,7 +75,7 @@ function formatSelectionSummary(loadedTableCount: number, loadedPaperCount: numb
     parts.push(`${loadedTableCount} of ${MAX_EXPLORE_TABLES} tables`);
   }
   if (papersEnabled && loadedPaperCount > 0) {
-    parts.push(`${loadedPaperCount} ${loadedPaperCount === 1 ? "paper" : "papers"}`);
+    parts.push(`${loadedPaperCount} ${loadedPaperCount === 1 ? "document" : "documents"}`);
   }
   if (parts.length === 0) {
     return "No sources selected";
@@ -96,6 +104,7 @@ export function ExploreSourcesDialog({
   papers,
   papersLoading,
   loadedPaperFileIds,
+  projectDocuments = [],
   sourcesError,
   askError,
   ingestJobs,
@@ -118,11 +127,13 @@ export function ExploreSourcesDialog({
   onReindexPaper,
   onRemovePaperFromIndex,
   onOpenPaper,
+  onConfirmDocumentClassification,
+  onRequestDocumentClassification,
 }: ExploreSourcesDialogProps) {
   const totalSelected = loadedTableCount + loadedPaperCount;
   const description = papersEnabled
-    ? "Choose datasets or papers to include in this Explore session."
-    : "Choose datasets to include in this Explore session.";
+    ? "Choose datasets, dataset packages, or indexed documents for this Explore session."
+    : "Choose datasets or dataset packages for this Explore session.";
   const summaryLabel = formatSelectionSummary(loadedTableCount, loadedPaperCount, papersEnabled);
 
   const pickerBody = (
@@ -145,6 +156,7 @@ export function ExploreSourcesDialog({
           papers={papers}
           papersLoading={papersLoading}
           loadedPaperFileIds={loadedPaperFileIds}
+          projectDocuments={projectDocuments}
           canAsk={canAsk}
           busyVersionId={busyVersionId}
           busyPaperId={busyPaperId}
@@ -162,6 +174,8 @@ export function ExploreSourcesDialog({
           onReindexPaper={onReindexPaper}
           onRemovePaperFromIndex={onRemovePaperFromIndex}
           onOpenPaper={onOpenPaper}
+          onConfirmDocumentClassification={onConfirmDocumentClassification}
+          onRequestDocumentClassification={onRequestDocumentClassification}
         />
       </div>
     </div>

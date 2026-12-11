@@ -13,10 +13,9 @@ import {
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Database, PanelRight, Sparkles, Table2, Upload } from "lucide-react";
+import { PanelRight, Sparkles, Table2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -41,6 +40,11 @@ import {
 } from "@/hooks/use-explore";
 import { paperKeys, usePaperProfileQuery, usePapersStatusPolling, useProjectPapersQuery } from "@/hooks/use-papers";
 import { useProjectAccess } from "@/hooks/use-project-access";
+import {
+  useConfirmDocumentClassificationMutation,
+  useProjectDocumentsQuery,
+  useRequestDocumentClassificationMutation,
+} from "@/hooks/use-project-files-query";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import {
   appendExploreProgress,
@@ -67,7 +71,7 @@ import {
   type UpdatePaperProfileInput,
 } from "@/lib/api/services/fetch-papers";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
-import { fetchProjectFiles } from "@/lib/api/services/fetch-project-files";
+import { type DocumentClassificationType, fetchProjectFiles } from "@/lib/api/services/fetch-project-files";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
 import { ApiError } from "@/types/api";
 
@@ -234,7 +238,7 @@ export function ExploreStudioSkeleton() {
     <div
       role="status"
       aria-label="Loading Explore"
-      className="-m-4 flex min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6 lg:h-[calc(100dvh-3rem)]"
+      className="-m-4 flex min-h-[34rem] min-w-0 flex-col overflow-hidden bg-canvas md:-m-6 lg:h-[calc(100dvh-3rem)]"
     >
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-6">
         <Skeleton className="size-12 rounded-2xl" />
@@ -275,9 +279,13 @@ export function ExploreStudio({
   const sourcesQuery = useExploreSourcesQuery(projectId, canReadDatasets);
   const sessionsQuery = useExploreSessionsQuery(projectId, canReadDatasets);
   const papersQuery = useProjectPapersQuery(projectId, canReadDatasets);
+  const projectDocumentsQuery = useProjectDocumentsQuery(projectId, canReadDatasets && sourcesDialogOpen);
+  const confirmDocumentClassificationMutation = useConfirmDocumentClassificationMutation(projectId);
+  const requestDocumentClassificationMutation = useRequestDocumentClassificationMutation(projectId);
 
   const sources = sourcesQuery.data ?? [];
   const sessionList = sessionsQuery.data ?? [];
+  const projectDocuments = projectDocumentsQuery.data ?? [];
   const [papersForceDisabled, setPapersForceDisabled] = useState(false);
   const papersEnabled =
     !papersForceDisabled &&
@@ -1187,10 +1195,6 @@ export function ExploreStudio({
     setSourcesDialogOpen(true);
   }, []);
 
-  const handleToggleSourcesPanel = useCallback(() => {
-    setSourcesDialogOpen((open) => !open);
-  }, []);
-
   const handleToggleHistoryTab = useCallback(() => {
     setPanel((current) => toggleHistoryPanel(current));
   }, []);
@@ -1478,9 +1482,9 @@ export function ExploreStudio({
           }
         }
         if (uploadedCount === 1) {
-          toast.success("Paper uploaded — indexing started", { description: lastFilename });
+          toast.success("Uploaded to Documents", { description: lastFilename });
         } else if (uploadedCount > 1) {
-          toast.success(`${uploadedCount} papers uploaded — indexing started.`);
+          toast.success(`${uploadedCount} documents uploaded to Documents.`);
         }
         if (uploadedCount > 0) {
           await Promise.all([
@@ -1493,6 +1497,41 @@ export function ExploreStudio({
       }
     },
     [canAsk, papersEnabled, projectId, queryClient],
+  );
+
+  const handleConfirmDocumentClassification = useCallback(
+    async (fileId: string, type: DocumentClassificationType, filename: string) => {
+      if (!canAsk) return;
+      setBusyPaperId(fileId);
+      try {
+        await confirmDocumentClassificationMutation.mutateAsync({
+          fileId,
+          type,
+          filename,
+          papersEnabled,
+        });
+      } catch {
+        // Error toast already shown by useApiMutation.
+      } finally {
+        setBusyPaperId(null);
+      }
+    },
+    [canAsk, confirmDocumentClassificationMutation, papersEnabled],
+  );
+
+  const handleRequestDocumentClassification = useCallback(
+    async (fileId: string, filename: string) => {
+      if (!canAsk) return;
+      setBusyPaperId(fileId);
+      try {
+        await requestDocumentClassificationMutation.mutateAsync({ fileId, filename });
+      } catch {
+        // Error toast already shown by useApiMutation.
+      } finally {
+        setBusyPaperId(null);
+      }
+    },
+    [canAsk, requestDocumentClassificationMutation],
   );
 
   const handleReindexPaper = async (paper: PaperIndexItem) => {
@@ -2740,7 +2779,7 @@ export function ExploreStudio({
     <section
       aria-label="Explore datasets"
       style={affectTheme}
-      className="relative -m-4 flex h-[calc(100dvh-3rem)] min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6"
+      className="relative -m-4 flex h-[calc(100dvh-3rem)] min-h-[34rem] min-w-0 flex-col overflow-hidden bg-canvas md:-m-6"
     >
       {activeSessionId &&
         pendingExplanationPollIds.map((pollStepId) => (
@@ -2788,8 +2827,8 @@ export function ExploreStudio({
         </>
       )}
 
-      {/* Calm top bar: session title top-left, Data/Sources/History panel triggers + '+' top-right */}
-      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background/95 px-3.5 sm:px-4">
+      {/* Calm top bar: seamless Julius-style header without harsh horizontal divider */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 bg-canvas px-4 sm:px-5">
         <div className="flex min-w-0 flex-1 items-center gap-1">
           <TooltipProvider>
             <Tooltip>
@@ -2852,29 +2891,10 @@ export function ExploreStudio({
             size="xs"
             onClick={() => handleOpenDataTab()}
             aria-label="Open Data explorer"
-            className="h-7 gap-1.5 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
+            className="h-7 gap-1.5 whitespace-nowrap px-2 text-foreground/75 text-xs hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
           >
             <Table2 data-icon="inline-start" />
             <span className="hidden sm:inline">Data</span>
-          </Button>
-
-          <Button
-            type="button"
-            variant={sourcesDialogOpen ? "secondary" : "ghost"}
-            size="xs"
-            onClick={handleToggleSourcesPanel}
-            aria-label="Open Sources"
-            aria-haspopup="dialog"
-            aria-expanded={sourcesDialogOpen}
-            className="h-7 gap-1.5 whitespace-nowrap px-2 text-muted-foreground text-xs transition-[background-color,color,transform] duration-150 hover:text-foreground active:scale-[0.98] motion-reduce:transform-none"
-          >
-            <Database data-icon="inline-start" />
-            <span>Sources</span>
-            {loadedTableCount + activePaperFileIds.length > 0 && (
-              <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
-                {loadedTableCount + activePaperFileIds.length}
-              </Badge>
-            )}
           </Button>
 
           {(panelStep || panelReportStep || resolvedPaperTarget) && !panel.open && (
@@ -2931,6 +2951,7 @@ export function ExploreStudio({
               loadedVersionIds={activeVersionIds}
               papersEnabled={papersEnabled}
               loadedPapers={loadedPapers}
+              hideLoadedSourcesStrip
               askScope={effectiveScope}
               columnsByVersion={columnsByVersion}
               turns={entryTurns}
@@ -2986,6 +3007,9 @@ export function ExploreStudio({
                   sourcesLoading={sourcesQuery.isPending}
                   loadedVersionIds={activeVersionIds}
                   loadedPaperCount={activePaperFileIds.length}
+                  resolvedSources={resolvedSources}
+                  loadedPapers={loadedPapers}
+                  sourcesOpen={sourcesDialogOpen}
                   papersEnabled={papersEnabled}
                   suggestions={sessionSuggestions}
                   columnsByVersion={columnsByVersion}
@@ -3003,6 +3027,7 @@ export function ExploreStudio({
                   onErrorAction={handleErrorAction}
                   onLoadVersion={canAsk ? handleLoadVersion : undefined}
                   onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
+                  onRemovePaper={canAsk ? handleRemovePaper : undefined}
                   onUploadFile={canUploadFiles ? openFilePicker : undefined}
                   onUploadPaper={canAsk && papersEnabled ? openPaperFilePicker : undefined}
                   onImportFromConnection={canAsk ? openConnectionImport : undefined}
@@ -3105,6 +3130,9 @@ export function ExploreStudio({
                   sourcesLoading={sourcesQuery.isPending}
                   loadedVersionIds={activeVersionIds}
                   loadedPaperCount={activePaperFileIds.length}
+                  resolvedSources={resolvedSources}
+                  loadedPapers={loadedPapers}
+                  sourcesOpen={sourcesDialogOpen}
                   papersEnabled={papersEnabled}
                   suggestions={sessionSuggestions}
                   columnsByVersion={columnsByVersion}
@@ -3123,6 +3151,7 @@ export function ExploreStudio({
                   onErrorAction={handleErrorAction}
                   onLoadVersion={canAsk ? handleLoadVersion : undefined}
                   onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
+                  onRemovePaper={canAsk ? handleRemovePaper : undefined}
                   onUploadFile={canUploadFiles ? openFilePicker : undefined}
                   onUploadPaper={canAsk && papersEnabled ? openPaperFilePicker : undefined}
                   onImportFromConnection={canAsk ? openConnectionImport : undefined}
@@ -3138,7 +3167,7 @@ export function ExploreStudio({
           )}
         </div>
 
-        {/* Desktop resizable right panel (md+) */}
+        {/* Desktop resizable right panel (md+): Julius-style floating rounded surface with invisible resize gutter */}
         {panel.open && !isBelowMd && (
           <>
             <hr
@@ -3152,12 +3181,12 @@ export function ExploreStudio({
               onPointerDown={handlePanelResizePointerDown}
               onDoubleClick={handlePanelResizeReset}
               onKeyDown={handlePanelResizeKeyDown}
-              className="relative m-0 hidden h-full w-1.5 shrink-0 cursor-col-resize select-none items-center justify-center border-0 bg-transparent outline-none after:block after:h-full after:w-px after:bg-border/60 after:transition-colors hover:bg-primary/10 hover:after:bg-primary/50 focus-visible:bg-primary/15 focus-visible:after:bg-primary md:flex"
+              className="relative m-0 hidden h-full w-3 shrink-0 cursor-col-resize select-none items-center justify-center border-0 bg-transparent outline-none after:block after:h-10 after:w-1 after:rounded-full after:bg-transparent after:transition-colors after:duration-150 hover:after:bg-muted-foreground/35 focus-visible:after:bg-primary/65 md:flex"
             />
             <aside
               aria-label="Explore detail panel"
               style={{ "--explore-panel-width": `${panelWidth}px` } as CSSProperties}
-              className="explore-detail-panel explore-panel-enter hidden min-h-0 min-w-0 flex-col overflow-hidden bg-background md:flex"
+              className="explore-detail-panel explore-panel-enter hidden min-h-0 min-w-0 flex-col overflow-hidden bg-card md:mt-1 md:mr-3 md:mb-3 md:flex md:rounded-2xl md:border md:border-border md:shadow-sm dark:md:border-border/65 dark:md:shadow-2xs"
             >
               {detailPanel}
             </aside>
@@ -3210,6 +3239,7 @@ export function ExploreStudio({
         papers={papers}
         papersLoading={papersQuery.isPending}
         loadedPaperFileIds={activePaperFileIds}
+        projectDocuments={projectDocuments}
         sourcesError={sourcesError}
         askError={askError}
         ingestJobs={ingestJobs}
@@ -3232,6 +3262,8 @@ export function ExploreStudio({
         onReindexPaper={handleReindexPaper}
         onRemovePaperFromIndex={handleRemovePaperFromIndex}
         onOpenPaper={handleOpenPaperDocument}
+        onConfirmDocumentClassification={canAsk ? handleConfirmDocumentClassification : undefined}
+        onRequestDocumentClassification={canAsk ? handleRequestDocumentClassification : undefined}
       />
 
       {/* Below md: full-screen Sheet for the right panel */}

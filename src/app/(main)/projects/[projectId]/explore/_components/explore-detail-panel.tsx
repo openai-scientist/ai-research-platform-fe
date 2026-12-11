@@ -772,9 +772,9 @@ export function ExploreDetailPanel({
     <Tabs
       value={activeTab}
       onValueChange={(value) => onTabChange(value as ExplorePanelTab)}
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden bg-sidebar/35 dark:bg-sidebar/25"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden bg-card"
     >
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-border/55 border-b bg-background/85 px-3 backdrop-blur-xs sm:px-3.5">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-border/80 border-b bg-card px-3 sm:px-3.5 dark:border-border/50">
         <TabsList
           variant="line"
           className="h-full min-w-0 flex-1 justify-start gap-0.5 overflow-x-auto p-0 [scrollbar-width:none] sm:gap-1 [&::-webkit-scrollbar]:hidden"
@@ -823,7 +823,7 @@ export function ExploreDetailPanel({
           aria-label="Close panel"
           title="Close panel"
           onClick={onClose}
-          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+          className="size-7 shrink-0 text-foreground/75 hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
         >
           <X />
         </Button>

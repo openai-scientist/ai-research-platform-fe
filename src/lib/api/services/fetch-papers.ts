@@ -5,6 +5,7 @@ import type { ApiResult } from "@/types/api";
 import { getApiBaseUrl } from "../config";
 import apiService from "../core";
 import { projectPath } from "../request";
+import { type DocumentClassification, parseDocumentClassification } from "./fetch-project-files";
 
 export type PaperIndexStatus =
   | "queued"
@@ -262,6 +263,7 @@ export const paperIndexItemSchema = z
     chunk_count: z.coerce.number().int().nonnegative().nullable().optional().default(null),
     profile_preview: paperProfilePreviewSchema.nullable().optional().default(null),
     profile: paperProfilePreviewSchema.nullable().optional(),
+    classification: z.unknown().optional(),
     indexed_at: z.string().nullable().optional().default(null),
     created_at: z.string().nullable().optional().default(null),
     updated_at: z.string().nullable().optional().default(null),
@@ -269,11 +271,14 @@ export const paperIndexItemSchema = z
   .passthrough()
   .transform((item) => {
     const preview = item.profile_preview ?? item.profile ?? null;
+    const classification =
+      item.classification === undefined ? undefined : parseDocumentClassification(item.classification);
     return {
       ...item,
       id: item.id ?? item.project_file_id,
       title: item.title ?? preview?.title ?? null,
       profile_preview: preview,
+      ...(classification !== undefined ? { classification } : {}),
     };
   });
 
@@ -295,6 +300,8 @@ export interface PaperIndexItem {
   profile_error?: string | null;
   chunk_count: number | null;
   profile_preview?: PaperProfilePreview | null;
+  /** Optional document classification state when provided by backend. */
+  classification?: DocumentClassification | null;
   indexed_at: string | null;
   created_at: string | null;
   updated_at: string | null;

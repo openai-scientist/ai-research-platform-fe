@@ -27,7 +27,6 @@ import type { ExploreAskScope, PaperIndexItem } from "@/lib/api/services/fetch-p
 
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
-import { ExploreAgentAvatar } from "./explore-agent-avatar";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
 import {
@@ -73,6 +72,7 @@ export function ExploreEntryView({
   loadedVersionIds = [],
   papersEnabled = false,
   loadedPapers = [],
+  hideLoadedSourcesStrip = false,
   askScope = "data",
   columnsByVersion,
   turns,
@@ -114,6 +114,7 @@ export function ExploreEntryView({
   loadedVersionIds?: readonly string[];
   papersEnabled?: boolean;
   loadedPapers?: readonly PaperIndexItem[];
+  hideLoadedSourcesStrip?: boolean;
   askScope?: ExploreAskScope;
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   turns: readonly EntryChatTurn[];
@@ -215,8 +216,8 @@ export function ExploreEntryView({
             {/* Centred composer */}
             <div className="w-full">{composer}</div>
 
-            {/* Loaded session sources (compact, soft chips) */}
-            {hasLoadedSources && (
+            {/* Loaded session sources (shown when composer does not render inline source chips) */}
+            {hasLoadedSources && !hideLoadedSourcesStrip && (
               <section
                 aria-label="Loaded session sources"
                 className="flex w-full flex-wrap items-center justify-center gap-1.5"
@@ -561,57 +562,53 @@ export function ExploreEntryView({
               {turns.map((turn) => (
                 <div key={turn.id} className="explore-message-enter flex flex-col gap-3">
                   <div className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl bg-muted/75 px-4 py-2.5 text-foreground text-sm leading-relaxed">
+                    <div className="max-w-[85%] rounded-2xl border border-border/75 bg-secondary/90 px-4 py-2.5 text-foreground text-sm leading-relaxed shadow-2xs dark:border-transparent dark:bg-muted/75 dark:shadow-none">
                       {turn.userPrompt}
                     </div>
                   </div>
 
-                  <div className="flex items-start gap-2.5">
-                    <ExploreAgentAvatar size="sm" className="mt-0.5" />
-                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                      <p className="text-foreground text-sm leading-relaxed">{turn.assistantText}</p>
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <p className="text-foreground text-sm leading-relaxed">{turn.assistantText}</p>
 
-                      {turn.kind === "sources" ? (
-                        <ExploreTablePickerList
-                          projectId={projectId}
-                          sources={sources}
-                          loading={sourcesLoading}
-                          loadedVersionIds={loadedVersionIds}
-                          canAsk={canAsk}
-                          busyVersionId={busyVersionId}
-                          busy={busy}
-                          columnsByVersion={columnsByVersion}
-                          onLoadVersion={onLoadVersion}
-                          onRemoveVersion={onRemoveVersion}
-                          onUploadFile={canAsk ? onUploadFile : undefined}
-                          onImportFromConnection={canAsk ? onImportFromConnection : undefined}
-                        />
-                      ) : (
-                        <div className="flex flex-col gap-2 pt-1 text-muted-foreground text-xs leading-relaxed">
-                          <ul className="flex list-disc flex-col gap-1 pl-4 text-foreground/90">
-                            <li>Load 1 to {MAX_EXPLORE_TABLES} tables into an analysis session.</li>
-                            <li>
-                              Ask natural-language questions to produce interactive charts, typed tables, and Python
-                              code.
-                            </li>
-                            <li>Follow up on any result or inspect loaded tables in the right panel.</li>
-                            <li>
-                              Sealed datasets read only their exploration rows and record each answer as a study look.
-                            </li>
-                          </ul>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="xs"
-                            onClick={onShowDatasets}
-                            className="mt-1 w-fit whitespace-nowrap"
-                          >
-                            <Database data-icon="inline-start" />
-                            Browse project datasets
-                          </Button>
-                        </div>
-                      )}
-                    </div>
+                    {turn.kind === "sources" ? (
+                      <ExploreTablePickerList
+                        projectId={projectId}
+                        sources={sources}
+                        loading={sourcesLoading}
+                        loadedVersionIds={loadedVersionIds}
+                        canAsk={canAsk}
+                        busyVersionId={busyVersionId}
+                        busy={busy}
+                        columnsByVersion={columnsByVersion}
+                        onLoadVersion={onLoadVersion}
+                        onRemoveVersion={onRemoveVersion}
+                        onUploadFile={canAsk ? onUploadFile : undefined}
+                        onImportFromConnection={canAsk ? onImportFromConnection : undefined}
+                      />
+                    ) : (
+                      <div className="flex flex-col gap-2 pt-1 text-muted-foreground text-xs leading-relaxed">
+                        <ul className="flex list-disc flex-col gap-1 pl-4 text-foreground/90">
+                          <li>Load 1 to {MAX_EXPLORE_TABLES} tables into an analysis session.</li>
+                          <li>
+                            Ask natural-language questions to produce interactive charts, typed tables, and Python code.
+                          </li>
+                          <li>Follow up on any result or inspect loaded tables in the right panel.</li>
+                          <li>
+                            Sealed datasets read only their exploration rows and record each answer as a study look.
+                          </li>
+                        </ul>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          onClick={onShowDatasets}
+                          className="mt-1 w-fit whitespace-nowrap"
+                        >
+                          <Database data-icon="inline-start" />
+                          Browse project datasets
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}

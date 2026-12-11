@@ -36,7 +36,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { ExploreReportProgressItem, ExploreStep } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope, PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
-import { AskerAvatar } from "../../workspaces/_components/data-studio/asker-avatar";
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import { planChart } from "./ask-chart-spec";
@@ -94,20 +93,10 @@ const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const MINI_TABLE_ROWS = 3;
 const MINI_TABLE_COLS = 4;
 
-/** User question bubble aligned to the right with the member's avatar. */
-function UserQuestionBubble({
-  projectId,
-  userId,
-  question,
-  parentNumber,
-}: {
-  projectId: string;
-  userId?: string;
-  question: string;
-  parentNumber?: string | null;
-}) {
+/** User question bubble aligned to the right without chat avatars. */
+function UserQuestionBubble({ question, parentNumber }: { question: string; parentNumber?: string | null }) {
   return (
-    <div className="flex items-end justify-end gap-2">
+    <div className="flex justify-end">
       <div className="flex max-w-[85%] flex-col items-end gap-1">
         {parentNumber && (
           <span className="inline-flex items-center gap-1 px-1 text-[11px] text-muted-foreground">
@@ -115,12 +104,9 @@ function UserQuestionBubble({
             <span>Follow-up to {parentNumber}</span>
           </span>
         )}
-        <div className="wrap-break-word rounded-2xl bg-muted/75 px-4 py-2.5 text-foreground text-sm leading-relaxed">
+        <div className="wrap-break-word rounded-2xl border border-border/75 bg-secondary/90 px-4 py-2.5 text-foreground text-sm leading-relaxed shadow-2xs dark:border-transparent dark:bg-muted/75 dark:shadow-none">
           {question}
         </div>
-      </div>
-      <div className="mb-1 shrink-0">
-        <AskerAvatar projectId={projectId} userId={userId} />
       </div>
     </div>
   );
@@ -163,7 +149,7 @@ function StepWorkSummary({
 
   const timeTag =
     stepTimeLabel && createdAt ? (
-      <time dateTime={createdAt} title={createdAt} className="text-[11px] text-muted-foreground/75 tabular-nums">
+      <time dateTime={createdAt} title={createdAt} className="text-[11px] text-muted-foreground tabular-nums">
         {stepTimeLabel}
       </time>
     ) : null;
@@ -230,7 +216,7 @@ function StepWorkSummary({
         {timeTag}
       </div>
       {hasProgress && progressOpen && (
-        <div className="explore-collapsible-enter w-full rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
+        <div className="explore-collapsible-enter w-full rounded-xl border border-border bg-card px-3 py-2.5 shadow-2xs dark:border-border/65 dark:bg-muted/25 dark:shadow-none">
           <ExploreProgressTimeline items={progressItems} />
         </div>
       )}
@@ -334,12 +320,12 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
         "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border bg-card text-left transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.995] motion-reduce:transform-none",
         FOCUS,
         opened
-          ? "border-primary/55 shadow-xs ring-1 ring-primary/25"
-          : "border-border/70 shadow-2xs hover:border-foreground/20 hover:bg-accent/15 hover:shadow-xs",
+          ? "border-foreground/35 shadow-sm ring-1 ring-foreground/12 dark:border-primary/55 dark:shadow-xs dark:ring-primary/25"
+          : "border-border shadow-xs hover:border-foreground/25 hover:bg-card hover:shadow-sm dark:border-border/70 dark:shadow-2xs dark:hover:border-foreground/20 dark:hover:bg-accent/15",
       )}
     >
       <div className="flex min-w-0 items-center gap-3 px-3.5 py-2.5">
-        <span className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted/45 px-1 text-primary ring-1 ring-border/70">
+        <span className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-secondary/80 px-1 text-primary ring-1 ring-border dark:bg-muted/45 dark:ring-border/70">
           {thumbNode}
         </span>
 
@@ -447,7 +433,7 @@ function AnswerActions({
         variant="ghost"
         size="xs"
         onClick={handleCopy}
-        className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+        className="h-7 gap-1 px-2 text-foreground/75 text-xs hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
       >
         {copied ? (
           <Check data-icon="inline-start" className="text-emerald-600 dark:text-emerald-400" />
@@ -464,7 +450,7 @@ function AnswerActions({
           size="xs"
           disabled={askDisabled}
           onClick={onAskAbout}
-          className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+          className="h-7 gap-1 px-2 text-foreground/75 text-xs hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
         >
           <CornerDownRight data-icon="inline-start" />
           <span>Ask about this</span>
@@ -476,7 +462,7 @@ function AnswerActions({
         variant="ghost"
         size="xs"
         onClick={onOpen}
-        className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+        className="h-7 gap-1 px-2 text-foreground/75 text-xs hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
       >
         <PanelRightOpen data-icon="inline-start" />
         <span>Open</span>
@@ -489,7 +475,7 @@ function AnswerActions({
           size="xs"
           disabled={askDisabled}
           onClick={onReaskWithPapers}
-          className="h-7 gap-1 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
+          className="h-7 gap-1 whitespace-nowrap px-2 text-foreground/75 text-xs hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
         >
           <RotateCw data-icon="inline-start" />
           <span>Ask again with Papers</span>
@@ -667,7 +653,7 @@ function ReportProgressSummary({
           <button
             type="button"
             className={cn(
-              "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
+              "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-foreground/70 text-xs transition-colors hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground",
               FOCUS,
             )}
           >
@@ -682,7 +668,7 @@ function ReportProgressSummary({
         {trailing}
       </div>
       <CollapsibleContent className="w-full min-w-0">
-        <div className="explore-collapsible-enter w-full rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
+        <div className="explore-collapsible-enter w-full rounded-xl border border-border bg-card px-3 py-2.5 shadow-2xs dark:border-border/65 dark:bg-muted/25 dark:shadow-none">
           <ExploreProgressTimeline items={items} />
         </div>
       </CollapsibleContent>
@@ -753,7 +739,7 @@ function ReportChatBlock({
               <span>Stopped</span>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
+            <span className="inline-flex items-center gap-1.5 font-medium text-foreground/75 text-xs dark:text-muted-foreground">
               <FileText className="size-3.5 shrink-0" aria-hidden="true" />
               <span>Made 1 artifact</span>
             </span>
@@ -764,7 +750,7 @@ function ReportChatBlock({
             <time
               dateTime={step.created_at}
               title={step.created_at}
-              className="text-[11px] text-muted-foreground/75 tabular-nums"
+              className="text-[11px] text-muted-foreground tabular-nums"
             >
               {stepTimeLabel}
             </time>
@@ -802,23 +788,23 @@ function ReportChatBlock({
               "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border bg-card text-left transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.995] motion-reduce:transform-none",
               FOCUS,
               opened
-                ? "border-primary/55 shadow-xs ring-1 ring-primary/25"
-                : "border-border/70 shadow-2xs hover:border-foreground/20 hover:bg-accent/15 hover:shadow-xs",
+                ? "border-foreground/35 shadow-sm ring-1 ring-foreground/12 dark:border-primary/55 dark:shadow-xs dark:ring-primary/25"
+                : "border-border shadow-xs hover:border-foreground/25 hover:bg-card hover:shadow-sm dark:border-border/70 dark:shadow-2xs dark:hover:border-foreground/20 dark:hover:bg-accent/15",
             )}
           >
-            <div className="flex min-w-0 items-center justify-between gap-2 border-b bg-muted/25 px-3.5 py-2">
+            <div className="flex min-w-0 items-center justify-between gap-2 border-border/80 border-b bg-secondary/65 px-3.5 py-2 dark:border-border/70 dark:bg-muted/25">
               <span className="flex min-w-0 items-center gap-2">
                 <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="truncate font-medium text-foreground text-xs">{reportTitle}</span>
               </span>
-              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-muted-foreground text-xs transition-colors group-hover/card:text-foreground">
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-foreground/70 text-xs transition-colors group-hover/card:text-foreground dark:text-muted-foreground">
                 <span>{opened ? "Opened" : "Open report"}</span>
                 <ArrowUpRight className="size-3.5" aria-hidden="true" />
               </span>
             </div>
 
             <div className="flex min-w-0 items-center gap-3 px-3.5 py-3">
-              <span className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted/45 px-1 text-primary ring-1 ring-border/70">
+              <span className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-secondary/80 px-1 text-primary ring-1 ring-border dark:bg-muted/45 dark:ring-border/70">
                 {summary.firstChartPlan ? (
                   <ChartThumb plan={summary.firstChartPlan} />
                 ) : (
@@ -853,7 +839,7 @@ function ReportChatBlock({
               variant="ghost"
               size="xs"
               onClick={handleCopy}
-              className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+              className="h-7 gap-1 px-2 text-foreground/75 text-xs hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
             >
               {copied ? (
                 <Check data-icon="inline-start" className="text-emerald-600 dark:text-emerald-400" />
@@ -870,7 +856,7 @@ function ReportChatBlock({
                 size="xs"
                 disabled={askDisabled}
                 onClick={onAskAbout}
-                className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+                className="h-7 gap-1 px-2 text-foreground/75 text-xs hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
               >
                 <CornerDownRight data-icon="inline-start" />
                 <span>Ask about this</span>
@@ -882,7 +868,7 @@ function ReportChatBlock({
               variant="ghost"
               size="xs"
               onClick={onOpenReport}
-              className="h-7 gap-1 px-2 text-muted-foreground text-xs hover:text-foreground"
+              className="h-7 gap-1 px-2 text-foreground/75 text-xs hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
             >
               <PanelRightOpen data-icon="inline-start" />
               <span>Open report</span>
@@ -903,8 +889,6 @@ function ReportChatBlock({
  * - Quiet "Stopped" notice when cancelled (no error card), error cards in flow for real failures
  */
 export function ExploreChat({
-  projectId,
-  userId,
   steps,
   stepsLoading,
   openedStepId,
@@ -944,7 +928,7 @@ export function ExploreChat({
   onDismissIngest,
   composer,
 }: {
-  projectId: string;
+  projectId?: string;
   userId?: string;
   steps: readonly ExploreStep[];
   stepsLoading: boolean;
@@ -1251,12 +1235,7 @@ export function ExploreChat({
 
             return (
               <article key={step.id} className="explore-message-enter flex min-w-0 flex-col gap-3">
-                <UserQuestionBubble
-                  projectId={projectId}
-                  userId={step.created_by || userId}
-                  question={step.question}
-                  parentNumber={item.parentNumber}
-                />
+                <UserQuestionBubble question={step.question} parentNumber={item.parentNumber} />
 
                 {assistantBody}
               </article>
@@ -1266,8 +1245,6 @@ export function ExploreChat({
           {pending && (
             <div className="explore-message-enter flex min-w-0 flex-col gap-3">
               <UserQuestionBubble
-                projectId={projectId}
-                userId={userId}
                 question={pending.question}
                 parentNumber={pending.parentId ? (numberById.get(pending.parentId) ?? null) : null}
               />
@@ -1284,8 +1261,6 @@ export function ExploreChat({
           {stoppedTurn && !pending && (
             <div className="explore-message-enter flex min-w-0 flex-col gap-2">
               <UserQuestionBubble
-                projectId={projectId}
-                userId={userId}
                 question={stoppedTurn.question}
                 parentNumber={stoppedTurn.parentId ? (numberById.get(stoppedTurn.parentId) ?? null) : null}
               />
@@ -1303,8 +1278,6 @@ export function ExploreChat({
             <div className="explore-message-enter flex min-w-0 flex-col gap-2.5">
               {askFailure.question && (
                 <UserQuestionBubble
-                  projectId={projectId}
-                  userId={userId}
                   question={askFailure.question}
                   parentNumber={askFailure.parentId ? (numberById.get(askFailure.parentId) ?? null) : null}
                 />

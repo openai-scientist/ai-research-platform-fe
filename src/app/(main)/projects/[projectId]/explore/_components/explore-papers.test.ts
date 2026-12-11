@@ -495,9 +495,46 @@ describe("not_found rendering and Papers tab visibility", () => {
             reason: null,
             sealed_in: [],
           },
+          {
+            dataset_id: "ds-pkg-1",
+            dataset_name: "Clinical trial package",
+            version_id: "ver-pkg-1",
+            version_label: "raw v1",
+            rows: null,
+            columns: 0,
+            source_kind: "raw",
+            readable: true,
+            reason: null,
+            sealed_in: [],
+            layout: "package",
+            resource_count: 3,
+            resources: [
+              { name: "patients", role: "primary", row_count: 200 },
+              { name: "labs", role: "lookup", row_count: 600 },
+              { name: "notes", role: "aside", row_count: 20 },
+            ],
+          },
+          {
+            dataset_id: "ds-pkg-sealed",
+            dataset_name: "Sealed study package",
+            version_id: "ver-pkg-sealed",
+            version_label: "intake v1",
+            rows: null,
+            columns: 0,
+            source_kind: "intake",
+            readable: false,
+            reason: "PACKAGE_SEALED_UNSUPPORTED",
+            sealed_in: [{ workspace_id: "w1", workspace_name: "Study 1" }],
+            layout: "package",
+            resource_count: 2,
+            resources: [
+              { name: "main", role: "primary", row_count: 100 },
+              { name: "meta", role: "lookup", row_count: 10 },
+            ],
+          },
         ],
         sourcesLoading: false,
-        loadedVersionIds: ["ver-1"],
+        loadedVersionIds: ["ver-1", "ver-pkg-1"],
         papers: [
           makePaper({
             id: "p1",
@@ -547,14 +584,21 @@ describe("not_found rendering and Papers tab visibility", () => {
       }),
     );
 
-    // No Datasets/Papers tabs; one unified panel with checkboxes and Select all
+    // No Datasets/Documents tabs; one unified picker showing dataset vs package distinction, combined 10-table cap, and Documents repository
     expect(enabledHtml).not.toContain('role="tab"');
     expect(enabledHtml).not.toContain("Index a document");
     expect(enabledHtml).toContain("Datasets");
+    expect(enabledHtml).toContain("4/10");
+    expect(enabledHtml).toContain('data-source-layout="dataset"');
+    expect(enabledHtml).toContain('data-source-layout="package"');
+    expect(enabledHtml).toContain("Dataset");
+    expect(enabledHtml).toContain("Package · 3 files");
     expect(enabledHtml).toContain("Olist orders");
-    expect(enabledHtml).toContain("Papers");
+    expect(enabledHtml).toContain("Clinical trial package");
+    expect(enabledHtml).toContain("Sealed study package");
+    expect(enabledHtml).toContain("Documents");
     expect(enabledHtml).toContain("Select all");
-    expect(enabledHtml).toContain("Upload paper");
+    expect(enabledHtml).toContain('aria-label="Upload document to Documents"');
     expect(enabledHtml).toContain(PAPER_AI_NOTICE);
     expect(enabledHtml).toContain("NLP · Transformer, self-attention");
     expect(enabledHtml).toContain("Parsing 62%");
@@ -956,6 +1000,106 @@ describe("not_found rendering and Papers tab visibility", () => {
     );
     expect(dialogTriggerComposerHtml).toContain("Choose sources");
     expect(dialogTriggerComposerHtml).toContain('aria-haspopup="dialog"');
+    expect(dialogTriggerComposerHtml).toContain('data-composer-sources-trigger="true"');
+
+    // Integrated interactive source chips inside composer: eliminates redundant bottom count button
+    const inlineSourcesComposerHtml = renderToStaticMarkup(
+      createElement(ExploreComposer, {
+        variant: "floating",
+        contextLabel: "c05-wine-feature-scaling · whole table",
+        hasSelectedStep: false,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
+        running: false,
+        reason: null,
+        error: null,
+        loadedVersionIds: ["v1"],
+        loadedPaperCount: 2,
+        resolvedSources: [
+          {
+            versionId: "v1",
+            source: {
+              dataset_id: "ds-1",
+              dataset_name: "c05-wine-feature-scaling",
+              version_id: "v1",
+              version_label: "raw v1",
+              rows: 178,
+              columns: 14,
+              source_kind: "raw",
+              readable: true,
+              reason: null,
+              sealed_in: [],
+            },
+          },
+        ],
+        loadedPapers: [
+          makePaper({ project_file_id: "file-1", title: "Attention Is All You Need", status: "ready" }),
+          makePaper({ project_file_id: "file-2", title: "Dense Passage Retrieval", status: "parsing" }),
+        ],
+        papersEnabled: true,
+        canAsk: true,
+        onOpenSources: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onRemovePaper: () => undefined,
+        onClearContext: () => undefined,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(inlineSourcesComposerHtml).toContain('data-composer-sources-bar="true"');
+    expect(inlineSourcesComposerHtml).toContain("c05-wine-feature-scaling");
+    expect(inlineSourcesComposerHtml).toContain("Attention Is All You Need");
+    expect(inlineSourcesComposerHtml).toContain('aria-label="Remove c05-wine-feature-scaling from session"');
+    expect(inlineSourcesComposerHtml).toContain("+1 · Sources");
+    expect(inlineSourcesComposerHtml).not.toContain("1 table · 2 papers");
+
+    // Read-only composer keeps Sources inspectable without remove buttons
+    const readOnlyComposerHtml = renderToStaticMarkup(
+      createElement(ExploreComposer, {
+        variant: "floating",
+        contextLabel: "c05-wine-feature-scaling · whole table",
+        hasSelectedStep: false,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
+        running: false,
+        reason: { text: "Read-only access", tone: "muted" },
+        error: null,
+        loadedVersionIds: ["v1"],
+        loadedPaperCount: 0,
+        resolvedSources: [
+          {
+            versionId: "v1",
+            source: {
+              dataset_id: "ds-1",
+              dataset_name: "c05-wine-feature-scaling",
+              version_id: "v1",
+              version_label: "raw v1",
+              rows: 178,
+              columns: 14,
+              source_kind: "raw",
+              readable: true,
+              reason: null,
+              sealed_in: [],
+            },
+          },
+        ],
+        canAsk: false,
+        onOpenSources: () => undefined,
+        onClearContext: () => undefined,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(readOnlyComposerHtml).toContain('data-composer-sources-bar="true"');
+    expect(readOnlyComposerHtml).toContain('data-composer-sources-trigger="true"');
+    expect(readOnlyComposerHtml).not.toContain('aria-label="Remove c05-wine-feature-scaling from session"');
 
     // On-demand ExploreSourcesDialog closed state renders cleanly with zero persistent sidebar markup
     const closedDesktopDialogHtml = renderToStaticMarkup(

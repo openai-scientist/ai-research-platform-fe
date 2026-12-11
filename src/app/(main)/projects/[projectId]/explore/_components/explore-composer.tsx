@@ -4,15 +4,19 @@ import { type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo
 
 import { cn } from "cn";
 import {
+  AlertTriangle,
   ArrowRight,
   ArrowUp,
   CornerDownRight,
   Database,
   FileText,
   Lightbulb,
+  Lock,
   MessageSquare,
+  Package,
   Paperclip,
   Plug,
+  Plus,
   Sparkles,
   Square,
   Table2,
@@ -32,7 +36,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ExploreSource, ExploreSuggestionItem } from "@/lib/api/services/fetch-explore";
-import type { ExploreAskScope } from "@/lib/api/services/fetch-papers";
+import type { ExploreAskScope, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
@@ -42,12 +46,17 @@ import {
   countLoadedTables,
   detectComposerSourceMention,
   type ExploreComposerMode,
+  getSourceSealInfo,
+  isPackageExploreSource,
+  isSourceSelectable,
+  type ResolvedThreadSource,
 } from "./explore-model";
-import { formatCheckedSourcesPlaceholder } from "./explore-papers";
+import { formatCheckedSourcesPlaceholder, getPaperDisplayTitle, isPaperSelectable } from "./explore-papers";
 import { ExploreTablePickerList } from "./explore-source-picker";
 import { formatWorkingElapsed } from "./explore-timer";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
+const MAX_INLINE_COMPOSER_SOURCES = 2;
 
 /** A few "→ suggestion" lines attached on top of the composer when following up on a result or browsing ideas. */
 function FollowUpsBox({
@@ -131,6 +140,9 @@ export function ExploreComposer({
   sourcesLoading = false,
   loadedVersionIds = [],
   loadedPaperCount = 0,
+  resolvedSources,
+  loadedPapers,
+  sourcesOpen = false,
   papersEnabled = false,
   suggestions = [],
   columnsByVersion,
@@ -152,6 +164,7 @@ export function ExploreComposer({
   onErrorAction,
   onLoadVersion,
   onRemoveVersion,
+  onRemovePaper,
   onUploadFile,
   onUploadPaper,
   onImportFromConnection,
@@ -179,6 +192,9 @@ export function ExploreComposer({
   sourcesLoading?: boolean;
   loadedVersionIds?: readonly string[];
   loadedPaperCount?: number;
+  resolvedSources?: readonly ResolvedThreadSource[];
+  loadedPapers?: readonly PaperIndexItem[];
+  sourcesOpen?: boolean;
   papersEnabled?: boolean;
   suggestions?: readonly ExploreSuggestionItem[];
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
@@ -200,6 +216,7 @@ export function ExploreComposer({
   onErrorAction: (action: StudioErrorAction) => void;
   onLoadVersion?: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion?: (source: ExploreSource) => Promise<void> | void;
+  onRemovePaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onUploadFile?: () => void;
   onUploadPaper?: () => void;
   onImportFromConnection?: () => void;
@@ -309,12 +326,32 @@ export function ExploreComposer({
   const effectiveMode: ExploreComposerMode = isDataScope && reportAvailable ? mode : "answer";
   const showModeToggle = !running && !blocked && isDataScope && reportAvailable && Boolean(onModeChange);
   const attachDisabled = blockedByError || !canAsk;
+  const sourcesTriggerDisabled = blockedByError;
   const followUpsHeading = selectedStepNumber ? "Follow-ups" : "Ideas";
   const followUpsVisible = showFollowUps && followUps.length > 0 && !blocked && !running;
   const suggestionsVisible = !mention && !followUpsVisible && !blocked && !running && suggestions.length > 0;
   const tableCount = useMemo(() => countLoadedTables(loadedVersionIds, sources), [loadedVersionIds, sources]);
   const showWorkingStrip = running && runningStartedAtMs !== null;
   const elapsedText = showWorkingStrip ? formatWorkingElapsed(runningStartedAtMs, nowMs) : null;
+
+  type InlineSourceChip =
+    | { kind: "dataset"; key: string; entry: ResolvedThreadSource }
+    | { kind: "paper"; key: string; paper: PaperIndexItem };
+
+  const inlineSourceChips = useMemo<InlineSourceChip[]>(() => {
+    const items: InlineSourceChip[] = [];
+    for (const entry of resolvedSources ?? []) {
+      items.push({ kind: "dataset", key: `ds:${entry.versionId}`, entry });
+    }
+    for (const paper of loadedPapers ?? []) {
+      items.push({ kind: "paper", key: `paper:${paper.project_file_id}`, paper });
+    }
+    return items;
+  }, [loadedPapers, resolvedSources]);
+
+  const hasInlineSourcesBar = Boolean(onOpenSources) && inlineSourceChips.length > 0;
+  const visibleInlineChips = inlineSourceChips.slice(0, MAX_INLINE_COMPOSER_SOURCES);
+  const overflowInlineSourceCount = Math.max(0, inlineSourceChips.length - visibleInlineChips.length);
 
   const sourcesCountLabel = useMemo(() => {
     if (tableCount === 0 && loadedPaperCount === 0) {
@@ -431,9 +468,9 @@ export function ExploreComposer({
       <form
         onSubmit={submit}
         className={cn(
-          "flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card transition-[border-color,box-shadow,background-color] focus-within:border-foreground/25 focus-within:shadow-sm",
+          "flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-[border-color,box-shadow,background-color] focus-within:border-foreground/35 focus-within:ring-2 focus-within:ring-ring/20 dark:border-border/80 dark:focus-within:border-foreground/25 dark:focus-within:ring-0",
           isFloating ? "shadow-sm" : "shadow-xs",
-          blocked && "border-border/65 bg-muted/20 shadow-none",
+          blocked && "border-border/75 bg-muted/40 shadow-none dark:border-border/65 dark:bg-muted/20",
         )}
       >
         {showWorkingStrip && (
@@ -464,7 +501,195 @@ export function ExploreComposer({
         )}
 
         <div className="flex flex-col gap-2.5 px-4 pt-3 pb-2.5">
-          {!isEntry && !blocked && (
+          {hasInlineSourcesBar && (
+            <div data-composer-sources-bar="true" className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {!isEntry && !blocked && hasSelectedStep && (
+                <span className="inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-full border border-primary/25 bg-primary/8 px-2.5 text-foreground text-xs">
+                  <CornerDownRight className="size-3 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="truncate" title={contextLabel}>
+                    Ask about: {contextLabel}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="New question on the whole table"
+                    title="New question on the whole table"
+                    onClick={onClearContext}
+                    className={cn(
+                      "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground",
+                      FOCUS,
+                    )}
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              )}
+
+              {visibleInlineChips.map((chip) => {
+                if (chip.kind === "dataset") {
+                  const { versionId, source } = chip.entry;
+                  if (!source) {
+                    return (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        disabled={sourcesTriggerDisabled}
+                        aria-haspopup="dialog"
+                        aria-expanded={sourcesOpen}
+                        onClick={onOpenSources}
+                        className={cn(
+                          "inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-destructive/35 bg-destructive/10 px-2.5 text-destructive text-xs transition-colors hover:bg-destructive/15 disabled:pointer-events-none disabled:opacity-60",
+                          FOCUS,
+                        )}
+                      >
+                        <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                        <span className="max-w-40 truncate font-mono text-[11px]">Missing ({versionId})</span>
+                      </button>
+                    );
+                  }
+
+                  const isPackage = isPackageExploreSource(source);
+                  const sealInfo = getSourceSealInfo(source);
+                  const unavailable = !isSourceSelectable(source);
+                  const showRemove = canAsk && !running && Boolean(onRemoveVersion);
+
+                  return (
+                    <div
+                      key={chip.key}
+                      className={cn(
+                        "inline-flex h-6 max-w-full items-center gap-0.5 rounded-full border text-xs transition-colors",
+                        showRemove ? "pr-1 pl-2" : "px-2",
+                        unavailable
+                          ? "border-destructive/40 bg-destructive/8 text-destructive hover:border-destructive/55"
+                          : "border-border bg-secondary/85 text-foreground hover:border-foreground/25 hover:bg-secondary dark:border-border/65 dark:bg-muted/45 dark:text-foreground/90 dark:hover:border-border dark:hover:bg-muted/70",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        disabled={sourcesTriggerDisabled}
+                        aria-haspopup="dialog"
+                        aria-expanded={sourcesOpen}
+                        title={`${isPackage ? "Dataset package" : "Dataset"} · ${source.dataset_name}`}
+                        onClick={onOpenSources}
+                        className={cn(
+                          "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full text-left disabled:pointer-events-none disabled:opacity-60",
+                          FOCUS,
+                        )}
+                      >
+                        {isPackage ? (
+                          <Package className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        ) : (
+                          <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        )}
+                        <span className="max-w-44 truncate font-medium">{source.dataset_name}</span>
+                        {sealInfo.kind !== "unsealed" && (
+                          <Lock className="size-2.5 shrink-0 text-muted-foreground" aria-label={sealInfo.badge} />
+                        )}
+                      </button>
+
+                      {showRemove && onRemoveVersion && (
+                        <button
+                          type="button"
+                          disabled={pickerBusy}
+                          aria-label={`Remove ${source.dataset_name} from session`}
+                          onClick={() => void onRemoveVersion(source)}
+                          className={cn(
+                            "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50",
+                            FOCUS,
+                          )}
+                        >
+                          <X className="size-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+
+                const { paper } = chip;
+                const title = getPaperDisplayTitle(paper);
+                const notReady = !isPaperSelectable(paper);
+                const showRemove = canAsk && !running && Boolean(onRemovePaper);
+
+                return (
+                  <div
+                    key={chip.key}
+                    className={cn(
+                      "inline-flex h-6 max-w-full items-center gap-0.5 rounded-full border text-xs transition-colors",
+                      showRemove ? "pr-1 pl-2" : "px-2",
+                      notReady
+                        ? "border-border bg-secondary/55 text-muted-foreground hover:border-foreground/25 dark:border-border/60 dark:bg-muted/30"
+                        : "border-border bg-secondary/85 text-foreground hover:border-foreground/25 hover:bg-secondary dark:border-border/65 dark:bg-muted/45 dark:text-foreground/90 dark:hover:border-border dark:hover:bg-muted/70",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      disabled={sourcesTriggerDisabled}
+                      aria-haspopup="dialog"
+                      aria-expanded={sourcesOpen}
+                      title={`Manage sources · ${title}`}
+                      onClick={onOpenSources}
+                      className={cn(
+                        "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full text-left disabled:pointer-events-none disabled:opacity-60",
+                        FOCUS,
+                      )}
+                    >
+                      <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="max-w-44 truncate font-medium">{title}</span>
+                      {notReady && (
+                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground capitalize">
+                          {paper.status}
+                        </span>
+                      )}
+                    </button>
+
+                    {showRemove && onRemovePaper && (
+                      <button
+                        type="button"
+                        disabled={pickerBusy}
+                        aria-label={`Remove ${title} from session`}
+                        onClick={() => void onRemovePaper(paper)}
+                        className={cn(
+                          "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50",
+                          FOCUS,
+                        )}
+                      >
+                        <X className="size-2.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+
+              {!running && (
+                <button
+                  type="button"
+                  disabled={sourcesTriggerDisabled}
+                  data-composer-sources-trigger="true"
+                  aria-haspopup="dialog"
+                  aria-expanded={sourcesOpen}
+                  aria-label="Manage sources"
+                  onClick={onOpenSources}
+                  className={cn(
+                    "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-border/90 border-dashed bg-background px-2 font-normal text-foreground/75 text-xs transition-[background-color,border-color,color,transform] duration-150 hover:border-foreground/35 hover:bg-secondary/75 hover:text-foreground active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 motion-reduce:transform-none dark:border-border/70 dark:bg-transparent dark:text-muted-foreground dark:hover:border-border dark:hover:bg-muted/55 dark:hover:text-foreground",
+                    FOCUS,
+                  )}
+                >
+                  {overflowInlineSourceCount > 0 ? (
+                    <>
+                      <Database className="size-3 shrink-0" aria-hidden="true" />
+                      <span className="tabular-nums">+{overflowInlineSourceCount} · Sources</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="size-3 shrink-0" aria-hidden="true" />
+                      <span>Sources</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          )}
+
+          {!hasInlineSourcesBar && !isEntry && !blocked && (
             <span
               className={cn(
                 "inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs",
@@ -514,7 +739,7 @@ export function ExploreComposer({
                 if (dismissedForDraft !== null) setDismissedForDraft(null);
               }}
               onKeyDown={onKeyDown}
-              className="block max-h-35 min-h-7 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground/85 disabled:cursor-not-allowed disabled:opacity-75"
+              className="block max-h-35 min-h-7 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-75"
             />
           </label>
 
@@ -532,7 +757,7 @@ export function ExploreComposer({
                           aria-label={papersEnabled ? "Add sources" : "Add data"}
                           title={papersEnabled ? "Add sources" : "Add data"}
                           disabled={attachDisabled}
-                          className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+                          className="size-7 shrink-0 rounded-lg text-foreground/70 hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
                         >
                           <Paperclip />
                         </Button>
@@ -548,7 +773,7 @@ export function ExploreComposer({
                           {onUploadPaper && (
                             <DropdownMenuItem onSelect={onUploadPaper}>
                               <FileText />
-                              Upload a paper
+                              Upload a document
                             </DropdownMenuItem>
                           )}
                           {onImportFromConnection && (
@@ -591,23 +816,27 @@ export function ExploreComposer({
                   )}
 
                   {onOpenSources ? (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      disabled={attachDisabled}
-                      aria-haspopup="dialog"
-                      onClick={onOpenSources}
-                      className={cn(
-                        "h-7 gap-1.5 whitespace-nowrap rounded-lg px-2.5 font-normal text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] motion-reduce:transform-none",
-                        tableCount === 0 && loadedPaperCount === 0
-                          ? "border border-border/70 bg-muted/35 text-foreground/85 hover:border-border hover:bg-muted/65 hover:text-foreground"
-                          : "bg-muted/45 text-foreground/90 hover:bg-muted/75 hover:text-foreground",
-                      )}
-                    >
-                      <Database data-icon="inline-start" />
-                      <span className="tabular-nums">{sourcesCountLabel}</span>
-                    </Button>
+                    !hasInlineSourcesBar && (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={sourcesTriggerDisabled}
+                        data-composer-sources-trigger="true"
+                        aria-haspopup="dialog"
+                        aria-expanded={sourcesOpen}
+                        onClick={onOpenSources}
+                        className={cn(
+                          "h-7 gap-1.5 whitespace-nowrap rounded-lg px-2.5 font-normal text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] motion-reduce:transform-none",
+                          tableCount === 0 && loadedPaperCount === 0
+                            ? "border border-border/70 bg-muted/35 text-foreground/85 hover:border-border hover:bg-muted/65 hover:text-foreground"
+                            : "bg-muted/45 text-foreground/90 hover:bg-muted/75 hover:text-foreground",
+                        )}
+                      >
+                        <Database data-icon="inline-start" />
+                        <span className="tabular-nums">{sourcesCountLabel}</span>
+                      </Button>
+                    )
                   ) : (
                     <Popover open={isPickerOpen} onOpenChange={setPickerOpen}>
                       <PopoverTrigger asChild>
@@ -674,7 +903,24 @@ export function ExploreComposer({
                 </>
               )}
 
-              {!running && !hasPickerActions && !blocked && (
+              {!running && !hasPickerActions && !hasInlineSourcesBar && onOpenSources && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={sourcesTriggerDisabled}
+                  data-composer-sources-trigger="true"
+                  aria-haspopup="dialog"
+                  aria-expanded={sourcesOpen}
+                  onClick={onOpenSources}
+                  className="h-7 gap-1.5 whitespace-nowrap rounded-lg border border-border/70 bg-muted/35 px-2.5 font-normal text-foreground/85 text-xs transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:bg-muted/65 hover:text-foreground active:scale-[0.98] motion-reduce:transform-none"
+                >
+                  <Database data-icon="inline-start" />
+                  <span className="tabular-nums">{sourcesCountLabel}</span>
+                </Button>
+              )}
+
+              {!running && !hasPickerActions && !onOpenSources && !blocked && (
                 <span className="min-w-0 truncate text-[11px] text-muted-foreground">
                   {selectedStepNumber
                     ? `Follow-up on ${selectedStepNumber}`
@@ -695,26 +941,26 @@ export function ExploreComposer({
                       }
                     }}
                     aria-label="Answer source scope"
-                    className="h-7 rounded-lg bg-muted/55 p-0.5"
+                    className="h-7 rounded-lg bg-secondary/90 p-0.5 ring-1 ring-border/70 dark:bg-muted/55 dark:ring-0"
                   >
                     <ToggleGroupItem
                       value="auto"
                       disabled={blocked}
-                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-border/60 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:ring-0"
                     >
                       Auto
                     </ToggleGroupItem>
                     <ToggleGroupItem
                       value="data"
                       disabled={blocked}
-                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-border/60 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:ring-0"
                     >
                       Data
                     </ToggleGroupItem>
                     <ToggleGroupItem
                       value="papers"
                       disabled={blocked}
-                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-border/60 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:ring-0"
                     >
                       Papers
                     </ToggleGroupItem>
@@ -725,7 +971,7 @@ export function ExploreComposer({
               {showModeToggle && onModeChange && (
                 <fieldset
                   aria-label="Response mode"
-                  className="m-0 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg border-0 bg-muted/55 p-0.5"
+                  className="m-0 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg border-0 bg-secondary/90 p-0.5 ring-1 ring-border/70 dark:bg-muted/55 dark:ring-0"
                 >
                   <button
                     type="button"
@@ -736,8 +982,8 @@ export function ExploreComposer({
                       "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                       FOCUS,
                       effectiveMode === "answer"
-                        ? "bg-background text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground",
+                        ? "bg-card text-foreground shadow-xs ring-1 ring-border/60 dark:bg-background dark:ring-0"
+                        : "text-foreground/70 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
                     )}
                   >
                     <MessageSquare className="size-3 shrink-0" aria-hidden="true" />
@@ -752,8 +998,8 @@ export function ExploreComposer({
                       "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                       FOCUS,
                       effectiveMode === "report"
-                        ? "bg-background text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground",
+                        ? "bg-card text-foreground shadow-xs ring-1 ring-border/60 dark:bg-background dark:ring-0"
+                        : "text-foreground/70 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
                     )}
                   >
                     <FileText className="size-3 shrink-0" aria-hidden="true" />

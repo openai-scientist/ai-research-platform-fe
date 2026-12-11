@@ -10,10 +10,15 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMembersQuery } from "@/hooks/use-members-query";
-import type { ProjectFileItem, ProjectFileKind } from "@/lib/api/services/fetch-project-files";
+import {
+  isClassifiableDocumentKind,
+  type ProjectFileItem,
+  type ProjectFileKind,
+} from "@/lib/api/services/fetch-project-files";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { getInitials } from "@/lib/utils";
 
+import { DocumentClassificationPopover } from "./document-classification-control";
 import { RoleBadge } from "./member-badges";
 import { ProjectFileActions } from "./project-file-actions";
 
@@ -95,6 +100,7 @@ export function ProjectFilesView({
           const FileIcon = fileType.icon;
           const member = uploaderOf(file);
           const name = member ? (member.display_name ?? member.email) : null;
+          const classifiable = isClassifiableDocumentKind(file.kind);
           return (
             <Card key={file.id} size="sm" className="min-w-0">
               <CardContent>
@@ -127,22 +133,36 @@ export function ProjectFilesView({
                     {file.filename}
                   </button>
                 </CardTitle>
-                <CardDescription className="flex min-w-0 items-center gap-2">
-                  {member && name && (
-                    <Avatar className="size-6 shrink-0" title={`${name} · ${member.email}`}>
-                      <AvatarImage src={resolveAvatarUrl(member.avatar_url)} alt="" crossOrigin="use-credentials" />
-                      <AvatarFallback className="text-[9px]">{getInitials(name)}</AvatarFallback>
-                    </Avatar>
-                  )}
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate">{name ?? "Unknown member"}</span>
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
-                      {member && <RoleBadge role={member.role} className="h-4 px-1.5 text-[10px]" />}
-                      <time dateTime={file.created_at} className="whitespace-nowrap">
-                        {format(new Date(file.created_at), "MMM d, yyyy")}
-                      </time>
+                <CardDescription className="flex min-w-0 flex-col gap-1.5">
+                  <span className="flex min-w-0 items-center gap-2">
+                    {member && name && (
+                      <Avatar className="size-6 shrink-0" title={`${name} · ${member.email}`}>
+                        <AvatarImage src={resolveAvatarUrl(member.avatar_url)} alt="" crossOrigin="use-credentials" />
+                        <AvatarFallback className="text-[9px]">{getInitials(name)}</AvatarFallback>
+                      </Avatar>
+                    )}
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">{name ?? "Unknown member"}</span>
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+                        {member && <RoleBadge role={member.role} className="h-4 px-1.5 text-[10px]" />}
+                        <time dateTime={file.created_at} className="whitespace-nowrap">
+                          {format(new Date(file.created_at), "MMM d, yyyy")}
+                        </time>
+                      </span>
                     </span>
                   </span>
+                  {classifiable && (
+                    <span className="flex items-center">
+                      <DocumentClassificationPopover
+                        projectId={projectId}
+                        fileId={file.id}
+                        filename={file.filename}
+                        classification={file.classification}
+                        canWrite={canWrite}
+                        align="start"
+                      />
+                    </span>
+                  )}
                 </CardDescription>
                 <CardAction>
                   <ProjectFileActions
@@ -165,6 +185,7 @@ export function ProjectFilesView({
       <TableHeader>
         <TableRow className="hover:bg-transparent">
           <TableHead className="pl-4">Name</TableHead>
+          <TableHead className="hidden w-40 md:table-cell">Classification</TableHead>
           <TableHead className="hidden w-56 xl:table-cell">Uploaded by</TableHead>
           <TableHead className="hidden w-20 sm:table-cell">Type</TableHead>
           <TableHead className="hidden w-24 md:table-cell">Size</TableHead>
@@ -178,7 +199,7 @@ export function ProjectFilesView({
         {pending &&
           [0, 1, 2, 3].map((i) => (
             <TableRow key={i} className="hover:bg-transparent">
-              <TableCell colSpan={6}>
+              <TableCell colSpan={7}>
                 <Skeleton className="h-8 w-full" />
               </TableCell>
             </TableRow>
@@ -189,6 +210,7 @@ export function ProjectFilesView({
             const FileIcon = fileType.icon;
             const member = uploaderOf(file);
             const name = member ? (member.display_name ?? member.email) : null;
+            const classifiable = isClassifiableDocumentKind(file.kind);
             return (
               <TableRow key={file.id}>
                 <TableCell className="max-w-0 pl-4">
@@ -196,7 +218,7 @@ export function ProjectFilesView({
                     <span className={cn("grid size-8 shrink-0 place-items-center rounded-md", fileType.chipClassName)}>
                       <FileIcon className={cn("size-4", fileType.iconClassName)} aria-hidden="true" />
                     </span>
-                    <div className="flex min-w-0 flex-col">
+                    <div className="flex min-w-0 flex-col gap-0.5">
                       <button
                         type="button"
                         className="cursor-pointer truncate text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
@@ -210,6 +232,18 @@ export function ProjectFilesView({
                         {fileType.label} · {formatFileSize(file.size_bytes)}
                         {name ? ` · by ${name}` : ""}
                       </span>
+                      {classifiable && (
+                        <span className="flex items-center md:hidden">
+                          <DocumentClassificationPopover
+                            projectId={projectId}
+                            fileId={file.id}
+                            filename={file.filename}
+                            classification={file.classification}
+                            canWrite={canWrite}
+                            align="start"
+                          />
+                        </span>
+                      )}
                       {name && (
                         <span className="hidden truncate text-muted-foreground text-xs md:block xl:hidden">
                           by {name}
@@ -217,6 +251,20 @@ export function ProjectFilesView({
                       )}
                     </div>
                   </div>
+                </TableCell>
+                <TableCell className="hidden md:table-cell">
+                  {classifiable ? (
+                    <DocumentClassificationPopover
+                      projectId={projectId}
+                      fileId={file.id}
+                      filename={file.filename}
+                      classification={file.classification}
+                      canWrite={canWrite}
+                      align="start"
+                    />
+                  ) : (
+                    <span className="text-muted-foreground text-xs">—</span>
+                  )}
                 </TableCell>
                 <TableCell className="hidden xl:table-cell">
                   {member && name ? (
