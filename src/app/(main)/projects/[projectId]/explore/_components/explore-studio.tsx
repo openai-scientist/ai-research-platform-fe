@@ -3036,6 +3036,8 @@ export function ExploreStudio({
               turns={entryTurns}
               loadConfirmations={loadConfirmations}
               ingestJobs={ingestJobs}
+              recentSessions={sessionList.slice(0, 3)}
+              sourcesByVersion={sourcesByVersion}
               starterQuestions={starterQuestions}
               starterPrompts={starterPrompts}
               canAsk={canAsk}
@@ -3066,6 +3068,8 @@ export function ExploreStudio({
               onDismissIngest={handleDismissIngest}
               onLoadVersion={handleLoadVersion}
               onRemoveVersion={handleRemoveVersion}
+              onSelectSession={handleSelectSession}
+              onOpenHistory={handleToggleHistoryTab}
               composer={
                 <ExploreComposer
                   variant="entry"
@@ -3083,6 +3087,7 @@ export function ExploreStudio({
                   sourcesLoading={sourcesQuery.isPending}
                   loadedVersionIds={activeVersionIds}
                   loadedPaperCount={activePaperFileIds.length}
+                  papersEnabled={papersEnabled}
                   suggestions={sessionSuggestions}
                   columnsByVersion={columnsByVersion}
                   busyVersionId={busyVersionId}
@@ -3100,6 +3105,7 @@ export function ExploreStudio({
                   onLoadVersion={canAsk ? handleLoadVersion : undefined}
                   onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
                   onUploadFile={canUploadFiles ? openFilePicker : undefined}
+                  onUploadPaper={canAsk && papersEnabled ? openPaperFilePicker : undefined}
                   onImportFromConnection={canAsk ? openConnectionImport : undefined}
                   onTabPrompt={!hasLoadedSources ? handleTabPrompt : undefined}
                   onIdeaClick={!hasLoadedSources ? handleWhatCanIAsk : undefined}
@@ -3200,6 +3206,7 @@ export function ExploreStudio({
                   sourcesLoading={sourcesQuery.isPending}
                   loadedVersionIds={activeVersionIds}
                   loadedPaperCount={activePaperFileIds.length}
+                  papersEnabled={papersEnabled}
                   suggestions={sessionSuggestions}
                   columnsByVersion={columnsByVersion}
                   busyVersionId={busyVersionId}
@@ -3218,6 +3225,7 @@ export function ExploreStudio({
                   onLoadVersion={canAsk ? handleLoadVersion : undefined}
                   onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
                   onUploadFile={canUploadFiles ? openFilePicker : undefined}
+                  onUploadPaper={canAsk && papersEnabled ? openPaperFilePicker : undefined}
                   onImportFromConnection={canAsk ? openConnectionImport : undefined}
                   onIdeaClick={() => {
                     if (followUpStep) setFollowHidden((hidden) => !hidden);

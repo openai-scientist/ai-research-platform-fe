@@ -131,6 +131,7 @@ export function ExploreComposer({
   sourcesLoading = false,
   loadedVersionIds = [],
   loadedPaperCount = 0,
+  papersEnabled = false,
   suggestions = [],
   columnsByVersion,
   busyVersionId = null,
@@ -152,6 +153,7 @@ export function ExploreComposer({
   onLoadVersion,
   onRemoveVersion,
   onUploadFile,
+  onUploadPaper,
   onImportFromConnection,
   onTabPrompt,
   onIdeaClick,
@@ -177,6 +179,7 @@ export function ExploreComposer({
   sourcesLoading?: boolean;
   loadedVersionIds?: readonly string[];
   loadedPaperCount?: number;
+  papersEnabled?: boolean;
   suggestions?: readonly ExploreSuggestionItem[];
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   busyVersionId?: string | null;
@@ -198,6 +201,7 @@ export function ExploreComposer({
   onLoadVersion?: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion?: (source: ExploreSource) => Promise<void> | void;
   onUploadFile?: () => void;
+  onUploadPaper?: () => void;
   onImportFromConnection?: () => void;
   onTabPrompt?: () => void;
   onIdeaClick?: () => void;
@@ -518,15 +522,15 @@ export function ExploreComposer({
             <div className="flex min-w-0 flex-wrap items-center gap-1">
               {!running && hasPickerActions && onLoadVersion && onRemoveVersion && (
                 <>
-                  {canAsk && (onUploadFile || onImportFromConnection) ? (
+                  {canAsk && (onUploadFile || onUploadPaper || onImportFromConnection) ? (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
                           type="button"
                           size="icon-sm"
                           variant="ghost"
-                          aria-label="Add data"
-                          title="Add data"
+                          aria-label={papersEnabled ? "Add sources" : "Add data"}
+                          title={papersEnabled ? "Add sources" : "Add data"}
                           disabled={attachDisabled}
                           className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
                         >
@@ -538,7 +542,13 @@ export function ExploreComposer({
                           {onUploadFile && (
                             <DropdownMenuItem onSelect={onUploadFile}>
                               <Upload />
-                              Upload a file
+                              {onUploadPaper ? "Upload a dataset" : "Upload a file"}
+                            </DropdownMenuItem>
+                          )}
+                          {onUploadPaper && (
+                            <DropdownMenuItem onSelect={onUploadPaper}>
+                              <FileText />
+                              Upload a paper
                             </DropdownMenuItem>
                           )}
                           {onImportFromConnection && (
@@ -557,7 +567,7 @@ export function ExploreComposer({
                             }}
                           >
                             <Database />
-                            Choose from project datasets
+                            {papersEnabled ? "Choose from project sources" : "Choose from project datasets"}
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
                       </DropdownMenuContent>
@@ -767,15 +777,16 @@ export function ExploreComposer({
               {running ? (
                 <Button
                   type="button"
-                  size="icon-sm"
+                  size="xs"
                   variant="default"
-                  aria-label="Stop"
-                  title="Stop"
+                  aria-label={stopping ? "Stopping" : "Stop"}
+                  title={stopping ? "Stopping…" : "Stop (Esc)"}
                   disabled={stopping}
                   onClick={onStop}
-                  className="size-8 shrink-0 rounded-full"
+                  className="h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full px-3 font-medium text-xs"
                 >
-                  <Square className="size-3 fill-current" />
+                  <Square className="size-2.5 fill-current" aria-hidden="true" />
+                  <span>{stopping ? "Stopping…" : "Stop"}</span>
                 </Button>
               ) : (
                 <Button

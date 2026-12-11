@@ -128,9 +128,12 @@ export function ExploreProgressTimeline({
               aria-hidden="true"
               className={cn("absolute top-1.5 -left-4 size-2 rounded-full ring-2 ring-background", dotTone)}
             />
-            <span className="flex min-w-0 items-center gap-2">
-              <ProgressStepIcon type={entry.type} className={isActive ? "text-primary" : "text-muted-foreground/75"} />
-              <span className="min-w-0 truncate">{entry.label}</span>
+            <span className="flex min-w-0 items-start gap-2 leading-snug">
+              <ProgressStepIcon
+                type={entry.type}
+                className={cn("mt-0.5", isActive ? "text-primary" : "text-muted-foreground/75")}
+              />
+              <span className="min-w-0 break-words">{entry.label}</span>
             </span>
             {entry.sources && entry.sources.length > 0 && <ProgressSourceChips sources={entry.sources} />}
           </li>

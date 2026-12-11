@@ -5,10 +5,12 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { cn } from "cn";
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   Database,
   FileText,
   HelpCircle,
+  History,
   Lock,
   Package,
   Plug,
@@ -20,7 +22,7 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { ExploreSource } from "@/lib/api/services/fetch-explore";
+import type { ExploreSession, ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
@@ -39,8 +41,11 @@ import {
   isSourceSelectable,
   MAX_EXPLORE_TABLES,
   type ResolvedThreadSource,
+  sessionLabel,
+  sessionPopoverMeta,
 } from "./explore-model";
 import { getPaperDisplayTitle, isPaperSelectable } from "./explore-papers";
+import { resolveSessionDatasetNames } from "./explore-session-history";
 import { ExploreTablePickerList } from "./explore-source-picker";
 
 export interface EntryChatTurn {
@@ -74,6 +79,8 @@ export function ExploreEntryView({
   turns,
   loadConfirmations = [],
   ingestJobs = [],
+  recentSessions = [],
+  sourcesByVersion,
   starterQuestions = [],
   starterPrompts,
   canAsk,
@@ -96,6 +103,8 @@ export function ExploreEntryView({
   onDismissIngest,
   onLoadVersion,
   onRemoveVersion,
+  onSelectSession,
+  onOpenHistory,
   sessionControls,
   composer,
 }: {
@@ -113,6 +122,8 @@ export function ExploreEntryView({
   turns: readonly EntryChatTurn[];
   loadConfirmations?: readonly ExploreLoadConfirmation[];
   ingestJobs?: readonly ExploreIngestJob[];
+  recentSessions?: readonly ExploreSession[];
+  sourcesByVersion?: ReadonlyMap<string, ExploreSource>;
   starterQuestions?: readonly string[];
   starterPrompts?: readonly ExploreStarterPrompt[];
   canAsk: boolean;
@@ -135,6 +146,8 @@ export function ExploreEntryView({
   onDismissIngest?: (jobId: string) => void;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
+  onSelectSession?: (sessionId: string) => void;
+  onOpenHistory?: () => void;
   sessionControls?: ReactNode;
   composer: ReactNode;
 }) {
@@ -468,6 +481,59 @@ export function ExploreEntryView({
                     What can I ask?
                   </Button>
                 </div>
+
+                {recentSessions.length > 0 && onSelectSession && (
+                  <section
+                    aria-label="Recent sessions"
+                    data-recent-sessions="true"
+                    className="mt-1 flex w-full flex-col gap-1.5 border-border/55 border-t pt-4"
+                  >
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <span className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
+                        <History className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span>Recent sessions</span>
+                      </span>
+                      {onOpenHistory && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={onOpenHistory}
+                          className="h-6 whitespace-nowrap px-1.5 font-normal text-[11px] text-muted-foreground hover:text-foreground"
+                        >
+                          All history
+                          <ArrowRight data-icon="inline-end" />
+                        </Button>
+                      )}
+                    </div>
+                    <ul className="flex flex-col gap-0.5">
+                      {recentSessions.slice(0, 3).map((session) => {
+                        const datasetNames = sourcesByVersion
+                          ? resolveSessionDatasetNames(session, sourcesByVersion)
+                          : [];
+                        const title = sessionLabel(session, null, datasetNames);
+                        const meta = sessionPopoverMeta(session);
+                        return (
+                          <li key={session.id}>
+                            <button
+                              type="button"
+                              onClick={() => onSelectSession(session.id)}
+                              className={cn(
+                                "group flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted/50",
+                                FOCUS,
+                              )}
+                            >
+                              <span className="min-w-0 truncate text-foreground/90 text-xs group-hover:text-foreground">
+                                {title}
+                              </span>
+                              <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{meta}</span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                )}
               </div>
             )}
 

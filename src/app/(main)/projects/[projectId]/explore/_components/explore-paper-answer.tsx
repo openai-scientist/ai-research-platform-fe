@@ -55,9 +55,10 @@ import {
   parseCitationTokens,
 } from "./explore-papers";
 import { ExploreProgressTimeline } from "./explore-progress-timeline";
-import { formatWorkedLabel } from "./explore-timer";
+import { formatStepTime, formatWorkedLabel } from "./explore-timer";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
+const MAX_INITIAL_VISIBLE_CITATIONS = 4;
 
 function formatCitationAuthors(authors: readonly string[] | undefined): string | null {
   if (!authors || authors.length === 0) return null;
@@ -350,10 +351,33 @@ export function ExplorePaperAnswer({
     [papersByFileId, papersLoaded, step],
   );
   const workedLabel = formatWorkedLabel(step.duration_ms);
+  const stepTimeLabel = formatStepTime(step.created_at);
   const progressItems = step.progress ?? [];
   const [copied, setCopied] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
+  const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [hoveredCitationN, setHoveredCitationN] = useState<number | null>(null);
+
+  const hasOverflowCitations = payload.citations.length > MAX_INITIAL_VISIBLE_CITATIONS;
+  const hiddenCitationsCount = Math.max(0, payload.citations.length - MAX_INITIAL_VISIBLE_CITATIONS);
+  const hiddenCitationNumbers = useMemo(
+    () => new Set(payload.citations.slice(MAX_INITIAL_VISIBLE_CITATIONS).map((citation) => citation.n)),
+    [payload.citations],
+  );
+  const activeCitationInOverflow = useMemo(() => {
+    if (!hasOverflowCitations) return false;
+    if (hoveredCitationN !== null && hiddenCitationNumbers.has(hoveredCitationN)) return true;
+    if (!activeCitationKey) return false;
+    for (const n of hiddenCitationNumbers) {
+      if (activeCitationKey === `${step.id}:${n}`) return true;
+    }
+    return false;
+  }, [activeCitationKey, hasOverflowCitations, hiddenCitationNumbers, hoveredCitationN, step.id]);
+  const showAllSources = !hasOverflowCitations || sourcesExpanded || activeCitationInOverflow;
+  const visibleSourceIds = useMemo(() => {
+    const slice = showAllSources ? payload.citations : payload.citations.slice(0, MAX_INITIAL_VISIBLE_CITATIONS);
+    return new Set(slice.map((citation) => `${step.id}-cite-${citation.n}`));
+  }, [payload.citations, showAllSources, step.id]);
 
   useEffect(() => {
     if (!copied) return;
@@ -473,6 +497,7 @@ export function ExplorePaperAnswer({
   const SourcePart: SourceMessagePartComponent = useMemo(
     () =>
       function PaperSourceItem({ id, title }) {
+        if (!visibleSourceIds.has(id)) return null;
         const citation = citationBySourceId.get(id);
         if (!citation) return null;
 
@@ -612,6 +637,7 @@ export function ExplorePaperAnswer({
       onOpenCitation,
       papersByFileId,
       step,
+      visibleSourceIds,
     ],
   );
 
@@ -663,6 +689,15 @@ export function ExplorePaperAnswer({
             <span>Source changed since this answer</span>
           </span>
         )}
+        {stepTimeLabel && (
+          <time
+            dateTime={step.created_at}
+            title={step.created_at}
+            className="text-[11px] text-muted-foreground/75 tabular-nums"
+          >
+            {stepTimeLabel}
+          </time>
+        )}
       </div>
 
       {progressItems.length > 0 && progressOpen && (
@@ -710,9 +745,24 @@ export function ExplorePaperAnswer({
             {/* Sources cards rendered from assistant-ui SourceMessagePart primitives */}
             {payload.citations.length > 0 && (
               <section aria-label="Sources" className="flex min-w-0 flex-col gap-2 pt-0.5">
-                <div className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
-                  <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>Sources ({payload.citations.length})</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
+                    <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="tabular-nums">Sources ({payload.citations.length})</span>
+                  </div>
+                  {hasOverflowCitations && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      data-sources-overflow-toggle="true"
+                      aria-expanded={showAllSources}
+                      onClick={() => setSourcesExpanded((prev) => !prev)}
+                      className="h-6 whitespace-nowrap px-2 font-normal text-[11px] text-muted-foreground tabular-nums hover:text-foreground"
+                    >
+                      {showAllSources ? "Show fewer" : `+${hiddenCitationsCount} more`}
+                    </Button>
+                  )}
                 </div>
                 <div className={cn("grid min-w-0 grid-cols-1 gap-2", payload.citations.length > 1 && "sm:grid-cols-2")}>
                   <MessagePrimitive.Parts components={{ Text: EmptyPart, Source: SourcePart, Empty: EmptyPart }} />

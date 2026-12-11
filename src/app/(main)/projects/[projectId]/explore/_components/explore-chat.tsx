@@ -72,7 +72,7 @@ import {
 } from "./explore-report";
 import { ReportMarkdownBlock } from "./explore-report-view";
 import { FormattedRichText } from "./explore-rich-text";
-import { formatWorkedLabel, formatWorkingElapsed } from "./explore-timer";
+import { formatStepTime, formatWorkedLabel, formatWorkingElapsed } from "./explore-timer";
 import { WorkingNode } from "./working-node";
 
 import "../../workspaces/_components/data-studio/rail.css";
@@ -132,11 +132,13 @@ function UserQuestionBubble({
  */
 function StepWorkSummary({
   durationMs,
+  createdAt,
   code,
   progress,
   showDataChip = false,
 }: {
   durationMs?: number | null;
+  createdAt?: string | null;
   code: string | null;
   progress?: readonly ExploreReportProgressItem[];
   showDataChip?: boolean;
@@ -144,11 +146,12 @@ function StepWorkSummary({
   const [codeOpen, setCodeOpen] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
   const workedLabel = formatWorkedLabel(durationMs);
+  const stepTimeLabel = formatStepTime(createdAt);
   const hasCode = Boolean(code && code.trim().length > 0);
   const progressItems = progress ?? [];
   const hasProgress = progressItems.length > 0;
 
-  if (!workedLabel && !hasCode && !hasProgress && !showDataChip) return null;
+  if (!workedLabel && !stepTimeLabel && !hasCode && !hasProgress && !showDataChip) return null;
 
   const dataChip = showDataChip ? (
     <Badge variant="secondary" data-answered-from="data" className="h-5 gap-1 px-1.5 font-medium text-[10.5px]">
@@ -156,6 +159,13 @@ function StepWorkSummary({
       Data
     </Badge>
   ) : null;
+
+  const timeTag =
+    stepTimeLabel && createdAt ? (
+      <time dateTime={createdAt} title={createdAt} className="text-[11px] text-muted-foreground/75 tabular-nums">
+        {stepTimeLabel}
+      </time>
+    ) : null;
 
   if (!hasCode && !hasProgress) {
     return (
@@ -167,6 +177,7 @@ function StepWorkSummary({
             <span>{workedLabel}</span>
           </span>
         )}
+        {timeTag}
       </div>
     );
   }
@@ -215,6 +226,7 @@ function StepWorkSummary({
             />
           </button>
         )}
+        {timeTag}
       </div>
       {hasProgress && progressOpen && (
         <div className="rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
@@ -685,6 +697,7 @@ function ReportChatBlock({
   const tableSummary = summarizeStepTables(step);
   const reportTitle = report?.title.trim() || item.title;
   const reportSummary = report?.summary.trim() || "";
+  const stepTimeLabel = formatStepTime(step.created_at);
 
   useEffect(() => {
     if (!copied) return;
@@ -718,6 +731,15 @@ function ReportChatBlock({
           </span>
         )}
         <ReportProgressSummary durationMs={step.duration_ms} progress={step.progress} />
+        {stepTimeLabel && (
+          <time
+            dateTime={step.created_at}
+            title={step.created_at}
+            className="text-[11px] text-muted-foreground/75 tabular-nums"
+          >
+            {stepTimeLabel}
+          </time>
+        )}
       </div>
 
       {openable && summary.firstChartPlan && (
@@ -1164,6 +1186,7 @@ export function ExploreChat({
                 <div className="flex min-w-0 flex-col gap-2.5">
                   <StepWorkSummary
                     durationMs={step.duration_ms}
+                    createdAt={step.created_at}
                     code={step.code}
                     progress={step.progress}
                     showDataChip={showDataChip}

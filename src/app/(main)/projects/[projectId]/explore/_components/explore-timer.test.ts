@@ -6,6 +6,7 @@ import { isRecoverableAskDrop } from "./explore-ask-recovery";
 import {
   cancelAskWithFallback,
   formatDurationMmSs,
+  formatStepTime,
   formatWorkedLabel,
   formatWorkingElapsed,
   generateAskRequestId,
@@ -29,6 +30,11 @@ describe("explore-timer and cancel state", () => {
     expect(formatWorkedLabel(22_000)).toBe("Worked 0:22");
     expect(formatWorkedLabel(null)).toBeNull();
     expect(formatWorkedLabel(undefined)).toBeNull();
+
+    expect(formatStepTime("2026-12-11T09:15:00Z")).toMatch(/\d{1,2}:\d{2}/);
+    expect(formatStepTime(null)).toBeNull();
+    expect(formatStepTime(undefined)).toBeNull();
+    expect(formatStepTime("not-a-date")).toBeNull();
   });
 
   it("computes live elapsed time safely without negative drift", () => {

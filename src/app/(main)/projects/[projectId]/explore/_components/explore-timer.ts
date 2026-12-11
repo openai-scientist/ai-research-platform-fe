@@ -30,6 +30,22 @@ export function formatWorkingElapsed(startedAtMs: number, nowMs: number): string
   return formatDurationMmSs(elapsed) ?? "0:00";
 }
 
+const stepTimeFormatter = new Intl.DateTimeFormat("en-US", {
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/**
+ * Formats a persisted step's ISO timestamp as a concise clock time (e.g. `11:15 AM`).
+ * Returns `null` when missing or invalid so callers can omit it cleanly.
+ */
+export function formatStepTime(isoTimestamp: string | null | undefined): string | null {
+  if (!isoTimestamp) return null;
+  const date = new Date(isoTimestamp);
+  if (Number.isNaN(date.getTime())) return null;
+  return stepTimeFormatter.format(date);
+}
+
 /** Generates a client UUID v4 `request_id` for each `/ask` request so it can be cancelled. */
 export function generateAskRequestId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {

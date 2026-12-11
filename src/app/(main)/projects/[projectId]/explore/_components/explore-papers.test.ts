@@ -4,13 +4,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { ExploreStep } from "@/lib/api/services/fetch-explore";
+import type { ExploreSession, ExploreStep } from "@/lib/api/services/fetch-explore";
 import type { PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 import { ApiError } from "@/types/api";
 
 import { ExploreChat } from "./explore-chat";
 import { ExploreComposer } from "./explore-composer";
+import { ExploreEntryView } from "./explore-entry-view";
 import { deriveExploreComposerReason } from "./explore-model";
 import { ExplorePaperAnswer } from "./explore-paper-answer";
 import { ExplorePaperGuide } from "./explore-paper-guide";
@@ -878,5 +879,161 @@ describe("not_found rendering and Papers tab visibility", () => {
     );
     expect(errorGuideHtml).toContain("Profile generation failed: Model rate limit");
     expect(errorGuideHtml).toContain("The paper remains searchable");
+  });
+
+  it("renders labeled Stop control, source-overflow +N more collapse, and real Recent sessions strip", () => {
+    const runningComposerHtml = renderToStaticMarkup(
+      createElement(ExploreComposer, {
+        contextLabel: "1 dataset",
+        hasSelectedStep: false,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
+        running: true,
+        runningStartedAtMs: Date.now() - 5000,
+        stopping: false,
+        reason: null,
+        error: null,
+        papersEnabled: true,
+        onUploadPaper: () => undefined,
+        onClearContext: () => undefined,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(runningComposerHtml).toContain("Stop");
+    expect(runningComposerHtml).toContain("Esc");
+    expect(runningComposerHtml).toContain("to stop");
+
+    const idlePaperComposerHtml = renderToStaticMarkup(
+      createElement(ExploreComposer, {
+        contextLabel: "1 paper",
+        hasSelectedStep: false,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
+        running: false,
+        reason: null,
+        error: null,
+        papersEnabled: true,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onUploadFile: () => undefined,
+        onUploadPaper: () => undefined,
+        onClearContext: () => undefined,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(idlePaperComposerHtml).toContain('aria-label="Add sources"');
+
+    const manyCitations: PaperCitation[] = Array.from({ length: 6 }, (_, idx) => ({
+      n: idx + 1,
+      project_file_id: `file-${idx + 1}`,
+      filename: `paper-${idx + 1}.pdf`,
+      title: `Paper ${idx + 1}`,
+      paper: null,
+      page: idx + 1,
+      bbox: null,
+      quote: `Quote from paper ${idx + 1}.`,
+      chunk_id: `ch-${idx + 1}`,
+      score: 0.9 - idx * 0.05,
+      confirmed: false,
+      evidence_id: null,
+    }));
+    const manyStep = makePaperStep({
+      id: "step-many",
+      answer: "Result supported by [1], [2], [3], [4], [5], and [6].",
+      citations: manyCitations,
+    });
+
+    const collapsedHtml = renderToStaticMarkup(
+      createElement(ExplorePaperAnswer, {
+        step: manyStep,
+        canAsk: true,
+        askDisabled: false,
+        onOpenCitation: () => undefined,
+        onAskAbout: () => undefined,
+      }),
+    );
+    expect(collapsedHtml).toContain('data-sources-overflow-toggle="true"');
+    expect(collapsedHtml).toContain("+2 more");
+    expect(collapsedHtml).toContain("Quote from paper 4.");
+    expect(collapsedHtml).not.toContain("Quote from paper 5.");
+
+    const activeOverflowHtml = renderToStaticMarkup(
+      createElement(ExplorePaperAnswer, {
+        step: manyStep,
+        activeCitationKey: "step-many:5",
+        canAsk: true,
+        askDisabled: false,
+        onOpenCitation: () => undefined,
+        onAskAbout: () => undefined,
+      }),
+    );
+    expect(activeOverflowHtml).toContain("Show fewer");
+    expect(activeOverflowHtml).toContain("Quote from paper 5.");
+
+    const recentSessions: ExploreSession[] = [
+      {
+        id: "sess-recent-1",
+        title: "Bank churn cohorts",
+        title_source: "auto",
+        dataset_version_ids: ["v1"],
+        paper_file_ids: [],
+        step_count: 3,
+        created_by: "u1",
+        created_at: "2026-12-10T09:00:00Z",
+        last_activity_at: "2026-12-11T09:00:00Z",
+      },
+    ];
+    const entryWithRecentHtml = renderToStaticMarkup(
+      createElement(ExploreEntryView, {
+        projectId: "proj-1",
+        sources: [],
+        sourcesLoading: false,
+        sourcesError: null,
+        turns: [],
+        recentSessions,
+        canAsk: true,
+        onErrorAction: () => undefined,
+        onShowDatasets: () => undefined,
+        onCompareDatasets: () => undefined,
+        onWhatCanIAsk: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onSelectSession: () => undefined,
+        onOpenHistory: () => undefined,
+        composer: null,
+      }),
+    );
+    expect(entryWithRecentHtml).toContain('data-recent-sessions="true"');
+    expect(entryWithRecentHtml).toContain("Bank churn cohorts");
+    expect(entryWithRecentHtml).toContain("All history");
+
+    const entryEmptyHtml = renderToStaticMarkup(
+      createElement(ExploreEntryView, {
+        projectId: "proj-1",
+        sources: [],
+        sourcesLoading: false,
+        sourcesError: null,
+        turns: [],
+        recentSessions: [],
+        canAsk: true,
+        onErrorAction: () => undefined,
+        onShowDatasets: () => undefined,
+        onCompareDatasets: () => undefined,
+        onWhatCanIAsk: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onSelectSession: () => undefined,
+        composer: null,
+      }),
+    );
+    expect(entryEmptyHtml).not.toContain('data-recent-sessions="true"');
   });
 });
