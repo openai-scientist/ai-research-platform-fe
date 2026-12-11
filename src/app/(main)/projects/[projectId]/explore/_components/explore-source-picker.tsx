@@ -902,7 +902,12 @@ function DatasetCheckboxRow({
   }
 
   return (
-    <div className="flex items-start gap-2.5 py-2">
+    <div
+      className={cn(
+        "-mx-2 flex items-start gap-2.5 rounded-lg px-2 py-2 transition-colors",
+        isLoaded ? "bg-background/85 shadow-2xs ring-1 ring-border/55" : "hover:bg-background/60",
+      )}
+    >
       {capacityDisabledReason ? (
         <Tooltip>
           <TooltipTrigger asChild>
@@ -916,7 +921,7 @@ function DatasetCheckboxRow({
         checkboxNode
       )}
 
-      <div className={cn("flex min-w-0 flex-1 flex-col gap-0.5", !selectable && "opacity-65")}>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex min-w-0 items-center gap-1.5">
           {isPackage ? (
             <Package className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -926,7 +931,8 @@ function DatasetCheckboxRow({
           <label
             htmlFor={`source-ds-${activeVersion.version_id}`}
             className={cn(
-              "min-w-0 flex-1 truncate font-medium text-foreground text-xs",
+              "min-w-0 flex-1 truncate font-medium text-xs",
+              selectable ? "text-foreground" : "text-foreground/75",
               !checkboxDisabled && "cursor-pointer",
             )}
             title={activeVersion.dataset_name}
@@ -1058,7 +1064,13 @@ function PaperCheckboxRow({
     (paper.status === "ready" || paper.status === "searchable" || paper.status === "failed");
 
   return (
-    <div className="flex flex-col gap-1 py-2" data-paper-status={paper.status}>
+    <div
+      className={cn(
+        "-mx-2 flex flex-col gap-1 rounded-lg px-2 py-2 transition-colors",
+        isChecked ? "bg-background/85 shadow-2xs ring-1 ring-border/55" : "hover:bg-background/60",
+      )}
+      data-paper-status={paper.status}
+    >
       <div className="flex items-start gap-2.5">
         <Checkbox
           id={`source-paper-${paper.project_file_id}`}
@@ -1289,7 +1301,7 @@ export function ExploreSourcePicker({
     <TooltipProvider>
       <div className="flex min-w-0 flex-col gap-4">
         {searchable && hasAnySources && (
-          <InputGroup>
+          <InputGroup className="h-8 rounded-lg border-border/70 bg-background/90 shadow-none">
             <InputGroupAddon align="inline-start">
               <Search aria-hidden="true" />
             </InputGroupAddon>
@@ -1299,6 +1311,7 @@ export function ExploreSourcePicker({
               onChange={(event) => setQuery(event.target.value)}
               placeholder={papersEnabled ? "Filter datasets and papers…" : "Filter datasets…"}
               aria-label={papersEnabled ? "Filter datasets and papers" : "Filter datasets"}
+              className="text-xs"
             />
           </InputGroup>
         )}
@@ -1308,7 +1321,7 @@ export function ExploreSourcePicker({
           <div className="flex items-center justify-between gap-2">
             <FieldLegend
               variant="label"
-              className="mb-0 flex items-center gap-1.5 font-semibold text-[11px] text-muted-foreground uppercase tracking-wider"
+              className="mb-0 flex items-center gap-1.5 font-medium text-muted-foreground text-xs"
             >
               <Database className="size-3.5 shrink-0" aria-hidden="true" />
               <span>Datasets</span>
@@ -1320,7 +1333,7 @@ export function ExploreSourcePicker({
             </FieldLegend>
 
             {canAsk && (onUploadFile ?? onImportFromConnection) && (
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-0.5">
                 {onUploadFile && (
                   <Button
                     type="button"
@@ -1328,7 +1341,7 @@ export function ExploreSourcePicker({
                     variant="ghost"
                     disabled={busy}
                     onClick={onUploadFile}
-                    className="h-6 whitespace-nowrap px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                    className="h-6 whitespace-nowrap rounded-md px-1.5 font-normal text-[11px] text-muted-foreground hover:text-foreground"
                   >
                     <Upload data-icon="inline-start" />
                     Upload
@@ -1341,7 +1354,7 @@ export function ExploreSourcePicker({
                     variant="ghost"
                     disabled={busy}
                     onClick={onImportFromConnection}
-                    className="h-6 whitespace-nowrap px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                    className="h-6 whitespace-nowrap rounded-md px-1.5 font-normal text-[11px] text-muted-foreground hover:text-foreground"
                   >
                     <Plug data-icon="inline-start" />
                     Connect
@@ -1355,30 +1368,28 @@ export function ExploreSourcePicker({
 
           {sourcesLoading && (
             <div role="status" aria-label="Loading datasets" className="flex flex-col gap-2 py-1">
-              <Skeleton className="h-9 w-full rounded-md" />
-              <Skeleton className="h-9 w-full rounded-md" />
+              <Skeleton className="h-9 w-full rounded-lg" />
+              <Skeleton className="h-9 w-full rounded-lg" />
             </div>
           )}
 
           {!sourcesLoading && sources.length === 0 && (
-            <Empty className="border-0 bg-muted/25 p-3.5">
-              <EmptyHeader>
-                <EmptyTitle className="text-xs">No platform datasets yet</EmptyTitle>
-                <EmptyDescription className="text-[11px]">
-                  {canAsk && (onUploadFile || onImportFromConnection)
-                    ? "Upload a dataset or import from a connection to check it here."
-                    : "No platform datasets are available in this project."}
-                </EmptyDescription>
-              </EmptyHeader>
+            <div className="flex flex-col items-center gap-2 rounded-xl border border-border/70 border-dashed bg-background/60 px-3.5 py-4 text-center">
+              <p className="font-medium text-foreground text-xs">No platform datasets yet</p>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                {canAsk && (onUploadFile || onImportFromConnection)
+                  ? "Upload a dataset or import from a connection to check it here."
+                  : "No platform datasets are available in this project."}
+              </p>
               {(!canAsk || (!onUploadFile && !onImportFromConnection)) && (
-                <Button asChild size="xs" variant="outline">
+                <Button asChild size="xs" variant="outline" className="mt-0.5">
                   <Link href={datasetsListHref(projectId)}>
                     Open Datasets
                     <ArrowUpRight data-icon="inline-end" />
                   </Link>
                 </Button>
               )}
-            </Empty>
+            </div>
           )}
 
           {!sourcesLoading && sources.length > 0 && filteredDatasetGroups.length === 0 && (
@@ -1388,7 +1399,7 @@ export function ExploreSourcePicker({
           )}
 
           {!sourcesLoading && filteredDatasetGroups.length > 0 && (
-            <div className="flex flex-col divide-y divide-border/60" data-slot="checkbox-group">
+            <div className="flex flex-col gap-1" data-slot="checkbox-group">
               {filteredDatasetGroups.map((group) => (
                 <DatasetCheckboxRow
                   key={group.datasetId}
@@ -1416,13 +1427,13 @@ export function ExploreSourcePicker({
         {/* Group 2: Papers (hidden when papers feature is disabled) */}
         {papersEnabled && (
           <>
-            <Separator />
+            <Separator className="bg-border/55" />
 
             <FieldSet className="gap-2.5" data-sources-group="papers">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <FieldLegend
                   variant="label"
-                  className="mb-0 flex items-center gap-1.5 font-semibold text-[11px] text-muted-foreground uppercase tracking-wider"
+                  className="mb-0 flex items-center gap-1.5 font-medium text-muted-foreground text-xs"
                 >
                   <FileText className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>Papers</span>
@@ -1452,29 +1463,37 @@ export function ExploreSourcePicker({
                 )}
               </div>
 
-              <div className="flex items-start gap-1.5 rounded-lg bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground leading-snug ring-1 ring-border/60">
-                <Info className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span>{PAPER_AI_NOTICE}</span>
-              </div>
-
               {papersLoading && (
                 <div role="status" aria-label="Loading papers" className="flex flex-col gap-2 py-1">
-                  <Skeleton className="h-9 w-full rounded-md" />
-                  <Skeleton className="h-9 w-full rounded-md" />
+                  <Skeleton className="h-9 w-full rounded-lg" />
+                  <Skeleton className="h-9 w-full rounded-lg" />
                 </div>
               )}
 
               {!papersLoading && papers.length === 0 && (
-                <Empty className="border-0 bg-muted/25 p-3.5">
-                  <EmptyHeader>
-                    <EmptyTitle className="text-xs">No papers uploaded yet</EmptyTitle>
-                    <EmptyDescription className="text-[11px]">
+                <div className="flex flex-col items-center gap-2 rounded-xl border border-border/75 border-dashed bg-background/60 px-3.5 py-4 text-center">
+                  <div className="flex flex-col gap-1">
+                    <p className="font-medium text-foreground text-xs">No papers uploaded yet</p>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
                       {canAsk && onUploadPaper
                         ? "Upload a PDF, Word, or text file. Indexing and profiling start automatically."
                         : "No project documents have been indexed yet."}
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
+                    </p>
+                  </div>
+                  {canAsk && onUploadPaper && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={busy ? true : uploadingPaper}
+                      onClick={onUploadPaper}
+                      className="mt-1 h-7 whitespace-nowrap rounded-lg bg-background px-3 text-xs shadow-2xs"
+                    >
+                      {uploadingPaper ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
+                      {uploadingPaper ? "Uploading…" : "Upload paper"}
+                    </Button>
+                  )}
+                </div>
               )}
 
               {!papersLoading && papers.length > 0 && filteredPapers.length === 0 && (
@@ -1484,7 +1503,7 @@ export function ExploreSourcePicker({
               )}
 
               {!papersLoading && filteredPapers.length > 0 && (
-                <div className="flex flex-col divide-y divide-border/60" data-slot="checkbox-group">
+                <div className="flex flex-col gap-1" data-slot="checkbox-group">
                   {filteredPapers.map((paper) => {
                     const isChecked = loadedPaperFileIds.includes(paper.project_file_id);
                     const isItemBusy = busyPaperId === paper.id || busyPaperId === paper.project_file_id;
@@ -1509,19 +1528,24 @@ export function ExploreSourcePicker({
                 </div>
               )}
 
-              {canAsk && onUploadPaper && (
+              {!papersLoading && papers.length > 0 && canAsk && onUploadPaper && (
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
                   disabled={busy ? true : uploadingPaper}
                   onClick={onUploadPaper}
-                  className="h-8 w-full justify-center whitespace-nowrap text-xs"
+                  className="h-8 w-full justify-center whitespace-nowrap rounded-lg border-border/75 bg-background/80 text-xs shadow-none hover:bg-background"
                 >
                   {uploadingPaper ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
                   {uploadingPaper ? "Uploading…" : "Upload paper"}
                 </Button>
               )}
+
+              <p className="flex items-start gap-1.5 px-0.5 text-[11px] text-muted-foreground/85 leading-snug">
+                <Info className="mt-0.5 size-3 shrink-0 text-muted-foreground/75" aria-hidden="true" />
+                <span>{PAPER_AI_NOTICE}</span>
+              </p>
             </FieldSet>
           </>
         )}

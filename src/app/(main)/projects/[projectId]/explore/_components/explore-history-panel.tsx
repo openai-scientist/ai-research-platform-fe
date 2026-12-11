@@ -125,15 +125,15 @@ export function ExploreHistoryPanel({
     });
   }, [currentSessionId, flatIds]);
 
-  // Focus search input on open for fine-pointer devices so keyboard nav works immediately.
+  // Focus search input on open for fine-pointer devices only when sessions exist.
   useEffect(() => {
-    if (editingSessionId) return;
+    if (editingSessionId || sessions.length === 0) return;
     if (typeof window === "undefined") return;
     const isFinePointer = typeof window.matchMedia === "function" && window.matchMedia("(hover: hover)").matches;
     if (isFinePointer) {
       searchInputRef.current?.focus();
     }
-  }, [editingSessionId]);
+  }, [editingSessionId, sessions.length]);
 
   // Focus & select inline rename input when entering edit mode.
   useEffect(() => {
@@ -324,9 +324,7 @@ export function ExploreHistoryPanel({
       <div className="flex flex-col gap-4 p-3">
         {dateGroups.map((group) => (
           <section key={group.key} aria-label={group.label} className="flex flex-col gap-1.5">
-            <h3 className="px-1 font-medium text-[11px] text-muted-foreground uppercase tracking-wide">
-              {group.label}
-            </h3>
+            <h3 className="px-1.5 font-medium text-muted-foreground text-xs">{group.label}</h3>
             <ul className="flex flex-col gap-1">
               {group.sessions.map((session) => {
                 const active = session.id === currentSessionId;
@@ -406,11 +404,11 @@ export function ExploreHistoryPanel({
                   );
                 }
 
-                let rowSurfaceClass = "bg-card/60 hover:bg-accent/50";
+                let rowSurfaceClass = "bg-transparent hover:bg-background/70";
                 if (active) {
-                  rowSurfaceClass = "bg-accent/90 ring-1 ring-primary/30";
+                  rowSurfaceClass = "bg-background shadow-2xs ring-1 ring-border/80";
                 } else if (highlighted) {
-                  rowSurfaceClass = "bg-accent/60 ring-1 ring-ring/50";
+                  rowSurfaceClass = "bg-background/60 ring-1 ring-border/60";
                 }
 
                 return (
@@ -424,9 +422,9 @@ export function ExploreHistoryPanel({
                       else rowRefs.current.delete(session.id);
                     }}
                     className={cn(
-                      "group/session-row relative flex items-start gap-1.5 rounded-lg px-2.5 py-2 transition-colors",
+                      "group/session-row relative flex items-start gap-1.5 rounded-xl px-3 py-2.5 transition-colors",
                       rowSurfaceClass,
-                      highlighted && active && "ring-2 ring-ring/60",
+                      highlighted && active && "ring-2 ring-ring/50",
                     )}
                   >
                     <button
@@ -640,54 +638,56 @@ export function ExploreHistoryPanel({
   return (
     <TooltipProvider>
       <div ref={panelRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 flex-col gap-2 border-b bg-background/80 px-3 py-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-muted-foreground text-xs tabular-nums">
-              {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
-            </span>
-            {canAsk && (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                disabled={busy}
-                onClick={onNewSession}
-                className="whitespace-nowrap"
-              >
-                <Plus data-icon="inline-start" />
-                New session
-              </Button>
-            )}
-          </div>
-
-          <InputGroup className="h-8 bg-background">
-            <InputGroupAddon align="inline-start">
-              <Search aria-hidden="true" />
-            </InputGroupAddon>
-            <InputGroupInput
-              ref={searchInputRef}
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Search sessions, questions, or datasets…"
-              aria-label="Search sessions"
-              className="text-xs"
-            />
-            {searchQuery && (
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-xs"
-                  aria-label="Clear search"
-                  onClick={() => {
-                    setSearchQuery("");
-                    searchInputRef.current?.focus();
-                  }}
+        {sessions.length > 0 && (
+          <div className="flex shrink-0 flex-col gap-2 border-border/55 border-b bg-background/60 px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-muted-foreground text-xs tabular-nums">
+                {sessions.length} {sessions.length === 1 ? "session" : "sessions"}
+              </span>
+              {canAsk && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={onNewSession}
+                  className="whitespace-nowrap rounded-lg bg-background shadow-none"
                 >
-                  <X />
-                </InputGroupButton>
+                  <Plus data-icon="inline-start" />
+                  New session
+                </Button>
+              )}
+            </div>
+
+            <InputGroup className="h-8 rounded-lg border-border/70 bg-background/90 shadow-none">
+              <InputGroupAddon align="inline-start">
+                <Search aria-hidden="true" />
               </InputGroupAddon>
-            )}
-          </InputGroup>
-        </div>
+              <InputGroupInput
+                ref={searchInputRef}
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Search sessions, questions, or datasets…"
+                aria-label="Search sessions"
+                className="text-xs"
+              />
+              {searchQuery && (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setSearchQuery("");
+                      searchInputRef.current?.focus();
+                    }}
+                  >
+                    <X />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              )}
+            </InputGroup>
+          </div>
+        )}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain">
           {listBody}

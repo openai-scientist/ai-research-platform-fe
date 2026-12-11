@@ -765,9 +765,9 @@ export function ExploreDetailPanel({
     <Tabs
       value={activeTab}
       onValueChange={(value) => onTabChange(value as ExplorePanelTab)}
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden bg-muted/15"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden bg-sidebar/35 dark:bg-sidebar/25"
     >
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background px-2.5 sm:px-3">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-border/55 border-b bg-background/85 px-3 backdrop-blur-xs sm:px-3.5">
         <TabsList
           variant="line"
           className="h-full min-w-0 flex-1 justify-start gap-0.5 overflow-x-auto p-0 [scrollbar-width:none] sm:gap-1 [&::-webkit-scrollbar]:hidden"
@@ -896,7 +896,7 @@ export function ExploreDetailPanel({
         <TabsContent value="paper" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {paperTarget ? (
             <>
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-background/80 px-3 py-1.5">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-border/55 border-b bg-background/65 px-3.5 py-2">
                 <ToggleGroup
                   type="single"
                   size="sm"
@@ -906,7 +906,7 @@ export function ExploreDetailPanel({
                     if (value === "guide" || value === "pdf") setPaperView(value);
                   }}
                   aria-label="Paper detail view"
-                  className="h-7 rounded-lg bg-muted/70 p-0.5 ring-1 ring-border/70"
+                  className="h-7 rounded-lg bg-muted/55 p-0.5"
                 >
                   <ToggleGroupItem
                     value="guide"

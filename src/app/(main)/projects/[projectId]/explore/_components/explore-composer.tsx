@@ -64,10 +64,10 @@ function FollowUpsBox({
   return (
     <section
       aria-label={heading}
-      className="relative mb-1 rounded-xl bg-card px-2.5 py-1.5 shadow-2xs ring-1 ring-border"
+      className="relative mb-1 rounded-xl border border-border/75 bg-card px-3 py-2 shadow-2xs"
     >
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold text-[11px] text-muted-foreground uppercase tracking-wider">{heading}</h3>
+        <h3 className="font-medium text-muted-foreground text-xs">{heading}</h3>
         <button
           type="button"
           aria-label={`Hide ${heading.toLowerCase()}`}
@@ -303,7 +303,8 @@ export function ExploreComposer({
   const isDataScope = askScope === "data";
   const checkedDatasetCount = loadedVersionIds.length;
   const effectiveMode: ExploreComposerMode = isDataScope && reportAvailable ? mode : "answer";
-  const showModeToggle = !running && isDataScope && reportAvailable && Boolean(onModeChange);
+  const showModeToggle = !running && !blocked && isDataScope && reportAvailable && Boolean(onModeChange);
+  const attachDisabled = blockedByError || !canAsk;
   const followUpsHeading = selectedStepNumber ? "Follow-ups" : "Ideas";
   const followUpsVisible = showFollowUps && followUps.length > 0 && !blocked && !running;
   const suggestionsVisible = !mention && !followUpsVisible && !blocked && !running && suggestions.length > 0;
@@ -312,8 +313,11 @@ export function ExploreComposer({
   const elapsedText = showWorkingStrip ? formatWorkingElapsed(runningStartedAtMs, nowMs) : null;
 
   const sourcesCountLabel = useMemo(() => {
+    if (tableCount === 0 && loadedPaperCount === 0) {
+      return "Choose sources";
+    }
     const parts: string[] = [];
-    if (tableCount > 0 || loadedPaperCount === 0) {
+    if (tableCount > 0) {
       parts.push(`${tableCount} ${tableCount === 1 ? "table" : "tables"}`);
     }
     if (loadedPaperCount > 0) {
@@ -411,7 +415,7 @@ export function ExploreComposer({
                 if (onPickSuggestion) onPickSuggestion(item.text);
                 else onSubmit(item.text);
               }}
-              className="h-7 max-w-72 shrink-0 justify-start rounded-full bg-card px-2.5 font-normal text-foreground text-xs hover:bg-accent/50"
+              className="h-7 max-w-72 shrink-0 justify-start rounded-full border-border/70 bg-muted/25 px-3 font-normal text-foreground/90 text-xs shadow-none hover:border-border hover:bg-muted/55"
             >
               <Sparkles data-icon="inline-start" className="text-muted-foreground" />
               <span className="truncate">{item.text}</span>
@@ -423,16 +427,16 @@ export function ExploreComposer({
       <form
         onSubmit={submit}
         className={cn(
-          "flex flex-col overflow-hidden rounded-2xl bg-card ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/60",
-          isFloating ? "shadow-md" : "shadow-xs",
-          blocked && "bg-muted/30",
+          "flex flex-col overflow-hidden rounded-2xl border border-border/80 bg-card transition-[border-color,box-shadow,background-color] focus-within:border-foreground/25 focus-within:shadow-sm",
+          isFloating ? "shadow-sm" : "shadow-xs",
+          blocked && "border-border/65 bg-muted/20 shadow-none",
         )}
       >
         {showWorkingStrip && (
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center justify-between gap-2 border-b bg-muted/35 px-3.5 py-1.5 text-xs"
+            className="flex items-center justify-between gap-2 border-border/60 border-b bg-muted/30 px-4 py-1.5 text-xs"
           >
             <span className="flex items-center gap-2 font-medium text-muted-foreground">
               <span className="relative flex size-2 shrink-0" aria-hidden="true">
@@ -445,14 +449,14 @@ export function ExploreComposer({
           </div>
         )}
 
-        <div className="flex flex-col gap-2 px-3.5 pt-2.5 pb-2">
+        <div className="flex flex-col gap-2.5 px-4 pt-3 pb-2.5">
           {!isEntry && !blocked && (
             <span
               className={cn(
-                "inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-xs ring-1",
+                "inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs",
                 hasSelectedStep
-                  ? "bg-primary/10 text-foreground ring-primary/25"
-                  : "bg-muted/60 text-muted-foreground ring-border/70",
+                  ? "border-primary/25 bg-primary/8 text-foreground"
+                  : "border-border/60 bg-muted/45 text-muted-foreground",
               )}
             >
               {hasSelectedStep && <CornerDownRight className="size-3 shrink-0 text-primary" aria-hidden="true" />}
@@ -472,7 +476,7 @@ export function ExploreComposer({
                   title="New question on the whole table"
                   onClick={onClearContext}
                   className={cn(
-                    "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground",
+                    "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground",
                     FOCUS,
                   )}
                 >
@@ -496,7 +500,7 @@ export function ExploreComposer({
                 if (dismissedForDraft !== null) setDismissedForDraft(null);
               }}
               onKeyDown={onKeyDown}
-              className="block max-h-35 min-h-6 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-70"
+              className="block max-h-35 min-h-7 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground/85 disabled:cursor-not-allowed disabled:opacity-75"
             />
           </label>
 
@@ -513,8 +517,8 @@ export function ExploreComposer({
                           variant="ghost"
                           aria-label="Add data"
                           title="Add data"
-                          disabled={blocked}
-                          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                          disabled={attachDisabled}
+                          className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
                         >
                           <Paperclip />
                         </Button>
@@ -555,12 +559,12 @@ export function ExploreComposer({
                       variant="ghost"
                       aria-label="Attach datasets"
                       title="Attach datasets"
-                      disabled={blocked}
+                      disabled={attachDisabled}
                       onClick={() => {
                         if (onOpenSources) onOpenSources();
                         else setPickerOpen(true);
                       }}
-                      className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                      className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
                     >
                       <Paperclip />
                     </Button>
@@ -571,9 +575,9 @@ export function ExploreComposer({
                       type="button"
                       size="xs"
                       variant="ghost"
-                      disabled={blocked}
+                      disabled={attachDisabled}
                       onClick={onOpenSources}
-                      className="h-7 gap-1 whitespace-nowrap px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
+                      className="h-7 gap-1.5 whitespace-nowrap rounded-lg px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
                     >
                       <Database data-icon="inline-start" />
                       <span className="tabular-nums">{sourcesCountLabel}</span>
@@ -585,8 +589,8 @@ export function ExploreComposer({
                           type="button"
                           size="xs"
                           variant="ghost"
-                          disabled={blocked}
-                          className="h-7 gap-1 whitespace-nowrap px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
+                          disabled={attachDisabled}
+                          className="h-7 gap-1.5 whitespace-nowrap rounded-lg px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
                         >
                           <Database data-icon="inline-start" />
                           <span className="tabular-nums">{sourcesCountLabel}</span>
@@ -652,7 +656,7 @@ export function ExploreComposer({
                 </span>
               )}
 
-              {!running && showScopeSelector && onScopeChange && (
+              {!running && !blocked && showScopeSelector && onScopeChange && (
                 <div className="flex shrink-0 items-center gap-1.5" data-scope-routing-control="true">
                   <ToggleGroup
                     type="single"
@@ -665,7 +669,7 @@ export function ExploreComposer({
                       }
                     }}
                     aria-label="Answer source scope"
-                    className="h-7 rounded-lg bg-muted/70 p-0.5 ring-1 ring-border/70"
+                    className="h-7 rounded-lg bg-muted/55 p-0.5"
                   >
                     <ToggleGroupItem
                       value="auto"
@@ -695,7 +699,7 @@ export function ExploreComposer({
               {showModeToggle && onModeChange && (
                 <fieldset
                   aria-label="Response mode"
-                  className="m-0 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg border-0 bg-muted/70 p-0.5 ring-1 ring-border/70"
+                  className="m-0 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg border-0 bg-muted/55 p-0.5"
                 >
                   <button
                     type="button"
@@ -734,7 +738,7 @@ export function ExploreComposer({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
-              {onIdeaClick && !running && (
+              {onIdeaClick && !running && !blocked && (
                 <Button
                   type="button"
                   size="icon-sm"
@@ -744,7 +748,7 @@ export function ExploreComposer({
                   aria-pressed={ideaActive}
                   disabled={blocked}
                   onClick={onIdeaClick}
-                  className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                  className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
                 >
                   <Lightbulb />
                 </Button>
@@ -759,7 +763,7 @@ export function ExploreComposer({
                   title="Stop"
                   disabled={stopping}
                   onClick={onStop}
-                  className="size-7 shrink-0 rounded-full"
+                  className="size-8 shrink-0 rounded-full"
                 >
                   <Square className="size-3 fill-current" />
                 </Button>
@@ -769,7 +773,7 @@ export function ExploreComposer({
                   size="icon-sm"
                   aria-label={effectiveMode === "report" ? "Generate report" : "Ask"}
                   disabled={sendDisabled}
-                  className="size-7 shrink-0 rounded-full"
+                  className="size-8 shrink-0 rounded-full"
                 >
                   <ArrowUp className="size-4" />
                 </Button>

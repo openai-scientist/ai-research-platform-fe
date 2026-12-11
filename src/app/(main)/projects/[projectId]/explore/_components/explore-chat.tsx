@@ -119,7 +119,7 @@ function UserQuestionBubble({
             <span>Follow-up to {parentNumber}</span>
           </span>
         )}
-        <div className="wrap-break-word rounded-2xl bg-muted px-3.5 py-2 text-foreground text-sm leading-relaxed">
+        <div className="wrap-break-word rounded-2xl bg-muted/75 px-4 py-2.5 text-foreground text-sm leading-relaxed">
           {question}
         </div>
       </div>
@@ -285,9 +285,11 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
       aria-pressed={opened}
       aria-label={`Open result ${item.number}: ${item.title}`}
       className={cn(
-        "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl bg-card text-left ring-1 transition-all",
+        "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border bg-card text-left transition-all",
         FOCUS,
-        opened ? "shadow-xs ring-2 ring-primary/65" : "ring-border hover:bg-accent/20 hover:ring-foreground/25",
+        opened
+          ? "border-primary/55 shadow-xs ring-1 ring-primary/25"
+          : "border-border/70 shadow-2xs hover:border-foreground/20 hover:bg-accent/15 hover:shadow-xs",
       )}
     >
       <div className="flex min-w-0 items-center gap-3 px-3.5 py-2.5">
@@ -470,14 +472,22 @@ function PendingAnswerBlock({
   if (scope === "auto") {
     return (
       <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
-        <div className="flex flex-col gap-1 text-muted-foreground text-xs">
-          <div className="flex items-center gap-2">
+        <div className="relative flex flex-col gap-1.5 pl-4 text-muted-foreground text-xs before:absolute before:top-2 before:bottom-2 before:left-[4.5px] before:w-px before:bg-border/70">
+          <div className="relative flex items-center gap-2">
+            <span
+              className="absolute -left-4 size-2 rounded-full bg-muted-foreground/50 ring-2 ring-background"
+              aria-hidden="true"
+            />
             <Search className="size-3.5 shrink-0" aria-hidden="true" />
             <span>Choosing the best source for your question</span>
           </div>
           {showGenerating && (
-            <div className="explore-message-enter flex items-center gap-2 text-foreground/85">
-              <Activity className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="explore-message-enter relative flex items-center gap-2 font-medium text-foreground/90">
+              <span
+                className="absolute -left-4 size-2 rounded-full bg-primary ring-2 ring-background"
+                aria-hidden="true"
+              />
+              <Activity className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
               <span>Preparing answer</span>
             </div>
           )}
@@ -490,14 +500,22 @@ function PendingAnswerBlock({
   if (scope === "papers") {
     return (
       <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
-        <div className="flex flex-col gap-1 text-muted-foreground text-xs">
-          <div className="flex items-center gap-2">
+        <div className="relative flex flex-col gap-1.5 pl-4 text-muted-foreground text-xs before:absolute before:top-2 before:bottom-2 before:left-[4.5px] before:w-px before:bg-border/70">
+          <div className="relative flex items-center gap-2">
+            <span
+              className="absolute -left-4 size-2 rounded-full bg-muted-foreground/50 ring-2 ring-background"
+              aria-hidden="true"
+            />
             <Search className="size-3.5 shrink-0" aria-hidden="true" />
             <span>Searching selected papers</span>
           </div>
           {showGenerating && (
-            <div className="explore-message-enter flex items-center gap-2 text-foreground/85">
-              <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="explore-message-enter relative flex items-center gap-2 font-medium text-foreground/90">
+              <span
+                className="absolute -left-4 size-2 rounded-full bg-primary ring-2 ring-background"
+                aria-hidden="true"
+              />
+              <FileText className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
               <span>Writing cited answer</span>
             </div>
           )}
@@ -509,8 +527,12 @@ function PendingAnswerBlock({
 
   return (
     <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
-      <div className="flex flex-col gap-1 text-muted-foreground text-xs">
-        <div className="flex items-center gap-2">
+      <div className="relative flex flex-col gap-1.5 pl-4 text-muted-foreground text-xs before:absolute before:top-2 before:bottom-2 before:left-[4.5px] before:w-px before:bg-border/70">
+        <div className="relative flex items-center gap-2">
+          <span
+            className="absolute -left-4 size-2 rounded-full bg-muted-foreground/50 ring-2 ring-background"
+            aria-hidden="true"
+          />
           {mode === "report" ? (
             <FileText className="size-3.5 shrink-0" aria-hidden="true" />
           ) : (
@@ -519,8 +541,12 @@ function PendingAnswerBlock({
           <span>{mode === "report" ? "Starting report" : "Running 1 step"}</span>
         </div>
         {showGenerating && mode !== "report" && (
-          <div className="explore-message-enter flex items-center gap-2 text-foreground/85">
-            <Code2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <div className="explore-message-enter relative flex items-center gap-2 font-medium text-foreground/90">
+            <span
+              className="absolute -left-4 size-2 rounded-full bg-primary ring-2 ring-background"
+              aria-hidden="true"
+            />
+            <Code2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
             <span>Generating code</span>
           </div>
         )}
@@ -564,7 +590,7 @@ function RunningReportBlock({ step }: { step: ExploreStep }) {
         </div>
 
         {progress.length > 0 && (
-          <ul className="flex min-w-0 flex-col gap-1 pl-1">
+          <ul className="relative flex min-w-0 flex-col gap-2 pl-4 before:absolute before:top-2 before:bottom-2 before:left-[4.5px] before:w-px before:bg-border/70">
             {progress.map((entry, index) => {
               const isNewest = index === progress.length - 1;
               return (
@@ -572,13 +598,20 @@ function RunningReportBlock({ step }: { step: ExploreStep }) {
                   // biome-ignore lint/suspicious/noArrayIndexKey: append-only progress log
                   key={`${entry.at}-${index}`}
                   className={cn(
-                    "explore-message-enter flex min-w-0 items-center gap-2",
+                    "explore-message-enter relative flex min-w-0 items-center gap-2",
                     isNewest ? "font-medium text-foreground" : "text-muted-foreground",
                   )}
                 >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "absolute -left-4 size-2 rounded-full ring-2 ring-background",
+                      isNewest ? "bg-primary" : "bg-muted-foreground/45",
+                    )}
+                  />
                   <ProgressStepIcon
                     type={entry.type}
-                    className={isNewest ? "text-primary" : "text-muted-foreground/80"}
+                    className={isNewest ? "text-primary" : "text-muted-foreground/75"}
                   />
                   <span className="min-w-0 truncate">{entry.label}</span>
                 </li>
@@ -639,11 +672,15 @@ function ReportProgressSummary({
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <ul className="flex flex-col gap-1 rounded-lg bg-muted/35 px-2.5 py-2 text-muted-foreground text-xs ring-1 ring-border/70">
+        <ul className="relative flex flex-col gap-1.5 rounded-xl border border-border/65 bg-muted/25 py-2.5 pr-3 pl-6 text-muted-foreground text-xs before:absolute before:top-3.5 before:bottom-3.5 before:left-[13.5px] before:w-px before:bg-border/70">
           {items.map((entry, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: static completed progress log
-            <li key={`${entry.at}-${index}`} className="flex min-w-0 items-center gap-2">
-              <ProgressStepIcon type={entry.type} className="text-muted-foreground/80" />
+            <li key={`${entry.at}-${index}`} className="relative flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="absolute -left-3.5 size-1.5 rounded-full bg-muted-foreground/55 ring-2 ring-background"
+              />
+              <ProgressStepIcon type={entry.type} className="text-muted-foreground/75" />
               <span className="min-w-0 truncate">{entry.label}</span>
             </li>
           ))}
@@ -747,9 +784,11 @@ function ReportChatBlock({
             aria-pressed={opened}
             aria-label={`Open report ${item.number}: ${reportTitle}`}
             className={cn(
-              "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl bg-card text-left ring-1 transition-all",
+              "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border bg-card text-left transition-all",
               FOCUS,
-              opened ? "shadow-xs ring-2 ring-primary/65" : "ring-border hover:bg-accent/20 hover:ring-foreground/25",
+              opened
+                ? "border-primary/55 shadow-xs ring-1 ring-primary/25"
+                : "border-border/70 shadow-2xs hover:border-foreground/20 hover:bg-accent/15 hover:shadow-xs",
             )}
           >
             <div className="flex min-w-0 items-center justify-between gap-2 border-b bg-muted/25 px-3.5 py-2">
@@ -1271,7 +1310,7 @@ export function ExploreChat({
         </Button>
       )}
 
-      <div className="shrink-0 bg-background/95 px-4 pt-2 pb-4 backdrop-blur-xs sm:px-6">
+      <div className="shrink-0 bg-gradient-to-t from-background via-background/95 to-transparent px-4 pt-3 pb-4 sm:px-6">
         <div className={cn("mx-auto w-full", columnWidthClass)}>{composer}</div>
       </div>
     </div>

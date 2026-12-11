@@ -69,6 +69,7 @@ export function ExploreEntryView({
   papersEnabled = false,
   loadedPapers = [],
   askScope = "data",
+  sourcesPanelOpen = false,
   columnsByVersion,
   turns,
   loadConfirmations = [],
@@ -107,6 +108,7 @@ export function ExploreEntryView({
   papersEnabled?: boolean;
   loadedPapers?: readonly PaperIndexItem[];
   askScope?: ExploreAskScope;
+  sourcesPanelOpen?: boolean;
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   turns: readonly EntryChatTurn[];
   loadConfirmations?: readonly ExploreLoadConfirmation[];
@@ -187,26 +189,25 @@ export function ExploreEntryView({
           ref={scrollRef}
           className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 py-8 sm:px-6"
         >
-          <div className="mx-auto flex w-full max-w-[700px] flex-1 flex-col items-center justify-center gap-5">
+          <div className="@container mx-auto flex w-full max-w-[660px] flex-1 flex-col items-center justify-center gap-6">
             {sourcesError && (
               <div className="w-full text-left">
                 <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />
               </div>
             )}
 
-            <div className="flex flex-col items-center gap-2.5 text-center">
-              <ExploreAgentAvatar size="lg" />
-              <div className="flex flex-col items-center gap-1">
-                <h1 className="font-semibold text-foreground text-xl tracking-tight">{entryHeading}</h1>
-                <p className="max-w-lg text-muted-foreground text-sm leading-relaxed">{entrySubtitle}</p>
-              </div>
+            <div className="flex flex-col items-center gap-2 text-center">
+              <h1 className="text-balance font-medium text-2xl text-foreground tracking-tight sm:text-[1.625rem]">
+                {entryHeading}
+              </h1>
+              <p className="max-w-md text-balance text-muted-foreground text-sm leading-relaxed">{entrySubtitle}</p>
             </div>
 
             {/* Centred composer */}
             <div className="w-full">{composer}</div>
 
-            {/* Source chips centred under the composer */}
-            {hasLoadedSources ? (
+            {/* Loaded session sources (compact, soft chips) */}
+            {hasLoadedSources && (
               <section
                 aria-label="Loaded session sources"
                 className="flex w-full flex-wrap items-center justify-center gap-1.5"
@@ -216,7 +217,7 @@ export function ExploreEntryView({
                     return (
                       <span
                         key={versionId}
-                        className="inline-flex h-7 items-center gap-1.5 rounded-full bg-destructive/10 px-2.5 text-destructive text-xs ring-1 ring-destructive/30"
+                        className="inline-flex h-7 items-center gap-1.5 rounded-full border border-destructive/30 bg-destructive/10 px-2.5 text-destructive text-xs"
                       >
                         <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
                         <span className="max-w-44 truncate font-mono text-[11px]">Missing ({versionId})</span>
@@ -237,8 +238,8 @@ export function ExploreEntryView({
                     <div
                       key={versionId}
                       className={cn(
-                        "inline-flex h-7 max-w-full items-center gap-1 rounded-full bg-card pr-1 pl-2.5 text-xs ring-1 ring-border transition-colors",
-                        unavailable && "bg-destructive/5 text-destructive ring-destructive/35",
+                        "inline-flex h-7 max-w-full items-center gap-1 rounded-full border border-border/65 bg-muted/40 pr-1 pl-2.5 text-xs transition-colors hover:border-border hover:bg-muted/65",
+                        unavailable && "border-destructive/35 bg-destructive/5 text-destructive",
                       )}
                     >
                       <button
@@ -291,8 +292,8 @@ export function ExploreEntryView({
                     <div
                       key={paper.project_file_id}
                       className={cn(
-                        "inline-flex h-7 max-w-full items-center gap-1 rounded-full bg-card pr-1 pl-2.5 text-xs ring-1 ring-border transition-colors",
-                        notReady && "bg-muted/50 text-muted-foreground",
+                        "inline-flex h-7 max-w-full items-center gap-1 rounded-full border border-border/65 bg-muted/40 pr-1 pl-2.5 text-xs transition-colors hover:border-border hover:bg-muted/65",
+                        notReady && "bg-muted/30 text-muted-foreground",
                       )}
                     >
                       <button
@@ -332,131 +333,141 @@ export function ExploreEntryView({
                 {canAsk && (
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="ghost"
                     size="xs"
                     disabled={busy}
                     onClick={() => (onOpenSourcesTab ? onOpenSourcesTab() : onShowDatasets())}
-                    className="h-7 rounded-full border-dashed px-2.5 text-muted-foreground text-xs hover:text-foreground"
+                    className="h-7 rounded-full border border-border/70 border-dashed px-2.5 font-normal text-muted-foreground text-xs hover:border-border hover:bg-muted/50 hover:text-foreground"
                   >
                     <Plus data-icon="inline-start" />
                     {papersEnabled ? "Add sources" : "Add data"}
                   </Button>
                 )}
               </section>
-            ) : (
-              <div className="flex w-full flex-wrap items-center justify-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  onClick={onOpenSourcesTab ?? onShowDatasets}
-                  className="h-7 rounded-full bg-card px-3 font-normal text-xs"
-                >
-                  <Database data-icon="inline-start" className="text-muted-foreground" />
-                  Browse project datasets
-                </Button>
-                {papersEnabled && onOpenPapersTab && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={onOpenPapersTab}
-                    className="h-7 rounded-full bg-card px-3 font-normal text-xs"
-                  >
-                    <FileText data-icon="inline-start" className="text-muted-foreground" />
-                    Browse papers
-                  </Button>
-                )}
-                {canAsk && onUploadFile && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={onUploadFile}
-                    className="h-7 rounded-full bg-card px-3 font-normal text-xs"
-                  >
-                    <Upload data-icon="inline-start" className="text-muted-foreground" />
-                    Upload a file
-                  </Button>
-                )}
-                {canAsk && onImportFromConnection && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    onClick={onImportFromConnection}
-                    className="h-7 rounded-full bg-card px-3 font-normal text-xs"
-                  >
-                    <Plug data-icon="inline-start" className="text-muted-foreground" />
-                    Import from a connection
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={onWhatCanIAsk}
-                  className="h-7 rounded-full px-2.5 font-normal text-muted-foreground text-xs hover:text-foreground"
-                >
-                  <HelpCircle data-icon="inline-start" />
-                  What can I ask?
-                </Button>
-              </div>
             )}
 
-            {/* Starter questions centred under source chips */}
+            {/* Assistant-UI style 2-column suggestion cards when sources are loaded */}
             {hasLoadedSources && resolvedStarterPrompts.length > 0 && onAskStarter && (
-              <section aria-label="Starter questions" className="flex w-full flex-col items-center gap-2 pt-1">
-                <span className="text-muted-foreground text-xs">Try asking</span>
-                <div className="flex w-full flex-wrap items-center justify-center gap-2">
+              <section aria-label="Starter questions" className="flex w-full flex-col gap-2">
+                <div className="grid w-full @md:grid-cols-2 grid-cols-1 gap-2">
                   {resolvedStarterPrompts.map((prompt) => (
-                    <Button
+                    <button
                       key={`${prompt.mode}-${prompt.text}`}
                       type="button"
-                      variant="outline"
-                      size="sm"
                       disabled={!canAsk || askDisabled}
                       onClick={() => onAskStarter(prompt.text, prompt.mode)}
-                      className="h-auto max-w-full whitespace-normal rounded-xl bg-card px-3.5 py-2 text-left font-normal text-foreground text-xs leading-snug hover:bg-accent/50"
+                      className={cn(
+                        "flex min-w-0 cursor-pointer items-start gap-2 rounded-xl border border-border/65 bg-muted/20 px-3.5 py-2.5 text-left text-foreground/90 text-xs leading-snug transition-colors hover:border-border hover:bg-muted/50 disabled:pointer-events-none disabled:opacity-50",
+                        FOCUS,
+                      )}
                     >
                       {prompt.mode === "report" && (
                         <Badge
                           variant="secondary"
-                          className="mr-1.5 inline-flex h-4.5 shrink-0 items-center gap-1 px-1.5 font-medium text-[10px]"
+                          className="mt-0.5 inline-flex h-4.5 shrink-0 items-center gap-1 px-1.5 font-medium text-[10px]"
                         >
                           <FileText className="size-2.5" aria-hidden="true" />
                           Report
                         </Badge>
                       )}
-                      <span>{prompt.text}</span>
-                    </Button>
+                      <span className="min-w-0 flex-1">{prompt.text}</span>
+                    </button>
                   ))}
                 </div>
               </section>
             )}
 
+            {/* Simplified assistant-ui welcome suggestions + quiet inline utility row when no source is checked yet */}
             {!hasLoadedSources && (
-              <div className="flex w-full flex-wrap items-center justify-center gap-2 pt-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={onShowDatasets}
-                  className="h-auto whitespace-normal rounded-xl bg-card px-3.5 py-2 text-left font-normal text-foreground text-xs hover:bg-accent/50"
-                >
-                  <Database data-icon="inline-start" className="text-muted-foreground" />
-                  Show me the datasets in this project
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={onCompareDatasets}
-                  className="h-auto whitespace-normal rounded-xl bg-card px-3.5 py-2 text-left font-normal text-foreground text-xs hover:bg-accent/50"
-                >
-                  <Table2 data-icon="inline-start" className="text-muted-foreground" />
-                  Compare two datasets side by side
-                </Button>
+              <div className="flex w-full flex-col items-center gap-3.5">
+                <div className="grid w-full @md:grid-cols-2 grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    onClick={onShowDatasets}
+                    className={cn(
+                      "flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-border/65 bg-muted/20 px-3.5 py-3 text-left transition-colors hover:border-border hover:bg-muted/50",
+                      FOCUS,
+                    )}
+                  >
+                    <Database className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="font-medium text-foreground text-xs leading-snug">
+                        Show me the datasets in this project
+                      </span>
+                      <span className="text-[11.5px] text-muted-foreground leading-snug">
+                        Inspect available tables and pick what to analyze
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onCompareDatasets}
+                    className={cn(
+                      "flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-border/65 bg-muted/20 px-3.5 py-3 text-left transition-colors hover:border-border hover:bg-muted/50",
+                      FOCUS,
+                    )}
+                  >
+                    <Table2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="font-medium text-foreground text-xs leading-snug">
+                        Compare two datasets side by side
+                      </span>
+                      <span className="text-[11.5px] text-muted-foreground leading-snug">
+                        Load multiple tables and explore shared patterns
+                      </span>
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex w-full flex-wrap items-center justify-center gap-x-1 gap-y-1">
+                  {!sourcesPanelOpen && (onOpenSourcesTab ?? onOpenPapersTab) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={onOpenSourcesTab ?? onOpenPapersTab ?? onShowDatasets}
+                      className="h-7 whitespace-nowrap rounded-lg px-2.5 font-normal text-muted-foreground text-xs hover:text-foreground"
+                    >
+                      <Database data-icon="inline-start" />
+                      {papersEnabled ? "Open Sources" : "Browse datasets"}
+                    </Button>
+                  )}
+                  {canAsk && onUploadFile && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={onUploadFile}
+                      className="h-7 whitespace-nowrap rounded-lg px-2.5 font-normal text-muted-foreground text-xs hover:text-foreground"
+                    >
+                      <Upload data-icon="inline-start" />
+                      Upload a file
+                    </Button>
+                  )}
+                  {canAsk && onImportFromConnection && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={onImportFromConnection}
+                      className="h-7 whitespace-nowrap rounded-lg px-2.5 font-normal text-muted-foreground text-xs hover:text-foreground"
+                    >
+                      <Plug data-icon="inline-start" />
+                      Import from a connection
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={onWhatCanIAsk}
+                    className="h-7 whitespace-nowrap rounded-lg px-2.5 font-normal text-muted-foreground text-xs hover:text-foreground"
+                  >
+                    <HelpCircle data-icon="inline-start" />
+                    What can I ask?
+                  </Button>
+                </div>
               </div>
             )}
 
@@ -500,7 +511,7 @@ export function ExploreEntryView({
               {turns.map((turn) => (
                 <div key={turn.id} className="explore-message-enter flex flex-col gap-3">
                   <div className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl bg-muted px-3.5 py-2 text-foreground text-sm leading-relaxed">
+                    <div className="max-w-[85%] rounded-2xl bg-muted/75 px-4 py-2.5 text-foreground text-sm leading-relaxed">
                       {turn.userPrompt}
                     </div>
                   </div>
@@ -565,7 +576,7 @@ export function ExploreEntryView({
             </div>
           </div>
 
-          <div className="shrink-0 bg-background px-4 pt-2 pb-5">
+          <div className="shrink-0 bg-gradient-to-t from-background via-background/95 to-transparent px-4 pt-3 pb-5">
             <div className="mx-auto w-full max-w-[760px]">{composer}</div>
           </div>
         </>

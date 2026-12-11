@@ -2567,13 +2567,13 @@ export function ExploreStudio({
   }
 
   const sourcesSidebarBody = (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
-        <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-sidebar/45 dark:bg-sidebar/30">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-border/55 border-b px-3.5">
+        <div className="flex min-w-0 items-center gap-2">
           <Database className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="font-semibold text-foreground text-xs">Sources</span>
+          <span className="font-medium text-foreground text-xs">Sources</span>
           {loadedTableCount + activePaperFileIds.length > 0 && (
-            <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
+            <Badge variant="secondary" className="h-4.5 px-1.5 font-mono text-[10px] tabular-nums">
               {loadedTableCount + activePaperFileIds.length}
             </Badge>
           )}
@@ -2587,13 +2587,13 @@ export function ExploreStudio({
             if (isBelowLg) setMobileSourcesOpen(false);
             else setDesktopSourcesOpen(false);
           }}
-          className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+          className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
         >
           <X />
         </Button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-3.5 py-3.5">
         <div className="flex min-w-0 flex-col gap-3">
           {sourcesError && <StudioErrorAlert error={sourcesError} onAction={handleErrorAction} />}
           {askError && <StudioErrorAlert error={askError} onAction={handleErrorAction} />}
@@ -2775,8 +2775,8 @@ export function ExploreStudio({
         </>
       )}
 
-      {/* Julius-style top bar: session title top-left, Data/Sources/History panel triggers + '+' top-right */}
-      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b bg-background px-3 sm:px-4">
+      {/* Calm top bar: session title top-left, Data/Sources/History panel triggers + '+' top-right */}
+      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-border/60 border-b bg-background/95 px-3.5 sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-1">
           <TooltipProvider>
             <Tooltip>
@@ -2909,7 +2909,7 @@ export function ExploreStudio({
         {!isBelowLg && desktopSourcesOpen && (
           <aside
             aria-label="Sources panel"
-            className="hidden min-h-0 w-72 shrink-0 flex-col overflow-hidden border-r bg-background lg:flex xl:w-80"
+            className="hidden min-h-0 w-72 shrink-0 flex-col overflow-hidden border-border/60 border-r bg-sidebar/45 lg:flex xl:w-80 dark:bg-sidebar/30"
           >
             {sourcesSidebarBody}
           </aside>
@@ -2927,6 +2927,7 @@ export function ExploreStudio({
               papersEnabled={papersEnabled}
               loadedPapers={loadedPapers}
               askScope={effectiveScope}
+              sourcesPanelOpen={!isBelowLg && desktopSourcesOpen}
               columnsByVersion={columnsByVersion}
               turns={entryTurns}
               loadConfirmations={loadConfirmations}
@@ -3140,7 +3141,7 @@ export function ExploreStudio({
               onPointerDown={handlePanelResizePointerDown}
               onDoubleClick={handlePanelResizeReset}
               onKeyDown={handlePanelResizeKeyDown}
-              className="relative m-0 hidden h-full w-1.5 shrink-0 cursor-col-resize select-none items-center justify-center border-0 bg-transparent outline-none after:block after:h-full after:w-px after:bg-border after:transition-colors hover:bg-primary/10 hover:after:bg-primary/60 focus-visible:bg-primary/15 focus-visible:after:bg-primary md:flex"
+              className="relative m-0 hidden h-full w-1.5 shrink-0 cursor-col-resize select-none items-center justify-center border-0 bg-transparent outline-none after:block after:h-full after:w-px after:bg-border/60 after:transition-colors hover:bg-primary/10 hover:after:bg-primary/50 focus-visible:bg-primary/15 focus-visible:after:bg-primary md:flex"
             />
             <aside
               aria-label="Explore detail panel"

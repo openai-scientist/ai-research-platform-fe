@@ -56,20 +56,31 @@ import { formatWorkedLabel } from "./explore-timer";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
-/** Inline `[n]` citation chip with hover/focus preview (filename, page, quote) and click-to-open PDF. */
+/** Inline `[n]` citation chip with hover/focus preview (filename, page, quote), linked source highlight, and click-to-open PDF. */
 function CitationChip({
   citation,
   paperTitle,
   active,
+  highlighted,
+  onHoverChange,
   onClick,
 }: {
   citation: PaperCitation;
   paperTitle: string;
   active: boolean;
+  highlighted: boolean;
+  onHoverChange?: (n: number | null) => void;
   onClick: () => void;
 }) {
   const pageLabel = citation.page ? `p. ${citation.page}` : null;
   const ariaLabel = `Citation ${citation.n}: ${paperTitle}${pageLabel ? `, ${pageLabel}` : ""}`;
+
+  let chipTone = "bg-muted/85 text-foreground/80 hover:bg-primary/15 hover:text-primary";
+  if (active) {
+    chipTone = "bg-primary text-primary-foreground shadow-2xs";
+  } else if (highlighted) {
+    chipTone = "bg-primary/18 text-primary ring-1 ring-primary/35";
+  }
 
   return (
     <HoverCard openDelay={150} closeDelay={100}>
@@ -77,11 +88,15 @@ function CitationChip({
         <button
           type="button"
           onClick={onClick}
+          onMouseEnter={() => onHoverChange?.(citation.n)}
+          onMouseLeave={() => onHoverChange?.(null)}
+          onFocus={() => onHoverChange?.(citation.n)}
+          onBlur={() => onHoverChange?.(null)}
           aria-label={ariaLabel}
           className={cn(
-            "mx-0.5 inline-flex h-4.5 min-w-5 cursor-pointer items-center justify-center rounded px-1 align-baseline font-medium font-mono text-[11px] leading-none transition-colors",
+            "mx-0.5 inline-flex h-4.5 min-w-5 cursor-pointer items-center justify-center rounded-md px-1 align-baseline font-medium font-mono text-[11px] leading-none transition-colors",
             FOCUS,
-            active ? "bg-primary text-primary-foreground shadow-2xs" : "bg-primary/12 text-primary hover:bg-primary/20",
+            chipTone,
           )}
         >
           [{citation.n}]
@@ -132,7 +147,9 @@ function injectCitationChips(
   citationMap: ReadonlyMap<number, PaperCitation>,
   papersByFileId: ReadonlyMap<string, PaperIndexItem> | undefined,
   activeCitationKey: string | null,
+  hoveredCitationN: number | null,
   stepId: string,
+  onHoverCitation: (n: number | null) => void,
   onOpenCitation: (citation: PaperCitation) => void,
 ): ReactNode {
   return Children.map(children, (child, childIdx) => {
@@ -157,6 +174,8 @@ function injectCitationChips(
                 citation={segment.citation}
                 paperTitle={getCitationDisplayTitle(segment.citation, papersByFileId)}
                 active={activeCitationKey === `${stepId}:${segment.n}`}
+                highlighted={hoveredCitationN === segment.n}
+                onHoverChange={onHoverCitation}
                 onClick={() => onOpenCitation(segment.citation)}
               />
             );
@@ -176,7 +195,9 @@ function injectCitationChips(
           citationMap,
           papersByFileId,
           activeCitationKey,
+          hoveredCitationN,
           stepId,
+          onHoverCitation,
           onOpenCitation,
         ),
       });
@@ -210,7 +231,7 @@ export function PaperNotFoundCard({
     <div
       role="status"
       data-paper-answer-state="not_found"
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border border-dashed bg-muted/35 px-4 py-3.5"
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/75 border-dashed bg-muted/25 px-4 py-3.5"
     >
       <div className="flex items-start gap-2.5">
         <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground ring-1 ring-border">
@@ -304,6 +325,7 @@ export function ExplorePaperAnswer({
   );
   const workedLabel = formatWorkedLabel(step.duration_ms);
   const [copied, setCopied] = useState(false);
+  const [hoveredCitationN, setHoveredCitationN] = useState<number | null>(null);
 
   useEffect(() => {
     if (!copied) return;
@@ -351,8 +373,15 @@ export function ExplorePaperAnswer({
     () =>
       function PaperAnswerMarkdown({ text }) {
         const withChips = (children: ReactNode) =>
-          injectCitationChips(children, citationMap, papersByFileId, activeCitationKey, step.id, (citation) =>
-            onOpenCitation(step, citation),
+          injectCitationChips(
+            children,
+            citationMap,
+            papersByFileId,
+            activeCitationKey,
+            hoveredCitationN,
+            step.id,
+            setHoveredCitationN,
+            (citation) => onOpenCitation(step, citation),
           );
 
         return (
@@ -410,7 +439,7 @@ export function ExplorePaperAnswer({
           </div>
         );
       },
-    [activeCitationKey, citationMap, onOpenCitation, papersByFileId, step],
+    [activeCitationKey, citationMap, hoveredCitationN, onOpenCitation, papersByFileId, step],
   );
 
   const SourcePart: SourceMessagePartComponent = useMemo(
@@ -421,83 +450,109 @@ export function ExplorePaperAnswer({
 
         const key = `${step.id}:${citation.n}`;
         const isActive = activeCitationKey === key;
+        const isHighlighted = hoveredCitationN === citation.n;
         const isConfirming = confirmingCitationKeys?.has(key) ?? false;
         const displayTitle = title || getCitationDisplayTitle(citation, papersByFileId);
         const pageLabel = citation.page ? `p. ${citation.page}` : null;
 
+        let cardSurface = "border-border/65 bg-card/90 hover:border-border hover:bg-card";
+        if (isActive) {
+          cardSurface = "border-primary/55 bg-card shadow-2xs ring-1 ring-primary/25";
+        } else if (isHighlighted) {
+          cardSurface = "border-primary/40 bg-accent/30 shadow-2xs";
+        }
+
+        let badgeTone = "bg-muted text-muted-foreground";
+        if (isActive) {
+          badgeTone = "bg-primary text-primary-foreground";
+        } else if (isHighlighted) {
+          badgeTone = "bg-primary/18 text-primary";
+        }
+
         return (
           <div
             className={cn(
-              "flex flex-col gap-2 rounded-lg bg-card px-3 py-2.5 ring-1 transition-colors sm:flex-row sm:items-start sm:justify-between",
-              isActive ? "ring-2 ring-primary/65" : "ring-border hover:bg-accent/20",
+              "flex flex-col justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-all",
+              cardSurface,
             )}
           >
             <button
               type="button"
               onClick={() => onOpenCitation(step, citation)}
-              className={cn("flex min-w-0 flex-1 cursor-pointer items-start gap-2 rounded-sm text-left", FOCUS)}
+              onMouseEnter={() => setHoveredCitationN(citation.n)}
+              onMouseLeave={() => setHoveredCitationN(null)}
+              onFocus={() => setHoveredCitationN(citation.n)}
+              onBlur={() => setHoveredCitationN(null)}
+              className={cn("flex min-w-0 flex-1 cursor-pointer flex-col gap-1.5 rounded-sm text-left", FOCUS)}
             >
-              <span
-                className={cn(
-                  "mt-0.5 inline-flex h-5 min-w-6 shrink-0 items-center justify-center rounded px-1 font-medium font-mono text-[11px]",
-                  isActive ? "bg-primary text-primary-foreground" : "bg-primary/12 text-primary",
-                )}
-              >
-                [{citation.n}]
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span className="flex w-full min-w-0 items-center justify-between gap-2">
+                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="min-w-0 truncate font-medium text-foreground text-xs" title={displayTitle}>
                     {displayTitle}
                   </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5">
                   {pageLabel && (
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                      · {pageLabel}
+                    <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                      {pageLabel}
                     </span>
                   )}
-                  {citation.support === "weak" && (
-                    <Badge
-                      variant="outline"
-                      className="h-4 shrink-0 border-amber-500/40 px-1.5 font-normal text-[10px] text-amber-700 dark:text-amber-400"
-                    >
-                      weak support
-                    </Badge>
-                  )}
-                </span>
-                {citation.quote.trim() && (
-                  <span className="line-clamp-2 text-muted-foreground text-xs leading-snug">
-                    &ldquo;{citation.quote.trim()}&rdquo;
+                  <span
+                    className={cn(
+                      "inline-flex h-5 min-w-6 shrink-0 items-center justify-center rounded-md px-1 font-medium font-mono text-[10.5px] transition-colors",
+                      badgeTone,
+                    )}
+                  >
+                    [{citation.n}]
                   </span>
-                )}
+                </span>
               </span>
+
+              {citation.support === "weak" && (
+                <Badge
+                  variant="outline"
+                  className="h-4 w-fit shrink-0 border-amber-500/40 px-1.5 font-normal text-[10px] text-amber-700 dark:text-amber-400"
+                >
+                  weak support
+                </Badge>
+              )}
+
+              {citation.quote.trim() && (
+                <span className="line-clamp-2 text-muted-foreground text-xs leading-relaxed">
+                  &ldquo;{citation.quote.trim()}&rdquo;
+                </span>
+              )}
             </button>
 
-            <div className="flex shrink-0 items-center justify-end pl-8 sm:pl-2">
-              {citation.confirmed ? (
-                <Badge
-                  variant="secondary"
-                  className="h-7 gap-1 whitespace-nowrap bg-emerald-500/10 px-2 font-medium text-emerald-700 text-xs dark:text-emerald-400"
-                >
-                  <BookmarkCheck className="size-3.5" aria-hidden="true" />
-                  In evidence
-                </Badge>
-              ) : (
-                canAsk &&
-                onConfirmCitation && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    disabled={isConfirming}
-                    onClick={() => void onConfirmCitation(step, citation)}
-                    className="h-7 whitespace-nowrap text-xs"
+            {(citation.confirmed || (canAsk && onConfirmCitation)) && (
+              <div className="flex shrink-0 items-center justify-end border-border/45 border-t pt-2">
+                {citation.confirmed ? (
+                  <Badge
+                    variant="secondary"
+                    className="h-6 gap-1 whitespace-nowrap bg-emerald-500/10 px-2 font-medium text-[11px] text-emerald-700 dark:text-emerald-400"
                   >
-                    {isConfirming ? <Spinner data-icon="inline-start" /> : <BookmarkPlus data-icon="inline-start" />}
-                    {isConfirming ? "Adding…" : "Add to evidence"}
-                  </Button>
-                )
-              )}
-            </div>
+                    <BookmarkCheck className="size-3" aria-hidden="true" />
+                    In evidence
+                  </Badge>
+                ) : (
+                  canAsk &&
+                  onConfirmCitation && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={isConfirming}
+                      onClick={() => void onConfirmCitation(step, citation)}
+                      className="h-6 whitespace-nowrap px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    >
+                      {isConfirming ? <Spinner data-icon="inline-start" /> : <BookmarkPlus data-icon="inline-start" />}
+                      {isConfirming ? "Adding…" : "Add to evidence"}
+                    </Button>
+                  )
+                )}
+              </div>
+            )}
           </div>
         );
       },
@@ -506,6 +561,7 @@ export function ExplorePaperAnswer({
       canAsk,
       citationBySourceId,
       confirmingCitationKeys,
+      hoveredCitationN,
       onConfirmCitation,
       onOpenCitation,
       papersByFileId,
@@ -574,14 +630,14 @@ export function ExplorePaperAnswer({
             {/* Answer markdown with inline [n] citation chips */}
             <MessagePrimitive.Parts components={{ Text: TextPart, Source: EmptyPart, Empty: EmptyPart }} />
 
-            {/* Sources list rendered from assistant-ui SourceMessagePart primitives */}
+            {/* Sources cards rendered from assistant-ui SourceMessagePart primitives */}
             {payload.citations.length > 0 && (
               <section aria-label="Sources" className="flex min-w-0 flex-col gap-2 pt-0.5">
                 <div className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
                   <FileText className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>Sources ({payload.citations.length})</span>
                 </div>
-                <div className="flex min-w-0 flex-col gap-1.5">
+                <div className={cn("grid min-w-0 grid-cols-1 gap-2", payload.citations.length > 1 && "sm:grid-cols-2")}>
                   <MessagePrimitive.Parts components={{ Text: EmptyPart, Source: SourcePart, Empty: EmptyPart }} />
                 </div>
               </section>

@@ -22,7 +22,7 @@ export function ExploreAgentAvatar({ size = "sm", className }: { size?: "xs" | "
     <span
       aria-hidden="true"
       className={cn(
-        "grid shrink-0 place-items-center bg-sky-500/12 text-sky-600 ring-1 ring-sky-500/25 dark:bg-sky-400/12 dark:text-sky-400 dark:ring-sky-400/25",
+        "grid shrink-0 place-items-center bg-muted/80 text-foreground/75 ring-1 ring-border/70 dark:bg-muted/60 dark:text-foreground/80",
         boxClasses,
         className,
       )}
