@@ -40,6 +40,7 @@ import {
   shouldShowScopeSelector,
 } from "./explore-papers";
 import { ExploreSourcePicker } from "./explore-source-picker";
+import { ExploreSourcesDialog } from "./explore-sources-dialog";
 
 function makePaper(overrides: Partial<PaperIndexItem> = {}): PaperIndexItem {
   return {
@@ -930,6 +931,71 @@ describe("not_found rendering and Papers tab visibility", () => {
       }),
     );
     expect(idlePaperComposerHtml).toContain('aria-label="Add sources"');
+
+    const dialogTriggerComposerHtml = renderToStaticMarkup(
+      createElement(ExploreComposer, {
+        contextLabel: "No sources selected",
+        hasSelectedStep: false,
+        selectedStepNumber: null,
+        followUps: [],
+        showFollowUps: false,
+        onHideFollowUps: () => undefined,
+        running: false,
+        reason: null,
+        error: null,
+        loadedVersionIds: [],
+        loadedPaperCount: 0,
+        onOpenSources: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onClearContext: () => undefined,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(dialogTriggerComposerHtml).toContain("Choose sources");
+    expect(dialogTriggerComposerHtml).toContain('aria-haspopup="dialog"');
+
+    // On-demand ExploreSourcesDialog closed state renders cleanly with zero persistent sidebar markup
+    const closedDesktopDialogHtml = renderToStaticMarkup(
+      createElement(ExploreSourcesDialog, {
+        open: false,
+        onOpenChange: () => undefined,
+        isMobile: false,
+        projectId: "proj-1",
+        papersEnabled: true,
+        loadedTableCount: 1,
+        loadedPaperCount: 0,
+        sources: [],
+        sourcesLoading: false,
+        loadedVersionIds: ["v1"],
+        papers: [],
+        papersLoading: false,
+        loadedPaperFileIds: [],
+        sourcesError: null,
+        askError: null,
+        ingestJobs: [],
+        canAsk: true,
+        busyVersionId: null,
+        busyPaperId: null,
+        uploadingPaper: false,
+        busy: false,
+        onErrorAction: () => undefined,
+        onRetryIngest: () => undefined,
+        onDismissIngest: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onLoadPaper: () => undefined,
+        onRemovePaper: () => undefined,
+        onSelectAllPapers: () => undefined,
+        onReindexPaper: () => undefined,
+        onRemovePaperFromIndex: () => undefined,
+        onOpenPaper: () => undefined,
+      }),
+    );
+    expect(closedDesktopDialogHtml).not.toContain('aria-label="Sources panel"');
+    expect(closedDesktopDialogHtml).not.toContain("data-sources-overlay-body");
 
     const manyCitations: PaperCitation[] = Array.from({ length: 6 }, (_, idx) => ({
       n: idx + 1,

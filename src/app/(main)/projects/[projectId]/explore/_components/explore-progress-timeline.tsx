@@ -1,5 +1,7 @@
 "use client";
 
+import { Fragment } from "react";
+
 import { cn } from "cn";
 import {
   Activity,
@@ -20,6 +22,88 @@ import type {
 } from "@/lib/api/services/fetch-explore";
 
 const MAX_VISIBLE_PROGRESS_SOURCES = 4;
+const PROGRESS_INLINE_MD_RE = /`([^`]+)`|\*\*([^*]+)\*\*|(?<!\*)\*([^*]+)\*(?!\*)/g;
+
+/** Strips inline markdown emphasis/code delimiters for plain-text status labels and ARIA attributes. */
+export function stripProgressLabelMarkdown(label: string): string {
+  return label
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .trim();
+}
+
+/**
+ * Renders explicit inline markdown (`**bold**`, `*italic*`, `` `code` ``) inside progress step labels
+ * without auto-bolding plain numbers or exposing raw markdown syntax.
+ */
+function ProgressStepLabel({ text }: { readonly text: string }) {
+  if (!text.includes("*") && !text.includes("`")) {
+    return <>{text}</>;
+  }
+
+  const nodes: Array<{ kind: "text" | "bold" | "italic" | "code"; value: string }> = [];
+  let cursor = 0;
+  PROGRESS_INLINE_MD_RE.lastIndex = 0;
+  let match: RegExpExecArray | null = PROGRESS_INLINE_MD_RE.exec(text);
+
+  while (match !== null) {
+    if (match.index > cursor) {
+      nodes.push({ kind: "text", value: text.slice(cursor, match.index) });
+    }
+    if (match[1] !== undefined) {
+      nodes.push({ kind: "code", value: match[1] });
+    } else if (match[2] !== undefined) {
+      nodes.push({ kind: "bold", value: match[2] });
+    } else if (match[3] !== undefined) {
+      nodes.push({ kind: "italic", value: match[3] });
+    }
+    cursor = match.index + match[0].length;
+    match = PROGRESS_INLINE_MD_RE.exec(text);
+  }
+  if (cursor < text.length) {
+    nodes.push({ kind: "text", value: text.slice(cursor) });
+  }
+
+  return (
+    <>
+      {nodes.map((node, index) => {
+        if (node.kind === "code") {
+          return (
+            <code
+              // biome-ignore lint/suspicious/noArrayIndexKey: static parsed progress label segments
+              key={index}
+              className="rounded bg-muted px-1 py-px font-mono text-[11px] text-foreground"
+            >
+              {node.value}
+            </code>
+          );
+        }
+        if (node.kind === "bold") {
+          return (
+            <strong
+              // biome-ignore lint/suspicious/noArrayIndexKey: static parsed progress label segments
+              key={index}
+              className="font-medium text-foreground"
+            >
+              {node.value}
+            </strong>
+          );
+        }
+        if (node.kind === "italic") {
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: static parsed progress label segments
+            <em key={index} className="italic">
+              {node.value}
+            </em>
+          );
+        }
+        // biome-ignore lint/suspicious/noArrayIndexKey: static parsed progress label segments
+        return <Fragment key={index}>{node.value}</Fragment>;
+      })}
+    </>
+  );
+}
 
 /** Maps backend progress event types (`route`, `retrieve`, `synthesize`, `code`, `explore`, `chart`, `summary`, `report`, `error`) to semantic icons. */
 export function ProgressStepIcon({ type, className }: { type: ExploreReportProgressType; className?: string }) {
@@ -92,19 +176,14 @@ export function ExploreProgressTimeline({
   if (items.length === 0) return null;
 
   return (
-    <ul
-      data-progress-timeline="true"
-      className={cn(
-        "relative flex min-w-0 flex-col gap-2 pl-4 text-xs before:absolute before:top-2 before:bottom-2 before:left-[4.5px] before:w-px before:bg-border/70",
-        className,
-      )}
-    >
+    <ul data-progress-timeline="true" className={cn("flex min-w-0 flex-col text-xs", className)}>
       {items.map((entry, index) => {
+        const isFirst = index === 0;
         const isLast = index === items.length - 1;
         const isActive = activeLast && isLast;
         const isError = entry.type === "error";
 
-        let dotTone = "bg-muted-foreground/45";
+        let dotTone = "bg-muted-foreground/50";
         if (isError) {
           dotTone = "bg-destructive";
         } else if (isActive) {
@@ -122,20 +201,32 @@ export function ExploreProgressTimeline({
           <li
             // biome-ignore lint/suspicious/noArrayIndexKey: append-only progress log
             key={`${entry.at}-${entry.type}-${index}`}
-            className={cn("explore-message-enter relative flex min-w-0 flex-col", textTone)}
+            className={cn("explore-message-enter flex min-w-0 items-stretch gap-2.5", textTone)}
           >
             <span
               aria-hidden="true"
-              className={cn("absolute top-1.5 -left-4 size-2 rounded-full ring-2 ring-background", dotTone)}
-            />
-            <span className="flex min-w-0 items-start gap-2 leading-snug">
-              <ProgressStepIcon
-                type={entry.type}
-                className={cn("mt-0.5", isActive ? "text-primary" : "text-muted-foreground/75")}
-              />
-              <span className="min-w-0 break-words">{entry.label}</span>
+              data-progress-rail-gutter="true"
+              className="relative flex w-3 shrink-0 flex-col items-center"
+            >
+              {!isFirst && <span className="absolute top-0 left-1/2 h-[5px] w-px -translate-x-1/2 bg-border/80" />}
+              <span className={cn("relative z-10 mt-[5px] size-2 shrink-0 rounded-full", dotTone)} />
+              {!isLast && <span className="w-px flex-1 bg-border/80" />}
             </span>
-            {entry.sources && entry.sources.length > 0 && <ProgressSourceChips sources={entry.sources} />}
+
+            <div className={cn("flex min-w-0 flex-1 flex-col", !isLast && "pb-2.5")}>
+              <span className="flex min-w-0 items-start gap-2 leading-[18px]">
+                <span className="flex h-[18px] shrink-0 items-center">
+                  <ProgressStepIcon
+                    type={entry.type}
+                    className={isActive ? "text-primary" : "text-muted-foreground/75"}
+                  />
+                </span>
+                <span className="min-w-0 break-words">
+                  <ProgressStepLabel text={entry.label} />
+                </span>
+              </span>
+              {entry.sources && entry.sources.length > 0 && <ProgressSourceChips sources={entry.sources} />}
+            </div>
           </li>
         );
       })}

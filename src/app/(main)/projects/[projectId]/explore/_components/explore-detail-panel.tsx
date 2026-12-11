@@ -453,6 +453,7 @@ export function ExploreDetailPanel({
   onReindexPaper,
   onRemovePaperFromIndex,
   onOpenPaper,
+  onOpenSources,
   onUploadFile,
   onImportFromConnection,
   onRetryIngest,
@@ -537,6 +538,7 @@ export function ExploreDetailPanel({
   onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
   onOpenPaper?: (paper: PaperIndexItem) => void;
+  onOpenSources?: () => void;
   onUploadFile?: () => void;
   onImportFromConnection?: () => void;
   onRetryIngest?: (job: ExploreIngestJob) => void;
@@ -603,7 +605,12 @@ export function ExploreDetailPanel({
           <EmptyTitle>No tables loaded yet</EmptyTitle>
           <EmptyDescription>Add one or more datasets in Sources to inspect their columns and rows.</EmptyDescription>
         </EmptyHeader>
-        <Button type="button" size="sm" variant="outline" onClick={() => onTabChange("sources")}>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => (onOpenSources ? onOpenSources() : onTabChange("sources"))}
+        >
           <Database data-icon="inline-start" />
           Open Sources
         </Button>

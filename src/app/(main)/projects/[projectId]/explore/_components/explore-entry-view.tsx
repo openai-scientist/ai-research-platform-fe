@@ -74,7 +74,6 @@ export function ExploreEntryView({
   papersEnabled = false,
   loadedPapers = [],
   askScope = "data",
-  sourcesPanelOpen = false,
   columnsByVersion,
   turns,
   loadConfirmations = [],
@@ -94,7 +93,6 @@ export function ExploreEntryView({
   onAskStarter,
   onOpenDataTab,
   onOpenSourcesTab,
-  onOpenPapersTab,
   onOpenPaper,
   onRemovePaper,
   onUploadFile,
@@ -117,7 +115,6 @@ export function ExploreEntryView({
   papersEnabled?: boolean;
   loadedPapers?: readonly PaperIndexItem[];
   askScope?: ExploreAskScope;
-  sourcesPanelOpen?: boolean;
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   turns: readonly EntryChatTurn[];
   loadConfirmations?: readonly ExploreLoadConfirmation[];
@@ -137,7 +134,6 @@ export function ExploreEntryView({
   onAskStarter?: (question: string, mode?: ExploreComposerMode) => void;
   onOpenDataTab?: (versionId?: string) => void;
   onOpenSourcesTab?: () => void;
-  onOpenPapersTab?: () => void;
   onOpenPaper?: (paper: PaperIndexItem) => void;
   onRemovePaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onUploadFile?: () => void;
@@ -185,7 +181,7 @@ export function ExploreEntryView({
     }
   } else if (canAsk) {
     entrySubtitle = papersEnabled
-      ? "Check datasets or papers in Sources to start asking, or upload a file."
+      ? "Choose datasets or papers to start asking, or upload a file."
       : "Choose a dataset from this project, or drop a file here.";
   }
 
@@ -370,7 +366,7 @@ export function ExploreEntryView({
                       disabled={!canAsk || askDisabled}
                       onClick={() => onAskStarter(prompt.text, prompt.mode)}
                       className={cn(
-                        "flex min-w-0 cursor-pointer items-start gap-2 rounded-xl border border-border/65 bg-muted/20 px-3.5 py-2.5 text-left text-foreground/90 text-xs leading-snug transition-colors hover:border-border hover:bg-muted/50 disabled:pointer-events-none disabled:opacity-50",
+                        "flex min-w-0 cursor-pointer items-start gap-2 rounded-xl border border-border/65 bg-muted/20 px-3.5 py-2.5 text-left text-foreground/90 text-xs leading-snug transition-[background-color,border-color,transform] duration-150 ease-out hover:border-border hover:bg-muted/50 active:scale-[0.995] disabled:pointer-events-none disabled:opacity-50 motion-reduce:transform-none",
                         FOCUS,
                       )}
                     >
@@ -398,7 +394,7 @@ export function ExploreEntryView({
                     type="button"
                     onClick={onShowDatasets}
                     className={cn(
-                      "flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-border/65 bg-muted/20 px-3.5 py-3 text-left transition-colors hover:border-border hover:bg-muted/50",
+                      "flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-border/65 bg-muted/20 px-3.5 py-3 text-left transition-[background-color,border-color,transform] duration-150 ease-out hover:border-border hover:bg-muted/50 active:scale-[0.995] motion-reduce:transform-none",
                       FOCUS,
                     )}
                   >
@@ -417,7 +413,7 @@ export function ExploreEntryView({
                     type="button"
                     onClick={onCompareDatasets}
                     className={cn(
-                      "flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-border/65 bg-muted/20 px-3.5 py-3 text-left transition-colors hover:border-border hover:bg-muted/50",
+                      "flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-border/65 bg-muted/20 px-3.5 py-3 text-left transition-[background-color,border-color,transform] duration-150 ease-out hover:border-border hover:bg-muted/50 active:scale-[0.995] motion-reduce:transform-none",
                       FOCUS,
                     )}
                   >
@@ -434,18 +430,6 @@ export function ExploreEntryView({
                 </div>
 
                 <div className="flex w-full flex-wrap items-center justify-center gap-x-1 gap-y-1">
-                  {!sourcesPanelOpen && (onOpenSourcesTab ?? onOpenPapersTab) && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      onClick={onOpenSourcesTab ?? onOpenPapersTab ?? onShowDatasets}
-                      className="h-7 whitespace-nowrap rounded-lg px-2.5 font-normal text-muted-foreground text-xs hover:text-foreground"
-                    >
-                      <Database data-icon="inline-start" />
-                      {papersEnabled ? "Open Sources" : "Browse datasets"}
-                    </Button>
-                  )}
                   {canAsk && onUploadFile && (
                     <Button
                       type="button"

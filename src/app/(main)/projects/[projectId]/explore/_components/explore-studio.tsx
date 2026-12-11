@@ -13,7 +13,7 @@ import {
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Database, PanelLeft, PanelRight, Sparkles, Table2, Upload, X } from "lucide-react";
+import { Database, PanelRight, Sparkles, Table2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -80,7 +80,6 @@ import {
   type StudioErrorAction,
   type StudioInlineError,
 } from "../../workspaces/_components/data-studio/data-studio-errors";
-import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import { useCanWrite } from "../../workspaces/_components/use-can-write";
 import { ExploreAccessDenied } from "./explore-access-denied";
 import { describeExploreAskError, isRecoverableAskDrop, recoverAskAfterDrop } from "./explore-ask-recovery";
@@ -102,7 +101,6 @@ import {
   resolveIngestSessionCapacity,
   transitionIngestJob,
 } from "./explore-ingest";
-import { ExploreIngestList } from "./explore-ingest-list";
 import {
   buildExploreStarterPrompts,
   buildExploreStarterQuestions,
@@ -180,7 +178,7 @@ import {
   shouldContinueTitlePoll,
   shouldStartInitialAutoTitlePoll,
 } from "./explore-session-history";
-import { ExploreSourcePicker } from "./explore-source-picker";
+import { ExploreSourcesDialog } from "./explore-sources-dialog";
 import { cancelAskWithFallback, generateAskRequestId, isAskCancelledError } from "./explore-timer";
 import { stripExploreBootstrapQuery } from "./explore-url";
 import { canFollowUpStep } from "./thread-tree";
@@ -202,21 +200,6 @@ function useIsBelowMd(): boolean {
   }, []);
 
   return belowMd;
-}
-
-function useIsBelowLg(): boolean {
-  const [belowLg, setBelowLg] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(max-width: 1023px)");
-    const update = () => setBelowLg(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
-
-  return belowLg;
 }
 
 /** Headless per-step poller reusing `useExploreReportPolling` while `explanation_status === "pending"`. */
@@ -287,9 +270,7 @@ export function ExploreStudio({
   const canReadDatasets = !accessDeniedByContext;
   const canAsk = canWrite && canReadDatasets;
   const isBelowMd = useIsBelowMd();
-  const isBelowLg = useIsBelowLg();
-  const [desktopSourcesOpen, setDesktopSourcesOpen] = useState(true);
-  const [mobileSourcesOpen, setMobileSourcesOpen] = useState(false);
+  const [sourcesDialogOpen, setSourcesDialogOpen] = useState(false);
 
   const sourcesQuery = useExploreSourcesQuery(projectId, canReadDatasets);
   const sessionsQuery = useExploreSessionsQuery(projectId, canReadDatasets);
@@ -1060,7 +1041,7 @@ export function ExploreStudio({
       confirmed: false,
       viewMode: "guide",
     };
-    setMobileSourcesOpen(false);
+    setSourcesDialogOpen(false);
     setPanel((current) => openPaperPanel(current, target));
   }, []);
 
@@ -1203,20 +1184,12 @@ export function ExploreStudio({
   }, []);
 
   const handleOpenSourcesTab = useCallback(() => {
-    if (isBelowLg) {
-      setMobileSourcesOpen(true);
-    } else {
-      setDesktopSourcesOpen(true);
-    }
-  }, [isBelowLg]);
+    setSourcesDialogOpen(true);
+  }, []);
 
   const handleToggleSourcesPanel = useCallback(() => {
-    if (isBelowLg) {
-      setMobileSourcesOpen((open) => !open);
-    } else {
-      setDesktopSourcesOpen((open) => !open);
-    }
-  }, [isBelowLg]);
+    setSourcesDialogOpen((open) => !open);
+  }, []);
 
   const handleToggleHistoryTab = useCallback(() => {
     setPanel((current) => toggleHistoryPanel(current));
@@ -1785,6 +1758,7 @@ export function ExploreStudio({
 
   const openConnectionImport = useCallback(() => {
     if (!canAsk) return;
+    setSourcesDialogOpen(false);
     setConnectionImportOpen(true);
   }, [canAsk]);
 
@@ -2670,72 +2644,6 @@ export function ExploreStudio({
     return <ExploreStudioSkeleton />;
   }
 
-  const sourcesSidebarBody = (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-sidebar/45 dark:bg-sidebar/30">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-border/55 border-b px-3.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <Database className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="font-medium text-foreground text-xs">Sources</span>
-          {loadedTableCount + activePaperFileIds.length > 0 && (
-            <Badge variant="secondary" className="h-4.5 px-1.5 font-mono text-[10px] tabular-nums">
-              {loadedTableCount + activePaperFileIds.length}
-            </Badge>
-          )}
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Close Sources panel"
-          onClick={() => {
-            if (isBelowLg) setMobileSourcesOpen(false);
-            else setDesktopSourcesOpen(false);
-          }}
-          className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
-        >
-          <X />
-        </Button>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-3.5 py-3.5">
-        <div className="flex min-w-0 flex-col gap-3">
-          {sourcesError && <StudioErrorAlert error={sourcesError} onAction={handleErrorAction} />}
-          {askError && <StudioErrorAlert error={askError} onAction={handleErrorAction} />}
-          {ingestJobs.length > 0 && (
-            <ExploreIngestList jobs={ingestJobs} onRetry={handleRetryIngest} onDismiss={handleDismissIngest} />
-          )}
-          <ExploreSourcePicker
-            projectId={projectId}
-            papersEnabled={papersEnabled}
-            sources={sources}
-            sourcesLoading={sourcesQuery.isPending}
-            loadedVersionIds={activeVersionIds}
-            papers={papers}
-            papersLoading={papersQuery.isPending}
-            loadedPaperFileIds={activePaperFileIds}
-            canAsk={canAsk}
-            busyVersionId={busyVersionId}
-            busyPaperId={busyPaperId}
-            uploadingPaper={uploadingPaper}
-            busy={busy}
-            searchable
-            onLoadVersion={handleLoadVersion}
-            onRemoveVersion={handleRemoveVersion}
-            onUploadFile={canUploadFiles ? openFilePicker : undefined}
-            onImportFromConnection={canAsk ? openConnectionImport : undefined}
-            onLoadPaper={handleLoadPaper}
-            onRemovePaper={handleRemovePaper}
-            onSelectAllPapers={handleSelectAllPapers}
-            onUploadPaper={canAsk && papersEnabled ? openPaperFilePicker : undefined}
-            onReindexPaper={handleReindexPaper}
-            onRemovePaperFromIndex={handleRemovePaperFromIndex}
-            onOpenPaper={handleOpenPaperDocument}
-          />
-        </div>
-      </div>
-    </div>
-  );
-
   const detailPanel = (
     <ExploreDetailPanel
       projectId={projectId}
@@ -2810,6 +2718,7 @@ export function ExploreStudio({
       onReindexPaper={handleReindexPaper}
       onRemovePaperFromIndex={handleRemovePaperFromIndex}
       onOpenPaper={handleOpenPaperDocument}
+      onOpenSources={handleOpenSourcesTab}
       onUploadFile={canUploadFiles ? openFilePicker : undefined}
       onImportFromConnection={canAsk ? openConnectionImport : undefined}
       onRetryIngest={handleRetryIngest}
@@ -2951,15 +2860,16 @@ export function ExploreStudio({
 
           <Button
             type="button"
-            variant={(isBelowLg ? mobileSourcesOpen : desktopSourcesOpen) ? "secondary" : "ghost"}
+            variant={sourcesDialogOpen ? "secondary" : "ghost"}
             size="xs"
             onClick={handleToggleSourcesPanel}
-            aria-label="Toggle Sources panel"
-            aria-pressed={isBelowLg ? mobileSourcesOpen : desktopSourcesOpen}
-            className="h-7 gap-1.5 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
+            aria-label="Open Sources"
+            aria-haspopup="dialog"
+            aria-expanded={sourcesDialogOpen}
+            className="h-7 gap-1.5 whitespace-nowrap px-2 text-muted-foreground text-xs transition-[background-color,color,transform] duration-150 hover:text-foreground active:scale-[0.98] motion-reduce:transform-none"
           >
-            <PanelLeft data-icon="inline-start" />
-            <span className="hidden sm:inline">Sources</span>
+            <Database data-icon="inline-start" />
+            <span>Sources</span>
             {loadedTableCount + activePaperFileIds.length > 0 && (
               <Badge variant="secondary" className="h-4 px-1 font-mono text-[10px] tabular-nums">
                 {loadedTableCount + activePaperFileIds.length}
@@ -3008,17 +2918,8 @@ export function ExploreStudio({
         </div>
       </header>
 
-      {/* Main 3-column NotebookLM workspace: left Sources panel (Sheet below lg) + center chat + right detail panel (Sheet below md) */}
+      {/* Main wide workspace: centered chat + optional on-demand right detail panel (Sheet below md) */}
       <div ref={workspaceContainerRef} className="flex min-h-0 w-full min-w-0 flex-1 overflow-hidden">
-        {!isBelowLg && desktopSourcesOpen && (
-          <aside
-            aria-label="Sources panel"
-            className="hidden min-h-0 w-72 shrink-0 flex-col overflow-hidden border-border/60 border-r bg-sidebar/45 lg:flex xl:w-80 dark:bg-sidebar/30"
-          >
-            {sourcesSidebarBody}
-          </aside>
-        )}
-
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {!showConversation ? (
             <ExploreEntryView
@@ -3031,7 +2932,6 @@ export function ExploreStudio({
               papersEnabled={papersEnabled}
               loadedPapers={loadedPapers}
               askScope={effectiveScope}
-              sourcesPanelOpen={!isBelowLg && desktopSourcesOpen}
               columnsByVersion={columnsByVersion}
               turns={entryTurns}
               loadConfirmations={loadConfirmations}
@@ -3059,7 +2959,6 @@ export function ExploreStudio({
               }}
               onOpenDataTab={(versionId) => handleOpenDataTab(versionId)}
               onOpenSourcesTab={handleOpenSourcesTab}
-              onOpenPapersTab={handleOpenSourcesTab}
               onOpenPaper={handleOpenPaperDocument}
               onRemovePaper={handleRemovePaper}
               onUploadFile={canUploadFiles ? openFilePicker : undefined}
@@ -3296,20 +3195,44 @@ export function ExploreStudio({
         />
       )}
 
-      {/* Below lg (including 390px): left Sheet for Sources */}
-      <Sheet open={mobileSourcesOpen && isBelowLg} onOpenChange={setMobileSourcesOpen}>
-        <SheetContent
-          side="left"
-          showCloseButton={false}
-          className="flex h-dvh w-[min(22rem,92vw)] flex-col gap-0 p-0 sm:max-w-sm"
-        >
-          <SheetTitle className="sr-only">Sources</SheetTitle>
-          <SheetDescription className="sr-only">
-            Check datasets and papers to include in this Explore session.
-          </SheetDescription>
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{sourcesSidebarBody}</div>
-        </SheetContent>
-      </Sheet>
+      {/* On-demand Sources overlay: centered Dialog on desktop (md+), bottom Sheet on mobile (<md) */}
+      <ExploreSourcesDialog
+        open={sourcesDialogOpen}
+        onOpenChange={setSourcesDialogOpen}
+        isMobile={isBelowMd}
+        projectId={projectId}
+        papersEnabled={papersEnabled}
+        loadedTableCount={loadedTableCount}
+        loadedPaperCount={activePaperFileIds.length}
+        sources={sources}
+        sourcesLoading={sourcesQuery.isPending}
+        loadedVersionIds={activeVersionIds}
+        papers={papers}
+        papersLoading={papersQuery.isPending}
+        loadedPaperFileIds={activePaperFileIds}
+        sourcesError={sourcesError}
+        askError={askError}
+        ingestJobs={ingestJobs}
+        canAsk={canAsk}
+        busyVersionId={busyVersionId}
+        busyPaperId={busyPaperId}
+        uploadingPaper={uploadingPaper}
+        busy={busy}
+        onErrorAction={handleErrorAction}
+        onRetryIngest={handleRetryIngest}
+        onDismissIngest={handleDismissIngest}
+        onLoadVersion={handleLoadVersion}
+        onRemoveVersion={handleRemoveVersion}
+        onUploadFile={canUploadFiles ? openFilePicker : undefined}
+        onImportFromConnection={canAsk ? openConnectionImport : undefined}
+        onLoadPaper={handleLoadPaper}
+        onRemovePaper={handleRemovePaper}
+        onSelectAllPapers={handleSelectAllPapers}
+        onUploadPaper={canAsk && papersEnabled ? openPaperFilePicker : undefined}
+        onReindexPaper={handleReindexPaper}
+        onRemovePaperFromIndex={handleRemovePaperFromIndex}
+        onOpenPaper={handleOpenPaperDocument}
+      />
 
       {/* Below md: full-screen Sheet for the right panel */}
       <Sheet

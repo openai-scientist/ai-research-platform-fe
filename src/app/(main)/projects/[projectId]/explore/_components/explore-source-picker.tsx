@@ -904,8 +904,8 @@ function DatasetCheckboxRow({
   return (
     <div
       className={cn(
-        "-mx-2 flex items-start gap-2.5 rounded-lg px-2 py-2 transition-colors",
-        isLoaded ? "bg-background/85 shadow-2xs ring-1 ring-border/55" : "hover:bg-background/60",
+        "-mx-2 flex items-start gap-2.5 rounded-lg px-2 py-2 transition-[background-color,box-shadow] duration-150",
+        isLoaded ? "bg-muted/50 shadow-2xs ring-1 ring-border/70" : "hover:bg-muted/35",
       )}
     >
       {capacityDisabledReason ? (
@@ -1066,8 +1066,8 @@ function PaperCheckboxRow({
   return (
     <div
       className={cn(
-        "-mx-2 flex flex-col gap-1 rounded-lg px-2 py-2 transition-colors",
-        isChecked ? "bg-background/85 shadow-2xs ring-1 ring-border/55" : "hover:bg-background/60",
+        "-mx-2 flex flex-col gap-1 rounded-lg px-2 py-2 transition-[background-color,box-shadow] duration-150",
+        isChecked ? "bg-muted/50 shadow-2xs ring-1 ring-border/70" : "hover:bg-muted/35",
       )}
       data-paper-status={paper.status}
     >

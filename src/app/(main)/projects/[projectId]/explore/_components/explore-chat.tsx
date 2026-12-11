@@ -45,6 +45,7 @@ import { DetailedExplanationBlock } from "./explore-detailed-explanation";
 import { formatResultCell, inferColumnPercentMode, parseExplanation } from "./explore-format";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
+import { containsMarkdownTable } from "./explore-markdown-tables";
 import {
   buildThreadChain,
   type ExploreComposerMode,
@@ -61,7 +62,7 @@ import {
   isUnsupportedStep,
   UNSUPPORTED_STEP_FALLBACK_MESSAGE,
 } from "./explore-papers";
-import { ExploreProgressTimeline } from "./explore-progress-timeline";
+import { ExploreProgressTimeline, stripProgressLabelMarkdown } from "./explore-progress-timeline";
 import {
   formatReportCountsLabel,
   hasOpenableReport,
@@ -71,7 +72,7 @@ import {
   summarizeReportBlocks,
 } from "./explore-report";
 import { ReportMarkdownBlock } from "./explore-report-view";
-import { FormattedRichText } from "./explore-rich-text";
+import { ExploreMarkdown, FormattedRichText } from "./explore-rich-text";
 import { formatStepTime, formatWorkedLabel, formatWorkingElapsed } from "./explore-timer";
 import { WorkingNode } from "./working-node";
 
@@ -229,11 +230,15 @@ function StepWorkSummary({
         {timeTag}
       </div>
       {hasProgress && progressOpen && (
-        <div className="rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
+        <div className="explore-collapsible-enter w-full rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
           <ExploreProgressTimeline items={progressItems} />
         </div>
       )}
-      {hasCode && codeOpen && code && <CodeBlock code={code} language="python" maxHeight={260} />}
+      {hasCode && codeOpen && code && (
+        <div className="explore-collapsible-enter w-full">
+          <CodeBlock code={code} language="python" maxHeight={260} />
+        </div>
+      )}
     </div>
   );
 }
@@ -326,7 +331,7 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
       aria-pressed={opened}
       aria-label={`Open result ${item.number}: ${item.title}`}
       className={cn(
-        "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border bg-card text-left transition-all",
+        "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border bg-card text-left transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.995] motion-reduce:transform-none",
         FOCUS,
         opened
           ? "border-primary/55 shadow-xs ring-1 ring-primary/25"
@@ -371,9 +376,15 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
   );
 }
 
-/** Markdown lead + bullets explanation block rendered using existing `explore-rich-text`. */
+/** Markdown lead + bullets explanation block (falls back to full `ExploreMarkdown` when tables are present). */
 function AnswerExplanation({ text }: { text: string }) {
-  const parsed = useMemo(() => parseExplanation(text), [text]);
+  const hasTable = useMemo(() => containsMarkdownTable(text), [text]);
+  const parsed = useMemo(() => (hasTable ? { lead: "", bullets: [] } : parseExplanation(text)), [hasTable, text]);
+
+  if (hasTable) {
+    return <ExploreMarkdown text={text} />;
+  }
+
   if (!parsed.lead) return null;
 
   return (
@@ -611,26 +622,36 @@ function RunningReportBlock({ step }: { step: ExploreStep }) {
   );
 }
 
-/** Collapsible worked duration + progress log on completed or stopped reports. */
+/** Collapsible worked duration + progress log on completed, stopped, or failed steps. */
 function ReportProgressSummary({
   durationMs,
   progress,
+  leading,
+  trailing,
 }: {
   durationMs?: number | null;
   progress?: readonly ExploreReportProgressItem[];
+  leading?: ReactNode;
+  trailing?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const workedLabel = formatWorkedLabel(durationMs);
   const items = progress ?? [];
 
-  if (!workedLabel && items.length === 0) return null;
+  if (!leading && !trailing && !workedLabel && items.length === 0) return null;
 
   if (items.length === 0) {
     return (
-      <span className="inline-flex items-center gap-1 text-muted-foreground text-xs tabular-nums">
-        <Clock className="size-3 shrink-0" aria-hidden="true" />
-        <span>{workedLabel}</span>
-      </span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {leading}
+        {workedLabel && (
+          <span className="inline-flex items-center gap-1 text-muted-foreground text-xs tabular-nums">
+            <Clock className="size-3 shrink-0" aria-hidden="true" />
+            <span>{workedLabel}</span>
+          </span>
+        )}
+        {trailing}
+      </div>
     );
   }
 
@@ -639,25 +660,29 @@ function ReportProgressSummary({
     : `${items.length} ${items.length === 1 ? "step" : "steps"}`;
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className="flex min-w-0 flex-col gap-1.5">
-      <CollapsibleTrigger asChild>
-        <button
-          type="button"
-          className={cn(
-            "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
-            FOCUS,
-          )}
-        >
-          <Clock className="size-3 shrink-0" aria-hidden="true" />
-          <span className="tabular-nums">{label}</span>
-          <ChevronRight
-            className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")}
-            aria-hidden="true"
-          />
-        </button>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
+    <Collapsible open={open} onOpenChange={setOpen} className="flex w-full min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {leading}
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className={cn(
+              "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
+              FOCUS,
+            )}
+          >
+            <Clock className="size-3 shrink-0" aria-hidden="true" />
+            <span className="tabular-nums">{label}</span>
+            <ChevronRight
+              className={cn("size-3 shrink-0 transition-transform duration-150", open && "rotate-90")}
+              aria-hidden="true"
+            />
+          </button>
+        </CollapsibleTrigger>
+        {trailing}
+      </div>
+      <CollapsibleContent className="w-full min-w-0">
+        <div className="explore-collapsible-enter w-full rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
           <ExploreProgressTimeline items={items} />
         </div>
       </CollapsibleContent>
@@ -715,32 +740,37 @@ function ReportChatBlock({
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {cancelled ? (
-          <span
-            role="status"
-            className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-1 text-muted-foreground text-xs"
-          >
-            <Square className="size-2.5 fill-current" aria-hidden="true" />
-            <span>Stopped</span>
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
-            <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>Made 1 artifact</span>
-          </span>
-        )}
-        <ReportProgressSummary durationMs={step.duration_ms} progress={step.progress} />
-        {stepTimeLabel && (
-          <time
-            dateTime={step.created_at}
-            title={step.created_at}
-            className="text-[11px] text-muted-foreground/75 tabular-nums"
-          >
-            {stepTimeLabel}
-          </time>
-        )}
-      </div>
+      <ReportProgressSummary
+        durationMs={step.duration_ms}
+        progress={step.progress}
+        leading={
+          cancelled ? (
+            <span
+              role="status"
+              className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-1 text-muted-foreground text-xs"
+            >
+              <Square className="size-2.5 fill-current" aria-hidden="true" />
+              <span>Stopped</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
+              <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>Made 1 artifact</span>
+            </span>
+          )
+        }
+        trailing={
+          stepTimeLabel ? (
+            <time
+              dateTime={step.created_at}
+              title={step.created_at}
+              className="text-[11px] text-muted-foreground/75 tabular-nums"
+            >
+              {stepTimeLabel}
+            </time>
+          ) : null
+        }
+      />
 
       {openable && summary.firstChartPlan && (
         <button
@@ -769,7 +799,7 @@ function ReportChatBlock({
             aria-pressed={opened}
             aria-label={`Open report ${item.number}: ${reportTitle}`}
             className={cn(
-              "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border bg-card text-left transition-all",
+              "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border bg-card text-left transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.995] motion-reduce:transform-none",
               FOCUS,
               opened
                 ? "border-primary/55 shadow-xs ring-1 ring-primary/25"
@@ -798,7 +828,7 @@ function ReportChatBlock({
 
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="truncate font-medium text-foreground text-sm">
-                  {summary.firstChartBlock?.title.trim() || reportTitle}
+                  {stripProgressLabelMarkdown(summary.firstChartBlock?.title.trim() || reportTitle)}
                 </span>
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
                   <span className="tabular-nums">{cancelled ? `Partial · ${countsLabel}` : countsLabel}</span>

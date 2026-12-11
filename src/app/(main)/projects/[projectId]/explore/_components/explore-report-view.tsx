@@ -13,6 +13,7 @@ import { AskChart } from "./ask-chart";
 import { ChartInsightSection } from "./explore-chart-insight";
 import { type ColumnPercentMode, formatResultCell, inferColumnPercentMode } from "./explore-format";
 import { summarizeStepTables } from "./explore-model";
+import { stripProgressLabelMarkdown } from "./explore-progress-timeline";
 import {
   formatReportCountsLabel,
   insightTargetKey,
@@ -21,7 +22,7 @@ import {
   resolveReportTableColumns,
   summarizeReportBlocks,
 } from "./explore-report";
-import { FormattedRichText } from "./explore-rich-text";
+import { ExploreMarkdownTable, FormattedRichText } from "./explore-rich-text";
 import { columnMark } from "./thread-tree";
 
 const CARD = "rounded-xl bg-card shadow-2xs ring-1 ring-foreground/10";
@@ -50,6 +51,20 @@ export function ReportMarkdownBlock({ text }: { text: string }) {
             <h4 key={index} className="font-medium text-foreground text-xs uppercase tracking-wide">
               <FormattedRichText text={segment.text} />
             </h4>
+          );
+        }
+
+        if (segment.kind === "table") {
+          // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown order
+          return <ExploreMarkdownTable key={index} table={segment.table} />;
+        }
+
+        if (segment.kind === "code") {
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown order
+            <pre key={index} className="overflow-x-auto rounded-lg bg-muted/60 p-2.5 font-mono text-foreground text-xs">
+              <code>{segment.text}</code>
+            </pre>
           );
         }
 
@@ -99,7 +114,7 @@ function ReportChartCard({
   onExplain: () => void;
 }) {
   const plan = useMemo(() => planReportChartBlock(block), [block]);
-  const title = block.title.trim() || block.insight?.title.trim() || `Chart ${chartIndex}`;
+  const title = stripProgressLabelMarkdown(block.title.trim() || block.insight?.title.trim() || `Chart ${chartIndex}`);
   const totalRows = block.row_count ?? block.rows.length;
 
   return (

@@ -64,7 +64,7 @@ function FollowUpsBox({
   return (
     <section
       aria-label={heading}
-      className="relative mb-1 rounded-xl border border-border/75 bg-card px-3 py-2 shadow-2xs"
+      className="explore-collapsible-enter relative mb-1 rounded-xl border border-border/75 bg-card px-3 py-2 shadow-2xs"
     >
       <div className="flex items-center justify-between">
         <h3 className="font-medium text-muted-foreground text-xs">{heading}</h3>
@@ -440,7 +440,7 @@ export function ExploreComposer({
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center justify-between gap-2 border-border/60 border-b bg-muted/30 px-4 py-1.5 text-xs"
+            className="explore-collapsible-enter flex items-center justify-between gap-2 border-border/60 border-b bg-muted/30 px-4 py-1.5 text-xs"
           >
             <span className="flex items-center gap-2 font-medium text-muted-foreground">
               <span className="relative flex size-2 shrink-0" aria-hidden="true">
@@ -596,8 +596,14 @@ export function ExploreComposer({
                       size="xs"
                       variant="ghost"
                       disabled={attachDisabled}
+                      aria-haspopup="dialog"
                       onClick={onOpenSources}
-                      className="h-7 gap-1.5 whitespace-nowrap rounded-lg px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
+                      className={cn(
+                        "h-7 gap-1.5 whitespace-nowrap rounded-lg px-2.5 font-normal text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] motion-reduce:transform-none",
+                        tableCount === 0 && loadedPaperCount === 0
+                          ? "border border-border/70 bg-muted/35 text-foreground/85 hover:border-border hover:bg-muted/65 hover:text-foreground"
+                          : "bg-muted/45 text-foreground/90 hover:bg-muted/75 hover:text-foreground",
+                      )}
                     >
                       <Database data-icon="inline-start" />
                       <span className="tabular-nums">{sourcesCountLabel}</span>
@@ -783,7 +789,7 @@ export function ExploreComposer({
                   title={stopping ? "Stopping…" : "Stop (Esc)"}
                   disabled={stopping}
                   onClick={onStop}
-                  className="h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full px-3 font-medium text-xs"
+                  className="h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full px-3 font-medium text-xs transition-[background-color,transform] duration-150 active:scale-[0.97] motion-reduce:transform-none"
                 >
                   <Square className="size-2.5 fill-current" aria-hidden="true" />
                   <span>{stopping ? "Stopping…" : "Stop"}</span>
@@ -794,7 +800,7 @@ export function ExploreComposer({
                   size="icon-sm"
                   aria-label={effectiveMode === "report" ? "Generate report" : "Ask"}
                   disabled={sendDisabled}
-                  className="size-8 shrink-0 rounded-full"
+                  className="size-8 shrink-0 rounded-full transition-[background-color,transform] duration-150 active:scale-[0.96] motion-reduce:transform-none"
                 >
                   <ArrowUp className="size-4" />
                 </Button>

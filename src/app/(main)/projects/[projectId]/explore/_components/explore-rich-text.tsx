@@ -5,6 +5,12 @@ import { Fragment, useMemo } from "react";
 import { cn } from "cn";
 
 import { tokenizeFormattedText } from "./explore-format";
+import {
+  type MarkdownTableAlign,
+  normalizeCollapsedGfmTables,
+  type ParsedMarkdownTable,
+  parseGfmTableAt,
+} from "./explore-markdown-tables";
 
 /**
  * Renders prose with bolded key numbers, sensibly rounded floats/percentages
@@ -126,14 +132,84 @@ type MarkdownBlock =
   | { kind: "heading"; text: string }
   | { kind: "paragraph"; text: string }
   | { kind: "ul"; items: string[] }
-  | { kind: "ol"; items: string[] };
+  | { kind: "ol"; items: string[] }
+  | { kind: "table"; table: ParsedMarkdownTable }
+  | { kind: "code"; text: string };
 
 const MD_HEADING_RE = /^#{1,6}\s+(.+)$/;
 const MD_UL_RE = /^[-*•]\s+(.+)$/;
 const MD_OL_RE = /^\d+[.)]\s+(.+)$/;
+const MD_FENCE_RE = /^(`{3,}|~{3,})/;
+
+function tableCellAlignClass(align: MarkdownTableAlign): string {
+  if (align === "right") return "text-right tabular-nums";
+  if (align === "center") return "text-center";
+  return "text-left";
+}
+
+/** Semantic, horizontally scrollable GFM table rendered with inline markdown + number formatting in every cell. */
+export function ExploreMarkdownTable({
+  table,
+  className,
+}: {
+  readonly table: ParsedMarkdownTable;
+  readonly className?: string;
+}) {
+  if (table.headers.length === 0) return null;
+
+  return (
+    <div
+      data-markdown-table="true"
+      className={cn("my-1 min-w-0 overflow-x-auto rounded-xl border border-border/70 bg-card/85 shadow-2xs", className)}
+    >
+      <table className="w-full border-collapse text-xs">
+        <thead>
+          <tr className="border-border/65 border-b bg-muted/40">
+            {table.headers.map((header, colIndex) => (
+              <th
+                // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown table header order
+                key={colIndex}
+                scope="col"
+                className={cn(
+                  "whitespace-nowrap px-3 py-2 font-medium text-foreground",
+                  tableCellAlignClass(table.alignments[colIndex] ?? "left"),
+                )}
+              >
+                <ExploreInlineMarkdown text={header} />
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row, rowIndex) => (
+            <tr
+              // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown table row order
+              key={rowIndex}
+              className="border-border/50 border-b transition-colors last:border-b-0 hover:bg-muted/25"
+            >
+              {row.map((cell, colIndex) => (
+                <td
+                  // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown table cell order
+                  key={colIndex}
+                  className={cn(
+                    "px-3 py-2 text-foreground/90",
+                    tableCellAlignClass(table.alignments[colIndex] ?? "left"),
+                  )}
+                >
+                  <ExploreInlineMarkdown text={cell} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 function parseExploreMarkdownBlocks(text: string): MarkdownBlock[] {
-  const lines = text.split(/\r?\n/);
+  const normalized = normalizeCollapsedGfmTables(text);
+  const lines = normalized.split(/\r?\n/);
   const blocks: MarkdownBlock[] = [];
   let paragraph: string[] = [];
   let listKind: "ul" | "ol" | null = null;
@@ -156,11 +232,42 @@ function parseExploreMarkdownBlocks(text: string): MarkdownBlock[] {
     listItems = [];
   };
 
-  for (const rawLine of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i];
     const trimmed = rawLine.trim();
     if (!trimmed) {
       flushParagraph();
       flushList();
+      continue;
+    }
+
+    const fenceMatch: RegExpExecArray | null = MD_FENCE_RE.exec(trimmed);
+    if (fenceMatch !== null) {
+      flushParagraph();
+      flushList();
+      const fenceMarker = fenceMatch[1];
+      const fenceChar = fenceMarker[0];
+      const codeLines: string[] = [];
+      let cursor = i + 1;
+      while (cursor < lines.length) {
+        const closeMatch: RegExpExecArray | null = MD_FENCE_RE.exec(lines[cursor].trim());
+        if (closeMatch !== null && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceMarker.length) {
+          break;
+        }
+        codeLines.push(lines[cursor]);
+        cursor += 1;
+      }
+      blocks.push({ kind: "code", text: codeLines.join("\n") });
+      i = cursor;
+      continue;
+    }
+
+    const parsedTable = parseGfmTableAt(lines, i);
+    if (parsedTable) {
+      flushParagraph();
+      flushList();
+      blocks.push({ kind: "table", table: parsedTable.table });
+      i = parsedTable.nextIndex - 1;
       continue;
     }
 
@@ -208,8 +315,8 @@ function parseExploreMarkdownBlocks(text: string): MarkdownBlock[] {
 
 /**
  * Multi-line markdown block renderer built on `FormattedRichText`:
- * supports headings, paragraphs, bullet/ordered lists, inline `` `code` ``, `*italic*`,
- * `**bold**`, and smart number rounding with exact hover tooltips.
+ * supports headings, paragraphs, GFM tables (including collapsed single-line tables), fenced code,
+ * bullet/ordered lists, inline `` `code` ``, `*italic*`, `**bold**`, and smart number rounding.
  */
 export function ExploreMarkdown({ text, className }: { readonly text: string; readonly className?: string }) {
   const blocks = useMemo(() => parseExploreMarkdownBlocks(text), [text]);
@@ -224,6 +331,18 @@ export function ExploreMarkdown({ text, className }: { readonly text: string; re
             <h4 key={index} className="pt-0.5 font-semibold text-foreground text-xs">
               <ExploreInlineMarkdown text={block.text} />
             </h4>
+          );
+        }
+        if (block.kind === "table") {
+          // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown order
+          return <ExploreMarkdownTable key={index} table={block.table} />;
+        }
+        if (block.kind === "code") {
+          return (
+            // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown order
+            <pre key={index} className="overflow-x-auto rounded-lg bg-muted/60 p-2.5 font-mono text-foreground text-xs">
+              <code>{block.text}</code>
+            </pre>
           );
         }
         if (block.kind === "ul") {

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { stripProgressLabelMarkdown } from "./explore-progress-timeline";
 import { workingStage } from "./working-stage";
 
 /** Widths (in ch) of the ghost code tokens, one array per line. */
@@ -25,7 +26,7 @@ export function WorkingNode({ statusLabel }: { statusLabel?: string | null } = {
     const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500);
     return () => window.clearInterval(timer);
   }, []);
-  const stage = statusLabel?.trim() ? statusLabel.trim() : workingStage(seconds);
+  const stage = statusLabel?.trim() ? stripProgressLabelMarkdown(statusLabel) : workingStage(seconds);
 
   return (
     <div

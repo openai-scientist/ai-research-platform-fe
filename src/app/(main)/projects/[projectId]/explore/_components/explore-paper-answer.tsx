@@ -47,6 +47,7 @@ import { Spinner } from "@/components/ui/spinner";
 import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 import type { PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
+import { normalizeCollapsedGfmTables } from "./explore-markdown-tables";
 import {
   buildCitationMap,
   getCitationDisplayTitle,
@@ -486,7 +487,7 @@ export function ExplorePaperAnswer({
                 ),
               }}
             >
-              {text}
+              {normalizeCollapsedGfmTables(text)}
             </ReactMarkdown>
           </div>
         );
@@ -527,7 +528,7 @@ export function ExplorePaperAnswer({
         return (
           <div
             className={cn(
-              "flex flex-col justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-all",
+              "explore-collapsible-enter flex flex-col justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.995] motion-reduce:transform-none",
               cardSurface,
             )}
           >
@@ -701,7 +702,7 @@ export function ExplorePaperAnswer({
       </div>
 
       {progressItems.length > 0 && progressOpen && (
-        <div className="rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
+        <div className="explore-collapsible-enter w-full rounded-xl border border-border/65 bg-muted/25 px-3 py-2.5">
           <ExploreProgressTimeline items={progressItems} />
         </div>
       )}

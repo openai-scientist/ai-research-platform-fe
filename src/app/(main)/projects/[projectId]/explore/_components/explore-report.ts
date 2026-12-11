@@ -17,6 +17,7 @@ import {
   planChart,
   suggestDefaultEncoding,
 } from "./ask-chart-spec";
+import { normalizeCollapsedGfmTables, type ParsedMarkdownTable, parseGfmTableAt } from "./explore-markdown-tables";
 
 /** Returns `"report"` or `"answer"`, defaulting defensively to `"answer"` when `kind` is absent. */
 export function getStepKind(step: Pick<ExploreStep, "kind"> | null | undefined): ExploreStepKind {
@@ -299,17 +300,21 @@ export function resolveReportTableColumns(block: Pick<ExploreReportTableBlock, "
 export type ReportMarkdownSegment =
   | { kind: "heading"; level: 2 | 3; text: string }
   | { kind: "paragraph"; text: string }
-  | { kind: "list"; items: string[] };
+  | { kind: "list"; items: string[] }
+  | { kind: "table"; table: ParsedMarkdownTable }
+  | { kind: "code"; text: string };
 
 const HEADING_RE = /^(#{1,6})\s+(.+)$/;
 const LIST_ITEM_RE = /^(?:[-*•]|\d+[.)])\s+(.+)$/;
+const REPORT_FENCE_RE = /^(`{3,}|~{3,})/;
 
 /**
- * Splits a report markdown block into structured headings, paragraphs, and bullet lists
- * so each span can be rendered with the existing `FormattedRichText` component.
+ * Splits a report markdown block into structured headings, paragraphs, bullet lists,
+ * GFM tables (including collapsed single-line tables), and fenced code blocks.
  */
 export function parseReportMarkdown(text: string): ReportMarkdownSegment[] {
-  const lines = text.split(/\r?\n/);
+  const normalized = normalizeCollapsedGfmTables(text);
+  const lines = normalized.split(/\r?\n/);
   const segments: ReportMarkdownSegment[] = [];
   let paragraphLines: string[] = [];
   let listItems: string[] = [];
@@ -326,11 +331,42 @@ export function parseReportMarkdown(text: string): ReportMarkdownSegment[] {
     listItems = [];
   };
 
-  for (const rawLine of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i];
     const trimmed = rawLine.trim();
     if (!trimmed) {
       flushParagraph();
       flushList();
+      continue;
+    }
+
+    const fenceMatch: RegExpExecArray | null = REPORT_FENCE_RE.exec(trimmed);
+    if (fenceMatch !== null) {
+      flushParagraph();
+      flushList();
+      const fenceMarker = fenceMatch[1];
+      const fenceChar = fenceMarker[0];
+      const codeLines: string[] = [];
+      let cursor = i + 1;
+      while (cursor < lines.length) {
+        const closeMatch: RegExpExecArray | null = REPORT_FENCE_RE.exec(lines[cursor].trim());
+        if (closeMatch !== null && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceMarker.length) {
+          break;
+        }
+        codeLines.push(lines[cursor]);
+        cursor += 1;
+      }
+      segments.push({ kind: "code", text: codeLines.join("\n") });
+      i = cursor;
+      continue;
+    }
+
+    const parsedTable = parseGfmTableAt(lines, i);
+    if (parsedTable) {
+      flushParagraph();
+      flushList();
+      segments.push({ kind: "table", table: parsedTable.table });
+      i = parsedTable.nextIndex - 1;
       continue;
     }
 
