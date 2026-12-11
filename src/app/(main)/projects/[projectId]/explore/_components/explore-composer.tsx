@@ -21,7 +21,6 @@ import {
   FileText,
   Lightbulb,
   Lock,
-  MessageSquare,
   Package,
   Paperclip,
   Plug,
@@ -53,7 +52,6 @@ import {
   applySourceMentionToDraft,
   countLoadedTables,
   detectComposerSourceMention,
-  type ExploreComposerMode,
   getSourceSealInfo,
   isPackageExploreSource,
   isSourceSelectable,
@@ -161,9 +159,7 @@ export function ExploreComposer({
   onPickerOpenChange,
   canAsk = true,
   ideaActive = false,
-  mode = "answer",
-  reportAvailable = true,
-  onModeChange,
+  workspaceModeSelector,
   askScope = "data",
   showScopeSelector = false,
   onScopeChange,
@@ -215,9 +211,7 @@ export function ExploreComposer({
   onPickerOpenChange?: (open: boolean) => void;
   canAsk?: boolean;
   ideaActive?: boolean;
-  mode?: ExploreComposerMode;
-  reportAvailable?: boolean;
-  onModeChange?: (mode: ExploreComposerMode) => void;
+  workspaceModeSelector?: ReactNode;
   askScope?: ExploreAskScope;
   showScopeSelector?: boolean;
   onScopeChange?: (scope: ExploreAskScope) => void;
@@ -335,10 +329,7 @@ export function ExploreComposer({
   const isEntry = variant === "entry";
   const isFloating = variant === "floating";
   const isPaperScope = askScope === "papers";
-  const isDataScope = askScope === "data";
   const checkedDatasetCount = loadedVersionIds.length;
-  const effectiveMode: ExploreComposerMode = isDataScope && reportAvailable ? mode : "answer";
-  const showModeToggle = !running && !blocked && isDataScope && reportAvailable && Boolean(onModeChange);
   const attachDisabled = blockedByError || !canAsk;
   const sourcesTriggerDisabled = blockedByError;
   const followUpsHeading = selectedStepNumber ? "Follow-ups" : "Ideas";
@@ -384,7 +375,7 @@ export function ExploreComposer({
   let placeholder = formatCheckedSourcesPlaceholder({
     datasetCount: checkedDatasetCount,
     paperCount: loadedPaperCount,
-    mode: effectiveMode,
+    mode: "answer",
   });
   if (reason) placeholder = reason.text;
   else if (blockedByError) placeholder = "Data Formulator is not available right now.";
@@ -1021,57 +1012,7 @@ export function ExploreComposer({
                   </div>
                 )}
 
-                {showModeToggle && onModeChange && (
-                  <fieldset
-                    aria-label="Response mode"
-                    className="m-0 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg border-0 bg-secondary/90 p-0.5 ring-1 ring-border/70 dark:bg-muted/55 dark:ring-0"
-                  >
-                    <button
-                      type="button"
-                      disabled={blocked}
-                      aria-pressed={effectiveMode === "answer"}
-                      onClick={() => onModeChange("answer")}
-                      className={cn(
-                        "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                        FOCUS,
-                        effectiveMode === "answer"
-                          ? "bg-card text-foreground shadow-xs ring-1 ring-border/70 dark:bg-background dark:ring-border/60"
-                          : "text-foreground/70 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
-                      )}
-                    >
-                      <MessageSquare
-                        className={cn(
-                          "size-3 shrink-0",
-                          effectiveMode === "answer" && "text-sky-600 dark:text-sky-400",
-                        )}
-                        aria-hidden="true"
-                      />
-                      <span>Answer</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={blocked}
-                      aria-pressed={effectiveMode === "report"}
-                      onClick={() => onModeChange("report")}
-                      className={cn(
-                        "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                        FOCUS,
-                        effectiveMode === "report"
-                          ? "bg-indigo-500/12 text-indigo-800 shadow-xs ring-1 ring-indigo-500/30 dark:bg-indigo-500/18 dark:text-indigo-200 dark:ring-indigo-500/35"
-                          : "text-foreground/70 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
-                      )}
-                    >
-                      <FileText
-                        className={cn(
-                          "size-3 shrink-0",
-                          effectiveMode === "report" && "text-indigo-600 dark:text-indigo-400",
-                        )}
-                        aria-hidden="true"
-                      />
-                      <span>Report</span>
-                    </button>
-                  </fieldset>
-                )}
+                {workspaceModeSelector}
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
@@ -1109,7 +1050,7 @@ export function ExploreComposer({
                   <Button
                     type="submit"
                     size="icon-sm"
-                    aria-label={effectiveMode === "report" ? "Generate report" : "Ask"}
+                    aria-label="Ask"
                     disabled={sendDisabled}
                     className="size-8 shrink-0 rounded-full transition-[background-color,transform] duration-150 active:scale-[0.96] motion-reduce:transform-none"
                   >

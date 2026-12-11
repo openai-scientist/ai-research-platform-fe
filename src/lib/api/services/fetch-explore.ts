@@ -627,6 +627,12 @@ export function parseExploreSuggestions(raw: unknown): ExploreSuggestionItem[] {
 }
 
 export const fetchExplore = {
+  classifyIntent: async (projectId: string, question: string, scope: "data" | "papers") => {
+    const response = await apiService.post<ApiResult<unknown>>(`${explorePath(projectId)}/intent`, { question, scope });
+    return z
+      .object({ intent: z.enum(["answer", "report", "report_unavailable", "clarify"]), reason: z.string() })
+      .parse(response.data.data);
+  },
   listSources: async (projectId: string, signal?: AbortSignal): Promise<ApiResult<ExploreSource[]>> => {
     const res = (await apiService.get<ApiResult<ExploreSource[]>>(sourcesPath(projectId), undefined, { signal })).data;
     return parseResultData(z.array(exploreSourceSchema) as z.ZodType<ExploreSource[]>, res);

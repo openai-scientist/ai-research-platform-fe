@@ -18,6 +18,14 @@ import { BookOpen, PanelRight, Sparkles, Table2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -173,7 +181,6 @@ import {
   isPapersFeatureEnabled,
   isPaperUploadFileAccepted,
   PAPER_UPLOAD_ACCEPT,
-  shouldShowScopeSelector,
 } from "./explore-papers";
 import {
   hasOpenableReport,
@@ -437,17 +444,14 @@ export function ExploreStudio({
 
   const effectiveScope = useMemo(
     () =>
+      explicitMode ??
       inferAskScope({
         hasDatasets: hasLoadedData,
         hasPapers: hasCheckablePapers,
         preferredScope,
       }),
-    [hasCheckablePapers, hasLoadedData, preferredScope],
+    [explicitMode, hasCheckablePapers, hasLoadedData, preferredScope],
   );
-  const showScopeSelector = shouldShowScopeSelector({
-    hasDatasets: hasLoadedData,
-    hasPapers: hasCheckablePapers,
-  });
 
   // Right detail panel state (Result / Data / Paper / History) + persisted resizable width
   const [panel, setPanel] = useState<ExplorePanelState>(INITIAL_EXPLORE_PANEL_STATE);
@@ -593,7 +597,17 @@ export function ExploreStudio({
   }, [starterInputs]);
 
   // Follow-up context (`parent_step_id`), composer mode, pending ask, running report, stopped turn, ingest jobs
-  const [composerMode, setComposerMode] = useState<ExploreComposerMode>("answer");
+  const [intentPrompt, setIntentPrompt] = useState<{
+    question: string;
+    parentId: string | null;
+    scope: "data" | "papers";
+    sessionId: string | null;
+    dataIds: string[];
+    paperIds: string[];
+    resources: string;
+    state: "checking" | "clarify" | "unavailable" | "paper-report";
+  } | null>(null);
+  const intentSequenceRef = useRef(0);
   const [askStreamAvailable, setAskStreamAvailable] = useState(true);
   const [reportAvailable, setReportAvailable] = useState(true);
   const [insightAvailable, setInsightAvailable] = useState(true);
@@ -689,12 +703,14 @@ export function ExploreStudio({
   const turnSeqRef = useRef(0);
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   const activeVersionIdsRef = useRef<readonly string[]>(activeVersionIds);
+  const activePaperIdsRef = useRef<readonly string[]>(activePaperFileIds);
   const activeDatasetResourcesRef = useRef<Record<string, string[]>>(activeDatasetResources);
   const sourcesByVersionRef = useRef<ReadonlyMap<string, ExploreSource>>(sourcesByVersion);
   const bootstrapVersionRef = useRef<string | null>(null);
 
   activeSessionIdRef.current = activeSessionId;
   activeVersionIdsRef.current = activeVersionIds;
+  activePaperIdsRef.current = activePaperFileIds;
   activeDatasetResourcesRef.current = activeDatasetResources;
   sourcesByVersionRef.current = sourcesByVersion;
 
@@ -1184,9 +1200,6 @@ export function ExploreStudio({
       if (!papersEnabled && nextMode === "papers") return;
       setExplicitMode(nextMode);
       setPreferredScope(nextMode === "papers" ? "papers" : "data");
-      if (nextMode === "papers") {
-        setComposerMode("answer");
-      }
       setPanel((current) => {
         if (!current.open || current.tab === "history") return current;
         if (nextMode === "papers" && current.tab !== "paper") {
@@ -1648,7 +1661,6 @@ export function ExploreStudio({
     const nextIds = [...activePaperFileIds, paper.project_file_id];
     setExplicitMode("papers");
     setPreferredScope("papers");
-    setComposerMode("answer");
     await updateSessionPaperFileIds(nextIds, {
       paperId: paper.id,
       confirmation: `Added paper "${getPaperDisplayTitle(paper)}"`,
@@ -2409,7 +2421,6 @@ export function ExploreStudio({
 
       if (isRouteUnavailableError(error)) {
         setReportAvailable(false);
-        setComposerMode("answer");
         toast.info("Reports are not available on this server yet.");
         return;
       }
@@ -2451,13 +2462,77 @@ export function ExploreStudio({
     options?: { mode?: ExploreComposerMode; parentId?: string | null; scope?: ExploreAskScope },
   ) => {
     const targetScope = options?.scope ?? effectiveScope;
-    const effectiveMode: ExploreComposerMode =
-      targetScope === "data" && reportAvailable ? (options?.mode ?? composerMode) : "answer";
-    if (effectiveMode === "report") {
+    if (options?.mode === "report") {
       void runReport(question, { parentId: options?.parentId });
       return;
     }
-    void ask(question, { parentId: options?.parentId, scope: targetScope });
+    if (options?.mode === "answer") {
+      void ask(question, { parentId: options?.parentId, scope: targetScope });
+      return;
+    }
+    const scope = targetScope === "auto" ? workspaceMode : targetScope;
+    const prompt = {
+      question,
+      parentId: options && "parentId" in options ? (options.parentId ?? null) : (followUpStep?.id ?? null),
+      scope,
+      sessionId: activeSessionId,
+      dataIds: [...activeVersionIds],
+      paperIds: [...activePaperFileIds],
+      resources: JSON.stringify(activeDatasetResources),
+      state: "checking" as const,
+    };
+    const sequence = ++intentSequenceRef.current;
+    setIntentPrompt(prompt);
+    void fetchExplore
+      .classifyIntent(projectId, question, scope)
+      .then((result) => {
+        if (sequence !== intentSequenceRef.current) return;
+        const sameIds = (a: readonly string[], b: readonly string[]) =>
+          a.length === b.length && a.every((id) => b.includes(id));
+        if (
+          prompt.sessionId !== activeSessionIdRef.current ||
+          !sameIds(prompt.dataIds, activeVersionIdsRef.current) ||
+          !sameIds(prompt.paperIds, activePaperIdsRef.current) ||
+          prompt.resources !== JSON.stringify(activeDatasetResourcesRef.current)
+        ) {
+          setIntentPrompt(null);
+          setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: question }));
+          toast.warning("Sources changed. Review the question before submitting again.");
+          return;
+        }
+        if (result.intent === "answer" || (result.intent === "report" && scope === "data" && reportAvailable)) {
+          setIntentPrompt(null);
+          if (result.intent === "report") void runReport(question, { parentId: prompt.parentId });
+          else void ask(question, { parentId: prompt.parentId, scope });
+        } else {
+          setIntentPrompt({ ...prompt, state: result.intent === "report_unavailable" ? "paper-report" : "clarify" });
+        }
+      })
+      .catch(() => {
+        if (sequence === intentSequenceRef.current) setIntentPrompt({ ...prompt, state: "unavailable" });
+      });
+  };
+
+  const resolveIntentPrompt = (mode: ExploreComposerMode | null) => {
+    const prompt = intentPrompt;
+    if (!prompt) return;
+    intentSequenceRef.current += 1;
+    setIntentPrompt(null);
+    const sameIds = (a: readonly string[], b: readonly string[]) =>
+      a.length === b.length && a.every((id) => b.includes(id));
+    if (
+      !mode ||
+      prompt.sessionId !== activeSessionIdRef.current ||
+      !sameIds(prompt.dataIds, activeVersionIdsRef.current) ||
+      !sameIds(prompt.paperIds, activePaperIdsRef.current) ||
+      prompt.resources !== JSON.stringify(activeDatasetResourcesRef.current)
+    ) {
+      setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: prompt.question }));
+      if (mode) toast.warning("Sources changed. Review the question before submitting again.");
+      return;
+    }
+    if (mode === "report") void runReport(prompt.question, { parentId: prompt.parentId });
+    else void ask(prompt.question, { parentId: prompt.parentId, scope: prompt.scope });
   };
 
   const handleReaskWithScope = (step: ExploreStep, scope: "data" | "papers") => {
@@ -3088,12 +3163,94 @@ export function ExploreStudio({
       )
     : undefined;
 
+  const workspaceModeSelector = papersEnabled ? (
+    <ToggleGroup
+      type="single"
+      size="sm"
+      spacing={0}
+      value={workspaceMode}
+      onValueChange={(value) => {
+        if (value === "data" || value === "papers") {
+          handleWorkspaceModeChange(value);
+        }
+      }}
+      aria-label="Explore mode"
+      className="h-7 rounded-lg bg-muted/65 p-0.5 ring-1 ring-border/60"
+    >
+      <ToggleGroupItem
+        value="data"
+        aria-label="Data mode"
+        className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11.5px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+      >
+        <Table2
+          className={cn("size-3 shrink-0", workspaceMode === "data" && "text-teal-600 dark:text-teal-400")}
+          aria-hidden="true"
+        />
+        <span>Data</span>
+      </ToggleGroupItem>
+      <ToggleGroupItem
+        value="papers"
+        aria-label="Papers mode"
+        className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11.5px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+      >
+        <BookOpen
+          className={cn("size-3 shrink-0", workspaceMode === "papers" && "text-violet-600 dark:text-violet-400")}
+          aria-hidden="true"
+        />
+        <span>Papers</span>
+      </ToggleGroupItem>
+    </ToggleGroup>
+  ) : null;
+
   return (
     <section
       aria-label="Explore datasets"
       style={affectTheme}
       className="relative -m-4 flex h-[calc(100dvh-3rem)] min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6"
     >
+      <Dialog
+        open={Boolean(intentPrompt)}
+        onOpenChange={(open) => {
+          if (!open) resolveIntentPrompt(null);
+        }}
+      >
+        <DialogContent showCloseButton={intentPrompt?.state !== "checking"}>
+          <DialogHeader>
+            <DialogTitle>
+              {intentPrompt?.state === "checking" ? "Checking your request" : "Choose an output"}
+            </DialogTitle>
+            <DialogDescription>
+              {intentPrompt?.state === "checking"
+                ? "Determining whether to answer or create a report…"
+                : intentPrompt?.state === "paper-report"
+                  ? "Reports are not available for papers. You can ask for an answer instead."
+                  : intentPrompt?.state === "unavailable"
+                    ? "Automatic selection is unavailable. Choose how to continue."
+                    : "Would you like a direct answer or a report?"}
+            </DialogDescription>
+          </DialogHeader>
+          {intentPrompt?.state !== "checking" && (
+            <p className="max-h-32 overflow-y-auto break-words rounded-md bg-muted p-3 text-sm">
+              {intentPrompt?.question}
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => resolveIntentPrompt(null)}>
+              Cancel
+            </Button>
+            {intentPrompt?.state !== "checking" && (
+              <>
+                <Button variant="outline" onClick={() => resolveIntentPrompt("answer")}>
+                  Answer
+                </Button>
+                {intentPrompt?.scope === "data" && reportAvailable && (
+                  <Button onClick={() => resolveIntentPrompt("report")}>Create report</Button>
+                )}
+              </>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       {activeSessionId &&
         pendingExplanationPollIds.map((pollStepId) => (
           <ExplanationStepPoller
@@ -3198,48 +3355,6 @@ export function ExploreStudio({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {papersEnabled && (
-            <ToggleGroup
-              type="single"
-              size="sm"
-              spacing={0}
-              value={workspaceMode}
-              onValueChange={(value) => {
-                if (value === "data" || value === "papers") {
-                  handleWorkspaceModeChange(value);
-                }
-              }}
-              aria-label="Explore mode"
-              className="h-7 rounded-lg bg-muted/65 p-0.5 ring-1 ring-border/60"
-            >
-              <ToggleGroupItem
-                value="data"
-                aria-label="Data mode"
-                className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11.5px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
-              >
-                <Table2
-                  className={cn("size-3 shrink-0", workspaceMode === "data" && "text-teal-600 dark:text-teal-400")}
-                  aria-hidden="true"
-                />
-                <span>Data</span>
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="papers"
-                aria-label="Papers mode"
-                className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11.5px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
-              >
-                <BookOpen
-                  className={cn(
-                    "size-3 shrink-0",
-                    workspaceMode === "papers" && "text-violet-600 dark:text-violet-400",
-                  )}
-                  aria-hidden="true"
-                />
-                <span>Papers</span>
-              </ToggleGroupItem>
-            </ToggleGroup>
-          )}
-
           {workspaceMode === "papers" && papersEnabled ? (
             <Button
               type="button"
@@ -3345,11 +3460,10 @@ export function ExploreStudio({
               onCompareDatasets={handleCompareDatasets}
               onWhatCanIAsk={handleWhatCanIAsk}
               onAskStarter={(question, mode) => {
-                if (effectiveScope === "data" && mode === "report" && reportAvailable) {
-                  setComposerMode("report");
-                  void runReport(question, { parentId: null });
+                if (mode === "report") {
+                  if (effectiveScope === "data" && reportAvailable) void runReport(question, { parentId: null });
+                  else toast.info("Reports are not available for the selected source.");
                 } else {
-                  setComposerMode("answer");
                   void ask(question, { parentId: null, scope: effectiveScope });
                 }
               }}
@@ -3378,6 +3492,7 @@ export function ExploreStudio({
                   running={isRunning}
                   reason={entryComposerReason}
                   error={askError}
+                  editRequest={editRequest}
                   sources={sources}
                   sourcesLoading={sourcesQuery.isPending}
                   loadedVersionIds={activeVersionIds}
@@ -3392,11 +3507,9 @@ export function ExploreStudio({
                   busyVersionId={busyVersionId}
                   pickerBusy={busy}
                   canAsk={canAsk}
-                  mode={composerMode}
-                  reportAvailable={reportAvailable}
-                  onModeChange={setComposerMode}
+                  workspaceModeSelector={workspaceModeSelector}
                   askScope={effectiveScope}
-                  showScopeSelector={showScopeSelector}
+                  showScopeSelector={false}
                   onScopeChange={setPreferredScope}
                   onOpenSources={handleToggleSourcesOverlay}
                   renderSourcesAnchor={renderDesktopSourcesAnchor}
@@ -3467,12 +3580,10 @@ export function ExploreStudio({
                 setFollowUpStepId(failedStep.parent_step_id);
                 if (isPaperAnswerStep(failedStep)) {
                   setPreferredScope("papers");
-                  setComposerMode("answer");
+                  setExplicitMode("papers");
                 } else if (isReportStep(failedStep) && reportAvailable) {
                   setPreferredScope("data");
-                  setComposerMode("report");
-                } else {
-                  setComposerMode("answer");
+                  setExplicitMode("data");
                 }
                 setEditRequest((current) => ({ id: (current?.id ?? 0) + 1, text: failedStep.question }));
               }}
@@ -3518,11 +3629,9 @@ export function ExploreStudio({
                   pickerBusy={busy}
                   canAsk={canAsk}
                   ideaActive={showFollowUps}
-                  mode={composerMode}
-                  reportAvailable={reportAvailable}
-                  onModeChange={setComposerMode}
+                  workspaceModeSelector={workspaceModeSelector}
                   askScope={effectiveScope}
-                  showScopeSelector={showScopeSelector}
+                  showScopeSelector={false}
                   onScopeChange={setPreferredScope}
                   onOpenSources={handleToggleSourcesOverlay}
                   renderSourcesAnchor={renderDesktopSourcesAnchor}

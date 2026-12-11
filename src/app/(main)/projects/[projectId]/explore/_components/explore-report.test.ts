@@ -605,7 +605,7 @@ describe("report & insight UI rendering", () => {
     expect(panelWithReport).toContain("Bank Marketing EDA Dashboard");
   });
 
-  it("renders Composer Answer/Report toggle when available, hides it on 404, and renders report starter prompt badges", () => {
+  it("keeps report starter prompts while the composer uses a single Ask action", () => {
     const withToggle = renderToStaticMarkup(
       createElement(ExploreComposer, {
         contextLabel: "Bank · whole table",
@@ -617,18 +617,16 @@ describe("report & insight UI rendering", () => {
         running: false,
         reason: null,
         error: null,
-        mode: "report",
-        reportAvailable: true,
-        onModeChange: () => undefined,
+        workspaceModeSelector: createElement("span", { "data-testid": "workspace-mode" }, "Data / Papers"),
         onClearContext: () => undefined,
         onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),
     );
-    expect(withToggle).toContain("Answer");
-    expect(withToggle).toContain("Report");
-    expect(withToggle).toContain("Generate report");
+    expect(withToggle).not.toContain('aria-label="Response mode"');
+    expect(withToggle).toContain('aria-label="Ask"');
+    expect(withToggle).toContain('data-testid="workspace-mode"');
 
     const hiddenToggle = renderToStaticMarkup(
       createElement(ExploreComposer, {
@@ -641,9 +639,6 @@ describe("report & insight UI rendering", () => {
         running: false,
         reason: null,
         error: null,
-        mode: "report",
-        reportAvailable: false,
-        onModeChange: () => undefined,
         onClearContext: () => undefined,
         onErrorAction: () => undefined,
         onSubmit: () => undefined,
