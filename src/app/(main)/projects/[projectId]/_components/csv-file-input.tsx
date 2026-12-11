@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 
-import { FileSpreadsheet, Upload } from "lucide-react";
+import { Sheet, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -86,7 +86,7 @@ export function CsvFileInput({
           selectFiles(event.dataTransfer.files);
         }}
       >
-        {file ? <FileSpreadsheet aria-hidden="true" /> : <Upload aria-hidden="true" />}
+        {file ? <Sheet strokeWidth={1.75} aria-hidden="true" /> : <Upload aria-hidden="true" />}
         <span className="w-full truncate" aria-live="polite" title={file?.name}>
           {dragging ? "Drop your dataset file here" : (file?.name ?? "Drag and drop a dataset file here")}
         </span>

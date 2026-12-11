@@ -6,11 +6,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Archive,
-  FileSpreadsheet,
   FileText,
   Package,
   Plus,
   RefreshCw,
+  Sheet,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
@@ -1346,8 +1346,9 @@ export function DatasetPackageBuilderDialog({
                                         <TableCell className="max-w-60">
                                           <div className="flex min-w-0 items-center gap-2">
                                             {row.isTabular ? (
-                                              <FileSpreadsheet
-                                                className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                              <Sheet
+                                                className="size-4 shrink-0 text-foreground/80"
+                                                strokeWidth={1.75}
                                                 aria-hidden="true"
                                               />
                                             ) : (

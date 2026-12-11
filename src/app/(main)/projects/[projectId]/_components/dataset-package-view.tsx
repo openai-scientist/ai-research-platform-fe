@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { cn } from "cn";
-import { Check, Copy, Eye, EyeOff, FileText, GitBranch, KeyRound, Pencil, ShieldCheck } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, FileText, GitBranch, KeyRound, Pencil, Sheet, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { DialogScrollArea } from "@/components/dialog-scroll-area";
@@ -437,12 +437,22 @@ export function DatasetPackageView({
             <Tabs
               value={activeResource?.name ?? orderedResources[0].name}
               onValueChange={setSelectedResourceName}
-              className="min-w-0"
+              className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]"
             >
-              <div className="w-full overflow-x-auto pb-1">
-                <TabsList className="w-max min-w-full justify-start sm:min-w-0">
+              <div className="min-w-0 overflow-x-auto lg:order-2 lg:overflow-visible">
+                <p className="mb-2 hidden font-medium text-sm lg:block">Data explorer</p>
+                <TabsList className="w-max min-w-full justify-start lg:h-auto lg:w-full lg:flex-col lg:items-stretch lg:gap-1 lg:bg-transparent lg:p-0">
                   {orderedResources.map((resource) => (
-                    <TabsTrigger key={resource.name} value={resource.name} className="flex-none gap-1.5 px-2.5">
+                    <TabsTrigger
+                      key={resource.name}
+                      value={resource.name}
+                      className="flex-none gap-1.5 px-2.5 lg:w-full lg:justify-start"
+                    >
+                      {isTabularFormat(resource.format) ? (
+                        <Sheet className="size-3.5 shrink-0 text-foreground/75" strokeWidth={1.75} aria-hidden="true" />
+                      ) : (
+                        <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      )}
                       <span className="max-w-44 truncate">{resource.name}</span>
                       {hasExplicitCombination && (
                         <span className="rounded bg-muted px-1 py-px text-[10px] text-muted-foreground capitalize">
@@ -454,7 +464,11 @@ export function DatasetPackageView({
                 </TabsList>
               </div>
               {orderedResources.map((resource) => (
-                <TabsContent key={resource.name} value={resource.name} className="mt-3 flex min-w-0 flex-col gap-3">
+                <TabsContent
+                  key={resource.name}
+                  value={resource.name}
+                  className="mt-0 flex min-w-0 flex-col gap-3 lg:order-1"
+                >
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border bg-muted/25 px-3 py-2 text-xs">
                     {hasExplicitCombination && <ResourceRoleBadge role={resource.role} />}
                     <Badge variant="outline" className="font-mono text-[11px] uppercase">

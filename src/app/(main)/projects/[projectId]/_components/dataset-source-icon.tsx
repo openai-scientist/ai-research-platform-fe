@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { FileSpreadsheet, Globe, Package } from "lucide-react";
+import { Globe, Package, Sheet } from "lucide-react";
 
 import { isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
@@ -8,7 +8,7 @@ import { ConnectionLogo } from "./data-connections/connection-display";
 
 /**
  * The provider's logo for data read from a connection, a globe for a public repository, a package
- * icon for a multi-file Data Package, and a sheet icon for a single uploaded file.
+ * icon for a multi-file Data Package, and a clean tabular sheet icon for a single uploaded dataset.
  */
 export function DatasetSourceIcon({
   dataset,
@@ -44,13 +44,10 @@ export function DatasetSourceIcon({
   }
   const excel = /\.xlsx?$/i.test(version?.original_filename ?? "");
   return (
-    <FileSpreadsheet
-      aria-label={excel ? "Excel file" : "CSV file"}
-      className={cn(
-        "shrink-0",
-        size,
-        excel ? "text-green-700 dark:text-green-500" : "text-emerald-600 dark:text-emerald-400",
-      )}
+    <Sheet
+      aria-label={excel ? "Excel dataset" : "Dataset table"}
+      strokeWidth={1.75}
+      className={cn("shrink-0 text-foreground/80", size)}
     />
   );
 }

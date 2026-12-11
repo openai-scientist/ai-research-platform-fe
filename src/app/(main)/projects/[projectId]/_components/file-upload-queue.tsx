@@ -9,8 +9,8 @@ import {
   FileText,
   Package,
   RotateCw,
+  Sheet,
   Square,
-  Table2,
   X,
 } from "lucide-react";
 
@@ -67,7 +67,7 @@ function QueueFileIcon({ kind }: { kind: NonNullable<FileUploadQueueItem["kind"]
     case "spreadsheet":
       return <FileSpreadsheet className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />;
     default:
-      return <Table2 className="size-4 shrink-0 text-foreground/75" aria-hidden="true" />;
+      return <Sheet className="size-4 shrink-0 text-foreground/80" strokeWidth={1.75} aria-hidden="true" />;
   }
 }
 
