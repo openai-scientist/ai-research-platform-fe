@@ -10,6 +10,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMembersQuery } from "@/hooks/use-members-query";
+import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import {
   isClassifiableDocumentKind,
   type ProjectFileItem,
@@ -19,6 +20,7 @@ import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { getInitials } from "@/lib/utils";
 
 import { DocumentClassificationPopover } from "./document-classification-control";
+import { DocumentPaperStatusButton } from "./document-paper-profile-status";
 import { RoleBadge } from "./member-badges";
 import { ProjectFileActions } from "./project-file-actions";
 
@@ -72,14 +74,26 @@ export function ProjectFilesView({
   view,
   canWrite,
   pending,
+  papersByFileId,
+  papersEnabled = true,
+  papersLoading = false,
+  reindexingFileId = null,
   onPreview,
+  onOpenProfile,
+  onRetryIndexing,
 }: {
   projectId: string;
   files: readonly ProjectFileItem[];
   view: "grid" | "list";
   canWrite: boolean;
   pending: boolean;
+  papersByFileId?: ReadonlyMap<string, PaperIndexItem>;
+  papersEnabled?: boolean;
+  papersLoading?: boolean;
+  reindexingFileId?: string | null;
   onPreview: (file: ProjectFileItem, trigger: HTMLElement | null) => void;
+  onOpenProfile?: (file: ProjectFileItem, trigger: HTMLElement | null) => void;
+  onRetryIndexing?: (file: ProjectFileItem) => Promise<void> | void;
 }) {
   const members = useMembersQuery(projectId);
   const uploaderOf = (file: ProjectFileItem) =>
@@ -101,6 +115,7 @@ export function ProjectFilesView({
           const member = uploaderOf(file);
           const name = member ? (member.display_name ?? member.email) : null;
           const classifiable = isClassifiableDocumentKind(file.kind);
+          const paper = papersByFileId?.get(file.id) ?? null;
           return (
             <Card key={file.id} size="sm" className="min-w-0">
               <CardContent>
@@ -152,15 +167,26 @@ export function ProjectFilesView({
                     </span>
                   </span>
                   {classifiable && (
-                    <span className="flex items-center">
+                    <span className="flex flex-wrap items-center gap-1.5">
                       <DocumentClassificationPopover
                         projectId={projectId}
                         fileId={file.id}
                         filename={file.filename}
                         classification={file.classification}
                         canWrite={canWrite}
+                        papersEnabled={papersEnabled}
                         align="start"
                       />
+                      {onOpenProfile && (
+                        <DocumentPaperStatusButton
+                          filename={file.filename}
+                          confirmedType={file.classification?.confirmed_type}
+                          paper={paper}
+                          papersEnabled={papersEnabled}
+                          papersLoading={papersLoading}
+                          onOpenProfile={(trigger) => onOpenProfile(file, trigger)}
+                        />
+                      )}
                     </span>
                   )}
                 </CardDescription>
@@ -169,7 +195,13 @@ export function ProjectFilesView({
                     projectId={projectId}
                     file={file}
                     canWrite={canWrite}
+                    paper={paper}
+                    papersEnabled={papersEnabled}
+                    papersLoading={papersLoading}
+                    reindexing={reindexingFileId === file.id}
                     onPreview={(trigger) => onPreview(file, trigger)}
+                    onOpenProfile={onOpenProfile ? (trigger) => onOpenProfile(file, trigger) : undefined}
+                    onRetryIndexing={onRetryIndexing ? () => onRetryIndexing(file) : undefined}
                   />
                 </CardAction>
               </CardHeader>
@@ -185,7 +217,7 @@ export function ProjectFilesView({
       <TableHeader>
         <TableRow className="hover:bg-transparent">
           <TableHead className="pl-4">Name</TableHead>
-          <TableHead className="hidden w-40 md:table-cell">Classification</TableHead>
+          <TableHead className="hidden w-52 whitespace-nowrap md:table-cell">Type &amp; profile</TableHead>
           <TableHead className="hidden w-56 xl:table-cell">Uploaded by</TableHead>
           <TableHead className="hidden w-20 sm:table-cell">Type</TableHead>
           <TableHead className="hidden w-24 md:table-cell">Size</TableHead>
@@ -211,6 +243,7 @@ export function ProjectFilesView({
             const member = uploaderOf(file);
             const name = member ? (member.display_name ?? member.email) : null;
             const classifiable = isClassifiableDocumentKind(file.kind);
+            const paper = papersByFileId?.get(file.id) ?? null;
             return (
               <TableRow key={file.id}>
                 <TableCell className="max-w-0 pl-4">
@@ -233,15 +266,26 @@ export function ProjectFilesView({
                         {name ? ` · by ${name}` : ""}
                       </span>
                       {classifiable && (
-                        <span className="flex items-center md:hidden">
+                        <span className="flex flex-wrap items-center gap-1.5 md:hidden">
                           <DocumentClassificationPopover
                             projectId={projectId}
                             fileId={file.id}
                             filename={file.filename}
                             classification={file.classification}
                             canWrite={canWrite}
+                            papersEnabled={papersEnabled}
                             align="start"
                           />
+                          {onOpenProfile && (
+                            <DocumentPaperStatusButton
+                              filename={file.filename}
+                              confirmedType={file.classification?.confirmed_type}
+                              paper={paper}
+                              papersEnabled={papersEnabled}
+                              papersLoading={papersLoading}
+                              onOpenProfile={(trigger) => onOpenProfile(file, trigger)}
+                            />
+                          )}
                         </span>
                       )}
                       {name && (
@@ -254,14 +298,27 @@ export function ProjectFilesView({
                 </TableCell>
                 <TableCell className="hidden md:table-cell">
                   {classifiable ? (
-                    <DocumentClassificationPopover
-                      projectId={projectId}
-                      fileId={file.id}
-                      filename={file.filename}
-                      classification={file.classification}
-                      canWrite={canWrite}
-                      align="start"
-                    />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <DocumentClassificationPopover
+                        projectId={projectId}
+                        fileId={file.id}
+                        filename={file.filename}
+                        classification={file.classification}
+                        canWrite={canWrite}
+                        papersEnabled={papersEnabled}
+                        align="start"
+                      />
+                      {onOpenProfile && (
+                        <DocumentPaperStatusButton
+                          filename={file.filename}
+                          confirmedType={file.classification?.confirmed_type}
+                          paper={paper}
+                          papersEnabled={papersEnabled}
+                          papersLoading={papersLoading}
+                          onOpenProfile={(trigger) => onOpenProfile(file, trigger)}
+                        />
+                      )}
+                    </div>
                   ) : (
                     <span className="text-muted-foreground text-xs">—</span>
                   )}
@@ -298,7 +355,13 @@ export function ProjectFilesView({
                       projectId={projectId}
                       file={file}
                       canWrite={canWrite}
+                      paper={paper}
+                      papersEnabled={papersEnabled}
+                      papersLoading={papersLoading}
+                      reindexing={reindexingFileId === file.id}
                       onPreview={(trigger) => onPreview(file, trigger)}
+                      onOpenProfile={onOpenProfile ? (trigger) => onOpenProfile(file, trigger) : undefined}
+                      onRetryIndexing={onRetryIndexing ? () => onRetryIndexing(file) : undefined}
                     />
                   </div>
                 </TableCell>

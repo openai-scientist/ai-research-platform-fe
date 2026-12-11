@@ -17,6 +17,7 @@ import { ExploreEntryView } from "../explore/_components/explore-entry-view";
 import { shouldHistoryWindowEscapeClose } from "../explore/_components/explore-history-panel";
 import { ExploreIngestList } from "../explore/_components/explore-ingest-list";
 import { removeLoadConfirmation, upsertLoadConfirmation } from "../explore/_components/explore-model";
+import { ExplorePaperGuide } from "../explore/_components/explore-paper-guide";
 import { ExploreSourcePicker } from "../explore/_components/explore-source-picker";
 import { ExploreSourcesPanelBody } from "../explore/_components/explore-sources-dialog";
 import {
@@ -25,6 +26,7 @@ import {
   formatDocumentUploadToast,
   getDocumentClassificationMeta,
 } from "./document-classification-control";
+import { DocumentPaperStatusButton, getDocumentPaperStatusMeta } from "./document-paper-profile-status";
 import { PdfPreview } from "./pdf-preview";
 
 function makeClassification(overrides: Partial<DocumentClassification> = {}): DocumentClassification {
@@ -668,13 +670,246 @@ describe("truthful document upload toast & composer Sources popover body", () =>
       createElement(PdfPreview, {
         url: "blob:https://example.test/paper-1",
         filename: "attention-is-all-you-need.pdf",
+        page: 3,
         className: "min-h-0 flex-1 rounded-lg border",
       }),
     );
     expect(html).toContain('data-slot="pdf-preview-frame"');
     // Container receives flex-1 min-h-0 so it expands inside the flex DialogContent instead of collapsing to 150px.
     expect(html).toMatch(/data-slot="pdf-preview-frame"[^>]*min-h-0[^>]*flex-1/);
-    // Iframe fills 100% of the expanded container.
-    expect(html).toMatch(/<iframe[^>]*size-full[^>]*flex-1/);
+    // Iframe fills 100% of the expanded container and supports direct page navigation from Research Profile findings.
+    expect(html).toMatch(/<iframe[^>]*src="blob:https:\/\/example\.test\/paper-1#page=3"[^>]*size-full[^>]*flex-1/);
+  });
+
+  it("separates document classification from paper indexing/profile lifecycle states in Documents", () => {
+    const readyPaper = makePaper({ id: "p-1", project_file_id: "file-1", status: "ready" });
+
+    // Unconfirmed and confirmed-other documents never expose Research Profile status, even if a legacy index exists.
+    expect(getDocumentPaperStatusMeta({ confirmedType: null, paper: readyPaper, papersEnabled: true })).toBeNull();
+    expect(getDocumentPaperStatusMeta({ confirmedType: "other", paper: readyPaper, papersEnabled: true })).toBeNull();
+
+    // Offline service
+    const offline = getDocumentPaperStatusMeta({ confirmedType: "paper", paper: null, papersEnabled: false });
+    expect(offline).toMatchObject({
+      state: "offline",
+      badgeLabel: "Indexing offline",
+      canRetry: false,
+      canEditProfile: false,
+    });
+
+    // Confirmed paper awaiting indexing job
+    const awaiting = getDocumentPaperStatusMeta({
+      confirmedType: "paper",
+      paper: null,
+      papersEnabled: true,
+      papersLoading: false,
+    });
+    expect(awaiting).toMatchObject({
+      state: "awaiting",
+      badgeLabel: "Queued for index",
+      canRetry: true,
+      canEditProfile: false,
+    });
+
+    // Full backend lifecycle: queued -> parsing (with %) -> embedding -> searchable -> profiling -> ready / profile-failed / failed
+    expect(
+      getDocumentPaperStatusMeta({
+        confirmedType: "paper",
+        paper: makePaper({ status: "queued" }),
+        papersEnabled: true,
+      }),
+    ).toMatchObject({ state: "queued", badgeLabel: "Queued", inProgress: true, canEditProfile: false });
+
+    expect(
+      getDocumentPaperStatusMeta({
+        confirmedType: "paper",
+        paper: makePaper({ status: "parsing", progress: 0.62 }),
+        papersEnabled: true,
+      }),
+    ).toMatchObject({ state: "parsing", badgeLabel: "Parsing 62%", inProgress: true, canEditProfile: false });
+
+    expect(
+      getDocumentPaperStatusMeta({
+        confirmedType: "paper",
+        paper: makePaper({ status: "embedding" }),
+        papersEnabled: true,
+      }),
+    ).toMatchObject({ state: "embedding", badgeLabel: "Embedding…", inProgress: true, canEditProfile: false });
+
+    expect(
+      getDocumentPaperStatusMeta({
+        confirmedType: "paper",
+        paper: makePaper({ status: "searchable" }),
+        papersEnabled: true,
+      }),
+    ).toMatchObject({ state: "searchable", badgeLabel: "Profile pending", inProgress: true, canEditProfile: true });
+
+    expect(
+      getDocumentPaperStatusMeta({
+        confirmedType: "paper",
+        paper: makePaper({ status: "profiling" }),
+        papersEnabled: true,
+      }),
+    ).toMatchObject({ state: "profiling", badgeLabel: "Profiling…", inProgress: true, canEditProfile: true });
+
+    expect(
+      getDocumentPaperStatusMeta({
+        confirmedType: "paper",
+        paper: makePaper({ status: "searchable", profile_error: "LLM timeout" }),
+        papersEnabled: true,
+      }),
+    ).toMatchObject({ state: "profile-failed", badgeLabel: "Profile failed", canRetry: true, canEditProfile: true });
+
+    expect(
+      getDocumentPaperStatusMeta({ confirmedType: "paper", paper: readyPaper, papersEnabled: true }),
+    ).toMatchObject({ state: "ready", badgeLabel: "Research profile", inProgress: false, canEditProfile: true });
+
+    expect(
+      getDocumentPaperStatusMeta({
+        confirmedType: "paper",
+        paper: makePaper({ status: "failed", error: "Encrypted PDF cannot be parsed" }),
+        papersEnabled: true,
+      }),
+    ).toMatchObject({
+      state: "failed",
+      badgeLabel: "Index failed",
+      canRetry: true,
+      canEditProfile: false,
+      detailMessage: "Encrypted PDF cannot be parsed",
+    });
+  });
+
+  it("renders DocumentPaperStatusButton only for confirmed papers with truthful status and accessible label", () => {
+    const unconfirmedHtml = renderToStaticMarkup(
+      createElement(DocumentPaperStatusButton, {
+        filename: "attention.pdf",
+        confirmedType: null,
+        paper: makePaper({ status: "ready" }),
+        papersEnabled: true,
+        onOpenProfile: () => undefined,
+      }),
+    );
+    expect(unconfirmedHtml).toBe("");
+
+    const readyHtml = renderToStaticMarkup(
+      createElement(DocumentPaperStatusButton, {
+        filename: "attention.pdf",
+        confirmedType: "paper",
+        paper: makePaper({ status: "ready" }),
+        papersEnabled: true,
+        onOpenProfile: () => undefined,
+      }),
+    );
+    expect(readyHtml).toContain('data-doc-paper-status="ready"');
+    expect(readyHtml).toContain("Research profile");
+    expect(readyHtml).toContain('aria-label="Open research profile for attention.pdf: Research profile"');
+
+    const parsingHtml = renderToStaticMarkup(
+      createElement(DocumentPaperStatusButton, {
+        filename: "attention.pdf",
+        confirmedType: "paper",
+        paper: makePaper({ status: "parsing", progress: 45 }),
+        papersEnabled: true,
+        onOpenProfile: () => undefined,
+      }),
+    );
+    expect(parsingHtml).toContain('data-doc-paper-status="parsing"');
+    expect(parsingHtml).toContain("Parsing 45%");
+  });
+
+  it("renders honest indexing/failure states, permission gating, and full Research Profile in ExplorePaperGuide", () => {
+    // 1. Pre-index state (parsing): honest status, no Edit button, no misleading empty state
+    const parsingHtml = renderToStaticMarkup(
+      createElement(ExplorePaperGuide, {
+        paper: makePaper({ status: "parsing", progress: 0.4 }),
+        title: "attention-is-all-you-need.pdf",
+        profileRecord: null,
+        loading: false,
+        canEdit: true,
+        onOpenPage: () => undefined,
+        onOpenPdf: () => undefined,
+        onSaveProfile: () => undefined,
+      }),
+    );
+    expect(parsingHtml).toContain('data-paper-guide-status="parsing"');
+    expect(parsingHtml).toContain("Parsing paper (40%)");
+    expect(parsingHtml).toContain("Open PDF");
+    expect(parsingHtml).not.toContain(">Edit<");
+    expect(parsingHtml).not.toContain("No source guide yet");
+    expect(parsingHtml).not.toContain("No research profile yet");
+
+    // 2. Failed indexing: shows exact error and Retry indexing only when canEdit is true
+    const failedEditableHtml = renderToStaticMarkup(
+      createElement(ExplorePaperGuide, {
+        paper: makePaper({ status: "failed", error: "PDF stream corrupted" }),
+        title: "attention-is-all-you-need.pdf",
+        profileRecord: null,
+        loading: false,
+        canEdit: true,
+        onOpenPage: () => undefined,
+        onOpenPdf: () => undefined,
+        onRetryIndexing: () => undefined,
+      }),
+    );
+    expect(failedEditableHtml).toContain('data-paper-guide-status="failed"');
+    expect(failedEditableHtml).toContain("PDF stream corrupted");
+    expect(failedEditableHtml).toContain("Retry indexing");
+
+    const failedReadOnlyHtml = renderToStaticMarkup(
+      createElement(ExplorePaperGuide, {
+        paper: makePaper({ status: "failed", error: "PDF stream corrupted" }),
+        title: "attention-is-all-you-need.pdf",
+        profileRecord: null,
+        loading: false,
+        canEdit: false,
+        onOpenPage: () => undefined,
+        onOpenPdf: () => undefined,
+        onRetryIndexing: () => undefined,
+      }),
+    );
+    expect(failedReadOnlyHtml).not.toContain("Retry indexing");
+    expect(failedReadOnlyHtml).toContain("You need edit access to retry paper indexing.");
+
+    // 3. Ready profile: shows structured Research Profile, clickable page link, Edit button, and Open PDF
+    const readyHtml = renderToStaticMarkup(
+      createElement(ExplorePaperGuide, {
+        paper: makePaper({ status: "ready" }),
+        title: "attention-is-all-you-need.pdf",
+        profileRecord: {
+          project_file_id: "file-1",
+          edited_by: null,
+          updated_at: "2026-12-11T10:00:00Z",
+          model: "gemini-2.5-flash",
+          prompt_version: "1",
+          profile: {
+            title: "Attention Is All You Need",
+            authors: ["Ashish Vaswani", "Noam Shazeer"],
+            year: 2017,
+            field: "Natural Language Processing",
+            topics: ["Transformers", "Self-Attention"],
+            paper_type: "empirical",
+            research_questions: ["Can sequence transduction rely solely on attention?"],
+            methods: ["Multi-head self-attention"],
+            datasets: ["WMT 2014 English-to-German"],
+            key_findings: [{ text: "Achieves 28.4 BLEU on WMT 2014 En-De", page: 8, chunk_id: "c-8" }],
+            limitations: ["Quadratic attention cost in sequence length"],
+            style: null,
+            summary: "Introduces the Transformer architecture based solely on attention mechanisms.",
+            keywords: ["transformer", "attention"],
+          },
+        },
+        loading: false,
+        canEdit: true,
+        onOpenPage: () => undefined,
+        onOpenPdf: () => undefined,
+        onSaveProfile: () => undefined,
+      }),
+    );
+    expect(readyHtml).toContain("Attention Is All You Need");
+    expect(readyHtml).toContain("Ashish Vaswani, Noam Shazeer");
+    expect(readyHtml).toContain("Natural Language Processing");
+    expect(readyHtml).toContain("p. 8");
+    expect(readyHtml).toContain("Edit");
+    expect(readyHtml).toContain("Open PDF");
   });
 });

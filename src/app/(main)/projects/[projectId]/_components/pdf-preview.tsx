@@ -6,10 +6,14 @@ import { cn } from "cn";
 
 import { Skeleton } from "@/components/ui/skeleton";
 
-type PdfPreviewProps = { url: string; filename: string; className?: string };
+type PdfPreviewProps = { url: string; filename: string; page?: number | null; className?: string };
 
 export function PdfPreview(props: PdfPreviewProps) {
-  return <PdfFrame key={props.url} {...props} />;
+  const iframeSrc =
+    typeof props.page === "number" && Number.isFinite(props.page) && props.page >= 1
+      ? `${props.url}#page=${Math.trunc(props.page)}`
+      : props.url;
+  return <PdfFrame key={iframeSrc} {...props} url={iframeSrc} />;
 }
 
 function PdfFrame({ url, filename, className }: PdfPreviewProps) {

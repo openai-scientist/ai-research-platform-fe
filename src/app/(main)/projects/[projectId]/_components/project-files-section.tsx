@@ -1,11 +1,12 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import dynamic from "next/dynamic";
 
 import { cn } from "cn";
 import { FileText, FileUp, Grid2X2, List, Search, SearchX, Upload } from "lucide-react";
+import { toast } from "sonner";
 
 import { PageNav, useFitPageSize, useServerPages } from "@/components/page-nav";
 import { Button } from "@/components/ui/button";
@@ -14,9 +15,11 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { usePapersStatusPolling, useProjectPapersQuery, useReindexPaperMutation } from "@/hooks/use-papers";
 import { projectKeys } from "@/lib/api/query-keys";
 import { fetchProjectFiles, type ProjectFileItem, type ProjectFileKind } from "@/lib/api/services/fetch-project-files";
 
+import { hasInProgressPapers, isPapersFeatureEnabled } from "../explore/_components/explore-papers";
 import { ProjectFilesView } from "./project-files-view";
 import { PROJECT_FILE_ACCEPT, useProjectFileUpload } from "./use-project-file-upload";
 import type { WorkspaceProps } from "./workspace-ui";
@@ -35,12 +38,42 @@ const gridColumns = () =>
 export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProps & { header?: ReactNode }) {
   const [search, setSearch] = useState("");
   const [view, setView] = useState<"grid" | "list">("grid");
-  const [previewFile, setPreviewFile] = useState<ProjectFileItem | null>(null);
+  const [previewModal, setPreviewModal] = useState<{
+    file: ProjectFileItem;
+    initialView: "preview" | "profile";
+  } | null>(null);
+  const [reindexingFileId, setReindexingFileId] = useState<string | null>(null);
   const previewTriggerRef = useRef<HTMLElement | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const [filters, setFilters] = useState({ q: "", kind: "all" as "all" | ProjectFileKind });
   const fileInput = useRef<HTMLInputElement>(null);
   const upload = useProjectFileUpload(project.id, canWrite);
+  const papersQuery = useProjectPapersQuery(project.id);
+  const reindexPaper = useReindexPaperMutation(project.id);
+  const papersEnabled = isPapersFeatureEnabled({
+    papersEnabled: papersQuery.data?.enabled,
+    papersQueryError: papersQuery.error,
+  });
+  const papers = papersQuery.data?.items ?? [];
+  const papersByFileId = useMemo(() => new Map(papers.map((item) => [item.project_file_id, item])), [papers]);
+
+  usePapersStatusPolling({
+    projectId: project.id,
+    enabled: papersEnabled && hasInProgressPapers(papers),
+  });
+
+  const handleRetryIndexing = async (file: ProjectFileItem) => {
+    if (!canWrite || !papersEnabled || reindexPaper.isPending) return;
+    setReindexingFileId(file.id);
+    try {
+      await reindexPaper.mutateAsync(file.id);
+      toast.success("Paper indexing queued", { description: file.filename });
+    } catch {
+      // Error toast is already handled by useApiMutation.
+    } finally {
+      setReindexingFileId((current) => (current === file.id ? null : current));
+    }
+  };
 
   useEffect(() => {
     const q = search.trim();
@@ -238,23 +271,41 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
                 view={view}
                 canWrite={canWrite}
                 pending={query.isPending || fit.size === null}
+                papersByFileId={papersByFileId}
+                papersEnabled={papersEnabled}
+                papersLoading={papersQuery.isLoading}
+                reindexingFileId={reindexingFileId}
                 onPreview={(file, trigger) => {
                   previewTriggerRef.current = trigger;
-                  setPreviewFile(file);
+                  setPreviewModal({ file, initialView: "preview" });
                 }}
+                onOpenProfile={(file, trigger) => {
+                  previewTriggerRef.current = trigger;
+                  setPreviewModal({ file, initialView: "profile" });
+                }}
+                onRetryIndexing={handleRetryIndexing}
               />
             )}
           </div>
           <PageNav paged={paged} noun="documents" className="pt-4" />
         </div>
       )}
-      {previewFile && (
+      {previewModal && (
         <ProjectFilePreview
-          key={previewFile.id}
+          key={`${previewModal.file.id}:${previewModal.initialView}`}
           projectId={project.id}
-          file={paged.rows.find((item) => item.id === previewFile.id) ?? previewFile}
+          file={paged.rows.find((item) => item.id === previewModal.file.id) ?? previewModal.file}
           canWrite={canWrite}
-          onClose={() => setPreviewFile(null)}
+          initialView={previewModal.initialView}
+          paper={papersByFileId.get(previewModal.file.id) ?? null}
+          papersEnabled={papersEnabled}
+          papersLoading={papersQuery.isLoading}
+          reindexing={reindexingFileId === previewModal.file.id}
+          onRetryIndexing={async () => {
+            const liveFile = paged.rows.find((item) => item.id === previewModal.file.id) ?? previewModal.file;
+            await handleRetryIndexing(liveFile);
+          }}
+          onClose={() => setPreviewModal(null)}
           restoreFocus={() => {
             const trigger = previewTriggerRef.current;
             if (trigger?.isConnected) trigger.focus();

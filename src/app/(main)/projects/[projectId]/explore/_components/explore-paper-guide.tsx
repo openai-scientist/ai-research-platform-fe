@@ -3,7 +3,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 
 import { cn } from "cn";
-import { AlertCircle, BookOpen, Check, FileText, Pencil, X } from "lucide-react";
+import { AlertCircle, BookOpen, Check, Clock, CloudOff, FileText, Pencil, RotateCcw, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,10 @@ import type {
   UpdatePaperProfileInput,
 } from "@/lib/api/services/fetch-papers";
 
+import {
+  type DocumentPaperStatusMeta,
+  getDocumentPaperStatusMeta,
+} from "../../_components/document-paper-profile-status";
 import { getPaperStatusMeta } from "./explore-papers";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
@@ -116,6 +120,31 @@ function profileToFormState(profile: PaperProfile | null): ProfileEditFormState 
   };
 }
 
+function renderPreIndexStatusIcon(meta: DocumentPaperStatusMeta) {
+  if (meta.state === "offline") {
+    return <CloudOff className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
+  }
+  if (meta.inProgress) {
+    return <Spinner className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />;
+  }
+  if (meta.tone === "error") {
+    return <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />;
+  }
+  return <Clock className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
+}
+
+function getPreIndexCardToneClass(tone: DocumentPaperStatusMeta["tone"]): string {
+  if (tone === "error") return "bg-destructive/8 text-destructive ring-destructive/30";
+  if (tone === "working") return "bg-sky-500/8 text-foreground ring-sky-500/25 dark:bg-sky-500/10";
+  return "bg-muted/45 text-foreground ring-border/75";
+}
+
+function getRetryIndexingLabel(reindexing: boolean, state: DocumentPaperStatusMeta["state"]): string {
+  if (reindexing) return "Queueing…";
+  if (state === "awaiting") return "Queue indexing";
+  return "Retry indexing";
+}
+
 /**
  * Source guide card rendered inside the Paper detail panel:
  * - Shows structured research profile (summary, field, paper type, topics, methods, datasets,
@@ -130,9 +159,15 @@ export function ExplorePaperGuide({
   loading,
   saving = false,
   canEdit,
+  openDocumentLabel = "Open PDF",
+  emptyTitle = "No source guide yet",
+  papersEnabled = true,
+  papersLoading = false,
+  reindexing = false,
   onOpenPage,
   onOpenPdf,
   onSaveProfile,
+  onRetryIndexing,
 }: {
   paper: PaperIndexItem | null;
   title: string;
@@ -140,12 +175,26 @@ export function ExplorePaperGuide({
   loading: boolean;
   saving?: boolean;
   canEdit: boolean;
+  openDocumentLabel?: string;
+  emptyTitle?: string;
+  papersEnabled?: boolean;
+  papersLoading?: boolean;
+  reindexing?: boolean;
   onOpenPage: (page: number) => void;
   onOpenPdf: () => void;
   onSaveProfile?: (patch: UpdatePaperProfileInput) => Promise<void> | void;
+  onRetryIndexing?: () => Promise<void> | void;
 }) {
   const effectiveProfile = buildEffectiveProfile(profileRecord, paper);
   const statusMeta = paper ? getPaperStatusMeta(paper) : null;
+  const profilePending = Boolean(statusMeta?.profilePending);
+  const profileFailed = Boolean(statusMeta?.profileFailed);
+  const docStatusMeta = getDocumentPaperStatusMeta({
+    confirmedType: "paper",
+    paper,
+    papersEnabled,
+    papersLoading,
+  });
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<ProfileEditFormState>(() => profileToFormState(effectiveProfile));
 
@@ -181,6 +230,23 @@ export function ExplorePaperGuide({
   };
 
   const hasContent = hasAnyProfileContent(effectiveProfile);
+  const canEditProfile = Boolean(
+    canEdit &&
+      onSaveProfile &&
+      !editing &&
+      (hasContent || Boolean(profileRecord) || docStatusMeta?.canEditProfile === true),
+  );
+  const isPreIndexStatus = Boolean(
+    docStatusMeta &&
+      (docStatusMeta.state === "offline" ||
+        docStatusMeta.state === "loading" ||
+        docStatusMeta.state === "awaiting" ||
+        docStatusMeta.state === "queued" ||
+        docStatusMeta.state === "parsing" ||
+        docStatusMeta.state === "embedding" ||
+        docStatusMeta.state === "failed" ||
+        docStatusMeta.state === "deleting"),
+  );
   const displayTitle = effectiveProfile?.title?.trim() || title;
   const authorsLine =
     effectiveProfile && effectiveProfile.authors.length > 0 ? effectiveProfile.authors.join(", ") : null;
@@ -202,7 +268,7 @@ export function ExplorePaperGuide({
             {authorsLine && <p className="text-muted-foreground text-xs leading-snug">{authorsLine}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {canEdit && onSaveProfile && !editing && (
+            {canEditProfile && (
               <Button
                 type="button"
                 size="xs"
@@ -216,7 +282,7 @@ export function ExplorePaperGuide({
             )}
             <Button type="button" size="xs" variant="secondary" onClick={onOpenPdf} className="h-7 whitespace-nowrap">
               <FileText data-icon="inline-start" />
-              Open PDF
+              {openDocumentLabel}
             </Button>
           </div>
         </div>
@@ -247,31 +313,110 @@ export function ExplorePaperGuide({
         )}
       </div>
 
-      {/* Pending / profile-failed notices (Amendment F1) */}
-      {statusMeta?.profilePending && !hasContent && !editing && (
+      {/* Honest indexing / offline / failed status card before searchable/ready */}
+      {isPreIndexStatus && docStatusMeta && !editing && (
         <div
           role="status"
+          data-paper-guide-status={docStatusMeta.state}
+          className={cn(
+            "flex flex-col gap-2.5 rounded-xl px-3.5 py-3 text-xs ring-1",
+            getPreIndexCardToneClass(docStatusMeta.tone),
+          )}
+        >
+          <div className="flex items-start gap-2.5">
+            {renderPreIndexStatusIcon(docStatusMeta)}
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              {docStatusMeta.detailHeading && (
+                <span className="font-medium leading-snug">{docStatusMeta.detailHeading}</span>
+              )}
+              {docStatusMeta.detailMessage && (
+                <p
+                  className={cn(
+                    "leading-relaxed",
+                    docStatusMeta.tone === "error" ? "text-destructive/90" : "text-muted-foreground",
+                  )}
+                >
+                  {docStatusMeta.detailMessage}
+                </p>
+              )}
+              {typeof paper?.chunk_count === "number" && paper.chunk_count > 0 && (
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {paper.chunk_count} indexed {paper.chunk_count === 1 ? "chunk" : "chunks"}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {docStatusMeta.canRetry && papersEnabled && (
+            <div className="flex flex-wrap items-center gap-2 pl-6">
+              {canEdit && onRetryIndexing ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={docStatusMeta.tone === "error" ? "outline" : "secondary"}
+                  disabled={reindexing}
+                  onClick={() => void onRetryIndexing()}
+                  className="h-7 whitespace-nowrap text-xs"
+                >
+                  {reindexing ? <Spinner data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
+                  {getRetryIndexingLabel(reindexing, docStatusMeta.state)}
+                </Button>
+              ) : (
+                <span className="text-[11px] text-muted-foreground">You need edit access to retry paper indexing.</span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Pending / profile-failed notices (Amendment F1) */}
+      {!isPreIndexStatus && profilePending && !hasContent && !editing && (
+        <div
+          role="status"
+          data-paper-guide-status={docStatusMeta?.state ?? "profiling"}
           className="flex items-center gap-2 rounded-lg bg-muted/40 px-3 py-2 text-muted-foreground text-xs ring-1 ring-border/70"
         >
           <Spinner className="size-3.5 shrink-0" />
-          <span>Profile pending — you can already search this paper or read the PDF.</span>
+          <span>Profile pending — you can already search this paper in Explore or read the document.</span>
         </div>
       )}
 
-      {statusMeta?.profileFailed && !editing && (
+      {!isPreIndexStatus && profileFailed && !editing && (
         <div
           role="note"
-          className="flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-amber-800 text-xs ring-1 ring-amber-500/30 dark:text-amber-300"
+          data-paper-guide-status="profile-failed"
+          className="flex flex-col gap-2 rounded-lg bg-amber-500/10 px-3 py-2.5 text-amber-800 text-xs ring-1 ring-amber-500/30 dark:text-amber-300"
         >
-          <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          <span>
-            Profile generation failed{paper?.profile_error ? `: ${paper.profile_error}` : ""}. The paper remains
-            searchable.
-          </span>
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              Profile generation failed{paper?.profile_error ? `: ${paper.profile_error}` : ""}. The paper remains
+              searchable.
+            </span>
+          </div>
+          {papersEnabled && (
+            <div className="flex flex-wrap items-center gap-2 pl-5.5">
+              {canEdit && onRetryIndexing ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={reindexing}
+                  onClick={() => void onRetryIndexing()}
+                  className="h-7 whitespace-nowrap border-amber-500/40 bg-background/80 text-xs hover:bg-background"
+                >
+                  {reindexing ? <Spinner data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
+                  {reindexing ? "Queueing…" : "Retry profile"}
+                </Button>
+              ) : (
+                <span className="text-[11px] opacity-85">You need edit access to retry profile generation.</span>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {loading && !hasContent && !editing && (
+      {loading && !hasContent && !editing && !isPreIndexStatus && (
         <div role="status" aria-label="Loading source guide" className="flex flex-col gap-3">
           <Skeleton className="h-16 w-full rounded-lg" />
           <div className="flex flex-wrap gap-1.5">
@@ -398,16 +543,17 @@ export function ExplorePaperGuide({
         </form>
       )}
 
-      {!loading && !editing && !hasContent && (
+      {!loading && !editing && !hasContent && !isPreIndexStatus && !profilePending && (
         <Empty className="border-0 bg-muted/25 py-8">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <BookOpen />
             </EmptyMedia>
-            <EmptyTitle className="text-sm">No source guide yet</EmptyTitle>
+            <EmptyTitle className="text-sm">{emptyTitle}</EmptyTitle>
             <EmptyDescription className="text-xs">
-              A structured research profile has not been generated for this document yet. You can open the PDF or add
-              notes manually.
+              {canEditProfile
+                ? "A structured research profile has not been generated for this document yet. You can open the document or add notes manually."
+                : "A structured research profile has not been generated for this document yet. You can still read the document."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
