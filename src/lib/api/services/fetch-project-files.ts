@@ -142,10 +142,17 @@ export const fetchProjectFiles = {
       data: Array.isArray(payload.data) ? payload.data.map(normalizeProjectFileItem) : [],
     };
   },
-  upload: async (projectId: string, file: File): Promise<ApiResult<ProjectFileItem>> => {
+  upload: async (
+    projectId: string,
+    file: File,
+    onProgress?: (progress: number) => void,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ProjectFileItem>> => {
     const form = new FormData();
     form.append("file", file);
-    const response = await apiService.upload<ApiResult<ProjectFileItem>>(filesPath(projectId), form);
+    const response = await apiService.upload<ApiResult<ProjectFileItem>>(filesPath(projectId), form, onProgress, {
+      signal,
+    });
     const payload = response.data;
     return {
       ...payload,

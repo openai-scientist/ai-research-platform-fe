@@ -3,6 +3,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import {
+  combineReportSchema,
+  hasExplicitPackageCombination,
+  packageDescriptorSchema,
+  packageResourceSchema,
+} from "@/lib/api/services/dataset-package-schemas";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import {
   type DocumentClassification,
@@ -20,13 +26,21 @@ import { removeLoadConfirmation, upsertLoadConfirmation } from "../explore/_comp
 import { ExplorePaperGuide } from "../explore/_components/explore-paper-guide";
 import { ExploreSourcePicker } from "../explore/_components/explore-source-picker";
 import { ExploreSourcesPanelBody } from "../explore/_components/explore-sources-dialog";
+import { DocumentCardThumbnail, supportsRealThumbnail } from "./document-card-thumbnail";
 import {
   DocumentClassificationBadge,
+  DocumentClassificationDialog,
   DocumentClassificationRow,
   formatDocumentUploadToast,
   getDocumentClassificationMeta,
 } from "./document-classification-control";
-import { DocumentPaperStatusButton, getDocumentPaperStatusMeta } from "./document-paper-profile-status";
+import {
+  DocumentPaperPipelineStrip,
+  DocumentPaperStatusButton,
+  getDocumentPaperStatusMeta,
+  getPaperPipelineStages,
+} from "./document-paper-profile-status";
+import { FileUploadQueue } from "./file-upload-queue";
 import { PdfPreview } from "./pdf-preview";
 
 function makeClassification(overrides: Partial<DocumentClassification> = {}): DocumentClassification {
@@ -731,10 +745,18 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     expect(
       getDocumentPaperStatusMeta({
         confirmedType: "paper",
-        paper: makePaper({ status: "embedding" }),
+        paper: makePaper({ status: "embedding", progress: null }),
         papersEnabled: true,
       }),
     ).toMatchObject({ state: "embedding", badgeLabel: "Embedding…", inProgress: true, canEditProfile: false });
+
+    expect(
+      getDocumentPaperStatusMeta({
+        confirmedType: "paper",
+        paper: makePaper({ status: "embedding", progress: 0.65 }),
+        papersEnabled: true,
+      }),
+    ).toMatchObject({ state: "embedding", badgeLabel: "Embedding 65%", inProgress: true, canEditProfile: false });
 
     expect(
       getDocumentPaperStatusMeta({
@@ -911,5 +933,144 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     expect(readyHtml).toContain("p. 8");
     expect(readyHtml).toContain("Edit");
     expect(readyHtml).toContain("Open PDF");
+  });
+
+  it("renders FileUploadQueue with real measured progress, honest indeterminate state, and conditional cancellation", () => {
+    const html = renderToStaticMarkup(
+      createElement(FileUploadQueue, {
+        title: "Files",
+        items: [
+          {
+            id: "u-1",
+            name: "olist_orders_dataset.csv",
+            size: 17_650_000,
+            status: "uploading",
+            progress: 42,
+            cancellable: true,
+          },
+          {
+            id: "u-2",
+            name: "olist_sellers_dataset.csv",
+            size: 174_700,
+            status: "processing",
+            progress: null,
+            cancellable: false,
+          },
+          {
+            id: "u-3",
+            name: "bad_file.csv",
+            size: 2_610,
+            status: "failed",
+            progress: null,
+            detail: "Invalid encoding",
+          },
+        ],
+        onCancel: () => undefined,
+        onRetry: () => undefined,
+        onRemove: () => undefined,
+      }),
+    );
+
+    expect(html).toContain("olist_orders_dataset.csv");
+    expect(html).toContain("42%");
+    expect(html).toContain('data-upload-cancel="true"');
+    expect(html).toContain('data-upload-indeterminate="true"');
+    expect(html).toContain("Processing…");
+    expect(html).toContain("Invalid encoding");
+    expect(html).toContain('aria-label="Retry bad_file.csv"');
+  });
+
+  it("renders honest DocumentPaperPipelineStrip stages and indeterminate vs measured embedding bars", () => {
+    expect(getPaperPipelineStages({ status: "embedding", profile_error: null })).toEqual([
+      { id: "parse", label: "Parse", state: "done" },
+      { id: "embed", label: "Embed", state: "active" },
+      { id: "profile", label: "Profile", state: "pending" },
+      { id: "ready", label: "Ready", state: "pending" },
+    ]);
+
+    const indeterminateHtml = renderToStaticMarkup(
+      createElement(DocumentPaperPipelineStrip, {
+        paper: { status: "embedding", progress: null, profile_error: null, chunk_count: 14 },
+      }),
+    );
+    expect(indeterminateHtml).toContain('data-pipeline-stage="embed"');
+    expect(indeterminateHtml).toContain('data-pipeline-state="active"');
+    expect(indeterminateHtml).toContain('data-pipeline-progress="indeterminate"');
+    expect(indeterminateHtml).not.toContain("%");
+
+    const measuredHtml = renderToStaticMarkup(
+      createElement(DocumentPaperPipelineStrip, {
+        paper: { status: "embedding", progress: 0.68, profile_error: null, chunk_count: 14 },
+      }),
+    );
+    expect(measuredHtml).toContain('data-pipeline-progress="determinate"');
+    expect(measuredHtml).toContain("width:68%");
+
+    const dialogTriggerHtml = renderToStaticMarkup(
+      createElement(DocumentClassificationDialog, {
+        projectId: "proj-1",
+        fileId: "file-1",
+        filename: "attention.pdf",
+        classification: makeClassification({ status: "suggested", suggestion: "paper", confirmed_type: null }),
+        canWrite: true,
+      }),
+    );
+    expect(dialogTriggerHtml).toContain('aria-label="Review document type for attention.pdf: Suggested: Paper"');
+  });
+
+  it("renders compact DocumentCardThumbnail with honest indexing bar and safe fallback eligibility", () => {
+    expect(supportsRealThumbnail({ kind: "pdf", size_bytes: 2 * 1024 * 1024 })).toBe(true);
+    expect(supportsRealThumbnail({ kind: "text", size_bytes: 12_000 })).toBe(true);
+    expect(supportsRealThumbnail({ kind: "csv", size_bytes: 500_000 })).toBe(false);
+    expect(supportsRealThumbnail({ kind: "docx", size_bytes: 50_000 })).toBe(false);
+
+    const docxHtml = renderToStaticMarkup(
+      createElement(DocumentCardThumbnail, {
+        projectId: "proj-1",
+        file: {
+          id: "f-docx",
+          filename: "notes.docx",
+          kind: "docx",
+          size_bytes: 42_000,
+          sha256: "sha-docx",
+        },
+        indexingInProgress: true,
+        indexingProgressPct: null,
+      }),
+    );
+    expect(docxHtml).toContain('data-slot="document-card-thumbnail"');
+    expect(docxHtml).toContain('data-thumbnail-kind="fallback"');
+    expect(docxHtml).toContain('data-indexing-bar="indeterminate"');
+    expect(docxHtml).toContain("DOCX");
+  });
+
+  it("parses uncombined dataset collections (logos:combination_confirmed=false, combine.status=unconfigured) cleanly", () => {
+    const descriptor = packageDescriptorSchema.parse({
+      title: "Olist collection",
+      "logos:combination_confirmed": false,
+    });
+    expect(descriptor.combination_confirmed).toBe(false);
+
+    const combine = combineReportSchema.parse({ status: "unconfigured" });
+    expect(combine.status).toBe("unconfigured");
+
+    const resource = packageResourceSchema.parse({ name: "orders", format: "csv", role: null });
+    expect(resource.role).toBe("aside");
+
+    expect(
+      hasExplicitPackageCombination({
+        descriptor,
+        resources: [resource],
+        combine,
+      }),
+    ).toBe(false);
+
+    expect(
+      hasExplicitPackageCombination({
+        descriptor: { combination_confirmed: true },
+        resources: [{ role: "primary" }, { role: "lookup" }],
+        combine: { status: "ok", contributions: [], refusals: [] },
+      }),
+    ).toBe(true);
   });
 });

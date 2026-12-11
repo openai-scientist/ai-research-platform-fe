@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "cn";
-import { AlertCircle, BookOpen, Clock, CloudOff } from "lucide-react";
+import { AlertCircle, BookOpen, Check, Clock, CloudOff } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
@@ -166,17 +166,19 @@ export function getDocumentPaperStatusMeta(input: {
         detailMessage: "Extracting document structure and text before generating embeddings and the research profile.",
       };
     }
-    case "embedding":
+    case "embedding": {
+      const pct = formatPaperProgress(paper.progress);
       return {
         state: "embedding",
         tone: "working",
-        badgeLabel: "Embedding…",
+        badgeLabel: pct !== null ? `Embedding ${pct}%` : "Embedding…",
         inProgress: true,
         canRetry: false,
         canEditProfile: false,
-        detailHeading: "Embedding paper",
+        detailHeading: pct !== null ? `Embedding paper (${pct}%)` : "Embedding paper",
         detailMessage: "Building search vectors for this paper. Research profile generation starts after indexing.",
       };
+    }
     case "failed":
       return {
         state: "failed",
@@ -242,6 +244,136 @@ function PaperStatusIcon({ meta }: { meta: DocumentPaperStatusMeta }) {
     return <AlertCircle className="size-2.5 shrink-0" aria-hidden="true" />;
   }
   return <Clock className="size-2.5 shrink-0" aria-hidden="true" />;
+}
+
+export type PaperPipelineStageState = "done" | "active" | "pending" | "failed";
+
+export interface PaperPipelineStageItem {
+  id: "parse" | "embed" | "profile" | "ready";
+  label: string;
+  state: PaperPipelineStageState;
+}
+
+/**
+ * Maps real backend `PaperIndexItem.status` and `profile_error` onto the 4-stage indexing pipeline.
+ * Never fabricates percentages or stages when the backend status is unknown or offline.
+ */
+export function getPaperPipelineStages(
+  paper: Pick<PaperIndexItem, "status" | "profile_error"> | null | undefined,
+): PaperPipelineStageItem[] | null {
+  if (!paper) return null;
+  const hasProfileError = Boolean(paper.profile_error?.trim());
+  switch (paper.status) {
+    case "queued":
+      return [
+        { id: "parse", label: "Parse", state: "pending" },
+        { id: "embed", label: "Embed", state: "pending" },
+        { id: "profile", label: "Profile", state: "pending" },
+        { id: "ready", label: "Ready", state: "pending" },
+      ];
+    case "parsing":
+      return [
+        { id: "parse", label: "Parse", state: "active" },
+        { id: "embed", label: "Embed", state: "pending" },
+        { id: "profile", label: "Profile", state: "pending" },
+        { id: "ready", label: "Ready", state: "pending" },
+      ];
+    case "embedding":
+      return [
+        { id: "parse", label: "Parse", state: "done" },
+        { id: "embed", label: "Embed", state: "active" },
+        { id: "profile", label: "Profile", state: "pending" },
+        { id: "ready", label: "Ready", state: "pending" },
+      ];
+    case "searchable":
+      return [
+        { id: "parse", label: "Parse", state: "done" },
+        { id: "embed", label: "Embed", state: "done" },
+        { id: "profile", label: "Profile", state: hasProfileError ? "failed" : "active" },
+        { id: "ready", label: "Ready", state: "pending" },
+      ];
+    case "profiling":
+      return [
+        { id: "parse", label: "Parse", state: "done" },
+        { id: "embed", label: "Embed", state: "done" },
+        { id: "profile", label: "Profile", state: "active" },
+        { id: "ready", label: "Ready", state: "pending" },
+      ];
+    case "ready":
+      return [
+        { id: "parse", label: "Parse", state: "done" },
+        { id: "embed", label: "Embed", state: "done" },
+        { id: "profile", label: "Profile", state: hasProfileError ? "failed" : "done" },
+        { id: "ready", label: "Ready", state: "done" },
+      ];
+    case "failed":
+      return [
+        { id: "parse", label: "Parse", state: "failed" },
+        { id: "embed", label: "Embed", state: "pending" },
+        { id: "profile", label: "Profile", state: "pending" },
+        { id: "ready", label: "Ready", state: "pending" },
+      ];
+    default:
+      return null;
+  }
+}
+
+/** Compact honest pipeline strip showing actual backend paper indexing/embedding stages and measured % only when present. */
+export function DocumentPaperPipelineStrip({
+  paper,
+  className,
+}: {
+  paper: Pick<PaperIndexItem, "status" | "progress" | "profile_error" | "chunk_count"> | null | undefined;
+  className?: string;
+}) {
+  const stages = getPaperPipelineStages(paper);
+  if (!stages) return null;
+  const measuredPct =
+    paper && (paper.status === "parsing" || paper.status === "embedding") ? formatPaperProgress(paper.progress) : null;
+  const isActiveStage = stages.some((stage) => stage.state === "active");
+
+  return (
+    <div data-slot="paper-pipeline-strip" className={cn("flex flex-col gap-2", className)}>
+      <ol className="flex flex-wrap items-center gap-1.5" aria-label="Paper indexing stages">
+        {stages.map((stage) => (
+          <li
+            key={stage.id}
+            data-pipeline-stage={stage.id}
+            data-pipeline-state={stage.state}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px]",
+              stage.state === "done" &&
+                "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+              stage.state === "active" && "border-sky-500/35 bg-sky-500/10 font-medium text-sky-700 dark:text-sky-300",
+              stage.state === "failed" && "border-destructive/35 bg-destructive/10 text-destructive",
+              stage.state === "pending" && "border-border/70 bg-background/60 text-muted-foreground",
+            )}
+          >
+            {stage.state === "done" && <Check className="size-2.5 shrink-0" aria-hidden="true" />}
+            {stage.state === "active" && <Spinner className="size-2.5 shrink-0" aria-hidden="true" />}
+            {stage.state === "failed" && <AlertCircle className="size-2.5 shrink-0" aria-hidden="true" />}
+            <span>{stage.label}</span>
+          </li>
+        ))}
+      </ol>
+
+      {isActiveStage && (
+        <div
+          data-pipeline-progress={measuredPct !== null ? "determinate" : "indeterminate"}
+          className="h-1 w-full overflow-hidden rounded-full bg-muted"
+        >
+          {measuredPct !== null ? (
+            <div
+              className="h-full rounded-full bg-sky-500 transition-[width] duration-200 ease-out motion-reduce:transition-none dark:bg-sky-400"
+              style={{ width: `${Math.max(4, Math.min(100, measuredPct))}%` }}
+            />
+          ) : (
+            <div className="h-full w-1/3 animate-pulse rounded-full bg-sky-500/75 motion-reduce:animate-none dark:bg-sky-400/75" />
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 /**

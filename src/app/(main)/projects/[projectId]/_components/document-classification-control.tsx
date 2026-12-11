@@ -1,21 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { cn } from "cn";
-import { AlertCircle, Check, CheckCircle2, FileText, HelpCircle, RotateCcw, Sparkles } from "lucide-react";
+import { AlertCircle, BookOpen, Check, CheckCircle2, FileText, HelpCircle, RotateCcw, Sparkles } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { Separator } from "@/components/ui/separator";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import {
   useConfirmDocumentClassificationMutation,
@@ -288,7 +287,7 @@ export function DocumentClassificationBadge({
   );
 }
 
-function DocumentClassificationPopoverBody({
+function DocumentClassificationDialogBody({
   projectId,
   fileId,
   filename,
@@ -296,6 +295,7 @@ function DocumentClassificationPopoverBody({
   canWrite,
   papersEnabled,
   onClassificationChange,
+  onClose,
 }: {
   projectId: string;
   fileId: string;
@@ -304,6 +304,7 @@ function DocumentClassificationPopoverBody({
   canWrite: boolean;
   papersEnabled: boolean;
   onClassificationChange: (next: DocumentClassification | null) => void;
+  onClose: () => void;
 }) {
   const query = useDocumentClassificationQuery(projectId, fileId, {
     enabled: true,
@@ -318,13 +319,27 @@ function DocumentClassificationPopoverBody({
   const busy = suggestMutation.isPending || confirmMutation.isPending;
   const inProgress = isClassificationInProgress(activeClassification);
   const confirmedType = activeClassification?.confirmed_type ?? null;
+  const suggestedType = activeClassification?.status === "suggested" ? activeClassification.suggestion : null;
   const legacyIndexed = Boolean(activeClassification?.legacy_indexed);
 
-  const handleConfirm = async (type: DocumentClassificationType) => {
-    if (!canWrite || busy || unsupported) return;
+  const [selectedType, setSelectedType] = useState<DocumentClassificationType | null>(
+    () => confirmedType ?? suggestedType ?? null,
+  );
+  const [userTouched, setUserTouched] = useState(false);
+
+  // Sync default selection with live query response before the user manually chooses an option.
+  useEffect(() => {
+    if (userTouched) return;
+    const defaultChoice = confirmedType ?? suggestedType ?? null;
+    setSelectedType(defaultChoice);
+  }, [confirmedType, suggestedType, userTouched]);
+
+  const handleConfirm = async () => {
+    if (!canWrite || busy || unsupported || !selectedType) return;
     try {
-      const updated = await confirmMutation.mutateAsync({ fileId, type, filename, papersEnabled });
+      const updated = await confirmMutation.mutateAsync({ fileId, type: selectedType, filename, papersEnabled });
       if (updated) onClassificationChange(updated);
+      onClose();
     } catch {
       // Error toast is already handled by useApiMutation.
     }
@@ -340,168 +355,257 @@ function DocumentClassificationPopoverBody({
     }
   };
 
+  const isUnchanged = selectedType !== null && selectedType === confirmedType;
+  const confirmLabel = confirmedType !== null ? "Save change" : "Confirm type";
+  const provenanceLine = [
+    activeClassification?.input_scope ? `Scope: ${activeClassification.input_scope}` : null,
+    activeClassification?.model,
+    activeClassification?.prompt_version ? `v${activeClassification.prompt_version}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const options: Array<{
+    type: DocumentClassificationType;
+    title: string;
+    description: string;
+    icon: typeof BookOpen;
+  }> = [
+    {
+      type: "paper",
+      title: "Research paper",
+      description: "Index for Explore paper Q&A and generate a structured Research Profile.",
+      icon: BookOpen,
+    },
+    {
+      type: "other",
+      title: "Other document",
+      description: "Keep in Documents as a project reference without paper indexing.",
+      icon: FileText,
+    },
+  ];
+
   return (
     <>
-      <PopoverHeader className="gap-1">
-        <PopoverTitle className="flex items-center justify-between gap-2 text-xs">
-          <span className="truncate font-medium text-foreground" title={filename}>
-            Document type
-          </span>
-          {query.isFetching && !query.data && <Spinner className="size-3 text-muted-foreground" aria-hidden="true" />}
-        </PopoverTitle>
-        <PopoverDescription className="truncate text-[11px]" title={filename}>
+      <DialogHeader className="min-w-0 pr-8">
+        <DialogTitle className="flex items-center gap-2">
+          <span>Review document type</span>
+          {query.isFetching && !query.data && <Spinner className="size-3.5 text-muted-foreground" aria-hidden="true" />}
+        </DialogTitle>
+        <DialogDescription className="truncate" title={filename}>
           {filename}
-        </PopoverDescription>
-      </PopoverHeader>
+        </DialogDescription>
+      </DialogHeader>
 
       {unsupported ? (
-        <p className="rounded-lg bg-muted/55 px-2.5 py-2 text-[11.5px] text-muted-foreground leading-relaxed">
+        <p className="rounded-lg bg-muted/55 px-3.5 py-3 text-muted-foreground text-sm leading-relaxed">
           Document type confirmation is not available on this server yet.
         </p>
       ) : (
-        <>
-          <div className="flex flex-col gap-1.5 rounded-lg bg-muted/45 px-2.5 py-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-muted-foreground">Confirmation</span>
-              <span className="font-medium text-[11px] text-foreground">{meta.confirmedLabel}</span>
-            </div>
-            {legacyIndexed && confirmedType === null && (
-              <p className="text-[11px] text-amber-800 leading-snug dark:text-amber-300">
-                Previously indexed before confirmation was required. Confirm whether this is a research paper.
-              </p>
-            )}
-
-            <Separator className="my-0.5 bg-border/60" />
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-muted-foreground">AI suggestion</span>
-              <span className="inline-flex items-center gap-1 font-medium text-[11px] text-foreground">
-                {inProgress && <Spinner className="size-2.5 text-primary" aria-hidden="true" />}
+        <div className="flex min-w-0 flex-col gap-4">
+          {/* AI suggestion & current status panel */}
+          <div className="flex flex-col gap-2 rounded-xl border border-border/75 bg-muted/35 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-muted-foreground">AI suggestion</span>
+              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                {inProgress && <Spinner className="size-3 text-primary" aria-hidden="true" />}
+                {!inProgress && activeClassification?.status === "suggested" && (
+                  <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
+                )}
+                {!inProgress && activeClassification?.status === "uncertain" && (
+                  <HelpCircle className="size-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                )}
+                {!inProgress && activeClassification?.status === "failed" && (
+                  <AlertCircle className="size-3.5 text-destructive" aria-hidden="true" />
+                )}
                 {meta.suggestionLabel}
               </span>
             </div>
 
             {activeClassification?.rationale && (
-              <p className="text-[11px] text-muted-foreground leading-snug">{activeClassification.rationale}</p>
-            )}
-
-            {(activeClassification?.input_scope ?? activeClassification?.model) && (
-              <p className="font-mono text-[10px] text-muted-foreground leading-snug">
-                {[
-                  activeClassification.input_scope ? `Scope: ${activeClassification.input_scope}` : null,
-                  activeClassification.model,
-                  activeClassification.prompt_version ? `v${activeClassification.prompt_version}` : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
+              <p className="text-foreground/90 text-xs leading-relaxed">{activeClassification.rationale}</p>
             )}
 
             {activeClassification?.status === "uncertain" && !activeClassification.rationale && (
-              <p className="text-[11px] text-muted-foreground leading-snug">
-                AI could not tell whether this document is a research paper. Choose manually below.
+              <p className="text-muted-foreground text-xs leading-relaxed">
+                AI could not determine whether this file is a research paper. Choose the document type below.
               </p>
             )}
 
             {activeClassification?.status === "failed" && (
-              <p className="text-[11px] text-destructive leading-snug">
-                {activeClassification.error?.trim() || "Automatic check failed. You can retry or choose manually."}
+              <p className="text-destructive text-xs leading-relaxed">
+                {activeClassification.error?.trim() ||
+                  "Automatic document type check failed. You can retry or choose manually below."}
               </p>
+            )}
+
+            {provenanceLine && (
+              <p className="font-mono text-[11px] text-muted-foreground leading-snug">{provenanceLine}</p>
+            )}
+
+            {legacyIndexed && confirmedType === null && (
+              <div className="mt-1 rounded-lg bg-amber-500/10 px-2.5 py-2 text-amber-900 text-xs leading-snug ring-1 ring-amber-500/25 dark:text-amber-200">
+                Previously indexed before confirmation was required. Confirm whether this document is a research paper.
+              </div>
             )}
           </div>
 
-          {canWrite ? (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={confirmedType === "paper" ? "secondary" : "default"}
-                  disabled={busy || confirmedType === "paper"}
-                  onClick={() => void handleConfirm("paper")}
-                  className="h-7 flex-1 whitespace-nowrap text-[11px]"
-                >
-                  {confirmMutation.isPending && confirmMutation.variables?.type === "paper" ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <Check data-icon="inline-start" />
+          {/* Clear semantic radio choice cards */}
+          <fieldset className="m-0 grid grid-cols-1 gap-2.5 border-0 p-0">
+            <legend className="sr-only">Document type</legend>
+            {options.map((option) => {
+              const Icon = option.icon;
+              const selected = selectedType === option.type;
+              const isSuggested = suggestedType === option.type;
+              const isCurrent = confirmedType === option.type;
+              return (
+                <label
+                  key={option.type}
+                  className={cn(
+                    "flex w-full cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-left transition-colors duration-150",
+                    "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/60",
+                    (!canWrite || busy) && "cursor-default opacity-75",
+                    selected
+                      ? "border-primary bg-primary/5 ring-1 ring-primary/25"
+                      : "border-border bg-card hover:border-foreground/25 hover:bg-muted/40",
                   )}
-                  {confirmedType === "paper" ? "Research paper" : "Confirm paper"}
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={confirmedType === "other" ? "secondary" : "outline"}
-                  disabled={busy || confirmedType === "other"}
-                  onClick={() => void handleConfirm("other")}
-                  className="h-7 flex-1 whitespace-nowrap text-[11px]"
                 >
-                  {confirmMutation.isPending && confirmMutation.variables?.type === "other" ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : null}
-                  {confirmedType === "other" ? "Other document" : "Not a paper"}
-                </Button>
-              </div>
+                  <input
+                    type="radio"
+                    name={`doc-type-${fileId}`}
+                    value={option.type}
+                    checked={selected}
+                    disabled={!canWrite || busy}
+                    onChange={() => {
+                      setUserTouched(true);
+                      setSelectedType(option.type);
+                    }}
+                    className="sr-only"
+                  />
+                  <span
+                    className={cn(
+                      "mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg",
+                      selected ? "bg-primary/12 text-primary" : "bg-muted text-muted-foreground",
+                    )}
+                    aria-hidden="true"
+                  >
+                    <Icon className="size-4" />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-foreground text-sm leading-tight">{option.title}</span>
+                      {isSuggested && (
+                        <Badge variant="secondary" className="h-4.5 px-1.5 font-normal text-[10.5px]">
+                          AI suggestion
+                        </Badge>
+                      )}
+                      {isCurrent && (
+                        <Badge
+                          variant="outline"
+                          className="h-4.5 border-emerald-500/35 bg-emerald-500/10 px-1.5 font-normal text-[10.5px] text-emerald-700 dark:text-emerald-300"
+                        >
+                          Current
+                        </Badge>
+                      )}
+                    </span>
+                    <span className="text-muted-foreground text-xs leading-relaxed">{option.description}</span>
+                  </span>
+                  <span
+                    className={cn(
+                      "mt-1 grid size-4.5 shrink-0 place-items-center rounded-full border transition-colors",
+                      selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background",
+                    )}
+                    aria-hidden="true"
+                  >
+                    {selected && <Check className="size-3" />}
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
 
-              {!inProgress && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => void handleSuggest()}
-                  className="h-6.5 w-full justify-center whitespace-nowrap text-[11px] text-muted-foreground hover:text-foreground"
-                >
-                  {suggestMutation.isPending && <Spinner data-icon="inline-start" />}
-                  {!suggestMutation.isPending && activeClassification?.status === "failed" && (
-                    <RotateCcw data-icon="inline-start" />
-                  )}
-                  {!suggestMutation.isPending && activeClassification?.status !== "failed" && (
-                    <Sparkles data-icon="inline-start" />
-                  )}
-                  {activeClassification?.status === "not_requested" || !activeClassification
-                    ? "Check type with AI"
-                    : "Re-run AI check"}
-                </Button>
-              )}
+          {!papersEnabled && selectedType === "paper" && confirmedType !== "paper" && (
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              Paper indexing is currently offline. Confirming saves your choice and queues indexing automatically when
+              the service is back online.
+            </p>
+          )}
 
-              {!papersEnabled && confirmedType !== "paper" && (
-                <p className="text-[10.5px] text-muted-foreground leading-snug">
-                  Paper indexing is currently offline. Confirming a paper saves your choice and queues indexing when
-                  available.
-                </p>
-              )}
+          {(confirmedType === "paper" || legacyIndexed) && selectedType === "other" && (
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              Switching to Other document keeps the file and existing saved evidence, but removes it from selectable
+              Explore papers.
+            </p>
+          )}
 
-              {(confirmedType === "paper" || legacyIndexed) && (
-                <p className="text-[10.5px] text-muted-foreground leading-snug">
-                  Switching to other keeps the file and saved evidence, but removes it from selectable Explore papers.
-                </p>
-              )}
-            </div>
-          ) : (
-            <p className="text-[11px] text-muted-foreground leading-snug">
+          {!canWrite && (
+            <p className="text-muted-foreground text-xs leading-relaxed">
               You need edit access to confirm or change document types.
             </p>
           )}
-        </>
+        </div>
       )}
+
+      <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center">
+          {canWrite && !unsupported && !inProgress && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void handleSuggest()}
+              className="whitespace-nowrap text-muted-foreground hover:text-foreground"
+            >
+              {suggestMutation.isPending && <Spinner data-icon="inline-start" />}
+              {!suggestMutation.isPending && activeClassification?.status === "failed" && (
+                <RotateCcw data-icon="inline-start" />
+              )}
+              {!suggestMutation.isPending && activeClassification?.status !== "failed" && (
+                <Sparkles data-icon="inline-start" />
+              )}
+              {activeClassification?.status === "not_requested" || !activeClassification
+                ? "Check type with AI"
+                : activeClassification.status === "failed"
+                  ? "Retry AI check"
+                  : "Re-run AI check"}
+            </Button>
+          )}
+        </div>
+        <div className="flex items-center justify-end gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onClose}>
+            {canWrite && !unsupported ? "Cancel" : "Close"}
+          </Button>
+          {canWrite && !unsupported && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy || !selectedType || isUnchanged}
+              onClick={() => void handleConfirm()}
+              className="whitespace-nowrap"
+            >
+              {confirmMutation.isPending ? <Spinner data-icon="inline-start" /> : <Check data-icon="inline-start" />}
+              {confirmMutation.isPending ? "Saving…" : confirmLabel}
+            </Button>
+          )}
+        </div>
+      </DialogFooter>
     </>
   );
 }
 
 /**
- * Interactive classification review popover shared between the canonical Documents library
+ * Clear confirmation dialog trigger shared across the canonical Documents library, Preview modal,
  * and Explore's Sources picker. Keeps human confirmation independent of AI suggestion state
  * and mounts its query/mutation hooks only while open.
  */
-export function DocumentClassificationPopover({
+export function DocumentClassificationDialog({
   projectId,
   fileId,
   filename,
   classification: initialClassification,
   canWrite,
   papersEnabled = true,
-  align = "start",
   badgeClassName,
 }: {
   projectId: string;
@@ -519,40 +623,43 @@ export function DocumentClassificationPopover({
   const meta = getDocumentClassificationMeta(displayClassification);
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          onClick={(event) => event.stopPropagation()}
-          aria-label={`Document type for ${filename}: ${meta.badgeLabel}`}
-          className={cn(
-            "inline-flex shrink-0 cursor-pointer items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-            badgeClassName,
-          )}
-        >
-          <DocumentClassificationBadge classification={displayClassification} />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        align={align}
-        className="w-80 gap-3 rounded-xl p-3.5 text-xs"
-        onClick={(event) => event.stopPropagation()}
-      >
-        {open && (
-          <DocumentClassificationPopoverBody
-            projectId={projectId}
-            fileId={fileId}
-            filename={filename}
-            initialClassification={displayClassification}
-            canWrite={canWrite}
-            papersEnabled={papersEnabled}
-            onClassificationChange={setOverride}
-          />
+    <>
+      <button
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen(true);
+        }}
+        aria-label={`Review document type for ${filename}: ${meta.badgeLabel}`}
+        className={cn(
+          "inline-flex shrink-0 cursor-pointer items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+          badgeClassName,
         )}
-      </PopoverContent>
-    </Popover>
+      >
+        <DocumentClassificationBadge classification={displayClassification} />
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-lg" onClick={(event) => event.stopPropagation()}>
+          {open && (
+            <DocumentClassificationDialogBody
+              projectId={projectId}
+              fileId={fileId}
+              filename={filename}
+              initialClassification={displayClassification}
+              canWrite={canWrite}
+              papersEnabled={papersEnabled}
+              onClassificationChange={setOverride}
+              onClose={() => setOpen(false)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
+
+/** Backwards-compatible alias opening the clear document classification confirmation dialog. */
+export const DocumentClassificationPopover = DocumentClassificationDialog;
 
 /**
  * Compact inline review row used inside Explore's Sources picker for canonical project documents

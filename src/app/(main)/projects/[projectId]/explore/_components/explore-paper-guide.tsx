@@ -22,6 +22,7 @@ import type {
 } from "@/lib/api/services/fetch-papers";
 
 import {
+  DocumentPaperPipelineStrip,
   type DocumentPaperStatusMeta,
   getDocumentPaperStatusMeta,
 } from "../../_components/document-paper-profile-status";
@@ -347,6 +348,8 @@ export function ExplorePaperGuide({
             </div>
           </div>
 
+          {paper && <DocumentPaperPipelineStrip paper={paper} className="pl-6" />}
+
           {docStatusMeta.canRetry && papersEnabled && (
             <div className="flex flex-wrap items-center gap-2 pl-6">
               {canEdit && onRetryIndexing ? (
@@ -374,10 +377,13 @@ export function ExplorePaperGuide({
         <div
           role="status"
           data-paper-guide-status={docStatusMeta?.state ?? "profiling"}
-          className="flex items-center gap-2 rounded-lg bg-muted/40 px-3 py-2 text-muted-foreground text-xs ring-1 ring-border/70"
+          className="flex flex-col gap-2 rounded-lg bg-muted/40 px-3 py-2.5 text-muted-foreground text-xs ring-1 ring-border/70"
         >
-          <Spinner className="size-3.5 shrink-0" />
-          <span>Profile pending — you can already search this paper in Explore or read the document.</span>
+          <div className="flex items-center gap-2">
+            <Spinner className="size-3.5 shrink-0" />
+            <span>Profile pending — you can already search this paper in Explore or read the document.</span>
+          </div>
+          {paper && <DocumentPaperPipelineStrip paper={paper} />}
         </div>
       )}
 

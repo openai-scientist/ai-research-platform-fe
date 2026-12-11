@@ -20,6 +20,7 @@ import { projectKeys } from "@/lib/api/query-keys";
 import { fetchProjectFiles, type ProjectFileItem, type ProjectFileKind } from "@/lib/api/services/fetch-project-files";
 
 import { hasInProgressPapers, isPapersFeatureEnabled } from "../explore/_components/explore-papers";
+import { FileUploadQueue } from "./file-upload-queue";
 import { ProjectFilesView } from "./project-files-view";
 import { PROJECT_FILE_ACCEPT, useProjectFileUpload } from "./use-project-file-upload";
 import type { WorkspaceProps } from "./workspace-ui";
@@ -30,7 +31,7 @@ const ProjectFilePreview = dynamic(() => import("./project-file-preview"));
 // header in the list). The grid is 1, 2 or 4 cards wide, like its `sm:grid-cols-2 xl:grid-cols-4`.
 const LIST_ROW = 57;
 const LIST_CHROME = 56 + 41 + 70;
-const GRID_ROW = 256;
+const GRID_ROW = 216;
 const GRID_CHROME = 56 + 70;
 const gridColumns = () =>
   window.matchMedia("(min-width: 1280px)").matches ? 4 : window.matchMedia("(min-width: 640px)").matches ? 2 : 1;
@@ -155,7 +156,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
                   upload.isDragging ? "bg-sky-500/15 text-sky-600 dark:text-sky-400" : "bg-muted text-muted-foreground",
                 )}
               >
-                {upload.disabled && !upload.isDragging ? (
+                {upload.uploading && !upload.isDragging ? (
                   <Spinner aria-hidden="true" />
                 ) : (
                   <FileUp className={compact ? "size-4" : "size-5"} aria-hidden="true" />
@@ -178,6 +179,16 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
               </span>
             </button>
           </div>
+          {upload.queueItems.length > 0 && (
+            <FileUploadQueue
+              title="Files"
+              items={upload.queueItems}
+              onCancel={upload.cancelUpload}
+              onRetry={upload.retryUpload}
+              onRemove={upload.removeUpload}
+              className="border-t bg-card"
+            />
+          )}
         </div>
       )}
       {showReload ? (
