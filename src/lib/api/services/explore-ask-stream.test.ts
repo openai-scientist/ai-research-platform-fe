@@ -296,6 +296,25 @@ describe("SseFrameParser and streamExploreAsk wire contract", () => {
     const first = { at: "t1", type: "route", label: "Routing" };
     expect(appendExploreProgress([first], first)).toHaveLength(1);
     expect(appendExploreProgress([first], { at: "t2", type: "retrieve", label: "Searching" })).toHaveLength(2);
+    const sourceEvent = { ...first, sources: [{ id: "a", label: "A", kind: "paper" as const }] };
+    expect(
+      appendExploreProgress([sourceEvent], { ...sourceEvent, sources: [{ id: "b", label: "B", kind: "paper" }] }),
+    ).toHaveLength(2);
+    expect(
+      appendExploreProgress([sourceEvent], { ...sourceEvent, sources: [{ kind: "paper", label: "A", id: "a" }] }),
+    ).toHaveLength(1);
+
+    // Unterminated SSE frame at EOF must not be dispatched (parser + end-to-end stream)
+    const incomplete = new SseFrameParser();
+    expect(incomplete.push('event: result\ndata: {"id":"partial"}\n')).toEqual([]);
+    expect(incomplete.flush()).toEqual([]);
+
+    mockedApi.fetchStream.mockResolvedValueOnce(
+      makeChunkedSseResponse([`event: result\ndata: ${JSON.stringify(makeStep())}\n`]),
+    );
+    await expect(
+      streamExploreAsk("/projects/p1/explore/sessions/s1/ask/stream", { question: "Unterminated EOF" }),
+    ).rejects.toMatchObject({ code: "STREAM_INCOMPLETE" });
   });
 });
 

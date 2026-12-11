@@ -1374,15 +1374,14 @@ export function ExploreSourcePicker({
           )}
 
           {!sourcesLoading && sources.length === 0 && (
-            <div className="flex flex-col items-center gap-2 rounded-xl border border-border/70 border-dashed bg-background/60 px-3.5 py-4 text-center">
-              <p className="font-medium text-foreground text-xs">No platform datasets yet</p>
-              <p className="text-[11px] text-muted-foreground leading-relaxed">
+            <div className="flex flex-col items-start gap-1.5 px-0.5 py-1">
+              <p className="text-muted-foreground text-xs leading-relaxed">
                 {canAsk && (onUploadFile || onImportFromConnection)
-                  ? "Upload a dataset or import from a connection to check it here."
+                  ? "No datasets yet. Upload a file or import from a connection."
                   : "No platform datasets are available in this project."}
               </p>
               {(!canAsk || (!onUploadFile && !onImportFromConnection)) && (
-                <Button asChild size="xs" variant="outline" className="mt-0.5">
+                <Button asChild size="xs" variant="outline">
                   <Link href={datasetsListHref(projectId)}>
                     Open Datasets
                     <ArrowUpRight data-icon="inline-end" />
@@ -1429,8 +1428,8 @@ export function ExploreSourcePicker({
           <>
             <Separator className="bg-border/55" />
 
-            <FieldSet className="gap-2.5" data-sources-group="papers">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <FieldSet className="gap-2" data-sources-group="papers">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 <FieldLegend
                   variant="label"
                   className="mb-0 flex items-center gap-1.5 font-medium text-muted-foreground text-xs"
@@ -1444,23 +1443,39 @@ export function ExploreSourcePicker({
                   )}
                 </FieldLegend>
 
-                {canAsk && checkablePaperFileIds.length > 0 && (
-                  <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground">
-                    <Checkbox
-                      id={`source-papers-select-all-${projectId}`}
-                      checked={selectAllState}
-                      disabled={busy}
-                      aria-label="Select all papers"
-                      onCheckedChange={handleSelectAllChange}
-                    />
-                    <label
-                      htmlFor={`source-papers-select-all-${projectId}`}
-                      className="cursor-pointer whitespace-nowrap"
+                <div className="flex shrink-0 items-center gap-2">
+                  {canAsk && checkablePaperFileIds.length > 0 && (
+                    <div className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground">
+                      <Checkbox
+                        id={`source-papers-select-all-${projectId}`}
+                        checked={selectAllState}
+                        disabled={busy}
+                        aria-label="Select all papers"
+                        onCheckedChange={handleSelectAllChange}
+                      />
+                      <label
+                        htmlFor={`source-papers-select-all-${projectId}`}
+                        className="cursor-pointer whitespace-nowrap"
+                      >
+                        Select all
+                      </label>
+                    </div>
+                  )}
+
+                  {canAsk && onUploadPaper && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={busy ? true : uploadingPaper}
+                      onClick={onUploadPaper}
+                      className="h-6 whitespace-nowrap rounded-md px-1.5 font-normal text-[11px] text-muted-foreground hover:text-foreground"
                     >
-                      Select all
-                    </label>
-                  </div>
-                )}
+                      {uploadingPaper ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
+                      {uploadingPaper ? "Uploading…" : "Upload paper"}
+                    </Button>
+                  )}
+                </div>
               </div>
 
               {papersLoading && (
@@ -1471,29 +1486,11 @@ export function ExploreSourcePicker({
               )}
 
               {!papersLoading && papers.length === 0 && (
-                <div className="flex flex-col items-center gap-2 rounded-xl border border-border/75 border-dashed bg-background/60 px-3.5 py-4 text-center">
-                  <div className="flex flex-col gap-1">
-                    <p className="font-medium text-foreground text-xs">No papers uploaded yet</p>
-                    <p className="text-[11px] text-muted-foreground leading-relaxed">
-                      {canAsk && onUploadPaper
-                        ? "Upload a PDF, Word, or text file. Indexing and profiling start automatically."
-                        : "No project documents have been indexed yet."}
-                    </p>
-                  </div>
-                  {canAsk && onUploadPaper && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={busy ? true : uploadingPaper}
-                      onClick={onUploadPaper}
-                      className="mt-1 h-7 whitespace-nowrap rounded-lg bg-background px-3 text-xs shadow-2xs"
-                    >
-                      {uploadingPaper ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
-                      {uploadingPaper ? "Uploading…" : "Upload paper"}
-                    </Button>
-                  )}
-                </div>
+                <p className="px-0.5 py-0.5 text-muted-foreground text-xs leading-relaxed">
+                  {canAsk && onUploadPaper
+                    ? "No papers yet. Upload a PDF, Word, or text file to search with citations."
+                    : "No project documents have been indexed yet."}
+                </p>
               )}
 
               {!papersLoading && papers.length > 0 && filteredPapers.length === 0 && (
@@ -1526,20 +1523,6 @@ export function ExploreSourcePicker({
                     );
                   })}
                 </div>
-              )}
-
-              {!papersLoading && papers.length > 0 && canAsk && onUploadPaper && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={busy ? true : uploadingPaper}
-                  onClick={onUploadPaper}
-                  className="h-8 w-full justify-center whitespace-nowrap rounded-lg border-border/75 bg-background/80 text-xs shadow-none hover:bg-background"
-                >
-                  {uploadingPaper ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
-                  {uploadingPaper ? "Uploading…" : "Upload paper"}
-                </Button>
               )}
 
               <p className="flex items-start gap-1.5 px-0.5 text-[11px] text-muted-foreground/85 leading-snug">

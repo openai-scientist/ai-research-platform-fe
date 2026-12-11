@@ -1936,6 +1936,7 @@ export function ExploreStudio({
       let step: ExploreStep;
       if (askStreamAvailable) {
         let sawStreamEvent = false;
+        if (activeAskRef.current) activeAskRef.current.streaming = true;
         try {
           const streamed = await askExploreStream(projectId, sid, askPayload, {
             signal: controller.signal,
@@ -1969,6 +1970,7 @@ export function ExploreStudio({
         } catch (streamError) {
           if (!sawStreamEvent && isStreamEndpointUnavailableError(streamError) && isCurrentRun()) {
             setAskStreamAvailable(false);
+            if (activeAskRef.current) activeAskRef.current.streaming = false;
             step = (await fetchExplore.ask(projectId, sid, askPayload, controller.signal)).data;
           } else {
             throw streamError;
@@ -2380,8 +2382,7 @@ export function ExploreStudio({
     const targetRequestId = active.requestId;
 
     if (active.streaming) {
-      // Disconnecting the SSE stream cancels work before persistence, and posting /cancel guarantees
-      // cancellation even when an intermediary proxy buffers disconnect events.
+      // Disconnect and request cancellation; persistence may already have started.
       void fetchExplore.cancelAsk(projectId, targetSessionId, targetRequestId).catch(() => undefined);
       askAbortRef.current?.abort();
       return;

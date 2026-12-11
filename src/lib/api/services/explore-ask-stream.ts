@@ -110,14 +110,16 @@ export class SseFrameParser {
 
   flush(): RawSseFrame[] {
     const frames: RawSseFrame[] = [];
-    if (this.buffer.length > 0) {
-      const trailing = this.buffer.endsWith("\r") ? this.buffer.slice(0, -1) : this.buffer;
+    if (this.buffer.endsWith("\r")) {
+      const trailing = this.buffer.slice(0, -1);
       this.buffer = "";
       const emitted = this.processLine(trailing);
       if (emitted) frames.push(emitted);
     }
-    const finalFrame = this.dispatchCurrent();
-    if (finalFrame) frames.push(finalFrame);
+    // An event without its terminating blank line is incomplete at EOF.
+    this.buffer = "";
+    this.eventName = null;
+    this.dataLines = [];
     return frames;
   }
 
@@ -282,9 +284,22 @@ export function parseExploreAskStreamFrame(frame: RawSseFrame): ExploreAskStream
   return null;
 }
 
+function areProgressSourcesEqual(
+  left: readonly ExploreProgressSource[] | undefined,
+  right: readonly ExploreProgressSource[] | undefined,
+): boolean {
+  const a = left ?? [];
+  const b = right ?? [];
+  if (a.length !== b.length) return false;
+  return a.every((item, index) => {
+    const other = b[index];
+    return item.id === other.id && item.label === other.label && item.kind === other.kind;
+  });
+}
+
 /**
  * Appends a real streamed progress event onto the pending timeline without duplicating
- * identical consecutive `{ at, type, label }` entries.
+ * identical consecutive `{ at, type, label, sources }` entries.
  */
 export function appendExploreProgress(
   current: readonly ExploreReportProgressItem[] | undefined,
@@ -297,7 +312,7 @@ export function appendExploreProgress(
     last.at === next.at &&
     last.type === next.type &&
     last.label === next.label &&
-    (last.sources?.length ?? 0) === (next.sources?.length ?? 0)
+    areProgressSourcesEqual(last.sources, next.sources)
   ) {
     return list;
   }
