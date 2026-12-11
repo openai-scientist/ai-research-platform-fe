@@ -55,6 +55,7 @@ export const exploreSourceSchema = z.object({
   layout: z.string().nullable().optional(),
   resource_count: z.number().int().nonnegative().nullable().optional(),
   resources: z.array(exploreSourceResourceSchema).nullable().optional(),
+  combination_confirmed: z.boolean().nullable().optional(),
 });
 
 /**
@@ -79,6 +80,8 @@ export interface ExploreSource {
   resource_count?: number | null;
   /** Tabular resources inside a Data Package version; absent/null for plain single-file versions. */
   resources?: ExploreSourceResource[] | null;
+  /** False for uncombined multi-file collections until relationships/combination are explicitly configured. */
+  combination_confirmed?: boolean | null;
 }
 
 export type ExploreSessionTitleSource = "default" | "data" | "auto" | "user";
@@ -95,6 +98,7 @@ export const exploreSessionSchema = z.object({
   created_by: z.string(),
   last_activity_at: z.string().nullable(),
   dataset_version_ids: z.array(z.string()),
+  dataset_resources: z.record(z.string(), z.array(z.string())).nullable().optional(),
   paper_file_ids: z.array(z.string()).optional(),
   paper_names: z.array(z.string()).nullable().optional(),
   step_count: z.number(),
@@ -110,6 +114,8 @@ export interface ExploreSession {
   created_by: string;
   last_activity_at: string | null;
   dataset_version_ids: string[];
+  /** Optional version UUID -> ordered list of selected resource names for multi-table collections. */
+  dataset_resources?: Record<string, string[]> | null;
   paper_file_ids?: string[];
   paper_names?: string[] | null;
   step_count: number;
@@ -528,12 +534,14 @@ export interface CancelExploreAskResponse {
 export interface CreateExploreSessionInput {
   title?: string;
   dataset_version_ids?: string[];
+  dataset_resources?: Record<string, string[]>;
   paper_file_ids?: string[];
 }
 
 export interface UpdateExploreSessionInput {
   title?: string | null;
   dataset_version_ids?: string[];
+  dataset_resources?: Record<string, string[]>;
   paper_file_ids?: string[];
 }
 

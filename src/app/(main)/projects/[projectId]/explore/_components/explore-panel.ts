@@ -1,6 +1,64 @@
 import type { ActivePaperCitationTarget } from "./explore-papers";
 
 export type ExplorePanelTab = "result" | "report" | "paper" | "data" | "sources" | "history";
+export type ExploreWorkspaceMode = "data" | "papers";
+
+/**
+ * Resolves the active Explore workspace mode (`"data"` or `"papers"`):
+ * - Always `"data"` when Papers integration is disabled.
+ * - Honors explicit user mode selection when set.
+ * - Otherwise infers from the active session's loaded sources (papers-only sessions default to `"papers"`).
+ */
+export function resolveExploreWorkspaceMode(input: {
+  explicitMode: ExploreWorkspaceMode | null;
+  hasDatasets: boolean;
+  hasPapers: boolean;
+  papersEnabled: boolean;
+}): ExploreWorkspaceMode {
+  if (!input.papersEnabled) return "data";
+  if (input.explicitMode) return input.explicitMode;
+  if (input.hasPapers && !input.hasDatasets) return "papers";
+  return "data";
+}
+
+/**
+ * Returns the ordered right-panel tabs relevant to the active Explore mode while preserving
+ * access to historical Data/Report/Paper steps when explicitly opened from a legacy or mixed thread.
+ */
+export function getVisiblePanelTabs(input: {
+  mode: ExploreWorkspaceMode;
+  activeTab: ExplorePanelTab;
+  hasStep: boolean;
+  hasReport: boolean;
+  hasPaperTarget: boolean;
+  papersEnabled: boolean;
+  showSourcesTab?: boolean;
+}): ExplorePanelTab[] {
+  const tabs: ExplorePanelTab[] = [];
+  const push = (tab: ExplorePanelTab) => {
+    if (!tabs.includes(tab)) tabs.push(tab);
+  };
+
+  if (input.mode === "papers" && input.papersEnabled) {
+    push("paper");
+    if (input.activeTab === "result" && input.hasStep) push("result");
+    if (input.activeTab === "report" && input.hasReport) push("report");
+    if (input.activeTab === "data") push("data");
+    if (input.showSourcesTab) push("sources");
+    push("history");
+    return tabs;
+  }
+
+  push("data");
+  push("result");
+  if (input.hasReport) push("report");
+  if (input.papersEnabled && input.activeTab === "paper" && input.hasPaperTarget) {
+    push("paper");
+  }
+  if (input.showSourcesTab) push("sources");
+  push("history");
+  return tabs;
+}
 
 export interface ExplorePanelState {
   open: boolean;

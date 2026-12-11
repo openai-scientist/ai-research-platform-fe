@@ -179,6 +179,28 @@ export function describeStudioError(error: unknown, context: StudioErrorContext)
         actions: [{ kind: "choose_data", label: "Choose another version" }],
       };
 
+    case "PACKAGE_RESOURCE_REQUIRED":
+      return {
+        code,
+        title: "Choose a table from the collection",
+        message:
+          error instanceof Error && error.message.trim()
+            ? message
+            : "This dataset collection is not combined yet. Select one table from it in Sources before asking.",
+        actions: [{ kind: "choose_data", label: "Choose table" }],
+      };
+
+    case "PACKAGE_MULTI_TABLE_UNSUPPORTED":
+      return {
+        code,
+        title: "One table per collection supported",
+        message:
+          error instanceof Error && error.message.trim()
+            ? message
+            : "Explore currently supports selecting one table per uncombined collection. Select a single table in Sources, or configure relationships on the dataset page.",
+        actions: [{ kind: "choose_data", label: "Adjust selection" }],
+      };
+
     case "PARENT_NOT_ANSWERED":
       return {
         code,

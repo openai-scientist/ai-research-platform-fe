@@ -33,6 +33,8 @@ export interface ExploreSourcesPickerSharedProps {
   sources: readonly ExploreSource[];
   sourcesLoading: boolean;
   loadedVersionIds: readonly string[];
+  datasetResources?: Record<string, string[]>;
+  defaultTab?: ExploreSourcesTab;
   papers: readonly PaperIndexItem[];
   papersLoading: boolean;
   loadedPaperFileIds: readonly string[];
@@ -50,6 +52,7 @@ export interface ExploreSourcesPickerSharedProps {
   onDismissIngest: (jobId: string) => void;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
+  onSelectDatasetResource?: (source: ExploreSource, resourceName: string) => Promise<void> | void;
   onUploadFile?: () => void;
   onImportFromConnection?: () => void;
   onLoadPaper: (paper: PaperIndexItem) => Promise<void> | void;
@@ -112,6 +115,8 @@ export function ExploreSourcesPanelBody({
   sources,
   sourcesLoading,
   loadedVersionIds,
+  datasetResources,
+  defaultTab = "datasets",
   papers,
   papersLoading,
   loadedPaperFileIds,
@@ -129,6 +134,7 @@ export function ExploreSourcesPanelBody({
   onDismissIngest,
   onLoadVersion,
   onRemoveVersion,
+  onSelectDatasetResource,
   onUploadFile,
   onImportFromConnection,
   onLoadPaper,
@@ -146,14 +152,18 @@ export function ExploreSourcesPanelBody({
   scrollClassName: string;
 }) {
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<ExploreSourcesTab>("datasets");
+  const [activeTab, setActiveTab] = useState<ExploreSourcesTab>(defaultTab);
 
   const hasDocumentsTab = papersEnabled || projectDocuments.length > 0;
   const effectiveTab: ExploreSourcesTab = hasDocumentsTab ? activeTab : "datasets";
 
   useEffect(() => {
-    if (!open) setSearchQuery("");
-  }, [open]);
+    if (!open) {
+      setSearchQuery("");
+      return;
+    }
+    setActiveTab(defaultTab);
+  }, [defaultTab, open]);
 
   const datasetGroups = useMemo(() => groupExploreSources(sources), [sources]);
   const projectDocumentsById = useMemo(() => new Map(projectDocuments.map((doc) => [doc.id, doc])), [projectDocuments]);
@@ -430,6 +440,7 @@ export function ExploreSourcesPanelBody({
                 sources={sources}
                 sourcesLoading={sourcesLoading}
                 loadedVersionIds={loadedVersionIds}
+                datasetResources={datasetResources}
                 papers={papers}
                 papersLoading={papersLoading}
                 loadedPaperFileIds={loadedPaperFileIds}
@@ -445,6 +456,7 @@ export function ExploreSourcesPanelBody({
                 hideSectionHeader
                 onLoadVersion={onLoadVersion}
                 onRemoveVersion={onRemoveVersion}
+                onSelectDatasetResource={onSelectDatasetResource}
                 onUploadFile={onUploadFile}
                 onImportFromConnection={onImportFromConnection}
                 onLoadPaper={onLoadPaper}

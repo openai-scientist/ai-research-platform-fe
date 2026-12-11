@@ -14,13 +14,14 @@ import {
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { PanelRight, Sparkles, Table2, Upload } from "lucide-react";
+import { BookOpen, PanelRight, Sparkles, Table2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
@@ -140,6 +141,7 @@ import {
   EXPLORE_PANEL_MIN_PX,
   type ExplorePanelState,
   type ExplorePanelTab,
+  type ExploreWorkspaceMode,
   INITIAL_EXPLORE_PANEL_STATE,
   openDataPanel,
   openPaperPanel,
@@ -147,6 +149,7 @@ import {
   openReportPanel,
   openResultPanel,
   readStoredPanelWidth,
+  resolveExploreWorkspaceMode,
   setPanelTab,
   toggleHistoryPanel,
   writeStoredPanelWidth,
@@ -260,6 +263,9 @@ export function ExploreStudioSkeleton() {
   );
 }
 
+const EMPTY_COLUMNS_MAP = new Map<string, string[]>();
+const EMPTY_DATASET_RESOURCES: Record<string, string[]> = {};
+
 /**
  * Julius-style Project Explore page: one session = one conversation.
  * - Top bar: current session title top-left, Data/Sources panel triggers + corner History popover & '+' top-right
@@ -319,6 +325,7 @@ export function ExploreStudio({
   const [creatingNewSession, setCreatingNewSession] = useState<boolean>(() => Boolean(initialVersionId));
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [draftVersionIds, setDraftVersionIds] = useState<string[]>(() => (initialVersionId ? [initialVersionId] : []));
+  const [draftDatasetResources, setDraftDatasetResources] = useState<Record<string, string[]>>(EMPTY_DATASET_RESOURCES);
   const [draftPaperFileIds, setDraftPaperFileIds] = useState<string[]>([]);
   const [draftCreatedAt, setDraftCreatedAt] = useState<string>("");
 
@@ -364,6 +371,10 @@ export function ExploreStudio({
     () => (currentSession ? currentSession.dataset_version_ids : draftVersionIds),
     [currentSession, draftVersionIds],
   );
+  const activeDatasetResources = useMemo(
+    () => (currentSession ? (currentSession.dataset_resources ?? EMPTY_DATASET_RESOURCES) : draftDatasetResources),
+    [currentSession, draftDatasetResources],
+  );
   const activePaperFileIds = useMemo(
     () => (currentSession ? (currentSession.paper_file_ids ?? []) : draftPaperFileIds),
     [currentSession, draftPaperFileIds],
@@ -402,11 +413,23 @@ export function ExploreStudio({
   const hasCheckablePapers = readySelectedPaperCount > 0;
   const hasLoadedSources = hasLoadedData || hasLoadedPapers;
 
+  const [explicitMode, setExplicitMode] = useState<ExploreWorkspaceMode | null>(null);
   const [preferredScope, setPreferredScope] = useState<ExploreAskScope>("auto");
   const [busyPaperId, setBusyPaperId] = useState<string | null>(null);
   const [uploadingPaper, setUploadingPaper] = useState(false);
   const [savingPaperProfile, setSavingPaperProfile] = useState(false);
   const [confirmingCitationKeys, setConfirmingCitationKeys] = useState<Set<string>>(() => new Set());
+
+  const workspaceMode = useMemo(
+    () =>
+      resolveExploreWorkspaceMode({
+        explicitMode,
+        hasDatasets: hasLoadedData,
+        hasPapers: hasLoadedPapers,
+        papersEnabled,
+      }),
+    [explicitMode, hasLoadedData, hasLoadedPapers, papersEnabled],
+  );
 
   const effectiveScope = useMemo(
     () =>
@@ -422,10 +445,12 @@ export function ExploreStudio({
     hasPapers: hasCheckablePapers,
   });
 
-  // Right detail panel state (Result / Data / Sources) + persisted resizable width
+  // Right detail panel state (Result / Data / Paper / History) + persisted resizable width
   const [panel, setPanel] = useState<ExplorePanelState>(INITIAL_EXPLORE_PANEL_STATE);
   const [panelWidth, setPanelWidth] = useState<number>(EXPLORE_PANEL_DEFAULT_PX);
   const workspaceContainerRef = useRef<HTMLDivElement>(null);
+  const panelAsideRef = useRef<HTMLElement>(null);
+  const resizeRafRef = useRef<number | null>(null);
   const panelWidthRef = useRef<number>(EXPLORE_PANEL_DEFAULT_PX);
   panelWidthRef.current = panelWidth;
 
@@ -511,7 +536,10 @@ export function ExploreStudio({
     })),
   });
 
+  const olderVersionDataKey = olderVersionQueries.map((q) => q.dataUpdatedAt).join(",");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: stabilize Map identity by query dataUpdatedAt signature instead of fresh useQueries array ref
   const olderColumnsByVersion = useMemo(() => {
+    if (olderVersionQueries.length === 0) return EMPTY_COLUMNS_MAP;
     const map = new Map<string, string[]>();
     for (const q of olderVersionQueries) {
       for (const version of q.data ?? []) {
@@ -521,7 +549,7 @@ export function ExploreStudio({
       }
     }
     return map;
-  }, [olderVersionQueries]);
+  }, [olderVersionDataKey]);
 
   const columnsByVersion = useMemo(() => {
     const map = new Map<string, readonly string[]>();
@@ -679,24 +707,35 @@ export function ExploreStudio({
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
 
-    const updateFromClientX = (clientX: number) => {
+    const scheduleWidthUpdate = (clientX: number) => {
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0) return;
       const desired = rect.right - clientX;
       const next = clampExplorePanelWidth(desired, rect.width);
+      if (next === panelWidthRef.current) return;
       panelWidthRef.current = next;
-      setPanelWidth(next);
+      if (resizeRafRef.current !== null) return;
+      resizeRafRef.current = window.requestAnimationFrame(() => {
+        resizeRafRef.current = null;
+        panelAsideRef.current?.style.setProperty("--explore-panel-width", `${panelWidthRef.current}px`);
+      });
     };
 
     const onPointerMove = (moveEvent: PointerEvent) => {
-      updateFromClientX(moveEvent.clientX);
+      scheduleWidthUpdate(moveEvent.clientX);
     };
     const onPointerEnd = () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerEnd);
       window.removeEventListener("pointercancel", onPointerEnd);
+      if (resizeRafRef.current !== null) {
+        window.cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = null;
+      }
       const rect = container.getBoundingClientRect();
-      writeStoredPanelWidth(panelWidthRef.current, undefined, rect.width);
+      const committed = writeStoredPanelWidth(panelWidthRef.current, undefined, rect.width);
+      panelAsideRef.current?.style.setProperty("--explore-panel-width", `${committed}px`);
+      setPanelWidth(committed);
     };
 
     window.addEventListener("pointermove", onPointerMove);
@@ -989,6 +1028,7 @@ export function ExploreStudio({
       activeAskRef.current = null;
       setCreatingNewSession(startNewSession);
       setSessionId(nextSessionId);
+      setExplicitMode(null);
       setPanel((current) =>
         options?.keepHistoryOpen && current.open && current.tab === "history"
           ? { ...INITIAL_EXPLORE_PANEL_STATE, open: true, tab: "history" }
@@ -1013,6 +1053,7 @@ export function ExploreStudio({
       setIngestJobs([]);
       if (startNewSession) {
         setDraftVersionIds([]);
+        setDraftDatasetResources(EMPTY_DATASET_RESOURCES);
         setDraftPaperFileIds([]);
         setDraftCreatedAt(new Date().toISOString());
       }
@@ -1078,8 +1119,8 @@ export function ExploreStudio({
     [papersByFileId],
   );
 
-  const handleOpenPaperDocument = useCallback((paper: PaperIndexItem) => {
-    const target: ActivePaperCitationTarget = {
+  const buildPaperTargetForItem = useCallback(
+    (paper: PaperIndexItem, viewMode: "guide" | "pdf" = "pdf"): ActivePaperCitationTarget => ({
       stepId: null,
       n: null,
       paperId: paper.project_file_id,
@@ -1094,11 +1135,56 @@ export function ExploreStudio({
       quote: "",
       support: null,
       confirmed: false,
-      viewMode: "guide",
-    };
-    setSourcesDialogOpen(false);
-    setPanel((current) => openPaperPanel(current, target));
-  }, []);
+      viewMode,
+    }),
+    [],
+  );
+
+  const handleOpenPaperDocument = useCallback(
+    (paper: PaperIndexItem) => {
+      setSourcesDialogOpen(false);
+      setPanel((current) => openPaperPanel(current, buildPaperTargetForItem(paper, "guide")));
+    },
+    [buildPaperTargetForItem],
+  );
+
+  const handleOpenPaperInspector = useCallback(() => {
+    const existingTarget = panel.paperTarget;
+    if (existingTarget) {
+      setPanel((current) => openPaperPanel(current, existingTarget));
+      return;
+    }
+    const firstPaper = loadedPapers[0];
+    if (firstPaper) {
+      setPanel((current) => openPaperPanel(current, buildPaperTargetForItem(firstPaper, "pdf")));
+      return;
+    }
+    setPanel((current) => setPanelTab(current, "paper"));
+  }, [buildPaperTargetForItem, loadedPapers, panel.paperTarget]);
+
+  const handleWorkspaceModeChange = useCallback(
+    (nextMode: ExploreWorkspaceMode) => {
+      if (!papersEnabled && nextMode === "papers") return;
+      setExplicitMode(nextMode);
+      setPreferredScope(nextMode === "papers" ? "papers" : "data");
+      if (nextMode === "papers") {
+        setComposerMode("answer");
+      }
+      setPanel((current) => {
+        if (!current.open || current.tab === "history") return current;
+        if (nextMode === "papers" && current.tab !== "paper") {
+          const target =
+            current.paperTarget ?? (loadedPapers[0] ? buildPaperTargetForItem(loadedPapers[0], "pdf") : null);
+          return target ? openPaperPanel(current, target) : setPanelTab(current, "paper");
+        }
+        if (nextMode === "data" && current.tab === "paper") {
+          return setPanelTab(current, current.stepId ? "result" : "data");
+        }
+        return current;
+      });
+    },
+    [buildPaperTargetForItem, loadedPapers, papersEnabled],
+  );
 
   const handleConfirmPaperTarget = useCallback(
     async (target: ActivePaperCitationTarget) => {
@@ -1322,7 +1408,12 @@ export function ExploreStudio({
 
   const updateSessionVersionIds = async (
     nextVersionIds: string[],
-    options: { versionId: string; confirmation?: string },
+    options: {
+      versionId: string;
+      confirmation?: string;
+      datasetResources?: Record<string, string[]>;
+      openDataKey?: string;
+    },
   ) => {
     if (!canAsk) return;
     setAskError(null);
@@ -1332,9 +1423,15 @@ export function ExploreStudio({
       if (!activeSessionId) {
         if (nextVersionIds.length === 0) {
           setDraftVersionIds([]);
+          setDraftDatasetResources(EMPTY_DATASET_RESOURCES);
           return;
         }
-        const created = (await fetchExplore.createSession(projectId, { dataset_version_ids: nextVersionIds })).data;
+        const created = (
+          await fetchExplore.createSession(projectId, {
+            dataset_version_ids: nextVersionIds,
+            ...(options.datasetResources ? { dataset_resources: options.datasetResources } : {}),
+          })
+        ).data;
         queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
           created,
           ...(prev ?? []).filter((s) => s.id !== created.id),
@@ -1346,16 +1443,23 @@ export function ExploreStudio({
         setCreatingNewSession(false);
         setSessionId(created.id);
         setDraftVersionIds([]);
+        setDraftDatasetResources(EMPTY_DATASET_RESOURCES);
         setEntryTurns([]);
         if (options.confirmation) {
           pushLoadConfirmation(`ds:${options.versionId}`, options.confirmation);
+        }
+        if (options.openDataKey && !isBelowMd) {
+          setPanel((current) => openDataPanel(current, options.openDataKey));
         }
         void queryClient.invalidateQueries({ queryKey: exploreKeys.sessionData(projectId, created.id) });
         return;
       }
 
       const updated = (
-        await fetchExplore.updateSession(projectId, activeSessionId, { dataset_version_ids: nextVersionIds })
+        await fetchExplore.updateSession(projectId, activeSessionId, {
+          dataset_version_ids: nextVersionIds,
+          ...(options.datasetResources ? { dataset_resources: options.datasetResources } : {}),
+        })
       ).data;
       queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) =>
         prev ? prev.map((s) => (s.id === updated.id ? updated : s)) : prev,
@@ -1370,6 +1474,9 @@ export function ExploreStudio({
         pushLoadConfirmation(`ds:${options.versionId}`, options.confirmation);
       } else {
         dismissLoadConfirmation(`ds:${options.versionId}`);
+      }
+      if (options.openDataKey && !isBelowMd) {
+        setPanel((current) => openDataPanel(current, options.openDataKey));
       }
       void queryClient.invalidateQueries({ queryKey: exploreKeys.sessionData(projectId, activeSessionId) });
     } catch (error) {
@@ -1390,9 +1497,39 @@ export function ExploreStudio({
     if (!canAsk || activeVersionIds.includes(source.version_id)) return;
     const nextIds = toggleSourceSelection(activeVersionIds, source, sourcesByVersion);
     if (nextIds.length <= activeVersionIds.length) return;
+    setExplicitMode("data");
+    setPreferredScope("data");
     await updateSessionVersionIds(nextIds, {
       versionId: source.version_id,
       confirmation: formatLoadedConfirmation(source),
+      openDataKey: source.version_id,
+    });
+  };
+
+  const handleSelectDatasetResource = async (source: ExploreSource, resourceName: string) => {
+    if (!canAsk) return;
+    const isAlreadyLoaded = activeVersionIds.includes(source.version_id);
+    const nextIds = isAlreadyLoaded
+      ? activeVersionIds
+      : toggleSourceSelection(activeVersionIds, source, sourcesByVersion);
+    if (!isAlreadyLoaded && nextIds.length <= activeVersionIds.length) return;
+
+    const nextResources: Record<string, string[]> = {};
+    for (const versionId of nextIds) {
+      if (versionId === source.version_id) {
+        nextResources[versionId] = [resourceName];
+      } else if (activeDatasetResources[versionId]?.length) {
+        nextResources[versionId] = activeDatasetResources[versionId];
+      }
+    }
+
+    setExplicitMode("data");
+    setPreferredScope("data");
+    await updateSessionVersionIds(nextIds, {
+      versionId: source.version_id,
+      datasetResources: nextResources,
+      confirmation: `Loaded "${resourceName}" from ${source.dataset_name}`,
+      openDataKey: `${source.version_id}::${resourceName}`,
     });
   };
 
@@ -1474,10 +1611,16 @@ export function ExploreStudio({
   const handleLoadPaper = async (paper: PaperIndexItem) => {
     if (!canAsk || !isPaperSelectable(paper) || activePaperFileIds.includes(paper.project_file_id)) return;
     const nextIds = [...activePaperFileIds, paper.project_file_id];
+    setExplicitMode("papers");
+    setPreferredScope("papers");
+    setComposerMode("answer");
     await updateSessionPaperFileIds(nextIds, {
       paperId: paper.id,
       confirmation: `Added paper "${getPaperDisplayTitle(paper)}"`,
     });
+    if (!isBelowMd) {
+      setPanel((current) => openPaperPanel(current, buildPaperTargetForItem(paper, "pdf")));
+    }
   };
 
   const handleRemovePaper = async (paper: PaperIndexItem) => {
@@ -1678,6 +1821,11 @@ export function ExploreStudio({
         setSessionId(created.id);
         setDraftVersionIds([]);
         setEntryTurns([]);
+        setExplicitMode("data");
+        setPreferredScope("data");
+        if (!isBelowMd) {
+          setPanel((current) => openDataPanel(current, source.version_id));
+        }
         dispatchIngestJob(jobId, { type: "LOAD_SUCCEEDED", source });
         await invalidateExploreCaches(created.id);
         return;
@@ -1694,10 +1842,15 @@ export function ExploreStudio({
       );
       activeVersionIdsRef.current = updated.dataset_version_ids;
       setEntryTurns([]);
+      setExplicitMode("data");
+      setPreferredScope("data");
+      if (!isBelowMd) {
+        setPanel((current) => openDataPanel(current, source.version_id));
+      }
       dispatchIngestJob(jobId, { type: "LOAD_SUCCEEDED", source });
       await invalidateExploreCaches(currentSid);
     },
-    [dispatchIngestJob, invalidateExploreCaches, projectId, queryClient],
+    [dispatchIngestJob, invalidateExploreCaches, isBelowMd, projectId, queryClient],
   );
 
   const pollAndLoadIngestJob = useCallback(
@@ -2736,6 +2889,7 @@ export function ExploreStudio({
   const detailPanel = (
     <ExploreDetailPanel
       projectId={projectId}
+      workspaceMode={workspaceMode}
       activeTab={panel.tab}
       onTabChange={handlePanelTabChange}
       onClose={handleClosePanel}
@@ -2774,6 +2928,7 @@ export function ExploreStudio({
       sourcesError={sourcesError}
       sourceActionError={askError}
       loadedVersionIds={activeVersionIds}
+      datasetResources={activeDatasetResources}
       columnsByVersion={columnsByVersion}
       papersEnabled={papersEnabled}
       papers={papers}
@@ -2800,6 +2955,7 @@ export function ExploreStudio({
       onSelectCodeLines={handleSelectPanelCodeLines}
       onLoadVersion={handleLoadVersion}
       onRemoveVersion={handleRemoveVersion}
+      onSelectDatasetResource={handleSelectDatasetResource}
       onLoadPaper={handleLoadPaper}
       onRemovePaper={handleRemovePaper}
       onSelectAllPapers={handleSelectAllPapers}
@@ -2833,6 +2989,8 @@ export function ExploreStudio({
     sources,
     sourcesLoading: sourcesQuery.isPending,
     loadedVersionIds: activeVersionIds,
+    datasetResources: activeDatasetResources,
+    defaultTab: (workspaceMode === "papers" ? "documents" : "datasets") as "datasets" | "documents",
     papers,
     papersLoading: papersQuery.isPending,
     loadedPaperFileIds: activePaperFileIds,
@@ -2850,6 +3008,7 @@ export function ExploreStudio({
     onDismissIngest: handleDismissIngest,
     onLoadVersion: handleLoadVersion,
     onRemoveVersion: handleRemoveVersion,
+    onSelectDatasetResource: handleSelectDatasetResource,
     onUploadFile: canUploadFiles ? openFilePicker : undefined,
     onImportFromConnection: canAsk ? openConnectionImport : undefined,
     onLoadPaper: handleLoadPaper,
@@ -2984,18 +3143,80 @@ export function ExploreStudio({
           </TooltipProvider>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          <Button
-            type="button"
-            variant={panel.open && panel.tab === "data" ? "secondary" : "ghost"}
-            size="xs"
-            onClick={() => handleOpenDataTab()}
-            aria-label="Open Data explorer"
-            className="h-7 gap-1.5 whitespace-nowrap px-2 text-foreground/75 text-xs hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
-          >
-            <Table2 data-icon="inline-start" />
-            <span className="hidden sm:inline">Data</span>
-          </Button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {papersEnabled && (
+            <ToggleGroup
+              type="single"
+              size="sm"
+              spacing={0}
+              value={workspaceMode}
+              onValueChange={(value) => {
+                if (value === "data" || value === "papers") {
+                  handleWorkspaceModeChange(value);
+                }
+              }}
+              aria-label="Explore mode"
+              className="h-7 rounded-lg bg-muted/65 p-0.5 ring-1 ring-border/60"
+            >
+              <ToggleGroupItem
+                value="data"
+                aria-label="Data mode"
+                className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11.5px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+              >
+                <Table2
+                  className={cn("size-3 shrink-0", workspaceMode === "data" && "text-teal-600 dark:text-teal-400")}
+                  aria-hidden="true"
+                />
+                <span>Data</span>
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value="papers"
+                aria-label="Papers mode"
+                className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11.5px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+              >
+                <BookOpen
+                  className={cn(
+                    "size-3 shrink-0",
+                    workspaceMode === "papers" && "text-violet-600 dark:text-violet-400",
+                  )}
+                  aria-hidden="true"
+                />
+                <span>Papers</span>
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
+
+          {workspaceMode === "papers" && papersEnabled ? (
+            <Button
+              type="button"
+              variant={panel.open && panel.tab === "paper" ? "secondary" : "ghost"}
+              size="xs"
+              onClick={handleOpenPaperInspector}
+              aria-label="Open Paper viewer"
+              className="h-7 gap-1.5 whitespace-nowrap px-2 text-foreground/75 text-xs hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
+            >
+              <BookOpen
+                data-icon="inline-start"
+                className={panel.open && panel.tab === "paper" ? "text-violet-600 dark:text-violet-400" : undefined}
+              />
+              <span className="hidden sm:inline">Paper</span>
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant={panel.open && panel.tab === "data" ? "secondary" : "ghost"}
+              size="xs"
+              onClick={() => handleOpenDataTab()}
+              aria-label="Open Data explorer"
+              className="h-7 gap-1.5 whitespace-nowrap px-2 text-foreground/75 text-xs hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
+            >
+              <Table2
+                data-icon="inline-start"
+                className={panel.open && panel.tab === "data" ? "text-teal-600 dark:text-teal-400" : undefined}
+              />
+              <span className="hidden sm:inline">Data</span>
+            </Button>
+          )}
 
           {(panelStep || panelReportStep || resolvedPaperTarget) && !panel.open && (
             <Button
@@ -3286,6 +3507,7 @@ export function ExploreStudio({
               className="relative m-0 hidden h-full w-3 shrink-0 cursor-col-resize select-none items-center justify-center border-0 bg-transparent outline-none after:block after:h-10 after:w-1 after:rounded-full after:bg-transparent after:transition-colors after:duration-150 hover:after:bg-muted-foreground/35 focus-visible:after:bg-primary/65 md:flex"
             />
             <aside
+              ref={panelAsideRef}
               aria-label="Explore detail panel"
               style={{ "--explore-panel-width": `${panelWidth}px` } as CSSProperties}
               className="explore-detail-panel explore-panel-enter hidden min-h-0 min-w-0 flex-col overflow-hidden bg-card md:mt-1 md:mr-3 md:mb-3 md:flex md:rounded-2xl md:border md:border-border/85 md:shadow-xs dark:md:border-border/65 dark:md:shadow-2xs"

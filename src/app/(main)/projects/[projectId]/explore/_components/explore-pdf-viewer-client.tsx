@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
 import {
@@ -44,6 +44,8 @@ const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 0.25;
 const DEFAULT_CONTAINER_WIDTH = 480;
+const RESIZE_DEBOUNCE_MS = 160;
+const RESIZE_MIN_DELTA_PX = 4;
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
 interface LoadedPdfPageMetrics extends PdfViewportMetrics {
@@ -59,7 +61,7 @@ export interface ExplorePdfViewerProps {
   onConfirmCitation?: (target: ActivePaperCitationTarget) => Promise<void> | void;
 }
 
-export function ExplorePdfViewerClient({
+function ExplorePdfViewerClientInner({
   projectId,
   target,
   canAsk,
@@ -98,18 +100,28 @@ export function ExplorePdfViewerClient({
     lastScrolledKeyRef.current = null;
   }, [targetSyncKey, targetPage]);
 
-  // Observe available scroll area width so the PDF fits cleanly on desktop panels and 390px mobile sheets.
+  // Observe available scroll area width with debounce so panel resizing does not re-rasterize PDF.js every pixel.
   useEffect(() => {
     const el = viewportRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const update = () => {
-      const width = el.clientWidth;
-      if (width > 0) setContainerWidth(width);
-    };
-    update();
-    const observer = new ResizeObserver(update);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const initialWidth = Math.round(el.clientWidth);
+    if (initialWidth > 0) setContainerWidth(initialWidth);
+
+    const observer = new ResizeObserver((entries) => {
+      const nextWidth = Math.round(entries[0]?.contentRect.width ?? el.clientWidth);
+      if (nextWidth <= 0) return;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        setContainerWidth((prev) => (Math.abs(prev - nextWidth) >= RESIZE_MIN_DELTA_PX ? nextWidth : prev));
+      }, RESIZE_DEBOUNCE_MS);
+    });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      observer.disconnect();
+    };
   }, []);
 
   const documentOptions = useMemo(() => ({ withCredentials: true }), []);
@@ -151,21 +163,36 @@ export function ExplorePdfViewerClient({
         Array.isArray(page.view) && page.view.length === 4
           ? ([page.view[0], page.view[1], page.view[2], page.view[3]] as [number, number, number, number])
           : undefined;
-      setPageMetrics({
-        pageKey: `${targetProjectFileId}:${page.pageNumber}`,
-        pageWidthPt: originalWidth,
-        pageHeightPt: originalHeight,
-        renderedWidth: width,
-        renderedHeight: height,
-        rotation: typeof page.rotate === "number" ? page.rotate : 0,
-        viewBox,
-        convertToViewportRectangle: viewport
-          ? ([x0, yBottom, x1, yTop]) => {
-              const p1 = viewport.convertToViewportPoint(x0, yBottom);
-              const p2 = viewport.convertToViewportPoint(x1, yTop);
-              return [Number(p1[0]), Number(p1[1]), Number(p2[0]), Number(p2[1])];
-            }
-          : undefined,
+      const nextKey = `${targetProjectFileId}:${page.pageNumber}`;
+      const nextRotation = typeof page.rotate === "number" ? page.rotate : 0;
+      setPageMetrics((prev) => {
+        if (
+          prev &&
+          prev.pageKey === nextKey &&
+          Math.abs(prev.pageWidthPt - originalWidth) < 0.01 &&
+          Math.abs(prev.pageHeightPt - originalHeight) < 0.01 &&
+          Math.abs(prev.renderedWidth - width) < 0.5 &&
+          Math.abs(prev.renderedHeight - height) < 0.5 &&
+          prev.rotation === nextRotation
+        ) {
+          return prev;
+        }
+        return {
+          pageKey: nextKey,
+          pageWidthPt: originalWidth,
+          pageHeightPt: originalHeight,
+          renderedWidth: width,
+          renderedHeight: height,
+          rotation: nextRotation,
+          viewBox,
+          convertToViewportRectangle: viewport
+            ? ([x0, yBottom, x1, yTop]) => {
+                const p1 = viewport.convertToViewportPoint(x0, yBottom);
+                const p2 = viewport.convertToViewportPoint(x1, yTop);
+                return [Number(p1[0]), Number(p1[1]), Number(p2[0]), Number(p2[1])];
+              }
+            : undefined,
+        };
       });
     },
     [targetProjectFileId],
@@ -220,6 +247,28 @@ export function ExplorePdfViewerClient({
     },
     [numPages],
   );
+
+  const handleDocumentLoadSuccess = useCallback(({ numPages: count }: { numPages: number }) => {
+    setNumPages(count);
+    setLoadFailed(false);
+    setCurrentPage((prev) => {
+      if (prev > count) {
+        const clamped = Math.max(1, count);
+        setPageInput(String(clamped));
+        return clamped;
+      }
+      return prev;
+    });
+  }, []);
+
+  const handleDocumentLoadError = useCallback((error: Error) => {
+    setLoadFailed(true);
+    toast.error(error.message || "Could not load the PDF document.");
+  }, []);
+
+  const handlePageRenderError = useCallback((error: Error) => {
+    toast.error(error.message || "Could not render this PDF page.");
+  }, []);
 
   const handlePageSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -420,7 +469,7 @@ export function ExplorePdfViewerClient({
       {/* Scrollable PDF canvas + highlight overlay */}
       <div
         ref={viewportRef}
-        className="flex min-h-0 min-w-0 flex-1 justify-center overflow-auto overscroll-contain bg-muted/25 p-4"
+        className="flex min-h-0 min-w-0 flex-1 justify-center overflow-auto overscroll-contain bg-muted/25 p-4 [contain:layout_paint]"
       >
         {loadFailed ? (
           <Empty className="my-auto border-0 bg-transparent">
@@ -452,17 +501,8 @@ export function ExplorePdfViewerClient({
               key={contentUrl}
               file={contentUrl}
               options={documentOptions}
-              onLoadSuccess={({ numPages: count }) => {
-                setNumPages(count);
-                setLoadFailed(false);
-                if (currentPage > count) {
-                  goToPage(count);
-                }
-              }}
-              onLoadError={(error) => {
-                setLoadFailed(true);
-                toast.error(error?.message || "Could not load the PDF document.");
-              }}
+              onLoadSuccess={handleDocumentLoadSuccess}
+              onLoadError={handleDocumentLoadError}
               loading={
                 <div role="status" aria-label="Loading PDF" className="flex flex-col items-center gap-3 py-8">
                   <Skeleton className="h-[520px] w-[360px] max-w-full rounded-lg" />
@@ -477,9 +517,7 @@ export function ExplorePdfViewerClient({
                   renderAnnotationLayer
                   onLoadSuccess={updatePageMetrics}
                   onRenderSuccess={updatePageMetrics}
-                  onRenderError={(error) => {
-                    toast.error(error?.message || "Could not render this PDF page.");
-                  }}
+                  onRenderError={handlePageRenderError}
                   loading={
                     <div role="status" aria-label="Rendering page" className="p-4">
                       <Skeleton className="h-[480px] w-[340px] max-w-full rounded" />
@@ -528,3 +566,30 @@ export function ExplorePdfViewerClient({
     </div>
   );
 }
+
+function arePdfViewerPropsEqual(prev: ExplorePdfViewerProps, next: ExplorePdfViewerProps): boolean {
+  if (prev.projectId !== next.projectId) return false;
+  if (prev.canAsk !== next.canAsk) return false;
+  if (Boolean(prev.confirming) !== Boolean(next.confirming)) return false;
+  const a = prev.target;
+  const b = next.target;
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.projectFileId === b.projectFileId &&
+    a.page === b.page &&
+    a.n === b.n &&
+    a.stepId === b.stepId &&
+    a.confirmed === b.confirmed &&
+    a.title === b.title &&
+    a.quote === b.quote &&
+    a.support === b.support &&
+    a.bbox === b.bbox &&
+    a.bboxes === b.bboxes &&
+    a.positionedBboxes === b.positionedBboxes &&
+    a.pageWidthPt === b.pageWidthPt &&
+    a.pageHeightPt === b.pageHeightPt
+  );
+}
+
+export const ExplorePdfViewerClient = memo(ExplorePdfViewerClientInner, arePdfViewerPropsEqual);

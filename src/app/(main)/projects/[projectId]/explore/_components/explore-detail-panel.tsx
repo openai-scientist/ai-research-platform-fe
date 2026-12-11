@@ -61,7 +61,7 @@ import {
   MAX_EXPLORE_TABLES,
   type ThreadChainItem,
 } from "./explore-model";
-import type { ExplorePanelTab } from "./explore-panel";
+import { type ExplorePanelTab, type ExploreWorkspaceMode, getVisiblePanelTabs } from "./explore-panel";
 import { ExplorePaperGuide } from "./explore-paper-guide";
 import type { ActivePaperCitationTarget } from "./explore-papers";
 import { ExplorePdfViewer } from "./explore-pdf-viewer";
@@ -397,6 +397,7 @@ function SessionDataTableView({
  */
 export function ExploreDetailPanel({
   projectId,
+  workspaceMode = "data",
   activeTab,
   onTabChange,
   onClose,
@@ -435,6 +436,7 @@ export function ExploreDetailPanel({
   sourcesError,
   sourceActionError = null,
   loadedVersionIds,
+  datasetResources,
   papersEnabled = false,
   papers = [],
   papersLoading = false,
@@ -457,6 +459,7 @@ export function ExploreDetailPanel({
   onSelectCodeLines,
   onLoadVersion,
   onRemoveVersion,
+  onSelectDatasetResource,
   onLoadPaper,
   onRemovePaper,
   onSelectAllPapers,
@@ -481,6 +484,7 @@ export function ExploreDetailPanel({
   onDeleteSession,
 }: {
   projectId: string;
+  workspaceMode?: ExploreWorkspaceMode;
   activeTab: ExplorePanelTab;
   onTabChange: (tab: ExplorePanelTab) => void;
   onClose: () => void;
@@ -519,6 +523,7 @@ export function ExploreDetailPanel({
   sourcesError: StudioInlineError | null;
   sourceActionError?: StudioInlineError | null;
   loadedVersionIds: readonly string[];
+  datasetResources?: Record<string, string[]>;
   columnsByVersion: ReadonlyMap<string, readonly string[]>;
   papersEnabled?: boolean;
   papers?: readonly PaperIndexItem[];
@@ -542,6 +547,7 @@ export function ExploreDetailPanel({
   onSelectCodeLines?: (stepId: string, range: [number, number], chartId?: string | null) => void;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
+  onSelectDatasetResource?: (source: ExploreSource, resourceName: string) => Promise<void> | void;
   onLoadPaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onSelectAllPapers?: (nextPaperFileIds: string[]) => Promise<void> | void;
@@ -571,6 +577,20 @@ export function ExploreDetailPanel({
   const resolvedUnavailableInsights = unavailableInsightKeys ?? emptyInsightSet;
   const showReportTab = reportAvailable ? true : Boolean(reportStep);
   const showPaperTab = Boolean(paperTarget) || (papersEnabled && loadedPaperFileIds.length > 0);
+  const visibleTabs = useMemo(
+    () =>
+      getVisiblePanelTabs({
+        mode: workspaceMode,
+        activeTab,
+        hasStep: Boolean(step),
+        hasReport: showReportTab,
+        hasPaperTarget: showPaperTab,
+        papersEnabled,
+        showSourcesTab,
+      }),
+    [activeTab, papersEnabled, showPaperTab, showReportTab, showSourcesTab, step, workspaceMode],
+  );
+  const visibleTabSet = useMemo(() => new Set<ExplorePanelTab>(visibleTabs), [visibleTabs]);
   const resultInsightStepId = resultSourceStepId ?? step?.id ?? null;
   const resultInsightKey = resultInsightStepId ? insightTargetKey(resultInsightStepId, inspectingReportChartId) : null;
   const dataGroups = useMemo(() => groupSessionDataTables(tables, sourcesByVersion), [sourcesByVersion, tables]);
@@ -590,6 +610,9 @@ export function ExploreDetailPanel({
   const defaultPaperView: "guide" | "pdf" =
     paperTarget?.viewMode ?? (paperTarget && paperTarget.n !== null ? "pdf" : "guide");
   const [paperView, setPaperView] = useState<"guide" | "pdf">(defaultPaperView);
+  const [mountedPdfFileId, setMountedPdfFileId] = useState<string | null>(() =>
+    defaultPaperView === "pdf" ? (paperTarget?.projectFileId ?? null) : null,
+  );
 
   const paperTargetSyncKey = paperTarget
     ? `${paperTarget.projectFileId}:${paperTarget.stepId ?? ""}:${paperTarget.n ?? ""}:${paperTarget.page}:${paperTarget.viewMode ?? ""}`
@@ -597,8 +620,22 @@ export function ExploreDetailPanel({
   // biome-ignore lint/correctness/useExhaustiveDependencies: sync Paper sub-view whenever a new paper or citation target is opened
   useEffect(() => {
     if (!paperTarget) return;
-    setPaperView(paperTarget.viewMode ?? (paperTarget.n !== null ? "pdf" : "guide"));
+    const nextView = paperTarget.viewMode ?? (paperTarget.n !== null ? "pdf" : "guide");
+    setPaperView(nextView);
+    if (nextView === "pdf") {
+      setMountedPdfFileId(paperTarget.projectFileId);
+    }
   }, [paperTargetSyncKey]);
+
+  useEffect(() => {
+    if (paperView === "pdf" && paperTarget?.projectFileId) {
+      setMountedPdfFileId(paperTarget.projectFileId);
+    }
+  }, [paperTarget?.projectFileId, paperView]);
+
+  const keepPdfMounted = Boolean(
+    paperTarget && (paperView === "pdf" || mountedPdfFileId === paperTarget.projectFileId),
+  );
 
   const activePaperItem = useMemo(
     () => (paperTarget ? (papers.find((p) => p.project_file_id === paperTarget.projectFileId) ?? null) : null),
@@ -788,16 +825,28 @@ export function ExploreDetailPanel({
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-border/80 border-b bg-card px-3 sm:px-3.5 dark:border-border/50">
         <TabsList
           variant="line"
+          data-workspace-mode={workspaceMode}
           className="h-full min-w-0 flex-1 justify-start gap-0.5 overflow-x-auto p-0 [scrollbar-width:none] sm:gap-1 [&::-webkit-scrollbar]:hidden"
         >
-          <TabsTrigger value="result" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
-            <BarChart3
-              data-icon="inline-start"
-              className={activeTab === "result" ? "text-sky-600 dark:text-sky-400" : undefined}
-            />
-            Result
-          </TabsTrigger>
-          {showReportTab && (
+          {visibleTabSet.has("data") && (
+            <TabsTrigger value="data" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+              <Table2
+                data-icon="inline-start"
+                className={activeTab === "data" ? "text-teal-600 dark:text-teal-400" : undefined}
+              />
+              Data
+            </TabsTrigger>
+          )}
+          {visibleTabSet.has("result") && (
+            <TabsTrigger value="result" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+              <BarChart3
+                data-icon="inline-start"
+                className={activeTab === "result" ? "text-sky-600 dark:text-sky-400" : undefined}
+              />
+              Result
+            </TabsTrigger>
+          )}
+          {visibleTabSet.has("report") && (
             <TabsTrigger value="report" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
               <FileText
                 data-icon="inline-start"
@@ -806,7 +855,7 @@ export function ExploreDetailPanel({
               Report
             </TabsTrigger>
           )}
-          {showPaperTab && (
+          {visibleTabSet.has("paper") && (
             <TabsTrigger value="paper" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
               <BookOpen
                 data-icon="inline-start"
@@ -815,14 +864,7 @@ export function ExploreDetailPanel({
               Paper
             </TabsTrigger>
           )}
-          <TabsTrigger value="data" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
-            <Table2
-              data-icon="inline-start"
-              className={activeTab === "data" ? "text-teal-600 dark:text-teal-400" : undefined}
-            />
-            Data
-          </TabsTrigger>
-          {showSourcesTab && (
+          {visibleTabSet.has("sources") && (
             <TabsTrigger value="sources" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
               <Database data-icon="inline-start" />
               <span>Sources</span>
@@ -833,10 +875,12 @@ export function ExploreDetailPanel({
               )}
             </TabsTrigger>
           )}
-          <TabsTrigger value="history" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
-            <History data-icon="inline-start" />
-            History
-          </TabsTrigger>
+          {visibleTabSet.has("history") && (
+            <TabsTrigger value="history" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+              <History data-icon="inline-start" />
+              History
+            </TabsTrigger>
+          )}
         </TabsList>
 
         <Button
@@ -922,7 +966,7 @@ export function ExploreDetailPanel({
         </TabsContent>
       )}
 
-      {showPaperTab && (
+      {visibleTabSet.has("paper") && (
         <TabsContent value="paper" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {paperTarget ? (
             <>
@@ -943,7 +987,7 @@ export function ExploreDetailPanel({
                     className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
                   >
                     <BookOpen className="size-3 shrink-0" aria-hidden="true" />
-                    <span>Source guide</span>
+                    <span>Research profile</span>
                   </ToggleGroupItem>
                   <ToggleGroupItem
                     value="pdf"
@@ -955,7 +999,7 @@ export function ExploreDetailPanel({
                 </ToggleGroup>
               </div>
 
-              {paperView === "guide" ? (
+              {paperView === "guide" && (
                 <ExplorePaperGuide
                   paper={activePaperItem}
                   title={paperTarget.title}
@@ -972,14 +1016,24 @@ export function ExploreDetailPanel({
                     onSavePaperProfile ? (patch) => onSavePaperProfile(paperTarget.projectFileId, patch) : undefined
                   }
                 />
-              ) : (
-                <ExplorePdfViewer
-                  projectId={projectId}
-                  target={paperTarget}
-                  canAsk={canAsk}
-                  confirming={confirmingPaperTarget}
-                  onConfirmCitation={onConfirmPaperTarget}
-                />
+              )}
+
+              {keepPdfMounted && (
+                <div
+                  className={cn(
+                    "min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+                    paperView === "pdf" ? "flex" : "hidden",
+                  )}
+                  aria-hidden={paperView !== "pdf"}
+                >
+                  <ExplorePdfViewer
+                    projectId={projectId}
+                    target={paperTarget}
+                    canAsk={canAsk}
+                    confirming={confirmingPaperTarget}
+                    onConfirmCitation={onConfirmPaperTarget}
+                  />
+                </div>
               )}
             </>
           ) : (
@@ -1072,6 +1126,7 @@ export function ExploreDetailPanel({
             sources={sources}
             sourcesLoading={sourcesLoading}
             loadedVersionIds={loadedVersionIds}
+            datasetResources={datasetResources}
             papers={papers}
             papersLoading={papersLoading}
             loadedPaperFileIds={loadedPaperFileIds}
@@ -1083,6 +1138,7 @@ export function ExploreDetailPanel({
             searchable
             onLoadVersion={onLoadVersion}
             onRemoveVersion={onRemoveVersion}
+            onSelectDatasetResource={onSelectDatasetResource}
             onUploadFile={canUploadFiles ? onUploadFile : undefined}
             onImportFromConnection={canAsk ? onImportFromConnection : undefined}
             onLoadPaper={onLoadPaper ?? (() => undefined)}

@@ -666,6 +666,7 @@ export function ExploreTablePickerList({
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
+  onSelectDatasetResource?: (source: ExploreSource, resourceName: string) => Promise<void> | void;
   onUploadFile?: () => void;
   onImportFromConnection?: () => void;
 }) {
@@ -831,28 +832,33 @@ function DatasetCheckboxRow({
   group,
   allSources,
   loadedVersionIds,
+  datasetResources,
   hasPackages = false,
   canAsk,
   busyVersionId,
   busy,
   onLoadVersion,
   onRemoveVersion,
+  onSelectDatasetResource,
 }: {
   projectId: string;
   group: ExploreSourceGroup;
   allSources: readonly ExploreSource[];
   loadedVersionIds: readonly string[];
+  datasetResources?: Record<string, string[]>;
   hasPackages?: boolean;
   canAsk: boolean;
   busyVersionId: string | null;
   busy: boolean;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
+  onSelectDatasetResource?: (source: ExploreSource, resourceName: string) => Promise<void> | void;
 }) {
   const versions = useMemo(() => allGroupVersions(group), [group]);
   const [selectedVersionId, setSelectedVersionId] = useState<string>(() =>
     resolveInitialGroupVersionId(group, loadedVersionIds),
   );
+  const [resourcesExpanded, setResourcesExpanded] = useState(false);
 
   useEffect(() => {
     if (!versions.some((v) => v.version_id === selectedVersionId)) {
@@ -866,6 +872,18 @@ function DatasetCheckboxRow({
   const packageResources = useMemo(() => getExploreSourceResources(activeVersion), [activeVersion]);
   const unreadable = isSourceUnreadable(activeVersion);
   const selectable = isSourceSelectable(activeVersion);
+  const selectedResourceNames = datasetResources?.[activeVersion.version_id] ?? [];
+  const isUncombinedCollection =
+    isPackage &&
+    packageResources.length > 1 &&
+    (activeVersion.combination_confirmed === false ||
+      packageResources.every((res) => !res.role || res.role === "aside"));
+  const showCollectionTablePicker = Boolean(
+    isPackage && packageResources.length > 1 && onSelectDatasetResource && selectable,
+  );
+  const tablesVisible =
+    showCollectionTablePicker &&
+    (resourcesExpanded || (isLoaded && (isUncombinedCollection || selectedResourceNames.length > 0)));
   const sealInfo = getSourceSealInfo(activeVersion);
   const dimsLine = formatTableDimensionsLine(activeVersion);
   const isItemBusy = busyVersionId === activeVersion.version_id;
@@ -883,6 +901,10 @@ function DatasetCheckboxRow({
   const handleToggle = () => {
     if (checkboxDisabled) return;
     if (!isLoaded) {
+      if (isUncombinedCollection && onSelectDatasetResource) {
+        setResourcesExpanded((prev) => !prev);
+        return;
+      }
       void onLoadVersion(activeVersion);
     } else {
       void onRemoveVersion(activeVersion);
@@ -1029,8 +1051,79 @@ function DatasetCheckboxRow({
           {isItemBusy && <Spinner className="size-3.5 text-muted-foreground" />}
           {!isItemBusy && showErrorDot && <span className="size-2 rounded-full bg-destructive" />}
           {!isItemBusy && !showErrorDot && isLoaded && <Check className="size-4 text-teal-600 dark:text-teal-400" />}
+          {!isItemBusy && !showErrorDot && !isLoaded && isUncombinedCollection && showCollectionTablePicker && (
+            <ChevronDown
+              className={cn(
+                "size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none",
+                tablesVisible && "rotate-180",
+              )}
+            />
+          )}
         </span>
       </div>
+
+      {showCollectionTablePicker && !tablesVisible && !isUncombinedCollection && (
+        <button
+          type="button"
+          onClick={() => setResourcesExpanded(true)}
+          className={cn(
+            "flex items-center gap-1 self-start rounded pl-9.5 text-[11px] text-muted-foreground hover:text-foreground",
+            FOCUS,
+          )}
+        >
+          <ChevronRight className="size-3 shrink-0" aria-hidden="true" />
+          <span>Choose a single table ({packageResources.length})</span>
+        </button>
+      )}
+
+      {tablesVisible && onSelectDatasetResource && (
+        <div
+          data-collection-tables={activeVersion.version_id}
+          className="mt-0.5 ml-3.5 flex flex-col gap-1 border-border/60 border-l pl-3"
+        >
+          <span className="text-[10.5px] text-muted-foreground">
+            {isUncombinedCollection
+              ? "Uncombined collection · select 1 table to explore"
+              : "Select 1 table from this package"}
+          </span>
+          <div className="flex flex-col gap-0.5">
+            {packageResources.map((res) => {
+              const isSelectedResource = isLoaded && selectedResourceNames.includes(res.name);
+              return (
+                <button
+                  key={res.name}
+                  type="button"
+                  disabled={!canAsk || busy}
+                  aria-pressed={isSelectedResource}
+                  onClick={() => void onSelectDatasetResource(activeVersion, res.name)}
+                  className={cn(
+                    "flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                    isSelectedResource
+                      ? "bg-teal-500/12 font-medium text-teal-800 ring-1 ring-teal-500/25 dark:bg-teal-500/18 dark:text-teal-200 dark:ring-teal-500/35"
+                      : "text-foreground/85 hover:bg-muted/60",
+                    FOCUS,
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="truncate font-mono text-[11.5px]">{res.name}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {typeof res.row_count === "number" && (
+                      <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                        {numberFormat.format(res.row_count)} rows
+                      </span>
+                    )}
+                    {isSelectedResource && (
+                      <Check className="size-3.5 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {unavailableReason && (
         <div className="flex flex-wrap items-center gap-1.5 pl-9.5 text-[11px] text-muted-foreground leading-snug">
@@ -1266,6 +1359,7 @@ export function ExploreSourcePicker({
   sources,
   sourcesLoading,
   loadedVersionIds,
+  datasetResources,
   papers,
   papersLoading,
   loadedPaperFileIds,
@@ -1281,6 +1375,7 @@ export function ExploreSourcePicker({
   hideSectionHeader = false,
   onLoadVersion,
   onRemoveVersion,
+  onSelectDatasetResource,
   onUploadFile,
   onImportFromConnection,
   onLoadPaper,
@@ -1299,6 +1394,7 @@ export function ExploreSourcePicker({
   sources: readonly ExploreSource[];
   sourcesLoading: boolean;
   loadedVersionIds: readonly string[];
+  datasetResources?: Record<string, string[]>;
   papers: readonly PaperIndexItem[];
   papersLoading: boolean;
   loadedPaperFileIds: readonly string[];
@@ -1317,6 +1413,7 @@ export function ExploreSourcePicker({
   hideSectionHeader?: boolean;
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
+  onSelectDatasetResource?: (source: ExploreSource, resourceName: string) => Promise<void> | void;
   onUploadFile?: () => void;
   onImportFromConnection?: () => void;
   onLoadPaper: (paper: PaperIndexItem) => Promise<void> | void;
@@ -1571,12 +1668,14 @@ export function ExploreSourcePicker({
                     group={group}
                     allSources={sources}
                     loadedVersionIds={loadedVersionIds}
+                    datasetResources={datasetResources}
                     hasPackages={hasPackages}
                     canAsk={canAsk}
                     busyVersionId={busyVersionId}
                     busy={busy}
                     onLoadVersion={onLoadVersion}
                     onRemoveVersion={onRemoveVersion}
+                    onSelectDatasetResource={onSelectDatasetResource}
                   />
                 ))}
               </div>

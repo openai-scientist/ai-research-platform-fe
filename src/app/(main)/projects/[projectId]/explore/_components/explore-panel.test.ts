@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { exploreSessionSchema } from "@/lib/api/services/fetch-explore";
+import { ApiError } from "@/types/api";
+
+import { describeStudioError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import {
   clampExplorePanelWidth,
   closeExplorePanel,
@@ -7,6 +11,7 @@ import {
   EXPLORE_PANEL_DEFAULT_PX,
   EXPLORE_PANEL_MIN_PX,
   EXPLORE_PANEL_WIDTH_STORAGE_KEY,
+  getVisiblePanelTabs,
   INITIAL_EXPLORE_PANEL_STATE,
   openDataPanel,
   openHistoryPanel,
@@ -16,6 +21,7 @@ import {
   openResultPanel,
   openSourcesPanel,
   readStoredPanelWidth,
+  resolveExploreWorkspaceMode,
   setPanelTab,
   toggleHistoryPanel,
   writeStoredPanelWidth,
@@ -187,5 +193,110 @@ describe("explore-panel tab state and width persistence", () => {
     };
     expect(readStoredPanelWidth(throwingStorage, 1400)).toBe(EXPLORE_PANEL_DEFAULT_PX);
     expect(writeStoredPanelWidth(580, throwingStorage, 1400)).toBe(580);
+  });
+
+  it("resolves explicit Data and Papers modes and hides irrelevant right-panel tabs while preserving historical access", () => {
+    expect(
+      resolveExploreWorkspaceMode({
+        explicitMode: null,
+        hasDatasets: false,
+        hasPapers: true,
+        papersEnabled: true,
+      }),
+    ).toBe("papers");
+    expect(
+      resolveExploreWorkspaceMode({
+        explicitMode: "papers",
+        hasDatasets: true,
+        hasPapers: false,
+        papersEnabled: false,
+      }),
+    ).toBe("data");
+    expect(
+      resolveExploreWorkspaceMode({
+        explicitMode: "data",
+        hasDatasets: false,
+        hasPapers: true,
+        papersEnabled: true,
+      }),
+    ).toBe("data");
+
+    // Papers mode hides Result/Report/Data by default
+    expect(
+      getVisiblePanelTabs({
+        mode: "papers",
+        activeTab: "paper",
+        hasStep: false,
+        hasReport: true,
+        hasPaperTarget: true,
+        papersEnabled: true,
+      }),
+    ).toEqual(["paper", "history"]);
+
+    // Clicking a historical Data result step inside a mixed thread preserves access to Result
+    expect(
+      getVisiblePanelTabs({
+        mode: "papers",
+        activeTab: "result",
+        hasStep: true,
+        hasReport: false,
+        hasPaperTarget: true,
+        papersEnabled: true,
+      }),
+    ).toEqual(["paper", "result", "history"]);
+
+    // Data mode hides Paper tab by default, keeping Data, Result, Report, History
+    expect(
+      getVisiblePanelTabs({
+        mode: "data",
+        activeTab: "data",
+        hasStep: true,
+        hasReport: true,
+        hasPaperTarget: true,
+        papersEnabled: true,
+      }),
+    ).toEqual(["data", "result", "report", "history"]);
+
+    // Opening a historical citation while in Data mode exposes Paper tab
+    expect(
+      getVisiblePanelTabs({
+        mode: "data",
+        activeTab: "paper",
+        hasStep: true,
+        hasReport: false,
+        hasPaperTarget: true,
+        papersEnabled: true,
+      }),
+    ).toEqual(["data", "result", "paper", "history"]);
+  });
+
+  it("parses session dataset_resources and surfaces actionable errors for uncombined collections", () => {
+    const parsed = exploreSessionSchema.parse({
+      id: "sess-1",
+      title: "Collection session",
+      created_at: "2026-12-11T10:00:00Z",
+      created_by: "u-1",
+      last_activity_at: null,
+      dataset_version_ids: ["v-pkg-1"],
+      dataset_resources: { "v-pkg-1": ["orders"] },
+      step_count: 0,
+    });
+    expect(parsed.dataset_resources).toEqual({ "v-pkg-1": ["orders"] });
+
+    const reqErr = describeStudioError(new ApiError(409, "PACKAGE_RESOURCE_REQUIRED", "Select a table first."), {
+      phase: "ask",
+      projectId: "proj-1",
+    });
+    expect(reqErr.code).toBe("PACKAGE_RESOURCE_REQUIRED");
+    expect(reqErr.title).toBe("Choose a table from the collection");
+    expect(reqErr.actions[0]?.kind).toBe("choose_data");
+
+    const multiErr = describeStudioError(
+      new ApiError(409, "PACKAGE_MULTI_TABLE_UNSUPPORTED", "Only one table per collection is supported."),
+      { phase: "ask", projectId: "proj-1" },
+    );
+    expect(multiErr.code).toBe("PACKAGE_MULTI_TABLE_UNSUPPORTED");
+    expect(multiErr.title).toBe("One table per collection supported");
+    expect(multiErr.actions[0]?.kind).toBe("choose_data");
   });
 });
