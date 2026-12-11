@@ -3,6 +3,7 @@
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
@@ -71,12 +72,17 @@ import {
   type UpdatePaperProfileInput,
 } from "@/lib/api/services/fetch-papers";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
-import { type DocumentClassificationType, fetchProjectFiles } from "@/lib/api/services/fetch-project-files";
+import {
+  type DocumentClassificationType,
+  fetchProjectFiles,
+  type ProjectFileItem,
+} from "@/lib/api/services/fetch-project-files";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
 import { ApiError } from "@/types/api";
 
 import { DatasetConnectionImport } from "../../_components/dataset-connection-import";
 import { datasetNameFor } from "../../_components/dataset-upload";
+import { formatDocumentUploadToast } from "../../_components/document-classification-control";
 import { useWindowFileDrop } from "../../_components/use-window-file-drop";
 import { affectTheme } from "../../workspaces/_components/data-studio/affect-theme";
 import {
@@ -182,7 +188,7 @@ import {
   shouldContinueTitlePoll,
   shouldStartInitialAutoTitlePoll,
 } from "./explore-session-history";
-import { ExploreSourcesDialog } from "./explore-sources-dialog";
+import { ExploreSourcesDialog, ExploreSourcesPopover } from "./explore-sources-dialog";
 import { cancelAskWithFallback, generateAskRequestId, isAskCancelledError } from "./explore-timer";
 import { stripExploreBootstrapQuery } from "./explore-url";
 import { canFollowUpStep } from "./thread-tree";
@@ -1195,6 +1201,10 @@ export function ExploreStudio({
     setSourcesDialogOpen(true);
   }, []);
 
+  const handleToggleSourcesOverlay = useCallback(() => {
+    setSourcesDialogOpen((prev) => !prev);
+  }, []);
+
   const handleToggleHistoryTab = useCallback(() => {
     setPanel((current) => toggleHistoryPanel(current));
   }, []);
@@ -1467,26 +1477,21 @@ export function ExploreStudio({
       if (accepted.length === 0) return;
 
       setUploadingPaper(true);
-      let uploadedCount = 0;
-      let lastFilename = "";
+      const uploadedItems: Pick<ProjectFileItem, "filename" | "classification">[] = [];
       try {
         for (const file of accepted) {
           try {
-            await fetchProjectFiles.upload(projectId, file);
-            uploadedCount += 1;
-            lastFilename = file.name;
+            const uploaded = (await fetchProjectFiles.upload(projectId, file)).data;
+            uploadedItems.push(uploaded);
           } catch (error) {
             toast.error(error instanceof Error && error.message ? error.message : "Could not upload document.", {
               description: file.name,
             });
           }
         }
-        if (uploadedCount === 1) {
-          toast.success("Uploaded to Documents", { description: lastFilename });
-        } else if (uploadedCount > 1) {
-          toast.success(`${uploadedCount} documents uploaded to Documents.`);
-        }
-        if (uploadedCount > 0) {
+        if (uploadedItems.length > 0) {
+          const copy = formatDocumentUploadToast(uploadedItems);
+          toast.success(copy.title, copy.description ? { description: copy.description } : undefined);
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) }),
             queryClient.invalidateQueries({ queryKey: projectKeys.fileLists(projectId) }),
@@ -2775,6 +2780,56 @@ export function ExploreStudio({
     />
   );
 
+  const sharedSourcesPickerProps = {
+    projectId,
+    papersEnabled,
+    loadedTableCount,
+    loadedPaperCount: activePaperFileIds.length,
+    sources,
+    sourcesLoading: sourcesQuery.isPending,
+    loadedVersionIds: activeVersionIds,
+    papers,
+    papersLoading: papersQuery.isPending,
+    loadedPaperFileIds: activePaperFileIds,
+    projectDocuments,
+    sourcesError,
+    askError,
+    ingestJobs,
+    canAsk,
+    busyVersionId,
+    busyPaperId,
+    uploadingPaper,
+    busy,
+    onErrorAction: handleErrorAction,
+    onRetryIngest: handleRetryIngest,
+    onDismissIngest: handleDismissIngest,
+    onLoadVersion: handleLoadVersion,
+    onRemoveVersion: handleRemoveVersion,
+    onUploadFile: canUploadFiles ? openFilePicker : undefined,
+    onImportFromConnection: canAsk ? openConnectionImport : undefined,
+    onLoadPaper: handleLoadPaper,
+    onRemovePaper: handleRemovePaper,
+    onSelectAllPapers: handleSelectAllPapers,
+    onUploadPaper: canAsk && papersEnabled ? openPaperFilePicker : undefined,
+    onReindexPaper: handleReindexPaper,
+    onRemovePaperFromIndex: handleRemovePaperFromIndex,
+    onOpenPaper: handleOpenPaperDocument,
+    onConfirmDocumentClassification: canAsk ? handleConfirmDocumentClassification : undefined,
+    onRequestDocumentClassification: canAsk ? handleRequestDocumentClassification : undefined,
+  };
+
+  const renderDesktopSourcesAnchor = !isBelowMd
+    ? (formNode: ReactNode) => (
+        <ExploreSourcesPopover
+          open={sourcesDialogOpen}
+          onOpenChange={setSourcesDialogOpen}
+          {...sharedSourcesPickerProps}
+        >
+          {formNode}
+        </ExploreSourcesPopover>
+      )
+    : undefined;
+
   return (
     <section
       aria-label="Explore datasets"
@@ -3022,7 +3077,8 @@ export function ExploreStudio({
                   askScope={effectiveScope}
                   showScopeSelector={showScopeSelector}
                   onScopeChange={setPreferredScope}
-                  onOpenSources={() => handleOpenSourcesTab()}
+                  onOpenSources={handleToggleSourcesOverlay}
+                  renderSourcesAnchor={renderDesktopSourcesAnchor}
                   onClearContext={() => undefined}
                   onErrorAction={handleErrorAction}
                   onLoadVersion={canAsk ? handleLoadVersion : undefined}
@@ -3146,7 +3202,8 @@ export function ExploreStudio({
                   askScope={effectiveScope}
                   showScopeSelector={showScopeSelector}
                   onScopeChange={setPreferredScope}
-                  onOpenSources={() => handleOpenSourcesTab()}
+                  onOpenSources={handleToggleSourcesOverlay}
+                  renderSourcesAnchor={renderDesktopSourcesAnchor}
                   onClearContext={() => setFollowUpStepId(null)}
                   onErrorAction={handleErrorAction}
                   onLoadVersion={canAsk ? handleLoadVersion : undefined}
@@ -3224,47 +3281,15 @@ export function ExploreStudio({
         />
       )}
 
-      {/* On-demand Sources overlay: centered Dialog on desktop (md+), bottom Sheet on mobile (<md) */}
-      <ExploreSourcesDialog
-        open={sourcesDialogOpen}
-        onOpenChange={setSourcesDialogOpen}
-        isMobile={isBelowMd}
-        projectId={projectId}
-        papersEnabled={papersEnabled}
-        loadedTableCount={loadedTableCount}
-        loadedPaperCount={activePaperFileIds.length}
-        sources={sources}
-        sourcesLoading={sourcesQuery.isPending}
-        loadedVersionIds={activeVersionIds}
-        papers={papers}
-        papersLoading={papersQuery.isPending}
-        loadedPaperFileIds={activePaperFileIds}
-        projectDocuments={projectDocuments}
-        sourcesError={sourcesError}
-        askError={askError}
-        ingestJobs={ingestJobs}
-        canAsk={canAsk}
-        busyVersionId={busyVersionId}
-        busyPaperId={busyPaperId}
-        uploadingPaper={uploadingPaper}
-        busy={busy}
-        onErrorAction={handleErrorAction}
-        onRetryIngest={handleRetryIngest}
-        onDismissIngest={handleDismissIngest}
-        onLoadVersion={handleLoadVersion}
-        onRemoveVersion={handleRemoveVersion}
-        onUploadFile={canUploadFiles ? openFilePicker : undefined}
-        onImportFromConnection={canAsk ? openConnectionImport : undefined}
-        onLoadPaper={handleLoadPaper}
-        onRemovePaper={handleRemovePaper}
-        onSelectAllPapers={handleSelectAllPapers}
-        onUploadPaper={canAsk && papersEnabled ? openPaperFilePicker : undefined}
-        onReindexPaper={handleReindexPaper}
-        onRemovePaperFromIndex={handleRemovePaperFromIndex}
-        onOpenPaper={handleOpenPaperDocument}
-        onConfirmDocumentClassification={canAsk ? handleConfirmDocumentClassification : undefined}
-        onRequestDocumentClassification={canAsk ? handleRequestDocumentClassification : undefined}
-      />
+      {/* Mobile (<md): bottom Sheet for the Sources selector (desktop uses composer-anchored Popover) */}
+      {isBelowMd && (
+        <ExploreSourcesDialog
+          open={sourcesDialogOpen}
+          onOpenChange={setSourcesDialogOpen}
+          isMobile
+          {...sharedSourcesPickerProps}
+        />
+      )}
 
       {/* Below md: full-screen Sheet for the right panel */}
       <Sheet

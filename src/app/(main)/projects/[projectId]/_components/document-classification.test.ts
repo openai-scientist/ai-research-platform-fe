@@ -15,9 +15,11 @@ import {
 import { ExploreChat } from "../explore/_components/explore-chat";
 import { ExploreIngestList } from "../explore/_components/explore-ingest-list";
 import { ExploreSourcePicker } from "../explore/_components/explore-source-picker";
+import { ExploreSourcesPanelBody } from "../explore/_components/explore-sources-dialog";
 import {
   DocumentClassificationBadge,
   DocumentClassificationRow,
+  formatDocumentUploadToast,
   getDocumentClassificationMeta,
 } from "./document-classification-control";
 
@@ -368,5 +370,149 @@ describe("Explore chat avatar removal", () => {
 
     expect(ingestHtml).toContain("Loading wine into this session");
     expect(ingestHtml).not.toContain('data-slot="avatar"');
+  });
+});
+
+describe("truthful document upload toast & composer Sources popover body", () => {
+  it("never claims indexing started or paper uploaded before confirmation", () => {
+    const nonPaperToast = formatDocumentUploadToast([
+      {
+        filename: "qa-quick-upload-nonpaper.txt",
+        classification: makeClassification({
+          status: "suggested",
+          suggestion: "other",
+          confirmed_type: null,
+        }),
+      },
+    ]);
+    expect(nonPaperToast.title).toBe("Uploaded to Documents");
+    expect(nonPaperToast.description).toContain("qa-quick-upload-nonpaper.txt");
+    expect(nonPaperToast.description).toContain("not indexed as paper");
+    expect(`${nonPaperToast.title} ${nonPaperToast.description}`.toLowerCase()).not.toContain("indexing started");
+
+    const queuedToast = formatDocumentUploadToast([
+      {
+        filename: "preprint.pdf",
+        classification: makeClassification({ status: "queued", confirmed_type: null }),
+      },
+    ]);
+    expect(queuedToast.title).toBe("Uploaded to Documents");
+    expect(queuedToast.description).toContain("confirm as paper to index");
+    expect(`${queuedToast.title} ${queuedToast.description}`.toLowerCase()).not.toContain("indexing started");
+
+    const multiToast = formatDocumentUploadToast([
+      { filename: "a.pdf", classification: null },
+      { filename: "b.txt", classification: null },
+    ]);
+    expect(multiToast.title).toBe("2 documents uploaded to Documents.");
+    expect(multiToast.description).toContain("confirm research papers");
+  });
+
+  it("renders compact search, Datasets and Documents tabs, and hides Documents tab when disabled with no documents", () => {
+    const htmlWithDocs = renderToStaticMarkup(
+      createElement(ExploreSourcesPanelBody, {
+        open: true,
+        onClose: () => undefined,
+        scrollClassName: "overflow-y-auto",
+        projectId: "proj-1",
+        papersEnabled: true,
+        loadedTableCount: 1,
+        loadedPaperCount: 0,
+        sources: [
+          {
+            dataset_id: "ds-1",
+            dataset_name: "c05-wine-feature-scaling",
+            version_id: "ver-1",
+            version_label: "raw v1",
+            rows: 178,
+            columns: 14,
+            source_kind: "raw",
+            readable: true,
+            reason: null,
+            sealed_in: [],
+          },
+        ],
+        sourcesLoading: false,
+        loadedVersionIds: ["ver-1"],
+        papers: [],
+        papersLoading: false,
+        loadedPaperFileIds: [],
+        projectDocuments: [],
+        sourcesError: null,
+        askError: null,
+        ingestJobs: [],
+        canAsk: true,
+        busyVersionId: null,
+        busyPaperId: null,
+        uploadingPaper: false,
+        busy: false,
+        onErrorAction: () => undefined,
+        onRetryIngest: () => undefined,
+        onDismissIngest: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onUploadFile: () => undefined,
+        onImportFromConnection: () => undefined,
+        onLoadPaper: () => undefined,
+        onRemovePaper: () => undefined,
+        onSelectAllPapers: () => undefined,
+        onUploadPaper: () => undefined,
+        onReindexPaper: () => undefined,
+        onRemovePaperFromIndex: () => undefined,
+        onOpenPaper: () => undefined,
+      }),
+    );
+
+    expect(htmlWithDocs).toContain("Search datasets and documents…");
+    expect(htmlWithDocs).toContain('role="tab"');
+    expect(htmlWithDocs).toContain("Datasets");
+    expect(htmlWithDocs).toContain("Documents");
+    expect(htmlWithDocs).toContain("1/10");
+    expect(htmlWithDocs).toContain("c05-wine-feature-scaling");
+    expect(htmlWithDocs).toContain("1/10 tables selected");
+    expect(htmlWithDocs).toContain("Done");
+
+    const htmlDatasetsOnly = renderToStaticMarkup(
+      createElement(ExploreSourcesPanelBody, {
+        open: true,
+        onClose: () => undefined,
+        scrollClassName: "overflow-y-auto",
+        projectId: "proj-1",
+        papersEnabled: false,
+        loadedTableCount: 0,
+        loadedPaperCount: 0,
+        sources: [],
+        sourcesLoading: false,
+        loadedVersionIds: [],
+        papers: [],
+        papersLoading: false,
+        loadedPaperFileIds: [],
+        projectDocuments: [],
+        sourcesError: null,
+        askError: null,
+        ingestJobs: [],
+        canAsk: true,
+        busyVersionId: null,
+        busyPaperId: null,
+        uploadingPaper: false,
+        busy: false,
+        onErrorAction: () => undefined,
+        onRetryIngest: () => undefined,
+        onDismissIngest: () => undefined,
+        onLoadVersion: () => undefined,
+        onRemoveVersion: () => undefined,
+        onLoadPaper: () => undefined,
+        onRemovePaper: () => undefined,
+        onSelectAllPapers: () => undefined,
+        onReindexPaper: () => undefined,
+        onRemovePaperFromIndex: () => undefined,
+        onOpenPaper: () => undefined,
+      }),
+    );
+
+    expect(htmlDatasetsOnly).toContain("Search datasets…");
+    expect(htmlDatasetsOnly).not.toContain('role="tab"');
+    expect(htmlDatasetsOnly).not.toContain("Documents");
+    expect(htmlDatasetsOnly).toContain("No sources selected");
   });
 });

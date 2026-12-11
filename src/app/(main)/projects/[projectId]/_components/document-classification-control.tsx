@@ -26,7 +26,73 @@ import {
   type DocumentClassification,
   type DocumentClassificationType,
   isClassificationInProgress,
+  type ProjectFileItem,
 } from "@/lib/api/services/fetch-project-files";
+
+export interface DocumentUploadToastCopy {
+  title: string;
+  description?: string;
+}
+
+/**
+ * Formats a truthful toast after uploading documents into the canonical Documents repository.
+ * Never claims paper indexing started unless the backend explicitly reports confirmed paper status.
+ */
+export function formatDocumentUploadToast(
+  uploaded: readonly Pick<ProjectFileItem, "filename" | "classification">[],
+): DocumentUploadToastCopy {
+  if (uploaded.length === 0) {
+    return { title: "Uploaded to Documents" };
+  }
+  if (uploaded.length > 1) {
+    return {
+      title: `${uploaded.length} documents uploaded to Documents.`,
+      description: "Review document types and confirm research papers to index.",
+    };
+  }
+  const [item] = uploaded;
+  const cls = item.classification;
+  if (cls?.confirmed_type === "paper") {
+    return {
+      title: "Uploaded to Documents",
+      description: `${item.filename} · Confirmed as research paper`,
+    };
+  }
+  if (cls?.confirmed_type === "other") {
+    return {
+      title: "Uploaded to Documents",
+      description: `${item.filename} · Marked as other document`,
+    };
+  }
+  if (cls?.status === "suggested" && cls.suggestion === "paper") {
+    return {
+      title: "Uploaded to Documents",
+      description: `${item.filename} · Suggested as paper — confirm to index`,
+    };
+  }
+  if (cls?.status === "suggested" && cls.suggestion === "other") {
+    return {
+      title: "Uploaded to Documents",
+      description: `${item.filename} · Suggested as other document (not indexed as paper)`,
+    };
+  }
+  if (cls?.status === "uncertain") {
+    return {
+      title: "Uploaded to Documents",
+      description: `${item.filename} · Type unclear — confirm in Documents or Sources`,
+    };
+  }
+  if (cls?.status === "failed") {
+    return {
+      title: "Uploaded to Documents",
+      description: `${item.filename} · Auto-check failed — confirm type manually`,
+    };
+  }
+  return {
+    title: "Uploaded to Documents",
+    description: `${item.filename} · Checking document type — confirm as paper to index`,
+  };
+}
 
 export type DocumentClassificationTone =
   | "confirmed-paper"
@@ -522,11 +588,19 @@ export function DocumentClassificationRow({
       data-document-review-row="true"
       data-doc-classification-status={classification?.status ?? "not_requested"}
       data-doc-confirmed-type={confirmedType ?? "none"}
-      className="-mx-2 flex flex-col gap-1.5 rounded-lg px-2 py-2 transition-colors hover:bg-muted/35"
+      className="flex flex-col gap-1.5 rounded-xl px-2.5 py-2 transition-colors duration-150 hover:bg-muted/45"
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground text-xs" title={filename}>
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span
+          className="grid size-7 shrink-0 place-items-center rounded-lg bg-muted/70 text-muted-foreground"
+          aria-hidden="true"
+        >
+          <FileText className="size-3.5" />
+        </span>
+        <span
+          className="min-w-0 flex-1 truncate font-medium text-[13px] text-foreground leading-tight"
+          title={filename}
+        >
           {filename}
         </span>
         <DocumentClassificationPopover
@@ -541,23 +615,23 @@ export function DocumentClassificationRow({
       </div>
 
       {classification?.rationale && confirmedType === null && (
-        <p className="pl-5.5 text-[11px] text-muted-foreground leading-snug">{classification.rationale}</p>
+        <p className="pl-9.5 text-[11px] text-muted-foreground leading-snug">{classification.rationale}</p>
       )}
 
       {classification?.status === "uncertain" && !classification.rationale && confirmedType === null && (
-        <p className="pl-5.5 text-[11px] text-muted-foreground leading-snug">
+        <p className="pl-9.5 text-[11px] text-muted-foreground leading-snug">
           Could not tell if this is a research paper. Confirm below.
         </p>
       )}
 
       {classification?.status === "failed" && confirmedType === null && (
-        <p className="pl-5.5 text-[11px] text-destructive leading-snug">
+        <p className="pl-9.5 text-[11px] text-destructive leading-snug">
           {classification.error?.trim() || "Automatic check failed. Retry or confirm manually."}
         </p>
       )}
 
       {canWrite && confirmedType === null && (onConfirm ?? onSuggest) && (
-        <div className="flex flex-wrap items-center gap-1.5 pl-5.5">
+        <div className="flex flex-wrap items-center gap-1.5 pl-9.5">
           {onConfirm && (
             <>
               <Button

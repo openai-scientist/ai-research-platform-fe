@@ -1,6 +1,15 @@
 "use client";
 
-import { type FormEvent, type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { cn } from "cn";
 import {
@@ -160,6 +169,7 @@ export function ExploreComposer({
   onScopeChange,
   onPickSuggestion,
   onOpenSources,
+  renderSourcesAnchor,
   onClearContext,
   onErrorAction,
   onLoadVersion,
@@ -212,6 +222,8 @@ export function ExploreComposer({
   onScopeChange?: (scope: ExploreAskScope) => void;
   onPickSuggestion?: (text: string) => void;
   onOpenSources?: () => void;
+  /** Optional desktop wrapper anchoring the Sources Popover immediately above the composer form. */
+  renderSourcesAnchor?: (formNode: ReactNode) => ReactNode;
   onClearContext: () => void;
   onErrorAction: (action: StudioErrorAction) => void;
   onLoadVersion?: (source: ExploreSource) => Promise<void> | void;
@@ -375,6 +387,8 @@ export function ExploreComposer({
   if (reason) placeholder = reason.text;
   else if (blockedByError) placeholder = "Data Formulator is not available right now.";
 
+  const wrapForm = renderSourcesAnchor ?? ((node: ReactNode) => node);
+
   return (
     <div
       className={cn(
@@ -465,50 +479,254 @@ export function ExploreComposer({
         </section>
       )}
 
-      <form
-        onSubmit={submit}
-        className={cn(
-          "flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-[border-color,box-shadow,background-color] focus-within:border-foreground/35 focus-within:ring-2 focus-within:ring-ring/20 dark:border-border/80 dark:focus-within:border-foreground/25 dark:focus-within:ring-0",
-          isFloating ? "shadow-sm" : "shadow-xs",
-          blocked && "border-border/75 bg-muted/40 shadow-none dark:border-border/65 dark:bg-muted/20",
-        )}
-      >
-        {showWorkingStrip && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="explore-collapsible-enter flex items-center justify-between gap-2 border-border/60 border-b bg-muted/30 px-4 py-1.5 text-xs"
-          >
-            <span className="flex items-center gap-2 font-medium text-muted-foreground">
-              <span className="relative flex size-2 shrink-0" aria-hidden="true">
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-60" />
-                <span className="relative inline-flex size-2 rounded-full bg-primary" />
-              </span>
-              <span>{stopping ? "Stopping…" : "Working"}</span>
-            </span>
-            <span className="flex items-center gap-2.5 text-muted-foreground text-xs">
-              {!stopping && (
-                <span className="hidden items-center gap-1 text-[11px] sm:inline-flex">
-                  <kbd className="rounded border border-border/75 bg-background/80 px-1 py-px font-mono text-[10px] text-foreground/80">
-                    Esc
-                  </kbd>
-                  <span>to stop</span>
+      {wrapForm(
+        <form
+          onSubmit={submit}
+          className={cn(
+            "flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-[border-color,box-shadow,background-color] focus-within:border-foreground/35 focus-within:ring-2 focus-within:ring-ring/20 dark:border-border/80 dark:focus-within:border-foreground/25 dark:focus-within:ring-0",
+            isFloating ? "shadow-sm" : "shadow-xs",
+            blocked && "border-border/75 bg-muted/40 shadow-none dark:border-border/65 dark:bg-muted/20",
+          )}
+        >
+          {showWorkingStrip && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="explore-collapsible-enter flex items-center justify-between gap-2 border-border/60 border-b bg-muted/30 px-4 py-1.5 text-xs"
+            >
+              <span className="flex items-center gap-2 font-medium text-muted-foreground">
+                <span className="relative flex size-2 shrink-0" aria-hidden="true">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-60" />
+                  <span className="relative inline-flex size-2 rounded-full bg-primary" />
                 </span>
-              )}
-              <span className="font-mono tabular-nums">{elapsedText}</span>
-            </span>
-          </div>
-        )}
-
-        <div className="flex flex-col gap-2.5 px-4 pt-3 pb-2.5">
-          {hasInlineSourcesBar && (
-            <div data-composer-sources-bar="true" className="flex min-w-0 flex-wrap items-center gap-1.5">
-              {!isEntry && !blocked && hasSelectedStep && (
-                <span className="inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-full border border-primary/25 bg-primary/8 px-2.5 text-foreground text-xs">
-                  <CornerDownRight className="size-3 shrink-0 text-primary" aria-hidden="true" />
-                  <span className="truncate" title={contextLabel}>
-                    Ask about: {contextLabel}
+                <span>{stopping ? "Stopping…" : "Working"}</span>
+              </span>
+              <span className="flex items-center gap-2.5 text-muted-foreground text-xs">
+                {!stopping && (
+                  <span className="hidden items-center gap-1 text-[11px] sm:inline-flex">
+                    <kbd className="rounded border border-border/75 bg-background/80 px-1 py-px font-mono text-[10px] text-foreground/80">
+                      Esc
+                    </kbd>
+                    <span>to stop</span>
                   </span>
+                )}
+                <span className="font-mono tabular-nums">{elapsedText}</span>
+              </span>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2.5 px-4 pt-3 pb-2.5">
+            {hasInlineSourcesBar && (
+              <div data-composer-sources-bar="true" className="flex min-w-0 flex-wrap items-center gap-1.5">
+                {!isEntry && !blocked && hasSelectedStep && (
+                  <span className="inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-full border border-primary/25 bg-primary/8 px-2.5 text-foreground text-xs">
+                    <CornerDownRight className="size-3 shrink-0 text-primary" aria-hidden="true" />
+                    <span className="truncate" title={contextLabel}>
+                      Ask about: {contextLabel}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="New question on the whole table"
+                      title="New question on the whole table"
+                      onClick={onClearContext}
+                      className={cn(
+                        "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground",
+                        FOCUS,
+                      )}
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                )}
+
+                {visibleInlineChips.map((chip) => {
+                  if (chip.kind === "dataset") {
+                    const { versionId, source } = chip.entry;
+                    if (!source) {
+                      return (
+                        <button
+                          key={chip.key}
+                          type="button"
+                          disabled={sourcesTriggerDisabled}
+                          data-composer-source-chip="true"
+                          aria-haspopup="dialog"
+                          aria-expanded={sourcesOpen}
+                          onClick={onOpenSources}
+                          className={cn(
+                            "inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-destructive/35 bg-destructive/10 px-2.5 text-destructive text-xs transition-colors hover:bg-destructive/15 disabled:pointer-events-none disabled:opacity-60",
+                            FOCUS,
+                          )}
+                        >
+                          <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                          <span className="max-w-40 truncate font-mono text-[11px]">Missing ({versionId})</span>
+                        </button>
+                      );
+                    }
+
+                    const isPackage = isPackageExploreSource(source);
+                    const sealInfo = getSourceSealInfo(source);
+                    const unavailable = !isSourceSelectable(source);
+                    const showRemove = canAsk && !running && Boolean(onRemoveVersion);
+
+                    return (
+                      <div
+                        key={chip.key}
+                        className={cn(
+                          "inline-flex h-6 max-w-full items-center gap-0.5 rounded-full border text-xs transition-colors",
+                          showRemove ? "pr-1 pl-2" : "px-2",
+                          unavailable
+                            ? "border-destructive/40 bg-destructive/8 text-destructive hover:border-destructive/55"
+                            : "border-border bg-secondary/85 text-foreground hover:border-foreground/25 hover:bg-secondary dark:border-border/65 dark:bg-muted/45 dark:text-foreground/90 dark:hover:border-border dark:hover:bg-muted/70",
+                        )}
+                      >
+                        <button
+                          type="button"
+                          disabled={sourcesTriggerDisabled}
+                          data-composer-source-chip="true"
+                          aria-haspopup="dialog"
+                          aria-expanded={sourcesOpen}
+                          title={`${isPackage ? "Dataset package" : "Dataset"} · ${source.dataset_name}`}
+                          onClick={onOpenSources}
+                          className={cn(
+                            "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full text-left disabled:pointer-events-none disabled:opacity-60",
+                            FOCUS,
+                          )}
+                        >
+                          {isPackage ? (
+                            <Package className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          ) : (
+                            <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                          )}
+                          <span className="max-w-44 truncate font-medium">{source.dataset_name}</span>
+                          {sealInfo.kind !== "unsealed" && (
+                            <Lock className="size-2.5 shrink-0 text-muted-foreground" aria-label={sealInfo.badge} />
+                          )}
+                        </button>
+
+                        {showRemove && onRemoveVersion && (
+                          <button
+                            type="button"
+                            disabled={pickerBusy}
+                            aria-label={`Remove ${source.dataset_name} from session`}
+                            onClick={() => void onRemoveVersion(source)}
+                            className={cn(
+                              "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50",
+                              FOCUS,
+                            )}
+                          >
+                            <X className="size-2.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  const { paper } = chip;
+                  const title = getPaperDisplayTitle(paper);
+                  const notReady = !isPaperSelectable(paper);
+                  const showRemove = canAsk && !running && Boolean(onRemovePaper);
+
+                  return (
+                    <div
+                      key={chip.key}
+                      className={cn(
+                        "inline-flex h-6 max-w-full items-center gap-0.5 rounded-full border text-xs transition-colors",
+                        showRemove ? "pr-1 pl-2" : "px-2",
+                        notReady
+                          ? "border-border bg-secondary/55 text-muted-foreground hover:border-foreground/25 dark:border-border/60 dark:bg-muted/30"
+                          : "border-border bg-secondary/85 text-foreground hover:border-foreground/25 hover:bg-secondary dark:border-border/65 dark:bg-muted/45 dark:text-foreground/90 dark:hover:border-border dark:hover:bg-muted/70",
+                      )}
+                    >
+                      <button
+                        type="button"
+                        disabled={sourcesTriggerDisabled}
+                        data-composer-source-chip="true"
+                        aria-haspopup="dialog"
+                        aria-expanded={sourcesOpen}
+                        title={`Manage sources · ${title}`}
+                        onClick={onOpenSources}
+                        className={cn(
+                          "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full text-left disabled:pointer-events-none disabled:opacity-60",
+                          FOCUS,
+                        )}
+                      >
+                        <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <span className="max-w-44 truncate font-medium">{title}</span>
+                        {notReady && (
+                          <span className="shrink-0 font-mono text-[10px] text-muted-foreground capitalize">
+                            {paper.status}
+                          </span>
+                        )}
+                      </button>
+
+                      {showRemove && onRemovePaper && (
+                        <button
+                          type="button"
+                          disabled={pickerBusy}
+                          aria-label={`Remove ${title} from session`}
+                          onClick={() => void onRemovePaper(paper)}
+                          className={cn(
+                            "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50",
+                            FOCUS,
+                          )}
+                        >
+                          <X className="size-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {!running && (
+                  <button
+                    type="button"
+                    disabled={sourcesTriggerDisabled}
+                    data-composer-sources-trigger="true"
+                    aria-haspopup="dialog"
+                    aria-expanded={sourcesOpen}
+                    aria-label="Manage sources"
+                    onClick={onOpenSources}
+                    className={cn(
+                      "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-border/90 border-dashed bg-background px-2 font-normal text-foreground/75 text-xs transition-[background-color,border-color,color,transform] duration-150 hover:border-foreground/35 hover:bg-secondary/75 hover:text-foreground active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 motion-reduce:transform-none dark:border-border/70 dark:bg-transparent dark:text-muted-foreground dark:hover:border-border dark:hover:bg-muted/55 dark:hover:text-foreground",
+                      FOCUS,
+                    )}
+                  >
+                    {overflowInlineSourceCount > 0 ? (
+                      <>
+                        <Database className="size-3 shrink-0" aria-hidden="true" />
+                        <span className="tabular-nums">+{overflowInlineSourceCount} · Sources</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="size-3 shrink-0" aria-hidden="true" />
+                        <span>Sources</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!hasInlineSourcesBar && !isEntry && !blocked && (
+              <span
+                className={cn(
+                  "inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs",
+                  hasSelectedStep
+                    ? "border-primary/25 bg-primary/8 text-foreground"
+                    : "border-border/60 bg-muted/45 text-muted-foreground",
+                )}
+              >
+                {hasSelectedStep && <CornerDownRight className="size-3 shrink-0 text-primary" aria-hidden="true" />}
+                {!hasSelectedStep && isPaperScope && (
+                  <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                )}
+                {!hasSelectedStep && !isPaperScope && (
+                  <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                )}
+                <span className="truncate" title={contextLabel}>
+                  {hasSelectedStep ? `Ask about: ${contextLabel}` : contextLabel}
+                </span>
+                {hasSelectedStep && (
                   <button
                     type="button"
                     aria-label="New question on the whole table"
@@ -521,540 +739,341 @@ export function ExploreComposer({
                   >
                     <X className="size-3" />
                   </button>
-                </span>
-              )}
-
-              {visibleInlineChips.map((chip) => {
-                if (chip.kind === "dataset") {
-                  const { versionId, source } = chip.entry;
-                  if (!source) {
-                    return (
-                      <button
-                        key={chip.key}
-                        type="button"
-                        disabled={sourcesTriggerDisabled}
-                        aria-haspopup="dialog"
-                        aria-expanded={sourcesOpen}
-                        onClick={onOpenSources}
-                        className={cn(
-                          "inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-destructive/35 bg-destructive/10 px-2.5 text-destructive text-xs transition-colors hover:bg-destructive/15 disabled:pointer-events-none disabled:opacity-60",
-                          FOCUS,
-                        )}
-                      >
-                        <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                        <span className="max-w-40 truncate font-mono text-[11px]">Missing ({versionId})</span>
-                      </button>
-                    );
-                  }
-
-                  const isPackage = isPackageExploreSource(source);
-                  const sealInfo = getSourceSealInfo(source);
-                  const unavailable = !isSourceSelectable(source);
-                  const showRemove = canAsk && !running && Boolean(onRemoveVersion);
-
-                  return (
-                    <div
-                      key={chip.key}
-                      className={cn(
-                        "inline-flex h-6 max-w-full items-center gap-0.5 rounded-full border text-xs transition-colors",
-                        showRemove ? "pr-1 pl-2" : "px-2",
-                        unavailable
-                          ? "border-destructive/40 bg-destructive/8 text-destructive hover:border-destructive/55"
-                          : "border-border bg-secondary/85 text-foreground hover:border-foreground/25 hover:bg-secondary dark:border-border/65 dark:bg-muted/45 dark:text-foreground/90 dark:hover:border-border dark:hover:bg-muted/70",
-                      )}
-                    >
-                      <button
-                        type="button"
-                        disabled={sourcesTriggerDisabled}
-                        aria-haspopup="dialog"
-                        aria-expanded={sourcesOpen}
-                        title={`${isPackage ? "Dataset package" : "Dataset"} · ${source.dataset_name}`}
-                        onClick={onOpenSources}
-                        className={cn(
-                          "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full text-left disabled:pointer-events-none disabled:opacity-60",
-                          FOCUS,
-                        )}
-                      >
-                        {isPackage ? (
-                          <Package className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                        ) : (
-                          <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                        )}
-                        <span className="max-w-44 truncate font-medium">{source.dataset_name}</span>
-                        {sealInfo.kind !== "unsealed" && (
-                          <Lock className="size-2.5 shrink-0 text-muted-foreground" aria-label={sealInfo.badge} />
-                        )}
-                      </button>
-
-                      {showRemove && onRemoveVersion && (
-                        <button
-                          type="button"
-                          disabled={pickerBusy}
-                          aria-label={`Remove ${source.dataset_name} from session`}
-                          onClick={() => void onRemoveVersion(source)}
-                          className={cn(
-                            "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50",
-                            FOCUS,
-                          )}
-                        >
-                          <X className="size-2.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                }
-
-                const { paper } = chip;
-                const title = getPaperDisplayTitle(paper);
-                const notReady = !isPaperSelectable(paper);
-                const showRemove = canAsk && !running && Boolean(onRemovePaper);
-
-                return (
-                  <div
-                    key={chip.key}
-                    className={cn(
-                      "inline-flex h-6 max-w-full items-center gap-0.5 rounded-full border text-xs transition-colors",
-                      showRemove ? "pr-1 pl-2" : "px-2",
-                      notReady
-                        ? "border-border bg-secondary/55 text-muted-foreground hover:border-foreground/25 dark:border-border/60 dark:bg-muted/30"
-                        : "border-border bg-secondary/85 text-foreground hover:border-foreground/25 hover:bg-secondary dark:border-border/65 dark:bg-muted/45 dark:text-foreground/90 dark:hover:border-border dark:hover:bg-muted/70",
-                    )}
-                  >
-                    <button
-                      type="button"
-                      disabled={sourcesTriggerDisabled}
-                      aria-haspopup="dialog"
-                      aria-expanded={sourcesOpen}
-                      title={`Manage sources · ${title}`}
-                      onClick={onOpenSources}
-                      className={cn(
-                        "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full text-left disabled:pointer-events-none disabled:opacity-60",
-                        FOCUS,
-                      )}
-                    >
-                      <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <span className="max-w-44 truncate font-medium">{title}</span>
-                      {notReady && (
-                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground capitalize">
-                          {paper.status}
-                        </span>
-                      )}
-                    </button>
-
-                    {showRemove && onRemovePaper && (
-                      <button
-                        type="button"
-                        disabled={pickerBusy}
-                        aria-label={`Remove ${title} from session`}
-                        onClick={() => void onRemovePaper(paper)}
-                        className={cn(
-                          "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50",
-                          FOCUS,
-                        )}
-                      >
-                        <X className="size-2.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-
-              {!running && (
-                <button
-                  type="button"
-                  disabled={sourcesTriggerDisabled}
-                  data-composer-sources-trigger="true"
-                  aria-haspopup="dialog"
-                  aria-expanded={sourcesOpen}
-                  aria-label="Manage sources"
-                  onClick={onOpenSources}
-                  className={cn(
-                    "inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-border/90 border-dashed bg-background px-2 font-normal text-foreground/75 text-xs transition-[background-color,border-color,color,transform] duration-150 hover:border-foreground/35 hover:bg-secondary/75 hover:text-foreground active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 motion-reduce:transform-none dark:border-border/70 dark:bg-transparent dark:text-muted-foreground dark:hover:border-border dark:hover:bg-muted/55 dark:hover:text-foreground",
-                    FOCUS,
-                  )}
-                >
-                  {overflowInlineSourceCount > 0 ? (
-                    <>
-                      <Database className="size-3 shrink-0" aria-hidden="true" />
-                      <span className="tabular-nums">+{overflowInlineSourceCount} · Sources</span>
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="size-3 shrink-0" aria-hidden="true" />
-                      <span>Sources</span>
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
-          )}
-
-          {!hasInlineSourcesBar && !isEntry && !blocked && (
-            <span
-              className={cn(
-                "inline-flex h-6 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs",
-                hasSelectedStep
-                  ? "border-primary/25 bg-primary/8 text-foreground"
-                  : "border-border/60 bg-muted/45 text-muted-foreground",
-              )}
-            >
-              {hasSelectedStep && <CornerDownRight className="size-3 shrink-0 text-primary" aria-hidden="true" />}
-              {!hasSelectedStep && isPaperScope && (
-                <FileText className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-              )}
-              {!hasSelectedStep && !isPaperScope && (
-                <Table2 className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-              )}
-              <span className="truncate" title={contextLabel}>
-                {hasSelectedStep ? `Ask about: ${contextLabel}` : contextLabel}
+                )}
               </span>
-              {hasSelectedStep && (
-                <button
-                  type="button"
-                  aria-label="New question on the whole table"
-                  title="New question on the whole table"
-                  onClick={onClearContext}
-                  className={cn(
-                    "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground",
-                    FOCUS,
-                  )}
-                >
-                  <X className="size-3" />
-                </button>
-              )}
-            </span>
-          )}
+            )}
 
-          <label className="block">
-            <span className="sr-only">Question</span>
-            <textarea
-              ref={inputRef}
-              rows={1}
-              value={draft}
-              maxLength={4000}
-              disabled={inputDisabled}
-              placeholder={placeholder}
-              onChange={(event) => {
-                setDraft(event.target.value);
-                if (dismissedForDraft !== null) setDismissedForDraft(null);
-              }}
-              onKeyDown={onKeyDown}
-              className="block max-h-35 min-h-7 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-75"
-            />
-          </label>
+            <label className="block">
+              <span className="sr-only">Question</span>
+              <textarea
+                ref={inputRef}
+                rows={1}
+                value={draft}
+                maxLength={4000}
+                disabled={inputDisabled}
+                placeholder={placeholder}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  if (dismissedForDraft !== null) setDismissedForDraft(null);
+                }}
+                onKeyDown={onKeyDown}
+                className="block max-h-35 min-h-7 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-75"
+              />
+            </label>
 
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
-              {!running && hasPickerActions && onLoadVersion && onRemoveVersion && (
-                <>
-                  {canAsk && (onUploadFile || onUploadPaper || onImportFromConnection) ? (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={papersEnabled ? "Add sources" : "Add data"}
-                          title={papersEnabled ? "Add sources" : "Add data"}
-                          disabled={attachDisabled}
-                          className="size-7 shrink-0 rounded-lg text-foreground/70 hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
-                        >
-                          <Paperclip />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent side="top" align="start" className="min-w-56">
-                        <DropdownMenuGroup>
-                          {onUploadFile && (
-                            <DropdownMenuItem onSelect={onUploadFile}>
-                              <Upload />
-                              {onUploadPaper ? "Upload a dataset" : "Upload a file"}
-                            </DropdownMenuItem>
-                          )}
-                          {onUploadPaper && (
-                            <DropdownMenuItem onSelect={onUploadPaper}>
-                              <FileText />
-                              Upload a document
-                            </DropdownMenuItem>
-                          )}
-                          {onImportFromConnection && (
-                            <DropdownMenuItem onSelect={onImportFromConnection}>
-                              <Plug />
-                              Import from a connection
-                            </DropdownMenuItem>
-                          )}
-                        </DropdownMenuGroup>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuGroup>
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              if (onOpenSources) onOpenSources();
-                              else setPickerOpen(true);
-                            }}
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
+                {!running && hasPickerActions && onLoadVersion && onRemoveVersion && (
+                  <>
+                    {canAsk && (onUploadFile || onUploadPaper || onImportFromConnection) ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={papersEnabled ? "Add sources" : "Add data"}
+                            title={papersEnabled ? "Add sources" : "Add data"}
+                            disabled={attachDisabled}
+                            className="size-7 shrink-0 rounded-lg text-foreground/70 hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
                           >
-                            <Database />
-                            {papersEnabled ? "Choose from project sources" : "Choose from project datasets"}
-                          </DropdownMenuItem>
-                        </DropdownMenuGroup>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label="Attach datasets"
-                      title="Attach datasets"
-                      disabled={attachDisabled}
-                      onClick={() => {
-                        if (onOpenSources) onOpenSources();
-                        else setPickerOpen(true);
-                      }}
-                      className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
-                    >
-                      <Paperclip />
-                    </Button>
-                  )}
-
-                  {onOpenSources ? (
-                    !hasInlineSourcesBar && (
+                            <Paperclip />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent side="top" align="start" className="min-w-56">
+                          <DropdownMenuGroup>
+                            {onUploadFile && (
+                              <DropdownMenuItem onSelect={onUploadFile}>
+                                <Upload />
+                                {onUploadPaper ? "Upload a dataset" : "Upload a file"}
+                              </DropdownMenuItem>
+                            )}
+                            {onUploadPaper && (
+                              <DropdownMenuItem onSelect={onUploadPaper}>
+                                <FileText />
+                                Upload a document
+                              </DropdownMenuItem>
+                            )}
+                            {onImportFromConnection && (
+                              <DropdownMenuItem onSelect={onImportFromConnection}>
+                                <Plug />
+                                Import from a connection
+                              </DropdownMenuItem>
+                            )}
+                          </DropdownMenuGroup>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuGroup>
+                            <DropdownMenuItem
+                              onSelect={() => {
+                                if (onOpenSources) onOpenSources();
+                                else setPickerOpen(true);
+                              }}
+                            >
+                              <Database />
+                              {papersEnabled ? "Choose from project sources" : "Choose from project datasets"}
+                            </DropdownMenuItem>
+                          </DropdownMenuGroup>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : (
                       <Button
                         type="button"
-                        size="xs"
+                        size="icon-sm"
                         variant="ghost"
-                        disabled={sourcesTriggerDisabled}
-                        data-composer-sources-trigger="true"
-                        aria-haspopup="dialog"
-                        aria-expanded={sourcesOpen}
-                        onClick={onOpenSources}
-                        className={cn(
-                          "h-7 gap-1.5 whitespace-nowrap rounded-lg px-2.5 font-normal text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] motion-reduce:transform-none",
-                          tableCount === 0 && loadedPaperCount === 0
-                            ? "border border-border/70 bg-muted/35 text-foreground/85 hover:border-border hover:bg-muted/65 hover:text-foreground"
-                            : "bg-muted/45 text-foreground/90 hover:bg-muted/75 hover:text-foreground",
-                        )}
+                        aria-label="Attach datasets"
+                        title="Attach datasets"
+                        disabled={attachDisabled}
+                        onClick={() => {
+                          if (onOpenSources) onOpenSources();
+                          else setPickerOpen(true);
+                        }}
+                        className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
                       >
-                        <Database data-icon="inline-start" />
-                        <span className="tabular-nums">{sourcesCountLabel}</span>
+                        <Paperclip />
                       </Button>
-                    )
-                  ) : (
-                    <Popover open={isPickerOpen} onOpenChange={setPickerOpen}>
-                      <PopoverTrigger asChild>
+                    )}
+
+                    {onOpenSources ? (
+                      !hasInlineSourcesBar && (
                         <Button
                           type="button"
                           size="xs"
                           variant="ghost"
-                          disabled={attachDisabled}
-                          className="h-7 gap-1.5 whitespace-nowrap rounded-lg px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
+                          disabled={sourcesTriggerDisabled}
+                          data-composer-sources-trigger="true"
+                          aria-haspopup="dialog"
+                          aria-expanded={sourcesOpen}
+                          onClick={onOpenSources}
+                          className={cn(
+                            "h-7 gap-1.5 whitespace-nowrap rounded-lg px-2.5 font-normal text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] motion-reduce:transform-none",
+                            tableCount === 0 && loadedPaperCount === 0
+                              ? "border border-border/70 bg-muted/35 text-foreground/85 hover:border-border hover:bg-muted/65 hover:text-foreground"
+                              : "bg-muted/45 text-foreground/90 hover:bg-muted/75 hover:text-foreground",
+                          )}
                         >
                           <Database data-icon="inline-start" />
                           <span className="tabular-nums">{sourcesCountLabel}</span>
                         </Button>
-                      </PopoverTrigger>
-                      <PopoverContent side="top" align="start" className="w-[min(28rem,calc(100vw-2rem))] p-3">
-                        <div className="mb-1 flex items-center justify-between gap-2">
-                          <span className="font-medium text-foreground text-xs">Project datasets</span>
-                          <button
+                      )
+                    ) : (
+                      <Popover open={isPickerOpen} onOpenChange={setPickerOpen}>
+                        <PopoverTrigger asChild>
+                          <Button
                             type="button"
-                            aria-label="Close dataset picker"
-                            onClick={() => setPickerOpen(false)}
-                            className={cn(
-                              "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-                              FOCUS,
-                            )}
+                            size="xs"
+                            variant="ghost"
+                            disabled={attachDisabled}
+                            className="h-7 gap-1.5 whitespace-nowrap rounded-lg px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
                           >
-                            <X className="size-3" />
-                          </button>
-                        </div>
-                        <ExploreTablePickerList
-                          projectId={projectId}
-                          sources={sources}
-                          loading={sourcesLoading}
-                          loadedVersionIds={loadedVersionIds}
-                          canAsk={canAsk}
-                          busyVersionId={busyVersionId}
-                          busy={pickerBusy}
-                          compact
-                          searchable
-                          maxHeightClass="max-h-72"
-                          columnsByVersion={columnsByVersion}
-                          onLoadVersion={onLoadVersion}
-                          onRemoveVersion={onRemoveVersion}
-                          onUploadFile={
-                            onUploadFile
-                              ? () => {
-                                  setPickerOpen(false);
-                                  onUploadFile();
-                                }
-                              : undefined
-                          }
-                          onImportFromConnection={
-                            onImportFromConnection
-                              ? () => {
-                                  setPickerOpen(false);
-                                  onImportFromConnection();
-                                }
-                              : undefined
-                          }
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  )}
-                </>
-              )}
-
-              {!running && !hasPickerActions && !hasInlineSourcesBar && onOpenSources && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  disabled={sourcesTriggerDisabled}
-                  data-composer-sources-trigger="true"
-                  aria-haspopup="dialog"
-                  aria-expanded={sourcesOpen}
-                  onClick={onOpenSources}
-                  className="h-7 gap-1.5 whitespace-nowrap rounded-lg border border-border/70 bg-muted/35 px-2.5 font-normal text-foreground/85 text-xs transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:bg-muted/65 hover:text-foreground active:scale-[0.98] motion-reduce:transform-none"
-                >
-                  <Database data-icon="inline-start" />
-                  <span className="tabular-nums">{sourcesCountLabel}</span>
-                </Button>
-              )}
-
-              {!running && !hasPickerActions && !onOpenSources && !blocked && (
-                <span className="min-w-0 truncate text-[11px] text-muted-foreground">
-                  {selectedStepNumber
-                    ? `Follow-up on ${selectedStepNumber}`
-                    : "Exploratory answers · outside every workflow"}
-                </span>
-              )}
-
-              {!running && !blocked && showScopeSelector && onScopeChange && (
-                <div className="flex shrink-0 items-center gap-1.5" data-scope-routing-control="true">
-                  <ToggleGroup
-                    type="single"
-                    size="sm"
-                    spacing={0}
-                    value={askScope}
-                    onValueChange={(value) => {
-                      if (value === "auto" || value === "data" || value === "papers") {
-                        onScopeChange(value);
-                      }
-                    }}
-                    aria-label="Answer source scope"
-                    className="h-7 rounded-lg bg-secondary/90 p-0.5 ring-1 ring-border/70 dark:bg-muted/55 dark:ring-0"
-                  >
-                    <ToggleGroupItem
-                      value="auto"
-                      disabled={blocked}
-                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-border/60 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:ring-0"
-                    >
-                      Auto
-                    </ToggleGroupItem>
-                    <ToggleGroupItem
-                      value="data"
-                      disabled={blocked}
-                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-border/60 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:ring-0"
-                    >
-                      Data
-                    </ToggleGroupItem>
-                    <ToggleGroupItem
-                      value="papers"
-                      disabled={blocked}
-                      className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-border/60 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:ring-0"
-                    >
-                      Papers
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                </div>
-              )}
-
-              {showModeToggle && onModeChange && (
-                <fieldset
-                  aria-label="Response mode"
-                  className="m-0 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg border-0 bg-secondary/90 p-0.5 ring-1 ring-border/70 dark:bg-muted/55 dark:ring-0"
-                >
-                  <button
-                    type="button"
-                    disabled={blocked}
-                    aria-pressed={effectiveMode === "answer"}
-                    onClick={() => onModeChange("answer")}
-                    className={cn(
-                      "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                      FOCUS,
-                      effectiveMode === "answer"
-                        ? "bg-card text-foreground shadow-xs ring-1 ring-border/60 dark:bg-background dark:ring-0"
-                        : "text-foreground/70 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
+                            <Database data-icon="inline-start" />
+                            <span className="tabular-nums">{sourcesCountLabel}</span>
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent side="top" align="start" className="w-[min(28rem,calc(100vw-2rem))] p-3">
+                          <div className="mb-1 flex items-center justify-between gap-2">
+                            <span className="font-medium text-foreground text-xs">Project datasets</span>
+                            <button
+                              type="button"
+                              aria-label="Close dataset picker"
+                              onClick={() => setPickerOpen(false)}
+                              className={cn(
+                                "inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                                FOCUS,
+                              )}
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </div>
+                          <ExploreTablePickerList
+                            projectId={projectId}
+                            sources={sources}
+                            loading={sourcesLoading}
+                            loadedVersionIds={loadedVersionIds}
+                            canAsk={canAsk}
+                            busyVersionId={busyVersionId}
+                            busy={pickerBusy}
+                            compact
+                            searchable
+                            maxHeightClass="max-h-72"
+                            columnsByVersion={columnsByVersion}
+                            onLoadVersion={onLoadVersion}
+                            onRemoveVersion={onRemoveVersion}
+                            onUploadFile={
+                              onUploadFile
+                                ? () => {
+                                    setPickerOpen(false);
+                                    onUploadFile();
+                                  }
+                                : undefined
+                            }
+                            onImportFromConnection={
+                              onImportFromConnection
+                                ? () => {
+                                    setPickerOpen(false);
+                                    onImportFromConnection();
+                                  }
+                                : undefined
+                            }
+                          />
+                        </PopoverContent>
+                      </Popover>
                     )}
-                  >
-                    <MessageSquare className="size-3 shrink-0" aria-hidden="true" />
-                    <span>Answer</span>
-                  </button>
-                  <button
+                  </>
+                )}
+
+                {!running && !hasPickerActions && !hasInlineSourcesBar && onOpenSources && (
+                  <Button
                     type="button"
-                    disabled={blocked}
-                    aria-pressed={effectiveMode === "report"}
-                    onClick={() => onModeChange("report")}
-                    className={cn(
-                      "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                      FOCUS,
-                      effectiveMode === "report"
-                        ? "bg-card text-foreground shadow-xs ring-1 ring-border/60 dark:bg-background dark:ring-0"
-                        : "text-foreground/70 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
-                    )}
+                    size="xs"
+                    variant="ghost"
+                    disabled={sourcesTriggerDisabled}
+                    data-composer-sources-trigger="true"
+                    aria-haspopup="dialog"
+                    aria-expanded={sourcesOpen}
+                    onClick={onOpenSources}
+                    className="h-7 gap-1.5 whitespace-nowrap rounded-lg border border-border/70 bg-muted/35 px-2.5 font-normal text-foreground/85 text-xs transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:bg-muted/65 hover:text-foreground active:scale-[0.98] motion-reduce:transform-none"
                   >
-                    <FileText className="size-3 shrink-0" aria-hidden="true" />
-                    <span>Report</span>
-                  </button>
-                </fieldset>
-              )}
-            </div>
+                    <Database data-icon="inline-start" />
+                    <span className="tabular-nums">{sourcesCountLabel}</span>
+                  </Button>
+                )}
 
-            <div className="flex shrink-0 items-center gap-1">
-              {onIdeaClick && !running && !blocked && (
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant={ideaActive ? "secondary" : "ghost"}
-                  aria-label="Prompt ideas"
-                  title="Prompt ideas"
-                  aria-pressed={ideaActive}
-                  disabled={blocked}
-                  onClick={onIdeaClick}
-                  className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
-                >
-                  <Lightbulb />
-                </Button>
-              )}
+                {!running && !hasPickerActions && !onOpenSources && !blocked && (
+                  <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+                    {selectedStepNumber
+                      ? `Follow-up on ${selectedStepNumber}`
+                      : "Exploratory answers · outside every workflow"}
+                  </span>
+                )}
 
-              {running ? (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="default"
-                  aria-label={stopping ? "Stopping" : "Stop"}
-                  title={stopping ? "Stopping…" : "Stop (Esc)"}
-                  disabled={stopping}
-                  onClick={onStop}
-                  className="h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full px-3 font-medium text-xs transition-[background-color,transform] duration-150 active:scale-[0.97] motion-reduce:transform-none"
-                >
-                  <Square className="size-2.5 fill-current" aria-hidden="true" />
-                  <span>{stopping ? "Stopping…" : "Stop"}</span>
-                </Button>
-              ) : (
-                <Button
-                  type="submit"
-                  size="icon-sm"
-                  aria-label={effectiveMode === "report" ? "Generate report" : "Ask"}
-                  disabled={sendDisabled}
-                  className="size-8 shrink-0 rounded-full transition-[background-color,transform] duration-150 active:scale-[0.96] motion-reduce:transform-none"
-                >
-                  <ArrowUp className="size-4" />
-                </Button>
-              )}
+                {!running && !blocked && showScopeSelector && onScopeChange && (
+                  <div className="flex shrink-0 items-center gap-1.5" data-scope-routing-control="true">
+                    <ToggleGroup
+                      type="single"
+                      size="sm"
+                      spacing={0}
+                      value={askScope}
+                      onValueChange={(value) => {
+                        if (value === "auto" || value === "data" || value === "papers") {
+                          onScopeChange(value);
+                        }
+                      }}
+                      aria-label="Answer source scope"
+                      className="h-7 rounded-lg bg-secondary/90 p-0.5 ring-1 ring-border/70 dark:bg-muted/55 dark:ring-0"
+                    >
+                      <ToggleGroupItem
+                        value="auto"
+                        disabled={blocked}
+                        className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-border/60 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:ring-0"
+                      >
+                        Auto
+                      </ToggleGroupItem>
+                      <ToggleGroupItem
+                        value="data"
+                        disabled={blocked}
+                        className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-border/60 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:ring-0"
+                      >
+                        Data
+                      </ToggleGroupItem>
+                      <ToggleGroupItem
+                        value="papers"
+                        disabled={blocked}
+                        className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-border/60 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:ring-0"
+                      >
+                        Papers
+                      </ToggleGroupItem>
+                    </ToggleGroup>
+                  </div>
+                )}
+
+                {showModeToggle && onModeChange && (
+                  <fieldset
+                    aria-label="Response mode"
+                    className="m-0 inline-flex h-7 shrink-0 items-center gap-0.5 rounded-lg border-0 bg-secondary/90 p-0.5 ring-1 ring-border/70 dark:bg-muted/55 dark:ring-0"
+                  >
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      aria-pressed={effectiveMode === "answer"}
+                      onClick={() => onModeChange("answer")}
+                      className={cn(
+                        "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                        FOCUS,
+                        effectiveMode === "answer"
+                          ? "bg-card text-foreground shadow-xs ring-1 ring-border/60 dark:bg-background dark:ring-0"
+                          : "text-foreground/70 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
+                      )}
+                    >
+                      <MessageSquare className="size-3 shrink-0" aria-hidden="true" />
+                      <span>Answer</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      aria-pressed={effectiveMode === "report"}
+                      onClick={() => onModeChange("report")}
+                      className={cn(
+                        "inline-flex h-6 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                        FOCUS,
+                        effectiveMode === "report"
+                          ? "bg-card text-foreground shadow-xs ring-1 ring-border/60 dark:bg-background dark:ring-0"
+                          : "text-foreground/70 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground",
+                      )}
+                    >
+                      <FileText className="size-3 shrink-0" aria-hidden="true" />
+                      <span>Report</span>
+                    </button>
+                  </fieldset>
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {onIdeaClick && !running && !blocked && (
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant={ideaActive ? "secondary" : "ghost"}
+                    aria-label="Prompt ideas"
+                    title="Prompt ideas"
+                    aria-pressed={ideaActive}
+                    disabled={blocked}
+                    onClick={onIdeaClick}
+                    className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+                  >
+                    <Lightbulb />
+                  </Button>
+                )}
+
+                {running ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="default"
+                    aria-label={stopping ? "Stopping" : "Stop"}
+                    title={stopping ? "Stopping…" : "Stop (Esc)"}
+                    disabled={stopping}
+                    onClick={onStop}
+                    className="h-8 shrink-0 gap-1.5 whitespace-nowrap rounded-full px-3 font-medium text-xs transition-[background-color,transform] duration-150 active:scale-[0.97] motion-reduce:transform-none"
+                  >
+                    <Square className="size-2.5 fill-current" aria-hidden="true" />
+                    <span>{stopping ? "Stopping…" : "Stop"}</span>
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    size="icon-sm"
+                    aria-label={effectiveMode === "report" ? "Generate report" : "Ask"}
+                    disabled={sendDisabled}
+                    className="size-8 shrink-0 rounded-full transition-[background-color,transform] duration-150 active:scale-[0.96] motion-reduce:transform-none"
+                  >
+                    <ArrowUp className="size-4" />
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      </form>
+        </form>,
+      )}
     </div>
   );
 }
