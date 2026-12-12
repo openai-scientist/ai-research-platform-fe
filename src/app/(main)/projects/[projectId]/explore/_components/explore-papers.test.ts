@@ -25,6 +25,7 @@ import {
   getCitationBboxes,
   getCitationPositionedBboxes,
   getPaperAnswerPayload,
+  getPaperDisplayTitle,
   getPaperStatusMeta,
   getStepAnsweredFrom,
   hasInProgressPapers,
@@ -87,6 +88,11 @@ function makePaperStep(overrides: Partial<ExploreStep> = {}): ExploreStep {
 }
 
 describe("explore-papers scope inference and availability", () => {
+  it("honors the server display name including a cleared-title filename fallback", () => {
+    expect(getPaperDisplayTitle(makePaper({ display_name: "User title" }))).toBe("User title");
+    expect(getPaperDisplayTitle(makePaper({ display_name: "attention.pdf" }))).toBe("attention.pdf");
+    expect(getPaperDisplayTitle(makePaper({ display_name: undefined }))).toBe("Attention Is All You Need");
+  });
   it("infers scope automatically for single source types and respects user selection when both are loaded", () => {
     // Only papers -> always papers, segmented control hidden
     expect(shouldShowScopeSelector({ hasDatasets: false, hasPapers: true })).toBe(false);

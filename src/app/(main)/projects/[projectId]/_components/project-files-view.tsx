@@ -158,7 +158,7 @@ export function ProjectFilesView({
                       title={file.filename}
                       onClick={(event) => onPreview(file, event.currentTarget)}
                     >
-                      {displayFilename(file.filename)}
+                      {paper?.display_name?.trim() || displayFilename(file.filename)}
                     </button>
                   </div>
                   <div className="-mr-1 shrink-0">
@@ -261,7 +261,7 @@ export function ProjectFilesView({
                         aria-label={`Preview ${file.filename}`}
                         onClick={(event) => onPreview(file, event.currentTarget)}
                       >
-                        {displayFilename(file.filename)}
+                        {paper?.display_name?.trim() || displayFilename(file.filename)}
                       </button>
                       <span className="truncate text-muted-foreground text-xs md:hidden">
                         {fileType.label} · {formatFileSize(file.size_bytes)}

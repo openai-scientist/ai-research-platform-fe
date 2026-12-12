@@ -360,6 +360,7 @@ export function getPaperDisplayTitle(
     | undefined,
 ): string {
   if (!paper) return "Untitled document";
+  if (paper.display_name?.trim()) return paper.display_name.trim();
   const title = paper.title?.trim() || paper.profile_preview?.title?.trim();
   if (title && title !== paper.filename?.trim()) return title;
   return paper.filename?.trim() ? displayFilename(paper.filename.trim()) : title || paper.project_file_id;

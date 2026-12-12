@@ -221,7 +221,7 @@ export default function ProjectFilePreview({
         </Button>
         <DialogHeader className="min-w-0 shrink-0 pr-16">
           <DialogTitle className="truncate" title={file.filename}>
-            {displayFilename(file.filename)}
+            {paper?.display_name?.trim() || displayFilename(file.filename)}
           </DialogTitle>
           <DialogDescription>{previewDescription}</DialogDescription>
         </DialogHeader>
