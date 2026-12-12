@@ -40,7 +40,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ExploreSource, ExploreSuggestionItem } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope, PaperIndexItem } from "@/lib/api/services/fetch-papers";
@@ -50,7 +50,6 @@ import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studi
 import type { ComposerReason } from "../../workspaces/_components/data-studio/studio-model";
 import {
   applySourceMentionToDraft,
-  countLoadedTables,
   detectComposerSourceMention,
   getSourceSealInfo,
   isPackageExploreSource,
@@ -335,7 +334,6 @@ export function ExploreComposer({
   const followUpsHeading = selectedStepNumber ? "Follow-ups" : "Ideas";
   const followUpsVisible = showFollowUps && followUps.length > 0 && !blocked && !running;
   const suggestionsVisible = !mention && !followUpsVisible && !blocked && !running && suggestions.length > 0;
-  const tableCount = useMemo(() => countLoadedTables(loadedVersionIds, sources), [loadedVersionIds, sources]);
   const showWorkingStrip = running && runningStartedAtMs !== null;
   const elapsedText = showWorkingStrip ? formatWorkingElapsed(runningStartedAtMs, nowMs) : null;
 
@@ -357,20 +355,6 @@ export function ExploreComposer({
   const hasInlineSourcesBar = Boolean(onOpenSources) && inlineSourceChips.length > 0;
   const visibleInlineChips = inlineSourceChips.slice(0, MAX_INLINE_COMPOSER_SOURCES);
   const overflowInlineSourceCount = Math.max(0, inlineSourceChips.length - visibleInlineChips.length);
-
-  const sourcesCountLabel = useMemo(() => {
-    if (tableCount === 0 && loadedPaperCount === 0) {
-      return "Choose sources";
-    }
-    const parts: string[] = [];
-    if (tableCount > 0) {
-      parts.push(`${tableCount} ${tableCount === 1 ? "table" : "tables"}`);
-    }
-    if (loadedPaperCount > 0) {
-      parts.push(`${loadedPaperCount} ${loadedPaperCount === 1 ? "paper" : "papers"}`);
-    }
-    return parts.join(" · ");
-  }, [loadedPaperCount, tableCount]);
 
   let placeholder = formatCheckedSourcesPlaceholder({
     datasetCount: checkedDatasetCount,
@@ -846,9 +830,12 @@ export function ExploreComposer({
                         type="button"
                         size="icon-sm"
                         variant="ghost"
-                        aria-label="Attach datasets"
-                        title="Attach datasets"
-                        disabled={attachDisabled}
+                        aria-label="Choose sources"
+                        title="Choose sources"
+                        data-composer-sources-trigger="true"
+                        aria-haspopup="dialog"
+                        aria-expanded={onOpenSources ? sourcesOpen : isPickerOpen}
+                        disabled={onOpenSources ? sourcesTriggerDisabled : attachDisabled}
                         onClick={() => {
                           if (onOpenSources) onOpenSources("toggle");
                           else setPickerOpen(true);
@@ -859,42 +846,9 @@ export function ExploreComposer({
                       </Button>
                     )}
 
-                    {onOpenSources ? (
-                      !hasInlineSourcesBar && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          disabled={sourcesTriggerDisabled}
-                          data-composer-sources-trigger="true"
-                          aria-haspopup="dialog"
-                          aria-expanded={sourcesOpen}
-                          onClick={() => onOpenSources?.("toggle")}
-                          className={cn(
-                            "h-7 gap-1.5 whitespace-nowrap rounded-lg px-2.5 font-normal text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] motion-reduce:transform-none",
-                            tableCount === 0 && loadedPaperCount === 0
-                              ? "border border-border/70 bg-muted/35 text-foreground/85 hover:border-border hover:bg-muted/65 hover:text-foreground"
-                              : "bg-muted/45 text-foreground/90 hover:bg-muted/75 hover:text-foreground",
-                          )}
-                        >
-                          <Database data-icon="inline-start" />
-                          <span className="tabular-nums">{sourcesCountLabel}</span>
-                        </Button>
-                      )
-                    ) : (
+                    {!onOpenSources && (
                       <Popover open={isPickerOpen} onOpenChange={setPickerOpen}>
-                        <PopoverTrigger asChild>
-                          <Button
-                            type="button"
-                            size="xs"
-                            variant="ghost"
-                            disabled={attachDisabled}
-                            className="h-7 gap-1.5 whitespace-nowrap rounded-lg px-2 font-normal text-muted-foreground text-xs hover:text-foreground"
-                          >
-                            <Database data-icon="inline-start" />
-                            <span className="tabular-nums">{sourcesCountLabel}</span>
-                          </Button>
-                        </PopoverTrigger>
+                        <PopoverAnchor />
                         <PopoverContent side="top" align="start" className="w-[min(28rem,calc(100vw-2rem))] p-3">
                           <div className="mb-1 flex items-center justify-between gap-2">
                             <span className="font-medium text-foreground text-xs">Project datasets</span>
@@ -947,20 +901,21 @@ export function ExploreComposer({
                   </>
                 )}
 
-                {!running && !hasPickerActions && !hasInlineSourcesBar && onOpenSources && (
+                {!running && !hasPickerActions && onOpenSources && (
                   <Button
                     type="button"
-                    size="xs"
+                    size="icon-sm"
                     variant="ghost"
                     disabled={sourcesTriggerDisabled}
                     data-composer-sources-trigger="true"
+                    aria-label="Choose sources"
+                    title="Choose sources"
                     aria-haspopup="dialog"
                     aria-expanded={sourcesOpen}
-                    onClick={() => onOpenSources?.("toggle")}
-                    className="h-7 gap-1.5 whitespace-nowrap rounded-lg border border-border/70 bg-muted/35 px-2.5 font-normal text-foreground/85 text-xs transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:bg-muted/65 hover:text-foreground active:scale-[0.98] motion-reduce:transform-none"
+                    onClick={() => onOpenSources("toggle")}
+                    className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
                   >
-                    <Database data-icon="inline-start" />
-                    <span className="tabular-nums">{sourcesCountLabel}</span>
+                    <Paperclip />
                   </Button>
                 )}
 

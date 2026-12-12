@@ -3179,11 +3179,10 @@ export function ExploreStudio({
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          size="xs"
           aria-label={`Explore mode: ${workspaceMode === "data" ? "Data" : "Papers"}`}
-          className="h-8 gap-1.5 rounded-full border-primary/20 bg-primary/10 px-3 text-primary transition-colors duration-200 hover:bg-primary/15 hover:text-primary motion-reduce:transition-none"
+          className="h-7 gap-1 rounded-full border-primary/20 bg-primary/10 px-2.5 text-primary transition-colors duration-200 hover:bg-primary/15 hover:text-primary motion-reduce:transition-none"
         >
-          {workspaceMode === "data" ? <Table2 data-icon="inline-start" /> : <BookOpen data-icon="inline-start" />}
           {workspaceMode === "data" ? "Data" : "Papers"}
           <ChevronDown data-icon="inline-end" aria-hidden="true" />
         </Button>

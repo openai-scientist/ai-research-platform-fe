@@ -1000,6 +1000,7 @@ describe("not_found rendering and Papers tab visibility", () => {
       }),
     );
     expect(dialogTriggerComposerHtml).toContain("Choose sources");
+    expect(dialogTriggerComposerHtml).not.toContain(">Choose sources</span>");
     expect(dialogTriggerComposerHtml).toContain('aria-haspopup="dialog"');
     expect(dialogTriggerComposerHtml).toContain('data-composer-sources-trigger="true"');
 
