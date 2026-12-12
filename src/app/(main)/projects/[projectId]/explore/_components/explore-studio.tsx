@@ -14,7 +14,7 @@ import {
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { BookOpen, PanelRight, Sparkles, Table2, Upload } from "lucide-react";
+import { BookOpen, ChevronDown, PanelRight, Sparkles, Table2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -26,10 +26,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
@@ -3167,36 +3174,50 @@ export function ExploreStudio({
     : undefined;
 
   const workspaceModeSelector = papersEnabled ? (
-    <ToggleGroup
-      type="single"
-      size="sm"
-      spacing={1}
-      value={workspaceMode}
-      onValueChange={(value) => {
-        if (value === "data" || value === "papers") {
-          handleWorkspaceModeChange(value);
-        }
-      }}
-      aria-label="Explore mode"
-      className="gap-1.5"
-    >
-      <ToggleGroupItem
-        value="data"
-        aria-label="Data mode"
-        className="h-8 gap-1.5 rounded-full border border-border px-3 text-muted-foreground text-xs transition-colors duration-200 hover:bg-muted hover:text-foreground data-[state=on]:border-primary/20 data-[state=on]:bg-primary/10 data-[state=on]:text-primary motion-reduce:transition-none"
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={`Explore mode: ${workspaceMode === "data" ? "Data" : "Papers"}`}
+          className="h-8 gap-1.5 rounded-full border-primary/20 bg-primary/10 px-3 text-primary transition-colors duration-200 hover:bg-primary/15 hover:text-primary motion-reduce:transition-none"
+        >
+          {workspaceMode === "data" ? <Table2 data-icon="inline-start" /> : <BookOpen data-icon="inline-start" />}
+          {workspaceMode === "data" ? "Data" : "Papers"}
+          <ChevronDown data-icon="inline-end" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        side="top"
+        className="w-72 max-w-[calc(100vw-2rem)] motion-reduce:animate-none"
       >
-        <Table2 aria-hidden="true" />
-        <span>Data</span>
-      </ToggleGroupItem>
-      <ToggleGroupItem
-        value="papers"
-        aria-label="Papers mode"
-        className="h-8 gap-1.5 rounded-full border border-border px-3 text-muted-foreground text-xs transition-colors duration-200 hover:bg-muted hover:text-foreground data-[state=on]:border-primary/20 data-[state=on]:bg-primary/10 data-[state=on]:text-primary motion-reduce:transition-none"
-      >
-        <BookOpen aria-hidden="true" />
-        <span>Papers</span>
-      </ToggleGroupItem>
-    </ToggleGroup>
+        <DropdownMenuLabel>Explore mode</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={workspaceMode}
+          onValueChange={(value) => {
+            if (value === "data" || value === "papers") handleWorkspaceModeChange(value);
+          }}
+          aria-label="Explore mode"
+        >
+          <DropdownMenuRadioItem value="data" className="items-start gap-2 py-2 pr-8 pl-2">
+            <Table2 className="mt-0.5" aria-hidden="true" />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="font-medium">Data</span>
+              <span className="text-muted-foreground text-xs">Ask questions about selected datasets</span>
+            </span>
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="papers" className="items-start gap-2 py-2 pr-8 pl-2">
+            <BookOpen className="mt-0.5" aria-hidden="true" />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="font-medium">Papers</span>
+              <span className="text-muted-foreground text-xs">Ask questions about selected papers</span>
+            </span>
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   ) : null;
 
   return (
