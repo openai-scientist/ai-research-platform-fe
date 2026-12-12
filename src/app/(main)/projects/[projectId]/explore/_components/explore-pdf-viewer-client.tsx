@@ -32,6 +32,7 @@ import {
   type PdfViewportMetrics,
   scalePdfBboxes,
 } from "./explore-papers";
+import { pdfLoadFailure } from "./explore-pdf-error";
 
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
@@ -78,7 +79,7 @@ function ExplorePdfViewerClientInner({
   const [pageInput, setPageInput] = useState<string>(String(target?.page ?? 1));
   const [zoom, setZoom] = useState<number>(1);
   const [pageMetrics, setPageMetrics] = useState<LoadedPdfPageMetrics | null>(null);
-  const [loadFailed, setLoadFailed] = useState<boolean>(false);
+  const [loadFailed, setLoadFailed] = useState<"unavailable" | "failed" | null>(null);
   const [reloadToken, setReloadToken] = useState<number>(0);
 
   const targetProjectFileId = target?.projectFileId ?? null;
@@ -96,9 +97,14 @@ function ExplorePdfViewerClientInner({
     const nextPage = Math.max(1, targetPage);
     setCurrentPage(nextPage);
     setPageInput(String(nextPage));
-    setLoadFailed(false);
+    setLoadFailed(null);
     lastScrolledKeyRef.current = null;
   }, [targetSyncKey, targetPage]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset page count only when the file changes.
+  useEffect(() => {
+    setNumPages(null);
+  }, [targetProjectFileId]);
 
   // Observe available scroll area width with debounce so panel resizing does not re-rasterize PDF.js every pixel.
   useEffect(() => {
@@ -250,7 +256,7 @@ function ExplorePdfViewerClientInner({
 
   const handleDocumentLoadSuccess = useCallback(({ numPages: count }: { numPages: number }) => {
     setNumPages(count);
-    setLoadFailed(false);
+    setLoadFailed(null);
     setCurrentPage((prev) => {
       if (prev > count) {
         const clamped = Math.max(1, count);
@@ -262,8 +268,10 @@ function ExplorePdfViewerClientInner({
   }, []);
 
   const handleDocumentLoadError = useCallback((error: Error) => {
-    setLoadFailed(true);
-    toast.error(error.message || "Could not load the PDF document.");
+    const failure = pdfLoadFailure(error);
+    setLoadFailed(failure);
+    setNumPages(null);
+    toast.error(failure === "unavailable" ? "This PDF is unavailable." : "Could not load the PDF document.");
   }, []);
 
   const handlePageRenderError = useCallback((error: Error) => {
@@ -477,9 +485,11 @@ function ExplorePdfViewerClientInner({
               <EmptyMedia variant="icon">
                 <FileText />
               </EmptyMedia>
-              <EmptyTitle>Could not load PDF</EmptyTitle>
+              <EmptyTitle>{loadFailed === "unavailable" ? "PDF unavailable" : "Could not load PDF"}</EmptyTitle>
               <EmptyDescription>
-                The document could not be rendered right now. Try reloading it or check that the file is a valid PDF.
+                {loadFailed === "unavailable"
+                  ? "This document may no longer be available, or you may not have access. Select a paper from Sources or try again."
+                  : "The document could not be rendered right now. Try reloading it or check that the file is a valid PDF."}
               </EmptyDescription>
             </EmptyHeader>
             <Button
@@ -487,7 +497,7 @@ function ExplorePdfViewerClientInner({
               size="sm"
               variant="outline"
               onClick={() => {
-                setLoadFailed(false);
+                setLoadFailed(null);
                 setReloadToken((n) => n + 1);
               }}
             >
@@ -501,8 +511,11 @@ function ExplorePdfViewerClientInner({
               key={contentUrl}
               file={contentUrl}
               options={documentOptions}
+              suspense={false}
+              error={null}
               onLoadSuccess={handleDocumentLoadSuccess}
               onLoadError={handleDocumentLoadError}
+              onSourceError={handleDocumentLoadError}
               loading={
                 <div role="status" aria-label="Loading PDF" className="flex flex-col items-center gap-3 py-8">
                   <Skeleton className="h-[520px] w-[360px] max-w-full rounded-lg" />
@@ -515,6 +528,8 @@ function ExplorePdfViewerClientInner({
                   width={renderedWidth}
                   renderTextLayer
                   renderAnnotationLayer
+                  suspense={false}
+                  onLoadError={handlePageRenderError}
                   onLoadSuccess={updatePageMetrics}
                   onRenderSuccess={updatePageMetrics}
                   onRenderError={handlePageRenderError}
