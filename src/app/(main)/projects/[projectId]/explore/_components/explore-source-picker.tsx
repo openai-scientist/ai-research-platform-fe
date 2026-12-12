@@ -84,6 +84,7 @@ import {
   isPaperSelectable,
   PAPER_AI_NOTICE,
 } from "./explore-papers";
+import { ExploreSourceThumbnail } from "./explore-source-thumbnail";
 import type { ColumnMark } from "./thread-tree";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
@@ -92,6 +93,12 @@ const MASKED_LABEL = "Hidden to protect personal data";
 const SAMPLE_ROW_LIMIT = 5;
 const numberFormat = new Intl.NumberFormat("en-US");
 const KNOWN_PACKAGE_ROLES = new Set<string>(PACKAGE_RESOURCE_ROLES);
+
+function libraryEmptyMessage(kind: "datasets" | "documents", filter: "all" | "selected" | "review", query: string) {
+  if (filter === "selected") return `No selected ${kind}.`;
+  if (filter === "review") return `No ${kind} need review.`;
+  return `No ${kind} match “${query.trim()}”.`;
+}
 
 function isKnownPackageRole(role: string | null | undefined): role is PackageResourceRole {
   return typeof role === "string" && KNOWN_PACKAGE_ROLES.has(role);
@@ -841,9 +848,11 @@ function DatasetCheckboxRow({
   onRemoveVersion,
   onSelectDatasetResource,
   onPreviewDataset,
+  viewMode = "list",
 }: {
   projectId: string;
   group: ExploreSourceGroup;
+  viewMode?: "grid" | "list";
   allSources: readonly ExploreSource[];
   loadedVersionIds: readonly string[];
   datasetResources?: Record<string, string[]>;
@@ -929,6 +938,7 @@ function DatasetCheckboxRow({
       htmlFor={`source-ds-${activeVersion.version_id}`}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left",
+        viewMode === "grid" && "basis-full",
         checkboxDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
       )}
     >
@@ -938,12 +948,14 @@ function DatasetCheckboxRow({
         disabled={checkboxDisabled}
         aria-label={`Select dataset ${activeVersion.dataset_name}`}
         onCheckedChange={handleToggle}
+        className={cn(viewMode === "grid" && "absolute top-2 left-2 bg-background ring-4 ring-background")}
       />
 
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span
           className={cn(
-            "min-w-0 truncate font-medium text-[13px] leading-tight",
+            "min-w-0 font-medium text-[13px] leading-tight",
+            viewMode === "grid" ? "line-clamp-2 break-words" : "truncate",
             selectable ? "text-foreground" : "text-foreground/75",
           )}
           title={activeVersion.dataset_name}
@@ -983,7 +995,7 @@ function DatasetCheckboxRow({
                   Dataset
                 </Badge>
               )}
-              {dimsLine && <span className="truncate tabular-nums">{dimsLine}</span>}
+              {dimsLine && <span className={cn("tabular-nums", viewMode === "list" && "truncate")}>{dimsLine}</span>}
             </>
           )}
 
@@ -1014,16 +1026,22 @@ function DatasetCheckboxRow({
       data-selected={isLoaded ? "true" : undefined}
       className={cn(
         "group/row flex min-w-0 flex-col gap-1 rounded-xl px-3 py-3 transition-colors duration-150",
+        viewMode === "grid" && "relative overflow-hidden border bg-card p-0 hover:border-ring/60",
         isLoaded
           ? "bg-blue-500/8 ring-1 ring-blue-500/25 dark:bg-blue-500/12 dark:ring-blue-500/30"
           : "hover:bg-muted/45",
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      {viewMode === "grid" && (
+        <div className="h-24 overflow-hidden bg-muted/40">
+          <ExploreSourceThumbnail projectId={projectId} kind="dataset" source={activeVersion} />
+        </div>
+      )}
+      <div className={cn("flex min-w-0 items-center gap-2", viewMode === "grid" && "flex-wrap px-3 py-2")}>
         {capacityDisabledReason ? (
           <Tooltip>
             <TooltipTrigger asChild>
-              <span className="flex min-w-0 flex-1">{selectButton}</span>
+              <span className={cn("flex min-w-0 flex-1", viewMode === "grid" && "basis-full")}>{selectButton}</span>
             </TooltipTrigger>
             <TooltipContent side="right" className="max-w-xs">
               {capacityDisabledReason}
@@ -1037,11 +1055,12 @@ function DatasetCheckboxRow({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size={viewMode === "grid" ? "icon-xs" : "xs"}
             onClick={() => onPreviewDataset(activeVersion)}
             aria-label={`View details for ${activeVersion.dataset_name}`}
+            className={cn(viewMode === "grid" && "absolute top-2 right-2 bg-background hover:bg-background")}
           >
-            Details
+            {viewMode === "grid" ? <Info aria-hidden="true" /> : "Details"}
           </Button>
         )}
         {versions.length > 1 && (
@@ -1077,7 +1096,10 @@ function DatasetCheckboxRow({
           </Select>
         )}
 
-        <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
+        <span
+          className={cn("flex size-5 shrink-0 items-center justify-center", viewMode === "grid" && "ml-auto")}
+          aria-hidden="true"
+        >
           {isItemBusy && <Spinner className="size-3.5 text-muted-foreground" />}
           {!isItemBusy && showErrorDot && <span className="size-2 rounded-full bg-destructive" />}
           {!isItemBusy &&
@@ -1199,6 +1221,7 @@ function DatasetCheckboxRow({
 function PaperCheckboxRow({
   projectId,
   paper,
+  document,
   papersEnabled,
   isChecked,
   canAsk,
@@ -1210,9 +1233,12 @@ function PaperCheckboxRow({
   onPreviewPaper,
   onReindexPaper,
   onRemovePaperFromIndex,
+  viewMode = "list",
 }: {
   projectId: string;
   paper: PaperIndexItem;
+  document?: ProjectFileItem;
+  viewMode?: "grid" | "list";
   papersEnabled: boolean;
   isChecked: boolean;
   canAsk: boolean;
@@ -1241,6 +1267,7 @@ function PaperCheckboxRow({
     <div
       className={cn(
         "group/row flex min-w-0 flex-col gap-1 rounded-xl px-2 py-1.5 transition-colors duration-150",
+        viewMode === "grid" && "relative overflow-hidden border bg-card p-0 hover:border-ring/60",
         isChecked
           ? "bg-blue-500/8 ring-1 ring-blue-500/25 dark:bg-blue-500/12 dark:ring-blue-500/30"
           : "hover:bg-muted/45",
@@ -1248,11 +1275,21 @@ function PaperCheckboxRow({
       data-paper-status={paper.status}
       data-selected={isChecked ? "true" : undefined}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      {viewMode === "grid" && (
+        <div className="h-24 overflow-hidden bg-muted/40">
+          {document?.kind === "pdf" ? (
+            <ExploreSourceThumbnail projectId={projectId} kind="document" document={document} />
+          ) : (
+            <ExploreSourceThumbnail projectId={projectId} kind="paper" paper={paper} />
+          )}
+        </div>
+      )}
+      <div className={cn("flex min-w-0 items-center gap-2", viewMode === "grid" && "flex-wrap px-3 py-2")}>
         <label
           htmlFor={`source-paper-${paper.project_file_id}`}
           className={cn(
             "flex min-w-0 flex-1 items-center gap-2.5",
+            viewMode === "grid" && "basis-full",
             checkboxDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
           )}
         >
@@ -1262,9 +1299,16 @@ function PaperCheckboxRow({
             disabled={checkboxDisabled}
             aria-label={`Select paper ${title}`}
             onCheckedChange={(checked) => onToggle(checked === true)}
+            className={cn(viewMode === "grid" && "absolute top-2 left-2 bg-background ring-4 ring-background")}
           />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate font-medium text-[13px] leading-tight" title={title}>
+            <span
+              className={cn(
+                "font-medium text-[13px] leading-tight",
+                viewMode === "grid" ? "line-clamp-2 break-words" : "truncate",
+              )}
+              title={title}
+            >
               {title}
             </span>
             {filename && filename !== title && (
@@ -1285,11 +1329,12 @@ function PaperCheckboxRow({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size={viewMode === "grid" ? "icon-xs" : "xs"}
             onClick={() => onPreviewPaper(paper)}
             aria-label={`View details for ${title}`}
+            className={cn(viewMode === "grid" && "absolute top-2 right-2 bg-background hover:bg-background")}
           >
-            Details
+            {viewMode === "grid" ? <Info aria-hidden="true" /> : "Details"}
           </Button>
         )}
         {isItemBusy && <Spinner className="size-3.5 text-muted-foreground" aria-label="Working" />}
@@ -1385,6 +1430,8 @@ export function ExploreSourcePicker({
   externalQuery,
   section = "all",
   hideSectionHeader = false,
+  viewMode = "list",
+  libraryFilter = "all",
   onLoadVersion,
   onRemoveVersion,
   onSelectDatasetResource,
@@ -1425,6 +1472,8 @@ export function ExploreSourcePicker({
   section?: "all" | "datasets" | "documents";
   /** Hides the inner section title row when the parent tab bar already provides section context & actions. */
   hideSectionHeader?: boolean;
+  viewMode?: "grid" | "list";
+  libraryFilter?: "all" | "selected" | "review";
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
   onSelectDatasetResource?: (source: ExploreSource, resourceName: string) => Promise<void> | void;
@@ -1450,7 +1499,14 @@ export function ExploreSourcePicker({
   const query = externalQuery ?? internalQuery;
   const [showOtherDocs, setShowOtherDocs] = useState(false);
   const datasetGroups = useMemo(() => groupExploreSources(sources), [sources]);
-  const filteredDatasetGroups = useMemo(() => filterExploreSourceGroups(datasetGroups, query), [datasetGroups, query]);
+  const filteredDatasetGroups = useMemo(() => {
+    if (libraryFilter === "review") return [];
+    const groups =
+      libraryFilter === "selected"
+        ? groupExploreSources(sources.filter((source) => loadedVersionIds.includes(source.version_id)))
+        : datasetGroups;
+    return filterExploreSourceGroups(groups, query);
+  }, [datasetGroups, libraryFilter, loadedVersionIds, query, sources]);
   const loadedTableCount = useMemo(
     () => countLoadedTables(loadedVersionIds, sources, datasetResources),
     [datasetResources, loadedVersionIds, sources],
@@ -1492,8 +1548,13 @@ export function ExploreSourcePicker({
 
   const filteredPapers = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return visiblePapers;
-    return visiblePapers.filter((paper) => {
+    if (libraryFilter === "review") return [];
+    const candidates =
+      libraryFilter === "selected"
+        ? visiblePapers.filter((paper) => loadedPaperFileIds.includes(paper.project_file_id))
+        : visiblePapers;
+    if (!needle) return candidates;
+    return candidates.filter((paper) => {
       const title = [paper.title, paper.profile_preview?.title, getPaperDisplayTitle(paper)]
         .filter(Boolean)
         .join(" ")
@@ -1502,7 +1563,7 @@ export function ExploreSourcePicker({
       const preview = formatPaperProfilePreviewLine(paper)?.toLowerCase() ?? "";
       return title.includes(needle) || filename.includes(needle) || preview.includes(needle);
     });
-  }, [visiblePapers, query]);
+  }, [visiblePapers, query, libraryFilter, loadedPaperFileIds]);
 
   const { reviewDocuments, otherDocuments } = useMemo(() => {
     const review: ProjectFileItem[] = [];
@@ -1538,15 +1599,17 @@ export function ExploreSourcePicker({
 
   const filteredReviewDocuments = useMemo(() => {
     const needle = query.trim().toLowerCase();
+    if (libraryFilter === "selected") return [];
     if (!needle) return reviewDocuments;
     return reviewDocuments.filter((doc) => doc.filename.toLowerCase().includes(needle));
-  }, [query, reviewDocuments]);
+  }, [query, reviewDocuments, libraryFilter]);
 
   const filteredOtherDocuments = useMemo(() => {
     const needle = query.trim().toLowerCase();
+    if (libraryFilter !== "all") return [];
     if (!needle) return otherDocuments;
     return otherDocuments.filter((doc) => doc.filename.toLowerCase().includes(needle));
-  }, [otherDocuments, query]);
+  }, [otherDocuments, query, libraryFilter]);
 
   const checkablePaperFileIds = useMemo(
     () => visiblePapers.filter((paper) => isPaperSelectable(paper)).map((paper) => paper.project_file_id),
@@ -1716,17 +1779,24 @@ export function ExploreSourcePicker({
 
             {!sourcesLoading && sources.length > 0 && filteredDatasetGroups.length === 0 && (
               <p className="py-2 text-center text-muted-foreground text-xs">
-                No datasets match &ldquo;{query.trim()}&rdquo;.
+                {libraryEmptyMessage("datasets", libraryFilter, query)}
               </p>
             )}
 
             {!sourcesLoading && filteredDatasetGroups.length > 0 && (
-              <div className="flex flex-col gap-1" data-slot="checkbox-group">
+              <div
+                className={cn(
+                  "flex flex-col gap-1",
+                  viewMode === "grid" && "grid grid-cols-1 gap-3 xl:grid-cols-3 min-[480px]:grid-cols-2",
+                )}
+                data-slot="checkbox-group"
+              >
                 {filteredDatasetGroups.map((group) => (
                   <DatasetCheckboxRow
                     key={group.datasetId}
                     projectId={projectId}
                     group={group}
+                    viewMode={viewMode}
                     allSources={sources}
                     loadedVersionIds={loadedVersionIds}
                     datasetResources={datasetResources}
@@ -1855,12 +1925,18 @@ export function ExploreSourcePicker({
               filteredReviewDocuments.length === 0 &&
               filteredOtherDocuments.length === 0 && (
                 <p className="py-2 text-center text-muted-foreground text-xs">
-                  No documents match &ldquo;{query.trim()}&rdquo;.
+                  {libraryEmptyMessage("documents", libraryFilter, query)}
                 </p>
               )}
 
             {!papersLoading && filteredPapers.length > 0 && (
-              <div className="flex flex-col gap-1" data-slot="checkbox-group">
+              <div
+                className={cn(
+                  "flex flex-col gap-1",
+                  viewMode === "grid" && "grid grid-cols-1 gap-3 xl:grid-cols-3 min-[480px]:grid-cols-2",
+                )}
+                data-slot="checkbox-group"
+              >
                 {filteredPapers.map((paper) => {
                   const isChecked = loadedPaperFileIds.includes(paper.project_file_id);
                   const isItemBusy = busyPaperId === paper.id || busyPaperId === paper.project_file_id;
@@ -1869,6 +1945,8 @@ export function ExploreSourcePicker({
                       key={paper.id}
                       projectId={projectId}
                       paper={paper}
+                      document={projectDocumentsById.get(paper.project_file_id)}
+                      viewMode={viewMode}
                       papersEnabled={papersEnabled}
                       isChecked={isChecked}
                       canAsk={canAsk}
@@ -1911,19 +1989,25 @@ export function ExploreSourcePicker({
                   </div>
                 )}
                 {filteredReviewDocuments.map((doc) => (
-                  <DocumentClassificationRow
-                    key={doc.id}
-                    projectId={projectId}
-                    fileId={doc.id}
-                    filename={doc.filename}
-                    classification={doc.classification}
-                    canWrite={canAsk}
-                    papersEnabled={papersEnabled}
-                    busy={busy ? true : busyPaperId === doc.id}
-                    compact={hideSectionHeader}
-                    onConfirm={onConfirmDocumentClassification}
-                    onSuggest={onRequestDocumentClassification}
-                  />
+                  <div key={doc.id} className={cn(viewMode === "grid" && "overflow-hidden rounded-xl border bg-card")}>
+                    {viewMode === "grid" && (
+                      <div className="h-24 overflow-hidden bg-muted/40">
+                        <ExploreSourceThumbnail projectId={projectId} kind="document" document={doc} />
+                      </div>
+                    )}
+                    <DocumentClassificationRow
+                      projectId={projectId}
+                      fileId={doc.id}
+                      filename={doc.filename}
+                      classification={doc.classification}
+                      canWrite={canAsk}
+                      papersEnabled={papersEnabled}
+                      busy={busy ? true : busyPaperId === doc.id}
+                      compact={hideSectionHeader}
+                      onConfirm={onConfirmDocumentClassification}
+                      onSuggest={onRequestDocumentClassification}
+                    />
+                  </div>
                 ))}
               </div>
             )}
@@ -2007,18 +2091,24 @@ export function ExploreSourcePicker({
             </p>
 
             {filteredReviewDocuments.map((doc) => (
-              <DocumentClassificationRow
-                key={doc.id}
-                projectId={projectId}
-                fileId={doc.id}
-                filename={doc.filename}
-                classification={doc.classification}
-                canWrite={canAsk}
-                papersEnabled={false}
-                busy={busy ? true : busyPaperId === doc.id}
-                onConfirm={onConfirmDocumentClassification}
-                onSuggest={onRequestDocumentClassification}
-              />
+              <div key={doc.id} className={cn(viewMode === "grid" && "overflow-hidden rounded-xl border bg-card")}>
+                {viewMode === "grid" && (
+                  <div className="h-24 overflow-hidden bg-muted/40">
+                    <ExploreSourceThumbnail projectId={projectId} kind="document" document={doc} />
+                  </div>
+                )}
+                <DocumentClassificationRow
+                  projectId={projectId}
+                  fileId={doc.id}
+                  filename={doc.filename}
+                  classification={doc.classification}
+                  canWrite={canAsk}
+                  papersEnabled={false}
+                  busy={busy ? true : busyPaperId === doc.id}
+                  onConfirm={onConfirmDocumentClassification}
+                  onSuggest={onRequestDocumentClassification}
+                />
+              </div>
             ))}
 
             {filteredOtherDocuments.length > 0 && (

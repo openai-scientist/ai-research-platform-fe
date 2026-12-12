@@ -52,7 +52,7 @@ export function PaperWorkingNode({
       </div>
       <div
         className="w-full max-w-[290px] rounded-lg bg-sky-500/[0.06] p-2.5 ring-1 ring-sky-500/25 dark:bg-sky-400/[0.07] dark:ring-sky-400/25"
-        data-paper-phase={phase}
+        data-paper-phase={stopping ? "stopping" : phase}
       >
         <svg viewBox="0 0 266 53" className="block h-[53px] w-full" aria-hidden="true" fill="none">
           <g className="text-sky-500/30" stroke="currentColor">
@@ -64,9 +64,9 @@ export function PaperWorkingNode({
               strokeLinecap="round"
             />
           </g>
-          <g className={styles.scan} fill="currentColor">
-            <rect x="7" y="14" width="29" height="6" rx="2" />
-            <rect x="53" y="14" width="29" height="6" rx="2" />
+          <g fill="currentColor">
+            <rect className={styles.scan} x="7" y="14" width="29" height="6" rx="2" />
+            <rect className={styles.scan} x="53" y="14" width="29" height="6" rx="2" />
           </g>
           <path d="M96 26h32" className={styles.trail} stroke="currentColor" strokeWidth="2" />
           <path

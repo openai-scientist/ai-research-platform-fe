@@ -1,11 +1,17 @@
 import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
+import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 
 import { ExploreSourcePicker } from "./explore-source-picker";
+
+vi.mock("./explore-source-thumbnail", () => ({
+  ExploreSourceThumbnail: ({ kind }: { kind: string }) => createElement("div", { "data-thumbnail": kind }),
+}));
 
 function paper(overrides: Partial<PaperIndexItem>): PaperIndexItem {
   return {
@@ -36,7 +42,17 @@ const papers = [
   paper({ id: "four", project_file_id: "file-four", filename: "pending.pdf", title: "Pending", status: "parsing" }),
 ];
 
-function renderPicker(query = "", canAsk = true) {
+function renderPicker(
+  query = "",
+  canAsk = true,
+  options: {
+    viewMode?: "grid" | "list";
+    libraryFilter?: "all" | "selected" | "review";
+    projectDocuments?: ProjectFileItem[];
+    sources?: ExploreSource[];
+    section?: "all" | "datasets" | "documents";
+  } = {},
+) {
   return renderToStaticMarkup(
     createElement(ExploreSourcePicker, {
       projectId: "project",
@@ -50,10 +66,13 @@ function renderPicker(query = "", canAsk = true) {
       canAsk,
       externalQuery: query,
       section: "documents",
+      ...options,
       onLoadVersion: () => undefined,
       onRemoveVersion: () => undefined,
       onLoadPaper: () => undefined,
       onRemovePaper: () => undefined,
+      onPreviewDataset: () => undefined,
+      onPreviewPaper: () => undefined,
     }),
   );
 }
@@ -82,5 +101,66 @@ describe("Explore source picker rows", () => {
     expect(byFilename).toContain("Second Study");
     expect(byFilename).not.toContain("A Study of Attention");
     expect(renderPicker("fallback.pdf")).toContain("fallback.pdf");
+  });
+
+  it("filters selected papers by file ID and renders gallery thumbnails only in grid mode", () => {
+    const grid = renderPicker("", true, { viewMode: "grid", libraryFilter: "selected" });
+    expect(grid).toContain("A Study of Attention");
+    expect(grid).not.toContain("Second Study");
+    expect(grid).toContain('data-thumbnail="paper"');
+    expect(renderPicker()).not.toContain("data-thumbnail=");
+  });
+
+  it("uses the matching authorized PDF for paper thumbnails, falling back when no file ID matches", () => {
+    const document: ProjectFileItem = {
+      id: "file-one",
+      project_id: "project",
+      filename: "first.pdf",
+      kind: "pdf",
+      content_type: "application/pdf",
+      size_bytes: 100,
+      sha256: "",
+      created_by_user_id: "",
+      created_at: "2026-01-01",
+    };
+    const html = renderPicker("", true, { viewMode: "grid", projectDocuments: [document] });
+    expect(html.match(/data-thumbnail="document"/g)).toHaveLength(1);
+    expect(html.match(/data-thumbnail="paper"/g)).toHaveLength(3);
+  });
+
+  it("does not show indexed papers in the review filter", () => {
+    const html = renderPicker("", true, { libraryFilter: "review" });
+    expect(html).not.toContain("A Study of Attention");
+    expect(html).toContain("No documents need review.");
+  });
+
+  it("places gallery selection and preview controls over thumbnails and keeps full-width source text", () => {
+    const source: ExploreSource = {
+      dataset_id: "dataset",
+      dataset_name: "A long dataset title for analysis",
+      version_id: "v1",
+      version_label: "raw v1",
+      rows: 4521,
+      columns: 17,
+      source_kind: "raw",
+      readable: true,
+      reason: null,
+      sealed_in: [],
+    };
+    const dataset = renderPicker("", true, { viewMode: "grid", section: "datasets", sources: [source] });
+    expect(dataset).toContain("A long dataset title for analysis");
+    expect(dataset).toContain("4,521 rows");
+    expect(dataset).toContain("17 cols");
+    expect(dataset).toMatch(
+      /class="[^"]*absolute[^"]*"[^>]*aria-label="Select dataset A long dataset title for analysis"/,
+    );
+    expect(dataset).toMatch(
+      /class="[^"]*absolute[^"]*"[^>]*aria-label="View details for A long dataset title for analysis"/,
+    );
+    expect(dataset).toContain("line-clamp-2");
+    const paperGrid = renderPicker("", true, { viewMode: "grid" });
+    expect(paperGrid).toMatch(/class="[^"]*absolute[^"]*"[^>]*aria-label="View details for A Study of Attention"/);
+    expect(paperGrid).toContain("line-clamp-2");
+    expect(renderPicker()).toContain(">Details</button>");
   });
 });

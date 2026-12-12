@@ -18,11 +18,16 @@
 .citation {
   opacity: 0.2;
 }
+:global([data-paper-phase="waiting"]) .scan,
 :global([data-paper-phase="retrieve"]) .scan {
-  animation: paper-scan 3s ease-in-out infinite;
+  animation: paper-scan 2.4s ease-in-out infinite;
 }
-:global([data-paper-phase="retrieve"]) .trail {
-  animation: paper-trail 2s linear infinite;
+:global([data-paper-phase="waiting"]) .scan + .scan,
+:global([data-paper-phase="retrieve"]) .scan + .scan {
+  animation-delay: -1.2s;
+}
+:global([data-paper-phase]:not([data-paper-phase="stopping"])) .trail {
+  animation: paper-trail 1.4s linear infinite;
 }
 :global([data-paper-phase="verify"]) .citation {
   animation: paper-citation 2s ease-in-out infinite;
@@ -37,6 +42,7 @@
   }
   50% {
     transform: translateY(24px);
+    opacity: 0.65;
   }
 }
 @keyframes paper-trail {

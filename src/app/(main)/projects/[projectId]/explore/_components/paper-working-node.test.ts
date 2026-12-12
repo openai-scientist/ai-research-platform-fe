@@ -32,6 +32,8 @@ describe("paper working state", () => {
     expect(render(1)).toContain("Working with 1 paper");
     expect(render(2)).toContain("Working with 2 papers");
     expect(render()).toContain("Working with papers");
+    expect(render()).toContain('data-paper-phase="waiting"');
+    expect(render(undefined, true)).toContain('data-paper-phase="stopping"');
     expect(render(undefined, true)).toContain("Stopping");
   });
 });
