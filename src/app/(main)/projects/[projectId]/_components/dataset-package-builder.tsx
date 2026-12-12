@@ -585,8 +585,13 @@ export function DatasetPackageBuilderDialog({
     import("@/lib/api/services/fetch-datasets").CollectionProgress | null
   >(null);
   const [creatingDataset, setCreatingDataset] = useState(false);
+  const [nameEdited, setNameEdited] = useState(false);
   const [detailLoadError, setDetailLoadError] = useState<string | null>(null);
   const [retryingDetail, setRetryingDetail] = useState(false);
+
+  useEffect(() => {
+    if (!open) setNameEdited(false);
+  }, [open]);
 
   const {
     targetMode,
@@ -805,6 +810,7 @@ export function DatasetPackageBuilderDialog({
       if (creatingNew) {
         const created = await createDatasetPackage.mutateAsync({
           name: trimmedName,
+          name_edited: nameEdited,
           description: metadata.description.trim() || undefined,
           files: [zipFile],
         });
@@ -964,6 +970,7 @@ export function DatasetPackageBuilderDialog({
         setCreatingDataset(true);
         const created = await createDatasetPackage.mutateAsync({
           name: trimmedName,
+          name_edited: nameEdited,
           description: metadata.description.trim() || undefined,
           files: filesToUpload,
         });
@@ -1162,6 +1169,7 @@ export function DatasetPackageBuilderDialog({
                       onChange={(event) => {
                         const next = event.target.value;
                         setName(next);
+                        setNameEdited(true);
                         setMetadata((current) => (current.title === name ? { ...current, title: next } : current));
                       }}
                       placeholder="For example: Retail sales 2024–2025"

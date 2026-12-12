@@ -1,6 +1,9 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
+
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
+import { requestContentName } from "@/lib/api/services/content-name-suggestion";
 import {
   type CreateDatasetRequest,
   type DatasetDetailResponse,
@@ -122,8 +125,15 @@ export function useDecideDatasetMutation(projectId: string, datasetId: string) {
   );
 }
 export function useCreateDatasetMutation(projectId: string, onProgress?: (progress: number) => void) {
+  const queryClient = useQueryClient();
   return useApiMutation(
-    (data: CreateDatasetRequest) => fetchDatasets.create(projectId, data, onProgress),
+    async (data: CreateDatasetRequest) => {
+      const result = await fetchDatasets.create(projectId, data, onProgress);
+      void requestContentName(projectId, "dataset", result.meta.upload.version_id, result.data.id).then((ok) => {
+        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+      });
+      return result;
+    },
     [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all],
   );
 }
@@ -138,8 +148,15 @@ export function useCreateDatasetVersionMutation(
   datasetId: string,
   onProgress?: (progress: number) => void,
 ) {
+  const queryClient = useQueryClient();
   return useApiMutation(
-    (file: File) => fetchDatasets.createVersion(projectId, datasetId, file, onProgress),
+    async (file: File) => {
+      const result = await fetchDatasets.createVersion(projectId, datasetId, file, onProgress);
+      void requestContentName(projectId, "dataset", result.data.id, datasetId).then((ok) => {
+        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+      });
+      return result;
+    },
     [projectKeys.detail(projectId), adminKeys.all],
   );
 }

@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
+import { requestContentName } from "@/lib/api/services/content-name-suggestion";
 import {
   formatPackageError,
   hasRelationSuggestionResources,
@@ -122,12 +123,19 @@ export function useCreateDatasetPackageMutation(
   return useMutation({
     mutationFn: async ({
       name,
+      name_edited,
       description,
       files,
       signal,
     }: CreateDatasetPackageRequest & { signal?: AbortSignal }) => {
       try {
-        return await fetchDatasets.createPackage(projectId, { name, description, files }, onProgress, signal, onState);
+        return await fetchDatasets.createPackage(
+          projectId,
+          { name, name_edited, description, files },
+          onProgress,
+          signal,
+          onState,
+        );
       } catch (error) {
         if (isPackageRouteUnavailable(error)) markPackageFeatureUnavailable();
         throw error;
@@ -135,6 +143,9 @@ export function useCreateDatasetPackageMutation(
     },
     retry: false,
     onSuccess: async (response) => {
+      void requestContentName(projectId, "dataset", response.meta.upload.version_id, response.data.id).then((ok) => {
+        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+      });
       await Promise.all(
         [
           projectKeys.detail(projectId),
@@ -164,6 +175,9 @@ export function useCreatePackageVersionMutation(
     },
     retry: false,
     onSuccess: async (response, variables) => {
+      void requestContentName(projectId, "dataset", response.data.id, variables.datasetId).then((ok) => {
+        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+      });
       await Promise.all(
         [
           projectKeys.detail(projectId),

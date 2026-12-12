@@ -569,6 +569,14 @@ describe("API service contracts", () => {
     }
   });
 
+  it("marks only manually edited dataset names in upload forms", async () => {
+    const file = new File(["a\n1"], "sample.csv", { type: "text/csv" });
+    await fetchDatasets.create(p, { name: "Custom", name_edited: true, file });
+    expect((adapter.mock.calls[0][0].data as FormData).get("name_edited")).toBe("true");
+    await fetchDatasets.create(p, { name: "sample", file });
+    expect((adapter.mock.calls[1][0].data as FormData).get("name_edited")).toBeNull();
+  });
+
   it.each(["artifact", "dataset"])("downloads a %s with filename and MIME type", async (kind) => {
     const blob = new Blob(["file"], { type: "application/pdf" });
     adapter.mockImplementation(async (config) =>
