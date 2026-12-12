@@ -557,6 +557,17 @@ describe("schema parsing & BE-1 handoff shapes", () => {
     });
   });
 
+  it("retains server-owned naming on package versions", () => {
+    const detail = parsePackageVersionDetail({
+      id: "ver-new",
+      dataset_id: "ds-1",
+      version_number: 2,
+      layout: "package",
+      name_suggestion: { status: "pending", attempts: 0 },
+    });
+    expect(detail?.name_suggestion?.status).toBe("pending");
+  });
+
   it("parses exact BE-1 GET /versions/{id} REFUSED combine shape with reason, message, and details", () => {
     const detail = parsePackageVersionDetail({
       id: "ver-refused",
