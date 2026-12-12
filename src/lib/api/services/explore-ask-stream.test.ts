@@ -4,7 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { isRecoverableAskDrop } from "@/app/(main)/projects/[projectId]/explore/_components/explore-ask-recovery";
+import {
+  describeExploreAskError,
+  isRecoverableAskDrop,
+  recoverAskAfterDrop,
+} from "@/app/(main)/projects/[projectId]/explore/_components/explore-ask-recovery";
 import { ExploreChat } from "@/app/(main)/projects/[projectId]/explore/_components/explore-chat";
 import { ExploreComposer } from "@/app/(main)/projects/[projectId]/explore/_components/explore-composer";
 import { ExplorePaperAnswer } from "@/app/(main)/projects/[projectId]/explore/_components/explore-paper-answer";
@@ -18,7 +22,7 @@ import {
   SseFrameParser,
   streamExploreAsk,
 } from "./explore-ask-stream";
-import type { ExploreStep } from "./fetch-explore";
+import type { ExploreSessionDetail, ExploreStep } from "./fetch-explore";
 
 vi.mock("../core", () => ({
   default: {
@@ -110,6 +114,146 @@ function makeStep(overrides: Partial<ExploreStep> = {}): ExploreStep {
 describe("SseFrameParser and streamExploreAsk wire contract", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("stops processing late frames after cancellation and accepts exactly one result on retry", async () => {
+    const abort = new AbortController();
+    const seen: string[] = [];
+    const streamState: { controller?: ReadableStreamDefaultController<Uint8Array> } = {};
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamState.controller = controller;
+      },
+    });
+    mockedApi.fetchStream.mockResolvedValueOnce(
+      new Response(stream, { headers: { "content-type": "text/event-stream" } }),
+    );
+    const first = streamExploreAsk(
+      "/stream",
+      { question: "Compare", request_id: "first" },
+      {
+        signal: abort.signal,
+        onStart: () => seen.push("start"),
+        onProgress: () => {
+          seen.push("progress");
+          abort.abort();
+        },
+      },
+    );
+    if (!streamState.controller) throw new Error("Stream fixture did not start");
+    streamState.controller.enqueue(
+      new TextEncoder().encode(
+        `event: start\ndata: {"request_id":"first"}\n\nevent: progress\ndata: {"at":"t","type":"retrieve","label":"Reading"}\n\nevent: progress\ndata: {"at":"t2","type":"synthesize","label":"Late"}\n\nevent: result\ndata: ${JSON.stringify(makeStep({ id: "stale" }))}\n\n`,
+      ),
+    );
+    await expect(first).rejects.toMatchObject({ name: "AbortError" });
+    expect(seen).toEqual(["start", "progress"]);
+
+    const retryStep = makeStep({ id: "retry-result" });
+    mockedApi.fetchStream.mockResolvedValueOnce(
+      makeChunkedSseResponse([
+        `event: start\ndata: {"request_id":"retry"}\n\nevent: result\ndata: ${JSON.stringify(retryStep)}\n\nevent: result\ndata: ${JSON.stringify(makeStep({ id: "duplicate" }))}\n\nevent: progress\ndata: {"at":"late","type":"retrieve","label":"Late"}\n\n`,
+      ]),
+    );
+    const retried = await streamExploreAsk(
+      "/stream",
+      { question: "Compare", request_id: "retry" },
+      {
+        onProgress: () => seen.push("retry-late"),
+      },
+    );
+    expect(retried.step.id).toBe("retry-result");
+    expect(retried.requestId).toBe("retry");
+    expect(seen).toEqual(["start", "progress"]);
+    expect(mockedApi.fetchStream).toHaveBeenCalledTimes(2);
+  });
+
+  it("recovers a delayed persisted answer after an idle timeout without sending another ask", async () => {
+    vi.useFakeTimers();
+    try {
+      mockedApi.fetchStream.mockImplementationOnce(async (_path, options) => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('event: start\ndata: {"request_id":"slow"}\n\n'));
+            options?.signal?.addEventListener("abort", () =>
+              controller.error(new DOMException("Aborted", "AbortError")),
+            );
+          },
+        });
+        return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+      });
+      const pending = streamExploreAsk("/stream", { question: "Slow question" }, { timeoutMs: 100 });
+      const failure = pending.catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(101);
+      const error = await failure;
+      expect(error).toMatchObject({ code: "ASK_STREAM_TIMEOUT" });
+      expect(describeExploreAskError(error, { phase: "ask", projectId: "p" }).title).toBe("Question timed out");
+      expect(isRecoverableAskDrop(error)).toBe(true);
+      const step = makeStep({ id: "persisted", question: "Slow question" });
+      const detail = { session: { id: "s" }, steps: [step] } as ExploreSessionDetail;
+      const fetchSession = vi
+        .fn()
+        .mockResolvedValueOnce({ ...detail, steps: [] })
+        .mockResolvedValueOnce(detail);
+      const recovered = await recoverAskAfterDrop({
+        fetchSession,
+        knownStepIds: new Set(),
+        question: "Slow question",
+        parentStepId: null,
+        delayMs: 0,
+      });
+      expect(recovered?.step.id).toBe("persisted");
+      expect(fetchSession).toHaveBeenCalledTimes(2);
+      expect(mockedApi.fetchStream).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores a delayed result delivered after stop while a read is pending", async () => {
+    const state: { controller?: ReadableStreamDefaultController<Uint8Array> } = {};
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        state.controller = controller;
+      },
+    });
+    mockedApi.fetchStream.mockResolvedValueOnce(
+      new Response(stream, { headers: { "content-type": "text/event-stream" } }),
+    );
+    const abort = new AbortController();
+    let notifyStart: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => {
+      notifyStart = resolve;
+    });
+    const onProgress = vi.fn();
+    const pending = streamExploreAsk(
+      "/stream",
+      { question: "Delayed" },
+      { signal: abort.signal, onStart: notifyStart, onProgress },
+    );
+    if (!state.controller) throw new Error("Stream fixture did not start");
+    state.controller.enqueue(new TextEncoder().encode('event: start\ndata: {"request_id":"delayed"}\n\n'));
+    await started;
+    abort.abort();
+    state.controller.enqueue(
+      new TextEncoder().encode(
+        `event: progress\ndata: {"at":"late","type":"retrieve","label":"Late"}\n\nevent: result\ndata: ${JSON.stringify(makeStep({ id: "stale" }))}\n\n`,
+      ),
+    );
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(onProgress).not.toHaveBeenCalled();
+  });
+
+  it.each(["provider_timeout", "request_timeout"])("preserves %s from SSE and JSON errors", async (reason) => {
+    const error = { code: "PAPER_MODEL_ERROR", message: "Provider failed", reason };
+    mockedApi.fetchStream.mockResolvedValueOnce(
+      makeChunkedSseResponse([`event: error\ndata: ${JSON.stringify(error)}\n\n`]),
+    );
+    await expect(streamExploreAsk("/stream", { question: "Question" })).rejects.toMatchObject(error);
+    mockedApi.fetchStream.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    await expect(streamExploreAsk("/stream", { question: "Question" })).rejects.toMatchObject(error);
   });
 
   it("reassembles fragmented SSE frames, CRLF split across chunks, UTF-8 text, and comment keepalives", () => {
@@ -400,8 +544,8 @@ describe("Truthful streaming timeline, citation metadata, and Esc-to-stop UI ren
         onAskAbout: () => undefined,
       }),
     );
-    expect(paperHtml).toContain("3 Method");
-    expect(paperHtml).toContain("Vladimir Karpukhin, Barlas Oguz, Sewon Min et al.");
+    // Hover-card contents render in a portal only after the citation is opened.
+    expect(paperHtml).toContain('aria-label="Citation 1: Dense Passage Retrieval, p. 2"');
     expect(paperHtml).toContain("2 steps");
 
     const composerRunningHtml = renderToStaticMarkup(

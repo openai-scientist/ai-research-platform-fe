@@ -213,6 +213,7 @@ export function getPaperAnswerPayload(step: ExploreStep): PaperAnswerPayload {
     answer,
     citations,
     not_found: notFound,
+    ...(nested?.clarification !== undefined ? { clarification: nested.clarification } : {}),
     answered_from: answeredFrom,
     ...(sourceFileIds ? { source_file_ids: sourceFileIds } : {}),
     ...(sourceHashes !== undefined ? { source_hashes: sourceHashes } : {}),

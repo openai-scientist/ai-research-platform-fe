@@ -67,15 +67,11 @@ function CitationChip({
   citation,
   paperTitle,
   active,
-  highlighted,
-  onHoverChange,
   onClick,
 }: {
   citation: PaperCitation;
   paperTitle: string;
   active: boolean;
-  highlighted: boolean;
-  onHoverChange?: (n: number | null) => void;
   onClick: () => void;
 }) {
   const pageLabel = citation.page ? `p. ${citation.page}` : null;
@@ -87,9 +83,6 @@ function CitationChip({
     "bg-violet-500/12 text-violet-800 hover:bg-violet-500/20 dark:bg-violet-500/18 dark:text-violet-200 dark:hover:bg-violet-500/28";
   if (active) {
     chipTone = "bg-violet-600 text-white shadow-2xs dark:bg-violet-500 dark:text-white";
-  } else if (highlighted) {
-    chipTone =
-      "bg-violet-500/22 text-violet-900 ring-1 ring-violet-500/40 dark:bg-violet-500/28 dark:text-violet-100 dark:ring-violet-400/45";
   }
 
   return (
@@ -98,10 +91,6 @@ function CitationChip({
         <button
           type="button"
           onClick={onClick}
-          onMouseEnter={() => onHoverChange?.(citation.n)}
-          onMouseLeave={() => onHoverChange?.(null)}
-          onFocus={() => onHoverChange?.(citation.n)}
-          onBlur={() => onHoverChange?.(null)}
           aria-label={ariaLabel}
           className={cn(
             "mx-0.5 inline-flex h-4.5 min-w-5 cursor-pointer items-center justify-center rounded-md px-1 align-baseline font-medium font-mono text-[11px] leading-none transition-colors",
@@ -172,9 +161,7 @@ function injectCitationChips(
   citationMap: ReadonlyMap<number, PaperCitation>,
   papersByFileId: ReadonlyMap<string, PaperIndexItem> | undefined,
   activeCitationKey: string | null,
-  hoveredCitationN: number | null,
   stepId: string,
-  onHoverCitation: (n: number | null) => void,
   onOpenCitation: (citation: PaperCitation) => void,
 ): ReactNode {
   return Children.map(children, (child, childIdx) => {
@@ -199,8 +186,6 @@ function injectCitationChips(
                 citation={segment.citation}
                 paperTitle={getCitationDisplayTitle(segment.citation, papersByFileId)}
                 active={activeCitationKey === `${stepId}:${segment.n}`}
-                highlighted={hoveredCitationN === segment.n}
-                onHoverChange={onHoverCitation}
                 onClick={() => onOpenCitation(segment.citation)}
               />
             );
@@ -220,9 +205,7 @@ function injectCitationChips(
           citationMap,
           papersByFileId,
           activeCitationKey,
-          hoveredCitationN,
           stepId,
-          onHoverCitation,
           onOpenCitation,
         ),
       });
@@ -351,7 +334,6 @@ export function ExplorePaperAnswer({
   const progressItems = step.progress ?? [];
   const [copied, setCopied] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
-  const [hoveredCitationN, setHoveredCitationN] = useState<number | null>(null);
 
   useEffect(() => {
     if (!copied) return;
@@ -394,15 +376,8 @@ export function ExplorePaperAnswer({
     () =>
       function PaperAnswerMarkdown({ text }) {
         const withChips = (children: ReactNode) =>
-          injectCitationChips(
-            children,
-            citationMap,
-            papersByFileId,
-            activeCitationKey,
-            hoveredCitationN,
-            step.id,
-            setHoveredCitationN,
-            (citation) => onOpenCitation(step, citation),
+          injectCitationChips(children, citationMap, papersByFileId, activeCitationKey, step.id, (citation) =>
+            onOpenCitation(step, citation),
           );
 
         return (
@@ -461,7 +436,7 @@ export function ExplorePaperAnswer({
           </div>
         );
       },
-    [activeCitationKey, citationMap, hoveredCitationN, onOpenCitation, papersByFileId, step],
+    [activeCitationKey, citationMap, onOpenCitation, papersByFileId, step],
   );
 
   const EmptyPart = useMemo(() => () => null, []);
@@ -560,7 +535,10 @@ export function ExplorePaperAnswer({
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-paper-answer-state="answered">
+    <div
+      className="flex min-w-0 flex-col gap-3"
+      data-paper-answer-state={payload.clarification ? "clarification" : "answered"}
+    >
       {headerMeta}
 
       <ThreadPrimitive.ViewportProvider>

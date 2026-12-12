@@ -413,6 +413,76 @@ describe("citation mapping and PDF bbox scaling math", () => {
 });
 
 describe("not_found rendering and Papers tab visibility", () => {
+  it("preserves clarification separately from missing evidence and cited partial answers", () => {
+    const clarification = exploreSessionDetailSchema.parse({
+      session: {
+        id: "s",
+        title: "Papers",
+        created_at: "2026-12-10T09:00:00Z",
+        created_by: "u",
+        last_activity_at: "2026-12-10T09:00:00Z",
+        dataset_version_ids: [],
+        step_count: 1,
+      },
+      steps: [
+        {
+          ...makePaperStep(),
+          paper_answer: { answer: "Which paper do you mean?", not_found: false, clarification: true, citations: [] },
+        },
+      ],
+    }).steps[0] as ExploreStep;
+    expect(getPaperAnswerPayload(clarification).clarification).toBe(true);
+    const html = renderToStaticMarkup(
+      createElement(ExplorePaperAnswer, {
+        step: clarification,
+        canAsk: true,
+        askDisabled: false,
+        onOpenCitation: () => undefined,
+        onAskAbout: () => undefined,
+      }),
+    );
+    expect(html).toContain('data-paper-answer-state="clarification"');
+    expect(html).toContain("Which paper do you mean?");
+    expect(html).not.toContain('data-paper-answer-state="not_found"');
+    expect(html).not.toContain("Citation 1:");
+    expect(getPaperAnswerPayload(makePaperStep()).clarification).toBeUndefined();
+  });
+
+  it("keeps cited partial answers and their evidence gaps together", () => {
+    const step = makePaperStep({
+      answer: "| Method | Evidence |\n| --- | --- |\n| DPR | Encoders [1] |\n| Data | Not enough evidence |",
+      citations: [
+        {
+          n: 1,
+          project_file_id: "file-1",
+          filename: "dpr.pdf",
+          title: "DPR",
+          paper: null,
+          page: 2,
+          bbox: null,
+          quote: "Encoders",
+          chunk_id: "c1",
+          score: null,
+          confirmed: false,
+          evidence_id: null,
+        },
+      ],
+      not_found: false,
+    });
+    const html = renderToStaticMarkup(
+      createElement(ExplorePaperAnswer, {
+        step,
+        canAsk: true,
+        askDisabled: false,
+        onOpenCitation: () => undefined,
+        onAskAbout: () => undefined,
+      }),
+    );
+    expect(html).toContain('data-paper-answer-state="answered"');
+    expect(html).toContain("Not enough evidence");
+    expect(html).toContain('aria-label="Citation 1: DPR, p. 2"');
+    expect(html).not.toContain('data-paper-answer-state="not_found"');
+  });
   it("renders paper_answer not_found as a distinct Not found state rather than a normal answer", () => {
     const notFoundStep = makePaperStep({
       payload: {

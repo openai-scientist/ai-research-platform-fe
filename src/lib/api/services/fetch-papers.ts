@@ -431,6 +431,7 @@ export const paperAnswerPayloadSchema = z
     answer: z.string().optional().default(""),
     citations: z.array(paperCitationSchema).optional().default([]),
     not_found: z.boolean().optional().default(false),
+    clarification: z.boolean().optional(),
     answered_from: z.enum(["data", "papers"]).nullable().optional().default(null),
     source_file_ids: z.array(z.string()).optional(),
     source_hashes: z.record(z.string(), z.string()).nullable().optional(),
@@ -444,6 +445,7 @@ export interface PaperAnswerPayload {
   answer: string;
   citations: PaperCitation[];
   not_found: boolean;
+  clarification?: boolean;
   answered_from?: ExploreAnsweredFrom | null;
   source_file_ids?: string[];
   source_hashes?: Record<string, string> | null;

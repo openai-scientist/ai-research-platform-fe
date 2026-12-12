@@ -28,6 +28,7 @@ export const exploreAskStreamErrorSchema = z.object({
   message: z.string().optional().default("The server encountered an error. Please try again."),
   status: z.number().int().optional(),
   request_id: z.string().nullable().optional(),
+  reason: z.string().nullable().optional(),
 });
 
 export interface ExploreAskStreamErrorEvent {
@@ -35,6 +36,7 @@ export interface ExploreAskStreamErrorEvent {
   message: string;
   status?: number;
   request_id?: string | null;
+  reason?: string | null;
 }
 
 export type ExploreAskStreamEvent =
@@ -221,7 +223,8 @@ function unwrapErrorPayload(raw: unknown): ExploreAskStreamErrorEvent {
     ) {
       requestId = (rec.meta as Record<string, unknown>).request_id as string;
     }
-    return { code, message, status, request_id: requestId };
+    const reason = typeof rec.reason === "string" ? rec.reason : nestedError?.reason;
+    return { code, message, status, request_id: requestId, reason: typeof reason === "string" ? reason : null };
   }
   return { code: "STREAM_ERROR", message: "The server encountered an error. Please try again." };
 }
@@ -391,7 +394,15 @@ export async function streamExploreAsk(
         return { step, requestId: input.request_id ?? null };
       }
       const err = unwrapErrorPayload(json);
-      throw new ApiError(err.status ?? response.status, err.code, err.message, [], err.request_id ?? null);
+      throw new ApiError(
+        err.status ?? response.status,
+        err.code,
+        err.message,
+        [],
+        err.request_id ?? null,
+        null,
+        err.reason ?? null,
+      );
     }
 
     if (!response.body) {
@@ -408,6 +419,7 @@ export async function streamExploreAsk(
 
     const handleFrames = (frames: readonly RawSseFrame[]) => {
       for (const frame of frames) {
+        if (combinedController.signal.aborted || finalStep || streamError) break;
         const parsed = parseExploreAskStreamFrame(frame);
         if (!parsed) continue;
         if (parsed.event === "start") {
@@ -427,6 +439,9 @@ export async function streamExploreAsk(
       let reading = true;
       while (reading) {
         const { done, value } = await reader.read();
+        if (combinedController.signal.aborted) {
+          throw new DOMException("The operation was aborted.", "AbortError");
+        }
         resetIdleTimer();
         if (done) {
           handleFrames(parser.push(decoder.decode()));
@@ -437,6 +452,9 @@ export async function streamExploreAsk(
         if (value && value.byteLength > 0) {
           handleFrames(parser.push(decoder.decode(value, { stream: true })));
         }
+        if (combinedController.signal.aborted) {
+          throw new DOMException("The operation was aborted.", "AbortError");
+        }
         if (finalStep || streamError) {
           // Terminal event received; close the stream reader cleanly.
           await reader.cancel().catch(() => undefined);
@@ -444,12 +462,25 @@ export async function streamExploreAsk(
         }
       }
     } finally {
+      if (combinedController.signal.aborted) void reader.cancel().catch(() => undefined);
       reader.releaseLock();
+    }
+
+    if (combinedController.signal.aborted) {
+      throw new DOMException("The operation was aborted.", "AbortError");
     }
 
     if (streamError !== null) {
       const err = streamError as ExploreAskStreamErrorEvent;
-      throw new ApiError(err.status ?? 500, err.code, err.message, [], err.request_id ?? serverRequestId);
+      throw new ApiError(
+        err.status ?? 500,
+        err.code,
+        err.message,
+        [],
+        err.request_id ?? serverRequestId,
+        null,
+        err.reason ?? null,
+      );
     }
 
     if (finalStep !== null) {
@@ -463,7 +494,7 @@ export async function streamExploreAsk(
     throw new ApiError(0, "STREAM_INCOMPLETE", "The stream ended before an answer arrived.");
   } catch (error) {
     if (timedOut && !handlers.signal?.aborted) {
-      throw new ApiError(0, "NETWORK_ERROR", "The connection timed out before a reply arrived.");
+      throw new ApiError(0, "ASK_STREAM_TIMEOUT", "The connection timed out before a reply arrived.");
     }
     throw error;
   } finally {

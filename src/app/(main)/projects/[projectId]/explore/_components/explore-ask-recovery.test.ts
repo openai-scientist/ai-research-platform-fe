@@ -57,6 +57,7 @@ describe("explore-ask-recovery", () => {
       expect(isRecoverableAskDrop(new ApiError(500, "HTTP_ERROR", "The server encountered an error."))).toBe(true);
       expect(isRecoverableAskDrop(new ApiError(504, "HTTP_ERROR", "Gateway timeout"))).toBe(true);
       expect(isRecoverableAskDrop(new ApiError(0, "NETWORK_ERROR", "Unable to connect"))).toBe(true);
+      expect(isRecoverableAskDrop(new ApiError(0, "ASK_STREAM_TIMEOUT", "Timed out"))).toBe(true);
       expect(isRecoverableAskDrop(new Error("socket hang up"))).toBe(true);
     });
 
@@ -175,11 +176,48 @@ describe("explore-ask-recovery", () => {
     });
 
     it("never shows HTTP_ERROR as the error badge for proxy timeouts", () => {
-      const err = new ApiError(500, "HTTP_ERROR", "The server encountered an error. Please try again.");
+      const err = new ApiError(524, "HTTP_ERROR", "Gateway timeout");
       const inline = describeExploreAskError(err, { phase: "ask", projectId: "proj-1" });
       expect(inline.code).toBeNull();
       expect(inline.title).toBe("Question timed out");
       expect(inline.actions.some((a) => a.label === "Try again")).toBe(true);
+    });
+
+    it("does not mislabel a service failure as a timeout", () => {
+      for (const status of [500, 502, 503]) {
+        const inline = describeExploreAskError(new ApiError(status, "HTTP_ERROR", "Unavailable"), {
+          phase: "ask",
+          projectId: "proj-1",
+        });
+        expect(inline.title).toBe("Service unavailable");
+        expect(inline.actions.some((action) => action.kind === "retry")).toBe(true);
+      }
+    });
+
+    it("distinguishes a client stream timeout from a dropped connection", () => {
+      const context = { phase: "ask" as const, projectId: "proj-1" };
+      expect(describeExploreAskError(new ApiError(0, "ASK_STREAM_TIMEOUT", "Timed out"), context).title).toBe(
+        "Question timed out",
+      );
+      expect(describeExploreAskError(new ApiError(0, "NETWORK_ERROR", "Disconnected"), context).title).toBe(
+        "Connection interrupted",
+      );
+    });
+
+    it("uses the backend reason to distinguish paper timeouts without guessing from messages", () => {
+      const context = { phase: "ask" as const, projectId: "proj-1" };
+      for (const reason of ["provider_timeout", "request_timeout"]) {
+        const error = new ApiError(502, "PAPER_MODEL_ERROR", "Backend detail", [], null, null, reason);
+        expect(describeExploreAskError(error, context)).toMatchObject({
+          code: "PAPER_MODEL_ERROR",
+          title: "Question timed out",
+          message: "Backend detail",
+        });
+      }
+      for (const reason of [null, "unknown"]) {
+        const error = new ApiError(502, "PAPER_MODEL_ERROR", "Backend detail", [], null, null, reason);
+        expect(describeExploreAskError(error, context).title).not.toBe("Question timed out");
+      }
     });
   });
 });

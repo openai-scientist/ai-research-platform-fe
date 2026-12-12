@@ -127,9 +127,29 @@ export async function recoverAskAfterDrop(options: {
  * Converts an Explore `/ask` failure into an inline alert:
  * - Real backend `ApiError`s preserve the backend's exact `code` and `message`.
  * - Transport / proxy drops (`HTTP_ERROR`, `NETWORK_ERROR`, or raw fetch failures) never show the
- *   misleading `"HTTP_ERROR"` badge; they explain that the connection timed out and offer Try again / Dismiss.
+ *   misleading `"HTTP_ERROR"` badge; only explicit gateway timeouts are described as timeouts.
  */
 export function describeExploreAskError(error: unknown, context: StudioErrorContext): StudioInlineError {
+  if (
+    error instanceof ApiError &&
+    error.code === "PAPER_MODEL_ERROR" &&
+    (error.reason === "provider_timeout" || error.reason === "request_timeout")
+  ) {
+    return {
+      code: error.code,
+      title: "Question timed out",
+      message: error.message,
+      actions: [{ kind: "retry", label: "Try again" }],
+    };
+  }
+  if (error instanceof ApiError && error.code === "ASK_STREAM_TIMEOUT") {
+    return {
+      code: null,
+      title: "Question timed out",
+      message: error.message,
+      actions: [{ kind: "retry", label: "Try again" }],
+    };
+  }
   if (
     error instanceof ApiError &&
     error.code !== "HTTP_ERROR" &&
@@ -140,13 +160,22 @@ export function describeExploreAskError(error: unknown, context: StudioErrorCont
   }
 
   if (error instanceof ApiError && error.code === "HTTP_ERROR") {
-    const isProxyOrServerDrop = error.status === 0 || error.status >= 500;
+    const isTimeout = error.status === 408 || error.status === 504 || error.status === 524;
+    const isServerError = error.status >= 500;
+    let title = "Could not run question";
+    let message = error.message || "The request could not be completed. Please try again.";
+    if (isTimeout) {
+      title = "Question timed out";
+      message =
+        "The connection closed before a reply arrived. The answer may still finish shortly, or you can try again.";
+    } else if (isServerError) {
+      title = "Service unavailable";
+      message = "The service could not complete the question. Please try again.";
+    }
     return {
       code: null,
-      title: isProxyOrServerDrop ? "Question timed out" : "Could not run question",
-      message: isProxyOrServerDrop
-        ? "The connection closed before a reply arrived. The answer may still finish shortly, or you can try again."
-        : error.message || "The request could not be completed. Please try again.",
+      title,
+      message,
       actions: [{ kind: "retry", label: "Try again" }],
     };
   }
