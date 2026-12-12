@@ -2,6 +2,8 @@
 
 import { useRef } from "react";
 
+import { cn } from "cn";
+
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -67,7 +69,10 @@ export function DatasetCollectionDialog(props: Props) {
     >
       <DialogContent
         showCloseButton={!busy}
-        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        className={cn(
+          "flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0",
+          props.stage === "review" ? "sm:max-w-5xl" : "sm:max-w-2xl",
+        )}
       >
         <DialogHeader className="border-b px-5 py-4 pr-12">
           <DialogTitle>{props.stage === "choose" ? "Import datasets" : "Review data collection"}</DialogTitle>

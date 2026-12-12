@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 
+import { ArrowRight, GitBranch, Table2, Unlink } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { type CollectionInspection, collectionReviewSummary } from "@/lib/api/services/inspect-dataset-collection";
 
@@ -26,20 +29,21 @@ export function DatasetCollectionReview({ inspection }: { inspection: Collection
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-3 gap-3 rounded-lg border p-3">
-        <div>
-          <p className="font-semibold text-lg tabular-nums">{tables.length}</p>
-          <p className="text-muted-foreground text-xs">Tables</p>
-        </div>
-        <div>
-          <p className="font-semibold text-lg tabular-nums">{links.length + stackLinks.length}</p>
-          <p className="text-muted-foreground text-xs">Suggested links</p>
-        </div>
-        <div>
-          <p className="font-semibold text-lg tabular-nums">{unlinkedCount}</p>
-          <p className="text-muted-foreground text-xs">Unlinked tables</p>
-        </div>
-      </div>
+      <dl className="grid grid-cols-3 divide-x rounded-lg border bg-muted/30">
+        {[
+          { label: "Tables", value: tables.length, icon: Table2 },
+          { label: "Suggested links", value: links.length + stackLinks.length, icon: GitBranch },
+          { label: "Unlinked tables", value: unlinkedCount, icon: Unlink },
+        ].map(({ label, value, icon: Icon }) => (
+          <div key={label} className="flex min-w-0 flex-col gap-2 px-3 py-3 sm:px-4">
+            <dt className="flex items-center gap-2 text-muted-foreground text-xs">
+              <Icon className="hidden size-4 shrink-0 text-primary sm:block" aria-hidden="true" />
+              {label}
+            </dt>
+            <dd className="font-semibold text-xl tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
       {inspection.suggestions.sampled && (
         <p className="text-muted-foreground text-xs">
           Suggestions are based on sampled data and have not been verified.
@@ -47,18 +51,34 @@ export function DatasetCollectionReview({ inspection }: { inspection: Collection
       )}
       {links.length + stackLinks.length > 0 ? (
         <div className="flex flex-col gap-3">
-          <p className="font-medium text-sm">Possible relationships</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-semibold text-sm">Possible relationships</p>
+              <p className="mt-1 text-muted-foreground text-xs">Inspect suggested links between tables.</p>
+            </div>
+            <Badge variant="secondary">Unverified</Badge>
+          </div>
           <ul className="flex flex-col divide-y rounded-lg border">
             {links.map((link) => (
-              <li key={`${link.via}:${link.name}:${link.key}`} className="flex flex-col gap-1 p-3 text-sm">
-                <span className="break-words font-medium">
-                  {link.via} → {link.name}
+              <li
+                key={`${link.via}:${link.name}:${link.key}`}
+                className="flex min-w-0 items-start gap-3 p-3 text-sm sm:p-4"
+              >
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                  <GitBranch className="size-4" aria-hidden="true" />
                 </span>
-                <span className="text-muted-foreground text-xs">
-                  Suggested key: {link.key}
-                  {link.cardinality ? ` · ${link.cardinality}` : ""}
-                  {link.confidence !== "none" ? ` · ${link.confidence} confidence` : ""}
-                </span>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-medium">
+                    <span className="break-all">{link.via}</span>
+                    <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-label="to" />
+                    <span className="break-all">{link.name}</span>
+                  </span>
+                  <span className="text-muted-foreground text-xs">
+                    Suggested key: <span className="font-mono text-foreground">{link.key}</span>
+                    {link.cardinality ? ` · ${link.cardinality}` : ""}
+                    {link.confidence !== "none" ? ` · ${link.confidence} confidence` : ""}
+                  </span>
+                </div>
               </li>
             ))}
             {stackLinks.map((link) => (
@@ -74,19 +94,28 @@ export function DatasetCollectionReview({ inspection }: { inspection: Collection
             Suggestions are unverified and are not saved as relationships. Tables remain independent; you can configure
             relationships after creation.
           </p>
-          <Button variant="outline" size="sm" className="self-start" onClick={() => setShowGraph((open) => !open)}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="self-start"
+            aria-expanded={showGraph}
+            aria-controls="collection-relationship-graph"
+            onClick={() => setShowGraph((open) => !open)}
+          >
             {showGraph ? "Hide relationships" : "Review relationships"}
           </Button>
           {showGraph && (
-            <section aria-label="Suggested relationship graph">
+            <section id="collection-relationship-graph" aria-label="Suggested relationship graph">
               <p className="pb-2 text-muted-foreground text-xs">
-                Suggested graph preview only. No relationship is applied to the collection.
+                Suggested graph preview only. No relationship is applied to the collection. Scroll horizontally or use
+                the graph controls to explore.
               </p>
               <DatasetPackageRelations
                 resources={graphResources}
                 suggestion={inspection.suggestions}
                 compact
                 hideSummary
+                readableCanvas
               />
             </section>
           )}

@@ -101,6 +101,8 @@ export interface DatasetPackageRelationsProps {
   compact?: boolean;
   /** Omit the one-line summary header when rendered as a secondary preview pane. */
   hideSummary?: boolean;
+  /** Keep the advisory canvas legible in a horizontally scrollable area. */
+  readableCanvas?: boolean;
 }
 
 interface RelationFlowInteraction {
@@ -926,9 +928,11 @@ function FitViewOnChange({ fitKey }: { fitKey: string }) {
 function RelationFlowCanvas({
   layout,
   interaction,
+  readableCanvas = false,
 }: {
   layout: RelationFlowLayout;
   interaction: RelationFlowInteraction;
+  readableCanvas?: boolean;
 }) {
   if (layout.nodes.length === 0) {
     return (
@@ -938,67 +942,90 @@ function RelationFlowCanvas({
     );
   }
 
+  const bounds = layout.nodes.reduce(
+    (result, node) => ({
+      minX: Math.min(result.minX, node.position.x),
+      minY: Math.min(result.minY, node.position.y),
+      maxX: Math.max(result.maxX, node.position.x + node.data.width),
+      maxY: Math.max(result.maxY, node.position.y + node.data.height),
+    }),
+    { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
+  );
+  const canvasWidth = Math.ceil((bounds.maxX - bounds.minX) * 1.35 + 80);
+  const canvasHeight = Math.max(layout.canvasHeight, Math.ceil((bounds.maxY - bounds.minY) * 1.35 + 80));
+
   return (
     <RelationFlowInteractionContext.Provider value={interaction}>
-      <div
-        data-slot="relations-flow-canvas"
-        style={{ height: layout.canvasHeight }}
-        className="relative w-full overflow-hidden rounded-lg border bg-background/70"
+      <section
+        tabIndex={readableCanvas ? 0 : undefined}
+        aria-label={readableCanvas ? "Scrollable suggested relationship graph" : "Relationship graph"}
+        className={cn(
+          readableCanvas && "overflow-x-auto rounded-lg focus-visible:outline-2 focus-visible:outline-ring",
+        )}
       >
-        <ReactFlowProvider>
-          <ReactFlow
-            nodes={layout.nodes}
-            edges={layout.edges}
-            nodeTypes={RELATION_NODE_TYPES}
-            edgeTypes={RELATION_EDGE_TYPES}
-            fitView
-            fitViewOptions={{ padding: 0.12, maxZoom: 1, minZoom: 0.4 }}
-            nodesDraggable={false}
-            nodesConnectable={false}
-            elementsSelectable={false}
-            nodesFocusable={false}
-            edgesFocusable={false}
-            panOnDrag
-            zoomOnPinch
-            zoomOnDoubleClick
-            zoomOnScroll={false}
-            preventScrolling={false}
-            minZoom={0.35}
-            maxZoom={1.6}
-            proOptions={{ hideAttribution: true }}
-            className={cn(
-              "[--xy-background-color:transparent]",
-              "[--xy-controls-button-background-color-hover:var(--muted)] [--xy-controls-button-background-color:var(--card)]",
-              "[--xy-controls-button-color-hover:var(--foreground)] [--xy-controls-button-color:var(--foreground)]",
-              "[--xy-controls-button-border-color:var(--border)]",
-              "[--xy-minimap-background-color:var(--card)]",
-              "[--xy-minimap-mask-background-color:color-mix(in_oklch,var(--muted)_70%,transparent)]",
-              "[--xy-attribution-background-color:transparent]",
-            )}
-          >
-            <Background gap={18} size={1} className="[&_circle]:fill-foreground/15" />
-            <Controls showInteractive={false} position="bottom-left" />
-            {layout.showMiniMap && (
-              <MiniMap
-                position="bottom-right"
-                pannable
-                zoomable
-                style={{ width: 132, height: 80 }}
-                className="overflow-hidden rounded-md border border-border"
-                nodeClassName={(node) => {
-                  if (node.type === "stackGroup") return "fill-emerald-500/20 stroke-emerald-500/50";
-                  const data = node.data as ResourceFlowNodeData | undefined;
-                  if (data?.suggested) return "fill-amber-500/60";
-                  if (data?.node.role === "primary") return "fill-sky-500/75";
-                  if (data?.node.role === "stack") return "fill-emerald-500/70";
-                  return "fill-violet-500/70";
-                }}
-              />
-            )}
-            <FitViewOnChange fitKey={layout.fitKey} />
-          </ReactFlow>
-        </ReactFlowProvider>
-      </div>
+        <div
+          data-slot="relations-flow-canvas"
+          style={{
+            height: readableCanvas ? canvasHeight : layout.canvasHeight,
+            minWidth: readableCanvas ? canvasWidth : undefined,
+          }}
+          className="relative w-full overflow-hidden rounded-lg border bg-background/70"
+        >
+          <ReactFlowProvider>
+            <ReactFlow
+              nodes={layout.nodes}
+              edges={layout.edges}
+              nodeTypes={RELATION_NODE_TYPES}
+              edgeTypes={RELATION_EDGE_TYPES}
+              fitView
+              fitViewOptions={{ padding: 0.12, maxZoom: 1, minZoom: 0.4 }}
+              nodesDraggable={false}
+              nodesConnectable={false}
+              elementsSelectable={false}
+              nodesFocusable={false}
+              edgesFocusable={false}
+              panOnDrag
+              zoomOnPinch
+              zoomOnDoubleClick
+              zoomOnScroll={false}
+              preventScrolling={false}
+              minZoom={0.35}
+              maxZoom={1.6}
+              proOptions={{ hideAttribution: true }}
+              className={cn(
+                "[--xy-background-color:transparent]",
+                "[--xy-controls-button-background-color-hover:var(--muted)] [--xy-controls-button-background-color:var(--card)]",
+                "[--xy-controls-button-color-hover:var(--foreground)] [--xy-controls-button-color:var(--foreground)]",
+                "[--xy-controls-button-border-color:var(--border)]",
+                "[--xy-minimap-background-color:var(--card)]",
+                "[--xy-minimap-mask-background-color:color-mix(in_oklch,var(--muted)_70%,transparent)]",
+                "[--xy-attribution-background-color:transparent]",
+              )}
+            >
+              <Background gap={18} size={1} className="[&_circle]:fill-foreground/15" />
+              <Controls showInteractive={false} position="bottom-left" />
+              {layout.showMiniMap && (
+                <MiniMap
+                  position="bottom-right"
+                  pannable
+                  zoomable
+                  style={{ width: 132, height: 80 }}
+                  className="overflow-hidden rounded-md border border-border"
+                  nodeClassName={(node) => {
+                    if (node.type === "stackGroup") return "fill-emerald-500/20 stroke-emerald-500/50";
+                    const data = node.data as ResourceFlowNodeData | undefined;
+                    if (data?.suggested) return "fill-amber-500/60";
+                    if (data?.node.role === "primary") return "fill-sky-500/75";
+                    if (data?.node.role === "stack") return "fill-emerald-500/70";
+                    return "fill-violet-500/70";
+                  }}
+                />
+              )}
+              <FitViewOnChange fitKey={layout.fitKey} />
+            </ReactFlow>
+          </ReactFlowProvider>
+        </div>
+      </section>
     </RelationFlowInteractionContext.Provider>
   );
 }
@@ -1270,6 +1297,7 @@ export function DatasetPackageRelations({
   headerAction,
   compact = false,
   hideSummary = false,
+  readableCanvas = false,
 }: DatasetPackageRelationsProps) {
   const isDesktop = useDesktopCanvasMedia();
 
@@ -1359,7 +1387,7 @@ export function DatasetPackageRelations({
             {/* Interactive React Flow + Dagre canvas on desktop/tablet (md+) */}
             {isDesktop && (
               <div className="hidden md:block">
-                <RelationFlowCanvas layout={flowLayout} interaction={interaction} />
+                <RelationFlowCanvas layout={flowLayout} interaction={interaction} readableCanvas={readableCanvas} />
               </div>
             )}
 
