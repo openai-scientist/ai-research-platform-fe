@@ -128,6 +128,30 @@ describe("Explore source picker rows", () => {
     expect(html.match(/data-thumbnail="paper"/g)).toHaveLength(3);
   });
 
+  it("places review files and indexed papers in one responsive grid", () => {
+    const projectDocuments: ProjectFileItem[] = [
+      {
+        id: "codebook",
+        project_id: "project",
+        filename: "C05 Wine Codebook.txt",
+        kind: "text",
+        content_type: "text/plain",
+        size_bytes: 512,
+        sha256: "",
+        created_by_user_id: "",
+        created_at: "2026-01-01",
+      },
+    ];
+    const grid = renderPicker("", true, { viewMode: "grid", projectDocuments });
+    expect(grid).toContain('data-documents-layout="grid"');
+    expect(grid).toContain('class="contents" data-slot="checkbox-group"');
+    expect(grid).toContain('class="contents" data-documents-review-group="true"');
+    expect(grid).toContain("C05 Wine Codebook.txt");
+    expect(grid).toContain("A Study of Attention");
+    const list = renderPicker("", true, { viewMode: "list", projectDocuments });
+    expect(list).toContain('class="flex flex-col gap-1" data-documents-review-group="true"');
+  });
+
   it("does not show indexed papers in the review filter", () => {
     const html = renderPicker("", true, { libraryFilter: "review" });
     expect(html).not.toContain("A Study of Attention");

@@ -91,6 +91,7 @@ const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const REDACTED = "[REDACTED]";
 const MASKED_LABEL = "Hidden to protect personal data";
 const SAMPLE_ROW_LIMIT = 5;
+const SOURCE_GRID = "grid grid-cols-1 gap-3 xl:grid-cols-3 min-[480px]:grid-cols-2";
 const numberFormat = new Intl.NumberFormat("en-US");
 const KNOWN_PACKAGE_ROLES = new Set<string>(PACKAGE_RESOURCE_ROLES);
 
@@ -1784,13 +1785,7 @@ export function ExploreSourcePicker({
             )}
 
             {!sourcesLoading && filteredDatasetGroups.length > 0 && (
-              <div
-                className={cn(
-                  "flex flex-col gap-1",
-                  viewMode === "grid" && "grid grid-cols-1 gap-3 xl:grid-cols-3 min-[480px]:grid-cols-2",
-                )}
-                data-slot="checkbox-group"
-              >
+              <div className={cn("flex flex-col gap-1", viewMode === "grid" && SOURCE_GRID)} data-slot="checkbox-group">
                 {filteredDatasetGroups.map((group) => (
                   <DatasetCheckboxRow
                     key={group.datasetId}
@@ -1929,89 +1924,90 @@ export function ExploreSourcePicker({
                 </p>
               )}
 
-            {!papersLoading && filteredPapers.length > 0 && (
-              <div
-                className={cn(
-                  "flex flex-col gap-1",
-                  viewMode === "grid" && "grid grid-cols-1 gap-3 xl:grid-cols-3 min-[480px]:grid-cols-2",
-                )}
-                data-slot="checkbox-group"
-              >
-                {filteredPapers.map((paper) => {
-                  const isChecked = loadedPaperFileIds.includes(paper.project_file_id);
-                  const isItemBusy = busyPaperId === paper.id || busyPaperId === paper.project_file_id;
-                  return (
-                    <PaperCheckboxRow
-                      key={paper.id}
-                      projectId={projectId}
-                      paper={paper}
-                      document={projectDocumentsById.get(paper.project_file_id)}
-                      viewMode={viewMode}
-                      papersEnabled={papersEnabled}
-                      isChecked={isChecked}
-                      canAsk={canAsk}
-                      busy={busy}
-                      isItemBusy={isItemBusy}
-                      possibleDuplicate={Boolean(
-                        paper.sha256?.trim() && duplicatePaperHashes.has(paper.sha256.trim().toLowerCase()),
-                      )}
-                      onToggle={(nextChecked) => {
-                        if (nextChecked) void onLoadPaper(paper);
-                        else void onRemovePaper(paper);
-                      }}
-                      onOpenPaper={onOpenPaper}
-                      onPreviewPaper={onPreviewPaper}
-                      onReindexPaper={onReindexPaper}
-                      onRemovePaperFromIndex={onRemovePaperFromIndex}
-                    />
-                  );
-                })}
-              </div>
-            )}
+            <div className={viewMode === "grid" ? SOURCE_GRID : "contents"} data-documents-layout={viewMode}>
+              {!papersLoading && filteredPapers.length > 0 && (
+                <div className={viewMode === "grid" ? "contents" : "flex flex-col gap-1"} data-slot="checkbox-group">
+                  {filteredPapers.map((paper) => {
+                    const isChecked = loadedPaperFileIds.includes(paper.project_file_id);
+                    const isItemBusy = busyPaperId === paper.id || busyPaperId === paper.project_file_id;
+                    return (
+                      <PaperCheckboxRow
+                        key={paper.id}
+                        projectId={projectId}
+                        paper={paper}
+                        document={projectDocumentsById.get(paper.project_file_id)}
+                        viewMode={viewMode}
+                        papersEnabled={papersEnabled}
+                        isChecked={isChecked}
+                        canAsk={canAsk}
+                        busy={busy}
+                        isItemBusy={isItemBusy}
+                        possibleDuplicate={Boolean(
+                          paper.sha256?.trim() && duplicatePaperHashes.has(paper.sha256.trim().toLowerCase()),
+                        )}
+                        onToggle={(nextChecked) => {
+                          if (nextChecked) void onLoadPaper(paper);
+                          else void onRemovePaper(paper);
+                        }}
+                        onOpenPaper={onOpenPaper}
+                        onPreviewPaper={onPreviewPaper}
+                        onReindexPaper={onReindexPaper}
+                        onRemovePaperFromIndex={onRemovePaperFromIndex}
+                      />
+                    );
+                  })}
+                </div>
+              )}
 
-            {!papersLoading && filteredReviewDocuments.length > 0 && (
-              <div className="flex flex-col gap-1" data-documents-review-group="true">
-                {!hideSectionHeader && (
-                  <div className="flex items-center justify-between gap-2 px-0.5 pt-1">
-                    <span className="font-medium text-[11px] text-muted-foreground">
-                      From Documents · Confirm to index as paper
-                    </span>
-                    <Link
-                      href={documentsHref}
-                      className={cn(
-                        "inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground",
-                        FOCUS,
-                      )}
+              {!papersLoading && filteredReviewDocuments.length > 0 && (
+                <div
+                  className={viewMode === "grid" ? "contents" : "flex flex-col gap-1"}
+                  data-documents-review-group="true"
+                >
+                  {!hideSectionHeader && (
+                    <div className="col-span-full flex items-center justify-between gap-2 px-0.5 pt-1">
+                      <span className="font-medium text-[11px] text-muted-foreground">
+                        From Documents · Confirm to index as paper
+                      </span>
+                      <Link
+                        href={documentsHref}
+                        className={cn(
+                          "inline-flex items-center gap-0.5 text-[11px] text-muted-foreground hover:text-foreground",
+                          FOCUS,
+                        )}
+                      >
+                        Manage
+                        <ArrowUpRight className="size-3" aria-hidden="true" />
+                      </Link>
+                    </div>
+                  )}
+                  {filteredReviewDocuments.map((doc) => (
+                    <div
+                      key={doc.id}
+                      className={cn(viewMode === "grid" && "overflow-hidden rounded-xl border bg-card")}
                     >
-                      Manage
-                      <ArrowUpRight className="size-3" aria-hidden="true" />
-                    </Link>
-                  </div>
-                )}
-                {filteredReviewDocuments.map((doc) => (
-                  <div key={doc.id} className={cn(viewMode === "grid" && "overflow-hidden rounded-xl border bg-card")}>
-                    {viewMode === "grid" && (
-                      <div className="h-24 overflow-hidden bg-muted/40">
-                        <ExploreSourceThumbnail projectId={projectId} kind="document" document={doc} />
-                      </div>
-                    )}
-                    <DocumentClassificationRow
-                      projectId={projectId}
-                      fileId={doc.id}
-                      filename={doc.filename}
-                      classification={doc.classification}
-                      canWrite={canAsk}
-                      papersEnabled={papersEnabled}
-                      busy={busy ? true : busyPaperId === doc.id}
-                      compact={hideSectionHeader}
-                      onConfirm={onConfirmDocumentClassification}
-                      onSuggest={onRequestDocumentClassification}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-
+                      {viewMode === "grid" && (
+                        <div className="h-24 overflow-hidden bg-muted/40">
+                          <ExploreSourceThumbnail projectId={projectId} kind="document" document={doc} />
+                        </div>
+                      )}
+                      <DocumentClassificationRow
+                        projectId={projectId}
+                        fileId={doc.id}
+                        filename={doc.filename}
+                        classification={doc.classification}
+                        canWrite={canAsk}
+                        papersEnabled={papersEnabled}
+                        busy={busy ? true : busyPaperId === doc.id}
+                        compact={hideSectionHeader}
+                        onConfirm={onConfirmDocumentClassification}
+                        onSuggest={onRequestDocumentClassification}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
             {!papersLoading && filteredOtherDocuments.length > 0 && (
               <div className="flex flex-col gap-1 pt-1" data-documents-other-group="true">
                 <button
@@ -2090,27 +2086,28 @@ export function ExploreSourcePicker({
               service is available.
             </p>
 
-            {filteredReviewDocuments.map((doc) => (
-              <div key={doc.id} className={cn(viewMode === "grid" && "overflow-hidden rounded-xl border bg-card")}>
-                {viewMode === "grid" && (
-                  <div className="h-24 overflow-hidden bg-muted/40">
-                    <ExploreSourceThumbnail projectId={projectId} kind="document" document={doc} />
-                  </div>
-                )}
-                <DocumentClassificationRow
-                  projectId={projectId}
-                  fileId={doc.id}
-                  filename={doc.filename}
-                  classification={doc.classification}
-                  canWrite={canAsk}
-                  papersEnabled={false}
-                  busy={busy ? true : busyPaperId === doc.id}
-                  onConfirm={onConfirmDocumentClassification}
-                  onSuggest={onRequestDocumentClassification}
-                />
-              </div>
-            ))}
-
+            <div className={viewMode === "grid" ? SOURCE_GRID : "contents"}>
+              {filteredReviewDocuments.map((doc) => (
+                <div key={doc.id} className={cn(viewMode === "grid" && "overflow-hidden rounded-xl border bg-card")}>
+                  {viewMode === "grid" && (
+                    <div className="h-24 overflow-hidden bg-muted/40">
+                      <ExploreSourceThumbnail projectId={projectId} kind="document" document={doc} />
+                    </div>
+                  )}
+                  <DocumentClassificationRow
+                    projectId={projectId}
+                    fileId={doc.id}
+                    filename={doc.filename}
+                    classification={doc.classification}
+                    canWrite={canAsk}
+                    papersEnabled={false}
+                    busy={busy ? true : busyPaperId === doc.id}
+                    onConfirm={onConfirmDocumentClassification}
+                    onSuggest={onRequestDocumentClassification}
+                  />
+                </div>
+              ))}
+            </div>
             {filteredOtherDocuments.length > 0 && (
               <div className="flex flex-col gap-1 pt-0.5">
                 <button
