@@ -131,9 +131,10 @@ describe("explore-papers scope inference and availability", () => {
   it("normalizes parse progress percentages, tracks in-progress polling, and filters indexable project files", () => {
     expect(formatPaperProgress(0.62)).toBe(62);
     expect(formatPaperProgress(62)).toBe(62);
-    expect(formatPaperProgress(1)).toBe(100);
-    expect(formatPaperProgress(0)).toBe(0);
-    expect(formatPaperProgress(120)).toBe(100);
+    expect(formatPaperProgress(1)).toBeNull();
+    expect(formatPaperProgress(0)).toBeNull();
+    expect(formatPaperProgress(100)).toBeNull();
+    expect(formatPaperProgress(120)).toBeNull();
     expect(formatPaperProgress(null)).toBeNull();
 
     expect(hasInProgressPapers([makePaper({ status: "ready" })])).toBe(false);

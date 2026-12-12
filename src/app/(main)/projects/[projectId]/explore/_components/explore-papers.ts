@@ -396,14 +396,15 @@ export function formatPaperProfilePreviewLine(
 }
 
 /**
- * Normalizes a backend parse progress value into an integer percentage `0..100`:
- * accepts either a `0..1` fraction (e.g. `0.62` -> `62`) or a `0..100` percentage (e.g. `62` -> `62`).
+ * The current backend uses 0 as a placeholder and 1 only after indexing is searchable.
+ * During an active phase neither is a measured percentage; accept only intermediate values.
  */
 export function formatPaperProgress(progress: number | null | undefined): number | null {
   if (typeof progress !== "number" || !Number.isFinite(progress)) return null;
-  if (progress <= 0) return 0;
+  if (progress <= 0 || progress === 1 || progress >= 100) return null;
   const pct = progress <= 1 ? progress * 100 : progress;
-  return Math.max(0, Math.min(100, Math.round(pct)));
+  const rounded = Math.round(pct);
+  return rounded > 0 && rounded < 100 ? rounded : null;
 }
 
 /** Derives status dot tone, label, checkability, and profile pending/error flags (Amendment F1). */

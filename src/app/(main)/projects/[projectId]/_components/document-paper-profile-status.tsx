@@ -158,12 +158,14 @@ export function getDocumentPaperStatusMeta(input: {
       return {
         state: "parsing",
         tone: "working",
-        badgeLabel: pct !== null ? `Parsing ${pct}%` : "Parsing…",
+        badgeLabel: indexError ? "Parsing · retrying" : pct !== null ? `Parsing ${pct}%` : "Parsing…",
         inProgress: true,
         canRetry: false,
         canEditProfile: false,
         detailHeading: pct !== null ? `Parsing paper (${pct}%)` : "Parsing paper",
-        detailMessage: "Extracting document structure and text before generating embeddings and the research profile.",
+        detailMessage: indexError
+          ? "The indexing service reported an issue and will retry. Check back for an updated status."
+          : "Extracting document structure and text before generating embeddings and the research profile.",
       };
     }
     case "embedding": {
@@ -171,12 +173,14 @@ export function getDocumentPaperStatusMeta(input: {
       return {
         state: "embedding",
         tone: "working",
-        badgeLabel: pct !== null ? `Embedding ${pct}%` : "Embedding…",
+        badgeLabel: indexError ? "Embedding · retrying" : pct !== null ? `Embedding ${pct}%` : "Embedding…",
         inProgress: true,
         canRetry: false,
         canEditProfile: false,
         detailHeading: pct !== null ? `Embedding paper (${pct}%)` : "Embedding paper",
-        detailMessage: "Building search vectors for this paper. Research profile generation starts after indexing.",
+        detailMessage: indexError
+          ? "The indexing service reported an issue and will retry. Check back for an updated status."
+          : "Building search vectors for this paper. Research profile generation starts after indexing.",
       };
     }
     case "failed":
@@ -365,7 +369,7 @@ export function DocumentPaperPipelineStrip({
           {measuredPct !== null ? (
             <div
               className="h-full rounded-full bg-sky-500 transition-[width] duration-200 ease-out motion-reduce:transition-none dark:bg-sky-400"
-              style={{ width: `${Math.max(4, Math.min(100, measuredPct))}%` }}
+              style={{ width: `${Math.min(100, measuredPct)}%` }}
             />
           ) : (
             <div className="h-full w-1/3 animate-pulse rounded-full bg-sky-500/75 motion-reduce:animate-none dark:bg-sky-400/75" />

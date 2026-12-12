@@ -21,6 +21,13 @@ import { ApiError } from "@/types/api";
 
 export const PAPERS_POLL_INTERVAL_MS = 2_500;
 
+export function paperPollRetryDelay(error: unknown): number {
+  if (error instanceof ApiError && error.status === 429 && error.retryAfter !== null) {
+    return Math.max(PAPERS_POLL_INTERVAL_MS, error.retryAfter * 1000);
+  }
+  return PAPERS_POLL_INTERVAL_MS;
+}
+
 export const paperKeys = {
   all: (projectId: string) => [...projectKeys.detail(projectId), "papers"] as const,
   profile: (projectId: string, paperId: string) =>
@@ -100,7 +107,7 @@ export function useUpdatePaperProfileMutation(projectId: string, paperId: string
 /**
  * Polls `GET /projects/{p}/papers` while any indexed paper is `queued` or `parsing`:
  * - Pauses when tab is hidden, resumes on visibility/focus
- * - Stops cleanly on unmount, 503 `PAPERS_OFF`, or when no papers remain in progress
+ * - Retries failed status requests and stops on unmount, explicit disablement, or completion
  */
 export function usePapersStatusPolling(options: {
   projectId: string;
@@ -119,6 +126,7 @@ export function usePapersStatusPolling(options: {
     let inFlight = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let controller: AbortController | null = null;
+    let retryNotBefore = 0;
 
     const isHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
 
@@ -129,17 +137,21 @@ export function usePapersStatusPolling(options: {
       }
     };
 
-    const scheduleNext = () => {
+    const scheduleNext = (delay = PAPERS_POLL_INTERVAL_MS) => {
       if (disposed || isHidden()) return;
       clearTimer();
       timer = setTimeout(() => {
         timer = null;
         void runPoll();
-      }, PAPERS_POLL_INTERVAL_MS);
+      }, delay);
     };
 
     const runPoll = async () => {
       if (disposed || isHidden() || inFlight) return;
+      if (Date.now() < retryNotBefore) {
+        scheduleNext(retryNotBefore - Date.now());
+        return;
+      }
       clearTimer();
       const nextController = new AbortController();
       controller = nextController;
@@ -150,6 +162,7 @@ export function usePapersStatusPolling(options: {
         if (disposed || nextController.signal.aborted) return;
         inFlight = false;
         controller = null;
+        toast.dismiss(`paper-status-poll:${projectId}`);
 
         queryClient.setQueryData<PapersListResponse>(paperKeys.all(projectId), response);
 
@@ -169,13 +182,13 @@ export function usePapersStatusPolling(options: {
         inFlight = false;
         controller = null;
 
-        if (error instanceof ApiError && (error.status === 503 || error.code === "PAPERS_OFF")) {
-          disposed = true;
-          clearTimer();
-          onDisabledRef.current?.();
-          return;
-        }
-        scheduleNext();
+        toast.warning("Paper status could not be refreshed. Retrying…", {
+          id: `paper-status-poll:${projectId}`,
+          position: "bottom-right",
+        });
+        const delay = paperPollRetryDelay(error);
+        retryNotBefore = error instanceof ApiError && error.status === 429 ? Date.now() + delay : 0;
+        scheduleNext(delay);
       }
     };
 
@@ -207,6 +220,7 @@ export function usePapersStatusPolling(options: {
       disposed = true;
       clearTimer();
       controller?.abort();
+      toast.dismiss(`paper-status-poll:${projectId}`);
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibility);
       }

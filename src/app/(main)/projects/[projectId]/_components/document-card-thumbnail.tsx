@@ -391,7 +391,7 @@ export function DocumentCardThumbnail({
           {indexingProgressPct !== null ? (
             <div
               className="h-full bg-sky-500 transition-[width] duration-200 ease-out motion-reduce:transition-none dark:bg-sky-400"
-              style={{ width: `${Math.max(4, Math.min(100, indexingProgressPct))}%` }}
+              style={{ width: `${Math.min(100, indexingProgressPct)}%` }}
             />
           ) : (
             <div className="h-full w-1/3 animate-pulse bg-sky-500/80 motion-reduce:animate-none dark:bg-sky-400/80" />

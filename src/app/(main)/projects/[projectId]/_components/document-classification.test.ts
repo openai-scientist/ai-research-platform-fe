@@ -742,6 +742,23 @@ describe("truthful document upload toast & composer Sources popover body", () =>
       }),
     ).toMatchObject({ state: "parsing", badgeLabel: "Parsing 62%", inProgress: true, canEditProfile: false });
 
+    for (const status of ["parsing", "embedding"] as const) {
+      expect(
+        getDocumentPaperStatusMeta({
+          confirmedType: "paper",
+          paper: makePaper({ status, progress: 0 }),
+          papersEnabled: true,
+        })?.badgeLabel,
+      ).not.toContain("0%");
+      expect(
+        getDocumentPaperStatusMeta({
+          confirmedType: "paper",
+          paper: makePaper({ status, progress: 1, error: "Service unavailable" }),
+          papersEnabled: true,
+        })?.badgeLabel,
+      ).toContain("retrying");
+    }
+
     expect(
       getDocumentPaperStatusMeta({
         confirmedType: "paper",
@@ -997,6 +1014,14 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     expect(indeterminateHtml).toContain('data-pipeline-state="active"');
     expect(indeterminateHtml).toContain('data-pipeline-progress="indeterminate"');
     expect(indeterminateHtml).not.toContain("%");
+
+    const placeholderHtml = renderToStaticMarkup(
+      createElement(DocumentPaperPipelineStrip, {
+        paper: { status: "parsing", progress: 0, profile_error: null, chunk_count: 0 },
+      }),
+    );
+    expect(placeholderHtml).toContain('data-pipeline-progress="indeterminate"');
+    expect(placeholderHtml).not.toContain("0%");
 
     const measuredHtml = renderToStaticMarkup(
       createElement(DocumentPaperPipelineStrip, {
