@@ -54,6 +54,7 @@ import {
   useExploreSourcesQuery,
   useExploreSuggestionsQuery,
 } from "@/hooks/use-explore";
+import { usePaperContentNames } from "@/hooks/use-paper-content-names";
 import { paperKeys, usePaperProfileQuery, usePapersStatusPolling, useProjectPapersQuery } from "@/hooks/use-papers";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import {
@@ -62,6 +63,7 @@ import {
   useRequestDocumentClassificationMutation,
 } from "@/hooks/use-project-files-query";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
+import { requestContentName } from "@/lib/api/services/content-name-suggestion";
 import {
   appendExploreProgress,
   askExploreStream,
@@ -331,6 +333,7 @@ export function ExploreStudio({
     () => (papersEnabled ? (papersQuery.data?.items ?? []) : []),
     [papersEnabled, papersQuery.data?.items],
   );
+  usePaperContentNames(projectId, papers, canAsk && papersEnabled && papersQuery.isSuccess);
   const papersByFileId = useMemo(() => new Map(papers.map((paper) => [paper.project_file_id, paper])), [papers]);
 
   usePapersStatusPolling({
@@ -1972,6 +1975,10 @@ export function ExploreStudio({
         );
         if (signal?.aborted) return;
         const versionId = meta.upload.version_id || dataset.latest_version?.id || null;
+        if (versionId)
+          void requestContentName(projectId, "dataset", versionId, dataset.id).then((ok) => {
+            if (ok) void invalidateProjectDatasetCaches();
+          });
         dispatchIngestJob(job.id, {
           type: "UPLOAD_SUCCEEDED",
           datasetId: dataset.id,

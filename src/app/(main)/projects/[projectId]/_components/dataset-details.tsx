@@ -336,8 +336,12 @@ export function DatasetDetails({
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
                 <DatasetSourceIcon dataset={dataset} version={shown} large />
                 <h1 className="min-w-0 break-words font-heading font-semibold text-xl" title={dataset.name}>
-                  {displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
+                  {dataset.display_name?.trim() ||
+                    displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
                 </h1>
+                {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
+                  <span className="text-muted-foreground text-xs">Suggested</span>
+                )}
                 {shownIsPackage && <PackageBadge count={shownFileCount} />}
               </div>
               <div className="flex max-w-full flex-wrap items-center gap-2">

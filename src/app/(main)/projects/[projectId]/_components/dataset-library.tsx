@@ -453,8 +453,12 @@ export function DatasetLibrary({
                           className="truncate font-medium underline-offset-4 hover:underline"
                           title={dataset.name}
                         >
-                          {displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
+                          {dataset.display_name?.trim() ||
+                            displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
                         </Link>
+                        {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
+                          <span className="text-muted-foreground text-xs">Suggested</span>
+                        )}
                         {version && isPackageVersion(version) && <PackageBadge count={getPackageFileCount(version)} />}
                       </div>
                       <ApprovalBadge dataset={dataset} className="mt-0.5 self-start" />

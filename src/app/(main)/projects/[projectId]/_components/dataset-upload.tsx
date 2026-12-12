@@ -16,6 +16,7 @@ import { useAllDataConnections } from "@/hooks/use-data-connections";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { usePackageFeatureAvailable } from "@/hooks/use-dataset-packages";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
+import { requestContentName } from "@/lib/api/services/content-name-suggestion";
 import {
   ABORTED_COLLECTION_UPLOAD_WARNING_DESCRIPTION,
   ABORTED_COLLECTION_UPLOAD_WARNING_TITLE,
@@ -78,6 +79,7 @@ export function DatasetUpload({
   const accept = packageAvailable ? `${baseAccept},.zip,application/zip` : baseAccept;
   const [pendingPackageFiles, setPendingPackageFiles] = useState<File[]>([]);
   const [collectionName, setCollectionName] = useState("");
+  const [collectionNameEdited, setCollectionNameEdited] = useState(false);
   const [collectionPhase, setCollectionPhase] = useState<CollectionUploadPhase>("idle");
   const [fileProgress, setFileProgress] = useState<CollectionProgress | null>(null);
   const [collectionProgress, setCollectionProgress] = useState<number | null>(null);
@@ -160,6 +162,9 @@ export function DatasetUpload({
           controller.signal,
         );
         patch(next.id, { status: "done", progress: 100, datasetId: dataset.id, datasetName: dataset.name });
+        void requestContentName(projectId, "dataset", meta.upload.version_id, dataset.id).then((ok) => {
+          if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+        });
         finished.current[meta.upload.outcome] += 1;
         await Promise.all(
           [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
@@ -220,6 +225,7 @@ export function DatasetUpload({
         }
         setPendingPackageFiles(list);
         setCollectionName(packageNameFor(list));
+        setCollectionNameEdited(false);
         setStage("choose");
         setImportMode("collection");
         setInspection(null);
@@ -290,7 +296,7 @@ export function DatasetUpload({
     try {
       const created = await fetchDatasets.createPackage(
         projectId,
-        { name: trimmedName, files: pendingPackageFiles },
+        { name: trimmedName, name_edited: collectionNameEdited, files: pendingPackageFiles },
         (progress) => {
           if (controller.signal.aborted) return;
           if (progress >= 100) {
@@ -306,6 +312,9 @@ export function DatasetUpload({
       if (controller.signal.aborted) return;
 
       const targetDatasetId = created.data.id || created.meta.upload.dataset_id;
+      void requestContentName(projectId, "dataset", created.meta.upload.version_id, targetDatasetId).then((ok) => {
+        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+      });
       await Promise.all(
         [
           projectKeys.detail(projectId),
@@ -364,7 +373,7 @@ export function DatasetUpload({
       setCollectionPhase("idle");
       setCollectionProgress(null);
     }
-  }, [collectionBusy, collectionName, pendingPackageFiles, projectId, queryClient, router]);
+  }, [collectionBusy, collectionName, collectionNameEdited, pendingPackageFiles, projectId, queryClient, router]);
 
   useEffect(() => {
     if (!packageAvailable && pendingPackageFiles.length > 0) {
@@ -529,7 +538,10 @@ export function DatasetUpload({
               setInspection(null);
             }}
             name={collectionName}
-            setName={setCollectionName}
+            setName={(name) => {
+              setCollectionName(name);
+              setCollectionNameEdited(true);
+            }}
             inspection={inspection}
             inspectionUnavailable={inspectionUnavailable}
             inspecting={inspecting}

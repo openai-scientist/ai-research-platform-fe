@@ -354,7 +354,10 @@ export function hasStepSourcesChanged(
 }
 
 export function getPaperDisplayTitle(
-  paper: Pick<PaperIndexItem, "title" | "filename" | "project_file_id" | "profile_preview"> | null | undefined,
+  paper:
+    | Pick<PaperIndexItem, "title" | "filename" | "project_file_id" | "profile_preview" | "display_name">
+    | null
+    | undefined,
 ): string {
   if (!paper) return "Untitled document";
   const title = paper.title?.trim() || paper.profile_preview?.title?.trim();

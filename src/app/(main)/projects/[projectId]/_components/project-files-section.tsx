@@ -13,6 +13,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { usePaperContentNames } from "@/hooks/use-paper-content-names";
 import { usePapersStatusPolling, useProjectPapersQuery, useReindexPaperMutation } from "@/hooks/use-papers";
 import { projectKeys } from "@/lib/api/query-keys";
 import { fetchProjectFiles, type ProjectFileItem, type ProjectFileKind } from "@/lib/api/services/fetch-project-files";
@@ -55,6 +56,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
   const reviewQueue = useDocumentReviewQueue(project.id, canWrite, papersEnabled);
   const upload = useProjectFileUpload(project.id, canWrite, reviewQueue.enqueue);
   const papers = papersQuery.data?.items ?? [];
+  usePaperContentNames(project.id, papers, canWrite && papersEnabled && papersQuery.isSuccess);
   const papersByFileId = useMemo(() => new Map(papers.map((item) => [item.project_file_id, item])), [papers]);
 
   usePapersStatusPolling({

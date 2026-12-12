@@ -172,6 +172,8 @@ export interface DatasetItem {
   id: string;
   project_id: string;
   name: string;
+  display_name?: string | null;
+  name_edited?: boolean;
   description: string | null;
   created_by_user_id: string;
   created_at: string;
@@ -206,12 +208,14 @@ export interface DatasetListParams extends ListParams {
 
 export interface CreateDatasetRequest {
   name: string;
+  name_edited?: boolean;
   description?: string;
   file: File;
 }
 
 export interface CreateDatasetPackageRequest {
   name: string;
+  name_edited?: boolean;
   description?: string;
   files: File[];
 }
@@ -360,6 +364,7 @@ export const fetchDatasets = {
   ): Promise<DatasetUploadResponse> => {
     const form = new FormData();
     form.append("name", data.name);
+    if (data.name_edited) form.append("name_edited", "true");
     if (data.description !== undefined) form.append("description", data.description);
     form.append("file", data.file);
     const response = await apiService.upload<DatasetUploadResponse>(datasetsPath(projectId), form, onProgress, {
@@ -378,6 +383,7 @@ export const fetchDatasets = {
     return trackCollectionUpload(projectId, data.files, onState, async (id) => {
       const form = new FormData();
       form.append("name", data.name);
+      if (data.name_edited) form.append("name_edited", "true");
       if (data.description !== undefined) form.append("description", data.description);
       for (const file of data.files) form.append("files", file);
       if (id) form.append("progress_id", id);

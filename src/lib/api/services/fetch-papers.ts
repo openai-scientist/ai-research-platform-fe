@@ -278,6 +278,12 @@ export const paperIndexItemSchema = z
     project_file_id: z.string(),
     filename: z.string().nullable().optional().default(null),
     title: z.string().nullable().optional().default(null),
+    display_name: z.string().nullable().optional(),
+    name_suggestion: z
+      .object({ status: z.string(), name: z.string().nullable().optional() })
+      .passthrough()
+      .nullable()
+      .optional(),
     doi: z.string().nullable().optional().default(null),
     sha256: z.string().nullable().optional().default(null),
     pipeline_version: z.string().nullable().optional().default(null),
@@ -315,6 +321,8 @@ export interface PaperIndexItem {
   project_file_id: string;
   filename: string | null;
   title: string | null;
+  display_name?: string | null;
+  name_suggestion?: { status: string; name?: string | null } | null;
   doi: string | null;
   sha256: string | null;
   pipeline_version?: string | null;

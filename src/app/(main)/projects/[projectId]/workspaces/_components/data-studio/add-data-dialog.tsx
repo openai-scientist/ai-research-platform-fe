@@ -24,6 +24,7 @@ import {
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
+import { requestContentName } from "@/lib/api/services/content-name-suggestion";
 import { fetchDataAsk, type SchemaPreviewData } from "@/lib/api/services/fetch-data-ask";
 import { type ConnectionItem, connectionProvider, isGoogleConnection } from "@/lib/api/services/fetch-data-connections";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
@@ -249,7 +250,7 @@ export function AddDataDialog({
     setUploadName(file.name);
     setUploadError(null);
     try {
-      const { data: dataset } = await fetchDatasets.create(
+      const { data: dataset, meta } = await fetchDatasets.create(
         project.id,
         { name: datasetNameFor(file.name), file },
         (progress) => setUploadProgress(progress),
@@ -259,6 +260,9 @@ export function AddDataDialog({
           queryClient.invalidateQueries({ queryKey }),
         ),
       );
+      void requestContentName(project.id, "dataset", meta.upload.version_id, dataset.id).then((ok) => {
+        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(project.id) });
+      });
       toast.success(`Dataset "${dataset.name}" uploaded.`);
       setPickedDataset(dataset);
     } catch (error) {
