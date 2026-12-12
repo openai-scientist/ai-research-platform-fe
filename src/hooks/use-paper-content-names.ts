@@ -11,9 +11,15 @@ import { paperKeys } from "./use-papers";
 
 export function usePaperContentNames(projectId: string, papers: readonly PaperIndexItem[], enabled: boolean) {
   const queryClient = useQueryClient();
+  const seenProject = useRef(projectId);
   const seen = useRef<Set<string> | null>(null);
   const pending = useRef(new Set<string>());
   useEffect(() => {
+    if (seenProject.current !== projectId) {
+      seenProject.current = projectId;
+      seen.current = null;
+      pending.current.clear();
+    }
     if (!enabled) return;
     if (!seen.current) {
       seen.current = new Set(papers.map((paper) => paper.project_file_id));
