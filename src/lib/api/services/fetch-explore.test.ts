@@ -475,11 +475,15 @@ describe("fetchExplore service", () => {
     const started = await fetchExplore.analyze("proj-1", "sess-1", {
       question: "Give me an overview of this dataset",
       max_steps: 6,
-      request_id: "report-request-id",
+      request_id: "2a7fd3d2-0bf6-4bfd-b457-0559398a4fa2",
     });
     expect(mockedApi.post).toHaveBeenCalledWith(
       "/projects/proj-1/explore/sessions/sess-1/analyze",
-      { question: "Give me an overview of this dataset", max_steps: 6, request_id: "report-request-id" },
+      {
+        question: "Give me an overview of this dataset",
+        max_steps: 6,
+        request_id: "2a7fd3d2-0bf6-4bfd-b457-0559398a4fa2",
+      },
       { signal: undefined },
     );
     expect(started.data.kind).toBe("report");

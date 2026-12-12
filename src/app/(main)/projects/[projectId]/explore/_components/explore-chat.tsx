@@ -74,7 +74,7 @@ import {
 import { ReportMarkdownBlock } from "./explore-report-view";
 import { ExploreMarkdown, FormattedRichText } from "./explore-rich-text";
 import { formatStepTime, formatWorkedLabel, formatWorkingElapsed } from "./explore-timer";
-import { VerificationDetails } from "./explore-verification";
+import { isAuthorizedMetricSelection, VerificationDetails } from "./explore-verification";
 import { WorkingNode } from "./working-node";
 
 import "../../workspaces/_components/data-studio/rail.css";
@@ -974,8 +974,10 @@ function MetricClarification({
       <Button
         type="button"
         size="sm"
-        disabled={disabled || !selected || !column}
-        onClick={() => onConfirm(sourceId, column)}
+        disabled={disabled || !isAuthorizedMetricSelection(step, sourceId, column)}
+        onClick={() => {
+          if (isAuthorizedMetricSelection(step, sourceId, column)) onConfirm(sourceId, column);
+        }}
       >
         Confirm metric
       </Button>
@@ -1201,7 +1203,10 @@ export function ExploreChat({
                           onConfirm={(source, column) => onConfirmClarification?.(step, source, column)}
                         />
                         {staleClarificationIds?.has(step.id) && (
-                          <span>Sources changed or could not be verified. Start a new analysis.</span>
+                          <span>
+                            Sources changed or could not be verified. Remove and reselect the source, choose a specific
+                            table when available, then start a new analysis.
+                          </span>
                         )}
                       </>
                     ) : (

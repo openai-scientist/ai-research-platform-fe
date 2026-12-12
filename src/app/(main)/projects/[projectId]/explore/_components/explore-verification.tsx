@@ -25,6 +25,13 @@ export function matchesClarificationSources(
   });
 }
 
+/** Only offer the authorized columns returned for the exact loaded source. */
+export function isAuthorizedMetricSelection(step: ExploreStep, sourceId: string, column: string): boolean {
+  return (step.provenance?.loaded_sources ?? []).some(
+    (source) => source.source_id === sourceId && Array.isArray(source.columns) && source.columns.includes(column),
+  );
+}
+
 export function VerificationDetails({ verification }: { verification: ExploreVerification }) {
   const labels: Record<string, string> = { output: "Numeric output", source_usage: "Source usage" };
   return (
