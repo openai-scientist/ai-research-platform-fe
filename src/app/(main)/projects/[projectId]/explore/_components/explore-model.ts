@@ -129,6 +129,15 @@ export function isPackageExploreSource(
   return source.layout === "package";
 }
 
+/** The file preview endpoint only accepts raw files. Project permissions are checked separately. */
+export function canPreviewSourceRows(
+  source: Pick<ExploreSource, "source_kind" | "layout" | "readable" | "sealed_in">,
+): boolean {
+  return (
+    source.source_kind === "raw" && source.readable && !isPackageExploreSource(source) && source.sealed_in.length === 0
+  );
+}
+
 /** Returns the package's tabular resources list, or an empty array for single-file sources. */
 export function getExploreSourceResources(
   source: Partial<Pick<ExploreSource, "layout" | "resources">> | null | undefined,

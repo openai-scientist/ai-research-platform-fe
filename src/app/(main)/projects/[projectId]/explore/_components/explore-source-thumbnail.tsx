@@ -10,6 +10,7 @@ import { getProjectFileContentUrl, type PaperIndexItem } from "@/lib/api/service
 import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
+import { canPreviewSourceRows } from "./explore-model";
 
 type Props = { projectId: string } & (
   | { kind: "dataset"; source: ExploreSource }
@@ -201,7 +202,7 @@ export function ExploreSourceThumbnail(props: Props) {
   function renderPreview() {
     if (props.kind === "dataset") {
       if (props.source.layout === "package") return <Fallback kind="package" />;
-      if (!visible || !props.source.readable) return <Fallback kind="dataset" />;
+      if (!visible || !canPreviewSourceRows(props.source)) return <Fallback kind="dataset" />;
       return <DatasetThumbnail key={props.source.version_id} projectId={props.projectId} source={props.source} />;
     }
     if (props.kind === "document") {

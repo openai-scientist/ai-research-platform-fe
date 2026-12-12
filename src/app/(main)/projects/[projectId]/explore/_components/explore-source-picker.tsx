@@ -58,6 +58,7 @@ import {
 import { datasetDetailHref, datasetsListHref } from "../../workspaces/_components/data-studio/data-studio-errors";
 import {
   allGroupVersions,
+  canPreviewSourceRows,
   countLoadedTables,
   type ExploreSourceGroup,
   filterExploreSourceGroups,
@@ -139,8 +140,8 @@ function MaskedPreviewCell() {
 
 /**
  * Expandable sample panel under one inline table preview item:
- * - Unsealed versions: columns with inferred type marks + first 5 masked preview rows (`reveal = false`).
- * - Sealed versions: columns only (never fetches raw rows) + seal explanation.
+ * - Readable, unsealed raw files: columns and first 5 masked preview rows.
+ * - Other versions: column metadata only.
  */
 function TablePreviewSample({
   projectId,
@@ -151,42 +152,41 @@ function TablePreviewSample({
   source: ExploreSource;
   cachedColumns?: readonly string[];
 }) {
-  const isSealed = source.sealed_in.length > 0;
+  const canPreviewRows = canPreviewSourceRows(source);
   const sealInfo = getSourceSealInfo(source);
 
-  // Unsealed only: reuse the shared masked preview hook from the data sheet.
-  const preview = useDatasetVersionPreview(projectId, source.dataset_id, source.version_id, !isSealed);
+  const preview = useDatasetVersionPreview(projectId, source.dataset_id, source.version_id, canPreviewRows);
 
-  // Sealed (or fallback): fetch version column names lazily if not already cached.
+  // Fetch version column names lazily if not already cached.
   const versionsQuery = useQuery({
     queryKey: ["projects", "detail", projectId, "explore-version-columns", source.dataset_id],
     queryFn: async ({ signal }) =>
       (await fetchDatasets.getVersions(projectId, source.dataset_id, { limit: 100 }, signal)).data,
-    enabled: Boolean(projectId && source.dataset_id) && isSealed && (!cachedColumns || cachedColumns.length === 0),
+    enabled: Boolean(projectId && source.dataset_id && source.readable) && !canPreviewRows && !cachedColumns?.length,
     refetchOnWindowFocus: false,
     staleTime: 60_000,
   });
 
-  const sealedColumns = useMemo(() => {
+  const metadataColumns = useMemo(() => {
     if (cachedColumns && cachedColumns.length > 0) return cachedColumns;
     const match = versionsQuery.data?.find((item) => item.id === source.version_id);
     return match?.column_names ?? [];
   }, [cachedColumns, source.version_id, versionsQuery.data]);
 
-  if (isSealed) {
-    let sealedBody: ReactNode;
-    if (versionsQuery.isLoading && sealedColumns.length === 0) {
-      sealedBody = (
+  if (!canPreviewRows) {
+    let metadataBody: ReactNode;
+    if (versionsQuery.isLoading && metadataColumns.length === 0) {
+      metadataBody = (
         <div role="status" aria-label="Loading columns" className="flex flex-wrap gap-1.5">
           <Skeleton className="h-5 w-16 rounded" />
           <Skeleton className="h-5 w-20 rounded" />
           <Skeleton className="h-5 w-14 rounded" />
         </div>
       );
-    } else if (sealedColumns.length > 0) {
-      sealedBody = (
+    } else if (metadataColumns.length > 0) {
+      metadataBody = (
         <div className="flex flex-wrap gap-1">
-          {sealedColumns.map((col) => (
+          {metadataColumns.map((col) => (
             <span
               key={col}
               className="inline-flex items-center gap-1 rounded bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground ring-1 ring-border/80"
@@ -197,7 +197,7 @@ function TablePreviewSample({
         </div>
       );
     } else {
-      sealedBody = (
+      metadataBody = (
         <p className="text-[11px] text-muted-foreground">
           {source.columns > 0
             ? `${numberFormat.format(source.columns)} ${source.columns === 1 ? "column" : "columns"} (names unavailable)`
@@ -208,12 +208,12 @@ function TablePreviewSample({
 
     return (
       <div className="mt-2 flex flex-col gap-1.5 rounded-lg bg-muted/30 px-2.5 py-2 ring-1 ring-border/70">
-        {sealedBody}
+        {metadataBody}
         <p className="text-[11px] text-muted-foreground leading-snug">
           Columns only
           {sealInfo.kind === "sealed_one"
             ? ` · sealed in ${sealInfo.workspace.workspace_name} (only exploration rows are read when asking).`
-            : " · rows hidden for sealed versions."}
+            : sealInfo.kind === "unsealed" && " · open this version in a data workspace to view rows."}
         </p>
       </div>
     );
