@@ -1,6 +1,6 @@
 import type { ActivePaperCitationTarget } from "./explore-papers";
 
-export type ExplorePanelTab = "result" | "report" | "paper" | "data" | "sources" | "history";
+export type ExplorePanelTab = "result" | "report" | "paper" | "profile" | "data" | "sources" | "history";
 export type ExploreWorkspaceMode = "data" | "papers";
 
 /**
@@ -41,6 +41,7 @@ export function getVisiblePanelTabs(input: {
 
   if (input.mode === "papers" && input.papersEnabled) {
     push("paper");
+    push("profile");
     if (input.activeTab === "result" && input.hasStep) push("result");
     if (input.activeTab === "report" && input.hasReport) push("report");
     if (input.activeTab === "data") push("data");
@@ -52,8 +53,9 @@ export function getVisiblePanelTabs(input: {
   push("data");
   push("result");
   if (input.hasReport) push("report");
-  if (input.papersEnabled && input.activeTab === "paper" && input.hasPaperTarget) {
+  if (input.papersEnabled && (input.activeTab === "paper" || input.activeTab === "profile") && input.hasPaperTarget) {
     push("paper");
+    push("profile");
   }
   if (input.showSourcesTab) push("sources");
   push("history");
@@ -119,7 +121,7 @@ export function openPaperPanel(state: ExplorePanelState, paperTarget: ActivePape
   return {
     ...state,
     open: true,
-    tab: "paper",
+    tab: paperTarget.viewMode === "guide" ? "profile" : "paper",
     paperTarget,
   };
 }

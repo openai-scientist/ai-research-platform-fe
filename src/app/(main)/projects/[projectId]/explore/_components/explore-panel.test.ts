@@ -118,6 +118,7 @@ describe("explore-panel tab state and width persistence", () => {
     expect(openedPaper.open).toBe(true);
     expect(openedPaper.tab).toBe("paper");
     expect(openedPaper.paperTarget).toEqual(paperTarget);
+    expect(openPaperPanel(switchedToSources, { ...paperTarget, viewMode: "guide" }).tab).toBe("profile");
 
     const backToReport = setPanelTab(switchedToSources, "report");
     expect(backToReport.open).toBe(true);
@@ -231,7 +232,7 @@ describe("explore-panel tab state and width persistence", () => {
         hasPaperTarget: true,
         papersEnabled: true,
       }),
-    ).toEqual(["paper", "history"]);
+    ).toEqual(["paper", "profile", "history"]);
 
     // Clicking a historical Data result step inside a mixed thread preserves access to Result
     expect(
@@ -243,7 +244,7 @@ describe("explore-panel tab state and width persistence", () => {
         hasPaperTarget: true,
         papersEnabled: true,
       }),
-    ).toEqual(["paper", "result", "history"]);
+    ).toEqual(["paper", "profile", "result", "history"]);
 
     // Data mode hides Paper tab by default, keeping Data, Result, Report, History
     expect(
@@ -267,7 +268,7 @@ describe("explore-panel tab state and width persistence", () => {
         hasPaperTarget: true,
         papersEnabled: true,
       }),
-    ).toEqual(["data", "result", "paper", "history"]);
+    ).toEqual(["data", "result", "paper", "profile", "history"]);
   });
 
   it("parses session dataset_resources and surfaces actionable errors for uncombined collections", () => {

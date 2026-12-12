@@ -499,7 +499,9 @@ export function ExploreStudio({
   const sessionSuggestions = suggestionsQuery.data ?? [];
 
   const activePaperFileIdForProfile =
-    panel.open && panel.tab === "paper" ? (panel.paperTarget?.projectFileId ?? null) : null;
+    panel.open && (panel.tab === "paper" || panel.tab === "profile")
+      ? (panel.paperTarget?.projectFileId ?? null)
+      : null;
   const paperProfileQuery = usePaperProfileQuery(
     projectId,
     activePaperFileIdForProfile,
@@ -1192,6 +1194,16 @@ export function ExploreStudio({
     [buildPaperTargetForItem],
   );
 
+  const handleSelectPanelPaper = useCallback(
+    (paper: PaperIndexItem) => {
+      setPanel((current) => {
+        if (current.paperTarget?.projectFileId === paper.project_file_id) return current;
+        return openPaperPanel(current, buildPaperTargetForItem(paper, current.tab === "profile" ? "guide" : "pdf"));
+      });
+    },
+    [buildPaperTargetForItem],
+  );
+
   const handleOpenPaperInspector = useCallback(() => {
     const existingTarget = panel.paperTarget;
     if (existingTarget) {
@@ -1213,12 +1225,12 @@ export function ExploreStudio({
       setPreferredScope(nextMode === "papers" ? "papers" : "data");
       setPanel((current) => {
         if (!current.open || current.tab === "history") return current;
-        if (nextMode === "papers" && current.tab !== "paper") {
+        if (nextMode === "papers" && current.tab !== "paper" && current.tab !== "profile") {
           const target =
             current.paperTarget ?? (loadedPapers[0] ? buildPaperTargetForItem(loadedPapers[0], "pdf") : null);
           return target ? openPaperPanel(current, target) : setPanelTab(current, "paper");
         }
-        if (nextMode === "data" && current.tab === "paper") {
+        if (nextMode === "data" && (current.tab === "paper" || current.tab === "profile")) {
           return setPanelTab(current, current.stepId ? "result" : "data");
         }
         return current;
@@ -1610,6 +1622,7 @@ export function ExploreStudio({
       if (!activeSessionId) {
         if (nextPaperIds.length === 0) {
           setDraftPaperFileIds([]);
+          setPanel((current) => (current.paperTarget?.n === null ? { ...current, paperTarget: null } : current));
           return;
         }
         const created = (
@@ -1642,6 +1655,15 @@ export function ExploreStudio({
 
       const updated = (await fetchExplore.updateSession(projectId, activeSessionId, { paper_file_ids: nextPaperIds }))
         .data;
+      setPanel((current) => {
+        const target = current.paperTarget;
+        return target &&
+          target.n === null &&
+          activePaperFileIds.includes(target.projectFileId) &&
+          !nextPaperIds.includes(target.projectFileId)
+          ? { ...current, paperTarget: null }
+          : current;
+      });
       queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) =>
         prev ? prev.map((s) => (s.id === updated.id ? updated : s)) : prev,
       );
@@ -3044,6 +3066,7 @@ export function ExploreStudio({
       reportChainItem={panelReportChainItem}
       reportAvailable={reportAvailable}
       paperTarget={resolvedPaperTarget}
+      onSelectPaper={handleSelectPanelPaper}
       paperProfileRecord={paperProfileQuery.data ?? null}
       paperProfileLoading={paperProfileQuery.isPending}
       paperProfileSaving={savingPaperProfile}

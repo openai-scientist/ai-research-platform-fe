@@ -27,7 +27,6 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExploreSessionDataState } from "@/hooks/use-explore";
 import { PACKAGE_RESOURCE_ROLES, type PackageResourceRole } from "@/lib/api/services/dataset-package-schemas";
@@ -63,7 +62,7 @@ import {
 } from "./explore-model";
 import { type ExplorePanelTab, type ExploreWorkspaceMode, getVisiblePanelTabs } from "./explore-panel";
 import { ExplorePaperGuide } from "./explore-paper-guide";
-import type { ActivePaperCitationTarget } from "./explore-papers";
+import { type ActivePaperCitationTarget, getPaperDisplayTitle } from "./explore-papers";
 import { ExplorePdfViewer } from "./explore-pdf-viewer";
 import { insightTargetKey } from "./explore-report";
 import { ExploreReportView } from "./explore-report-view";
@@ -467,6 +466,7 @@ export function ExploreDetailPanel({
   onReindexPaper,
   onRemovePaperFromIndex,
   onOpenPaper,
+  onSelectPaper,
   onOpenSources,
   onUploadFile,
   onImportFromConnection,
@@ -555,6 +555,7 @@ export function ExploreDetailPanel({
   onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
   onOpenPaper?: (paper: PaperIndexItem) => void;
+  onSelectPaper?: (paper: PaperIndexItem) => void;
   onOpenSources?: () => void;
   onUploadFile?: () => void;
   onImportFromConnection?: () => void;
@@ -607,35 +608,15 @@ export function ExploreDetailPanel({
   const loadedPaperCount = loadedPaperFileIds.length;
   const totalLoadedSourcesCount = loadedTableCount + loadedPaperCount;
 
-  const defaultPaperView: "guide" | "pdf" =
-    paperTarget?.viewMode ?? (paperTarget && paperTarget.n !== null ? "pdf" : "guide");
-  const [paperView, setPaperView] = useState<"guide" | "pdf">(defaultPaperView);
-  const [mountedPdfFileId, setMountedPdfFileId] = useState<string | null>(() =>
-    defaultPaperView === "pdf" ? (paperTarget?.projectFileId ?? null) : null,
-  );
-
-  const paperTargetSyncKey = paperTarget
-    ? `${paperTarget.projectFileId}:${paperTarget.stepId ?? ""}:${paperTarget.n ?? ""}:${paperTarget.page}:${paperTarget.viewMode ?? ""}`
-    : "";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: sync Paper sub-view whenever a new paper or citation target is opened
+  const [mountedPdfFileId, setMountedPdfFileId] = useState<string | null>(null);
   useEffect(() => {
-    if (!paperTarget) return;
-    const nextView = paperTarget.viewMode ?? (paperTarget.n !== null ? "pdf" : "guide");
-    setPaperView(nextView);
-    if (nextView === "pdf") {
-      setMountedPdfFileId(paperTarget.projectFileId);
-    }
-  }, [paperTargetSyncKey]);
-
-  useEffect(() => {
-    if (paperView === "pdf" && paperTarget?.projectFileId) {
-      setMountedPdfFileId(paperTarget.projectFileId);
-    }
-  }, [paperTarget?.projectFileId, paperView]);
-
+    if (activeTab === "paper" && paperTarget?.projectFileId) setMountedPdfFileId(paperTarget.projectFileId);
+  }, [activeTab, paperTarget?.projectFileId]);
   const keepPdfMounted = Boolean(
-    paperTarget && (paperView === "pdf" || mountedPdfFileId === paperTarget.projectFileId),
+    paperTarget && (activeTab === "paper" || mountedPdfFileId === paperTarget.projectFileId),
   );
+  const selectedPapers = papers.filter((paper) => loadedPaperFileIds.includes(paper.project_file_id));
+  const missingPaperCount = loadedPaperFileIds.length - selectedPapers.length;
 
   const activePaperItem = useMemo(
     () => (paperTarget ? (papers.find((p) => p.project_file_id === paperTarget.projectFileId) ?? null) : null),
@@ -875,6 +856,14 @@ export function ExploreDetailPanel({
               Paper
             </TabsTrigger>
           )}
+          {visibleTabSet.has("profile") && (
+            <TabsTrigger
+              value="profile"
+              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
+            >
+              <BookOpen data-icon="inline-start" /> Research profile
+            </TabsTrigger>
+          )}
           {visibleTabSet.has("sources") && (
             <TabsTrigger
               value="sources"
@@ -983,85 +972,69 @@ export function ExploreDetailPanel({
         </TabsContent>
       )}
 
-      {visibleTabSet.has("paper") && (
-        <TabsContent value="paper" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {(activeTab === "paper" || activeTab === "profile") && loadedPaperFileIds.length > 0 && (
+        <fieldset aria-label="Selected papers" className="flex min-w-0 shrink-0 gap-1.5 overflow-x-auto px-3.5 py-2">
+          {selectedPapers.map((paper) => (
+            <Button
+              key={paper.project_file_id}
+              type="button"
+              variant={paperTarget?.projectFileId === paper.project_file_id ? "secondary" : "outline"}
+              size="sm"
+              aria-pressed={paperTarget?.projectFileId === paper.project_file_id}
+              title={getPaperDisplayTitle(paper)}
+              disabled={!onSelectPaper}
+              onClick={() => onSelectPaper?.(paper)}
+              className="h-7 max-w-48 shrink-0"
+            >
+              <span className="truncate">{getPaperDisplayTitle(paper)}</span>
+            </Button>
+          ))}
+          {missingPaperCount > 0 && (
+            <span className="self-center whitespace-nowrap text-muted-foreground text-xs">
+              {missingPaperCount} {missingPaperCount === 1 ? "paper unavailable" : "papers unavailable"}
+            </span>
+          )}
+        </fieldset>
+      )}
+      {visibleTabSet.has("profile") && (
+        <TabsContent value="profile" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {paperTarget ? (
-            <>
-              <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-2">
-                <ToggleGroup
-                  type="single"
-                  size="sm"
-                  spacing={0}
-                  value={paperView}
-                  onValueChange={(value) => {
-                    if (value === "guide" || value === "pdf") setPaperView(value);
-                  }}
-                  aria-label="Paper detail view"
-                  className="h-7 rounded-lg bg-muted/55 p-0.5"
-                >
-                  <ToggleGroupItem
-                    value="guide"
-                    className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
-                  >
-                    <BookOpen className="size-3 shrink-0" aria-hidden="true" />
-                    <span>Research profile</span>
-                  </ToggleGroupItem>
-                  <ToggleGroupItem
-                    value="pdf"
-                    className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
-                  >
-                    <FileText className="size-3 shrink-0" aria-hidden="true" />
-                    <span>PDF</span>
-                  </ToggleGroupItem>
-                </ToggleGroup>
-              </div>
-
-              {paperView === "guide" && (
-                <ExplorePaperGuide
-                  paper={activePaperItem}
-                  title={paperTarget.title}
-                  profileRecord={paperProfileRecord}
-                  loading={paperProfileLoading}
-                  saving={paperProfileSaving}
-                  canEdit={canAsk}
-                  onOpenPdf={() => setPaperView("pdf")}
-                  onOpenPage={(page) => {
-                    onJumpToPaperPage?.(page);
-                    setPaperView("pdf");
-                  }}
-                  onSaveProfile={
-                    onSavePaperProfile ? (patch) => onSavePaperProfile(paperTarget.projectFileId, patch) : undefined
-                  }
-                />
-              )}
-
-              {keepPdfMounted && (
-                <div
-                  className={cn(
-                    "min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
-                    paperView === "pdf" ? "flex" : "hidden",
-                  )}
-                  aria-hidden={paperView !== "pdf"}
-                >
-                  <ExplorePdfViewer
-                    projectId={projectId}
-                    target={paperTarget}
-                    canAsk={canAsk}
-                    confirming={confirmingPaperTarget}
-                    onConfirmCitation={onConfirmPaperTarget}
-                  />
-                </div>
-              )}
-            </>
+            <ExplorePaperGuide
+              paper={activePaperItem}
+              title={paperTarget.title}
+              profileRecord={paperProfileRecord}
+              loading={paperProfileLoading}
+              saving={paperProfileSaving}
+              canEdit={canAsk}
+              onOpenPdf={() => onTabChange("paper")}
+              onOpenPage={(page) => {
+                onJumpToPaperPage?.(page);
+                onTabChange("paper");
+              }}
+              onSaveProfile={
+                onSavePaperProfile ? (patch) => onSavePaperProfile(paperTarget.projectFileId, patch) : undefined
+              }
+            />
           ) : (
+            <ExplorePdfViewer projectId={projectId} target={null} canAsk={canAsk} />
+          )}
+        </TabsContent>
+      )}
+      {visibleTabSet.has("paper") && (
+        <TabsContent
+          value="paper"
+          forceMount
+          className={cn("min-h-0 min-w-0 flex-1 flex-col overflow-hidden", activeTab === "paper" ? "flex" : "hidden")}
+        >
+          {keepPdfMounted || !paperTarget ? (
             <ExplorePdfViewer
               projectId={projectId}
-              target={null}
+              target={paperTarget}
               canAsk={canAsk}
               confirming={confirmingPaperTarget}
               onConfirmCitation={onConfirmPaperTarget}
             />
-          )}
+          ) : null}
         </TabsContent>
       )}
 
