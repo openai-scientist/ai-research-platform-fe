@@ -33,6 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import type { ExploreReportProgressItem, ExploreStep } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope, PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
@@ -572,12 +573,14 @@ function PendingAnswerBlock({
 
   if (scope === "papers") {
     return (
-      <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
-        <div className="flex items-center gap-2 text-muted-foreground text-xs">
-          <Search className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>Searching selected papers</span>
-        </div>
-        <WorkingNode statusLabel="Searching selected papers…" />
+      <div
+        role="status"
+        aria-live="polite"
+        className="explore-message-enter flex w-fit max-w-full items-center gap-3 rounded-lg border bg-muted/30 px-3 py-2.5 text-sm"
+      >
+        <Spinner className="size-4 shrink-0 text-primary motion-reduce:animate-none" aria-hidden="true" />
+        <span>{stopping ? "Stopping…" : "Preparing your paper answer…"}</span>
+        <span className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">{elapsedLabel}</span>
       </div>
     );
   }

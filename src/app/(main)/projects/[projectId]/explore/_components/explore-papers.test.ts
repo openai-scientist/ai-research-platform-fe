@@ -88,6 +88,39 @@ function makePaperStep(overrides: Partial<ExploreStep> = {}): ExploreStep {
 }
 
 describe("explore-papers scope inference and availability", () => {
+  it("renders a paper-specific waiting state without a simulated chart or code", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(ExploreChat, {
+          projectId: "proj-1",
+          steps: [],
+          stepsLoading: false,
+          openedStepId: null,
+          panelOpen: false,
+          pending: {
+            parentId: null,
+            question: "Compare papers",
+            requestId: "req",
+            startedAtMs: Date.now(),
+            scope: "papers",
+          },
+          canAsk: true,
+          askDisabled: false,
+          hasBrokenSource: false,
+          onOpenStep: () => undefined,
+          onAskAboutStep: () => undefined,
+          onRetryStep: () => undefined,
+          onEditStep: () => undefined,
+          composer: null,
+        }),
+      ),
+    );
+    expect(html).toContain("Preparing your paper answer");
+    expect(html).not.toContain("ds-working");
+    expect(html).not.toContain("Searching selected papers");
+  });
   it("honors the server display name including a cleared-title filename fallback", () => {
     expect(getPaperDisplayTitle(makePaper({ display_name: "User title" }))).toBe("User title");
     expect(getPaperDisplayTitle(makePaper({ display_name: "attention.pdf" }))).toBe("attention.pdf");
