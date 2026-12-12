@@ -29,9 +29,9 @@ describe("paper working state", () => {
       renderToStaticMarkup(
         createElement(PaperWorkingNode, { startedAtMs: Date.now(), progress: [], paperCount, stopping }),
       );
-    expect(render(1)).toContain("Working with 1 paper");
-    expect(render(2)).toContain("Working with 2 papers");
-    expect(render()).toContain("Working with papers");
+    expect(render(1)).toContain("Working with 1 document");
+    expect(render(2)).toContain("Working with 2 documents");
+    expect(render()).toContain("Working with documents");
     expect(render()).toContain('data-paper-phase="waiting"');
     expect(render(undefined, true)).toContain('data-paper-phase="stopping"');
     expect(render(undefined, true)).toContain("Stopping");

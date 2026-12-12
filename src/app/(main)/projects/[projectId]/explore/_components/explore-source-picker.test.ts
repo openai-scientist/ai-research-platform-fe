@@ -73,6 +73,7 @@ function renderPicker(
       onRemovePaper: () => undefined,
       onPreviewDataset: () => undefined,
       onPreviewPaper: () => undefined,
+      onIndexDocument: () => undefined,
     }),
   );
 }
@@ -82,10 +83,35 @@ describe("Explore source picker rows", () => {
     const html = renderPicker();
     expect(html.indexOf(">A Study of Attention</span>")).toBeLessThan(html.indexOf(">first.pdf</span>"));
     expect(html).toContain(">fallback.pdf</span>");
-    expect(html).toMatch(/role="checkbox" aria-checked="true"[^>]*aria-label="Select paper A Study of Attention"/);
-    expect(html).toMatch(/role="checkbox" aria-checked="false"[^>]*disabled=""[^>]*aria-label="Select paper Pending"/);
+    expect(html).toMatch(/role="checkbox" aria-checked="true"[^>]*aria-label="Select document A Study of Attention"/);
+    expect(html).toMatch(
+      /role="checkbox" aria-checked="false"[^>]*disabled=""[^>]*aria-label="Select document Pending"/,
+    );
     expect(renderPicker("", false)).toMatch(
-      /role="checkbox" aria-checked="true"[^>]*disabled=""[^>]*aria-label="Select paper A Study of Attention"/,
+      /role="checkbox" aria-checked="true"[^>]*disabled=""[^>]*aria-label="Select document A Study of Attention"/,
+    );
+  });
+
+  it("offers indexing only to writers and explains unsupported and oversized tables", () => {
+    const base = {
+      project_id: "project",
+      kind: "text",
+      content_type: "text/plain",
+      sha256: "",
+      created_by_user_id: "",
+      created_at: "2026-01-01",
+    } as ProjectFileItem;
+    const docs = [
+      { ...base, id: "codebook", filename: "codebook.csv", size_bytes: 100 },
+      { ...base, id: "large", filename: "large.xlsx", size_bytes: 5 * 1024 * 1024 + 1 },
+      { ...base, id: "old", filename: "old.xls", size_bytes: 100 },
+    ];
+    const html = renderPicker("", true, { projectDocuments: docs });
+    expect(html).toContain('aria-label="Index document codebook.csv"');
+    expect(html).toContain("Table references must be 5 MiB or smaller");
+    expect(html).toContain("XLS files can be converted");
+    expect(renderPicker("", false, { projectDocuments: docs })).not.toContain(
+      'aria-label="Index document codebook.csv"',
     );
   });
 

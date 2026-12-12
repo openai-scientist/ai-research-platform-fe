@@ -157,12 +157,16 @@ describe("SseFrameParser and streamExploreAsk wire contract", () => {
     );
     const retried = await streamExploreAsk(
       "/stream",
-      { question: "Compare", request_id: "retry" },
+      { question: "Compare", request_id: "retry", reference_document_ids: ["codebook"] },
       {
         onProgress: () => seen.push("retry-late"),
       },
     );
     expect(retried.step.id).toBe("retry-result");
+    expect(mockedApi.fetchStream).toHaveBeenLastCalledWith(
+      "/stream",
+      expect.objectContaining({ data: expect.objectContaining({ reference_document_ids: ["codebook"] }) }),
+    );
     expect(retried.requestId).toBe("retry");
     expect(seen).toEqual(["start", "progress"]);
     expect(mockedApi.fetchStream).toHaveBeenCalledTimes(2);

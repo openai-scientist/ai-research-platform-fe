@@ -49,6 +49,7 @@ import {
   type StudioInlineError,
 } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
+import { ExploreDocumentPreview } from "./explore-document-preview";
 import { formatResultCell, inferColumnPercentMode } from "./explore-format";
 import { ExploreHistoryPanel } from "./explore-history-panel";
 import type { ExploreIngestJob } from "./explore-ingest";
@@ -583,6 +584,9 @@ export function ExploreDetailPanel({
   const resolvedUnavailableInsights = unavailableInsightKeys ?? emptyInsightSet;
   const showReportTab = reportAvailable ? true : Boolean(reportStep);
   const showPaperTab = Boolean(paperTarget) || (papersEnabled && loadedPaperFileIds.length > 0);
+  const previewFilename =
+    paperTarget?.filename ?? papers.find((paper) => paper.project_file_id === paperTarget?.projectFileId)?.filename;
+  const isNonPdf = Boolean(previewFilename && !previewFilename.toLowerCase().endsWith(".pdf"));
   const visibleTabs = useMemo(
     () =>
       getVisiblePanelTabs({
@@ -877,17 +881,17 @@ export function ExploreDetailPanel({
           {visibleTabSet.has("paper") && (
             <TabsTrigger
               value="paper"
-              aria-label="PDF"
+              aria-label={isNonPdf ? "Document preview" : "PDF"}
               className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5 @max-[500px]:px-1"
             >
               <BookOpen
                 data-icon="inline-start"
                 className={activeTab === "paper" ? "text-blue-600 dark:text-blue-400" : undefined}
               />
-              <span className="@max-[500px]:hidden">PDF</span>
+              <span className="@max-[500px]:hidden">{isNonPdf ? "Document" : "PDF"}</span>
             </TabsTrigger>
           )}
-          {visibleTabSet.has("profile") && (
+          {visibleTabSet.has("profile") && activePaperItem?.classification?.confirmed_type === "paper" && (
             <TabsTrigger
               value="profile"
               aria-label="Research profile"
@@ -1042,7 +1046,9 @@ export function ExploreDetailPanel({
           forceMount
           className={cn("min-h-0 min-w-0 flex-1 flex-col overflow-hidden", activeTab === "paper" ? "flex" : "hidden")}
         >
-          {keepPdfMounted || !paperTarget ? (
+          {paperTarget && isNonPdf ? (
+            <ExploreDocumentPreview target={paperTarget} />
+          ) : keepPdfMounted || !paperTarget ? (
             <ExplorePdfViewer
               projectId={projectId}
               target={paperTarget}

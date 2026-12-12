@@ -95,6 +95,20 @@ describe("fetchPapers service and tolerant schemas", () => {
     expect((custom as Record<string, unknown>).extra_backend_field).toBe("kept");
   });
 
+  it("preserves document types and citation locators while accepting legacy responses", () => {
+    expect(paperIndexItemSchema.parse({ project_file_id: "doc", document_type: "document" }).document_type).toBe(
+      "document",
+    );
+    expect(paperIndexItemSchema.parse({ project_file_id: "legacy" }).document_type).toBeUndefined();
+    const citation = paperCitationSchema.parse({
+      n: 1,
+      project_file_id: "doc",
+      locator: { type: "row", row: 7, sheet: "Data" },
+    });
+    expect(citation.locator).toEqual({ type: "row", row: 7, sheet: "Data" });
+    expect(citation.page).toBeNull();
+  });
+
   it("tolerantly parses bbox in [x0,y0,x1,y1], contract 5-tuple [page,x0,y0,x1,y1], nested positions, and object forms", () => {
     expect(paperBboxSchema.parse([72, 140, 540, 210])).toEqual([72, 140, 540, 210]);
     expect(paperBboxSchema.parse(["72", "140", "540", "210"])).toEqual([72, 140, 540, 210]);

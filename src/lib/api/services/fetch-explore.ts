@@ -616,6 +616,7 @@ export interface UpdateExploreSessionInput {
 }
 
 export interface AskExploreInput {
+  reference_document_ids?: string[];
   question: string;
   parent_step_id?: string | null;
   request_id?: string | null;
@@ -624,6 +625,7 @@ export interface AskExploreInput {
 }
 
 export interface AnalyzeExploreInput {
+  reference_document_ids?: string[];
   question: string;
   parent_step_id?: string | null;
   max_steps?: number;
@@ -801,6 +803,7 @@ export const fetchExplore = {
     const body: AskExploreInput = {
       question: input.question,
     };
+    if (input.reference_document_ids?.length) body.reference_document_ids = input.reference_document_ids;
     if (input.parent_step_id) body.parent_step_id = input.parent_step_id;
     if (input.request_id) body.request_id = input.request_id;
     if (input.scope) body.scope = input.scope;
@@ -840,6 +843,7 @@ export const fetchExplore = {
     const body: AnalyzeExploreInput = {
       question: input.question,
     };
+    if (input.reference_document_ids?.length) body.reference_document_ids = input.reference_document_ids;
     if (input.parent_step_id) body.parent_step_id = input.parent_step_id;
     if (typeof input.max_steps === "number") body.max_steps = input.max_steps;
     if (input.request_id) body.request_id = input.request_id;

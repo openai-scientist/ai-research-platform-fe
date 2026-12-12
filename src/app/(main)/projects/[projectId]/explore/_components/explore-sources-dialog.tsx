@@ -58,6 +58,7 @@ export interface ExploreSourcesPickerSharedProps {
   onRemovePaper: (paper: PaperIndexItem) => Promise<void> | void;
   onSelectAllPapers: (nextPaperFileIds: string[]) => Promise<void> | void;
   onUploadPaper?: () => void;
+  onIndexDocument?: (file: ProjectFileItem) => Promise<void> | void;
   onReindexPaper: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaperFromIndex: (paper: PaperIndexItem) => Promise<void> | void;
   onOpenPaper: (paper: PaperIndexItem) => void;
@@ -134,6 +135,7 @@ export function ExploreSourcesPanelBody({
   onRemovePaper,
   onSelectAllPapers,
   onUploadPaper,
+  onIndexDocument,
   onReindexPaper,
   onRemovePaperFromIndex,
   onOpenPaper,
@@ -207,15 +209,7 @@ export function ExploreSourcesPanelBody({
   }, [defaultTab, open]);
 
   const datasetGroups = useMemo(() => groupExploreSources(sources), [sources]);
-  const projectDocumentsById = useMemo(() => new Map(projectDocuments.map((doc) => [doc.id, doc])), [projectDocuments]);
-  const visiblePapers = useMemo(
-    () =>
-      papers.filter((paper) => {
-        const cls = paper.classification ?? projectDocumentsById.get(paper.project_file_id)?.classification;
-        return cls?.confirmed_type !== "other";
-      }),
-    [papers, projectDocumentsById],
-  );
+  const visiblePapers = papers;
 
   const documentCount = useMemo(
     () => new Set([...papers.map((paper) => paper.project_file_id), ...projectDocuments.map((doc) => doc.id)]).size,
@@ -578,6 +572,7 @@ export function ExploreSourcesPanelBody({
                       onRemovePaper={onRemovePaper}
                       onSelectAllPapers={onSelectAllPapers}
                       onUploadPaper={onUploadPaper}
+                      onIndexDocument={onIndexDocument}
                       onReindexPaper={onReindexPaper}
                       onRemovePaperFromIndex={onRemovePaperFromIndex}
                       onOpenPaper={onOpenPaper}
@@ -648,6 +643,7 @@ export function ExploreSourcesPanelBody({
                       onRemovePaper={onRemovePaper}
                       onSelectAllPapers={onSelectAllPapers}
                       onUploadPaper={onUploadPaper}
+                      onIndexDocument={onIndexDocument}
                       onReindexPaper={onReindexPaper}
                       onRemovePaperFromIndex={onRemovePaperFromIndex}
                       onOpenPaper={onOpenPaper}

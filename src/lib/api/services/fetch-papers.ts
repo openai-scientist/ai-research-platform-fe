@@ -276,6 +276,7 @@ export const paperIndexItemSchema = z
     id: z.string().optional(),
     project_id: z.string().optional().default(""),
     project_file_id: z.string(),
+    document_type: z.enum(["paper", "document"]).optional(),
     filename: z.string().nullable().optional().default(null),
     title: z.string().nullable().optional().default(null),
     display_name: z.string().nullable().optional(),
@@ -319,6 +320,7 @@ export interface PaperIndexItem {
   id: string;
   project_id: string;
   project_file_id: string;
+  document_type?: "paper" | "document";
   filename: string | null;
   title: string | null;
   display_name?: string | null;
@@ -363,6 +365,14 @@ export const paperCitationSchema = z
     score: nullableFiniteNumberSchema.optional().default(null),
     support: z.enum(["strong", "weak"]).nullable().optional().default(null),
     section_heading: z.string().nullable().optional().default(null),
+    locator: z
+      .discriminatedUnion("type", [
+        z.object({ type: z.literal("row"), row: z.number(), sheet: z.string().optional() }),
+        z.object({ type: z.literal("section"), headings: z.array(z.string()), chunk_index: z.number() }),
+        z.object({ type: z.literal("page"), page: z.number() }),
+      ])
+      .nullable()
+      .optional(),
     authors: z
       .array(z.string())
       .nullable()
@@ -403,6 +413,11 @@ export interface PaperCitation {
   score: number | null;
   support?: PaperCitationSupport | null;
   section_heading?: string | null;
+  locator?:
+    | { type: "row"; row: number; sheet?: string }
+    | { type: "section"; headings: string[]; chunk_index: number }
+    | { type: "page"; page: number }
+    | null;
   authors?: string[];
   confirmed: boolean;
   evidence_id: string | null;

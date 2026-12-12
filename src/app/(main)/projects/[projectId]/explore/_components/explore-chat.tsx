@@ -496,7 +496,7 @@ function AnswerActions({
           className="h-7 gap-1 whitespace-nowrap px-2 text-foreground/75 text-xs hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
         >
           <RotateCw data-icon="inline-start" />
-          <span>Ask again with Papers</span>
+          <span>Ask again with Documents</span>
         </Button>
       )}
     </div>
@@ -1272,7 +1272,7 @@ export function ExploreChat({
                             className="h-7 whitespace-nowrap"
                           >
                             <FileText data-icon="inline-start" />
-                            Ask with Papers
+                            Ask with Documents
                           </Button>
                         </div>
                       )}
@@ -1284,7 +1284,7 @@ export function ExploreChat({
                 if (reportStep) {
                   fallbackErrorMessage = "The report failed to finish.";
                 } else if (paperAnswerStep) {
-                  fallbackErrorMessage = "Could not answer this question from the selected papers.";
+                  fallbackErrorMessage = "Could not answer this question from the selected documents.";
                 }
                 let errorMessage = step.message || fallbackErrorMessage;
                 if (step.error_code === "REPORT_TIMEOUT") errorMessage = "The report timed out. Please try again.";

@@ -27,6 +27,11 @@ import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 
 import { type DocumentPaperStatusState, getDocumentPaperStatusMeta } from "./document-paper-profile-status";
+import {
+  documentIndexingAvailability,
+  isTableReference,
+  TABLE_INDEX_FAILURE_GUIDANCE,
+} from "./project-document-library";
 import { saveProjectFile } from "./project-file-download";
 import { perform } from "./workspace-ui";
 
@@ -71,7 +76,16 @@ export function ProjectFileActions({
     papersEnabled,
     papersLoading,
   });
-  const canRetry = Boolean(canWrite && papersEnabled && onRetryIndexing && paperStatusMeta?.canRetry);
+  const indexError = documentIndexingAvailability(file);
+  const tabular = isTableReference(file.filename);
+  const indexable = !indexError;
+  const canRetry = Boolean(
+    canWrite &&
+      papersEnabled &&
+      onRetryIndexing &&
+      indexable &&
+      (!paper || (paperStatusMeta?.canRetry ?? false) || paper.status === "failed"),
+  );
   const retryDisabled = reindexing ? true : remove.isPending;
 
   return (
@@ -121,14 +135,28 @@ export function ProjectFileActions({
                 Research profile
               </DropdownMenuItem>
             )}
-            {canRetry && paperStatusMeta && (
+            {canWrite && papersEnabled && !paper && !indexable && (
+              <DropdownMenuItem disabled>
+                {tabular ? "Table too large; use a Dataset" : "File type cannot be indexed"}
+              </DropdownMenuItem>
+            )}
+            {tabular && paper?.status === "failed" && (
+              <DropdownMenuItem disabled className="max-w-72 whitespace-normal">
+                {TABLE_INDEX_FAILURE_GUIDANCE}
+              </DropdownMenuItem>
+            )}
+            {canRetry && (
               <DropdownMenuItem
                 className="whitespace-nowrap"
                 disabled={retryDisabled}
                 onSelect={() => void onRetryIndexing?.()}
               >
                 <RotateCcw />
-                {getRetryMenuLabel(paperStatusMeta.state)}
+                {paper
+                  ? paperStatusMeta
+                    ? getRetryMenuLabel(paperStatusMeta.state)
+                    : "Retry indexing"
+                  : "Index document"}
               </DropdownMenuItem>
             )}
             <DropdownMenuItem

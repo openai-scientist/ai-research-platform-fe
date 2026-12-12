@@ -27,7 +27,9 @@ import {
 } from "@/components/ui/dialog";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -341,8 +343,16 @@ export function ExploreStudio({
       papersQueryError: papersQuery.error,
     });
   const papers = useMemo(
-    () => (papersEnabled ? (papersQuery.data?.items ?? []) : []),
-    [papersEnabled, papersQuery.data?.items],
+    () =>
+      papersEnabled
+        ? (papersQuery.data?.items ?? []).map((paper) => ({
+            ...paper,
+            classification:
+              projectDocuments.find((file) => file.id === paper.project_file_id)?.classification ??
+              paper.classification,
+          }))
+        : [],
+    [papersEnabled, papersQuery.data?.items, projectDocuments],
   );
   usePaperContentNames(projectId, papers, canAsk && papersEnabled && papersQuery.isSuccess);
   const papersByFileId = useMemo(() => new Map(papers.map((paper) => [paper.project_file_id, paper])), [papers]);
@@ -445,6 +455,19 @@ export function ExploreStudio({
   const hasCheckablePapers = readySelectedPaperCount > 0;
   const hasLoadedSources = hasLoadedData || hasLoadedPapers;
 
+  const [referenceSelection, setReferenceSelection] = useState<{ sessionId: string | null; ids: string[] }>({
+    sessionId: activeSessionId,
+    ids: [],
+  });
+  const activateCreatedSession = useCallback((id: string) => {
+    setSessionId(id);
+    setReferenceSelection((prev) => ({ sessionId: id, ids: prev.sessionId === null ? prev.ids : [] }));
+  }, []);
+  const referenceDocumentIds = referenceSelection.sessionId === activeSessionId ? referenceSelection.ids : [];
+  const referenceDocuments = papers.filter(
+    (paper) => referenceDocumentIds.includes(paper.project_file_id) && isPaperSelectable(paper),
+  );
+
   const [explicitMode, setExplicitMode] = useState<ExploreWorkspaceMode | null>(null);
   const [preferredScope, setPreferredScope] = useState<ExploreAskScope>("auto");
   const [busyPaperId, setBusyPaperId] = useState<string | null>(null);
@@ -533,7 +556,11 @@ export function ExploreStudio({
   const paperProfileQuery = usePaperProfileQuery(
     projectId,
     activePaperFileIdForProfile,
-    papersEnabled && Boolean(activePaperFileIdForProfile),
+    papersEnabled &&
+      Boolean(activePaperFileIdForProfile) &&
+      projectDocuments.some(
+        (file) => file.id === activePaperFileIdForProfile && file.classification?.confirmed_type === "paper",
+      ),
   );
 
   const datasetAccessDenied = isExploreAccessDenied({
@@ -965,7 +992,9 @@ export function ExploreStudio({
         void queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
       })
       .catch((error: unknown) => {
-        toast.error(error instanceof Error && error.message ? error.message : "Could not open this paper in Explore.");
+        toast.error(
+          error instanceof Error && error.message ? error.message : "Could not open this document in Explore.",
+        );
       })
       .finally(() => {
         setBusy(false);
@@ -1175,6 +1204,7 @@ export function ExploreStudio({
       setCreatingNewSession(startNewSession);
       setPanelExpanded(false);
       setSessionId(nextSessionId);
+      setReferenceSelection({ sessionId: nextSessionId, ids: [] });
       setExplicitMode(null);
       setPanel((current) =>
         options?.keepHistoryOpen && current.open && current.tab === "history"
@@ -1256,6 +1286,8 @@ export function ExploreStudio({
         pageWidthPt: citation.page_width ?? null,
         pageHeightPt: citation.page_height ?? null,
         quote: citation.quote,
+        filename: citation.filename,
+        locator: citation.locator,
         support: citation.support ?? null,
         confirmed: citation.confirmed,
         viewMode: "pdf",
@@ -1289,7 +1321,12 @@ export function ExploreStudio({
   const handleOpenPaperDocument = useCallback(
     (paper: PaperIndexItem) => {
       setSourcesDialogOpen(false);
-      setPanel((current) => openPaperPanel(current, buildPaperTargetForItem(paper, "guide")));
+      setPanel((current) =>
+        openPaperPanel(
+          current,
+          buildPaperTargetForItem(paper, paper.classification?.confirmed_type === "paper" ? "guide" : "pdf"),
+        ),
+      );
     },
     [buildPaperTargetForItem],
   );
@@ -1402,6 +1439,8 @@ export function ExploreStudio({
       ...raw,
       confirmed: matched.confirmed,
       quote: matched.quote || raw.quote,
+      filename: matched.filename ?? raw.filename,
+      locator: matched.locator ?? raw.locator,
       bbox: bboxes[0] ?? matched.bbox ?? raw.bbox,
       bboxes: bboxes.length > 0 ? bboxes : raw.bboxes,
       positionedBboxes: positionedBboxes.length > 0 ? positionedBboxes : raw.positionedBboxes,
@@ -1603,7 +1642,7 @@ export function ExploreStudio({
           steps: [],
         });
         setCreatingNewSession(false);
-        setSessionId(created.id);
+        activateCreatedSession(created.id);
         setDraftVersionIds([]);
         setDraftDatasetResources(EMPTY_DATASET_RESOURCES);
         setEntryTurns([]);
@@ -1766,7 +1805,7 @@ export function ExploreStudio({
           steps: [],
         });
         setCreatingNewSession(false);
-        setSessionId(created.id);
+        activateCreatedSession(created.id);
         setDraftVersionIds([]);
         setDraftPaperFileIds([]);
         setEntryTurns([]);
@@ -1806,7 +1845,7 @@ export function ExploreStudio({
       if (isPapersDisabledError(error)) {
         setPapersForceDisabled(true);
       }
-      toast.error(error instanceof Error && error.message ? error.message : "Could not update session papers.");
+      toast.error(error instanceof Error && error.message ? error.message : "Could not update session documents.");
       return false;
     } finally {
       setBusy(false);
@@ -1820,7 +1859,7 @@ export function ExploreStudio({
     if (!(await confirmSourceMode("papers"))) return false;
     const succeeded = await updateSessionPaperFileIds(nextIds, {
       paperId: paper.id,
-      confirmation: `Added paper "${getPaperDisplayTitle(paper)}"`,
+      confirmation: `Added document "${getPaperDisplayTitle(paper)}"`,
     });
     if (succeeded) {
       setExplicitMode("papers");
@@ -1933,6 +1972,20 @@ export function ExploreStudio({
     [canAsk, requestDocumentClassificationMutation],
   );
 
+  const handleIndexDocument = async (file: ProjectFileItem) => {
+    if (!canAsk || !papersEnabled) return;
+    setBusyPaperId(file.id);
+    try {
+      await fetchPapers.index(projectId, { project_file_id: file.id });
+      toast.success("Document indexing queued", { description: file.filename });
+      void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "Could not index document.");
+    } finally {
+      setBusyPaperId(null);
+    }
+  };
+
   const handleReindexPaper = async (paper: PaperIndexItem) => {
     if (!canAsk) return;
     setBusyPaperId(paper.project_file_id);
@@ -1976,13 +2029,13 @@ export function ExploreStudio({
           .catch(() => null);
         await invalidateExploreCaches(activeSessionId);
       }
-      toast.success("Paper removed from index", { description: getPaperDisplayTitle(paper) });
+      toast.success("Document removed from index", { description: getPaperDisplayTitle(paper) });
       void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
     } catch (error) {
       if (isPapersDisabledError(error)) {
         setPapersForceDisabled(true);
       }
-      toast.error(error instanceof Error && error.message ? error.message : "Could not remove paper from index.");
+      toast.error(error instanceof Error && error.message ? error.message : "Could not remove document from index.");
     } finally {
       setBusyPaperId(null);
     }
@@ -2048,7 +2101,7 @@ export function ExploreStudio({
         activeVersionIdsRef.current = created.dataset_version_ids;
         activeDatasetResourcesRef.current = created.dataset_resources ?? EMPTY_DATASET_RESOURCES;
         setCreatingNewSession(false);
-        setSessionId(created.id);
+        activateCreatedSession(created.id);
         setDraftVersionIds([]);
         setDraftDatasetResources(EMPTY_DATASET_RESOURCES);
         setEntryTurns([]);
@@ -2090,7 +2143,15 @@ export function ExploreStudio({
       dispatchIngestJob(jobId, { type: "LOAD_SUCCEEDED", source });
       await invalidateExploreCaches(currentSid);
     },
-    [dispatchIngestJob, invalidateExploreCaches, isBelowMd, projectId, queryClient, sessionSteps],
+    [
+      activateCreatedSession,
+      dispatchIngestJob,
+      invalidateExploreCaches,
+      isBelowMd,
+      projectId,
+      queryClient,
+      sessionSteps,
+    ],
   );
 
   const pollAndLoadIngestJob = useCallback(
@@ -2378,7 +2439,7 @@ export function ExploreStudio({
           steps: [],
         });
         setCreatingNewSession(false);
-        setSessionId(sid);
+        activateCreatedSession(sid);
         setDraftVersionIds([]);
         setDraftPaperFileIds([]);
       }
@@ -2388,6 +2449,9 @@ export function ExploreStudio({
         parent_step_id: parentId,
         request_id: requestId,
         scope: targetScope,
+        ...(targetScope === "data" && referenceDocumentIds.length > 0
+          ? { reference_document_ids: referenceDocumentIds }
+          : {}),
         ...(options?.confirmation ? { clarification_confirmation: options.confirmation } : {}),
       };
       let step: ExploreStep;
@@ -2602,7 +2666,7 @@ export function ExploreStudio({
           steps: [],
         });
         setCreatingNewSession(false);
-        setSessionId(sid);
+        activateCreatedSession(sid);
         setDraftVersionIds([]);
       }
 
@@ -2610,6 +2674,7 @@ export function ExploreStudio({
         question: trimmed,
         parent_step_id: parentId,
         request_id: requestId,
+        ...(referenceDocumentIds.length > 0 ? { reference_document_ids: referenceDocumentIds } : {}),
         ...(options?.confirmation ? { clarification_confirmation: options.confirmation } : {}),
       };
       const targetSessionId = sid;
@@ -3165,11 +3230,11 @@ export function ExploreStudio({
   });
 
   const paperContextLabel = useMemo(() => {
-    if (loadedPapers.length === 0) return "No papers selected";
+    if (loadedPapers.length === 0) return "No documents selected";
     if (loadedPapers.length === 1) {
-      return `${getPaperDisplayTitle(loadedPapers[0])} · paper`;
+      return `${getPaperDisplayTitle(loadedPapers[0])} · document`;
     }
-    return `${loadedPapers.length} papers`;
+    return `${loadedPapers.length} documents`;
   }, [loadedPapers]);
 
   const contextLabel =
@@ -3178,6 +3243,13 @@ export function ExploreStudio({
       : formatExploreContextLabel(activeSources, followUpStep ? stepTitle(followUpStep) : null);
 
   const paperStarterQuestions = useMemo(() => {
+    if (loadedPapers.some((item) => item.document_type === "document")) {
+      return [
+        "Summarize the selected documents with citations",
+        "Which terms and variables are defined in these documents?",
+        "What examples or exceptions do the documents give?",
+      ];
+    }
     if (loadedPapers.length === 1) {
       const title = getPaperDisplayTitle(loadedPapers[0]);
       return [
@@ -3399,6 +3471,7 @@ export function ExploreStudio({
     onRemovePaper: handleRemovePaper,
     onSelectAllPapers: handleSelectAllPapers,
     onUploadPaper: canAsk && papersEnabled ? openPaperFilePicker : undefined,
+    onIndexDocument: handleIndexDocument,
     onReindexPaper: handleReindexPaper,
     onRemovePaperFromIndex: handleRemovePaperFromIndex,
     onOpenPaper: handleOpenPaperDocument,
@@ -3407,52 +3480,101 @@ export function ExploreStudio({
   };
 
   const workspaceModeSelector = papersEnabled ? (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          aria-label={`Explore mode: ${workspaceMode === "data" ? "Data" : "Papers"}`}
-          className="h-7 gap-1 rounded-full border-primary/20 bg-primary/10 px-2.5 text-primary transition-colors duration-200 hover:bg-primary/15 hover:text-primary motion-reduce:transition-none"
-        >
-          {workspaceMode === "data" ? "Data" : "Papers"}
-          <ChevronDown data-icon="inline-end" aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        side="top"
-        className="w-72 max-w-[calc(100vw-2rem)] rounded-xl p-1.5 duration-150 motion-reduce:animate-none"
-      >
-        <DropdownMenuRadioGroup
-          value={workspaceMode}
-          onValueChange={(value) => {
-            if (value === "data" || value === "papers") handleWorkspaceModeChange(value);
-          }}
-          aria-label="Explore mode"
-        >
-          <DropdownMenuRadioItem
-            value="data"
-            className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            aria-label={`Explore mode: ${workspaceMode === "data" ? "Data" : "Documents"}`}
+            className="h-7 gap-1 rounded-full border-primary/20 bg-primary/10 px-2.5 text-primary transition-colors duration-200 hover:bg-primary/15 hover:text-primary motion-reduce:transition-none"
           >
-            <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
-              <span className="font-medium text-sm">Data</span>
-              <span className="text-muted-foreground text-xs">Ask questions about selected datasets</span>
-            </span>
-          </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem
-            value="papers"
-            className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
+            {workspaceMode === "data" ? "Data" : "Documents"}
+            <ChevronDown data-icon="inline-end" aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          side="top"
+          className="w-72 max-w-[calc(100vw-2rem)] rounded-xl p-1.5 duration-150 motion-reduce:animate-none"
+        >
+          <DropdownMenuRadioGroup
+            value={workspaceMode}
+            onValueChange={(value) => {
+              if (value === "data" || value === "papers") handleWorkspaceModeChange(value);
+            }}
+            aria-label="Explore mode"
           >
-            <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
-              <span className="font-medium text-sm">Papers</span>
-              <span className="text-muted-foreground text-xs">Ask questions about selected papers</span>
-            </span>
-          </DropdownMenuRadioItem>
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+            <DropdownMenuRadioItem
+              value="data"
+              className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
+            >
+              <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                <span className="font-medium text-sm">Data</span>
+                <span className="text-muted-foreground text-xs">Ask questions about selected datasets</span>
+              </span>
+            </DropdownMenuRadioItem>
+            <DropdownMenuRadioItem
+              value="papers"
+              className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
+            >
+              <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                <span className="font-medium text-sm">Documents</span>
+                <span className="text-muted-foreground text-xs">Ask questions about selected documents</span>
+              </span>
+            </DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {workspaceMode === "data" && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="outline" size="xs">
+              References ({referenceDocumentIds.length})
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" side="top" className="w-72 max-w-[calc(100vw-2rem)]">
+            {referenceDocuments.length !== referenceDocumentIds.length && (
+              <DropdownMenuItem
+                onSelect={() =>
+                  setReferenceSelection({
+                    sessionId: activeSessionId,
+                    ids: referenceDocuments.map((item) => item.project_file_id),
+                  })
+                }
+              >
+                Remove unavailable references
+              </DropdownMenuItem>
+            )}
+            {referenceDocumentIds.length >= 24 && (
+              <p className="p-2 text-xs text-muted-foreground">Up to 24 references</p>
+            )}
+            {papers.filter(isPaperSelectable).length === 0 && (
+              <span className="block p-2 text-xs text-muted-foreground">No indexed documents available.</span>
+            )}
+            {papers.filter(isPaperSelectable).map((document) => (
+              <DropdownMenuCheckboxItem
+                key={document.project_file_id}
+                checked={referenceDocumentIds.includes(document.project_file_id)}
+                disabled={referenceDocumentIds.length >= 24 && !referenceDocumentIds.includes(document.project_file_id)}
+                onSelect={(event) => event.preventDefault()}
+                onCheckedChange={(checked) =>
+                  setReferenceSelection({
+                    sessionId: activeSessionId,
+                    ids: checked
+                      ? [...referenceDocumentIds, document.project_file_id]
+                      : referenceDocumentIds.filter((id) => id !== document.project_file_id),
+                  })
+                }
+              >
+                <span className="truncate">{getPaperDisplayTitle(document)}</span>
+              </DropdownMenuCheckboxItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </>
   ) : null;
 
   return (
@@ -3477,7 +3599,7 @@ export function ExploreStudio({
               {intentPrompt?.state === "checking"
                 ? "Determining whether to answer or create a report…"
                 : intentPrompt?.state === "paper-report"
-                  ? "Reports are not available for papers. You can ask for an answer instead."
+                  ? "Reports are not available for documents. You can ask for an answer instead."
                   : intentPrompt?.state === "unavailable"
                     ? "Automatic selection is unavailable. Choose how to continue."
                     : "Would you like a direct answer or a report?"}
@@ -3619,7 +3741,7 @@ export function ExploreStudio({
               variant={panel.open && panel.tab === "paper" ? "secondary" : "ghost"}
               size="xs"
               onClick={handleOpenPaperInspector}
-              aria-label="Open Paper viewer"
+              aria-label="Open document viewer"
               className="h-7 gap-1.5 whitespace-nowrap px-2 text-foreground/75 text-xs hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
             >
               <BookOpen

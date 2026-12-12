@@ -55,6 +55,11 @@ import {
   DocumentClassificationPopover,
   DocumentClassificationRow,
 } from "../../_components/document-classification-control";
+import {
+  documentIndexingAvailability,
+  isTableReference,
+  TABLE_INDEX_FAILURE_GUIDANCE,
+} from "../../_components/project-document-library";
 import { datasetDetailHref, datasetsListHref } from "../../workspaces/_components/data-studio/data-studio-errors";
 import {
   allGroupVersions,
@@ -1218,6 +1223,36 @@ function DatasetCheckboxRow({
   );
 }
 
+function DocumentIndexAction({
+  file,
+  canWrite,
+  busy,
+  onIndex,
+}: {
+  file: ProjectFileItem;
+  canWrite: boolean;
+  busy: boolean;
+  onIndex?: (file: ProjectFileItem) => Promise<void> | void;
+}) {
+  const unavailable = documentIndexingAvailability(file);
+  if (!canWrite || !onIndex) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-3 py-1">
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        disabled={busy || Boolean(unavailable)}
+        onClick={() => void onIndex(file)}
+        aria-label={`Index document ${file.filename}`}
+      >
+        {busy ? <Spinner data-icon="inline-start" /> : null}Index document
+      </Button>
+      {unavailable && <span className="text-xs text-muted-foreground">{unavailable}</span>}
+    </div>
+  );
+}
+
 /** One paper row inside the unified NotebookLM-style Sources panel with checkbox, status dot, and profile preview. */
 function PaperCheckboxRow({
   projectId,
@@ -1298,7 +1333,7 @@ function PaperCheckboxRow({
             id={`source-paper-${paper.project_file_id}`}
             checked={isChecked}
             disabled={checkboxDisabled}
-            aria-label={`Select paper ${title}`}
+            aria-label={`Select document ${title}`}
             onCheckedChange={(checked) => onToggle(checked === true)}
             className={cn(viewMode === "grid" && "absolute top-2 left-2 bg-background ring-4 ring-background")}
           />
@@ -1351,9 +1386,7 @@ function PaperCheckboxRow({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuGroup>
-                {onOpenPaper && (
-                  <DropdownMenuItem onSelect={() => onOpenPaper(paper)}>Open source guide &amp; PDF</DropdownMenuItem>
-                )}
+                {onOpenPaper && <DropdownMenuItem onSelect={() => onOpenPaper(paper)}>Open document</DropdownMenuItem>}
                 {classification && (
                   <DropdownMenuItem onSelect={() => setClassificationOpen(true)}>Review document type</DropdownMenuItem>
                 )}
@@ -1386,6 +1419,9 @@ function PaperCheckboxRow({
           <p className="min-w-0 flex-1 text-[11px] text-destructive leading-snug">
             {paper.error?.trim() || "Indexing failed."}
           </p>
+          {isTableReference(filename) && (
+            <p className="basis-full text-[11px] text-muted-foreground">{TABLE_INDEX_FAILURE_GUIDANCE}</p>
+          )}
           {canAsk && onReindexPaper && (
             <Button
               type="button"
@@ -1393,6 +1429,7 @@ function PaperCheckboxRow({
               size="xs"
               disabled={busy || isItemBusy}
               onClick={() => void onReindexPaper(paper)}
+              aria-label={`Retry indexing ${title}`}
               className="h-6 shrink-0 whitespace-nowrap px-2 text-[11px]"
             >
               {isItemBusy ? <Spinner data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
@@ -1445,6 +1482,7 @@ export function ExploreSourcePicker({
   onRemovePaper,
   onSelectAllPapers,
   onUploadPaper,
+  onIndexDocument,
   onReindexPaper,
   onRemovePaperFromIndex,
   onOpenPaper,
@@ -1487,6 +1525,7 @@ export function ExploreSourcePicker({
   onRemovePaper: (paper: PaperIndexItem) => Promise<void> | void;
   onSelectAllPapers?: (nextPaperFileIds: string[]) => Promise<void> | void;
   onUploadPaper?: () => void;
+  onIndexDocument?: (file: ProjectFileItem) => Promise<void> | void;
   onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
   onOpenPaper?: (paper: PaperIndexItem) => void;
@@ -1532,10 +1571,7 @@ export function ExploreSourcePicker({
     [papers, projectDocumentsById],
   );
 
-  const visiblePapers = useMemo(
-    () => enrichedPapers.filter((paper) => paper.classification?.confirmed_type !== "other"),
-    [enrichedPapers],
-  );
+  const visiblePapers = useMemo(() => enrichedPapers, [enrichedPapers]);
   const visiblePaperFileIds = useMemo(
     () => new Set(visiblePapers.map((paper) => paper.project_file_id)),
     [visiblePapers],
@@ -1580,26 +1616,8 @@ export function ExploreSourcePicker({
         review.push(doc);
       }
     }
-    // Also surface indexed items switched to "other" if not present in projectDocuments, so user can reclassify back.
-    const knownOtherIds = new Set(other.map((d) => d.id));
-    for (const paper of enrichedPapers) {
-      if (paper.classification?.confirmed_type === "other" && !knownOtherIds.has(paper.project_file_id)) {
-        other.push({
-          id: paper.project_file_id,
-          project_id: projectId,
-          filename: paper.filename ?? getPaperDisplayTitle(paper),
-          kind: "pdf",
-          content_type: "application/pdf",
-          size_bytes: 0,
-          sha256: paper.sha256 ?? "",
-          created_by_user_id: "",
-          created_at: paper.created_at ?? "",
-          classification: paper.classification,
-        });
-      }
-    }
     return { reviewDocuments: review, otherDocuments: other };
-  }, [enrichedPapers, projectDocuments, projectId, visiblePaperFileIds]);
+  }, [projectDocuments, visiblePaperFileIds]);
 
   const filteredReviewDocuments = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -1886,7 +1904,7 @@ export function ExploreSourcePicker({
                 <p className="min-w-0 flex-1">
                   {canAsk && onUploadPaper ? (
                     <>
-                      No documents yet. Upload a PDF, Word, or text file to{" "}
+                      No documents yet. Upload a file to{" "}
                       <Link
                         href={documentsHref}
                         className={cn(
@@ -1896,11 +1914,11 @@ export function ExploreSourcePicker({
                       >
                         Documents
                       </Link>
-                      , then confirm papers for cited search.
+                      , then index it for cited search.
                     </>
                   ) : (
                     <>
-                      No project documents confirmed for cited search yet. Browse{" "}
+                      No indexed project documents are available yet. Browse{" "}
                       <Link
                         href={documentsHref}
                         className={cn(
@@ -1970,7 +1988,7 @@ export function ExploreSourcePicker({
                   {!hideSectionHeader && (
                     <div className="col-span-full flex items-center justify-between gap-2 px-0.5 pt-1">
                       <span className="font-medium text-[11px] text-muted-foreground">
-                        From Documents · Confirm to index as paper
+                        From Documents · Index to search
                       </span>
                       <Link
                         href={documentsHref}
@@ -1994,6 +2012,12 @@ export function ExploreSourcePicker({
                           <ExploreSourceThumbnail projectId={projectId} kind="document" document={doc} />
                         </div>
                       )}
+                      <DocumentIndexAction
+                        file={doc}
+                        canWrite={canAsk}
+                        busy={busy ? true : busyPaperId === doc.id}
+                        onIndex={onIndexDocument}
+                      />
                       <DocumentClassificationRow
                         projectId={projectId}
                         fileId={doc.id}
@@ -2031,19 +2055,26 @@ export function ExploreSourcePicker({
                 </button>
                 {(showOtherDocs || Boolean(query.trim())) &&
                   filteredOtherDocuments.map((doc) => (
-                    <DocumentClassificationRow
-                      key={doc.id}
-                      projectId={projectId}
-                      fileId={doc.id}
-                      filename={doc.filename}
-                      classification={doc.classification}
-                      canWrite={canAsk}
-                      papersEnabled={papersEnabled}
-                      busy={busy ? true : busyPaperId === doc.id}
-                      compact={hideSectionHeader}
-                      onConfirm={onConfirmDocumentClassification}
-                      onSuggest={onRequestDocumentClassification}
-                    />
+                    <div key={doc.id}>
+                      <DocumentIndexAction
+                        file={doc}
+                        canWrite={canAsk}
+                        busy={busy ? true : busyPaperId === doc.id}
+                        onIndex={onIndexDocument}
+                      />
+                      <DocumentClassificationRow
+                        projectId={projectId}
+                        fileId={doc.id}
+                        filename={doc.filename}
+                        classification={doc.classification}
+                        canWrite={canAsk}
+                        papersEnabled={papersEnabled}
+                        busy={busy ? true : busyPaperId === doc.id}
+                        compact={hideSectionHeader}
+                        onConfirm={onConfirmDocumentClassification}
+                        onSuggest={onRequestDocumentClassification}
+                      />
+                    </div>
                   ))}
               </div>
             )}

@@ -40,6 +40,8 @@ export interface ActivePaperCitationTarget {
   pageWidthPt?: number | null;
   pageHeightPt?: number | null;
   quote: string;
+  filename?: string | null;
+  locator?: PaperCitation["locator"];
   support?: PaperCitationSupport | null;
   confirmed: boolean;
   /** Which view to emphasize when opening the Paper tab (`"guide"` from Sources, `"pdf"` from citation/page link). */
@@ -152,10 +154,10 @@ export function formatCheckedSourcesPlaceholder(input: {
 }): string {
   const { datasetCount, paperCount, mode = "answer" } = input;
   const datasetPart = datasetCount > 0 ? `${datasetCount} ${datasetCount === 1 ? "dataset" : "datasets"}` : null;
-  const paperPart = paperCount > 0 ? `${paperCount} ${paperCount === 1 ? "paper" : "papers"}` : null;
+  const paperPart = paperCount > 0 ? `${paperCount} ${paperCount === 1 ? "document" : "documents"}` : null;
 
   if (!datasetPart && !paperPart) {
-    return "Select a dataset or paper in Sources to ask…";
+    return "Select a dataset or document in Sources to ask…";
   }
   if (datasetPart && paperPart) {
     return `Ask about ${datasetPart} and ${paperPart}…`;

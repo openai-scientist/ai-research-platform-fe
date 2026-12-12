@@ -336,6 +336,7 @@ export async function streamExploreAsk(
   const body: AskExploreInput = {
     question: input.question,
   };
+  if (input.reference_document_ids?.length) body.reference_document_ids = input.reference_document_ids;
   if (input.parent_step_id) body.parent_step_id = input.parent_step_id;
   if (input.request_id) body.request_id = input.request_id;
   if (input.scope) body.scope = input.scope;

@@ -315,11 +315,17 @@ describe("fetchExplore service", () => {
     await fetchExplore.ask("proj-1", "sess-1", {
       question: "profit?",
       parent_step_id: "clarify",
+      reference_document_ids: ["codebook"],
       clarification_confirmation: confirmation,
     });
     expect(mockedApi.post).toHaveBeenLastCalledWith(
       "/projects/proj-1/explore/sessions/sess-1/ask",
-      { question: "profit?", parent_step_id: "clarify", clarification_confirmation: confirmation },
+      {
+        question: "profit?",
+        parent_step_id: "clarify",
+        reference_document_ids: ["codebook"],
+        clarification_confirmation: confirmation,
+      },
       { signal: undefined, timeout: EXPLORE_ASK_TIMEOUT_MS },
     );
 
@@ -474,6 +480,7 @@ describe("fetchExplore service", () => {
     mockedApi.post.mockResolvedValueOnce({ data: { data: runningStep, meta: {} } } as never);
     const started = await fetchExplore.analyze("proj-1", "sess-1", {
       question: "Give me an overview of this dataset",
+      reference_document_ids: ["codebook"],
       max_steps: 6,
       request_id: "2a7fd3d2-0bf6-4bfd-b457-0559398a4fa2",
     });
@@ -481,6 +488,7 @@ describe("fetchExplore service", () => {
       "/projects/proj-1/explore/sessions/sess-1/analyze",
       {
         question: "Give me an overview of this dataset",
+        reference_document_ids: ["codebook"],
         max_steps: 6,
         request_id: "2a7fd3d2-0bf6-4bfd-b457-0559398a4fa2",
       },

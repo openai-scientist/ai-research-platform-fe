@@ -171,22 +171,22 @@ export function ExploreEntryView({
   if (!hasLoadedSources) {
     entryHeading =
       workspaceMode === "papers"
-        ? "What would you like to explore in your papers?"
+        ? "What would you like to explore in your documents?"
         : "What would you like to explore in your data?";
   }
 
   let entrySubtitle = "Choose an existing session from History to review saved results.";
   if (hasLoadedSources) {
     if (askScope === "auto" && hasLoadedData && hasLoadedPapers) {
-      entrySubtitle = "Ask a question about your checked datasets and papers, or switch scope below.";
+      entrySubtitle = "Ask a question about your checked datasets and documents, or switch scope below.";
     } else if (askScope === "papers") {
-      entrySubtitle = "Ask a question to get cited answers directly from your selected papers.";
+      entrySubtitle = "Ask a question to get cited answers directly from your selected documents.";
     } else {
       entrySubtitle = "Ask a question to generate charts, tables, and Python code from your loaded datasets.";
     }
   } else if (canAsk) {
     entrySubtitle = papersEnabled
-      ? "Choose datasets or papers to start asking, or upload a file."
+      ? "Choose datasets or documents to start asking, or upload a file."
       : "Choose a dataset from this project, or drop a file here.";
   }
 
@@ -408,7 +408,7 @@ export function ExploreEntryView({
                     ) : (
                       <Database className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                     )}
-                    <span>{workspaceMode === "papers" ? "Choose papers" : "Explore datasets"}</span>
+                    <span>{workspaceMode === "papers" ? "Choose documents" : "Explore datasets"}</span>
                   </button>
 
                   {workspaceMode === "data" && (

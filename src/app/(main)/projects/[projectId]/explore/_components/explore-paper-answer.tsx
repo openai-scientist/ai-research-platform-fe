@@ -101,8 +101,19 @@ function CitationChip({
   active: boolean;
   onClick: () => void;
 }) {
-  const pageLabel = citation.page ? `p. ${citation.page}` : null;
-  const sectionLabel = citation.section_heading?.trim() || null;
+  const locator = citation.locator;
+  const pageLabel =
+    locator?.type === "row"
+      ? `${locator.sheet ? `${locator.sheet}, ` : ""}row ${locator.row}`
+      : locator?.type === "page"
+        ? `p. ${locator.page}`
+        : citation.page
+          ? `p. ${citation.page}`
+          : null;
+  const sectionLabel =
+    locator?.type === "section"
+      ? locator.headings.join(" / ") || `Section ${locator.chunk_index}`
+      : citation.section_heading?.trim() || null;
   const authorsLabel = formatCitationAuthors(citation.authors);
   const ariaLabel = `Citation ${citation.n}: ${paperTitle}${pageLabel ? `, ${pageLabel}` : ""}${citation.support === "weak" ? ", weak support" : ""}`;
 
@@ -242,7 +253,7 @@ function injectCitationChips(
   });
 }
 
-/** Distinct empty/not-found presentation when the selected papers do not answer the question. */
+/** Distinct empty/not-found presentation when the selected documents do not answer the question. */
 export function PaperNotFoundCard({
   answerText,
   canAsk,
@@ -273,9 +284,9 @@ export function PaperNotFoundCard({
           <FileSearch className="size-4" aria-hidden="true" />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <h3 className="font-semibold text-foreground text-sm">Not found in the selected papers</h3>
+          <h3 className="font-semibold text-foreground text-sm">Not found in the selected documents</h3>
           <p className="text-muted-foreground text-xs leading-relaxed">
-            {note || "The selected papers do not contain enough grounded information to answer this question."}
+            {note || "The selected documents do not contain enough grounded information to answer this question."}
           </p>
         </div>
       </div>
@@ -482,7 +493,7 @@ export function ExplorePaperAnswer({
           className="h-5 gap-1 border border-blue-500/25 bg-blue-500/10 px-1.5 font-medium text-[10.5px] text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-200"
         >
           <FileText className="size-3 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-          Papers
+          Documents
         </Badge>
         {progressItems.length > 0 ? (
           <Collapsible open={progressOpen} onOpenChange={setProgressOpen}>

@@ -33,7 +33,7 @@ export function usePaperContentNames(projectId: string, papers: readonly PaperIn
         pending.current.add(paper.project_file_id);
       }
       if (!pending.current.has(paper.project_file_id)) continue;
-      if (paper.name_suggestion) {
+      if (paper.document_type === "document" || paper.name_suggestion) {
         pending.current.delete(paper.project_file_id);
         continue;
       }

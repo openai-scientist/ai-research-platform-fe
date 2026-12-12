@@ -290,15 +290,14 @@ describe("ExploreSourcePicker document confirmation & legacy compatibility", () 
     );
 
     // Legacy indexed paper stays visible & selectable, yet visibly marked Unconfirmed
-    expect(html).toContain('aria-label="Select paper Legacy Paper"');
+    expect(html).toContain('aria-label="Select document Legacy Paper"');
     expect(html).toContain("Unconfirmed");
 
-    // Confirmed "other" document must NOT appear as a selectable paper checkbox
-    expect(html).not.toContain('aria-label="Select paper Meeting Minutes"');
-    expect(html).toContain("Other documents (1)");
+    // Indexed documents remain selectable regardless of classification.
+    expect(html).toContain('aria-label="Select document Meeting Minutes"');
 
     // Unindexed canonical project document appears in review group with quick confirmation
-    expect(html).toContain("From Documents · Confirm to index as paper");
+    expect(html).toContain("From Documents · Index to search");
     expect(html).toContain("draft-preprint.pdf");
     expect(html).toContain("Suggested: Paper");
     expect(html).toContain("Confirm paper");
@@ -569,7 +568,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     expect(html).toContain('aria-checked="true"');
     expect(html).toContain('data-selected="true"');
     expect(html).toContain('aria-label="Select dataset study"');
-    expect(html).toContain('aria-label="Select paper Attention Is All You Need"');
+    expect(html).toContain('aria-label="Select document Attention Is All You Need"');
   });
 
   it("prevents History panel Escape handler from closing when a topmost overlay such as Sources popover is open", () => {

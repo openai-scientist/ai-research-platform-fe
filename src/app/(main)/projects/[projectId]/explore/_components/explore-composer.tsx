@@ -1044,7 +1044,7 @@ export function ExploreComposer({
                       disabled={blocked}
                       className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-blue-700 data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-blue-500/30 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:text-blue-300 dark:data-[state=on]:ring-blue-500/35"
                     >
-                      Papers
+                      Documents
                     </ToggleGroupItem>
                   </ToggleGroup>
                 </div>

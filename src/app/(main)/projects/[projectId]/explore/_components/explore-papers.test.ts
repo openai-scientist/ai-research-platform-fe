@@ -117,7 +117,7 @@ describe("explore-papers scope inference and availability", () => {
         }),
       ),
     );
-    expect(html).toContain("Preparing your paper answer");
+    expect(html).toContain("Preparing your answer");
     expect(html).toContain('data-paper-phase="waiting"');
     expect(html).toContain('role="status"');
     expect(html.match(/<time\b/g)).toHaveLength(1);
@@ -486,7 +486,7 @@ describe("not_found rendering and Papers tab visibility", () => {
   it("renders paper_answer not_found as a distinct Not found state rather than a normal answer", () => {
     const notFoundStep = makePaperStep({
       payload: {
-        answer: "None of the selected papers mention lunar gravity.",
+        answer: "None of the selected documents mention lunar gravity.",
         citations: [],
         not_found: true,
         retrieval: null,
@@ -506,7 +506,7 @@ describe("not_found rendering and Papers tab visibility", () => {
     );
 
     expect(html).toContain('data-paper-answer-state="not_found"');
-    expect(html).toContain("Not found in the selected papers");
+    expect(html).toContain("Not found in the selected documents");
     expect(html).not.toContain('data-paper-answer-state="answered"');
     expect(html).not.toContain("Sources (");
   });
@@ -727,13 +727,13 @@ describe("not_found rendering and Papers tab visibility", () => {
 
   it("renders composer checked-count placeholder, disabled state when empty, F2 routing control, and suggestions row", () => {
     expect(formatCheckedSourcesPlaceholder({ datasetCount: 0, paperCount: 0 })).toBe(
-      "Select a dataset or paper in Sources to ask…",
+      "Select a dataset or document in Sources to ask…",
     );
     expect(formatCheckedSourcesPlaceholder({ datasetCount: 1, paperCount: 2 })).toBe(
-      "Ask about 1 dataset and 2 papers…",
+      "Ask about 1 dataset and 2 documents…",
     );
     expect(formatCheckedSourcesPlaceholder({ datasetCount: 2, paperCount: 0 })).toBe("Ask about 2 datasets…");
-    expect(formatCheckedSourcesPlaceholder({ datasetCount: 0, paperCount: 1 })).toBe("Ask about 1 paper…");
+    expect(formatCheckedSourcesPlaceholder({ datasetCount: 0, paperCount: 1 })).toBe("Ask about 1 document…");
 
     const emptyReason = deriveExploreComposerReason({
       canAsk: true,
@@ -746,7 +746,7 @@ describe("not_found rendering and Papers tab visibility", () => {
       readyPaperCount: 0,
       papersUnavailable: false,
     });
-    expect(emptyReason?.text).toContain("Select a dataset or paper");
+    expect(emptyReason?.text).toContain("Select a dataset or document");
 
     const disabledComposerHtml = renderToStaticMarkup(
       createElement(ExploreComposer, {
@@ -794,11 +794,11 @@ describe("not_found rendering and Papers tab visibility", () => {
         onStop: () => undefined,
       }),
     );
-    expect(bothCheckedComposerHtml).toContain("Ask about 1 dataset and 2 papers…");
+    expect(bothCheckedComposerHtml).toContain("Ask about 1 dataset and 2 documents…");
     expect(bothCheckedComposerHtml).toContain('data-scope-routing-control="true"');
     expect(bothCheckedComposerHtml).toContain("Auto");
     expect(bothCheckedComposerHtml).toContain("Data");
-    expect(bothCheckedComposerHtml).toContain("Papers");
+    expect(bothCheckedComposerHtml).toContain("Documents");
     expect(bothCheckedComposerHtml).toContain("Which paper uses TriviaQA?");
   });
 
@@ -916,11 +916,11 @@ describe("not_found rendering and Papers tab visibility", () => {
       ),
     );
     expect(chatHtml).toContain('data-answered-from="data"');
-    expect(chatHtml).toContain("Ask again with Papers");
+    expect(chatHtml).toContain("Ask again with Documents");
     expect(chatHtml).toContain('data-step-status="unsupported"');
     expect(chatHtml).toContain("This question needs both data and papers");
     expect(chatHtml).toContain("Ask with Data");
-    expect(chatHtml).toContain("Ask with Papers");
+    expect(chatHtml).toContain("Ask with Documents");
   });
 
   it("renders ExplorePaperGuide for full profiles with key-finding page links, empty fields, pending, and profile_error", () => {

@@ -55,9 +55,9 @@ export function useExploreModeConfirmation(mode: Mode, hasData: boolean, hasPape
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Switch to {target === "papers" ? "Papers" : "Data"}?</AlertDialogTitle>
+          <AlertDialogTitle>Switch to {target === "papers" ? "Documents" : "Data"}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Only {target === "papers" ? "papers" : "datasets"} will be used for your questions. Your current sources
+            Only {target === "papers" ? "documents" : "datasets"} will be used for your questions. Your current sources
             remain saved so you can return to them.
           </AlertDialogDescription>
         </AlertDialogHeader>

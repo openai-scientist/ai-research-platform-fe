@@ -990,13 +990,13 @@ export function deriveExploreComposerReason(input: {
     const hasData = input.selectedCount > 0;
     const hasReadyPapers = (input.readyPaperCount ?? 0) > 0 && !input.papersUnavailable;
     if (!hasData && (input.selectedPaperCount ?? 0) === 0) {
-      return { text: "Select a dataset or paper in Sources to ask.", tone: "muted" };
+      return { text: "Select a dataset or document in Sources to ask.", tone: "muted" };
     }
     if (!hasData && !hasReadyPapers) {
       if (input.papersUnavailable) {
-        return { text: "Paper search is not available on this server.", tone: "error" };
+        return { text: "Document search is not available on this server.", tone: "error" };
       }
-      return { text: "Wait for a selected paper to finish indexing before asking.", tone: "muted" };
+      return { text: "Wait for a selected document to finish indexing before asking.", tone: "muted" };
     }
     if (hasData && !hasReadyPapers) {
       if (input.formulatorUnavailable) {
@@ -1016,13 +1016,13 @@ export function deriveExploreComposerReason(input: {
   }
   if (input.scope === "papers") {
     if (input.papersUnavailable) {
-      return { text: "Paper search is not available on this server.", tone: "error" };
+      return { text: "Document search is not available on this server.", tone: "error" };
     }
     if ((input.selectedPaperCount ?? 0) === 0) {
       return { text: "Select at least one indexed paper to start asking.", tone: "muted" };
     }
     if ((input.readyPaperCount ?? 0) === 0) {
-      return { text: "Wait for a selected paper to finish indexing before asking.", tone: "muted" };
+      return { text: "Wait for a selected document to finish indexing before asking.", tone: "muted" };
     }
     return null;
   }

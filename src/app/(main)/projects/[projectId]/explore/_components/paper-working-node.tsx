@@ -18,7 +18,7 @@ export function paperWorkingPhase(type?: string): { phase: string; label: string
     case "synthesize":
       return { phase: "synthesize", label: "Drafting your answer…" };
     default:
-      return { phase: "waiting", label: "Preparing your paper answer…" };
+      return { phase: "waiting", label: "Preparing your answer…" };
   }
 }
 
@@ -42,8 +42,8 @@ export function PaperWorkingNode({
   const { phase, label } = paperWorkingPhase(progress.at(-1)?.type);
   const header =
     Number.isInteger(paperCount) && (paperCount ?? 0) > 0
-      ? `Working with ${paperCount} ${paperCount === 1 ? "paper" : "papers"}`
-      : "Working with papers";
+      ? `Working with ${paperCount} ${paperCount === 1 ? "document" : "documents"}`
+      : "Working with documents";
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex items-center gap-1.5 text-muted-foreground text-xs">

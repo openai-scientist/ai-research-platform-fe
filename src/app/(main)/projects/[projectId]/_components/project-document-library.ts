@@ -42,3 +42,22 @@ export function matchesDocumentStatus(
   if (filter === "ready") return paper?.status === "ready" && !paper.profile_error;
   return !paper || ["queued", "parsing", "embedding", "searchable", "profiling"].includes(paper.status);
 }
+
+/** Indexing accepts project documents; Dataset uploads do not use this path. */
+export function documentIndexingAvailability(file: Pick<ProjectFileItem, "filename" | "size_bytes">): string | null {
+  const extension = file.filename.toLowerCase().split(".").pop() ?? "";
+  if (!["pdf", "docx", "txt", "md", "json", "yaml", "yml", "csv", "tsv", "xlsx"].includes(extension)) {
+    return "This file type cannot be indexed. XLS files can be converted to XLSX or uploaded as a Dataset.";
+  }
+  if (["csv", "tsv", "xlsx"].includes(extension) && file.size_bytes > 5 * 1024 * 1024) {
+    return "Table references must be 5 MiB or smaller. Use a Dataset for larger tables.";
+  }
+  return null;
+}
+
+export function isTableReference(filename: string | null | undefined): boolean {
+  return /\.(csv|tsv|xlsx)$/i.test(filename ?? "");
+}
+
+export const TABLE_INDEX_FAILURE_GUIDANCE =
+  "Check that the table is valid and within the reference limits: 5 MiB, 10,000 rows, 100 columns and 10,000 characters per cell. XLSX files also require at most 1,000 archive entries and 50 MiB expanded. Correct the file or use a Dataset for larger tables.";

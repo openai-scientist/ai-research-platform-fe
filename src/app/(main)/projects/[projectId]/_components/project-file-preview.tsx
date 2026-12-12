@@ -290,11 +290,13 @@ export default function ProjectFilePreview({
               />
             ) : null}
           </div>
-          {isConfirmedPaper && paper && ["searchable", "profiling", "ready"].includes(paper.status) && (
-            <Button variant="outline" asChild>
-              <Link href={explorePaperUrl(projectId, file.id)}>Open in Explore</Link>
-            </Button>
-          )}
+          {paper &&
+            (isConfirmedPaper || paper.document_type === "document") &&
+            ["searchable", "profiling", "ready"].includes(paper.status) && (
+              <Button variant="outline" asChild>
+                <Link href={explorePaperUrl(projectId, file.id)}>Open in Explore</Link>
+              </Button>
+            )}
           {effectiveView === "preview" && preview.kind === "excel" && preview.sheets.length > 0 ? (
             <Select
               value={String(preview.index)}
