@@ -392,7 +392,7 @@ export function ExploreSourcesPanelBody({
                 >
                   <span>Documents</span>
                   {loadedPaperCount > 0 ? (
-                    <span className="font-mono text-[10.5px] text-violet-700 tabular-nums dark:text-violet-300">
+                    <span className="font-mono text-[10.5px] text-blue-700 tabular-nums dark:text-blue-300">
                       {loadedPaperCount}
                     </span>
                   ) : (

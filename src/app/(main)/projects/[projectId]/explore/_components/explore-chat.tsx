@@ -526,10 +526,11 @@ function PendingAnswerBlock({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
+    if (scope === "papers") return;
     setNowMs(Date.now());
     const timer = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [scope]);
 
   const progressItems = progress ?? [];
   const elapsedLabel = formatWorkingElapsed(startedAtMs, nowMs);
@@ -551,7 +552,9 @@ function PendingAnswerBlock({
                 aria-hidden="true"
               />
               <span className="font-medium text-foreground/90">{stopping ? "Stopping" : "Thinking"}</span>
-              <span className="font-mono text-muted-foreground tabular-nums">{elapsedLabel}</span>
+              {scope !== "papers" && (
+                <span className="font-mono text-muted-foreground tabular-nums">{elapsedLabel}</span>
+              )}
             </button>
           </CollapsibleTrigger>
           <CollapsibleContent>
@@ -580,28 +583,10 @@ function PendingAnswerBlock({
         role="status"
         aria-live="polite"
         data-paper-waiting="true"
-        className="explore-message-enter w-full max-w-72 rounded-lg border bg-muted/20 p-3 text-sm"
+        className="explore-message-enter flex items-center gap-2 text-muted-foreground text-xs"
       >
-        <div aria-hidden="true" className="flex items-center gap-3">
-          <div className="relative flex h-12 w-10 shrink-0 flex-col gap-1.5 overflow-hidden rounded-md border bg-background px-1.5 py-2">
-            <span className="h-1 w-4 rounded-full bg-foreground/40" />
-            <span className="h-1 w-full rounded-full bg-muted-foreground/25" />
-            <span className="h-1 w-4/5 rounded-full bg-muted-foreground/25" />
-            <span className="paper-reading-highlight absolute inset-x-1.5 top-6 h-1 rounded-full bg-primary/55" />
-          </div>
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="h-px flex-1 bg-border" />
-            <span className="paper-citation-pulse rounded-md bg-primary/10 px-2 py-1 font-mono text-primary text-xs">
-              […]
-            </span>
-          </div>
-        </div>
-        <div className="mt-2.5 flex items-center justify-between gap-3">
-          <span>{stopping ? "Stopping…" : "Preparing your paper answer…"}</span>
-          <span aria-hidden="true" className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">
-            {elapsedLabel}
-          </span>
-        </div>
+        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-sky-500 motion-safe:animate-pulse" />
+        <span>{stopping ? "Stopping…" : "Preparing your paper answer…"}</span>
       </div>
     );
   }

@@ -882,7 +882,7 @@ export function ExploreDetailPanel({
             >
               <BookOpen
                 data-icon="inline-start"
-                className={activeTab === "paper" ? "text-violet-600 dark:text-violet-400" : undefined}
+                className={activeTab === "paper" ? "text-blue-600 dark:text-blue-400" : undefined}
               />
               <span className="@max-[500px]:hidden">PDF</span>
             </TabsTrigger>

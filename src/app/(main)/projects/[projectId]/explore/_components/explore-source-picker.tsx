@@ -1244,7 +1244,7 @@ function PaperCheckboxRow({
       className={cn(
         "group/row flex min-w-0 flex-col gap-1 rounded-xl px-2 py-1.5 transition-colors duration-150",
         isChecked
-          ? "bg-violet-500/8 ring-1 ring-violet-500/25 dark:bg-violet-500/12 dark:ring-violet-500/30"
+          ? "bg-blue-500/8 ring-1 ring-blue-500/25 dark:bg-blue-500/12 dark:ring-blue-500/30"
           : "hover:bg-muted/45",
       )}
       data-paper-status={paper.status}
@@ -1270,8 +1270,8 @@ function PaperCheckboxRow({
             className={cn(
               "grid size-7 shrink-0 place-items-center rounded-lg transition-colors",
               isChecked
-                ? "bg-violet-500/15 text-violet-700 ring-1 ring-violet-500/30 dark:bg-violet-500/20 dark:text-violet-300 dark:ring-violet-500/35"
-                : "bg-muted/70 text-muted-foreground group-hover/row:text-violet-700 dark:group-hover/row:text-violet-300",
+                ? "bg-blue-500/15 text-blue-700 ring-1 ring-blue-500/30 dark:bg-blue-500/20 dark:text-blue-300 dark:ring-blue-500/35"
+                : "bg-muted/70 text-muted-foreground group-hover/row:text-blue-700 dark:group-hover/row:text-blue-300",
             )}
             aria-hidden="true"
           >
@@ -1371,7 +1371,7 @@ function PaperCheckboxRow({
               </Tooltip>
             )}
             {!isItemBusy && paper.status === "ready" && isChecked && (
-              <Check className="size-4 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+              <Check className="size-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             )}
           </span>
         </div>

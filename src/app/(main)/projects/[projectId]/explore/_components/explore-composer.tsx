@@ -490,10 +490,10 @@ export function ExploreComposer({
             >
               <span className="flex items-center gap-2 font-medium text-sky-700 dark:text-sky-300">
                 <span className="relative flex size-2 shrink-0" aria-hidden="true">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-sky-500 opacity-60" />
+                  <span className="absolute inline-flex size-full rounded-full bg-sky-500 opacity-60 motion-safe:animate-ping" />
                   <span className="relative inline-flex size-2 rounded-full bg-sky-500" />
                 </span>
-                <span>{stopping ? "Stopping…" : "Working"}</span>
+                {!isPaperScope && <span>{stopping ? "Stopping…" : "Working"}</span>}
               </span>
               <span className="flex items-center gap-2.5 text-muted-foreground text-xs">
                 {!stopping && (
@@ -645,7 +645,7 @@ export function ExploreComposer({
                         showRemove ? "pr-1 pl-2" : "px-2",
                         notReady
                           ? "border-amber-500/30 bg-amber-500/10 text-amber-900 hover:border-amber-500/45 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-200"
-                          : "border-violet-500/25 bg-violet-500/10 text-violet-900 hover:border-violet-500/40 hover:bg-violet-500/15 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200 dark:hover:border-violet-500/45 dark:hover:bg-violet-500/22",
+                          : "border-blue-500/25 bg-blue-500/10 text-blue-900 hover:border-blue-500/40 hover:bg-blue-500/15 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-200 dark:hover:border-blue-500/45 dark:hover:bg-blue-500/22",
                       )}
                     >
                       <button
@@ -664,7 +664,7 @@ export function ExploreComposer({
                         <FileText
                           className={cn(
                             "size-3 shrink-0",
-                            notReady ? "text-amber-600 dark:text-amber-400" : "text-violet-600 dark:text-violet-400",
+                            notReady ? "text-amber-600 dark:text-amber-400" : "text-blue-600 dark:text-blue-400",
                           )}
                           aria-hidden="true"
                         />
@@ -980,7 +980,7 @@ export function ExploreComposer({
                       <ToggleGroupItem
                         value="papers"
                         disabled={blocked}
-                        className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-violet-700 data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-violet-500/30 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:text-violet-300 dark:data-[state=on]:ring-violet-500/35"
+                        className="h-6 whitespace-nowrap rounded-md px-2 font-medium text-[11px] text-foreground/70 hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-blue-700 data-[state=on]:shadow-xs data-[state=on]:ring-1 data-[state=on]:ring-blue-500/30 dark:text-muted-foreground dark:data-[state=on]:bg-background dark:data-[state=on]:text-blue-300 dark:data-[state=on]:ring-blue-500/35"
                       >
                         Papers
                       </ToggleGroupItem>

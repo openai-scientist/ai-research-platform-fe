@@ -3544,7 +3544,7 @@ export function ExploreStudio({
             >
               <BookOpen
                 data-icon="inline-start"
-                className={panel.open && panel.tab === "paper" ? "text-violet-600 dark:text-violet-400" : undefined}
+                className={panel.open && panel.tab === "paper" ? "text-blue-600 dark:text-blue-400" : undefined}
               />
               <span className="hidden sm:inline">Paper</span>
             </Button>

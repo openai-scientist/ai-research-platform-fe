@@ -107,9 +107,9 @@ function CitationChip({
   const ariaLabel = `Citation ${citation.n}: ${paperTitle}${pageLabel ? `, ${pageLabel}` : ""}${citation.support === "weak" ? ", weak support" : ""}`;
 
   let chipTone =
-    "bg-violet-500/12 text-violet-800 hover:bg-violet-500/20 dark:bg-violet-500/18 dark:text-violet-200 dark:hover:bg-violet-500/28";
+    "bg-blue-500/12 text-blue-800 hover:bg-blue-500/20 dark:bg-blue-500/18 dark:text-blue-200 dark:hover:bg-blue-500/28";
   if (active) {
-    chipTone = "bg-violet-600 text-white shadow-2xs dark:bg-violet-500 dark:text-white";
+    chipTone = "bg-blue-600 text-white shadow-2xs dark:bg-blue-500 dark:text-white";
   }
 
   return (
@@ -479,9 +479,9 @@ export function ExplorePaperAnswer({
         <Badge
           variant="secondary"
           data-answered-from="papers"
-          className="h-5 gap-1 border border-violet-500/25 bg-violet-500/10 px-1.5 font-medium text-[10.5px] text-violet-800 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200"
+          className="h-5 gap-1 border border-blue-500/25 bg-blue-500/10 px-1.5 font-medium text-[10.5px] text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-200"
         >
-          <FileText className="size-3 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+          <FileText className="size-3 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
           Papers
         </Badge>
         {progressItems.length > 0 ? (

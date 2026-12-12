@@ -146,12 +146,12 @@ export function ProgressSourceChips({ sources }: { sources: readonly ExploreProg
             className={cn(
               "inline-flex max-w-52 items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px]",
               isPaper
-                ? "border-violet-500/25 bg-violet-500/10 text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-200"
+                ? "border-blue-500/25 bg-blue-500/10 text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-200"
                 : "border-teal-500/25 bg-teal-500/10 text-teal-900 dark:border-teal-500/30 dark:bg-teal-500/15 dark:text-teal-200",
             )}
           >
             {isPaper ? (
-              <FileText className="size-3 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+              <FileText className="size-3 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             ) : (
               <Table2 className="size-3 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
             )}

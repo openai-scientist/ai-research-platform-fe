@@ -310,7 +310,7 @@ export function ExplorePaperGuide({
             {effectiveProfile?.field && (
               <Badge
                 variant="secondary"
-                className="h-5.5 bg-violet-500/12 px-2 font-medium text-[11px] text-violet-800 ring-1 ring-violet-500/20 dark:bg-violet-500/18 dark:text-violet-300 dark:ring-violet-500/30"
+                className="h-5.5 bg-blue-500/12 px-2 font-medium text-[11px] text-blue-800 ring-1 ring-blue-500/20 dark:bg-blue-500/18 dark:text-blue-300 dark:ring-blue-500/30"
               >
                 {effectiveProfile.field}
               </Badge>
@@ -593,10 +593,10 @@ export function ExplorePaperGuide({
           {effectiveProfile?.summary?.trim() && (
             <section aria-label="Summary" className="flex flex-col gap-2">
               <h4 className="flex items-center gap-1.5 font-semibold text-foreground text-xs tracking-tight">
-                <BookOpen className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                <BookOpen className="size-3.5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
                 <span>Summary</span>
               </h4>
-              <p className="border-violet-500/45 border-l-2 pl-3.5 text-[13px] text-foreground/95 leading-relaxed">
+              <p className="border-blue-500/45 border-l-2 pl-3.5 text-[13px] text-foreground/95 leading-relaxed">
                 {effectiveProfile.summary.trim()}
               </p>
             </section>
@@ -605,7 +605,7 @@ export function ExplorePaperGuide({
           {effectiveProfile && effectiveProfile.topics.length > 0 && (
             <section aria-label="Topics" className="flex flex-col gap-2">
               <h4 className="flex items-center gap-1.5 font-semibold text-foreground text-xs tracking-tight">
-                <Tag className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                <Tag className="size-3.5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
                 <span>Topics</span>
               </h4>
               <div className="flex flex-wrap gap-1.5">
@@ -613,7 +613,7 @@ export function ExplorePaperGuide({
                   <Badge
                     key={topic}
                     variant="secondary"
-                    className="bg-violet-500/10 font-medium text-[11.5px] text-violet-800 ring-1 ring-violet-500/20 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-500/25"
+                    className="bg-blue-500/10 font-medium text-[11.5px] text-blue-800 ring-1 ring-blue-500/20 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-500/25"
                   >
                     {topic}
                   </Badge>
@@ -707,7 +707,7 @@ export function ExplorePaperGuide({
                         title={`Jump to page ${finding.page} in PDF`}
                         aria-label={`Open page ${finding.page} in PDF`}
                         className={cn(
-                          "mt-0.5 inline-flex shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-md bg-violet-500/12 px-2 py-0.5 font-medium font-mono text-[11px] text-violet-700 tabular-nums ring-1 ring-violet-500/25 transition-colors hover:bg-violet-500/20 hover:text-violet-900 dark:bg-violet-500/18 dark:text-violet-300 dark:ring-violet-500/35 dark:hover:bg-violet-500/28 dark:hover:text-violet-100",
+                          "mt-0.5 inline-flex shrink-0 cursor-pointer items-center gap-0.5 whitespace-nowrap rounded-md bg-blue-500/12 px-2 py-0.5 font-medium font-mono text-[11px] text-blue-700 tabular-nums ring-1 ring-blue-500/25 transition-colors hover:bg-blue-500/20 hover:text-blue-900 dark:bg-blue-500/18 dark:text-blue-300 dark:ring-blue-500/35 dark:hover:bg-blue-500/28 dark:hover:text-blue-100",
                           FOCUS,
                         )}
                       >
