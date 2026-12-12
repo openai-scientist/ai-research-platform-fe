@@ -8,7 +8,24 @@ import {
   findRecoveredAskStep,
   isRecoverableAskDrop,
   recoverAskAfterDrop,
+  retryReportSubmission,
 } from "./explore-ask-recovery";
+
+it("retries only transport errors with the identical report request", async () => {
+  const payload = { question: "Average", request_id: "same-uuid" };
+  const send = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "offline"))
+    .mockResolvedValueOnce("step");
+  expect(await retryReportSubmission(() => send(payload), new AbortController().signal)).toBe("step");
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[0][0]).toBe(send.mock.calls[1][0]);
+  const conflict = vi.fn().mockRejectedValue(new ApiError(409, "REPORT_REQUEST_CONFLICT", "conflict"));
+  await expect(retryReportSubmission(() => conflict(payload), new AbortController().signal)).rejects.toMatchObject({
+    code: "REPORT_REQUEST_CONFLICT",
+  });
+  expect(conflict).toHaveBeenCalledTimes(1);
+});
 
 function makeStep(overrides: Partial<ExploreStep> = {}): ExploreStep {
   return {

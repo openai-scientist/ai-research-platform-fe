@@ -23,6 +23,7 @@ import {
   summarizeReportBlocks,
 } from "./explore-report";
 import { ExploreMarkdownTable, FormattedRichText } from "./explore-rich-text";
+import { VerificationDetails } from "./explore-verification";
 import { columnMark } from "./thread-tree";
 
 const CARD = "rounded-xl bg-card shadow-2xs ring-1 ring-foreground/10";
@@ -207,6 +208,12 @@ function ReportTableCard({ block }: { block: ExploreReportTableBlock }) {
         </span>
       </div>
 
+      {block.evidence?.chart_unavailable && (
+        <p className="px-3.5 pt-2 text-muted-foreground text-xs">
+          A chart is not available for this result. The table is shown below.
+        </p>
+      )}
+
       {columns.length > 0 && block.rows.length > 0 ? (
         <>
           <div className="max-h-80 min-w-0 overflow-auto">
@@ -367,6 +374,7 @@ export function ExploreReportView({
 
             {report.summary.trim() && (
               <div className="text-foreground/90 text-sm leading-relaxed">
+                <p className="text-muted-foreground text-xs">Report narrative is not verified.</p>
                 <ReportMarkdownBlock text={report.summary} />
               </div>
             )}
@@ -375,11 +383,21 @@ export function ExploreReportView({
           {report.blocks.length > 0 ? (
             <div className="flex min-w-0 flex-col gap-4">
               {report.blocks.map((block, index) => {
+                if (block.verification?.status === "blocked") {
+                  return (
+                    <div key={JSON.stringify(block)} className="flex flex-col gap-1">
+                      <p>Report block withheld.</p>
+                      <VerificationDetails verification={block.verification} />
+                    </div>
+                  );
+                }
                 if (block.type === "markdown") {
                   return (
                     // biome-ignore lint/suspicious/noArrayIndexKey: report blocks preserve backend order
                     <div key={`md-${index}`} className="min-w-0">
+                      <p className="text-muted-foreground text-xs">Report narrative is not verified.</p>
                       <ReportMarkdownBlock text={block.text} />
+                      {block.verification && <VerificationDetails verification={block.verification} />}
                     </div>
                   );
                 }
@@ -388,24 +406,30 @@ export function ExploreReportView({
                   chartCounter += 1;
                   const targetKey = insightTargetKey(step.id, block.chart_id);
                   return (
-                    <ReportChartCard
-                      key={block.chart_id || `chart-${index}`}
-                      block={block}
-                      chartIndex={chartCounter}
-                      insightLoading={loadingInsightKeys.has(targetKey)}
-                      insightUnavailable={unavailableInsightKeys.has(targetKey)}
-                      insightAvailable={insightAvailable}
-                      canExplain={canExplain}
-                      onInspect={() => onInspectChart(step, block)}
-                      onExplain={() => onExplainChart(step, block.chart_id)}
-                    />
+                    <div key={block.chart_id || `chart-${index}`} className="flex min-w-0 flex-col gap-2">
+                      <ReportChartCard
+                        key={block.chart_id || `chart-${index}`}
+                        block={block}
+                        chartIndex={chartCounter}
+                        insightLoading={loadingInsightKeys.has(targetKey)}
+                        insightUnavailable={unavailableInsightKeys.has(targetKey)}
+                        insightAvailable={insightAvailable}
+                        canExplain={canExplain}
+                        onInspect={() => onInspectChart(step, block)}
+                        onExplain={() => onExplainChart(step, block.chart_id)}
+                      />
+                      {block.verification && <VerificationDetails verification={block.verification} />}
+                    </div>
                   );
                 }
 
                 if (block.type === "table") {
                   return (
                     // biome-ignore lint/suspicious/noArrayIndexKey: report table blocks preserve backend order
-                    <ReportTableCard key={`table-${index}`} block={block} />
+                    <div key={`table-${index}`} className="flex min-w-0 flex-col gap-2">
+                      <ReportTableCard block={block} />
+                      {block.verification && <VerificationDetails verification={block.verification} />}
+                    </div>
                   );
                 }
 

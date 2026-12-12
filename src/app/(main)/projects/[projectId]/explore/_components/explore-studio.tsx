@@ -110,7 +110,12 @@ import {
 } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { useCanWrite } from "../../workspaces/_components/use-can-write";
 import { ExploreAccessDenied } from "./explore-access-denied";
-import { describeExploreAskError, isRecoverableAskDrop, recoverAskAfterDrop } from "./explore-ask-recovery";
+import {
+  describeExploreAskError,
+  isRecoverableAskDrop,
+  recoverAskAfterDrop,
+  retryReportSubmission,
+} from "./explore-ask-recovery";
 import { type ExploreAskFailure, ExploreChat, type ExploreStoppedTurn } from "./explore-chat";
 import { ExploreComposer } from "./explore-composer";
 import { ExploreDetailPanel } from "./explore-detail-panel";
@@ -216,6 +221,7 @@ import {
 import { ExploreSourcesDialog, ExploreSourcesPopover } from "./explore-sources-dialog";
 import { cancelAskWithFallback, generateAskRequestId, isAskCancelledError } from "./explore-timer";
 import { stripExploreBootstrapQuery } from "./explore-url";
+import { matchesClarificationSources } from "./explore-verification";
 import { canFollowUpStep } from "./thread-tree";
 
 import "./explore.css";
@@ -647,6 +653,17 @@ export function ExploreStudio({
   } | null>(null);
   const [followUpStepId, setFollowUpStepId] = useState<string | null>(null);
   const [staleClarificationIds, setStaleClarificationIds] = useState<Set<string>>(() => new Set());
+  const invalidClarificationIds = useMemo(() => {
+    const invalid = new Set(staleClarificationIds);
+    for (const step of sessionSteps) {
+      if (
+        step.outcome === "clarification" &&
+        !matchesClarificationSources(step, activeVersionIds, activeDatasetResources)
+      )
+        invalid.add(step.id);
+    }
+    return invalid;
+  }, [staleClarificationIds, sessionSteps, activeVersionIds, activeDatasetResources]);
   const [followHidden, setFollowHidden] = useState(false);
   const [ideasOpen, setIdeasOpen] = useState(false);
   const [pending, setPending] = useState<PendingExploreStep | null>(null);
@@ -1365,14 +1382,22 @@ export function ExploreStudio({
     setPanel((current) => openReportChartResultPanel(current, step.id, block.chart_id));
   }, []);
 
-  const handleAskAboutStep = useCallback((step: ExploreStep) => {
-    if (!canFollowUpStep(step)) return;
-    setFollowUpStepId(step.id);
-    setPreferredScope(isPaperAnswerStep(step) ? "papers" : "data");
-    setFollowHidden(false);
-    setIdeasOpen(false);
-    setComposerFocusToken((n) => n + 1);
-  }, []);
+  const handleAskAboutStep = useCallback(
+    (step: ExploreStep) => {
+      if (!canFollowUpStep(step)) return;
+      if (!isPaperAnswerStep(step) && !matchesClarificationSources(step, activeVersionIds, activeDatasetResources)) {
+        setFollowUpStepId(null);
+        toast.info("The previous sources cannot be verified. Start a new analysis.");
+        return;
+      }
+      setFollowUpStepId(step.id);
+      setPreferredScope(isPaperAnswerStep(step) ? "papers" : "data");
+      setFollowHidden(false);
+      setIdeasOpen(false);
+      setComposerFocusToken((n) => n + 1);
+    },
+    [activeDatasetResources, activeVersionIds],
+  );
 
   const handleOpenDataTab = useCallback((versionId?: string) => {
     setPanel((current) => openDataPanel(current, versionId ?? null));
@@ -2189,7 +2214,7 @@ export function ExploreStudio({
     } else if (targetScope === "papers") {
       canRunScope = readySelectedPaperCount > 0;
     }
-    if (!trimmed || !canAsk || !canRunScope) return;
+    if (!trimmed || !canAsk || !canRunScope || activeAskRef.current) return;
 
     clearCancelFallbackTimer();
     askRunSeqRef.current += 1;
@@ -2332,6 +2357,18 @@ export function ExploreStudio({
     } catch (error) {
       if (askRunSeqRef.current !== runToken) return;
 
+      if (
+        error instanceof ApiError &&
+        (error.code === "SOURCE_CHANGED" ||
+          (options?.confirmation && ["CONFIRMATION_REQUIRED", "INVALID_CONFIRMATION"].includes(error.code)))
+      ) {
+        if (parentId) setStaleClarificationIds((previous) => new Set([...previous, parentId]));
+        setFollowUpStepId(null);
+        toast.error(error.message || "The source or confirmation is no longer valid. Start a new analysis.");
+        if (sid) void invalidateExploreCaches(sid);
+        return;
+      }
+
       if (isAskCancelledError(error) || (controller.signal.aborted && cancelRequestedRef.current)) {
         setStoppedTurn({ question: trimmed, parentId });
         if (sid) {
@@ -2414,10 +2451,11 @@ export function ExploreStudio({
     options?: {
       parentId?: string | null;
       confirmation?: { source_id: string; metric_column: string; confirmed: true };
+      requestId?: string;
     },
   ) => {
     const trimmed = question.trim();
-    if (!trimmed || !canAsk || activeVersionIds.length === 0 || !reportAvailable) return;
+    if (!trimmed || !canAsk || activeVersionIds.length === 0 || !reportAvailable || activeAskRef.current) return;
 
     clearCancelFallbackTimer();
     askRunSeqRef.current += 1;
@@ -2428,7 +2466,7 @@ export function ExploreStudio({
     cancelRequestedRef.current = false;
 
     const parentId = options && "parentId" in options ? (options.parentId ?? null) : (followUpStep?.id ?? null);
-    const requestId = generateAskRequestId();
+    const requestId = options?.requestId ?? generateAskRequestId();
     const startedAtMs = Date.now();
 
     let sid = activeSessionId;
@@ -2467,18 +2505,18 @@ export function ExploreStudio({
         setDraftVersionIds([]);
       }
 
-      const step = (
-        await fetchExplore.analyze(
-          projectId,
-          sid,
-          {
-            question: trimmed,
-            parent_step_id: parentId,
-            ...(options?.confirmation ? { clarification_confirmation: options.confirmation } : {}),
-          },
-          controller.signal,
-        )
-      ).data;
+      const payload = {
+        question: trimmed,
+        parent_step_id: parentId,
+        request_id: requestId,
+        ...(options?.confirmation ? { clarification_confirmation: options.confirmation } : {}),
+      };
+      const targetSessionId = sid;
+      const response = await retryReportSubmission(
+        () => fetchExplore.analyze(projectId, targetSessionId, payload, controller.signal),
+        controller.signal,
+      );
+      const step = response.data;
       if (controller.signal.aborted) return;
 
       const normalizedStep: ExploreStep = { ...step, kind: step.kind ?? "report" };
@@ -2492,6 +2530,24 @@ export function ExploreStudio({
       void queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
     } catch (error) {
       if (controller.signal.aborted) return;
+
+      if (error instanceof ApiError && error.code === "REPORT_REQUEST_CONFLICT") {
+        toast.error(error.message || "The report request no longer matches. Start a new analysis.");
+        if (sid) void invalidateExploreCaches(sid);
+        return;
+      }
+
+      if (
+        error instanceof ApiError &&
+        (error.code === "SOURCE_CHANGED" ||
+          (options?.confirmation && ["CONFIRMATION_REQUIRED", "INVALID_CONFIRMATION"].includes(error.code)))
+      ) {
+        if (parentId) setStaleClarificationIds((previous) => new Set([...previous, parentId]));
+        setFollowUpStepId(null);
+        toast.error(error.message || "The source or confirmation is no longer valid. Start a new analysis.");
+        if (sid) void invalidateExploreCaches(sid);
+        return;
+      }
 
       if (isRouteUnavailableError(error)) {
         setReportAvailable(false);
@@ -2516,6 +2572,7 @@ export function ExploreStudio({
         question: trimmed,
         parentId,
         mode: "report",
+        ...(isRecoverableAskDrop(error) ? { reportRequestId: requestId, confirmation: options?.confirmation } : {}),
         error: describeExploreAskError(error, {
           phase: "ask",
           projectId,
@@ -2857,6 +2914,14 @@ export function ExploreStudio({
       setFollowUpStepId(null);
     } else if (action.kind === "retry") {
       if (action.label === "Try again" && failedAsk?.question) {
+        if (failedAsk.mode === "report" && failedAsk.reportRequestId) {
+          void runReport(failedAsk.question, {
+            parentId: failedAsk.parentId,
+            requestId: failedAsk.reportRequestId,
+            confirmation: failedAsk.confirmation,
+          });
+          return;
+        }
         submitPrompt(failedAsk.question, { mode: failedAsk.mode ?? "answer", parentId: failedAsk.parentId });
         return;
       }
@@ -3656,7 +3721,7 @@ export function ExploreStudio({
               onReaskWithScope={handleReaskWithScope}
               onOpenSources={handleOpenSourcesTab}
               onAskAboutStep={handleAskAboutStep}
-              staleClarificationIds={staleClarificationIds}
+              staleClarificationIds={invalidClarificationIds}
               onConfirmClarification={(step, source_id, metric_column) => {
                 const options = {
                   parentId: step.id,

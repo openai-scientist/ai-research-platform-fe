@@ -74,6 +74,7 @@ import {
 import { ReportMarkdownBlock } from "./explore-report-view";
 import { ExploreMarkdown, FormattedRichText } from "./explore-rich-text";
 import { formatStepTime, formatWorkedLabel, formatWorkingElapsed } from "./explore-timer";
+import { VerificationDetails } from "./explore-verification";
 import { WorkingNode } from "./working-node";
 
 import "../../workspaces/_components/data-studio/rail.css";
@@ -82,6 +83,8 @@ export interface ExploreAskFailure {
   question: string | null;
   parentId: string | null;
   mode?: ExploreComposerMode;
+  reportRequestId?: string;
+  confirmation?: { source_id: string; metric_column: string; confirmed: true };
   error: StudioInlineError;
 }
 
@@ -1185,17 +1188,22 @@ export function ExploreChat({
                       <span key={choice}>{choice}</span>
                     ))}
                     {step.clarification.kind === "metric_definition" ? (
-                      <MetricClarification
-                        step={step}
-                        disabled={
-                          !canAsk ||
-                          askDisabled ||
-                          hasBrokenSource ||
-                          Boolean(staleClarificationIds?.has(step.id)) ||
-                          !onConfirmClarification
-                        }
-                        onConfirm={(source, column) => onConfirmClarification?.(step, source, column)}
-                      />
+                      <>
+                        <MetricClarification
+                          step={step}
+                          disabled={
+                            !canAsk ||
+                            askDisabled ||
+                            hasBrokenSource ||
+                            Boolean(staleClarificationIds?.has(step.id)) ||
+                            !onConfirmClarification
+                          }
+                          onConfirm={(source, column) => onConfirmClarification?.(step, source, column)}
+                        />
+                        {staleClarificationIds?.has(step.id) && (
+                          <span>Sources changed or could not be verified. Start a new analysis.</span>
+                        )}
+                      </>
                     ) : (
                       <span>Rephrase your question to start a new analysis.</span>
                     )}
@@ -1264,7 +1272,8 @@ export function ExploreChat({
               } else if (paperAnswerStep) {
                 fallbackErrorMessage = "Could not answer this question from the selected papers.";
               }
-              const errorMessage = step.message && step.message.length > 0 ? step.message : fallbackErrorMessage;
+              let errorMessage = step.message || fallbackErrorMessage;
+              if (step.error_code === "REPORT_TIMEOUT") errorMessage = "The report timed out. Please try again.";
               assistantBody = (
                 <div className="flex min-w-0 flex-col gap-2">
                   {step.progress && step.progress.length > 0 && (
@@ -1380,18 +1389,7 @@ export function ExploreChat({
                 <UserQuestionBubble question={step.question} parentNumber={item.parentNumber} />
 
                 {assistantBody}
-                {step.verification && step.outcome === "answered" && (
-                  <p className="text-muted-foreground text-xs">
-                    {step.verification.status === "pass" ? "Verification checks passed" : "Not verified"}
-                    {step.verification.reasons.length > 0 ? `: ${step.verification.reasons.join(" ")}` : ""}
-                  </p>
-                )}
-                {step.verification?.checks.map((check) => (
-                  <p key={JSON.stringify(check)} className="text-muted-foreground text-xs">
-                    {String(check.code ?? "Check")}: {String(check.status ?? "unverified")}
-                    {typeof check.reason === "string" ? ` — ${check.reason}` : ""}
-                  </p>
-                ))}
+                {step.verification && <VerificationDetails verification={step.verification} />}
                 {step.provenance && (
                   <p className="text-muted-foreground text-xs">
                     Selected sources: {step.provenance.selected_sources.length}. Loaded sources:{" "}

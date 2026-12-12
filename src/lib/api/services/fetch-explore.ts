@@ -249,18 +249,28 @@ export interface ExploreReportProgressItem {
 
 export type ExploreChartSpec = FormulatorChart | Record<string, unknown>;
 
+export const exploreVerificationSchema = z.object({
+  status: z.enum(["pass", "blocked", "unverified"]),
+  reasons: z.array(z.string()),
+  checks: z.array(z.object({ code: z.string(), status: z.string(), reason: z.string().nullable().optional() })),
+});
+export type ExploreVerification = z.infer<typeof exploreVerificationSchema>;
+
 export const exploreReportMarkdownBlockSchema = z.object({
   type: z.literal("markdown"),
   text: z.string().optional().default(""),
+  verification: exploreVerificationSchema.nullable().optional(),
 });
 
 export interface ExploreReportMarkdownBlock {
   type: "markdown";
   text: string;
+  verification?: ExploreVerification | null;
 }
 
 export const exploreReportChartBlockSchema = z.object({
   type: z.literal("chart"),
+  verification: exploreVerificationSchema.nullable().optional(),
   chart_id: z.string(),
   title: z.string().optional().default(""),
   chart: z.record(z.string(), z.unknown()).nullable().optional().default(null),
@@ -275,6 +285,7 @@ export const exploreReportChartBlockSchema = z.object({
 
 export interface ExploreReportChartBlock {
   type: "chart";
+  verification?: ExploreVerification | null;
   chart_id: string;
   title: string;
   chart: ExploreChartSpec | null;
@@ -289,6 +300,8 @@ export interface ExploreReportChartBlock {
 
 export const exploreReportTableBlockSchema = z.object({
   type: z.literal("table"),
+  verification: exploreVerificationSchema.nullable().optional(),
+  evidence: z.object({ chart_unavailable: z.boolean().optional() }).passthrough().nullable().optional(),
   title: z.string().optional().default(""),
   rows: z.array(askRowSchema).optional().default([]),
   row_count: z.number().nullable().optional().default(null),
@@ -297,6 +310,8 @@ export const exploreReportTableBlockSchema = z.object({
 
 export interface ExploreReportTableBlock {
   type: "table";
+  verification?: ExploreVerification | null;
+  evidence?: { chart_unavailable?: boolean; [key: string]: unknown } | null;
   title: string;
   rows: AskRow[];
   row_count: number | null;
@@ -346,14 +361,7 @@ export const exploreStepSchema = z.object({
     .object({ kind: z.string().optional(), question: z.string(), choices: z.array(z.string()) })
     .nullable()
     .optional(),
-  verification: z
-    .object({
-      status: z.enum(["pass", "blocked", "unverified"]),
-      reasons: z.array(z.string()),
-      checks: z.array(z.record(z.string(), z.unknown())),
-    })
-    .nullable()
-    .optional(),
+  verification: exploreVerificationSchema.nullable().optional(),
   provenance: z
     .object({
       selected_sources: z.array(z.record(z.string(), z.unknown())),
@@ -366,6 +374,7 @@ export const exploreStepSchema = z.object({
     .nullable()
     .optional(),
   message: z.string().nullable().optional().default(null),
+  error_code: z.string().nullable().optional(),
   code: z.string().nullable().optional().default(null),
   rows: z
     .array(askRowSchema)
@@ -474,11 +483,7 @@ export interface ExploreStep {
     | "cancelled"
     | null;
   clarification?: { kind?: string; question: string; choices: string[] } | null;
-  verification?: {
-    status: "pass" | "blocked" | "unverified";
-    reasons: string[];
-    checks: Record<string, unknown>[];
-  } | null;
+  verification?: ExploreVerification | null;
   provenance?: {
     selected_sources: Record<string, unknown>[];
     loaded_sources: Record<string, unknown>[];
@@ -488,6 +493,7 @@ export interface ExploreStep {
     df_version: string | null;
   } | null;
   message: string | null;
+  error_code?: string | null;
   code: string | null;
   rows: AskRow[];
   rows_hidden?: boolean;
@@ -620,6 +626,7 @@ export interface AnalyzeExploreInput {
   question: string;
   parent_step_id?: string | null;
   max_steps?: number;
+  request_id?: string | null;
   clarification_confirmation?: { source_id: string; metric_column: string; confirmed: true };
 }
 
@@ -834,6 +841,7 @@ export const fetchExplore = {
     };
     if (input.parent_step_id) body.parent_step_id = input.parent_step_id;
     if (typeof input.max_steps === "number") body.max_steps = input.max_steps;
+    if (input.request_id) body.request_id = input.request_id;
     if (input.clarification_confirmation) body.clarification_confirmation = input.clarification_confirmation;
 
     const res = (

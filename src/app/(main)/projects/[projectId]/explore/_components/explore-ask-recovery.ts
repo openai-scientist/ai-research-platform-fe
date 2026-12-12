@@ -28,6 +28,16 @@ export function isRecoverableAskDrop(error: unknown): boolean {
   return true;
 }
 
+/** Retry a report transport failure once with the same captured request. */
+export async function retryReportSubmission<T>(submit: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  try {
+    return await submit();
+  } catch (error) {
+    if (signal.aborted || !isRecoverableAskDrop(error)) throw error;
+    return submit();
+  }
+}
+
 /**
  * Looks for a newly created step on the server that matches the asked question after a client timeout or proxy drop.
  * Prefers a step with the same `parent_step_id`; falls back to any new step with the matching question.
