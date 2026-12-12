@@ -34,6 +34,38 @@
   animation: explore-reveal 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+/* An indeterminate reading cue; it is decorative and never encodes progress. */
+.paper-reading-highlight {
+  animation: paper-reading 2.4s ease-in-out infinite;
+  transform-origin: left center;
+}
+
+.paper-citation-pulse {
+  animation: paper-citation 2.4s ease-in-out infinite;
+}
+
+@keyframes paper-reading {
+  0%,
+  100% {
+    transform: scaleX(0.35);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes paper-citation {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 @keyframes explore-reveal {
   from {
     opacity: 0;
@@ -67,6 +99,11 @@
   .explore-message-enter,
   .explore-panel-enter,
   .explore-collapsible-enter {
+    animation: none;
+  }
+
+  .paper-reading-highlight,
+  .paper-citation-pulse {
     animation: none;
   }
 

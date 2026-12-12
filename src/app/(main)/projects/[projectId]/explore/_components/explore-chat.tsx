@@ -33,7 +33,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
 import type { ExploreReportProgressItem, ExploreStep } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope, PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
@@ -576,11 +575,29 @@ function PendingAnswerBlock({
       <div
         role="status"
         aria-live="polite"
-        className="explore-message-enter flex w-fit max-w-full items-center gap-3 rounded-lg border bg-muted/30 px-3 py-2.5 text-sm"
+        data-paper-waiting="true"
+        className="explore-message-enter w-full max-w-72 rounded-lg border bg-muted/20 p-3 text-sm"
       >
-        <Spinner className="size-4 shrink-0 text-primary motion-reduce:animate-none" aria-hidden="true" />
-        <span>{stopping ? "Stopping…" : "Preparing your paper answer…"}</span>
-        <span className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">{elapsedLabel}</span>
+        <div aria-hidden="true" className="flex items-center gap-3">
+          <div className="relative flex h-12 w-10 shrink-0 flex-col gap-1.5 overflow-hidden rounded-md border bg-background px-1.5 py-2">
+            <span className="h-1 w-4 rounded-full bg-foreground/40" />
+            <span className="h-1 w-full rounded-full bg-muted-foreground/25" />
+            <span className="h-1 w-4/5 rounded-full bg-muted-foreground/25" />
+            <span className="paper-reading-highlight absolute inset-x-1.5 top-6 h-1 rounded-full bg-primary/55" />
+          </div>
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="h-px flex-1 bg-border" />
+            <span className="paper-citation-pulse rounded-md bg-primary/10 px-2 py-1 font-mono text-primary text-xs">
+              […]
+            </span>
+          </div>
+        </div>
+        <div className="mt-2.5 flex items-center justify-between gap-3">
+          <span>{stopping ? "Stopping…" : "Preparing your paper answer…"}</span>
+          <span aria-hidden="true" className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">
+            {elapsedLabel}
+          </span>
+        </div>
       </div>
     );
   }

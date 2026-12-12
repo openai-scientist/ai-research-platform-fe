@@ -118,6 +118,9 @@ describe("explore-papers scope inference and availability", () => {
       ),
     );
     expect(html).toContain("Preparing your paper answer");
+    expect(html).toContain('data-paper-waiting="true"');
+    expect(html).toContain("paper-reading-highlight");
+    expect(html).toContain("paper-citation-pulse");
     expect(html).not.toContain("ds-working");
     expect(html).not.toContain("Searching selected papers");
   });
