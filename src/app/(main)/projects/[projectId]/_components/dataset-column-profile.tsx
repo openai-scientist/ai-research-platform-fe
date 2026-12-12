@@ -10,7 +10,9 @@ import apiService from "@/lib/api/core";
 import { projectPath } from "@/lib/api/request";
 import type { ApiResult } from "@/types/api";
 
-const profileSchema = z.object({
+export const profileSchema = z.object({
+  masking_applied: z.boolean().optional().default(false),
+  classification_stored: z.boolean().optional().default(false),
   sample_rows: z.number(),
   total_rows: z.number(),
   sampled: z.boolean(),
@@ -18,9 +20,11 @@ const profileSchema = z.object({
   columns: z.array(
     z.object({
       name: z.string(),
-      null_count: z.number(),
-      valid_count: z.number(),
-      distinct_count: z.number(),
+      availability: z.enum(["available", "masked"]).optional().default("available"),
+      reason: z.string().nullable().optional(),
+      null_count: z.number().nullable(),
+      valid_count: z.number().nullable(),
+      distinct_count: z.number().nullable(),
       kind: z.enum(["numeric", "categorical", "unknown"]),
       numeric: z
         .object({
@@ -83,6 +87,7 @@ export function DatasetColumnProfile({
           ? `Prefix sample: ${query.data.sample_rows.toLocaleString()} of ${query.data.total_rows.toLocaleString()} rows`
           : `All ${query.data.sample_rows.toLocaleString()} rows`}{" "}
         · empty or whitespace values count as missing
+        {query.data.masking_applied && " · protected columns are unavailable"}
       </p>
       <ul className={cn("rounded-lg border", compact ? "flex overflow-x-auto" : "divide-y")}>
         {query.data.columns.map((column, index) => (
@@ -91,10 +96,15 @@ export function DatasetColumnProfile({
             className={cn("flex flex-col gap-1 p-3 text-sm", compact && "w-48 shrink-0 border-r")}
           >
             <span className="break-all font-medium">{column.name || `Column ${index + 1}`}</span>
-            <span className="text-muted-foreground text-xs">
-              {column.kind} · {column.valid_count.toLocaleString()} valid · {column.null_count.toLocaleString()} missing
-              · {column.distinct_count.toLocaleString()} distinct
-            </span>
+            {column.availability === "masked" ? (
+              <span className="text-muted-foreground text-xs">Statistics unavailable for this protected column.</span>
+            ) : (
+              <span className="text-muted-foreground text-xs">
+                {column.kind} · {column.valid_count?.toLocaleString() ?? "Unavailable"} valid ·{" "}
+                {column.null_count?.toLocaleString() ?? "Unavailable"} missing ·{" "}
+                {column.distinct_count?.toLocaleString() ?? "Unavailable"} distinct
+              </span>
+            )}
             {column.numeric && (
               <>
                 <div

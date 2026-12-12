@@ -253,38 +253,25 @@ function PackageResourcePreviewGrid({
               <span>{preview.columns.length} columns</span>
               <span>Preview of {preview.rows.length} rows</span>
             </div>
-            {preview.masking_available ? (
-              <p className="px-3 py-2 text-muted-foreground text-xs">
-                Column profiles are unavailable while preview masking is enabled.
-              </p>
-            ) : (
-              <DatasetColumnProfile
-                projectId={projectId}
-                datasetId={datasetId}
-                versionId={versionId}
-                resourceName={resource.name}
-                compact
-              />
-            )}
+            <DatasetColumnProfile
+              projectId={projectId}
+              datasetId={datasetId}
+              versionId={versionId}
+              resourceName={resource.name}
+              compact
+            />
             <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
           </TabsContent>
           <TabsContent value="compact" className="min-w-0">
             <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
           </TabsContent>
           <TabsContent value="column">
-            {preview.masking_available ? (
-              <p className="py-4 text-muted-foreground text-sm">
-                Column profiles are unavailable while preview masking is enabled. Use Detail or Compact to view rows
-                under the current preview settings.
-              </p>
-            ) : (
-              <DatasetColumnProfile
-                projectId={projectId}
-                datasetId={datasetId}
-                versionId={versionId}
-                resourceName={resource.name}
-              />
-            )}
+            <DatasetColumnProfile
+              projectId={projectId}
+              datasetId={datasetId}
+              versionId={versionId}
+              resourceName={resource.name}
+            />
           </TabsContent>
         </Tabs>
       )}

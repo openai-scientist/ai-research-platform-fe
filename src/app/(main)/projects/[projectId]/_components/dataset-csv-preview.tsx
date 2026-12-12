@@ -193,13 +193,7 @@ export function DatasetCsvPreview({
               <span>{preview?.columns.length ?? 0} columns</span>
               <span>Preview of {preview?.rows.length ?? 0} rows</span>
             </div>
-            {maskingAvailable ? (
-              <p className="px-3 py-2 text-muted-foreground text-xs">
-                Column profiles are unavailable while preview masking is enabled.
-              </p>
-            ) : (
-              <DatasetColumnProfile projectId={projectId} datasetId={datasetId} versionId={version.id} compact />
-            )}
+            <DatasetColumnProfile projectId={projectId} datasetId={datasetId} versionId={version.id} compact />
 
             {previewTable}
           </TabsContent>
@@ -207,14 +201,7 @@ export function DatasetCsvPreview({
             {previewTable}
           </TabsContent>
           <TabsContent value="column">
-            {maskingAvailable ? (
-              <p className="py-4 text-muted-foreground text-sm">
-                Column profiles are unavailable while preview masking is enabled. Use Detail or Compact to view rows
-                under the current preview settings.
-              </p>
-            ) : (
-              <DatasetColumnProfile projectId={projectId} datasetId={datasetId} versionId={version.id} />
-            )}
+            <DatasetColumnProfile projectId={projectId} datasetId={datasetId} versionId={version.id} />
           </TabsContent>
         </Tabs>
       )}
