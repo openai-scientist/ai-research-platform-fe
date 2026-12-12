@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { exploreKeys, patchExploreStepCitationConfirmedInDetail } from "@/hooks/use-explore";
+import { isNamePending, usePendingNameRefresh } from "@/hooks/use-pending-name-refresh";
 import { projectKeys } from "@/lib/api/query-keys";
 import type { ExploreSessionDetail } from "@/lib/api/services/fetch-explore";
 import {
@@ -49,7 +50,7 @@ function isPaperPollingStatus(paper: Pick<PaperIndexItem, "status" | "profile_er
 const SILENT_PAPER_QUERY_CODES = ["PAPERS_OFF", "FORBIDDEN", "NOT_FOUND"] as const;
 
 export function useProjectPapersQuery(projectId: string, enabled = true) {
-  return useApiQuery<PapersListResponse>(
+  const query = useApiQuery<PapersListResponse>(
     paperKeys.all(projectId),
     async (signal) => (await fetchPapers.list(projectId, signal)).data,
     {
@@ -64,6 +65,16 @@ export function useProjectPapersQuery(projectId: string, enabled = true) {
       },
     },
   );
+  usePendingNameRefresh(
+    projectId,
+    enabled
+      ? (query.data?.items ?? [])
+          .filter((paper) => isNamePending(paper.name_suggestion))
+          .map((paper) => paper.project_file_id)
+      : [],
+    paperKeys.all(projectId),
+  );
+  return query;
 }
 
 /** Fetches a paper's structured research profile (`GET /projects/{p}/papers/{id}/profile`), tolerating 404 while pending. */

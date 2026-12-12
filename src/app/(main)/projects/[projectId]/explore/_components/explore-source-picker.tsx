@@ -1261,7 +1261,7 @@ function PaperCheckboxRow({
     canAsk &&
     onRemovePaperFromIndex &&
     (paper.status === "ready" || paper.status === "searchable" || paper.status === "failed");
-  const classification = paper.classification;
+  const classification = document?.classification ?? paper.classification;
   const [classificationOpen, setClassificationOpen] = useState(false);
 
   return (
@@ -1318,6 +1318,9 @@ function PaperCheckboxRow({
               </span>
             )}
             {possibleDuplicate && <span className="text-[11px] text-muted-foreground">Possible duplicate file</span>}
+            {classification?.legacy_indexed && !classification.confirmed_type && (
+              <span className="text-[11px] text-muted-foreground">Unconfirmed</span>
+            )}
             {paper.status !== "ready" && <span className="text-[11px] text-muted-foreground">{meta.label}</span>}
             {meta.profileFailed && (
               <span className="truncate text-[11px] text-muted-foreground" title={paper.profile_error ?? undefined}>

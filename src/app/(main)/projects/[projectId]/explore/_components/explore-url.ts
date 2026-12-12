@@ -16,6 +16,15 @@ export function exploreUrl(projectId: string, versionId?: string | null): string
   return `${base}?${params.toString()}`;
 }
 
+export function explorePaperUrl(projectId: string, fileId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/explore?${new URLSearchParams({ paper: fileId })}`;
+}
+
+export function parseExploreBootstrapPaperId(query: Record<string, string | string[] | undefined>): string | null {
+  const raw = Array.isArray(query.paper) ? query.paper[0] : query.paper;
+  return raw?.trim() || null;
+}
+
 /** Reads `?load=<version_id>` (or legacy `?version=<version_id>`) from Next.js searchParams. */
 export function parseExploreBootstrapVersionId(query: Record<string, string | string[] | undefined>): string | null {
   const candidate = query.load ?? query.version;
@@ -30,6 +39,7 @@ export function stripExploreBootstrapQuery(href: string): string {
   const url = new URL(href, "http://localhost");
   url.searchParams.delete("load");
   url.searchParams.delete("version");
+  url.searchParams.delete("paper");
   const search = url.searchParams.toString();
   return `${url.pathname}${search ? `?${search}` : ""}${url.hash}`;
 }

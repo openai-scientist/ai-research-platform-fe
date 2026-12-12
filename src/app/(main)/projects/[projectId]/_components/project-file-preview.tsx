@@ -2,8 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import Link from "next/link";
+
+import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { BookOpen, Download, FileSpreadsheet, FileText, Maximize2, Minimize2 } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,16 +16,18 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { usePaperProfileQuery, useUpdatePaperProfileMutation } from "@/hooks/use-papers";
+import { paperKeys, usePaperProfileQuery, useUpdatePaperProfileMutation } from "@/hooks/use-papers";
 import { useDownloadProjectFileMutation } from "@/hooks/use-project-files-query";
+import { requestContentName } from "@/lib/api/services/content-name-suggestion";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import { isClassifiableDocumentKind, type ProjectFileItem } from "@/lib/api/services/fetch-project-files";
-import { displayFilename } from "@/lib/display-filename";
 
 import { ExplorePaperGuide } from "../explore/_components/explore-paper-guide";
+import { explorePaperUrl } from "../explore/_components/explore-url";
 import { DocumentClassificationPopover } from "./document-classification-control";
 import { getDocumentPaperStatusMeta } from "./document-paper-profile-status";
 import { PdfPreview } from "./pdf-preview";
+import { documentDisplayName } from "./project-document-library";
 import { saveProjectFile } from "./project-file-download";
 import { ProjectFilePreviewTable } from "./project-file-preview-table";
 import { useProjectFilePreview } from "./use-project-file-preview";
@@ -30,7 +36,7 @@ export default function ProjectFilePreview({
   projectId,
   file,
   canWrite = false,
-  initialView = "preview",
+  initialView = "overview",
   paper = null,
   papersEnabled = true,
   papersLoading = false,
@@ -42,7 +48,7 @@ export default function ProjectFilePreview({
   projectId: string;
   file: ProjectFileItem;
   canWrite?: boolean;
-  initialView?: "preview" | "profile";
+  initialView?: "overview" | "preview" | "profile";
   paper?: PaperIndexItem | null;
   papersEnabled?: boolean;
   papersLoading?: boolean;
@@ -52,7 +58,9 @@ export default function ProjectFilePreview({
   restoreFocus: () => void;
 }) {
   const [fullScreen, setFullScreen] = useState(false);
-  const [view, setView] = useState<"preview" | "profile">(initialView);
+  const [view, setView] = useState<"overview" | "preview" | "profile">(initialView);
+  const [naming, setNaming] = useState(false);
+  const queryClient = useQueryClient();
   const [pdfPage, setPdfPage] = useState<number | null>(null);
   const { preview, downloadFile, sheetPending, retryDisabled, retry, selectSheet, holdRateLimitedRetry } =
     useProjectFilePreview(projectId, file);
@@ -60,7 +68,7 @@ export default function ProjectFilePreview({
   const table = preview.kind === "table" || preview.kind === "excel" ? preview.table : null;
   const classifiable = isClassifiableDocumentKind(file.kind);
   const isConfirmedPaper = file.classification?.confirmed_type === "paper";
-  const effectiveView = isConfirmedPaper ? view : "preview";
+  const effectiveView = !isConfirmedPaper && view === "profile" ? "overview" : view;
   const paperStatusMeta = getDocumentPaperStatusMeta({
     confirmedType: file.classification?.confirmed_type,
     paper,
@@ -89,15 +97,17 @@ export default function ProjectFilePreview({
   }, [canQueryProfile, paper?.project_file_id, paper?.status, paper?.updated_at, profileQuery]);
 
   const previewDescription =
-    effectiveView === "profile"
-      ? "Research profile"
-      : {
-          pdf: "PDF preview",
-          docx: "Word document",
-          text: "Text document preview",
-          csv: "Tabular preview",
-          excel: "Excel preview",
-        }[file.kind];
+    effectiveView === "overview"
+      ? "Document overview"
+      : effectiveView === "profile"
+        ? "Research profile"
+        : {
+            pdf: "PDF preview",
+            docx: "Word document",
+            text: "Text document preview",
+            csv: "Tabular preview",
+            excel: "Excel preview",
+          }[file.kind];
 
   const renderPreview = () => {
     if (preview.kind === "loading" || sheetPending) {
@@ -221,24 +231,31 @@ export default function ProjectFilePreview({
         </Button>
         <DialogHeader className="min-w-0 shrink-0 pr-16">
           <DialogTitle className="truncate" title={file.filename}>
-            {paper?.display_name?.trim() || displayFilename(file.filename)}
+            {documentDisplayName(file, paper)}
           </DialogTitle>
-          <DialogDescription>{previewDescription}</DialogDescription>
+          <DialogDescription className="break-words">
+            {previewDescription} · {file.filename} · {file.kind.toUpperCase()} ·{" "}
+            {file.size_bytes.toLocaleString("en-US")} bytes
+          </DialogDescription>
+          {paper?.profile_preview?.summary && (
+            <p className="line-clamp-2 text-muted-foreground text-sm">{paper.profile_preview.summary}</p>
+          )}
         </DialogHeader>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {isConfirmedPaper ? (
+            {
               <ToggleGroup
                 type="single"
                 size="sm"
                 spacing={0}
                 value={effectiveView}
                 onValueChange={(value) => {
-                  if (value === "preview" || value === "profile") setView(value);
+                  if (value === "overview" || value === "preview" || value === "profile") setView(value);
                 }}
                 aria-label="Document view mode"
                 className="h-8 rounded-lg bg-muted/60 p-0.5"
               >
+                <ToggleGroupItem value="overview">Overview</ToggleGroupItem>
                 <ToggleGroupItem
                   value="preview"
                   className="h-7 gap-1.5 whitespace-nowrap rounded-md px-2.5 font-medium text-muted-foreground text-xs data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
@@ -246,19 +263,21 @@ export default function ProjectFilePreview({
                   <FileText className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>{file.kind === "pdf" ? "PDF" : "Document"}</span>
                 </ToggleGroupItem>
-                <ToggleGroupItem
-                  value="profile"
-                  className="h-7 gap-1.5 whitespace-nowrap rounded-md px-2.5 font-medium text-muted-foreground text-xs data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
-                >
-                  {paperStatusMeta?.inProgress ? (
-                    <Spinner className="size-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
-                  ) : (
-                    <BookOpen className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
-                  )}
-                  <span>Research profile</span>
-                </ToggleGroupItem>
+                {isConfirmedPaper && (
+                  <ToggleGroupItem
+                    value="profile"
+                    className="h-7 gap-1.5 whitespace-nowrap rounded-md px-2.5 font-medium text-muted-foreground text-xs data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+                  >
+                    {paperStatusMeta?.inProgress ? (
+                      <Spinner className="size-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                    ) : (
+                      <BookOpen className="size-3.5 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                    )}
+                    <span>Research profile</span>
+                  </ToggleGroupItem>
+                )}
               </ToggleGroup>
-            ) : null}
+            }
             {classifiable ? (
               <DocumentClassificationPopover
                 projectId={projectId}
@@ -271,6 +290,11 @@ export default function ProjectFilePreview({
               />
             ) : null}
           </div>
+          {isConfirmedPaper && paper && ["searchable", "profiling", "ready"].includes(paper.status) && (
+            <Button variant="outline" asChild>
+              <Link href={explorePaperUrl(projectId, file.id)}>Open in Explore</Link>
+            </Button>
+          )}
           {effectiveView === "preview" && preview.kind === "excel" && preview.sheets.length > 0 ? (
             <Select
               value={String(preview.index)}
@@ -313,7 +337,68 @@ export default function ProjectFilePreview({
             {download.isPending ? "Downloading…" : "Download"}
           </Button>
         </div>
-        {effectiveView === "profile" ? (
+        {effectiveView === "overview" ? (
+          <div className="min-h-0 flex-1 overflow-auto rounded-lg border bg-card p-4">
+            <h3 className="font-medium">Overview</h3>
+            <p className="mt-2 text-muted-foreground text-sm">
+              {paper?.profile_preview?.summary ?? "No research summary is available yet."}
+            </p>
+            <dl className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
+              <div>
+                <dt className="text-muted-foreground">Original filename</dt>
+                <dd className="break-all">{file.filename}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">File type and size</dt>
+                <dd>
+                  {file.kind.toUpperCase()} · {file.size_bytes.toLocaleString("en-US")} bytes
+                </dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Uploaded</dt>
+                <dd>{new Date(file.created_at).toLocaleDateString("en-US")}</dd>
+              </div>
+              {paper?.profile_preview?.authors.length ? (
+                <div>
+                  <dt className="text-muted-foreground">Authors</dt>
+                  <dd>{paper.profile_preview.authors.join(", ")}</dd>
+                </div>
+              ) : null}
+              {paper?.profile_preview?.year ? (
+                <div>
+                  <dt className="text-muted-foreground">Year</dt>
+                  <dd>{paper.profile_preview.year}</dd>
+                </div>
+              ) : null}
+            </dl>
+            {canWrite && isConfirmedPaper && paper && ["searchable", "profiling", "ready"].includes(paper.status) && (
+              <Button
+                variant="outline"
+                className="mt-5"
+                disabled={naming}
+                onClick={async () => {
+                  setNaming(true);
+                  try {
+                    const ok = await requestContentName(projectId, "paper", file.id, undefined, { refresh: true });
+                    if (ok) {
+                      await queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
+                      toast.info("Name suggestion requested", { description: "Check back for the result." });
+                    } else toast.error("Could not request a name suggestion.");
+                  } finally {
+                    setNaming(false);
+                  }
+                }}
+              >
+                {naming ? "Requesting…" : "Refresh name suggestion"}
+              </Button>
+            )}
+            {paper?.name_suggestion?.status && (
+              <p className="mt-2 text-muted-foreground text-xs" role="status">
+                Name suggestion status: {paper.name_suggestion.status}
+              </p>
+            )}
+          </div>
+        ) : effectiveView === "profile" ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card">
             <ExplorePaperGuide
               paper={paper}

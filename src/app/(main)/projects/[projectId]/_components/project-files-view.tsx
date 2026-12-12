@@ -16,7 +16,6 @@ import {
   type ProjectFileKind,
 } from "@/lib/api/services/fetch-project-files";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
-import { displayFilename } from "@/lib/display-filename";
 import { getInitials } from "@/lib/utils";
 
 import { formatPaperProgress } from "../explore/_components/explore-papers";
@@ -24,6 +23,7 @@ import { DocumentCardThumbnail } from "./document-card-thumbnail";
 import { DocumentClassificationPopover } from "./document-classification-control";
 import { DocumentPaperStatusButton, getDocumentPaperStatusMeta } from "./document-paper-profile-status";
 import { RoleBadge } from "./member-badges";
+import { documentDisplayName, duplicateFileIds } from "./project-document-library";
 import { ProjectFileActions } from "./project-file-actions";
 
 const FILE_TYPES = {
@@ -98,6 +98,7 @@ export function ProjectFilesView({
   onRetryIndexing?: (file: ProjectFileItem) => Promise<void> | void;
 }) {
   const members = useMembersQuery(projectId);
+  const duplicates = duplicateFileIds(files);
   const uploaderOf = (file: ProjectFileItem) =>
     members.data?.data.find((item) => item.user_id === file.created_by_user_id);
 
@@ -153,13 +154,27 @@ export function ProjectFilesView({
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <button
                       type="button"
-                      className="block w-full cursor-pointer truncate text-left font-medium text-[13px] text-foreground leading-snug outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                      className="line-clamp-2 block w-full cursor-pointer text-left font-medium text-[13px] text-foreground leading-snug outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                       aria-label={`Preview ${file.filename}`}
                       title={file.filename}
                       onClick={(event) => onPreview(file, event.currentTarget)}
                     >
-                      {paper?.display_name?.trim() || displayFilename(file.filename)}
+                      {documentDisplayName(file, paper)}
                     </button>
+                    <span className="truncate text-muted-foreground text-xs" title={file.filename}>
+                      {file.filename}
+                    </span>
+                    {duplicates.has(file.id) && (
+                      <span className="text-muted-foreground text-xs">Matching file detected</span>
+                    )}
+                    {paper?.profile_preview &&
+                      (paper.profile_preview.authors.length > 0 || paper.profile_preview.year) && (
+                        <span className="truncate text-muted-foreground text-xs">
+                          {[paper.profile_preview.authors.join(", "), paper.profile_preview.year]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      )}
                   </div>
                   <div className="-mr-1 shrink-0">
                     <ProjectFileActions
@@ -256,13 +271,19 @@ export function ProjectFilesView({
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <button
                         type="button"
-                        className="cursor-pointer truncate text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                        className="line-clamp-2 cursor-pointer text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                         title={file.filename}
                         aria-label={`Preview ${file.filename}`}
                         onClick={(event) => onPreview(file, event.currentTarget)}
                       >
-                        {paper?.display_name?.trim() || displayFilename(file.filename)}
+                        {documentDisplayName(file, paper)}
                       </button>
+                      <span className="truncate text-muted-foreground text-xs" title={file.filename}>
+                        {file.filename}
+                      </span>
+                      {duplicates.has(file.id) && (
+                        <span className="text-muted-foreground text-xs">Matching file detected</span>
+                      )}
                       <span className="truncate text-muted-foreground text-xs md:hidden">
                         {fileType.label} · {formatFileSize(file.size_bytes)}
                         {name ? ` · by ${name}` : ""}

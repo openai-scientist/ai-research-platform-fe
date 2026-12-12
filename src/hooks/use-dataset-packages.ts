@@ -143,9 +143,10 @@ export function useCreateDatasetPackageMutation(
     },
     retry: false,
     onSuccess: async (response) => {
-      void requestContentName(projectId, "dataset", response.meta.upload.version_id, response.data.id).then((ok) => {
-        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
-      });
+      if (!response.data.latest_version?.name_suggestion)
+        void requestContentName(projectId, "dataset", response.meta.upload.version_id, response.data.id).then((ok) => {
+          if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+        });
       await Promise.all(
         [
           projectKeys.detail(projectId),
@@ -175,9 +176,10 @@ export function useCreatePackageVersionMutation(
     },
     retry: false,
     onSuccess: async (response, variables) => {
-      void requestContentName(projectId, "dataset", response.data.id, variables.datasetId).then((ok) => {
-        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
-      });
+      if (!response.data.name_suggestion)
+        void requestContentName(projectId, "dataset", response.data.id, variables.datasetId).then((ok) => {
+          if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+        });
       await Promise.all(
         [
           projectKeys.detail(projectId),

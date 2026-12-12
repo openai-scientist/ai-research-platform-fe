@@ -9,16 +9,20 @@ export async function requestContentName(
   kind: "dataset" | "paper",
   sourceId: string,
   datasetId?: string,
+  options?: { refresh?: boolean },
 ) {
   if (!projectId || !sourceId || (kind === "dataset" && !datasetId)) return false;
   const path =
     kind === "dataset"
       ? `${projectPath(projectId)}/datasets/${encodeURIComponent(datasetId ?? "")}/versions/${encodeURIComponent(sourceId)}/name-suggestion`
       : `${projectPath(projectId)}/papers/${encodeURIComponent(sourceId)}/name-suggestion`;
-  if (requested.has(path)) return false;
-  requested.add(path);
+  if (!options?.refresh && requested.has(path)) return false;
+  if (!options?.refresh) requested.add(path);
   try {
-    await apiService.post(path);
+    const response = await apiService.post<{ data?: { status?: string } }>(
+      options?.refresh ? `${path}?refresh=true` : path,
+    );
+    if (options?.refresh && response.data?.data?.status === "unavailable") return false;
     return true;
   } catch {
     return false;

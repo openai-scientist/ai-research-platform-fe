@@ -304,10 +304,12 @@ export function ExploreStudio({
   project,
   userId,
   initialVersionId = null,
+  initialPaperId = null,
 }: {
   project: ProjectItem;
   userId: string;
   initialVersionId?: string | null;
+  initialPaperId?: string | null;
 }) {
   const projectId = project.id;
   const queryClient = useQueryClient();
@@ -765,6 +767,7 @@ export function ExploreStudio({
   const activeDatasetResourcesRef = useRef<Record<string, string[]>>(activeDatasetResources);
   const sourcesByVersionRef = useRef<ReadonlyMap<string, ExploreSource>>(sourcesByVersion);
   const bootstrapVersionRef = useRef<string | null>(null);
+  const bootstrapPaperRef = useRef<string | null>(null);
 
   activeSessionIdRef.current = activeSessionId;
   activeVersionIdsRef.current = activeVersionIds;
@@ -926,6 +929,58 @@ export function ExploreStudio({
       cancelled = true;
     };
   }, [access.context, canAsk, initialVersionId, projectId, queryClient, sourcesByVersion, sourcesQuery.isPending]);
+
+  // Accept only a selectable paper returned by this project's authorized papers query.
+  useEffect(() => {
+    if (
+      !initialPaperId ||
+      initialVersionId ||
+      !access.context ||
+      papersQuery.isPending ||
+      bootstrapPaperRef.current === initialPaperId
+    )
+      return;
+    bootstrapPaperRef.current = initialPaperId;
+    const cleaned = stripExploreBootstrapQuery(window.location.href);
+    window.history.replaceState(window.history.state, "", cleaned);
+    const paper = papersByFileId.get(initialPaperId);
+    if (!canAsk || !papersEnabled || !paper || !isPaperSelectable(paper)) {
+      toast.error("This paper is not available in Explore.");
+      return;
+    }
+    setBusy(true);
+    void fetchExplore
+      .createSession(projectId, { paper_file_ids: [initialPaperId] })
+      .then(({ data: created }) => {
+        queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) => [
+          created,
+          ...(prev ?? []).filter((s) => s.id !== created.id),
+        ]);
+        queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, created.id), {
+          session: created,
+          steps: [],
+        });
+        setCreatingNewSession(false);
+        setSessionId(created.id);
+        void queryClient.invalidateQueries({ queryKey: exploreKeys.sessions(projectId) });
+      })
+      .catch((error: unknown) => {
+        toast.error(error instanceof Error && error.message ? error.message : "Could not open this paper in Explore.");
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  }, [
+    access.context,
+    canAsk,
+    initialPaperId,
+    initialVersionId,
+    papersByFileId,
+    papersEnabled,
+    papersQuery.isPending,
+    projectId,
+    queryClient,
+  ]);
 
   const followUpStep = useMemo(() => {
     if (!followUpStepId) return null;
@@ -1815,7 +1870,7 @@ export function ExploreStudio({
       if (accepted.length === 0) return;
 
       setUploadingPaper(true);
-      const uploadedItems: Pick<ProjectFileItem, "filename" | "classification">[] = [];
+      const uploadedItems: Pick<ProjectFileItem, "filename" | "classification" | "uploadReused">[] = [];
       try {
         for (const file of accepted) {
           try {
@@ -2082,7 +2137,7 @@ export function ExploreStudio({
         );
         if (signal?.aborted) return;
         const versionId = meta.upload.version_id || dataset.latest_version?.id || null;
-        if (versionId)
+        if (versionId && !dataset.latest_version?.name_suggestion)
           void requestContentName(projectId, "dataset", versionId, dataset.id).then((ok) => {
             if (ok) void invalidateProjectDatasetCaches();
           });

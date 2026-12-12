@@ -162,9 +162,10 @@ export function DatasetUpload({
           controller.signal,
         );
         patch(next.id, { status: "done", progress: 100, datasetId: dataset.id, datasetName: dataset.name });
-        void requestContentName(projectId, "dataset", meta.upload.version_id, dataset.id).then((ok) => {
-          if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
-        });
+        if (!dataset.latest_version?.name_suggestion)
+          void requestContentName(projectId, "dataset", meta.upload.version_id, dataset.id).then((ok) => {
+            if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+          });
         finished.current[meta.upload.outcome] += 1;
         await Promise.all(
           [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
@@ -312,9 +313,10 @@ export function DatasetUpload({
       if (controller.signal.aborted) return;
 
       const targetDatasetId = created.data.id || created.meta.upload.dataset_id;
-      void requestContentName(projectId, "dataset", created.meta.upload.version_id, targetDatasetId).then((ok) => {
-        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
-      });
+      if (!created.data.latest_version?.name_suggestion)
+        void requestContentName(projectId, "dataset", created.meta.upload.version_id, targetDatasetId).then((ok) => {
+          if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+        });
       await Promise.all(
         [
           projectKeys.detail(projectId),

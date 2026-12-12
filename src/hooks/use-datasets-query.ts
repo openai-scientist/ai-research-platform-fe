@@ -20,6 +20,7 @@ import type { ListParams } from "@/lib/api/types";
 
 import { type ApiQueryOptions, useApiMutation, useApiQuery } from "./use-api";
 import { type InfiniteFilters, type InfiniteQueryOptions, useInfinityScroll } from "./use-infinity-scroll";
+import { isNamePending, usePendingNameRefresh } from "./use-pending-name-refresh";
 import { useDatasetAccessRefresh } from "./use-project-access";
 
 export function useInfiniteDatasets(
@@ -35,6 +36,13 @@ export function useInfiniteDatasets(
     enabled: Boolean(projectId) && (options?.enabled ?? true),
   });
   useDatasetAccessRefresh(projectId, query.error);
+  usePendingNameRefresh(
+    projectId,
+    query.items.flatMap((item) =>
+      item.latest_version && isNamePending(item.latest_version.name_suggestion) ? [item.latest_version.id] : [],
+    ),
+    projectKeys.datasetLists(projectId),
+  );
   return { ...query, datasets: query.items };
 }
 
@@ -58,11 +66,19 @@ export function useDatasetsQuery(
   params?: ListParams,
   options?: ApiQueryOptions<DatasetListResponse>,
 ) {
-  return useApiQuery(
+  const query = useApiQuery(
     projectKeys.datasets(projectId, params),
     (signal) => fetchDatasets.getList(projectId, params, signal),
     { ...options, enabled: Boolean(projectId) && (options?.enabled ?? true) },
   );
+  usePendingNameRefresh(
+    projectId,
+    (query.data?.data ?? []).flatMap((item) =>
+      item.latest_version && isNamePending(item.latest_version.name_suggestion) ? [item.latest_version.id] : [],
+    ),
+    projectKeys.datasetLists(projectId),
+  );
+  return query;
 }
 export function useDatasetDetailQuery(
   projectId: string,
@@ -129,9 +145,10 @@ export function useCreateDatasetMutation(projectId: string, onProgress?: (progre
   return useApiMutation(
     async (data: CreateDatasetRequest) => {
       const result = await fetchDatasets.create(projectId, data, onProgress);
-      void requestContentName(projectId, "dataset", result.meta.upload.version_id, result.data.id).then((ok) => {
-        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
-      });
+      if (!result.data.latest_version?.name_suggestion)
+        void requestContentName(projectId, "dataset", result.meta.upload.version_id, result.data.id).then((ok) => {
+          if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+        });
       return result;
     },
     [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all],
@@ -152,9 +169,10 @@ export function useCreateDatasetVersionMutation(
   return useApiMutation(
     async (file: File) => {
       const result = await fetchDatasets.createVersion(projectId, datasetId, file, onProgress);
-      void requestContentName(projectId, "dataset", result.data.id, datasetId).then((ok) => {
-        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
-      });
+      if (!result.data.name_suggestion)
+        void requestContentName(projectId, "dataset", result.data.id, datasetId).then((ok) => {
+          if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+        });
       return result;
     },
     [projectKeys.detail(projectId), adminKeys.all],

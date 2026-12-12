@@ -484,13 +484,11 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     );
 
     expect(htmlWithDocs).toContain("Search sources…");
-    expect(htmlWithDocs).toContain('role="tab"');
+    expect(htmlWithDocs).toContain('aria-label="Source library filters"');
     expect(htmlWithDocs).toContain("Datasets");
     expect(htmlWithDocs).toContain("Documents");
-    expect(htmlWithDocs).toContain("1/10");
     expect(htmlWithDocs).toContain("c05-wine-feature-scaling");
-    expect(htmlWithDocs).toContain("1 selected · 1/10 tables");
-    expect(htmlWithDocs).toContain("Done");
+    expect(htmlWithDocs).toContain("Selected");
 
     const htmlDatasetsOnly = renderToStaticMarkup(
       createElement(ExploreSourcesPanelBody, {
@@ -531,12 +529,11 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     );
 
     expect(htmlDatasetsOnly).toContain("Search datasets…");
-    expect(htmlDatasetsOnly).not.toContain('role="tab"');
+    expect(htmlDatasetsOnly).toContain('aria-label="Source library filters"');
     expect(htmlDatasetsOnly).not.toContain("Documents");
-    expect(htmlDatasetsOnly).toContain("No sources selected");
   });
 
-  it("renders selectable rows with accessible role=checkbox and trailing check without visible checkbox boxes", () => {
+  it("renders selectable rows with accessible checkboxes", () => {
     const html = renderToStaticMarkup(
       createElement(ExploreSourcePicker, {
         projectId: "proj-1",
@@ -568,8 +565,8 @@ describe("truthful document upload toast & composer Sources popover body", () =>
       }),
     );
 
-    expect(html).not.toContain('data-slot="checkbox"');
-    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('data-slot="checkbox"');
+    expect(html).toContain('aria-checked="true"');
     expect(html).toContain('data-selected="true"');
     expect(html).toContain('aria-label="Select dataset study"');
     expect(html).toContain('aria-label="Select paper Attention Is All You Need"');
@@ -676,7 +673,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     expect(entryHtml).not.toContain("Loaded bank-full");
     expect(entryHtml).not.toContain("0 questions");
     expect(entryHtml).toContain("How many rows are in each learner_id");
-    expect(entryHtml).toContain("Show me the datasets in this project");
+    expect(entryHtml).toContain("Explore datasets");
   });
 
   it("renders PdfPreview with flex-1 full-height container and iframe so the preview dialog fills available height", () => {

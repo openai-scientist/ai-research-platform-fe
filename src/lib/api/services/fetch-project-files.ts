@@ -107,6 +107,10 @@ export interface ProjectFileItem {
   created_at: string;
   /** Optional embedded document classification summary when provided by backend. */
   classification?: DocumentClassification | null;
+  /** Whether the list contains another document with the same content. */
+  duplicate?: boolean;
+  /** True when this upload reused an existing document. */
+  uploadReused?: boolean;
 }
 
 export interface ProjectFileListParams extends ListParams {
@@ -156,7 +160,14 @@ export const fetchProjectFiles = {
     const payload = response.data;
     return {
       ...payload,
-      data: payload.data ? normalizeProjectFileItem(payload.data) : payload.data,
+      data: payload.data
+        ? {
+            ...normalizeProjectFileItem(payload.data),
+            ...((payload.meta as typeof payload.meta & { duplicate?: boolean }).duplicate !== undefined
+              ? { uploadReused: (payload.meta as typeof payload.meta & { duplicate?: boolean }).duplicate }
+              : {}),
+          }
+        : payload.data,
     };
   },
   download: (projectId: string, fileId: string, signal?: AbortSignal): Promise<FileDownload> =>

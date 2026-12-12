@@ -5,7 +5,7 @@ import { getAuthenticatedUser } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 
 import { ExploreStudio } from "./_components/explore-studio";
-import { parseExploreBootstrapVersionId } from "./_components/explore-url";
+import { parseExploreBootstrapPaperId, parseExploreBootstrapVersionId } from "./_components/explore-url";
 
 export default async function Page({
   params,
@@ -24,5 +24,12 @@ export default async function Page({
 
   const initialVersionId = parseExploreBootstrapVersionId(query);
 
-  return <ExploreStudio project={project} userId={user.id} initialVersionId={initialVersionId} />;
+  return (
+    <ExploreStudio
+      project={project}
+      userId={user.id}
+      initialVersionId={initialVersionId}
+      initialPaperId={parseExploreBootstrapPaperId(query)}
+    />
+  );
 }

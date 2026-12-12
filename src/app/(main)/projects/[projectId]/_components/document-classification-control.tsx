@@ -39,18 +39,26 @@ export interface DocumentUploadToastCopy {
  * Never claims paper indexing started unless the backend explicitly reports confirmed paper status.
  */
 export function formatDocumentUploadToast(
-  uploaded: readonly Pick<ProjectFileItem, "filename" | "classification">[],
+  uploaded: readonly Pick<ProjectFileItem, "filename" | "classification" | "uploadReused">[],
 ): DocumentUploadToastCopy {
   if (uploaded.length === 0) {
     return { title: "Uploaded to Documents" };
   }
   if (uploaded.length > 1) {
+    const duplicates = uploaded.filter((item) => item.uploadReused).length;
+    if (duplicates)
+      return {
+        title: `${uploaded.length - duplicates} documents uploaded.`,
+        description: `${duplicates} existing ${duplicates === 1 ? "document was" : "documents were"} reused.`,
+      };
     return {
       title: `${uploaded.length} documents uploaded to Documents.`,
       description: "Review document types and confirm research papers to index.",
     };
   }
   const [item] = uploaded;
+  if (item.uploadReused)
+    return { title: "Document already exists", description: `${item.filename} · Existing document reused` };
   const cls = item.classification;
   if (cls?.confirmed_type === "paper") {
     return {

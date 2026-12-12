@@ -260,9 +260,10 @@ export function AddDataDialog({
           queryClient.invalidateQueries({ queryKey }),
         ),
       );
-      void requestContentName(project.id, "dataset", meta.upload.version_id, dataset.id).then((ok) => {
-        if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(project.id) });
-      });
+      if (!dataset.latest_version?.name_suggestion)
+        void requestContentName(project.id, "dataset", meta.upload.version_id, dataset.id).then((ok) => {
+          if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(project.id) });
+        });
       toast.success(`Dataset "${dataset.name}" uploaded.`);
       setPickedDataset(dataset);
     } catch (error) {

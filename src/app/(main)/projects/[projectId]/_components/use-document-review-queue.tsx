@@ -8,6 +8,7 @@ import { DocumentClassificationDialog } from "./document-classification-control"
 
 export function appendDocumentReview(queue: ProjectFileItem[], file: ProjectFileItem): ProjectFileItem[] {
   if (
+    file.uploadReused ||
     !isClassifiableDocumentKind(file.kind) ||
     file.classification?.confirmed_type ||
     queue.some((item) => item.id === file.id)

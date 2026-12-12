@@ -18,6 +18,18 @@ describe("content name requests", () => {
     expect(post).toHaveBeenCalledWith("/projects/p/datasets/d1/versions/v1/name-suggestion");
   });
 
+  it("reports an unavailable suggestion even on a successful retry response", async () => {
+    post.mockResolvedValue({ data: { data: { status: "unavailable" } } });
+    expect(await requestContentName("p", "paper", "retry2", undefined, { refresh: true })).toBe(false);
+  });
+
+  it("allows explicit retries after an earlier request", async () => {
+    post.mockResolvedValue({});
+    expect(await requestContentName("p", "paper", "retry1")).toBe(true);
+    expect(await requestContentName("p", "paper", "retry1", undefined, { refresh: true })).toBe(true);
+    expect(post).toHaveBeenLastCalledWith("/projects/p/papers/retry1/name-suggestion?refresh=true");
+  });
+
   it("keeps the original label when the endpoint is unavailable and does not retry automatically", async () => {
     post.mockRejectedValue(new Error("Not found"));
     expect(await requestContentName("p", "paper", "missing1")).toBe(false);

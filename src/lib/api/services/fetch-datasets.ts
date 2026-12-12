@@ -124,6 +124,7 @@ interface DatasetVersionFields {
   dataset_id: string;
   version_number: number;
   original_filename: string;
+  name_suggestion?: { status: string; name?: string | null } | null;
   size_bytes: number;
   sha256: string;
   row_count: number;

@@ -6,7 +6,7 @@ import Link from "next/link";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { ChartColumnBig, CircleSlash, CloudDownload, Eye, Search, SearchX, Trash2 } from "lucide-react";
+import { ChartColumnBig, CircleSlash, CloudDownload, Eye, RefreshCw, Search, SearchX, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -22,8 +22,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { markPackageFeatureUnavailable } from "@/hooks/use-dataset-packages";
 import { useExploreSourcesQuery } from "@/hooks/use-explore";
 import { useMembersQuery } from "@/hooks/use-members-query";
+import { isNamePending, usePendingNameRefresh } from "@/hooks/use-pending-name-refresh";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
+import { requestContentName } from "@/lib/api/services/content-name-suggestion";
 import {
   formatPackageError,
   getPackageFileCount,
@@ -137,6 +139,13 @@ export function DatasetLibrary({
   pending: boolean;
 }) {
   const queryClient = useQueryClient();
+  usePendingNameRefresh(
+    projectId,
+    datasets.flatMap((item) =>
+      item.latest_version && isNamePending(item.latest_version.name_suggestion) ? [item.latest_version.id] : [],
+    ),
+    projectKeys.datasetLists(projectId),
+  );
   const members = useMembersQuery(projectId);
   const access = useProjectAccess(projectId);
   const canReadDatasets = access.context?.permissions.can_read_raw_datasets !== false;
@@ -152,6 +161,7 @@ export function DatasetLibrary({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [downloading, setDownloading] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [naming, setNaming] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<DatasetItem[] | null>(null);
 
   const term = search.trim();
@@ -520,6 +530,32 @@ export function DatasetLibrary({
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center justify-end gap-0.5">
+                    {canWrite && canDelete(dataset) && version && !isPackageVersion(version) && (
+                      <RowAction
+                        label="Retry name suggestion"
+                        disabled={naming !== null}
+                        onClick={() => {
+                          setNaming(dataset.id);
+                          void requestContentName(projectId, "dataset", version.id, dataset.id, { refresh: true }).then(
+                            (ok) => {
+                              setNaming(null);
+                              if (!ok) {
+                                toast.error("Could not request a name suggestion.");
+                                return;
+                              }
+                              toast.success("Name suggestion requested");
+                              void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+                              setTimeout(
+                                () => void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) }),
+                                10000,
+                              );
+                            },
+                          );
+                        }}
+                      >
+                        {naming === dataset.id ? <Spinner /> : <RefreshCw />}
+                      </RowAction>
+                    )}
                     <RowAction
                       label="Open in Explore"
                       tooltip={exploreAction.disabledReason ?? "Open in Explore"}

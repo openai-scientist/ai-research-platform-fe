@@ -28,6 +28,7 @@ describe("document upload review queue", () => {
       ...file("confirmed", "pdf"),
       classification: parseDocumentClassification({ confirmed_type: "paper" }),
     });
+    queue = appendDocumentReview(queue, { ...file("existing", "pdf"), uploadReused: true });
     queue = appendDocumentReview(queue, first);
     queue = appendDocumentReview(queue, second);
     expect(queue.map((item) => item.id)).toEqual(["first", "second"]);
