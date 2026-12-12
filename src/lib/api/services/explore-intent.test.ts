@@ -27,4 +27,28 @@ describe("Explore intent", () => {
       }),
     );
   });
+
+  it.each([
+    ["answer", "ordinary_question", "papers"],
+    ["report", "explicit_report_request", "data"],
+    ["report_unavailable", "papers_report_unavailable", "papers"],
+  ] as const)("accepts %s without changing the requested scope", async (intent, reason, scope) => {
+    const request = vi
+      .spyOn(apiService, "request")
+      .mockResolvedValue(respond({} as InternalAxiosRequestConfig, success({ intent, reason })));
+    await expect(fetchExplore.classifyIntent("project", "original question", scope)).resolves.toEqual({
+      intent,
+      reason,
+    });
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ method: "POST", data: { question: "original question", scope } }),
+    );
+  });
+
+  it("rejects unknown intent instead of silently choosing an answer or report", async () => {
+    vi.spyOn(apiService, "request").mockResolvedValue(
+      respond({} as InternalAxiosRequestConfig, success({ intent: "unknown", reason: "unsupported" })),
+    );
+    await expect(fetchExplore.classifyIntent("project", "question", "data")).rejects.toThrow();
+  });
 });
