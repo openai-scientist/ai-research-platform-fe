@@ -691,7 +691,7 @@ function ReportProgressSummary({
 
 /**
  * Finished (or stopped-with-partial-charts) report presentation in the chat column:
- * - "Made 1 artifact" + thumbnail of the first chart (or "Stopped" badge when cancelled)
+ * - "Made 1 artifact" (or "Stopped" badge when cancelled)
  * - Report title and summary
  * - Clickable artifact card that opens the right panel's Report tab
  */
@@ -770,20 +770,6 @@ function ReportChatBlock({
           ) : null
         }
       />
-
-      {openable && summary.firstChartPlan && (
-        <button
-          type="button"
-          onClick={onOpenReport}
-          aria-label={`Preview report artifact: ${reportTitle}`}
-          className={cn(
-            "grid h-14 w-24 cursor-pointer place-items-center overflow-hidden rounded-lg bg-card px-2 py-1.5 text-primary shadow-2xs ring-1 ring-border transition-colors hover:ring-foreground/30",
-            FOCUS,
-          )}
-        >
-          <ChartThumb plan={summary.firstChartPlan} />
-        </button>
-      )}
 
       {openable && (
         <>

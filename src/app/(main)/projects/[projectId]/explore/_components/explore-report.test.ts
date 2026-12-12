@@ -461,6 +461,8 @@ describe("report & insight UI rendering", () => {
     expect(html).toContain("Bank Marketing EDA Dashboard");
     expect(html).toContain("2 charts · 1 table");
     expect(html).toContain("Opened");
+    expect(html).toContain("Open report Q");
+    expect(html).not.toContain("Preview report artifact:");
   });
 
   it("renders Report tab blocks in order with stored insights, Explain button, 422 quiet note, and formatted tables", () => {
