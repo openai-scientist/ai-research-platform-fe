@@ -3170,7 +3170,7 @@ export function ExploreStudio({
     <ToggleGroup
       type="single"
       size="sm"
-      spacing={0}
+      spacing={1}
       value={workspaceMode}
       onValueChange={(value) => {
         if (value === "data" || value === "papers") {
@@ -3178,28 +3178,22 @@ export function ExploreStudio({
         }
       }}
       aria-label="Explore mode"
-      className="h-7 rounded-lg bg-muted/65 p-0.5 ring-1 ring-border/60"
+      className="gap-1.5"
     >
       <ToggleGroupItem
         value="data"
         aria-label="Data mode"
-        className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11.5px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+        className="h-8 gap-1.5 rounded-full border border-border px-3 text-muted-foreground text-xs transition-colors duration-200 hover:bg-muted hover:text-foreground data-[state=on]:border-primary/20 data-[state=on]:bg-primary/10 data-[state=on]:text-primary motion-reduce:transition-none"
       >
-        <Table2
-          className={cn("size-3 shrink-0", workspaceMode === "data" && "text-teal-600 dark:text-teal-400")}
-          aria-hidden="true"
-        />
+        <Table2 aria-hidden="true" />
         <span>Data</span>
       </ToggleGroupItem>
       <ToggleGroupItem
         value="papers"
         aria-label="Papers mode"
-        className="h-6 gap-1 whitespace-nowrap rounded-md px-2 font-medium text-[11.5px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-2xs"
+        className="h-8 gap-1.5 rounded-full border border-border px-3 text-muted-foreground text-xs transition-colors duration-200 hover:bg-muted hover:text-foreground data-[state=on]:border-primary/20 data-[state=on]:bg-primary/10 data-[state=on]:text-primary motion-reduce:transition-none"
       >
-        <BookOpen
-          className={cn("size-3 shrink-0", workspaceMode === "papers" && "text-violet-600 dark:text-violet-400")}
-          aria-hidden="true"
-        />
+        <BookOpen aria-hidden="true" />
         <span>Papers</span>
       </ToggleGroupItem>
     </ToggleGroup>
