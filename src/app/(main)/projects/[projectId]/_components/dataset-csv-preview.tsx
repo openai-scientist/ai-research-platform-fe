@@ -181,23 +181,12 @@ export function DatasetCsvPreview({
         </div>
       )}
       {rows.length > 1 && (
-        <Tabs defaultValue="detail" className="min-w-0">
+        <Tabs defaultValue="rows" className="min-w-0">
           <TabsList variant="line">
-            <TabsTrigger value="detail">Detail</TabsTrigger>
-            <TabsTrigger value="compact">Compact</TabsTrigger>
+            <TabsTrigger value="rows">Rows</TabsTrigger>
             <TabsTrigger value="column">Column</TabsTrigger>
           </TabsList>
-          <TabsContent value="detail" className="min-w-0">
-            <div className="flex flex-wrap gap-x-5 gap-y-1 border-y bg-muted/25 px-3 py-3 text-muted-foreground text-xs">
-              <span>{version.row_count.toLocaleString("en-US")} rows</span>
-              <span>{preview?.columns.length ?? 0} columns</span>
-              <span>Preview of {preview?.rows.length ?? 0} rows</span>
-            </div>
-            <DatasetColumnProfile projectId={projectId} datasetId={datasetId} versionId={version.id} compact />
-
-            {previewTable}
-          </TabsContent>
-          <TabsContent value="compact" className="min-w-0">
+          <TabsContent value="rows" className="min-w-0">
             {previewTable}
           </TabsContent>
           <TabsContent value="column">
