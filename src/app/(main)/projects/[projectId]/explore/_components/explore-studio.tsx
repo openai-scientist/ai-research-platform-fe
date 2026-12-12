@@ -29,7 +29,6 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -3190,9 +3189,8 @@ export function ExploreStudio({
       <DropdownMenuContent
         align="start"
         side="top"
-        className="w-72 max-w-[calc(100vw-2rem)] motion-reduce:animate-none"
+        className="w-72 max-w-[calc(100vw-2rem)] rounded-xl p-1.5 duration-150 motion-reduce:animate-none"
       >
-        <DropdownMenuLabel>Explore mode</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={workspaceMode}
           onValueChange={(value) => {
@@ -3200,17 +3198,23 @@ export function ExploreStudio({
           }}
           aria-label="Explore mode"
         >
-          <DropdownMenuRadioItem value="data" className="items-start gap-2 py-2 pr-8 pl-2">
-            <Table2 className="mt-0.5" aria-hidden="true" />
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="font-medium">Data</span>
+          <DropdownMenuRadioItem
+            value="data"
+            className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
+          >
+            <Table2 className="text-muted-foreground" aria-hidden="true" />
+            <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
+              <span className="font-medium text-sm">Data</span>
               <span className="text-muted-foreground text-xs">Ask questions about selected datasets</span>
             </span>
           </DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="papers" className="items-start gap-2 py-2 pr-8 pl-2">
-            <BookOpen className="mt-0.5" aria-hidden="true" />
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span className="font-medium">Papers</span>
+          <DropdownMenuRadioItem
+            value="papers"
+            className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
+          >
+            <BookOpen className="text-muted-foreground" aria-hidden="true" />
+            <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
+              <span className="font-medium text-sm">Papers</span>
               <span className="text-muted-foreground text-xs">Ask questions about selected papers</span>
             </span>
           </DropdownMenuRadioItem>
