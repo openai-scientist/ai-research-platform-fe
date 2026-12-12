@@ -685,10 +685,7 @@ export function ExploreHistoryPanel({
     <TooltipProvider>
       <div ref={panelRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {sessions.length > 0 && (
-          <div
-            data-history-toolbar="true"
-            className="flex shrink-0 items-center gap-1.5 border-border/65 border-b bg-card px-2.5 py-2 dark:border-border/50"
-          >
+          <div data-history-toolbar="true" className="flex shrink-0 items-center gap-2 px-3.5 pt-2 pb-3">
             <div className="flex h-7.5 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-border/80 bg-muted/35 px-2 transition-[background-color,border-color,box-shadow] focus-within:border-foreground/30 focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/20 dark:border-border/70 dark:bg-muted/25 dark:focus-within:border-foreground/25 dark:focus-within:bg-background/90">
               <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
               <input

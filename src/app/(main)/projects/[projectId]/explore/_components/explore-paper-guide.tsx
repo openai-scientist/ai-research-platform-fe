@@ -279,7 +279,7 @@ export function ExplorePaperGuide({
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden overscroll-contain p-4"
     >
       {/* Header */}
-      <div className="flex flex-col gap-2.5 border-border/70 border-b pb-3.5">
+      <div className="flex flex-col gap-2.5 pb-1">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <h3 className="font-semibold text-base text-foreground leading-snug tracking-tight">{displayTitle}</h3>

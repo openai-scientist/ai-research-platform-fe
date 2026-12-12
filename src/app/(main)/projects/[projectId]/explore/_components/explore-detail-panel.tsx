@@ -238,7 +238,7 @@ function SessionDataTableView({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-card px-3.5 py-2.5 ring-1 ring-border">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Table2 className="size-4 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
           {packageName && (
@@ -822,14 +822,16 @@ export function ExploreDetailPanel({
       onValueChange={(value) => onTabChange(value as ExplorePanelTab)}
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden bg-card"
     >
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-border/80 border-b bg-card px-3 sm:px-3.5 dark:border-border/50">
+      <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 bg-card px-3 py-1.5 sm:px-3.5">
         <TabsList
-          variant="line"
           data-workspace-mode={workspaceMode}
-          className="h-full min-w-0 flex-1 justify-start gap-0.5 overflow-x-auto p-0 [scrollbar-width:none] sm:gap-1 [&::-webkit-scrollbar]:hidden"
+          className="h-9 min-w-0 flex-1 justify-start gap-1 overflow-x-auto bg-transparent p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {visibleTabSet.has("data") && (
-            <TabsTrigger value="data" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+            <TabsTrigger
+              value="data"
+              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
+            >
               <Table2
                 data-icon="inline-start"
                 className={activeTab === "data" ? "text-teal-600 dark:text-teal-400" : undefined}
@@ -838,7 +840,10 @@ export function ExploreDetailPanel({
             </TabsTrigger>
           )}
           {visibleTabSet.has("result") && (
-            <TabsTrigger value="result" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+            <TabsTrigger
+              value="result"
+              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
+            >
               <BarChart3
                 data-icon="inline-start"
                 className={activeTab === "result" ? "text-sky-600 dark:text-sky-400" : undefined}
@@ -847,7 +852,10 @@ export function ExploreDetailPanel({
             </TabsTrigger>
           )}
           {visibleTabSet.has("report") && (
-            <TabsTrigger value="report" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+            <TabsTrigger
+              value="report"
+              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
+            >
               <FileText
                 data-icon="inline-start"
                 className={activeTab === "report" ? "text-indigo-600 dark:text-indigo-400" : undefined}
@@ -856,7 +864,10 @@ export function ExploreDetailPanel({
             </TabsTrigger>
           )}
           {visibleTabSet.has("paper") && (
-            <TabsTrigger value="paper" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+            <TabsTrigger
+              value="paper"
+              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
+            >
               <BookOpen
                 data-icon="inline-start"
                 className={activeTab === "paper" ? "text-violet-600 dark:text-violet-400" : undefined}
@@ -865,7 +876,10 @@ export function ExploreDetailPanel({
             </TabsTrigger>
           )}
           {visibleTabSet.has("sources") && (
-            <TabsTrigger value="sources" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+            <TabsTrigger
+              value="sources"
+              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
+            >
               <Database data-icon="inline-start" />
               <span>Sources</span>
               {totalLoadedSourcesCount > 0 && (
@@ -876,7 +890,10 @@ export function ExploreDetailPanel({
             </TabsTrigger>
           )}
           {visibleTabSet.has("history") && (
-            <TabsTrigger value="history" className="h-full shrink-0 whitespace-nowrap px-2 text-xs sm:px-2.5">
+            <TabsTrigger
+              value="history"
+              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
+            >
               <History data-icon="inline-start" />
               History
             </TabsTrigger>
@@ -970,7 +987,7 @@ export function ExploreDetailPanel({
         <TabsContent value="paper" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {paperTarget ? (
             <>
-              <div className="flex shrink-0 items-center justify-between gap-2 border-border/55 border-b bg-background/65 px-3.5 py-2">
+              <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-2">
                 <ToggleGroup
                   type="single"
                   size="sm"

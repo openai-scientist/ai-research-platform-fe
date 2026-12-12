@@ -313,7 +313,7 @@ function ExplorePdfViewerClientInner({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {/* Compact toolbar: file title + page nav + zoom controls */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-background px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-background px-4 py-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 truncate font-medium text-foreground text-xs" title={target.title}>
