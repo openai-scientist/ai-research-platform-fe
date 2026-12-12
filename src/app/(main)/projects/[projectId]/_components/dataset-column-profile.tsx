@@ -77,9 +77,19 @@ export function DatasetColumnProfile({
   );
   useDatasetAccessRefresh(projectId, query.error);
   if (!access.context?.permissions.can_read_raw_datasets) return null;
-  if (query.isPending) return <Skeleton className="h-32 w-full" />;
+  if (query.isPending)
+    return (
+      <div role="status" className="flex flex-col gap-2">
+        <span className="text-muted-foreground text-xs">Loading column profile…</span>
+        <Skeleton className="h-32 w-full" />
+      </div>
+    );
   if (!query.data)
-    return <p className="text-muted-foreground text-sm">Column profiles are unavailable for this file.</p>;
+    return (
+      <p className="text-muted-foreground text-sm">
+        Column profiles are unavailable for this file under the current server and access settings.
+      </p>
+    );
   return (
     <section aria-label="Column profiles" className="flex flex-col gap-3">
       <p className="text-muted-foreground text-xs">
