@@ -16,6 +16,7 @@ import {
   type ProjectFileKind,
 } from "@/lib/api/services/fetch-project-files";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
+import { displayFilename } from "@/lib/display-filename";
 import { getInitials } from "@/lib/utils";
 
 import { formatPaperProgress } from "../explore/_components/explore-papers";
@@ -157,13 +158,8 @@ export function ProjectFilesView({
                       title={file.filename}
                       onClick={(event) => onPreview(file, event.currentTarget)}
                     >
-                      {file.filename}
+                      {displayFilename(file.filename)}
                     </button>
-                    <p className="truncate text-muted-foreground text-xs" title={uploaderTitle}>
-                      <span>{name ?? "Unknown member"}</span>
-                      <span aria-hidden="true"> · </span>
-                      <time dateTime={file.created_at}>{formattedDate}</time>
-                    </p>
                   </div>
                   <div className="-mr-1 shrink-0">
                     <ProjectFileActions
@@ -180,29 +176,36 @@ export function ProjectFilesView({
                     />
                   </div>
                 </div>
-                {classifiable && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <DocumentClassificationPopover
-                      projectId={projectId}
-                      fileId={file.id}
-                      filename={file.filename}
-                      classification={file.classification}
-                      canWrite={canWrite}
-                      papersEnabled={papersEnabled}
-                      align="start"
-                    />
-                    {onOpenProfile && (
-                      <DocumentPaperStatusButton
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <p className="min-w-0 flex-1 truncate text-muted-foreground text-xs" title={uploaderTitle}>
+                    <span>{name ?? "Unknown member"}</span>
+                    <span aria-hidden="true"> · </span>
+                    <time dateTime={file.created_at}>{formattedDate}</time>
+                  </p>
+                  {classifiable && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <DocumentClassificationPopover
+                        projectId={projectId}
+                        fileId={file.id}
                         filename={file.filename}
-                        confirmedType={file.classification?.confirmed_type}
-                        paper={paper}
+                        classification={file.classification}
+                        canWrite={canWrite}
                         papersEnabled={papersEnabled}
-                        papersLoading={papersLoading}
-                        onOpenProfile={(trigger) => onOpenProfile(file, trigger)}
+                        align="start"
                       />
-                    )}
-                  </div>
-                )}
+                      {onOpenProfile && (
+                        <DocumentPaperStatusButton
+                          filename={file.filename}
+                          confirmedType={file.classification?.confirmed_type}
+                          paper={paper}
+                          papersEnabled={papersEnabled}
+                          papersLoading={papersLoading}
+                          onOpenProfile={(trigger) => onOpenProfile(file, trigger)}
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </article>
           );
@@ -258,7 +261,7 @@ export function ProjectFilesView({
                         aria-label={`Preview ${file.filename}`}
                         onClick={(event) => onPreview(file, event.currentTarget)}
                       >
-                        {file.filename}
+                        {displayFilename(file.filename)}
                       </button>
                       <span className="truncate text-muted-foreground text-xs md:hidden">
                         {fileType.label} · {formatFileSize(file.size_bytes)}

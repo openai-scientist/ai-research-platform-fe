@@ -16,6 +16,7 @@ import { usePaperProfileQuery, useUpdatePaperProfileMutation } from "@/hooks/use
 import { useDownloadProjectFileMutation } from "@/hooks/use-project-files-query";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import { isClassifiableDocumentKind, type ProjectFileItem } from "@/lib/api/services/fetch-project-files";
+import { displayFilename } from "@/lib/display-filename";
 
 import { ExplorePaperGuide } from "../explore/_components/explore-paper-guide";
 import { DocumentClassificationPopover } from "./document-classification-control";
@@ -220,7 +221,7 @@ export default function ProjectFilePreview({
         </Button>
         <DialogHeader className="min-w-0 shrink-0 pr-16">
           <DialogTitle className="truncate" title={file.filename}>
-            {file.filename}
+            {displayFilename(file.filename)}
           </DialogTitle>
           <DialogDescription>{previewDescription}</DialogDescription>
         </DialogHeader>

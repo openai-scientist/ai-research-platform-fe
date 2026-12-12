@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { displayFilename } from "@/lib/display-filename";
 
 import { formatSize } from "./dataset-format";
 
@@ -234,7 +235,7 @@ export function FileUploadQueue({
               <QueueFileIcon kind={kind} />
               <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <span className="max-w-full truncate font-medium text-foreground text-[13px]" title={item.name}>
-                  {item.name}
+                  {displayFilename(item.name)}
                 </span>
                 <span className="shrink-0 text-muted-foreground text-xs tabular-nums">({formatSize(item.size)})</span>
               </div>

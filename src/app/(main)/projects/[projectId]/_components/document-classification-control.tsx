@@ -27,6 +27,7 @@ import {
   isClassificationInProgress,
   type ProjectFileItem,
 } from "@/lib/api/services/fetch-project-files";
+import { displayFilename } from "@/lib/display-filename";
 
 export interface DocumentUploadToastCopy {
   title: string;
@@ -393,7 +394,7 @@ function DocumentClassificationDialogBody({
           {query.isFetching && !query.data && <Spinner className="size-3.5 text-muted-foreground" aria-hidden="true" />}
         </DialogTitle>
         <DialogDescription className="truncate" title={filename}>
-          {filename}
+          {displayFilename(filename)}
         </DialogDescription>
       </DialogHeader>
 
@@ -608,6 +609,9 @@ export function DocumentClassificationDialog({
   papersEnabled = true,
   badgeClassName,
   triggerLabel,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
 }: {
   projectId: string;
   fileId: string;
@@ -619,30 +623,40 @@ export function DocumentClassificationDialog({
   badgeClassName?: string;
   /** Optional pill button label (e.g. `"Review"`) rendered in place of the default classification badge. */
   triggerLabel?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = controlledOpen ?? localOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setLocalOpen(next);
+    onOpenChange?.(next);
+  };
   const [override, setOverride] = useState<DocumentClassification | null>(null);
   const displayClassification = override ?? initialClassification ?? null;
   const meta = getDocumentClassificationMeta(displayClassification);
 
   return (
     <>
-      <button
-        type="button"
-        onClick={(event) => {
-          event.stopPropagation();
-          setOpen(true);
-        }}
-        aria-label={`Review document type for ${filename}: ${meta.badgeLabel}`}
-        className={cn(
-          triggerLabel
-            ? "inline-flex h-7 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full border border-border/85 bg-background px-3 font-medium text-foreground text-xs outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60"
-            : "inline-flex shrink-0 cursor-pointer items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-          badgeClassName,
-        )}
-      >
-        {triggerLabel ? triggerLabel : <DocumentClassificationBadge classification={displayClassification} />}
-      </button>
+      {!hideTrigger && (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            setOpen(true);
+          }}
+          aria-label={`Review document type for ${filename}: ${meta.badgeLabel}`}
+          className={cn(
+            triggerLabel
+              ? "inline-flex h-7 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full border border-border/85 bg-background px-3 font-medium text-foreground text-xs outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/60"
+              : "inline-flex shrink-0 cursor-pointer items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+            badgeClassName,
+          )}
+        >
+          {triggerLabel ? triggerLabel : <DocumentClassificationBadge classification={displayClassification} />}
+        </button>
+      )}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg" onClick={(event) => event.stopPropagation()}>
           {open && (
@@ -724,7 +738,7 @@ export function DocumentClassificationRow({
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="min-w-0 truncate font-medium text-[13px] text-foreground leading-tight" title={filename}>
-              {filename}
+              {displayFilename(filename)}
             </span>
             <span
               className={cn(
@@ -768,7 +782,7 @@ export function DocumentClassificationRow({
           className="min-w-0 flex-1 truncate font-medium text-[13px] text-foreground leading-tight"
           title={filename}
         >
-          {filename}
+          {displayFilename(filename)}
         </span>
         <DocumentClassificationPopover
           projectId={projectId}

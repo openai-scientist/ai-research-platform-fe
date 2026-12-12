@@ -61,6 +61,7 @@ import {
   type DatasetVersionItem,
   fetchDatasets,
 } from "@/lib/api/services/fetch-datasets";
+import { displayDatasetName } from "@/lib/display-filename";
 import { ProjectRole } from "@/types/enums";
 
 import { resolveDatasetExploreAction, resolveVersionExploreAction } from "../explore/_components/explore-url";
@@ -334,7 +335,9 @@ export function DatasetDetails({
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-3">
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
                 <DatasetSourceIcon dataset={dataset} version={shown} large />
-                <h1 className="min-w-0 break-words font-heading font-semibold text-xl">{dataset.name}</h1>
+                <h1 className="min-w-0 break-words font-heading font-semibold text-xl" title={dataset.name}>
+                  {displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
+                </h1>
                 {shownIsPackage && <PackageBadge count={shownFileCount} />}
               </div>
               <div className="flex max-w-full flex-wrap items-center gap-2">

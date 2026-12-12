@@ -30,6 +30,7 @@ import {
   type ResourcePreviewData,
 } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { displayFilename } from "@/lib/display-filename";
 import { ApiError } from "@/types/api";
 
 import { DatasetColumnProfile } from "./dataset-column-profile";
@@ -218,7 +219,7 @@ function PackageResourcePreviewGrid({
           <EmptyMedia variant="icon">
             <FileText />
           </EmptyMedia>
-          <EmptyTitle>{resource.original_filename ?? resource.name}</EmptyTitle>
+          <EmptyTitle>{displayFilename(resource.original_filename ?? resource.name)}</EmptyTitle>
           <EmptyDescription>
             {resource.format.toUpperCase()} file · {formatSize(resource.bytes)}. Kept inside the Data Package as an
             aside file; export the package to view its contents.
@@ -443,7 +444,9 @@ export function DatasetPackageView({
       <Card size="sm">
         <CardHeader>
           <CardTitle className="min-w-0 break-words">
-            {activeResource?.original_filename ?? activeResource?.name ?? "Tables & files"}{" "}
+            {activeResource
+              ? displayFilename(activeResource.original_filename ?? activeResource.name)
+              : "Tables & files"}{" "}
             {activeResource && (
               <span className="font-normal text-muted-foreground">({formatSize(activeResource.bytes)})</span>
             )}
@@ -499,7 +502,9 @@ export function DatasetPackageView({
                       ) : (
                         <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                       )}
-                      <span className="max-w-44 truncate">{resource.name}</span>
+                      <span className="max-w-44 truncate" title={resource.original_filename ?? resource.name}>
+                        {displayFilename(resource.original_filename ?? resource.name)}
+                      </span>
                       {hasExplicitCombination && (
                         <span className="rounded bg-muted px-1 py-px text-[10px] text-muted-foreground capitalize">
                           {resource.role}

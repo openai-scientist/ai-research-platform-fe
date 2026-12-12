@@ -23,7 +23,11 @@ type QueuedDocumentUpload = {
   errorMessage?: string;
 };
 
-export function useProjectFileUpload(projectId: string, canUpload: boolean) {
+export function useProjectFileUpload(
+  projectId: string,
+  canUpload: boolean,
+  onUploaded?: (file: ProjectFileItem) => void,
+) {
   const queryClient = useQueryClient();
   const [isDragging, setIsDragging] = useState(false);
   const [uploads, setUploads] = useState<QueuedDocumentUpload[]>([]);
@@ -85,6 +89,7 @@ export function useProjectFileUpload(projectId: string, canUpload: boolean) {
         );
         if (res.data) {
           batchUploadedRef.current = [...batchUploadedRef.current, res.data];
+          onUploaded?.(res.data);
         }
         patch(next.id, { status: "done", progress: 100 });
         await queryClient.invalidateQueries({ queryKey: projectKeys.fileLists(projectId) });
@@ -121,7 +126,7 @@ export function useProjectFileUpload(projectId: string, canUpload: boolean) {
         setUploads((list) => [...list]);
       }
     })();
-  }, [patch, projectId, queryClient, rateLimited, uploads]);
+  }, [onUploaded, patch, projectId, queryClient, rateLimited, uploads]);
 
   const uploadFiles = useCallback(
     async (files: readonly File[]) => {

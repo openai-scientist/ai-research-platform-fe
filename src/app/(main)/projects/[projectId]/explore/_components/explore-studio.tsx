@@ -92,6 +92,7 @@ import { ApiError } from "@/types/api";
 import { DatasetConnectionImport } from "../../_components/dataset-connection-import";
 import { datasetNameFor } from "../../_components/dataset-upload";
 import { formatDocumentUploadToast } from "../../_components/document-classification-control";
+import { useDocumentReviewQueue } from "../../_components/use-document-review-queue";
 import { useWindowFileDrop } from "../../_components/use-window-file-drop";
 import { affectTheme } from "../../workspaces/_components/data-studio/affect-theme";
 import {
@@ -428,6 +429,7 @@ export function ExploreStudio({
   const [preferredScope, setPreferredScope] = useState<ExploreAskScope>("auto");
   const [busyPaperId, setBusyPaperId] = useState<string | null>(null);
   const [uploadingPaper, setUploadingPaper] = useState(false);
+  const documentReviews = useDocumentReviewQueue(projectId, canAsk, papersEnabled);
   const [savingPaperProfile, setSavingPaperProfile] = useState(false);
   const [confirmingCitationKeys, setConfirmingCitationKeys] = useState<Set<string>>(() => new Set());
 
@@ -1708,6 +1710,7 @@ export function ExploreStudio({
           try {
             const uploaded = (await fetchProjectFiles.upload(projectId, file)).data;
             uploadedItems.push(uploaded);
+            documentReviews.enqueue(uploaded);
           } catch (error) {
             toast.error(error instanceof Error && error.message ? error.message : "Could not upload document.", {
               description: file.name,
@@ -1726,7 +1729,7 @@ export function ExploreStudio({
         setUploadingPaper(false);
       }
     },
-    [canAsk, papersEnabled, projectId, queryClient],
+    [canAsk, documentReviews.enqueue, papersEnabled, projectId, queryClient],
   );
 
   const handleConfirmDocumentClassification = useCallback(
@@ -3208,6 +3211,7 @@ export function ExploreStudio({
       style={affectTheme}
       className="relative -m-4 flex h-[calc(100dvh-3rem)] min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6"
     >
+      {documentReviews.dialog}
       <Dialog
         open={Boolean(intentPrompt)}
         onOpenChange={(open) => {

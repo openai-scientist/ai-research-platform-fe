@@ -33,6 +33,7 @@ import {
 } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
+import { displayDatasetName } from "@/lib/display-filename";
 import { getInitials } from "@/lib/utils";
 import { ApiError } from "@/types/api";
 
@@ -452,7 +453,7 @@ export function DatasetLibrary({
                           className="truncate font-medium underline-offset-4 hover:underline"
                           title={dataset.name}
                         >
-                          {dataset.name}
+                          {displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
                         </Link>
                         {version && isPackageVersion(version) && <PackageBadge count={getPackageFileCount(version)} />}
                       </div>

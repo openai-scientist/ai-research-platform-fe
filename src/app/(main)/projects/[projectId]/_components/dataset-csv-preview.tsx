@@ -24,6 +24,7 @@ import { useDatasetAccessRefresh, useProjectAccess } from "@/hooks/use-project-a
 import { projectKeys } from "@/lib/api/query-keys";
 import { isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { displayFilename } from "@/lib/display-filename";
 
 import { DatasetColumnProfile } from "./dataset-column-profile";
 import { ListState } from "./workspace-ui";
@@ -215,7 +216,9 @@ export function DatasetCsvPreview({
       )}
       <DialogContent className="flex max-h-[85dvh] min-w-0 flex-col gap-4 overflow-hidden sm:max-w-5xl">
         <DialogHeader className="shrink-0 pr-8">
-          <DialogTitle className="break-words">{version.original_filename}</DialogTitle>
+          <DialogTitle className="break-words" title={version.original_filename}>
+            {displayFilename(version.original_filename)}
+          </DialogTitle>
           <DialogDescription>
             Version {version.version_number} · {version.row_count.toLocaleString()} rows · {version.column_names.length}{" "}
             columns

@@ -30,6 +30,7 @@ import {
   type PackageVersionDetailResponse,
 } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
+import { displayFilename } from "@/lib/display-filename";
 
 import { resolveVersionExploreAction } from "../explore/_components/explore-url";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
@@ -60,7 +61,7 @@ function source(version: DatasetVersionItem) {
   const origin = version.source_type === "connection" ? version.source : null;
   return origin
     ? `Read from ${origin.connection_name} (${CONNECTION_PROVIDERS[origin.connection_kind].label})`
-    : `Uploaded ${version.original_filename}`;
+    : `Uploaded ${displayFilename(version.original_filename)}`;
 }
 
 /** Every saved version, newest first. Picking one shows it in the page's preview. */

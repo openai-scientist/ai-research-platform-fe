@@ -2,8 +2,6 @@
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
-import dynamic from "next/dynamic";
-
 import { cn } from "cn";
 import { FileText, FileUp, Grid2X2, List, Search, SearchX, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -21,11 +19,11 @@ import { fetchProjectFiles, type ProjectFileItem, type ProjectFileKind } from "@
 
 import { hasInProgressPapers, isPapersFeatureEnabled } from "../explore/_components/explore-papers";
 import { FileUploadQueue } from "./file-upload-queue";
+import ProjectFilePreview from "./project-file-preview";
 import { ProjectFilesView } from "./project-files-view";
+import { useDocumentReviewQueue } from "./use-document-review-queue";
 import { PROJECT_FILE_ACCEPT, useProjectFileUpload } from "./use-project-file-upload";
 import type { WorkspaceProps } from "./workspace-ui";
-
-const ProjectFilePreview = dynamic(() => import("./project-file-preview"));
 
 // What a page spends height on besides its rows: the search bar above and the page bar below (plus the table
 // header in the list). The grid is 1, 2 or 4 cards wide, like its `sm:grid-cols-2 xl:grid-cols-4`.
@@ -48,13 +46,14 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
   const sectionRef = useRef<HTMLElement>(null);
   const [filters, setFilters] = useState({ q: "", kind: "all" as "all" | ProjectFileKind });
   const fileInput = useRef<HTMLInputElement>(null);
-  const upload = useProjectFileUpload(project.id, canWrite);
   const papersQuery = useProjectPapersQuery(project.id);
   const reindexPaper = useReindexPaperMutation(project.id);
   const papersEnabled = isPapersFeatureEnabled({
     papersEnabled: papersQuery.data?.enabled,
     papersQueryError: papersQuery.error,
   });
+  const reviewQueue = useDocumentReviewQueue(project.id, canWrite, papersEnabled);
+  const upload = useProjectFileUpload(project.id, canWrite, reviewQueue.enqueue);
   const papers = papersQuery.data?.items ?? [];
   const papersByFileId = useMemo(() => new Map(papers.map((item) => [item.project_file_id, item])), [papers]);
 
@@ -118,6 +117,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
       className="relative flex min-h-96 min-w-0 flex-col gap-6 outline-none focus-visible:ring-2 focus-visible:ring-ring"
       aria-label="Project documents"
     >
+      {reviewQueue.dialog}
       {header && <div className="flex min-w-0 flex-wrap items-start justify-between gap-4">{header}</div>}
       {canWrite && (
         <div className="overflow-hidden rounded-xl border bg-card">

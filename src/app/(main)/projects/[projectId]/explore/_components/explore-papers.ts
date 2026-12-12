@@ -14,6 +14,7 @@ import {
   type PaperSourceSnapshotEntry,
 } from "@/lib/api/services/fetch-papers";
 import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
+import { displayFilename } from "@/lib/display-filename";
 import { ApiError } from "@/types/api";
 
 export const PAPER_AI_NOTICE = "Indexed documents are processed by third-party AI services.";
@@ -356,14 +357,18 @@ export function getPaperDisplayTitle(
   paper: Pick<PaperIndexItem, "title" | "filename" | "project_file_id" | "profile_preview"> | null | undefined,
 ): string {
   if (!paper) return "Untitled document";
-  return paper.title?.trim() || paper.profile_preview?.title?.trim() || paper.filename?.trim() || paper.project_file_id;
+  const title = paper.title?.trim() || paper.profile_preview?.title?.trim();
+  if (title && title !== paper.filename?.trim()) return title;
+  return paper.filename?.trim() ? displayFilename(paper.filename.trim()) : title || paper.project_file_id;
 }
 
 export function getCitationDisplayTitle(
   citation: Pick<PaperCitation, "title" | "paper" | "filename" | "project_file_id">,
   papersByFileId?: ReadonlyMap<string, PaperIndexItem>,
 ): string {
-  const direct = citation.title?.trim() || citation.paper?.trim() || citation.filename?.trim();
+  const direct = citation.title?.trim() || citation.paper?.trim();
+  if (direct && direct !== citation.filename?.trim()) return direct;
+  if (citation.filename?.trim()) return displayFilename(citation.filename.trim());
   if (direct) return direct;
   const matched = papersByFileId?.get(citation.project_file_id);
   if (matched) return getPaperDisplayTitle(matched);
