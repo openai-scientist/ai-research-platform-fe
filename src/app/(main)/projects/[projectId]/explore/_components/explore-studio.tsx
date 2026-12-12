@@ -3654,8 +3654,7 @@ export function ExploreStudio({
               ingestJobs={ingestJobs}
               recentSessions={sessionList.slice(0, 3)}
               sourcesByVersion={sourcesByVersion}
-              starterQuestions={starterQuestions}
-              starterPrompts={starterPrompts}
+              starterPrompts={sessionSuggestions.length === 0 ? starterPrompts : []}
               canAsk={canAsk}
               askDisabled={busy || isRunning || Boolean(loadedComposerReason)}
               busyVersionId={busyVersionId}
