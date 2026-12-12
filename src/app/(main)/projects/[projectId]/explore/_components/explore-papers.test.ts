@@ -118,9 +118,9 @@ describe("explore-papers scope inference and availability", () => {
       ),
     );
     expect(html).toContain("Preparing your paper answer");
-    expect(html).toContain('data-paper-waiting="true"');
-    expect(html).toContain("motion-safe:animate-pulse");
-    expect(html).not.toContain("paper-reading-highlight");
+    expect(html).toContain('data-paper-phase="waiting"');
+    expect(html).toContain('role="status"');
+    expect(html.match(/<time\b/g)).toHaveLength(1);
     expect(html).not.toContain("ds-working");
     expect(html).not.toContain("Searching selected papers");
   });
@@ -712,12 +712,15 @@ describe("not_found rendering and Papers tab visibility", () => {
     expect(enabledHtml).toContain("Select all");
     expect(enabledHtml).toContain('aria-label="Upload document to Documents"');
     expect(enabledHtml).toContain(PAPER_AI_NOTICE);
-    expect(enabledHtml).toContain("NLP · Transformer, self-attention");
+    expect(enabledHtml).toContain("Attention Is All You Need");
+    expect(enabledHtml).toContain("attention.pdf");
+    expect(enabledHtml.indexOf("Attention Is All You Need")).toBeLessThan(enabledHtml.indexOf("attention.pdf"));
     expect(enabledHtml).toContain("Parsing 62%");
     expect(enabledHtml).toContain("Queued");
     expect(enabledHtml).toContain("Embedding");
     expect(enabledHtml).toContain("Profile pending");
-    expect(enabledHtml).toContain("Profile unavailable: Timeout generating profile");
+    expect(enabledHtml).toContain("Profile unavailable");
+    expect(enabledHtml).toContain("Timeout generating profile");
     expect(enabledHtml).toContain("Encrypted PDF");
     expect(enabledHtml).toContain("Retry");
   });
@@ -1114,7 +1117,7 @@ describe("not_found rendering and Papers tab visibility", () => {
     );
     expect(dialogTriggerComposerHtml).toContain("Choose sources");
     expect(dialogTriggerComposerHtml).not.toContain(">Choose sources</span>");
-    expect(dialogTriggerComposerHtml).toContain('aria-haspopup="dialog"');
+    expect(dialogTriggerComposerHtml).toContain('aria-expanded="false"');
     expect(dialogTriggerComposerHtml).toContain('data-composer-sources-trigger="true"');
 
     // Integrated interactive source chips inside composer: eliminates redundant bottom count button

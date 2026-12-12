@@ -117,6 +117,7 @@ export function ProgressStepIcon({ type, className }: { type: ExploreReportProgr
       return <Code2 className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
     case "chart":
       return <BarChart3 className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;
+    case "verify":
     case "synthesize":
     case "summary":
       return <ListChecks className={cn("size-3.5 shrink-0", className)} aria-hidden="true" />;

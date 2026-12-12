@@ -160,6 +160,7 @@ export type ExploreExplanationStatus = "pending" | "ready" | "failed";
 export type ExploreReportProgressType =
   | "route"
   | "retrieve"
+  | "verify"
   | "synthesize"
   | "code"
   | "explore"
@@ -232,7 +233,7 @@ export interface ExploreProgressSource {
 export const exploreReportProgressSchema = z.object({
   at: z.string().optional().default(""),
   type: z
-    .enum(["route", "retrieve", "synthesize", "code", "explore", "chart", "summary", "report", "error"])
+    .enum(["route", "retrieve", "verify", "synthesize", "code", "explore", "chart", "summary", "report", "error"])
     .or(z.string())
     .optional()
     .default("explore"),

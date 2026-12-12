@@ -3,7 +3,6 @@
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
@@ -136,6 +135,7 @@ import {
   resolveIngestSessionCapacity,
   transitionIngestJob,
 } from "./explore-ingest";
+import { useExploreModeConfirmation } from "./explore-mode-confirmation";
 import {
   buildExploreStarterPrompts,
   buildExploreStarterQuestions,
@@ -219,7 +219,7 @@ import {
   shouldContinueTitlePoll,
   shouldStartInitialAutoTitlePoll,
 } from "./explore-session-history";
-import { ExploreSourcesDialog, ExploreSourcesPopover } from "./explore-sources-dialog";
+import { ExploreSourcesDialog } from "./explore-sources-dialog";
 import { cancelAskWithFallback, generateAskRequestId, isAskCancelledError } from "./explore-timer";
 import { stripExploreBootstrapQuery } from "./explore-url";
 import { matchesClarificationSources } from "./explore-verification";
@@ -318,6 +318,8 @@ export function ExploreStudio({
   const canAsk = canWrite && canReadDatasets;
   const isBelowMd = useIsBelowMd();
   const [sourcesDialogOpen, setSourcesDialogOpen] = useState(false);
+  const [composerDraft, setComposerDraft] = useState("");
+  const composerDraftRevisionRef = useRef(0);
 
   const sourcesQuery = useExploreSourcesQuery(projectId, canReadDatasets);
   const sessionsQuery = useExploreSessionsQuery(projectId, canReadDatasets);
@@ -459,6 +461,13 @@ export function ExploreStudio({
       }),
     [explicitMode, hasLoadedData, hasLoadedPapers, papersEnabled],
   );
+
+  const {
+    confirmMode: confirmSourceMode,
+    dialog: sourceModeDialog,
+    confirmationOpen,
+    cancelConfirmation,
+  } = useExploreModeConfirmation(workspaceMode, hasLoadedData, hasLoadedPapers);
 
   const effectiveScope = useMemo(
     () =>
@@ -1513,7 +1522,7 @@ export function ExploreStudio({
       openDataKey?: string;
     },
   ) => {
-    if (!canAsk) return;
+    if (!canAsk) return false;
     setAskError(null);
     setBusy(true);
     setBusyVersionId(options.versionId);
@@ -1522,7 +1531,7 @@ export function ExploreStudio({
         if (nextVersionIds.length === 0) {
           setDraftVersionIds([]);
           setDraftDatasetResources(EMPTY_DATASET_RESOURCES);
-          return;
+          return true;
         }
         const created = (
           await fetchExplore.createSession(projectId, {
@@ -1550,7 +1559,7 @@ export function ExploreStudio({
           setPanel((current) => openDataPanel(current, options.openDataKey));
         }
         void queryClient.invalidateQueries({ queryKey: exploreKeys.sessionData(projectId, created.id) });
-        return;
+        return true;
       }
 
       const updated = (
@@ -1582,6 +1591,7 @@ export function ExploreStudio({
         setPanel((current) => openDataPanel(current, options.openDataKey));
       }
       void queryClient.invalidateQueries({ queryKey: exploreKeys.sessionData(projectId, activeSessionId) });
+      return true;
     } catch (error) {
       setAskError(
         describeStudioError(error, {
@@ -1590,6 +1600,7 @@ export function ExploreStudio({
           datasetId: errorDatasetId,
         }),
       );
+      return false;
     } finally {
       setBusy(false);
       setBusyVersionId(null);
@@ -1612,9 +1623,8 @@ export function ExploreStudio({
       soleResource ? { [source.version_id]: [soleResource] } : undefined,
     );
     const sendResources = shouldSendDatasetResources(activeDatasetResources, nextResources);
-    setExplicitMode("data");
-    setPreferredScope("data");
-    await updateSessionVersionIds(nextIds, {
+    if (!(await confirmSourceMode("data"))) return false;
+    const succeeded = await updateSessionVersionIds(nextIds, {
       versionId: source.version_id,
       ...(sendResources ? { datasetResources: nextResources } : {}),
       confirmation: soleResource
@@ -1622,6 +1632,11 @@ export function ExploreStudio({
         : formatLoadedConfirmation(source),
       openDataKey: soleResource ? `${source.version_id}::${soleResource}` : source.version_id,
     });
+    if (succeeded) {
+      setExplicitMode("data");
+      setPreferredScope("data");
+    }
+    return Boolean(succeeded);
   };
 
   const handleSelectDatasetResource = async (source: ExploreSource, resourceName: string) => {
@@ -1636,14 +1651,17 @@ export function ExploreStudio({
       [source.version_id]: [resourceName],
     });
 
-    setExplicitMode("data");
-    setPreferredScope("data");
-    await updateSessionVersionIds(nextIds, {
+    if (!(await confirmSourceMode("data"))) return;
+    const succeeded = await updateSessionVersionIds(nextIds, {
       versionId: source.version_id,
       datasetResources: nextResources,
       confirmation: `Loaded "${resourceName}" from ${source.dataset_name}`,
       openDataKey: `${source.version_id}::${resourceName}`,
     });
+    if (succeeded) {
+      setExplicitMode("data");
+      setPreferredScope("data");
+    }
   };
 
   const handleRemoveVersion = async (source: ExploreSource) => {
@@ -1664,7 +1682,7 @@ export function ExploreStudio({
     nextPaperIds: string[],
     options: { paperId: string; confirmation?: string },
   ) => {
-    if (!canAsk) return;
+    if (!canAsk) return false;
     setAskError(null);
     setBusy(true);
     setBusyPaperId(options.paperId);
@@ -1673,7 +1691,7 @@ export function ExploreStudio({
         if (nextPaperIds.length === 0) {
           setDraftPaperFileIds([]);
           setPanel((current) => (current.paperTarget?.n === null ? { ...current, paperTarget: null } : current));
-          return;
+          return true;
         }
         const created = (
           await fetchExplore.createSession(projectId, {
@@ -1700,7 +1718,7 @@ export function ExploreStudio({
         if (options.confirmation) {
           pushLoadConfirmation(`paper:${options.paperId}`, options.confirmation);
         }
-        return;
+        return true;
       }
 
       const updated = (await fetchExplore.updateSession(projectId, activeSessionId, { paper_file_ids: nextPaperIds }))
@@ -1728,11 +1746,13 @@ export function ExploreStudio({
       } else {
         dismissLoadConfirmation(`paper:${options.paperId}`);
       }
+      return true;
     } catch (error) {
       if (isPapersDisabledError(error)) {
         setPapersForceDisabled(true);
       }
       toast.error(error instanceof Error && error.message ? error.message : "Could not update session papers.");
+      return false;
     } finally {
       setBusy(false);
       setBusyPaperId(null);
@@ -1742,15 +1762,18 @@ export function ExploreStudio({
   const handleLoadPaper = async (paper: PaperIndexItem) => {
     if (!canAsk || !isPaperSelectable(paper) || activePaperFileIds.includes(paper.project_file_id)) return;
     const nextIds = [...activePaperFileIds, paper.project_file_id];
-    setExplicitMode("papers");
-    setPreferredScope("papers");
-    await updateSessionPaperFileIds(nextIds, {
+    if (!(await confirmSourceMode("papers"))) return false;
+    const succeeded = await updateSessionPaperFileIds(nextIds, {
       paperId: paper.id,
       confirmation: `Added paper "${getPaperDisplayTitle(paper)}"`,
     });
-    if (!isBelowMd) {
-      setPanel((current) => openPaperPanel(current, buildPaperTargetForItem(paper, "pdf")));
+    if (succeeded) {
+      setExplicitMode("papers");
+      setPreferredScope("papers");
+      setFollowUpStepId(null);
+      if (!isBelowMd) setPanel((current) => openPaperPanel(current, buildPaperTargetForItem(paper, "pdf")));
     }
+    return Boolean(succeeded);
   };
 
   const handleRemovePaper = async (paper: PaperIndexItem) => {
@@ -1761,7 +1784,14 @@ export function ExploreStudio({
 
   const handleSelectAllPapers = async (nextPaperFileIds: string[]) => {
     if (!canAsk) return;
-    await updateSessionPaperFileIds(nextPaperFileIds, { paperId: "all" });
+    const addsPaper = nextPaperFileIds.some((id) => !activePaperFileIds.includes(id));
+    if (addsPaper && !(await confirmSourceMode("papers"))) return;
+    const succeeded = await updateSessionPaperFileIds(nextPaperFileIds, { paperId: "all" });
+    if (succeeded && addsPaper) {
+      setExplicitMode("papers");
+      setPreferredScope("papers");
+      setFollowUpStepId(null);
+    }
   };
 
   const openPaperFilePicker = useCallback(() => {
@@ -2226,13 +2256,9 @@ export function ExploreStudio({
     },
   ) => {
     const trimmed = question.trim();
-    const targetScope = options?.scope ?? effectiveScope;
-    let canRunScope = activeVersionIds.length > 0;
-    if (targetScope === "auto") {
-      canRunScope = activeVersionIds.length > 0 || readySelectedPaperCount > 0;
-    } else if (targetScope === "papers") {
-      canRunScope = readySelectedPaperCount > 0;
-    }
+    const requestedScope = options?.scope ?? effectiveScope;
+    const targetScope = requestedScope === "auto" ? workspaceMode : requestedScope;
+    const canRunScope = targetScope === "papers" ? readySelectedPaperCount > 0 : activeVersionIds.length > 0;
     if (!trimmed || !canAsk || !canRunScope || activeAskRef.current) return;
 
     clearCancelFallbackTimer();
@@ -2261,6 +2287,9 @@ export function ExploreStudio({
       startedAtMs,
       stopping: false,
       scope: targetScope,
+      ...(targetScope === "papers" && activePaperFileIds.length > 0
+        ? { paperCount: new Set(activePaperFileIds).size }
+        : {}),
       progress: [],
       streaming: false,
     });
@@ -3245,10 +3274,14 @@ export function ExploreStudio({
       onExplainChart={handleExplainChart}
       onExplainStep={handleExplainStep}
       onSelectCodeLines={handleSelectPanelCodeLines}
-      onLoadVersion={handleLoadVersion}
+      onLoadVersion={(source) => {
+        void handleLoadVersion(source);
+      }}
       onRemoveVersion={handleRemoveVersion}
       onSelectDatasetResource={handleSelectDatasetResource}
-      onLoadPaper={handleLoadPaper}
+      onLoadPaper={(paper) => {
+        void handleLoadPaper(paper);
+      }}
       onRemovePaper={handleRemovePaper}
       onSelectAllPapers={handleSelectAllPapers}
       onUploadPaper={canAsk && papersEnabled ? openPaperFilePicker : undefined}
@@ -3298,12 +3331,16 @@ export function ExploreStudio({
     onErrorAction: handleErrorAction,
     onRetryIngest: handleRetryIngest,
     onDismissIngest: handleDismissIngest,
-    onLoadVersion: handleLoadVersion,
+    onLoadVersion: (source: ExploreSource) => {
+      void handleLoadVersion(source);
+    },
     onRemoveVersion: handleRemoveVersion,
     onSelectDatasetResource: handleSelectDatasetResource,
     onUploadFile: canUploadFiles ? openFilePicker : undefined,
     onImportFromConnection: canAsk ? openConnectionImport : undefined,
-    onLoadPaper: handleLoadPaper,
+    onLoadPaper: (paper: PaperIndexItem) => {
+      void handleLoadPaper(paper);
+    },
     onRemovePaper: handleRemovePaper,
     onSelectAllPapers: handleSelectAllPapers,
     onUploadPaper: canAsk && papersEnabled ? openPaperFilePicker : undefined,
@@ -3313,18 +3350,6 @@ export function ExploreStudio({
     onConfirmDocumentClassification: canAsk ? handleConfirmDocumentClassification : undefined,
     onRequestDocumentClassification: canAsk ? handleRequestDocumentClassification : undefined,
   };
-
-  const renderDesktopSourcesAnchor = !isBelowMd
-    ? (formNode: ReactNode) => (
-        <ExploreSourcesPopover
-          open={sourcesDialogOpen}
-          onOpenChange={setSourcesDialogOpen}
-          {...sharedSourcesPickerProps}
-        >
-          {formNode}
-        </ExploreSourcesPopover>
-      )
-    : undefined;
 
   const workspaceModeSelector = papersEnabled ? (
     <DropdownMenu>
@@ -3679,7 +3704,9 @@ export function ExploreStudio({
               onImportFromConnection={canAsk ? openConnectionImport : undefined}
               onRetryIngest={handleRetryIngest}
               onDismissIngest={handleDismissIngest}
-              onLoadVersion={handleLoadVersion}
+              onLoadVersion={(source) => {
+                void handleLoadVersion(source);
+              }}
               onRemoveVersion={handleRemoveVersion}
               onSelectSession={handleSelectSession}
               onOpenHistory={handleToggleHistoryTab}
@@ -3716,10 +3743,45 @@ export function ExploreStudio({
                   showScopeSelector={false}
                   onScopeChange={setPreferredScope}
                   onOpenSources={handleToggleSourcesOverlay}
-                  renderSourcesAnchor={renderDesktopSourcesAnchor}
+                  draft={composerDraft}
+                  draftRevisionRef={composerDraftRevisionRef}
+                  onDraftChange={setComposerDraft}
+                  papers={papers}
+                  onMentionPaper={
+                    canAsk
+                      ? async (paper) => {
+                          if (activePaperFileIds.includes(paper.project_file_id)) {
+                            if (!(await confirmSourceMode("papers"))) return false;
+                            handleWorkspaceModeChange("papers");
+                            setFollowUpStepId(null);
+                            return true;
+                          }
+                          return handleLoadPaper(paper);
+                        }
+                      : undefined
+                  }
+                  onMentionDataset={
+                    canAsk
+                      ? async (source) => {
+                          if (activeVersionIds.includes(source.version_id)) {
+                            if (!(await confirmSourceMode("data"))) return false;
+                            handleWorkspaceModeChange("data");
+                            setFollowUpStepId(null);
+                            return true;
+                          }
+                          return handleLoadVersion(source);
+                        }
+                      : undefined
+                  }
                   onClearContext={() => undefined}
                   onErrorAction={handleErrorAction}
-                  onLoadVersion={canAsk ? handleLoadVersion : undefined}
+                  onLoadVersion={
+                    canAsk
+                      ? (source) => {
+                          void handleLoadVersion(source);
+                        }
+                      : undefined
+                  }
                   onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
                   onRemovePaper={canAsk ? handleRemovePaper : undefined}
                   onUploadFile={canUploadFiles ? openFilePicker : undefined}
@@ -3848,10 +3910,45 @@ export function ExploreStudio({
                   showScopeSelector={false}
                   onScopeChange={setPreferredScope}
                   onOpenSources={handleToggleSourcesOverlay}
-                  renderSourcesAnchor={renderDesktopSourcesAnchor}
+                  draft={composerDraft}
+                  draftRevisionRef={composerDraftRevisionRef}
+                  onDraftChange={setComposerDraft}
+                  papers={papers}
+                  onMentionPaper={
+                    canAsk
+                      ? async (paper) => {
+                          if (activePaperFileIds.includes(paper.project_file_id)) {
+                            if (!(await confirmSourceMode("papers"))) return false;
+                            handleWorkspaceModeChange("papers");
+                            setFollowUpStepId(null);
+                            return true;
+                          }
+                          return handleLoadPaper(paper);
+                        }
+                      : undefined
+                  }
+                  onMentionDataset={
+                    canAsk
+                      ? async (source) => {
+                          if (activeVersionIds.includes(source.version_id)) {
+                            if (!(await confirmSourceMode("data"))) return false;
+                            handleWorkspaceModeChange("data");
+                            setFollowUpStepId(null);
+                            return true;
+                          }
+                          return handleLoadVersion(source);
+                        }
+                      : undefined
+                  }
                   onClearContext={() => setFollowUpStepId(null)}
                   onErrorAction={handleErrorAction}
-                  onLoadVersion={canAsk ? handleLoadVersion : undefined}
+                  onLoadVersion={
+                    canAsk
+                      ? (source) => {
+                          void handleLoadVersion(source);
+                        }
+                      : undefined
+                  }
                   onRemoveVersion={canAsk ? handleRemoveVersion : undefined}
                   onRemovePaper={canAsk ? handleRemovePaper : undefined}
                   onUploadFile={canUploadFiles ? openFilePicker : undefined}
@@ -3930,15 +4027,14 @@ export function ExploreStudio({
         />
       )}
 
-      {/* Mobile (<md): bottom Sheet for the Sources selector (desktop uses composer-anchored Popover) */}
-      {isBelowMd && (
-        <ExploreSourcesDialog
-          open={sourcesDialogOpen}
-          onOpenChange={setSourcesDialogOpen}
-          isMobile
-          {...sharedSourcesPickerProps}
-        />
-      )}
+      <ExploreSourcesDialog
+        open={sourcesDialogOpen}
+        onOpenChange={setSourcesDialogOpen}
+        isMobile={false}
+        onNestedEscape={confirmationOpen ? cancelConfirmation : undefined}
+        {...sharedSourcesPickerProps}
+      />
+      {sourceModeDialog}
 
       {/* Below md: full-screen Sheet for the right panel */}
       <Sheet

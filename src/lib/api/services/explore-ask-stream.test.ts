@@ -525,8 +525,8 @@ describe("Truthful streaming timeline, citation metadata, and Esc-to-stop UI ren
       ),
     );
 
-    expect(chatHtml).toContain('data-live-progress="true"');
-    expect(chatHtml).toContain("Thinking");
+    expect(chatHtml).toContain('data-paper-phase="synthesize"');
+    expect(chatHtml).toContain("Progress details");
     expect(chatHtml).toContain("Searching 5 papers");
     expect(chatHtml).toContain("Paper One");
     expect(chatHtml).toContain("+1 more");

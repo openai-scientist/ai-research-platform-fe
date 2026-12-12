@@ -1,0 +1,70 @@
+.scan,
+.mark,
+.trail,
+.citation {
+  color: var(--color-sky-500);
+}
+.scan {
+  opacity: 0.35;
+}
+.trail {
+  stroke-dasharray: 2 4;
+  opacity: 0.7;
+}
+.mark {
+  opacity: 0.3;
+  transform-origin: 140px 26px;
+}
+.citation {
+  opacity: 0.2;
+}
+:global([data-paper-phase="retrieve"]) .scan {
+  animation: paper-scan 3s ease-in-out infinite;
+}
+:global([data-paper-phase="retrieve"]) .trail {
+  animation: paper-trail 2s linear infinite;
+}
+:global([data-paper-phase="verify"]) .citation {
+  animation: paper-citation 2s ease-in-out infinite;
+}
+:global([data-paper-phase="synthesize"]) .mark {
+  animation: paper-write 3s ease-in-out infinite;
+}
+@keyframes paper-scan {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(24px);
+  }
+}
+@keyframes paper-trail {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+@keyframes paper-citation {
+  50% {
+    opacity: 0.8;
+  }
+}
+@keyframes paper-write {
+  0%,
+  100% {
+    transform: scaleX(0.15);
+    opacity: 0.3;
+  }
+  60% {
+    transform: scaleX(1);
+    opacity: 0.8;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scan,
+  .trail,
+  .citation,
+  .mark {
+    animation: none !important;
+  }
+}

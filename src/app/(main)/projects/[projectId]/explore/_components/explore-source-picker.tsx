@@ -7,7 +7,6 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
-  AlertCircle,
   ArrowUpRight,
   CalendarDays,
   Check,
@@ -17,18 +16,26 @@ import {
   FileText,
   Info,
   Lock,
+  MoreHorizontal,
   Package,
   Plug,
   RotateCcw,
   Search,
   Table2,
-  Trash2,
   Upload,
   X,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { FieldLegend, FieldSet } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
@@ -76,7 +83,6 @@ import {
   getPaperStatusMeta,
   isPaperSelectable,
   PAPER_AI_NOTICE,
-  type PaperStatusDotTone,
 } from "./explore-papers";
 import type { ColumnMark } from "./thread-tree";
 
@@ -821,22 +827,6 @@ export function ExploreTablePickerList({
   );
 }
 
-const PAPER_DOT_COLOR: Record<PaperStatusDotTone, string> = {
-  ready: "bg-emerald-500",
-  pending: "bg-amber-500",
-  error: "bg-destructive",
-  working: "bg-sky-500",
-  muted: "bg-muted-foreground/50",
-};
-
-function PaperStatusDot({ tone, inProgress }: { tone: PaperStatusDotTone; inProgress: boolean }) {
-  if (tone === "working" && inProgress) {
-    return <Spinner className="size-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />;
-  }
-  return <span className={cn("size-2 shrink-0 rounded-full", PAPER_DOT_COLOR[tone])} aria-hidden="true" />;
-}
-
-/** One dataset row inside the unified NotebookLM-style Sources panel with a checkbox. */
 function DatasetCheckboxRow({
   projectId,
   group,
@@ -850,6 +840,7 @@ function DatasetCheckboxRow({
   onLoadVersion,
   onRemoveVersion,
   onSelectDatasetResource,
+  onPreviewDataset,
 }: {
   projectId: string;
   group: ExploreSourceGroup;
@@ -863,6 +854,7 @@ function DatasetCheckboxRow({
   onLoadVersion: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion: (source: ExploreSource) => Promise<void> | void;
   onSelectDatasetResource?: (source: ExploreSource, resourceName: string) => Promise<void> | void;
+  onPreviewDataset?: (source: ExploreSource) => void;
 }) {
   const versions = useMemo(() => allGroupVersions(group), [group]);
   const [selectedVersionId, setSelectedVersionId] = useState<string>(() =>
@@ -933,30 +925,20 @@ function DatasetCheckboxRow({
   const showErrorDot = unreadable || sealInfo.kind === "sealed_several";
 
   const selectButton = (
-    <button
-      id={`source-ds-${activeVersion.version_id}`}
-      type="button"
-      aria-pressed={isLoaded}
-      disabled={checkboxDisabled}
-      aria-label={`Select dataset ${activeVersion.dataset_name}`}
-      onClick={handleToggle}
+    <label
+      htmlFor={`source-ds-${activeVersion.version_id}`}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left outline-none disabled:cursor-not-allowed disabled:opacity-60",
-        !checkboxDisabled && "cursor-pointer",
-        FOCUS,
+        "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left",
+        checkboxDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
       )}
     >
-      <span
-        className={cn(
-          "grid size-7 shrink-0 place-items-center rounded-lg transition-colors",
-          isLoaded
-            ? "bg-teal-500/15 text-teal-700 ring-1 ring-teal-500/30 dark:bg-teal-500/20 dark:text-teal-300 dark:ring-teal-500/35"
-            : "bg-muted/70 text-muted-foreground group-hover/row:text-teal-700 dark:group-hover/row:text-teal-300",
-        )}
-        aria-hidden="true"
-      >
-        {isPackage ? <Package className="size-3.5" /> : <Table2 className="size-3.5" />}
-      </span>
+      <Checkbox
+        id={`source-ds-${activeVersion.version_id}`}
+        checked={isLoaded}
+        disabled={checkboxDisabled}
+        aria-label={`Select dataset ${activeVersion.dataset_name}`}
+        onCheckedChange={handleToggle}
+      />
 
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span
@@ -1023,7 +1005,7 @@ function DatasetCheckboxRow({
           )}
         </span>
       </span>
-    </button>
+    </label>
   );
 
   return (
@@ -1031,9 +1013,9 @@ function DatasetCheckboxRow({
       data-source-layout={isPackage ? "package" : "dataset"}
       data-selected={isLoaded ? "true" : undefined}
       className={cn(
-        "group/row flex min-w-0 flex-col gap-1 rounded-xl px-2 py-1.5 transition-colors duration-150",
+        "group/row flex min-w-0 flex-col gap-1 rounded-xl px-3 py-3 transition-colors duration-150",
         isLoaded
-          ? "bg-teal-500/8 ring-1 ring-teal-500/25 dark:bg-teal-500/12 dark:ring-teal-500/30"
+          ? "bg-blue-500/8 ring-1 ring-blue-500/25 dark:bg-blue-500/12 dark:ring-blue-500/30"
           : "hover:bg-muted/45",
       )}
     >
@@ -1051,6 +1033,17 @@ function DatasetCheckboxRow({
           selectButton
         )}
 
+        {onPreviewDataset && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => onPreviewDataset(activeVersion)}
+            aria-label={`View details for ${activeVersion.dataset_name}`}
+          >
+            Details
+          </Button>
+        )}
         {versions.length > 1 && (
           <Select
             value={activeVersion.version_id}
@@ -1087,7 +1080,6 @@ function DatasetCheckboxRow({
         <span className="flex size-5 shrink-0 items-center justify-center" aria-hidden="true">
           {isItemBusy && <Spinner className="size-3.5 text-muted-foreground" />}
           {!isItemBusy && showErrorDot && <span className="size-2 rounded-full bg-destructive" />}
-          {!isItemBusy && !showErrorDot && isLoaded && <Check className="size-4 text-teal-600 dark:text-teal-400" />}
           {!isItemBusy &&
             !showErrorDot &&
             !isLoaded &&
@@ -1212,8 +1204,10 @@ function PaperCheckboxRow({
   canAsk,
   busy,
   isItemBusy,
+  possibleDuplicate,
   onToggle,
   onOpenPaper,
+  onPreviewPaper,
   onReindexPaper,
   onRemovePaperFromIndex,
 }: {
@@ -1224,20 +1218,24 @@ function PaperCheckboxRow({
   canAsk: boolean;
   busy: boolean;
   isItemBusy: boolean;
+  possibleDuplicate: boolean;
   onToggle: (nextChecked: boolean) => void;
   onOpenPaper?: (paper: PaperIndexItem) => void;
+  onPreviewPaper?: (paper: PaperIndexItem) => void;
   onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
 }) {
-  const title = getPaperDisplayTitle(paper);
+  const title =
+    paper.title?.trim() || paper.profile_preview?.title?.trim() || paper.filename?.trim() || "Untitled document";
+  const filename = paper.filename?.trim();
   const meta = getPaperStatusMeta(paper);
-  const profileLine = formatPaperProfilePreviewLine(paper);
   const checkboxDisabled = !canAsk || busy || (!isChecked && !meta.checkable);
   const canRemoveIndex =
     canAsk &&
     onRemovePaperFromIndex &&
     (paper.status === "ready" || paper.status === "searchable" || paper.status === "failed");
   const classification = paper.classification;
+  const [classificationOpen, setClassificationOpen] = useState(false);
 
   return (
     <div
@@ -1251,130 +1249,87 @@ function PaperCheckboxRow({
       data-selected={isChecked ? "true" : undefined}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <button
-          id={`source-paper-${paper.project_file_id}`}
-          type="button"
-          aria-pressed={isChecked}
-          disabled={checkboxDisabled}
-          aria-label={`Select paper ${title}`}
-          onClick={() => {
-            if (!checkboxDisabled) onToggle(!isChecked);
-          }}
+        <label
+          htmlFor={`source-paper-${paper.project_file_id}`}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left outline-none disabled:cursor-not-allowed disabled:opacity-60",
-            !checkboxDisabled && "cursor-pointer",
-            FOCUS,
+            "flex min-w-0 flex-1 items-center gap-2.5",
+            checkboxDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
           )}
         >
-          <span
-            className={cn(
-              "grid size-7 shrink-0 place-items-center rounded-lg transition-colors",
-              isChecked
-                ? "bg-blue-500/15 text-blue-700 ring-1 ring-blue-500/30 dark:bg-blue-500/20 dark:text-blue-300 dark:ring-blue-500/35"
-                : "bg-muted/70 text-muted-foreground group-hover/row:text-blue-700 dark:group-hover/row:text-blue-300",
-            )}
-            aria-hidden="true"
-          >
-            <FileText className="size-3.5" />
-          </span>
-
+          <Checkbox
+            id={`source-paper-${paper.project_file_id}`}
+            checked={isChecked}
+            disabled={checkboxDisabled}
+            aria-label={`Select paper ${title}`}
+            onCheckedChange={(checked) => onToggle(checked === true)}
+          />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="min-w-0 truncate font-medium text-[13px] text-foreground leading-tight" title={title}>
+            <span className="truncate font-medium text-[13px] leading-tight" title={title}>
               {title}
             </span>
-
-            {profileLine ? (
-              <span className="truncate text-[11px] text-muted-foreground" title={profileLine}>
-                {profileLine}
+            {filename && filename !== title && (
+              <span className="truncate text-[11px] text-muted-foreground" title={filename}>
+                {filename}
               </span>
-            ) : (
-              paper.status !== "ready" && (
-                <span className="text-[11px] text-muted-foreground tabular-nums">{meta.label}</span>
-              )
             )}
-
-            {meta.profilePending && profileLine && (
-              <span className="text-[10.5px] text-muted-foreground">Profile pending</span>
-            )}
-
+            {possibleDuplicate && <span className="text-[11px] text-muted-foreground">Possible duplicate file</span>}
+            {paper.status !== "ready" && <span className="text-[11px] text-muted-foreground">{meta.label}</span>}
             {meta.profileFailed && (
-              <span className="flex items-center gap-1 text-[10.5px] text-amber-700 leading-snug dark:text-amber-400">
-                <AlertCircle className="size-3 shrink-0" aria-hidden="true" />
-                <span className="truncate" title={paper.profile_error ?? undefined}>
-                  Profile unavailable{paper.profile_error ? `: ${paper.profile_error}` : ""}
-                </span>
+              <span className="truncate text-[11px] text-muted-foreground" title={paper.profile_error ?? undefined}>
+                Profile unavailable
               </span>
             )}
           </span>
-        </button>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {classification && (
-            <DocumentClassificationPopover
-              projectId={projectId}
-              fileId={paper.project_file_id}
-              filename={paper.filename ?? title}
-              classification={classification}
-              canWrite={canAsk}
-              papersEnabled={papersEnabled}
-              align="end"
-            />
-          )}
-
-          {onOpenPaper && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={`Open ${title}`}
-                  onClick={() => onOpenPaper(paper)}
-                  className="size-6 shrink-0 text-muted-foreground opacity-70 transition-opacity hover:text-foreground group-focus-within/row:opacity-100 group-hover/row:opacity-100"
-                >
-                  <ArrowUpRight className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">Open source guide &amp; PDF</TooltipContent>
-            </Tooltip>
-          )}
-
-          {canRemoveIndex && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={busy || isItemBusy}
-                  aria-label={`Remove ${title} from index`}
-                  onClick={() => void onRemovePaperFromIndex(paper)}
-                  className="size-6 shrink-0 text-muted-foreground opacity-70 transition-opacity hover:text-destructive group-focus-within/row:opacity-100 group-hover/row:opacity-100"
-                >
-                  <Trash2 />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">Remove from index (keeps project file)</TooltipContent>
-            </Tooltip>
-          )}
-
-          <span className="flex size-5 shrink-0 items-center justify-center">
-            {isItemBusy && <Spinner className="size-3.5 text-muted-foreground" aria-hidden="true" />}
-            {!isItemBusy && paper.status !== "ready" && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span role="img" className="inline-flex items-center" aria-label={`Status: ${meta.label}`}>
-                    <PaperStatusDot tone={meta.tone} inProgress={meta.inProgress} />
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="top">{meta.label}</TooltipContent>
-              </Tooltip>
-            )}
-            {!isItemBusy && paper.status === "ready" && isChecked && (
-              <Check className="size-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-            )}
-          </span>
-        </div>
+        </label>
+        {onPreviewPaper && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => onPreviewPaper(paper)}
+            aria-label={`View details for ${title}`}
+          >
+            Details
+          </Button>
+        )}
+        {isItemBusy && <Spinner className="size-3.5 text-muted-foreground" aria-label="Working" />}
+        {(Boolean(classification) || Boolean(onOpenPaper) || Boolean(canRemoveIndex)) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${title}`}>
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuGroup>
+                {onOpenPaper && (
+                  <DropdownMenuItem onSelect={() => onOpenPaper(paper)}>Open source guide &amp; PDF</DropdownMenuItem>
+                )}
+                {classification && (
+                  <DropdownMenuItem onSelect={() => setClassificationOpen(true)}>Review document type</DropdownMenuItem>
+                )}
+                {canRemoveIndex && (
+                  <DropdownMenuItem disabled={busy || isItemBusy} onSelect={() => void onRemovePaperFromIndex(paper)}>
+                    Remove from index
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        {classification && (
+          <DocumentClassificationPopover
+            projectId={projectId}
+            fileId={paper.project_file_id}
+            filename={filename ?? title}
+            classification={classification}
+            canWrite={canAsk}
+            papersEnabled={papersEnabled}
+            hideTrigger
+            open={classificationOpen}
+            onOpenChange={setClassificationOpen}
+          />
+        )}
       </div>
 
       {paper.status === "failed" && (
@@ -1442,6 +1397,8 @@ export function ExploreSourcePicker({
   onReindexPaper,
   onRemovePaperFromIndex,
   onOpenPaper,
+  onPreviewDataset,
+  onPreviewPaper,
   onConfirmDocumentClassification,
   onRequestDocumentClassification,
 }: {
@@ -1480,6 +1437,8 @@ export function ExploreSourcePicker({
   onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
   onOpenPaper?: (paper: PaperIndexItem) => void;
+  onPreviewDataset?: (source: ExploreSource) => void;
+  onPreviewPaper?: (paper: PaperIndexItem) => void;
   onConfirmDocumentClassification?: (
     fileId: string,
     type: DocumentClassificationType,
@@ -1522,11 +1481,23 @@ export function ExploreSourcePicker({
     [visiblePapers],
   );
 
+  const duplicatePaperHashes = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const paper of visiblePapers) {
+      const hash = paper.sha256?.trim().toLowerCase();
+      if (hash) counts.set(hash, (counts.get(hash) ?? 0) + 1);
+    }
+    return new Set([...counts].filter(([, count]) => count > 1).map(([hash]) => hash));
+  }, [visiblePapers]);
+
   const filteredPapers = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return visiblePapers;
     return visiblePapers.filter((paper) => {
-      const title = getPaperDisplayTitle(paper).toLowerCase();
+      const title = [paper.title, paper.profile_preview?.title, getPaperDisplayTitle(paper)]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
       const filename = paper.filename?.toLowerCase() ?? "";
       const preview = formatPaperProfilePreviewLine(paper)?.toLowerCase() ?? "";
       return title.includes(needle) || filename.includes(needle) || preview.includes(needle);
@@ -1766,6 +1737,7 @@ export function ExploreSourcePicker({
                     onLoadVersion={onLoadVersion}
                     onRemoveVersion={onRemoveVersion}
                     onSelectDatasetResource={onSelectDatasetResource}
+                    onPreviewDataset={onPreviewDataset}
                   />
                 ))}
               </div>
@@ -1902,11 +1874,15 @@ export function ExploreSourcePicker({
                       canAsk={canAsk}
                       busy={busy}
                       isItemBusy={isItemBusy}
+                      possibleDuplicate={Boolean(
+                        paper.sha256?.trim() && duplicatePaperHashes.has(paper.sha256.trim().toLowerCase()),
+                      )}
                       onToggle={(nextChecked) => {
                         if (nextChecked) void onLoadPaper(paper);
                         else void onRemovePaper(paper);
                       }}
                       onOpenPaper={onOpenPaper}
+                      onPreviewPaper={onPreviewPaper}
                       onReindexPaper={onReindexPaper}
                       onRemovePaperFromIndex={onRemovePaperFromIndex}
                     />

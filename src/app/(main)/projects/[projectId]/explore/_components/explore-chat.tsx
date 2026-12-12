@@ -75,6 +75,7 @@ import { ReportMarkdownBlock } from "./explore-report-view";
 import { ExploreMarkdown, FormattedRichText } from "./explore-rich-text";
 import { formatStepTime, formatWorkedLabel, formatWorkingElapsed } from "./explore-timer";
 import { isAuthorizedMetricSelection, VerificationDetails } from "./explore-verification";
+import { PaperWorkingNode } from "./paper-working-node";
 import { WorkingNode } from "./working-node";
 
 import "../../workspaces/_components/data-studio/rail.css";
@@ -514,12 +515,14 @@ function PendingAnswerBlock({
   mode = "answer",
   scope = "data",
   progress,
+  paperCount,
   stopping = false,
 }: {
   startedAtMs: number;
   mode?: ExploreComposerMode;
   scope?: ExploreAskScope;
   progress?: readonly ExploreReportProgressItem[];
+  paperCount?: number;
   stopping?: boolean;
 }) {
   const [expanded, setExpanded] = useState(true);
@@ -534,6 +537,41 @@ function PendingAnswerBlock({
 
   const progressItems = progress ?? [];
   const elapsedLabel = formatWorkingElapsed(startedAtMs, nowMs);
+
+  if (scope === "papers") {
+    return (
+      <div className="explore-message-enter flex min-w-0 flex-col gap-2">
+        <PaperWorkingNode
+          startedAtMs={startedAtMs}
+          progress={progressItems}
+          paperCount={paperCount}
+          stopping={stopping}
+        />
+        {progressItems.length > 0 && (
+          <Collapsible open={expanded} onOpenChange={setExpanded} className="flex min-w-0 flex-col gap-2">
+            <CollapsibleTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  "inline-flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-muted-foreground text-xs hover:bg-muted/60 hover:text-foreground",
+                  FOCUS,
+                )}
+              >
+                <ChevronRight
+                  className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")}
+                  aria-hidden="true"
+                />
+                Progress details
+              </button>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+              <ExploreProgressTimeline items={progressItems} activeLast={!stopping} />
+            </CollapsibleContent>
+          </Collapsible>
+        )}
+      </div>
+    );
+  }
 
   if (progressItems.length > 0) {
     return (
@@ -552,9 +590,7 @@ function PendingAnswerBlock({
                 aria-hidden="true"
               />
               <span className="font-medium text-foreground/90">{stopping ? "Stopping" : "Thinking"}</span>
-              {scope !== "papers" && (
-                <span className="font-mono text-muted-foreground tabular-nums">{elapsedLabel}</span>
-              )}
+              <span className="font-mono text-muted-foreground tabular-nums">{elapsedLabel}</span>
             </button>
           </CollapsibleTrigger>
           <CollapsibleContent>
@@ -573,20 +609,6 @@ function PendingAnswerBlock({
           <span>Choosing the best source for your question</span>
         </div>
         <WorkingNode statusLabel="Analyzing your question…" />
-      </div>
-    );
-  }
-
-  if (scope === "papers") {
-    return (
-      <div
-        role="status"
-        aria-live="polite"
-        data-paper-waiting="true"
-        className="explore-message-enter flex items-center gap-2 text-muted-foreground text-xs"
-      >
-        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-sky-500 motion-safe:animate-pulse" />
-        <span>{stopping ? "Stopping…" : "Preparing your paper answer…"}</span>
       </div>
     );
   }
@@ -1407,6 +1429,7 @@ export function ExploreChat({
                   mode={pending.mode}
                   scope={pending.scope}
                   progress={pending.progress}
+                  paperCount={pending.paperCount}
                   stopping={pending.stopping}
                 />
               </div>

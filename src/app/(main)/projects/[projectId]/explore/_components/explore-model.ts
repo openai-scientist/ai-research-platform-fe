@@ -49,6 +49,8 @@ export interface PendingExploreStep {
   requestId: string;
   startedAtMs: number;
   stopping?: boolean;
+  /** Number of papers submitted with this request, when known. */
+  paperCount?: number;
   mode?: ExploreComposerMode;
   scope?: ExploreAskScope;
   /** Real progress events received via `POST .../ask/stream` SSE (never fabricated). */
