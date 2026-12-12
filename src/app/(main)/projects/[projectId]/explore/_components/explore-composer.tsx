@@ -133,6 +133,7 @@ export function ExploreComposer({
   selectedStepNumber,
   followUps,
   showFollowUps,
+  showSuggestions = true,
   onHideFollowUps,
   running,
   runningStartedAtMs = null,
@@ -185,6 +186,7 @@ export function ExploreComposer({
   selectedStepNumber: string | null;
   followUps: readonly string[];
   showFollowUps: boolean;
+  showSuggestions?: boolean;
   onHideFollowUps: () => void;
   running: boolean;
   runningStartedAtMs?: number | null;
@@ -333,7 +335,11 @@ export function ExploreComposer({
   const sourcesTriggerDisabled = blockedByError;
   const followUpsHeading = selectedStepNumber ? "Follow-ups" : "Ideas";
   const followUpsVisible = showFollowUps && followUps.length > 0 && !blocked && !running;
-  const suggestionsVisible = !mention && !followUpsVisible && !blocked && !running && suggestions.length > 0;
+  const suggestionsVisible =
+    showSuggestions && !mention && !followUpsVisible && !blocked && !running && suggestions.length > 0;
+  const ideasExpanded = !mention && (followUpsVisible || suggestionsVisible);
+  let ideaLabel = "Prompt ideas";
+  if (isFloating) ideaLabel = ideasExpanded ? "Hide suggested questions" : "Show suggested questions";
   const showWorkingStrip = running && runningStartedAtMs !== null;
   const elapsedText = showWorkingStrip ? formatWorkingElapsed(runningStartedAtMs, nowMs) : null;
 
@@ -430,6 +436,22 @@ export function ExploreComposer({
 
       {suggestionsVisible && (
         <section aria-label="Suggested questions" data-composer-suggestions="true" className="flex flex-col gap-1">
+          {isFloating && (
+            <div className="flex items-center justify-between">
+              <h3 className="font-medium text-muted-foreground text-xs">Suggested questions</h3>
+              <button
+                type="button"
+                aria-label="Hide suggested questions"
+                onClick={onHideFollowUps}
+                className={cn(
+                  "inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground",
+                  FOCUS,
+                )}
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+          )}
           {suggestions.slice(0, 4).map((item) => (
             <Button
               key={item.text}
@@ -975,9 +997,10 @@ export function ExploreComposer({
                     type="button"
                     size="icon-sm"
                     variant={ideaActive ? "secondary" : "ghost"}
-                    aria-label="Prompt ideas"
-                    title="Prompt ideas"
-                    aria-pressed={ideaActive}
+                    aria-label={ideaLabel}
+                    title={ideaLabel}
+                    aria-expanded={isFloating ? ideasExpanded : undefined}
+                    aria-pressed={isFloating ? undefined : ideaActive}
                     disabled={blocked}
                     onClick={onIdeaClick}
                     className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"

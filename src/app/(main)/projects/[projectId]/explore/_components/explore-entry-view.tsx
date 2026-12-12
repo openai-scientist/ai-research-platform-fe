@@ -12,7 +12,6 @@ import {
   HelpCircle,
   History,
   Lock,
-  Orbit,
   Package,
   Plus,
   Table2,
@@ -212,7 +211,6 @@ export function ExploreEntryView({
             )}
 
             <div className="flex flex-col items-center gap-2 text-center">
-              <Orbit className="mb-2 size-10 text-primary/75" aria-hidden="true" />
               <h1 className="text-balance font-medium text-2xl text-foreground tracking-tight sm:text-3xl">
                 {entryHeading}
               </h1>

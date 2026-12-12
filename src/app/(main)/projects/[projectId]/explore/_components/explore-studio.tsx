@@ -126,6 +126,7 @@ import {
   isStepExplanationPending,
 } from "./explore-explanation";
 import { ExploreHistoryPanel } from "./explore-history-panel";
+import { readExploreIdeasPreference, writeExploreIdeasPreference } from "./explore-ideas-preference";
 import {
   createConnectionIngestJob,
   createUploadIngestJob,
@@ -676,6 +677,13 @@ export function ExploreStudio({
   }, [staleClarificationIds, sessionSteps, activeVersionIds, activeDatasetResources]);
   const [followHidden, setFollowHidden] = useState(false);
   const [ideasOpen, setIdeasOpen] = useState(false);
+  useEffect(() => {
+    setIdeasOpen(readExploreIdeasPreference());
+  }, []);
+  const updateIdeasOpen = useCallback((open: boolean) => {
+    setIdeasOpen(open);
+    writeExploreIdeasPreference(open);
+  }, []);
   const [pending, setPending] = useState<PendingExploreStep | null>(null);
   const [stoppedTurn, setStoppedTurn] = useState<ExploreStoppedTurn | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1111,7 +1119,6 @@ export function ExploreStudio({
       );
       setFollowUpStepId(null);
       setFollowHidden(false);
-      setIdeasOpen(false);
       setPending(null);
       setReportStoppingId(null);
       setLoadingInsightKeys(new Set());
@@ -1404,7 +1411,6 @@ export function ExploreStudio({
       setFollowUpStepId(step.id);
       setPreferredScope(isPaperAnswerStep(step) ? "papers" : "data");
       setFollowHidden(false);
-      setIdeasOpen(false);
       setComposerFocusToken((n) => n + 1);
     },
     [activeDatasetResources, activeVersionIds],
@@ -2262,7 +2268,6 @@ export function ExploreStudio({
     setAskError(null);
     setAskFailure(null);
     setFollowHidden(true);
-    setIdeasOpen(false);
     setEntryTurns([]);
 
     try {
@@ -2489,7 +2494,6 @@ export function ExploreStudio({
     setAskError(null);
     setAskFailure(null);
     setFollowHidden(true);
-    setIdeasOpen(false);
     setEntryTurns([]);
 
     try {
@@ -3133,7 +3137,11 @@ export function ExploreStudio({
     (runningReportStep ? (reportStartMsById[runningReportStep.id] ?? resolveStepStartedAtMs(runningReportStep)) : null);
   const activeStopping = pending?.stopping ?? (runningReportStep !== null && reportStoppingId === runningReportStep.id);
 
-  const showFollowUps = !isRunning && canAsk && !loadedComposerReason && (followUpStep ? !followHidden : ideasOpen);
+  const showFollowUps =
+    !isRunning &&
+    canAsk &&
+    !loadedComposerReason &&
+    ((Boolean(followUpStep) && !followHidden) || (ideasOpen && sessionSuggestions.length === 0));
 
   const showConversation =
     sessionSteps.length > 0 || pending !== null || stoppedTurn !== null || loadedAskFailure !== null || stepsLoading;
@@ -3809,9 +3817,10 @@ export function ExploreStudio({
                   selectedStepNumber={followUpChainItem?.number ?? null}
                   followUps={followUpSuggestions}
                   showFollowUps={showFollowUps}
+                  showSuggestions={ideasOpen && !showFollowUps}
                   onHideFollowUps={() => {
-                    if (followUpStep) setFollowHidden(true);
-                    else setIdeasOpen(false);
+                    setFollowHidden(true);
+                    updateIdeasOpen(false);
                   }}
                   running={isRunning}
                   runningStartedAtMs={activeRunningStartedAtMs}
@@ -3834,7 +3843,7 @@ export function ExploreStudio({
                   busyVersionId={busyVersionId}
                   pickerBusy={busy}
                   canAsk={canAsk}
-                  ideaActive={showFollowUps}
+                  ideaActive={showFollowUps || ideasOpen}
                   workspaceModeSelector={workspaceModeSelector}
                   askScope={effectiveScope}
                   showScopeSelector={false}
@@ -3850,8 +3859,9 @@ export function ExploreStudio({
                   onUploadPaper={canAsk && papersEnabled ? openPaperFilePicker : undefined}
                   onImportFromConnection={canAsk ? openConnectionImport : undefined}
                   onIdeaClick={() => {
-                    if (followUpStep) setFollowHidden((hidden) => !hidden);
-                    else setIdeasOpen((open) => !open);
+                    const nextOpen = !(showFollowUps || ideasOpen);
+                    setFollowHidden(!nextOpen);
+                    updateIdeasOpen(nextOpen);
                   }}
                   onSubmit={(question) => submitPrompt(question)}
                   onStop={stopAsk}
