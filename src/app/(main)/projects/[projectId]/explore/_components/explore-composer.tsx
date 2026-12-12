@@ -94,7 +94,7 @@ function FollowUpsBox({
           <X className="size-3" />
         </button>
       </div>
-      <ul className="flex max-h-[5.5rem] flex-col overflow-y-auto">
+      <ul className="flex max-h-36 flex-col overflow-y-auto">
         {suggestions.slice(0, 3).map((suggestion) => (
           <li key={suggestion}>
             <button
@@ -107,7 +107,7 @@ function FollowUpsBox({
               )}
             >
               <ArrowRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="min-w-0 truncate">{suggestion}</span>
+              <span className="min-w-0 break-words">{suggestion}</span>
             </button>
           </li>
         ))}
@@ -429,11 +429,7 @@ export function ExploreComposer({
       )}
 
       {suggestionsVisible && (
-        <section
-          aria-label="Suggested questions"
-          data-composer-suggestions="true"
-          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
+        <section aria-label="Suggested questions" data-composer-suggestions="true" className="flex flex-col gap-1">
           {suggestions.slice(0, 4).map((item) => (
             <Button
               key={item.text}
@@ -447,9 +443,9 @@ export function ExploreComposer({
                 if (onPickSuggestion) onPickSuggestion(item.text);
                 else onSubmit(item.text);
               }}
-              className="h-7 max-w-72 shrink-0 justify-start rounded-full border-border/70 bg-muted/25 px-3 font-normal text-foreground/90 text-xs shadow-none hover:border-border hover:bg-muted/55"
+              className="h-auto min-h-7 w-full justify-start whitespace-normal px-2 py-1 text-left font-normal text-xs"
             >
-              <span className="truncate">{item.text}</span>
+              <span>{item.text}</span>
             </Button>
           ))}
         </section>
@@ -548,7 +544,7 @@ export function ExploreComposer({
                       <div
                         key={chip.key}
                         className={cn(
-                          "inline-flex h-6 max-w-full items-center gap-0.5 rounded-full border text-xs transition-colors",
+                          "inline-flex h-6 min-w-0 max-w-full items-center gap-0.5 rounded-full border text-xs transition-colors",
                           showRemove ? "pr-1 pl-2" : "px-2",
                           unavailable
                             ? "border-destructive/40 bg-destructive/8 text-destructive hover:border-destructive/55"
@@ -585,7 +581,7 @@ export function ExploreComposer({
                               aria-hidden="true"
                             />
                           )}
-                          <span className="max-w-44 truncate font-medium">
+                          <span className="min-w-0 max-w-44 truncate font-medium">
                             {source.dataset_name}
                             {datasetResources?.[source.version_id]?.[0]
                               ? ` · ${datasetResources[source.version_id][0]}`
@@ -623,7 +619,7 @@ export function ExploreComposer({
                     <div
                       key={chip.key}
                       className={cn(
-                        "inline-flex h-6 max-w-full items-center gap-0.5 rounded-full border text-xs transition-colors",
+                        "inline-flex h-6 min-w-0 max-w-full items-center gap-0.5 rounded-full border text-xs transition-colors",
                         showRemove ? "pr-1 pl-2" : "px-2",
                         notReady
                           ? "border-amber-500/30 bg-amber-500/10 text-amber-900 hover:border-amber-500/45 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-200"
@@ -650,7 +646,7 @@ export function ExploreComposer({
                           )}
                           aria-hidden="true"
                         />
-                        <span className="max-w-44 truncate font-medium">{title}</span>
+                        <span className="min-w-0 max-w-44 truncate font-medium">{title}</span>
                         {notReady && (
                           <span className="shrink-0 font-mono text-[10px] text-muted-foreground capitalize">
                             {paper.status}
@@ -756,7 +752,10 @@ export function ExploreComposer({
                   if (dismissedForDraft !== null) setDismissedForDraft(null);
                 }}
                 onKeyDown={onKeyDown}
-                className="block max-h-35 min-h-7 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-75"
+                className={cn(
+                  "block max-h-35 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-75",
+                  isEntry ? "min-h-14" : "min-h-7",
+                )}
               />
             </label>
 

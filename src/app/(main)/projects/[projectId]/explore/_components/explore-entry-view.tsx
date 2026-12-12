@@ -12,6 +12,7 @@ import {
   HelpCircle,
   History,
   Lock,
+  Orbit,
   Package,
   Plus,
   Table2,
@@ -72,6 +73,7 @@ export function ExploreEntryView({
   loadedPapers = [],
   hideLoadedSourcesStrip = false,
   askScope = "data",
+  workspaceMode = "data",
   columnsByVersion,
   turns,
   loadConfirmations = [],
@@ -114,6 +116,7 @@ export function ExploreEntryView({
   loadedPapers?: readonly PaperIndexItem[];
   hideLoadedSourcesStrip?: boolean;
   askScope?: ExploreAskScope;
+  workspaceMode?: "data" | "papers";
   columnsByVersion?: ReadonlyMap<string, readonly string[]>;
   turns: readonly EntryChatTurn[];
   loadConfirmations?: readonly ExploreLoadConfirmation[];
@@ -151,7 +154,10 @@ export function ExploreEntryView({
   useEffect(() => {
     const el = scrollRef.current;
     if (el && (turns.length > 0 || ingestJobs.length > 0)) {
-      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      });
     }
   }, [ingestJobs.length, turns.length]);
 
@@ -162,11 +168,12 @@ export function ExploreEntryView({
   const resolvedStarterPrompts: readonly ExploreStarterPrompt[] =
     starterPrompts ?? starterQuestions.map((text) => ({ text, mode: "answer" as const }));
 
-  let entryHeading = "Start exploring your data";
-  if (hasLoadedSources) {
-    entryHeading = "What would you like to explore?";
-  } else if (papersEnabled) {
-    entryHeading = "Start exploring your data and papers";
+  let entryHeading = "What would you like to explore?";
+  if (!hasLoadedSources) {
+    entryHeading =
+      workspaceMode === "papers"
+        ? "What would you like to explore in your papers?"
+        : "What would you like to explore in your data?";
   }
 
   let entrySubtitle = "Choose an existing session from History to review saved results.";
@@ -197,7 +204,7 @@ export function ExploreEntryView({
           ref={scrollRef}
           className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 py-8 sm:px-6"
         >
-          <div className="@container mx-auto flex w-full max-w-[660px] flex-1 flex-col items-center justify-center gap-6">
+          <div className="@container mx-auto flex w-full max-w-[790px] flex-1 flex-col items-center justify-center gap-6">
             {sourcesError && (
               <div className="w-full text-left">
                 <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />
@@ -205,7 +212,8 @@ export function ExploreEntryView({
             )}
 
             <div className="flex flex-col items-center gap-2 text-center">
-              <h1 className="text-balance font-medium text-2xl text-foreground tracking-tight sm:text-[1.625rem]">
+              <Orbit className="mb-2 size-10 text-primary/75" aria-hidden="true" />
+              <h1 className="text-balance font-medium text-2xl text-foreground tracking-tight sm:text-3xl">
                 {entryHeading}
               </h1>
               <p className="max-w-md text-balance text-muted-foreground text-sm leading-relaxed">{entrySubtitle}</p>
@@ -391,27 +399,33 @@ export function ExploreEntryView({
                 <div className="flex w-full flex-wrap items-center justify-center gap-1.5">
                   <button
                     type="button"
-                    onClick={onShowDatasets}
+                    onClick={workspaceMode === "papers" && onOpenSourcesTab ? onOpenSourcesTab : onShowDatasets}
                     className={cn(
                       "inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-border/80 bg-background px-3 font-normal text-foreground/85 text-xs transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-foreground/25 hover:bg-secondary/70 hover:text-foreground active:scale-[0.99] motion-reduce:transform-none dark:border-border/70 dark:bg-card/60 dark:hover:bg-muted/60",
                       FOCUS,
                     )}
                   >
-                    <Database className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span>Show me the datasets in this project</span>
+                    {workspaceMode === "papers" ? (
+                      <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    ) : (
+                      <Database className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    )}
+                    <span>{workspaceMode === "papers" ? "Choose papers" : "Explore datasets"}</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={onCompareDatasets}
-                    className={cn(
-                      "inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-border/80 bg-background px-3 font-normal text-foreground/85 text-xs transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-foreground/25 hover:bg-secondary/70 hover:text-foreground active:scale-[0.99] motion-reduce:transform-none dark:border-border/70 dark:bg-card/60 dark:hover:bg-muted/60",
-                      FOCUS,
-                    )}
-                  >
-                    <Table2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span>Compare two datasets side by side</span>
-                  </button>
+                  {workspaceMode === "data" && (
+                    <button
+                      type="button"
+                      onClick={onCompareDatasets}
+                      className={cn(
+                        "inline-flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-border/80 bg-background px-3 font-normal text-foreground/85 text-xs transition-[background-color,border-color,color,transform] duration-150 ease-out hover:border-foreground/25 hover:bg-secondary/70 hover:text-foreground active:scale-[0.99] motion-reduce:transform-none dark:border-border/70 dark:bg-card/60 dark:hover:bg-muted/60",
+                        FOCUS,
+                      )}
+                    >
+                      <Table2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span>Compare datasets</span>
+                    </button>
+                  )}
 
                   <Button
                     type="button"
@@ -430,14 +444,14 @@ export function ExploreEntryView({
                   if (activeRecent.length === 0 || !onSelectSession) return null;
                   return (
                     <section
-                      aria-label="Recent sessions"
+                      aria-label="Recent analyses"
                       data-recent-sessions="true"
                       className="mt-1 flex w-full flex-col gap-1 border-border/55 border-t pt-3.5"
                     >
                       <div className="flex items-center justify-between gap-2 px-1">
                         <span className="flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
                           <History className="size-3.5 shrink-0" aria-hidden="true" />
-                          <span>Recent sessions</span>
+                          <span>Recent analyses</span>
                         </span>
                         {onOpenHistory && (
                           <Button
