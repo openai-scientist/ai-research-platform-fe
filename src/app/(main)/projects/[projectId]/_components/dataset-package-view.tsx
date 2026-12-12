@@ -33,12 +33,12 @@ import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/
 import { displayFilename } from "@/lib/display-filename";
 import { ApiError } from "@/types/api";
 
-import { DatasetColumnProfile } from "./dataset-column-profile";
 import { formatSize, timeAgo } from "./dataset-format";
 import { ResourceRoleBadge } from "./dataset-package-badge";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
 import { DatasetPackageCombineReport } from "./dataset-package-combine-report";
 import { DatasetPackageRelations } from "./dataset-package-relations";
+import { DatasetPreviewColumns } from "./dataset-preview-columns";
 import { shortHash, VersionHash } from "./dataset-version-integrity";
 import { ListState } from "./workspace-ui";
 
@@ -253,25 +253,13 @@ function PackageResourcePreviewGrid({
               <span>{preview.columns.length} columns</span>
               <span>Preview of {preview.rows.length} rows</span>
             </div>
-            <DatasetColumnProfile
-              projectId={projectId}
-              datasetId={datasetId}
-              versionId={versionId}
-              resourceName={resource.name}
-              compact
-            />
             <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
           </TabsContent>
           <TabsContent value="compact" className="min-w-0">
             <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
           </TabsContent>
           <TabsContent value="column">
-            <DatasetColumnProfile
-              projectId={projectId}
-              datasetId={datasetId}
-              versionId={versionId}
-              resourceName={resource.name}
-            />
+            <DatasetPreviewColumns columns={preview.columns} />
           </TabsContent>
         </Tabs>
       )}

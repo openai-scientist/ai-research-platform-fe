@@ -26,7 +26,7 @@ import { isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { displayFilename } from "@/lib/display-filename";
 
-import { DatasetColumnProfile } from "./dataset-column-profile";
+import { DatasetPreviewColumns } from "./dataset-preview-columns";
 import { ListState } from "./workspace-ui";
 
 /** What the backend writes in place of a cell it hides when personal data is masked. */
@@ -190,7 +190,7 @@ export function DatasetCsvPreview({
             {previewTable}
           </TabsContent>
           <TabsContent value="column">
-            <DatasetColumnProfile projectId={projectId} datasetId={datasetId} versionId={version.id} />
+            <DatasetPreviewColumns columns={preview?.columns ?? []} />
           </TabsContent>
         </Tabs>
       )}
