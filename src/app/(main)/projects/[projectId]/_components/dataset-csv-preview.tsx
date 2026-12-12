@@ -110,6 +110,54 @@ export function DatasetCsvPreview({
   const rows = preview ? [preview.columns.slice(0, 50), ...preview.rows] : [];
   if (!canRead || isPackage) return null;
 
+  const previewTable = (
+    <DialogScrollArea
+      horizontal
+      contentLabel="CSV preview table"
+      className={cn(
+        "rounded-lg border border-border",
+        inline ? "max-h-[max(16rem,calc(100dvh-22rem))] sm:max-h-[max(16rem,calc(100dvh-19rem))]" : "max-h-[55dvh]",
+      )}
+      contentClassName="p-0!"
+    >
+      <Table>
+        <TableHeader className="sticky top-0 bg-muted">
+          <TableRow>
+            <TableHead className="w-12">Row</TableHead>
+            {rows[0]?.map((column, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: Column positions are fixed in this immutable preview.
+              <TableHead key={index} className="min-w-36 whitespace-normal break-words">
+                <span className="inline-flex items-center gap-1.5">
+                  {column || `Column ${index + 1}`}
+                  {/* A column hidden from top to bottom says so in its header. */}
+                  {rows.length > 1 && rows.slice(1).every((row) => row[index] === REDACTED) && (
+                    <EyeOff className="size-3.5 text-muted-foreground" aria-label={MASKED_LABEL}>
+                      <title>{MASKED_LABEL}</title>
+                    </EyeOff>
+                  )}
+                </span>
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.slice(1).map((row, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: Row coordinates are stable in this unsorted preview.
+            <TableRow key={index}>
+              <TableCell className="align-top text-muted-foreground">{index + 1}</TableCell>
+              {rows[0]?.map((_, column) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: Duplicate CSV values are valid; column position identifies each cell.
+                <TableCell key={column} className="max-w-80 whitespace-pre-wrap break-words align-top">
+                  {row[column] === REDACTED ? <MaskedCell /> : (row[column] ?? "")}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </DialogScrollArea>
+  );
+
   const content = (
     <div className="flex min-h-0 min-w-0 flex-col gap-3">
       <ListState
@@ -133,62 +181,40 @@ export function DatasetCsvPreview({
         </div>
       )}
       {rows.length > 1 && (
-        <Tabs defaultValue="rows" className="min-w-0">
+        <Tabs defaultValue="detail" className="min-w-0">
           <TabsList variant="line">
-            <TabsTrigger value="rows">Rows</TabsTrigger>
+            <TabsTrigger value="detail">Detail</TabsTrigger>
+            <TabsTrigger value="compact">Compact</TabsTrigger>
             <TabsTrigger value="column">Column</TabsTrigger>
           </TabsList>
-          <TabsContent value="rows" className="min-w-0">
-            <DialogScrollArea
-              horizontal
-              contentLabel="CSV preview table"
-              className={cn(
-                "rounded-lg border border-border",
-                inline
-                  ? "max-h-[max(16rem,calc(100dvh-22rem))] sm:max-h-[max(16rem,calc(100dvh-19rem))]"
-                  : "max-h-[55dvh]",
-              )}
-              contentClassName="p-0!"
-            >
-              <Table>
-                <TableHeader className="sticky top-0 bg-muted">
-                  <TableRow>
-                    <TableHead className="w-12">Row</TableHead>
-                    {rows[0].map((column, index) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: Column positions are fixed in this immutable preview.
-                      <TableHead key={index} className="min-w-36 whitespace-normal break-words">
-                        <span className="inline-flex items-center gap-1.5">
-                          {column || `Column ${index + 1}`}
-                          {/* A column hidden from top to bottom says so in its header. */}
-                          {rows.length > 1 && rows.slice(1).every((row) => row[index] === REDACTED) && (
-                            <EyeOff className="size-3.5 text-muted-foreground" aria-label={MASKED_LABEL}>
-                              <title>{MASKED_LABEL}</title>
-                            </EyeOff>
-                          )}
-                        </span>
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.slice(1).map((row, index) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: Row coordinates are stable in this unsorted preview.
-                    <TableRow key={index}>
-                      <TableCell className="align-top text-muted-foreground">{index + 1}</TableCell>
-                      {rows[0].map((_, column) => (
-                        // biome-ignore lint/suspicious/noArrayIndexKey: Duplicate CSV values are valid; column position identifies each cell.
-                        <TableCell key={column} className="max-w-80 whitespace-pre-wrap break-words align-top">
-                          {row[column] === REDACTED ? <MaskedCell /> : (row[column] ?? "")}
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </DialogScrollArea>
+          <TabsContent value="detail" className="min-w-0">
+            <div className="flex flex-wrap gap-x-5 gap-y-1 border-y bg-muted/25 px-3 py-3 text-muted-foreground text-xs">
+              <span>{version.row_count.toLocaleString("en-US")} rows</span>
+              <span>{preview?.columns.length ?? 0} columns</span>
+              <span>Preview of {preview?.rows.length ?? 0} rows</span>
+            </div>
+            {maskingAvailable ? (
+              <p className="px-3 py-2 text-muted-foreground text-xs">
+                Column profiles are unavailable while preview masking is enabled.
+              </p>
+            ) : (
+              <DatasetColumnProfile projectId={projectId} datasetId={datasetId} versionId={version.id} compact />
+            )}
+
+            {previewTable}
+          </TabsContent>
+          <TabsContent value="compact" className="min-w-0">
+            {previewTable}
           </TabsContent>
           <TabsContent value="column">
-            <DatasetColumnProfile projectId={projectId} datasetId={datasetId} versionId={version.id} />
+            {maskingAvailable ? (
+              <p className="py-4 text-muted-foreground text-sm">
+                Column profiles are unavailable while preview masking is enabled. Use Detail or Compact to view rows
+                under the current preview settings.
+              </p>
+            ) : (
+              <DatasetColumnProfile projectId={projectId} datasetId={datasetId} versionId={version.id} />
+            )}
           </TabsContent>
         </Tabs>
       )}

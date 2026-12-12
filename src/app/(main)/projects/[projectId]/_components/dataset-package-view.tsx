@@ -272,12 +272,19 @@ function PackageResourcePreviewGrid({
             <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
           </TabsContent>
           <TabsContent value="column">
-            <DatasetColumnProfile
-              projectId={projectId}
-              datasetId={datasetId}
-              versionId={versionId}
-              resourceName={resource.name}
-            />
+            {preview.masking_available ? (
+              <p className="py-4 text-muted-foreground text-sm">
+                Column profiles are unavailable while preview masking is enabled. Use Detail or Compact to view rows
+                under the current preview settings.
+              </p>
+            ) : (
+              <DatasetColumnProfile
+                projectId={projectId}
+                datasetId={datasetId}
+                versionId={versionId}
+                resourceName={resource.name}
+              />
+            )}
           </TabsContent>
         </Tabs>
       )}
