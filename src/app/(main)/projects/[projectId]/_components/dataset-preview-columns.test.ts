@@ -10,6 +10,6 @@ describe("preview columns", () => {
     const html = renderToStaticMarkup(createElement(DatasetPreviewColumns, { columns: ["subject_id", ""] }));
     expect(html).toContain("subject_id");
     expect(html).toContain("Column 2");
-    expect(html).not.toContain("distinct");
+    expect(html).toContain("distinct summaries are unavailable");
   });
 });

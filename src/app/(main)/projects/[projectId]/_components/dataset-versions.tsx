@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { Eye, EyeOff, Package } from "lucide-react";
+import { Eye, EyeOff, Package, Sheet } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { usePackageFeatureAvailable } from "@/hooks/use-dataset-packages";
@@ -16,7 +17,7 @@ import { datasetFileAccept, describeDatasetFileTypes } from "@/lib/dataset-file"
 
 import { CsvFileInput } from "./csv-file-input";
 import { DatasetCsvPreview } from "./dataset-csv-preview";
-import { timeAgo } from "./dataset-format";
+import { formatSize, timeAgo } from "./dataset-format";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { ListState, perform, validateDatasetFile } from "./workspace-ui";
@@ -180,16 +181,45 @@ export function DatasetPreview({
           )}
         </div>
       </div>
-      <DatasetCsvPreview
-        key={version.id}
-        projectId={projectId}
-        datasetId={dataset.id}
-        version={version}
-        inline
-        note={false}
-        revealed={revealed}
-        onMaskingAvailable={setMaskingAvailable}
-      />
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle className="min-w-0 break-words">
+            {version.original_filename}{" "}
+            <span className="font-normal text-muted-foreground">({formatSize(version.size_bytes)})</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]">
+          <div className="min-w-0 lg:order-2">
+            <p className="font-medium text-sm">Data explorer</p>
+            <p className="mt-2 text-muted-foreground text-xs">
+              Version {version.version_number} · {formatSize(version.size_bytes)}
+            </p>
+            <div className="mt-3 flex min-w-0 items-center gap-2 rounded-md bg-muted px-2.5 py-2 text-sm">
+              <Sheet className="size-4 shrink-0" aria-hidden="true" />
+              <span className="truncate" title={version.original_filename}>
+                {version.original_filename}
+              </span>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 border-t pt-3 text-muted-foreground text-xs lg:flex-col lg:gap-2">
+              <p className="w-full font-medium text-foreground text-sm">Summary</p>
+              <span>1 file</span>
+              <span>{version.column_names.length} columns</span>
+            </div>
+          </div>
+          <div className="min-w-0 lg:order-1">
+            <DatasetCsvPreview
+              key={version.id}
+              projectId={projectId}
+              datasetId={dataset.id}
+              version={version}
+              inline
+              note={false}
+              revealed={revealed}
+              onMaskingAvailable={setMaskingAvailable}
+            />
+          </div>
+        </CardContent>
+      </Card>
     </section>
   );
 }
