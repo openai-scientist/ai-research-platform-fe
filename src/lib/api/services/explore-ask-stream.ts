@@ -333,12 +333,13 @@ export async function streamExploreAsk(
   input: AskExploreInput,
   handlers: StreamExploreAskHandlers = {},
 ): Promise<StreamExploreAskResult> {
-  const body: { question: string; parent_step_id?: string; request_id?: string; scope?: AskExploreInput["scope"] } = {
+  const body: AskExploreInput = {
     question: input.question,
   };
   if (input.parent_step_id) body.parent_step_id = input.parent_step_id;
   if (input.request_id) body.request_id = input.request_id;
   if (input.scope) body.scope = input.scope;
+  if (input.clarification_confirmation) body.clarification_confirmation = input.clarification_confirmation;
 
   const timeoutMs = handlers.timeoutMs ?? EXPLORE_ASK_TIMEOUT_MS;
   const combinedController = new AbortController();

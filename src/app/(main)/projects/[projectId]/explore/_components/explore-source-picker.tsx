@@ -1497,6 +1497,7 @@ export function ExploreSourcePicker({
     [datasetResources, loadedVersionIds, sources],
   );
   const hasPackages = useMemo(() => sources.some((source) => isPackageExploreSource(source)), [sources]);
+  const missingVersionIds = loadedVersionIds.filter((id) => !sources.some((source) => source.version_id === id));
   const limitReached = loadedTableCount >= MAX_EXPLORE_TABLES;
 
   const projectDocumentsById = useMemo(() => new Map(projectDocuments.map((doc) => [doc.id, doc])), [projectDocuments]);
@@ -1687,6 +1688,35 @@ export function ExploreSourcePicker({
             )}
 
             {datasetsHeader}
+
+            {!sourcesLoading &&
+              missingVersionIds.map((id) => (
+                <div key={id} className="flex items-center justify-between gap-2">
+                  <span className="truncate text-muted-foreground text-xs">Unavailable source ({id})</span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={!canAsk || busy}
+                    onClick={() =>
+                      void onRemoveVersion({
+                        dataset_id: "",
+                        dataset_name: "Unavailable source",
+                        version_id: id,
+                        version_label: "",
+                        rows: null,
+                        columns: 0,
+                        source_kind: "raw",
+                        readable: false,
+                        reason: null,
+                        sealed_in: [],
+                      })
+                    }
+                  >
+                    Remove
+                  </Button>
+                </div>
+              ))}
 
             {sourcesLoading && (
               <div role="status" aria-label="Loading datasets" className="flex flex-col gap-2 py-1">

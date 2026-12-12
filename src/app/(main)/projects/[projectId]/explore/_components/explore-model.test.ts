@@ -173,12 +173,13 @@ describe("source picker state, sealed, and unreadable rules", () => {
     );
     const tenIds = elevenSources.slice(0, MAX_EXPLORE_TABLES).map((s) => s.version_id);
 
-    expect(getSourceDisabledReason(elevenSources[10], tenIds, elevenSources)).toContain("up to 10 tables");
+    expect(getSourceDisabledReason(elevenSources[10], tenIds, elevenSources)).toContain("up to 5 dataset versions");
     expect(toggleSourceSelection(tenIds, elevenSources[10], elevenSources)).toEqual(tenIds);
     expect(toggleSourceSelection(tenIds, elevenSources[0], elevenSources)).toEqual(tenIds.slice(1));
 
     expect(canSaveSourceSelection([], elevenSources).ok).toBe(false);
-    expect(canSaveSourceSelection(tenIds, elevenSources)).toEqual({ ok: true, reason: null });
+    expect(canSaveSourceSelection(tenIds.slice(0, 5), elevenSources)).toEqual({ ok: true, reason: null });
+    expect(canSaveSourceSelection(tenIds, elevenSources).ok).toBe(false);
     expect(canSaveSourceSelection([...tenIds, "v-11"], elevenSources).ok).toBe(false);
 
     // Packages count each resource as one table against the limit of 10

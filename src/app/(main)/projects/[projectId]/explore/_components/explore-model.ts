@@ -22,7 +22,7 @@ import { buildStepTree, type ColumnMark, goalText, type StepNode } from "./threa
 
 export const MIN_EXPLORE_SOURCES = 1;
 export const MAX_EXPLORE_TABLES = 10;
-export const MAX_EXPLORE_SOURCES = MAX_EXPLORE_TABLES;
+export const MAX_EXPLORE_SOURCES = 5;
 
 const numberFormat = new Intl.NumberFormat("en-US");
 
@@ -354,11 +354,15 @@ export function getSourceDisabledReason(
   datasetResources?: Readonly<Record<string, readonly string[]>> | null,
 ): string | null {
   const isSelected = selectedVersionIds.includes(source.version_id);
+  if (isSelected) return null;
   const unavailable = getSourceUnavailableReason(source);
   if (unavailable) {
     return unavailable;
   }
   if (!isSelected) {
+    if (selectedVersionIds.length >= MAX_EXPLORE_SOURCES) {
+      return `You can explore up to ${MAX_EXPLORE_SOURCES} dataset versions per session.`;
+    }
     const currentTables = countLoadedTables(selectedVersionIds, sources, datasetResources);
     const sourceTables = getExploreSourceTableCount(source, datasetResources?.[source.version_id]);
     if (currentTables >= MAX_EXPLORE_TABLES) {
@@ -505,6 +509,9 @@ export function canSaveSourceSelection(
 ): { ok: boolean; reason: string | null } {
   if (selectedVersionIds.length < MIN_EXPLORE_SOURCES) {
     return { ok: false, reason: "Select at least 1 dataset version." };
+  }
+  if (selectedVersionIds.length > MAX_EXPLORE_SOURCES) {
+    return { ok: false, reason: `Select at most ${MAX_EXPLORE_SOURCES} dataset versions per session.` };
   }
   const byId = new Map(sources.map((source) => [source.version_id, source]));
   for (const id of selectedVersionIds) {

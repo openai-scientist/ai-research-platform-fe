@@ -6,6 +6,7 @@ import {
   getExploreSourceTableCount,
   getSourceUnavailableReason,
   isSourceSelectable,
+  MAX_EXPLORE_SOURCES,
   MAX_EXPLORE_TABLES,
 } from "./explore-model";
 
@@ -120,7 +121,7 @@ export function transitionIngestJob(job: ExploreIngestJob, event: ExploreIngestE
         datasetName: event.datasetName,
         progress: 100,
         phase: "added_limit_reached",
-        message: `Added ${event.datasetName} to this project, but this session can hold at most ${MAX_EXPLORE_TABLES} tables. Remove a table to load it.`,
+        message: `Added ${event.datasetName} to this project, but this session can hold at most ${MAX_EXPLORE_SOURCES} versions and ${MAX_EXPLORE_TABLES} tables. Remove a source to load it.`,
         loadedConfirmation: null,
       };
     case "FAILED":
@@ -205,7 +206,7 @@ export function resolveIngestSessionCapacity(
       ? sources.find((src) => src.version_id === versionId)
       : (sources as ReadonlyMap<string, ExploreSource>).get(versionId));
   const incomingTables = getExploreSourceTableCount(resolvedIncoming);
-  if (currentTables + incomingTables > MAX_EXPLORE_TABLES) {
+  if (currentVersionIds.length >= MAX_EXPLORE_SOURCES || currentTables + incomingTables > MAX_EXPLORE_TABLES) {
     return { kind: "limit_reached", nextVersionIds: [...currentVersionIds] };
   }
   return { kind: "load", nextVersionIds: [...currentVersionIds, versionId] };

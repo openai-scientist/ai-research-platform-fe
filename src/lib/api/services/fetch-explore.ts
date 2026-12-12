@@ -127,6 +127,7 @@ export interface ExploreSession {
 export const exploreStepTableSchema = z.object({
   dataset_version_id: z.string(),
   name: z.string(),
+  resource_name: z.string().nullable().optional(),
   part: z.enum(["all", "exploration"]),
   rows_read: z.number(),
   with_outcome: z.boolean(),
@@ -135,6 +136,7 @@ export const exploreStepTableSchema = z.object({
 export interface ExploreStepTable {
   dataset_version_id: string;
   name: string;
+  resource_name?: string | null;
   part: "all" | "exploration";
   rows_read: number;
   with_outcome: boolean;
@@ -328,6 +330,41 @@ export const exploreStepSchema = z.object({
   kind: z.enum(["answer", "report", "paper_answer"]).optional().default("answer"),
   question: z.string(),
   status: z.enum(["ok", "error", "running", "cancelled", "unsupported"]),
+  outcome: z
+    .enum([
+      "answered",
+      "clarification",
+      "insufficient_evidence",
+      "permission_denied",
+      "execution_error",
+      "running",
+      "cancelled",
+    ])
+    .nullable()
+    .optional(),
+  clarification: z
+    .object({ kind: z.string().optional(), question: z.string(), choices: z.array(z.string()) })
+    .nullable()
+    .optional(),
+  verification: z
+    .object({
+      status: z.enum(["pass", "blocked", "unverified"]),
+      reasons: z.array(z.string()),
+      checks: z.array(z.record(z.string(), z.unknown())),
+    })
+    .nullable()
+    .optional(),
+  provenance: z
+    .object({
+      selected_sources: z.array(z.record(z.string(), z.unknown())),
+      loaded_sources: z.array(z.record(z.string(), z.unknown())),
+      used_sources: z.array(z.string()).nullable(),
+      execution_source_evidence: z.string(),
+      constraints: z.record(z.string(), z.unknown()),
+      df_version: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
   message: z.string().nullable().optional().default(null),
   code: z.string().nullable().optional().default(null),
   rows: z
@@ -427,6 +464,29 @@ export interface ExploreStep {
   kind?: ExploreStepKind;
   question: string;
   status: ExploreStepStatus;
+  outcome?:
+    | "answered"
+    | "clarification"
+    | "insufficient_evidence"
+    | "permission_denied"
+    | "execution_error"
+    | "running"
+    | "cancelled"
+    | null;
+  clarification?: { kind?: string; question: string; choices: string[] } | null;
+  verification?: {
+    status: "pass" | "blocked" | "unverified";
+    reasons: string[];
+    checks: Record<string, unknown>[];
+  } | null;
+  provenance?: {
+    selected_sources: Record<string, unknown>[];
+    loaded_sources: Record<string, unknown>[];
+    used_sources: string[] | null;
+    execution_source_evidence: string;
+    constraints: Record<string, unknown>;
+    df_version: string | null;
+  } | null;
   message: string | null;
   code: string | null;
   rows: AskRow[];
@@ -553,12 +613,14 @@ export interface AskExploreInput {
   parent_step_id?: string | null;
   request_id?: string | null;
   scope?: ExploreAskScope;
+  clarification_confirmation?: { source_id: string; metric_column: string; confirmed: true };
 }
 
 export interface AnalyzeExploreInput {
   question: string;
   parent_step_id?: string | null;
   max_steps?: number;
+  clarification_confirmation?: { source_id: string; metric_column: string; confirmed: true };
 }
 
 export interface GenerateExploreInsightInput {
@@ -652,6 +714,7 @@ export const fetchExplore = {
       await apiService.post<ApiResult<ExploreSession>>(sessionsPath(projectId), {
         ...(input.title ? { title: input.title } : {}),
         ...(input.dataset_version_ids !== undefined ? { dataset_version_ids: input.dataset_version_ids } : {}),
+        ...(input.dataset_resources !== undefined ? { dataset_resources: input.dataset_resources } : {}),
         ...(input.paper_file_ids !== undefined ? { paper_file_ids: input.paper_file_ids } : {}),
       })
     ).data;
@@ -727,12 +790,13 @@ export const fetchExplore = {
     input: AskExploreInput,
     signal?: AbortSignal,
   ): Promise<ApiResult<ExploreStep>> => {
-    const body: { question: string; parent_step_id?: string; request_id?: string; scope?: ExploreAskScope } = {
+    const body: AskExploreInput = {
       question: input.question,
     };
     if (input.parent_step_id) body.parent_step_id = input.parent_step_id;
     if (input.request_id) body.request_id = input.request_id;
     if (input.scope) body.scope = input.scope;
+    if (input.clarification_confirmation) body.clarification_confirmation = input.clarification_confirmation;
 
     const res = (
       await apiService.post<ApiResult<ExploreStep>>(`${sessionPath(projectId, sessionId)}/ask`, body, {
@@ -765,11 +829,12 @@ export const fetchExplore = {
     input: AnalyzeExploreInput,
     signal?: AbortSignal,
   ): Promise<ApiResult<ExploreStep>> => {
-    const body: { question: string; parent_step_id?: string; max_steps?: number } = {
+    const body: AnalyzeExploreInput = {
       question: input.question,
     };
     if (input.parent_step_id) body.parent_step_id = input.parent_step_id;
     if (typeof input.max_steps === "number") body.max_steps = input.max_steps;
+    if (input.clarification_confirmation) body.clarification_confirmation = input.clarification_confirmation;
 
     const res = (
       await apiService.post<ApiResult<ExploreStep>>(`${sessionPath(projectId, sessionId)}/analyze`, body, { signal })

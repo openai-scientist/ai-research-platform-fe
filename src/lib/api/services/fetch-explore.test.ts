@@ -27,6 +27,65 @@ describe("fetchExplore service", () => {
     vi.clearAllMocks();
   });
 
+  it("sends explicit resources on session creation and preserves them in the response", async () => {
+    const session = {
+      id: "session",
+      title: "Analysis",
+      created_at: "2026-12-09T00:00:00Z",
+      created_by: "user",
+      last_activity_at: null,
+      dataset_version_ids: ["version"],
+      dataset_resources: { version: ["orders.csv"] },
+      step_count: 0,
+    };
+    mockedApi.post.mockResolvedValueOnce({ data: { data: session, meta: {} } } as never);
+    const result = await fetchExplore.createSession("project", {
+      dataset_version_ids: ["version"],
+      dataset_resources: { version: ["orders.csv"] },
+    });
+    expect(mockedApi.post).toHaveBeenCalledWith("/projects/project/explore/sessions", {
+      dataset_version_ids: ["version"],
+      dataset_resources: { version: ["orders.csv"] },
+    });
+    expect(result.data.dataset_resources).toEqual({ version: ["orders.csv"] });
+  });
+
+  it("retains clarification, verification, provenance and resource names in persisted steps", () => {
+    const step = exploreStepSchema.parse({
+      id: "step",
+      session_id: "session",
+      question: "profit?",
+      status: "ok",
+      created_at: "2026-12-09",
+      created_by: "user",
+      outcome: "clarification",
+      clarification: { kind: "metric_definition", question: "Which column?", choices: [] },
+      verification: { status: "blocked", reasons: ["Missing definition"], checks: [] },
+      provenance: {
+        selected_sources: [],
+        loaded_sources: [{ source_id: "v:sales", resource_name: "sales", columns: ["value_usd"] }],
+        used_sources: null,
+        execution_source_evidence: "Not available",
+        constraints: {},
+        df_version: null,
+      },
+      tables: [
+        {
+          dataset_version_id: "v",
+          name: "Sales",
+          resource_name: "sales.csv",
+          part: "all",
+          rows_read: 2,
+          with_outcome: false,
+        },
+      ],
+    });
+    expect(step.clarification?.kind).toBe("metric_definition");
+    expect(step.provenance?.loaded_sources[0].source_id).toBe("v:sales");
+    expect(step.verification?.status).toBe("blocked");
+    expect(step.tables?.[0].resource_name).toBe("sales.csv");
+  });
+
   it("calls GET /projects/{id}/explore/sources and preserves real backend source shapes (raw + intake, sealed_in, reasons)", async () => {
     const payload = {
       data: [
@@ -250,6 +309,19 @@ describe("fetchExplore service", () => {
     expect(first.data.tables).toHaveLength(1);
     expect(first.data.part).toBe("exploration");
     expect(first.data.with_outcome).toBe(true);
+
+    const confirmation = { source_id: "v:sales", metric_column: "value_usd", confirmed: true as const };
+    mockedApi.post.mockResolvedValueOnce({ data: { data: step, meta: {} } } as never);
+    await fetchExplore.ask("proj-1", "sess-1", {
+      question: "profit?",
+      parent_step_id: "clarify",
+      clarification_confirmation: confirmation,
+    });
+    expect(mockedApi.post).toHaveBeenLastCalledWith(
+      "/projects/proj-1/explore/sessions/sess-1/ask",
+      { question: "profit?", parent_step_id: "clarify", clarification_confirmation: confirmation },
+      { signal: undefined, timeout: EXPLORE_ASK_TIMEOUT_MS },
+    );
 
     mockedApi.post.mockResolvedValueOnce({ data: { data: { ...step, parent_step_id: "step-1" }, meta: {} } } as never);
     await fetchExplore.ask("proj-1", "sess-1", { question: "Sort descending", parent_step_id: "step-1" });

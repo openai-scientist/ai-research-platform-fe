@@ -32,6 +32,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ExploreReportProgressItem, ExploreStep } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope, PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
@@ -907,6 +908,78 @@ function ReportChatBlock({
  * - Pending state with "Running 1 step" -> "Generating code" + existing WorkingNode loader
  * - Quiet "Stopped" notice when cancelled (no error card), error cards in flow for real failures
  */
+function MetricClarification({
+  step,
+  disabled,
+  onConfirm,
+}: {
+  step: ExploreStep;
+  disabled: boolean;
+  onConfirm: (source: string, column: string) => void;
+}) {
+  const [sourceId, setSourceId] = useState("");
+  const [column, setColumn] = useState("");
+  const sources = (step.provenance?.loaded_sources ?? []).flatMap((source) => {
+    if (typeof source.source_id !== "string" || !Array.isArray(source.columns)) return [];
+    const columns = source.columns.filter((value): value is string => typeof value === "string" && value.length > 0);
+    return [
+      {
+        id: source.source_id,
+        label: typeof source.resource_name === "string" ? source.resource_name : source.source_id,
+        columns,
+      },
+    ];
+  });
+  const selected = sources.find((source) => source.id === sourceId);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Select
+        value={sourceId}
+        onValueChange={(value) => {
+          setSourceId(value);
+          setColumn("");
+        }}
+        disabled={disabled}
+      >
+        <SelectTrigger aria-label="Select source">
+          <SelectValue placeholder="Select source" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {sources.map((source) => (
+              <SelectItem key={source.id} value={source.id}>
+                {source.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Select value={column} onValueChange={setColumn} disabled={disabled || !selected}>
+        <SelectTrigger aria-label="Select metric column">
+          <SelectValue placeholder="Select column" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {selected?.columns.map((name) => (
+              <SelectItem key={name} value={name}>
+                {name}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Button
+        type="button"
+        size="sm"
+        disabled={disabled || !selected || !column}
+        onClick={() => onConfirm(sourceId, column)}
+      >
+        Confirm metric
+      </Button>
+    </div>
+  );
+}
+
 export function ExploreChat({
   steps,
   stepsLoading,
@@ -938,6 +1011,8 @@ export function ExploreChat({
   onReaskWithScope,
   onOpenSources,
   onAskAboutStep,
+  staleClarificationIds,
+  onConfirmClarification,
   onExplainStep,
   onRetryStep,
   onEditStep,
@@ -979,6 +1054,8 @@ export function ExploreChat({
   onReaskWithScope?: (step: ExploreStep, scope: "data" | "papers") => void;
   onOpenSources?: () => void;
   onAskAboutStep: (step: ExploreStep) => void;
+  staleClarificationIds?: ReadonlySet<string>;
+  onConfirmClarification?: (step: ExploreStep, source: string, column: string) => void;
   onExplainStep?: (step: ExploreStep) => void;
   onRetryStep: (step: ExploreStep) => void;
   onEditStep: (step: ExploreStep) => void;
@@ -1097,7 +1174,53 @@ export function ExploreChat({
             const isReportOpened = panelOpen && openedReportStepId === step.id;
 
             let assistantBody: ReactNode;
-            if (unsupportedStep) {
+            if (step.outcome === "clarification" && step.clarification) {
+              assistantBody = (
+                <Alert>
+                  <Info />
+                  <AlertTitle>More information needed</AlertTitle>
+                  <AlertDescription className="flex flex-col gap-2">
+                    <span>{step.clarification.question}</span>
+                    {step.clarification.choices.map((choice) => (
+                      <span key={choice}>{choice}</span>
+                    ))}
+                    {step.clarification.kind === "metric_definition" ? (
+                      <MetricClarification
+                        step={step}
+                        disabled={
+                          !canAsk ||
+                          askDisabled ||
+                          hasBrokenSource ||
+                          Boolean(staleClarificationIds?.has(step.id)) ||
+                          !onConfirmClarification
+                        }
+                        onConfirm={(source, column) => onConfirmClarification?.(step, source, column)}
+                      />
+                    ) : (
+                      <span>Rephrase your question to start a new analysis.</span>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              );
+            } else if (
+              step.outcome === "insufficient_evidence" ||
+              step.outcome === "permission_denied" ||
+              step.verification?.status === "blocked"
+            ) {
+              assistantBody = (
+                <Alert>
+                  <Info />
+                  <AlertTitle>
+                    {step.outcome === "permission_denied" ? "Access denied" : "Insufficient evidence"}
+                  </AlertTitle>
+                  <AlertDescription>
+                    {step.message ||
+                      step.verification?.reasons.join(" ") ||
+                      "This result cannot be published with the available evidence."}
+                  </AlertDescription>
+                </Alert>
+              );
+            } else if (unsupportedStep) {
               const noticeText = step.message?.trim() || UNSUPPORTED_STEP_FALLBACK_MESSAGE;
               assistantBody = (
                 <Alert data-step-status="unsupported" className="rounded-xl bg-muted/35">
@@ -1257,6 +1380,28 @@ export function ExploreChat({
                 <UserQuestionBubble question={step.question} parentNumber={item.parentNumber} />
 
                 {assistantBody}
+                {step.verification && step.outcome === "answered" && (
+                  <p className="text-muted-foreground text-xs">
+                    {step.verification.status === "pass" ? "Verification checks passed" : "Not verified"}
+                    {step.verification.reasons.length > 0 ? `: ${step.verification.reasons.join(" ")}` : ""}
+                  </p>
+                )}
+                {step.verification?.checks.map((check) => (
+                  <p key={JSON.stringify(check)} className="text-muted-foreground text-xs">
+                    {String(check.code ?? "Check")}: {String(check.status ?? "unverified")}
+                    {typeof check.reason === "string" ? ` — ${check.reason}` : ""}
+                  </p>
+                ))}
+                {step.provenance && (
+                  <p className="text-muted-foreground text-xs">
+                    Selected sources: {step.provenance.selected_sources.length}. Loaded sources:{" "}
+                    {step.provenance.loaded_sources.length}.{" "}
+                    {step.provenance.used_sources === null
+                      ? "Sources used could not be verified."
+                      : `Sources used: ${step.provenance.used_sources.join(", ") || "none"}.`}{" "}
+                    {step.provenance.execution_source_evidence}
+                  </p>
+                )}
               </article>
             );
           })}

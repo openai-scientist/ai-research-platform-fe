@@ -646,6 +646,7 @@ export function ExploreStudio({
     token: number;
   } | null>(null);
   const [followUpStepId, setFollowUpStepId] = useState<string | null>(null);
+  const [staleClarificationIds, setStaleClarificationIds] = useState<Set<string>>(() => new Set());
   const [followHidden, setFollowHidden] = useState(false);
   const [ideasOpen, setIdeasOpen] = useState(false);
   const [pending, setPending] = useState<PendingExploreStep | null>(null);
@@ -1514,6 +1515,11 @@ export function ExploreStudio({
           ...(options.datasetResources !== undefined ? { dataset_resources: options.datasetResources } : {}),
         })
       ).data;
+      setFollowUpStepId(null);
+      setStaleClarificationIds(
+        (previous) =>
+          new Set([...previous, ...sessionSteps.filter((s) => s.outcome === "clarification").map((s) => s.id)]),
+      );
       queryClient.setQueryData<ExploreSession[]>(exploreKeys.sessions(projectId), (prev) =>
         prev ? prev.map((s) => (s.id === updated.id ? updated : s)) : prev,
       );
@@ -1941,6 +1947,11 @@ export function ExploreStudio({
       );
       activeVersionIdsRef.current = updated.dataset_version_ids;
       activeDatasetResourcesRef.current = updated.dataset_resources ?? EMPTY_DATASET_RESOURCES;
+      setFollowUpStepId(null);
+      setStaleClarificationIds(
+        (previous) =>
+          new Set([...previous, ...sessionSteps.filter((s) => s.outcome === "clarification").map((s) => s.id)]),
+      );
       setEntryTurns([]);
       setExplicitMode("data");
       setPreferredScope("data");
@@ -1950,7 +1961,7 @@ export function ExploreStudio({
       dispatchIngestJob(jobId, { type: "LOAD_SUCCEEDED", source });
       await invalidateExploreCaches(currentSid);
     },
-    [dispatchIngestJob, invalidateExploreCaches, isBelowMd, projectId, queryClient],
+    [dispatchIngestJob, invalidateExploreCaches, isBelowMd, projectId, queryClient, sessionSteps],
   );
 
   const pollAndLoadIngestJob = useCallback(
@@ -2162,7 +2173,14 @@ export function ExploreStudio({
     [appendEntryTurn],
   );
 
-  const ask = async (question: string, options?: { parentId?: string | null; scope?: ExploreAskScope }) => {
+  const ask = async (
+    question: string,
+    options?: {
+      parentId?: string | null;
+      scope?: ExploreAskScope;
+      confirmation?: { source_id: string; metric_column: string; confirmed: true };
+    },
+  ) => {
     const trimmed = question.trim();
     const targetScope = options?.scope ?? effectiveScope;
     let canRunScope = activeVersionIds.length > 0;
@@ -2214,6 +2232,7 @@ export function ExploreStudio({
         const createdSession = (
           await fetchExplore.createSession(projectId, {
             ...(activeVersionIds.length > 0 ? { dataset_version_ids: activeVersionIds } : {}),
+            ...(Object.keys(activeDatasetResources).length > 0 ? { dataset_resources: activeDatasetResources } : {}),
             ...(activePaperFileIds.length > 0 ? { paper_file_ids: activePaperFileIds } : {}),
           })
         ).data;
@@ -2242,6 +2261,7 @@ export function ExploreStudio({
         parent_step_id: parentId,
         request_id: requestId,
         scope: targetScope,
+        ...(options?.confirmation ? { clarification_confirmation: options.confirmation } : {}),
       };
       let step: ExploreStep;
       if (askStreamAvailable) {
@@ -2389,7 +2409,13 @@ export function ExploreStudio({
     }
   };
 
-  const runReport = async (question: string, options?: { parentId?: string | null }) => {
+  const runReport = async (
+    question: string,
+    options?: {
+      parentId?: string | null;
+      confirmation?: { source_id: string; metric_column: string; confirmed: true };
+    },
+  ) => {
     const trimmed = question.trim();
     if (!trimmed || !canAsk || activeVersionIds.length === 0 || !reportAvailable) return;
 
@@ -2420,6 +2446,7 @@ export function ExploreStudio({
         const createdSession = (
           await fetchExplore.createSession(projectId, {
             dataset_version_ids: activeVersionIds,
+            ...(Object.keys(activeDatasetResources).length > 0 ? { dataset_resources: activeDatasetResources } : {}),
           })
         ).data;
         if (controller.signal.aborted) return;
@@ -2441,7 +2468,16 @@ export function ExploreStudio({
       }
 
       const step = (
-        await fetchExplore.analyze(projectId, sid, { question: trimmed, parent_step_id: parentId }, controller.signal)
+        await fetchExplore.analyze(
+          projectId,
+          sid,
+          {
+            question: trimmed,
+            parent_step_id: parentId,
+            ...(options?.confirmation ? { clarification_confirmation: options.confirmation } : {}),
+          },
+          controller.signal,
+        )
       ).data;
       if (controller.signal.aborted) return;
 
@@ -3620,6 +3656,15 @@ export function ExploreStudio({
               onReaskWithScope={handleReaskWithScope}
               onOpenSources={handleOpenSourcesTab}
               onAskAboutStep={handleAskAboutStep}
+              staleClarificationIds={staleClarificationIds}
+              onConfirmClarification={(step, source_id, metric_column) => {
+                const options = {
+                  parentId: step.id,
+                  confirmation: { source_id, metric_column, confirmed: true as const },
+                };
+                if (isReportStep(step)) void runReport(step.question, options);
+                else void ask(step.question, { ...options, scope: "data" });
+              }}
               onExplainStep={(step) => handleExplainStep(step.id)}
               onRetryStep={(failedStep) =>
                 submitPrompt(failedStep.question, {
