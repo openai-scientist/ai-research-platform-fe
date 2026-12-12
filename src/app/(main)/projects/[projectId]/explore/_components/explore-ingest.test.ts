@@ -245,7 +245,8 @@ describe("Explore ingest state machine (drop / upload / connection -> wait for v
       }),
     );
     expect(writerHtml).toContain("or drop a file here");
-    expect(writerHtml).toContain("Show me the datasets in this project");
+    expect(writerHtml).toContain("Explore datasets");
+    expect(writerHtml).toContain("Compare datasets");
     expect(writerHtml).not.toContain("Upload a file");
     expect(writerHtml).not.toContain("Import from a connection");
 
