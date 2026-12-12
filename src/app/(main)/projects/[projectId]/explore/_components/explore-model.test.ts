@@ -633,6 +633,40 @@ describe("Explore UI rendering", () => {
     expect(deniedHtml).toContain("You do not have access to the datasets");
   });
 
+  it("shows one shared question list and prioritizes follow-ups over source suggestions", () => {
+    const render = (showFollowUps: boolean) =>
+      renderToStaticMarkup(
+        createElement(ExploreComposer, {
+          variant: "floating",
+          contextLabel: "2 papers",
+          hasSelectedStep: showFollowUps,
+          selectedStepNumber: showFollowUps ? "1" : null,
+          followUps: ["Explain the method"],
+          suggestions: ["First", "Second", "Third", "Fourth"].map((text) => ({ text })),
+          showFollowUps,
+          onHideFollowUps: () => undefined,
+          running: false,
+          reason: null,
+          error: null,
+          onClearContext: () => undefined,
+          onErrorAction: () => undefined,
+          onSubmit: () => undefined,
+          onStop: () => undefined,
+        }),
+      );
+    const suggestions = render(false);
+    const followUps = render(true);
+    for (const html of [suggestions, followUps]) {
+      expect(html.match(/data-composer-suggestions="true"/g)).toHaveLength(1);
+      expect(html).toContain("<ul");
+    }
+    expect(suggestions).toContain("Hide suggested questions");
+    expect(suggestions).toContain("Fourth");
+    expect(followUps).toContain("Hide follow-ups");
+    expect(followUps).toContain("Explain the method");
+    expect(followUps).not.toContain("Fourth");
+  });
+
   it("renders ExploreComposer with multi-dataset context chip, read-only reason, and FORMULATOR_OFF alert", () => {
     const readOnlyHtml = renderToStaticMarkup(
       createElement(ExploreComposer, {

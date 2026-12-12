@@ -66,41 +66,47 @@ const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const MAX_INLINE_COMPOSER_SOURCES = 2;
 
 /** A few "→ suggestion" lines attached on top of the composer when following up on a result or browsing ideas. */
-function FollowUpsBox({
+function QuestionSuggestions({
   heading,
   suggestions,
   onPick,
   onHide,
+  disabled,
 }: {
   heading: string;
   suggestions: readonly string[];
   onPick: (suggestion: string) => void;
-  onHide: () => void;
+  onHide?: () => void;
+  disabled: boolean;
 }) {
   return (
     <section
       aria-label={heading}
+      data-composer-suggestions="true"
       className="explore-collapsible-enter relative mb-1 rounded-xl border border-border/75 bg-card px-3 py-2 shadow-2xs"
     >
       <div className="flex items-center justify-between">
         <h3 className="font-medium text-muted-foreground text-xs">{heading}</h3>
-        <button
-          type="button"
-          aria-label={`Hide ${heading.toLowerCase()}`}
-          onClick={onHide}
-          className={cn(
-            "inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-            FOCUS,
-          )}
-        >
-          <X className="size-3" />
-        </button>
+        {onHide && (
+          <button
+            type="button"
+            aria-label={`Hide ${heading.toLowerCase()}`}
+            onClick={onHide}
+            className={cn(
+              "inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+              FOCUS,
+            )}
+          >
+            <X className="size-3" />
+          </button>
+        )}
       </div>
       <ul className="flex max-h-36 flex-col overflow-y-auto">
-        {suggestions.slice(0, 3).map((suggestion) => (
+        {suggestions.map((suggestion) => (
           <li key={suggestion}>
             <button
               type="button"
+              disabled={disabled}
               onClick={() => onPick(suggestion)}
               title={suggestion}
               className={cn(
@@ -506,55 +512,18 @@ export function ExploreComposer({
         </section>
       )}
 
-      {!mention && followUpsVisible && (
-        <FollowUpsBox
-          heading={followUpsHeading}
-          suggestions={followUps}
-          onPick={(suggestion) => {
+      {ideasExpanded && (
+        <QuestionSuggestions
+          heading={followUpsVisible ? followUpsHeading : "Suggested questions"}
+          suggestions={followUpsVisible ? followUps.slice(0, 3) : suggestions.slice(0, 4).map((item) => item.text)}
+          disabled={inputDisabled}
+          onPick={(question) => {
             setDraft("");
-            onSubmit(suggestion);
+            if (!followUpsVisible && onPickSuggestion) onPickSuggestion(question);
+            else onSubmit(question);
           }}
-          onHide={onHideFollowUps}
+          onHide={isFloating || followUpsVisible ? onHideFollowUps : undefined}
         />
-      )}
-
-      {suggestionsVisible && (
-        <section aria-label="Suggested questions" data-composer-suggestions="true" className="flex flex-col gap-1">
-          {isFloating && (
-            <div className="flex items-center justify-between">
-              <h3 className="font-medium text-muted-foreground text-xs">Suggested questions</h3>
-              <button
-                type="button"
-                aria-label="Hide suggested questions"
-                onClick={onHideFollowUps}
-                className={cn(
-                  "inline-flex size-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground",
-                  FOCUS,
-                )}
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-          )}
-          {suggestions.slice(0, 4).map((item) => (
-            <Button
-              key={item.text}
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={inputDisabled}
-              title={item.text}
-              onClick={() => {
-                setDraft("");
-                if (onPickSuggestion) onPickSuggestion(item.text);
-                else onSubmit(item.text);
-              }}
-              className="h-auto min-h-7 w-full justify-start whitespace-normal px-2 py-1 text-left font-normal text-xs"
-            >
-              <span>{item.text}</span>
-            </Button>
-          ))}
-        </section>
       )}
 
       <form
