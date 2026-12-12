@@ -1,15 +1,9 @@
-/** Formats an uploaded filename for display only; callers must retain the original for all operations. */
+/** Preserve the original name when no content-based suggestion is available. */
 export function displayFilename(filename: string): string {
-  const match = /^(.*?)(\.[^./\\]+)?$/.exec(filename);
-  if (!match) return filename;
-  const stem = match[1].replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
-  if (!stem) return filename;
-  return stem.charAt(0).toLocaleUpperCase() + stem.slice(1) + (match[2] ?? "");
+  return filename;
 }
 
-/** User-entered dataset names stay intact unless they are the uploaded filename's unchanged stem. */
-export function displayDatasetName(name: string, originalFilename?: string | null): string {
-  if (!originalFilename) return name;
-  const stem = originalFilename.replace(/\.[^.]+$/, "");
-  return name === stem ? displayFilename(name) : name;
+/** Dataset names may have been edited by the user and must remain intact. */
+export function displayDatasetName(name: string, _originalFilename?: string | null): string {
+  return name;
 }
