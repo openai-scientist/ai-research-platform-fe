@@ -1,8 +1,11 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { History, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExploreSession } from "@/lib/api/services/fetch-explore";
 
@@ -18,7 +21,8 @@ export interface ExploreSessionControlsProps {
   busy: boolean;
   /** Whether to render the truncated title inline beside the History/+ buttons. Defaults to true. */
   showTitle?: boolean;
-  onToggleHistory: () => void;
+  onHistoryOpenChange: (open: boolean) => void;
+  historyContent: ReactNode;
   onNewSession: () => void;
 }
 
@@ -35,7 +39,8 @@ export function ExploreSessionControls({
   canAsk,
   busy,
   showTitle = true,
-  onToggleHistory,
+  onHistoryOpenChange,
+  historyContent,
   onNewSession,
 }: ExploreSessionControlsProps) {
   const displayTitle = sessionLabel(currentSession, currentFirstQuestion, currentDatasetNames);
@@ -61,22 +66,27 @@ export function ExploreSessionControls({
           </Tooltip>
         )}
 
-        <Tooltip>
-          <TooltipTrigger asChild>
+        <Popover open={historyOpen} onOpenChange={onHistoryOpenChange}>
+          <PopoverTrigger asChild>
             <Button
               type="button"
               variant={historyOpen ? "secondary" : "ghost"}
-              size="icon-sm"
+              size="sm"
               aria-label="Session history"
-              aria-pressed={historyOpen}
-              onClick={onToggleHistory}
-              className="size-7 shrink-0 text-foreground/75 hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
+              className="shrink-0 gap-1.5"
             >
-              <History />
+              <History data-icon="inline-start" />
+              <span className="hidden sm:inline">History</span>
             </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">Session history</TooltipContent>
-        </Tooltip>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="h-[min(30rem,70dvh)] w-[min(22rem,calc(100vw-1rem))] gap-0 overflow-hidden p-0"
+          >
+            <h2 className="shrink-0 px-3.5 pt-3 font-semibold text-sm">Recent analyses</h2>
+            {historyContent}
+          </PopoverContent>
+        </Popover>
 
         {canAsk && (
           <Tooltip>
@@ -85,7 +95,7 @@ export function ExploreSessionControls({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                aria-label="New session"
+                aria-label="New analysis"
                 disabled={busy}
                 onClick={onNewSession}
                 className="size-7 shrink-0 text-foreground/75 hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
@@ -93,7 +103,7 @@ export function ExploreSessionControls({
                 <Plus />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="bottom">New session</TooltipContent>
+            <TooltipContent side="bottom">New analysis</TooltipContent>
           </Tooltip>
         )}
       </div>

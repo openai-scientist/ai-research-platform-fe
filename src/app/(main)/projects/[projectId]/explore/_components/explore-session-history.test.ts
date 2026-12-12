@@ -656,7 +656,6 @@ describe("ExploreHistoryPanel & ExploreDetailPanel History tab SSR", () => {
         currentSessionId: "s-auto",
       }),
     );
-    expect(panelHtml).toContain("History");
     expect(panelHtml).toContain("Alcohol levels by wine cultivar");
   });
 });

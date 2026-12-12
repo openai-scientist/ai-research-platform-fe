@@ -12,8 +12,9 @@ import {
   BookOpen,
   Database,
   FileText,
-  History,
   Lock,
+  Maximize2,
+  Minimize2,
   Package,
   Plug,
   Table2,
@@ -400,6 +401,8 @@ export function ExploreDetailPanel({
   activeTab,
   onTabChange,
   onClose,
+  expanded = false,
+  onToggleExpanded,
   step,
   chainItem,
   reportStep = null,
@@ -484,6 +487,8 @@ export function ExploreDetailPanel({
   onDeleteSession,
 }: {
   projectId: string;
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
   workspaceMode?: ExploreWorkspaceMode;
   activeTab: ExplorePanelTab;
   onTabChange: (tab: ExplorePanelTab) => void;
@@ -803,6 +808,30 @@ export function ExploreDetailPanel({
       onValueChange={(value) => onTabChange(value as ExplorePanelTab)}
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-0 overflow-hidden bg-card"
     >
+      {(activeTab === "paper" || activeTab === "profile") && loadedPaperFileIds.length > 0 && (
+        <fieldset aria-label="Selected papers" className="flex min-w-0 shrink-0 gap-1.5 overflow-x-auto px-3.5 py-2">
+          {selectedPapers.map((paper) => (
+            <Button
+              key={paper.project_file_id}
+              type="button"
+              variant={paperTarget?.projectFileId === paper.project_file_id ? "secondary" : "outline"}
+              size="sm"
+              aria-pressed={paperTarget?.projectFileId === paper.project_file_id}
+              title={getPaperDisplayTitle(paper)}
+              disabled={!onSelectPaper}
+              onClick={() => onSelectPaper?.(paper)}
+              className="h-7 max-w-48 shrink-0"
+            >
+              <span className="truncate">{getPaperDisplayTitle(paper)}</span>
+            </Button>
+          ))}
+          {missingPaperCount > 0 && (
+            <span className="self-center whitespace-nowrap text-muted-foreground text-xs">
+              {missingPaperCount} {missingPaperCount === 1 ? "paper unavailable" : "papers unavailable"}
+            </span>
+          )}
+        </fieldset>
+      )}
       <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 bg-card px-3 py-1.5 sm:px-3.5">
         <TabsList
           data-workspace-mode={workspaceMode}
@@ -853,7 +882,7 @@ export function ExploreDetailPanel({
                 data-icon="inline-start"
                 className={activeTab === "paper" ? "text-violet-600 dark:text-violet-400" : undefined}
               />
-              Paper
+              PDF
             </TabsTrigger>
           )}
           {visibleTabSet.has("profile") && (
@@ -878,17 +907,20 @@ export function ExploreDetailPanel({
               )}
             </TabsTrigger>
           )}
-          {visibleTabSet.has("history") && (
-            <TabsTrigger
-              value="history"
-              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
-            >
-              <History data-icon="inline-start" />
-              History
-            </TabsTrigger>
-          )}
         </TabsList>
 
+        {onToggleExpanded && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="hidden shrink-0 md:inline-flex"
+            aria-label={expanded ? "Restore panel" : "Expand panel"}
+            onClick={onToggleExpanded}
+          >
+            {expanded ? <Minimize2 /> : <Maximize2 />}
+          </Button>
+        )}
         <Button
           type="button"
           variant="ghost"
@@ -972,30 +1004,6 @@ export function ExploreDetailPanel({
         </TabsContent>
       )}
 
-      {(activeTab === "paper" || activeTab === "profile") && loadedPaperFileIds.length > 0 && (
-        <fieldset aria-label="Selected papers" className="flex min-w-0 shrink-0 gap-1.5 overflow-x-auto px-3.5 py-2">
-          {selectedPapers.map((paper) => (
-            <Button
-              key={paper.project_file_id}
-              type="button"
-              variant={paperTarget?.projectFileId === paper.project_file_id ? "secondary" : "outline"}
-              size="sm"
-              aria-pressed={paperTarget?.projectFileId === paper.project_file_id}
-              title={getPaperDisplayTitle(paper)}
-              disabled={!onSelectPaper}
-              onClick={() => onSelectPaper?.(paper)}
-              className="h-7 max-w-48 shrink-0"
-            >
-              <span className="truncate">{getPaperDisplayTitle(paper)}</span>
-            </Button>
-          ))}
-          {missingPaperCount > 0 && (
-            <span className="self-center whitespace-nowrap text-muted-foreground text-xs">
-              {missingPaperCount} {missingPaperCount === 1 ? "paper unavailable" : "papers unavailable"}
-            </span>
-          )}
-        </fieldset>
-      )}
       {visibleTabSet.has("profile") && (
         <TabsContent value="profile" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {paperTarget ? (

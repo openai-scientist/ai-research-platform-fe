@@ -1093,7 +1093,7 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(dataTabHtml).toContain(">3<");
   });
 
-  it("renders ExploreSessionControls (panel toggle, no popover), ExploreEntryView, and ExploreDetailPanel", () => {
+  it("renders ExploreSessionControls history popover, ExploreEntryView, and ExploreDetailPanel", () => {
     const session: ExploreSession = {
       id: "sess-1",
       title: "",
@@ -1130,15 +1130,16 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
         historyOpen: true,
         canAsk: true,
         busy: false,
-        onToggleHistory: () => undefined,
+        onHistoryOpenChange: () => undefined,
+        historyContent: null,
         onNewSession: () => undefined,
       }),
     );
     expect(controlsHtml).toContain("Wine study");
     expect(controlsHtml).toContain('aria-label="Session history"');
-    expect(controlsHtml).toContain('aria-pressed="true"');
-    expect(controlsHtml).toContain('aria-label="New session"');
-    expect(controlsHtml).not.toContain('data-slot="popover-trigger"');
+    expect(controlsHtml).toContain('aria-expanded="true"');
+    expect(controlsHtml).toContain('aria-label="New analysis"');
+    expect(controlsHtml).toContain('data-slot="popover-trigger"');
     expect(controlsHtml).not.toContain("Export");
     expect(controlsHtml).not.toContain("Explore /");
 
@@ -1179,9 +1180,9 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
         }),
       }),
     );
-    expect(entryEmptyHtml).toContain("Start exploring your data");
-    expect(entryEmptyHtml).toContain("Show me the datasets in this project");
-    expect(entryEmptyHtml).toContain("Compare two datasets side by side");
+    expect(entryEmptyHtml).toContain("What would you like to explore in your data?");
+    expect(entryEmptyHtml).toContain("Explore datasets");
+    expect(entryEmptyHtml).toContain("Compare datasets");
     expect(entryEmptyHtml).toContain("What can I ask?");
 
     const loadedSource = makeSource({

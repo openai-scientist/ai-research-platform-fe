@@ -125,6 +125,7 @@ import {
   expandCodeLinesToHighlight,
   isStepExplanationPending,
 } from "./explore-explanation";
+import { ExploreHistoryPanel } from "./explore-history-panel";
 import {
   createConnectionIngestJob,
   createUploadIngestJob,
@@ -177,7 +178,6 @@ import {
   readStoredPanelWidth,
   resolveExploreWorkspaceMode,
   setPanelTab,
-  toggleHistoryPanel,
   writeStoredPanelWidth,
 } from "./explore-panel";
 import {
@@ -472,6 +472,16 @@ export function ExploreStudio({
 
   // Right detail panel state (Result / Data / Paper / History) + persisted resizable width
   const [panel, setPanel] = useState<ExplorePanelState>(INITIAL_EXPLORE_PANEL_STATE);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [panelExpanded, setPanelExpanded] = useState(false);
+  useEffect(() => {
+    if (!panelExpanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !historyOpen) setPanelExpanded(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [historyOpen, panelExpanded]);
   const [panelWidth, setPanelWidth] = useState<number>(EXPLORE_PANEL_DEFAULT_PX);
   const workspaceContainerRef = useRef<HTMLDivElement>(null);
   const panelAsideRef = useRef<HTMLElement>(null);
@@ -1091,6 +1101,7 @@ export function ExploreStudio({
       cancelRequestedRef.current = false;
       activeAskRef.current = null;
       setCreatingNewSession(startNewSession);
+      setPanelExpanded(false);
       setSessionId(nextSessionId);
       setExplicitMode(null);
       setPanel((current) =>
@@ -1412,14 +1423,15 @@ export function ExploreStudio({
   }, []);
 
   const handleToggleHistoryTab = useCallback(() => {
-    setPanel((current) => toggleHistoryPanel(current));
+    setHistoryOpen((current) => !current);
   }, []);
 
   const handleSelectSession = useCallback(
     (nextId: string) => {
-      resetSessionView(nextId, false, { keepHistoryOpen: !isBelowMd });
+      resetSessionView(nextId, false);
+      setHistoryOpen(false);
     },
-    [isBelowMd, resetSessionView],
+    [resetSessionView],
   );
 
   const handlePanelTabChange = useCallback((tab: ExplorePanelTab) => {
@@ -1428,6 +1440,7 @@ export function ExploreStudio({
 
   const handleClosePanel = useCallback(() => {
     setPanel((current) => closeExplorePanel(current));
+    setPanelExpanded(false);
   }, []);
 
   const errorDatasetId = useMemo(() => {
@@ -3161,6 +3174,8 @@ export function ExploreStudio({
       activeTab={panel.tab}
       onTabChange={handlePanelTabChange}
       onClose={handleClosePanel}
+      expanded={panelExpanded}
+      onToggleExpanded={() => setPanelExpanded((current) => !current)}
       step={panelStep}
       chainItem={panelChainItem}
       reportStep={panelReportStep}
@@ -3333,7 +3348,6 @@ export function ExploreStudio({
             value="data"
             className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
           >
-            <Table2 className="text-muted-foreground" aria-hidden="true" />
             <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
               <span className="font-medium text-sm">Data</span>
               <span className="text-muted-foreground text-xs">Ask questions about selected datasets</span>
@@ -3343,7 +3357,6 @@ export function ExploreStudio({
             value="papers"
             className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
           >
-            <BookOpen className="text-muted-foreground" aria-hidden="true" />
             <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
               <span className="font-medium text-sm">Papers</span>
               <span className="text-muted-foreground text-xs">Ask questions about selected papers</span>
@@ -3358,7 +3371,7 @@ export function ExploreStudio({
     <section
       aria-label="Explore datasets"
       style={affectTheme}
-      className="relative -m-4 flex h-[calc(100dvh-3rem)] min-h-[34rem] min-w-0 flex-col overflow-hidden bg-background md:-m-6"
+      className="relative -m-4 flex h-[calc(100dvh-3rem)] min-h-0 min-w-0 flex-col overflow-hidden bg-background md:-m-6"
     >
       {documentReviews.dialog}
       <Dialog
@@ -3452,7 +3465,11 @@ export function ExploreStudio({
 
       {/* Calm top bar: seamless Julius-style header without harsh horizontal divider */}
       <header className="flex h-12 shrink-0 items-center justify-between gap-2 bg-background px-4 sm:px-5">
-        <div className="flex min-w-0 flex-1 items-center gap-1">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="hidden shrink-0 font-semibold text-sm sm:inline">Explore</span>
+          <span className="hidden text-muted-foreground sm:inline" aria-hidden="true">
+            /
+          </span>
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -3571,11 +3588,32 @@ export function ExploreStudio({
             currentFirstQuestion={sessionSteps[0]?.question ?? null}
             currentDatasetNames={currentDatasetNames}
             draftCreatedAt={draftCreatedAt}
-            historyOpen={panel.open && panel.tab === "history"}
+            historyOpen={historyOpen}
             canAsk={canAsk}
             busy={busy || isRunning}
             showTitle={false}
-            onToggleHistory={handleToggleHistoryTab}
+            onHistoryOpenChange={setHistoryOpen}
+            historyContent={
+              <ExploreHistoryPanel
+                sessions={sessionList}
+                currentSessionId={activeSessionId}
+                currentFirstQuestion={sessionSteps[0]?.question ?? null}
+                sourcesByVersion={sourcesByVersion}
+                canAsk={canAsk}
+                busy={busy || isRunning}
+                generatingTitleSessionIds={generatingTitleSessionIds}
+                regenerateTitleAvailable={regenerateTitleAvailable}
+                onSelectSession={handleSelectSession}
+                onNewSession={() => {
+                  setHistoryOpen(false);
+                  void handleCreateNewSession();
+                }}
+                onRenameSession={handleRenameSession}
+                onRegenerateTitle={handleRegenerateTitle}
+                onDeleteSession={handleDeleteSession}
+                onClose={() => setHistoryOpen(false)}
+              />
+            }
             onNewSession={() => void handleCreateNewSession()}
           />
         </div>
@@ -3583,9 +3621,15 @@ export function ExploreStudio({
 
       {/* Main wide workspace: centered chat + optional on-demand right detail panel (Sheet below md) */}
       <div ref={workspaceContainerRef} className="flex min-h-0 w-full min-w-0 flex-1 overflow-hidden">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+            panel.open && panelExpanded && !isBelowMd && "hidden",
+          )}
+        >
           {!showConversation ? (
             <ExploreEntryView
+              workspaceMode={workspaceMode}
               projectId={projectId}
               sources={sources}
               resolvedSources={resolvedSources}
@@ -3820,23 +3864,25 @@ export function ExploreStudio({
         {/* Desktop resizable right panel (md+): Julius-style floating rounded surface with invisible resize gutter */}
         {panel.open && !isBelowMd && (
           <>
-            <hr
-              tabIndex={0}
-              aria-orientation="vertical"
-              aria-label="Resize right panel"
-              aria-valuemin={EXPLORE_PANEL_MIN_PX}
-              aria-valuemax={1200}
-              aria-valuenow={panelWidth}
-              title="Drag to resize · Double-click to reset"
-              onPointerDown={handlePanelResizePointerDown}
-              onDoubleClick={handlePanelResizeReset}
-              onKeyDown={handlePanelResizeKeyDown}
-              className="relative m-0 hidden h-full w-3 shrink-0 cursor-col-resize select-none items-center justify-center border-0 bg-transparent outline-none after:block after:h-10 after:w-1 after:rounded-full after:bg-transparent after:transition-colors after:duration-150 hover:after:bg-muted-foreground/35 focus-visible:after:bg-primary/65 md:flex"
-            />
+            {!panelExpanded && (
+              <hr
+                tabIndex={0}
+                aria-orientation="vertical"
+                aria-label="Resize right panel"
+                aria-valuemin={EXPLORE_PANEL_MIN_PX}
+                aria-valuemax={1200}
+                aria-valuenow={panelWidth}
+                title="Drag to resize · Double-click to reset"
+                onPointerDown={handlePanelResizePointerDown}
+                onDoubleClick={handlePanelResizeReset}
+                onKeyDown={handlePanelResizeKeyDown}
+                className="relative m-0 hidden h-full w-3 shrink-0 cursor-col-resize select-none items-center justify-center border-0 bg-transparent outline-none after:block after:h-10 after:w-1 after:rounded-full after:bg-transparent after:transition-colors after:duration-150 hover:after:bg-muted-foreground/35 focus-visible:after:bg-primary/65 md:flex"
+              />
+            )}
             <aside
               ref={panelAsideRef}
               aria-label="Explore detail panel"
-              style={{ "--explore-panel-width": `${panelWidth}px` } as CSSProperties}
+              style={{ "--explore-panel-width": panelExpanded ? "100%" : `${panelWidth}px` } as CSSProperties}
               className="explore-detail-panel explore-panel-enter hidden min-h-0 min-w-0 flex-col overflow-hidden bg-card md:mt-1 md:mr-3 md:mb-3 md:flex md:rounded-2xl md:border md:border-border/85 md:shadow-xs dark:md:border-border/65 dark:md:shadow-2xs"
             >
               {detailPanel}
