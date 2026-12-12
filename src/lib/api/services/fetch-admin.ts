@@ -207,7 +207,34 @@ export interface IntegrationItem {
   updated_at: string | null;
 }
 
+export type EmbeddingProvider = "local" | "gemini";
+export interface EmbeddingSettings {
+  provider: EmbeddingProvider;
+  version: number;
+  dimensions: number;
+  models: Record<EmbeddingProvider, string>;
+  gemini_configured: boolean;
+}
+
 export const fetchAdmin = {
+  getEmbedding: async (signal?: AbortSignal) =>
+    (await apiService.get<ApiResult<EmbeddingSettings>>("/admin/embedding", undefined, { signal })).data.data,
+  testEmbedding: async (provider: EmbeddingProvider) =>
+    (
+      await apiService.post<ApiResult<{ latency_ms: number }>>(
+        "/admin/embedding/test",
+        { provider },
+        { timeout: 65000 },
+      )
+    ).data.data,
+  saveEmbedding: async (provider: EmbeddingProvider, version: number) =>
+    (
+      await apiService.put<ApiResult<{ latency_ms: number; version: number; provider: EmbeddingProvider }>>(
+        "/admin/embedding",
+        { provider, version },
+        { timeout: 65000 },
+      )
+    ).data.data,
   createUser: async (data: CreateUserRequest): Promise<ApiResult<UserCreated>> => {
     const response = await apiService.post<ApiResult<UserCreated>>("/users", data);
     return response.data;

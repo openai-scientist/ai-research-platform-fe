@@ -15,6 +15,7 @@ import { fetchAdmin, type ModelProfile, type ModelRole } from "@/lib/api/service
 import { timeAgo } from "../../../projects/[projectId]/_components/dataset-format";
 import { ModelForm, RUN_MODEL_DETAILS, RUN_MODEL_ROLES, useRunModelProfiles } from "../../_components/run-models";
 import { ConnectionCard, ConnectionSection, StatusChip } from "./connection-card";
+import { EmbeddingConnection, useEmbeddingConnection } from "./embedding-connection";
 import {
   deriveModelCardState,
   isModelProfileConfigured,
@@ -160,6 +161,7 @@ function ModelCard({
 /** The models every run uses, one card per role. A card opens its editor; Test all checks every saved one. */
 export function ProviderConnections() {
   const models = useRunModelProfiles();
+  const embedding = useEmbeddingConnection();
   const [outcomes, setOutcomes] = useState<Partial<Record<ModelRole, ModelTestOutcome>>>({});
   const [testing, setTesting] = useState<ModelRole[]>([]);
   const targets = RUN_MODEL_ROLES.flatMap((role) => {
@@ -170,7 +172,10 @@ export function ProviderConnections() {
   const run = useApiMutation(async (items: { role: ModelRole; profile: ModelProfile }[]) => {
     setTesting(items.map((item) => item.role));
     try {
-      const results = await Promise.all(items.map(({ role, profile }) => probe(role, profile)));
+      const [results, embeddingPassed] = await Promise.all([
+        Promise.all(items.map(({ role, profile }) => probe(role, profile))),
+        embedding.testSaved(),
+      ]);
       setOutcomes((current) => {
         const next = { ...current };
         items.forEach(({ role }, index) => {
@@ -178,7 +183,7 @@ export function ProviderConnections() {
         });
         return next;
       });
-      return items.map(({ role }, index) => ({ role, ...results[index] }));
+      return { results: items.map(({ role }, index) => ({ role, ...results[index] })), embeddingPassed };
     } finally {
       setTesting([]);
     }
@@ -186,10 +191,10 @@ export function ProviderConnections() {
 
   const testAll = () =>
     run.mutate(targets, {
-      onSuccess: (results) => {
+      onSuccess: ({ results, embeddingPassed }) => {
         const failures = results.filter((result) => !result.ok);
-        if (failures.length === 0) {
-          toast.success(results.length === 1 ? "Connection passed." : `${results.length} connections passed.`);
+        if (failures.length === 0 && embeddingPassed) {
+          toast.success(results.length === 0 ? "Connection passed." : `${results.length + 1} connections passed.`);
         }
         for (const failure of failures) {
           toast.error(failure.message, { description: RUN_MODEL_DETAILS[failure.role].title });
@@ -200,13 +205,13 @@ export function ProviderConnections() {
   return (
     <ConnectionSection
       title="Model connections"
-      description="The OpenAI-compatible provider and model each role calls through the gateway."
+      description="Configure models for research, review, Explore and document search."
       actions={
         <Button
           type="button"
           variant="outline"
           size="sm"
-          disabled={targets.length === 0 || run.isPending}
+          disabled={models.isLoading || embedding.query.isLoading || embedding.busy || run.isPending}
           onClick={testAll}
         >
           {run.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
@@ -243,6 +248,7 @@ export function ProviderConnections() {
       {!models.data &&
         !models.isError &&
         ["a", "b", "c"].map((key) => <Skeleton key={key} className="h-[4.5rem] rounded-xl" />)}
+      <EmbeddingConnection connection={embedding} />
     </ConnectionSection>
   );
 }
