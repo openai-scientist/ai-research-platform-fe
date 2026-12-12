@@ -877,20 +877,21 @@ export function ExploreDetailPanel({
           {visibleTabSet.has("paper") && (
             <TabsTrigger
               value="paper"
-              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
+              aria-label="PDF"
+              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5 @max-[500px]:px-1"
             >
               <BookOpen
                 data-icon="inline-start"
                 className={activeTab === "paper" ? "text-violet-600 dark:text-violet-400" : undefined}
               />
-              PDF
+              <span className="@max-[500px]:hidden">PDF</span>
             </TabsTrigger>
           )}
           {visibleTabSet.has("profile") && (
             <TabsTrigger
               value="profile"
               aria-label="Research profile"
-              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
+              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5 @max-[500px]:px-1"
             >
               <BookOpen data-icon="inline-start" /> <span className="@max-[500px]:hidden">Research profile</span>
             </TabsTrigger>
@@ -898,12 +899,16 @@ export function ExploreDetailPanel({
           {visibleTabSet.has("sources") && (
             <TabsTrigger
               value="sources"
-              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
+              aria-label={totalLoadedSourcesCount > 0 ? `Sources, ${totalLoadedSourcesCount} loaded` : "Sources"}
+              className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5 @max-[500px]:px-1"
             >
               <Database data-icon="inline-start" />
-              <span>Sources</span>
+              <span className="@max-[500px]:hidden">Sources</span>
               {totalLoadedSourcesCount > 0 && (
-                <Badge variant="secondary" className="ml-0.5 h-4 px-1 font-mono text-[10px] tabular-nums">
+                <Badge
+                  variant="secondary"
+                  className="ml-0.5 h-4 px-1 font-mono text-[10px] tabular-nums @max-[500px]:hidden"
+                >
                   {totalLoadedSourcesCount}
                 </Badge>
               )}
