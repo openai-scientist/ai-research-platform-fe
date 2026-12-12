@@ -14,6 +14,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { createPortal } from "react-dom";
 import { Document, Page, pdfjs } from "react-pdf";
 import type { PageCallback } from "react-pdf/dist/shared/types.js";
 import { toast } from "sonner";
@@ -57,6 +58,7 @@ export interface ExplorePdfViewerProps {
   canAsk: boolean;
   confirming?: boolean;
   onConfirmCitation?: (target: ActivePaperCitationTarget) => Promise<void> | void;
+  toolbarContainer?: HTMLElement | null;
 }
 
 function ExplorePdfViewerClientInner({
@@ -65,6 +67,7 @@ function ExplorePdfViewerClientInner({
   canAsk,
   confirming = false,
   onConfirmCitation,
+  toolbarContainer,
 }: ExplorePdfViewerProps) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
@@ -299,93 +302,104 @@ function ExplorePdfViewerClientInner({
   const hasCitation = target.n !== null;
   const offCitedPage = hasCitation && currentPage !== target.page;
 
+  const toolbar = (
+    <fieldset className="flex shrink-0 items-center gap-1" aria-label="PDF controls">
+      <div className="flex items-center gap-0.5 rounded-md bg-muted/50 px-1 py-0.5 ring-1 ring-border/70">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={currentPage <= 1}
+          aria-label="Previous page"
+          onClick={() => goToPage(currentPage - 1)}
+          className="size-6"
+        >
+          <ChevronLeft />
+        </Button>
+        <form onSubmit={handlePageSubmit} className="flex items-center gap-1 px-0.5">
+          <input
+            type="text"
+            inputMode="numeric"
+            aria-label="Page number"
+            value={pageInput}
+            onChange={(event) => setPageInput(event.target.value)}
+            onBlur={() => {
+              const parsed = Number.parseInt(pageInput, 10);
+              if (Number.isFinite(parsed)) goToPage(parsed);
+              else setPageInput(String(currentPage));
+            }}
+            className={cn(
+              "h-5 w-9 rounded bg-background px-1 text-center font-mono text-[11px] text-foreground tabular-nums ring-1 ring-border/80",
+              FOCUS,
+            )}
+          />
+          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">/ {numPages ?? "–"}</span>
+        </form>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={numPages !== null && currentPage >= numPages}
+          aria-label="Next page"
+          onClick={() => goToPage(currentPage + 1)}
+          className="size-6"
+        >
+          <ChevronRight />
+        </Button>
+      </div>
+
+      <div className="flex items-center gap-0.5 rounded-md bg-muted/50 px-1 py-0.5 ring-1 ring-border/70">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={zoom <= MIN_ZOOM}
+          aria-label="Zoom out"
+          onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))))}
+          className="size-6"
+        >
+          <ZoomOut />
+        </Button>
+        <button
+          type="button"
+          onClick={() => setZoom(1)}
+          title="Fit page"
+          aria-label="Fit page"
+          className={cn(
+            "h-6 cursor-pointer rounded px-1.5 font-mono text-[11px] text-muted-foreground tabular-nums transition-colors hover:text-foreground",
+            FOCUS,
+          )}
+        >
+          {zoom === 1 ? (
+            <>
+              <span className="@max-[500px]:hidden">Fit </span>page
+            </>
+          ) : (
+            `${Math.round(zoom * 100)}%`
+          )}
+        </button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={zoom >= MAX_ZOOM}
+          aria-label="Zoom in"
+          onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))))}
+          className="size-6"
+        >
+          <ZoomIn />
+        </Button>
+      </div>
+    </fieldset>
+  );
+
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {/* The surrounding panel already identifies the paper. */}
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-2 py-1">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="flex items-center gap-0.5 rounded-md bg-muted/50 px-1 py-0.5 ring-1 ring-border/70">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              disabled={currentPage <= 1}
-              aria-label="Previous page"
-              onClick={() => goToPage(currentPage - 1)}
-              className="size-6"
-            >
-              <ChevronLeft />
-            </Button>
-            <form onSubmit={handlePageSubmit} className="flex items-center gap-1 px-0.5">
-              <input
-                type="text"
-                inputMode="numeric"
-                aria-label="Page number"
-                value={pageInput}
-                onChange={(event) => setPageInput(event.target.value)}
-                onBlur={() => {
-                  const parsed = Number.parseInt(pageInput, 10);
-                  if (Number.isFinite(parsed)) goToPage(parsed);
-                  else setPageInput(String(currentPage));
-                }}
-                className={cn(
-                  "h-5 w-9 rounded bg-background px-1 text-center font-mono text-[11px] text-foreground tabular-nums ring-1 ring-border/80",
-                  FOCUS,
-                )}
-              />
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">/ {numPages ?? "–"}</span>
-            </form>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              disabled={numPages !== null && currentPage >= numPages}
-              aria-label="Next page"
-              onClick={() => goToPage(currentPage + 1)}
-              className="size-6"
-            >
-              <ChevronRight />
-            </Button>
-          </div>
-
-          <div className="flex items-center gap-0.5 rounded-md bg-muted/50 px-1 py-0.5 ring-1 ring-border/70">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              disabled={zoom <= MIN_ZOOM}
-              aria-label="Zoom out"
-              onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Number((z - ZOOM_STEP).toFixed(2))))}
-              className="size-6"
-            >
-              <ZoomOut />
-            </Button>
-            <button
-              type="button"
-              onClick={() => setZoom(1)}
-              title="Fit page"
-              aria-label="Fit page"
-              className={cn(
-                "h-6 cursor-pointer rounded px-1.5 font-mono text-[11px] text-muted-foreground tabular-nums transition-colors hover:text-foreground",
-                FOCUS,
-              )}
-            >
-              {zoom === 1 ? "Fit page" : `${Math.round(zoom * 100)}%`}
-            </button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              disabled={zoom >= MAX_ZOOM}
-              aria-label="Zoom in"
-              onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Number((z + ZOOM_STEP).toFixed(2))))}
-              className="size-6"
-            >
-              <ZoomIn />
-            </Button>
-          </div>
-        </div>
-      </div>
+      {toolbarContainer ? (
+        createPortal(toolbar, toolbarContainer)
+      ) : (
+        <div className="flex justify-end px-2 py-1">{toolbar}</div>
+      )}
 
       {/* Citation context + Evidence confirmation bar */}
       {hasCitation && (
@@ -568,6 +582,8 @@ function arePdfViewerPropsEqual(prev: ExplorePdfViewerProps, next: ExplorePdfVie
   if (prev.projectId !== next.projectId) return false;
   if (prev.canAsk !== next.canAsk) return false;
   if (Boolean(prev.confirming) !== Boolean(next.confirming)) return false;
+  if (prev.toolbarContainer !== next.toolbarContainer) return false;
+  if (prev.onConfirmCitation !== next.onConfirmCitation) return false;
   const a = prev.target;
   const b = next.target;
   if (a === b) return true;

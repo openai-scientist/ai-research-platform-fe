@@ -621,6 +621,7 @@ export function ExploreDetailPanel({
     paperTarget && (activeTab === "paper" || mountedPdfFileId === paperTarget.projectFileId),
   );
   const selectedPapers = papers.filter((paper) => loadedPaperFileIds.includes(paper.project_file_id));
+  const [pdfToolbarContainer, setPdfToolbarContainer] = useState<HTMLDivElement | null>(null);
   const missingPaperCount = loadedPaperFileIds.length - selectedPapers.length;
 
   const activePaperItem = useMemo(
@@ -832,10 +833,10 @@ export function ExploreDetailPanel({
           )}
         </fieldset>
       )}
-      <div className="flex min-h-12 shrink-0 items-center justify-between gap-2 bg-card px-3 py-1.5 sm:px-3.5">
+      <div className="@container flex min-h-12 shrink-0 items-center gap-1 bg-card px-1 py-1.5 sm:px-2">
         <TabsList
           data-workspace-mode={workspaceMode}
-          className="h-9 min-w-0 flex-1 justify-start gap-1 overflow-x-auto bg-transparent p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          className="h-9 min-w-0 flex-1 justify-start gap-0 overflow-x-auto bg-transparent p-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {visibleTabSet.has("data") && (
             <TabsTrigger
@@ -888,9 +889,10 @@ export function ExploreDetailPanel({
           {visibleTabSet.has("profile") && (
             <TabsTrigger
               value="profile"
+              aria-label="Research profile"
               className="h-8 flex-none whitespace-nowrap px-2 text-xs data-active:bg-primary/10 data-active:text-primary data-active:shadow-none sm:px-2.5"
             >
-              <BookOpen data-icon="inline-start" /> Research profile
+              <BookOpen data-icon="inline-start" /> <span className="@max-[500px]:hidden">Research profile</span>
             </TabsTrigger>
           )}
           {visibleTabSet.has("sources") && (
@@ -909,6 +911,7 @@ export function ExploreDetailPanel({
           )}
         </TabsList>
 
+        <div ref={setPdfToolbarContainer} className={cn("shrink-0", activeTab !== "paper" && "hidden")} />
         {onToggleExpanded && (
           <Button
             type="button"
@@ -1041,6 +1044,7 @@ export function ExploreDetailPanel({
               canAsk={canAsk}
               confirming={confirmingPaperTarget}
               onConfirmCitation={onConfirmPaperTarget}
+              toolbarContainer={pdfToolbarContainer}
             />
           ) : null}
         </TabsContent>
