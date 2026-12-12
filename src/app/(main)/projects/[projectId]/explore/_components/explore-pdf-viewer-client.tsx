@@ -44,9 +44,6 @@ if (typeof window !== "undefined") {
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 0.25;
-const DEFAULT_CONTAINER_WIDTH = 480;
-const RESIZE_DEBOUNCE_MS = 160;
-const RESIZE_MIN_DELTA_PX = 4;
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
 interface LoadedPdfPageMetrics extends PdfViewportMetrics {
@@ -73,7 +70,7 @@ function ExplorePdfViewerClientInner({
   const highlightRef = useRef<HTMLDivElement>(null);
   const lastScrolledKeyRef = useRef<string | null>(null);
 
-  const [containerWidth, setContainerWidth] = useState<number>(DEFAULT_CONTAINER_WIDTH);
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [numPages, setNumPages] = useState<number | null>(null);
   const [currentPage, setCurrentPage] = useState<number>(target?.page ?? 1);
   const [pageInput, setPageInput] = useState<string>(String(target?.page ?? 1));
@@ -106,29 +103,20 @@ function ExplorePdfViewerClientInner({
     setNumPages(null);
   }, [targetProjectFileId]);
 
-  // Observe available scroll area width with debounce so panel resizing does not re-rasterize PDF.js every pixel.
+  // Observe the space remaining after controls and viewport padding.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the viewport mounts when a target is selected.
   useEffect(() => {
     const el = viewportRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const initialWidth = Math.round(el.clientWidth);
-    if (initialWidth > 0) setContainerWidth(initialWidth);
-
-    const observer = new ResizeObserver((entries) => {
-      const nextWidth = Math.round(entries[0]?.contentRect.width ?? el.clientWidth);
-      if (nextWidth <= 0) return;
-      if (timer !== null) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        setContainerWidth((prev) => (Math.abs(prev - nextWidth) >= RESIZE_MIN_DELTA_PX ? nextWidth : prev));
-      }, RESIZE_DEBOUNCE_MS);
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const width = Math.floor(entry.contentRect.width);
+      const height = Math.floor(entry.contentRect.height);
+      setViewportSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
     });
     observer.observe(el);
-    return () => {
-      if (timer !== null) clearTimeout(timer);
-      observer.disconnect();
-    };
-  }, []);
+    return () => observer.disconnect();
+  }, [targetProjectFileId]);
 
   const documentOptions = useMemo(() => ({ withCredentials: true }), []);
 
@@ -138,11 +126,12 @@ function ExplorePdfViewerClientInner({
     return reloadToken > 0 ? `${base}?r=${reloadToken}` : base;
   }, [projectId, reloadToken, targetProjectFileId]);
 
-  const baseFitWidth = Math.max(240, containerWidth - 32);
-  const renderedWidth = Math.round(baseFitWidth * zoom);
-
   const activePageKey = targetProjectFileId ? `${targetProjectFileId}:${currentPage}` : null;
   const activePageMetrics = pageMetrics && activePageKey && pageMetrics.pageKey === activePageKey ? pageMetrics : null;
+  // PDF.js reports intrinsic dimensions after applying the page rotation.
+  const aspectRatio = activePageMetrics ? activePageMetrics.pageWidthPt / activePageMetrics.pageHeightPt : 1;
+  const fitWidth = Math.max(1, Math.floor(Math.min(viewportSize.width, viewportSize.height * aspectRatio) - 2));
+  const renderedWidth = Math.max(1, Math.floor(fitWidth * zoom));
 
   const updatePageMetrics = useCallback(
     (page: PageCallback) => {
@@ -231,7 +220,7 @@ function ExplorePdfViewerClientInner({
       : null;
 
   useEffect(() => {
-    if (!scrollKey || !highlightRef.current || lastScrolledKeyRef.current === scrollKey) return;
+    if (zoom === 1 || !scrollKey || !highlightRef.current || lastScrolledKeyRef.current === scrollKey) return;
     lastScrolledKeyRef.current = scrollKey;
     const prefersReducedMotion =
       typeof window !== "undefined" &&
@@ -242,7 +231,7 @@ function ExplorePdfViewerClientInner({
       block: "center",
       inline: "nearest",
     });
-  }, [scrollKey]);
+  }, [scrollKey, zoom]);
 
   const goToPage = useCallback(
     (next: number) => {
@@ -312,16 +301,9 @@ function ExplorePdfViewerClientInner({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {/* Compact toolbar: file title + page nav + zoom controls */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-background px-4 py-3">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <span className="min-w-0 truncate font-medium text-foreground text-xs" title={target.title}>
-            {target.title}
-          </span>
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      {/* The surrounding panel already identifies the paper. */}
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-2 py-1">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div className="flex items-center gap-0.5 rounded-md bg-muted/50 px-1 py-0.5 ring-1 ring-border/70">
             <Button
               type="button"
@@ -381,14 +363,14 @@ function ExplorePdfViewerClientInner({
             <button
               type="button"
               onClick={() => setZoom(1)}
-              title="Reset zoom to fit width"
-              aria-label="Reset zoom"
+              title="Fit page"
+              aria-label="Fit page"
               className={cn(
                 "h-6 cursor-pointer rounded px-1.5 font-mono text-[11px] text-muted-foreground tabular-nums transition-colors hover:text-foreground",
                 FOCUS,
               )}
             >
-              {Math.round(zoom * 100)}%
+              {zoom === 1 ? "Fit page" : `${Math.round(zoom * 100)}%`}
             </button>
             <Button
               type="button"
@@ -477,7 +459,7 @@ function ExplorePdfViewerClientInner({
       {/* Scrollable PDF canvas + highlight overlay */}
       <div
         ref={viewportRef}
-        className="flex min-h-0 min-w-0 flex-1 justify-center overflow-auto overscroll-contain bg-muted/25 p-4 [contain:layout_paint]"
+        className="flex min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-muted/25 p-2 [contain:layout_paint]"
       >
         {loadFailed ? (
           <Empty className="my-auto border-0 bg-transparent">
@@ -506,7 +488,7 @@ function ExplorePdfViewerClientInner({
             </Button>
           </Empty>
         ) : (
-          <div className="mx-auto w-fit">
+          <div className="mx-auto w-fit shrink-0">
             <Document
               key={contentUrl}
               file={contentUrl}
