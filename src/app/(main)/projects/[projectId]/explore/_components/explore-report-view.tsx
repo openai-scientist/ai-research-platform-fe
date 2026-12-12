@@ -36,13 +36,13 @@ export function ReportMarkdownBlock({ text }: { text: string }) {
   if (segments.length === 0) return null;
 
   return (
-    <div className="flex min-w-0 flex-col gap-2 text-foreground/90 text-sm leading-relaxed">
+    <div className="flex min-w-0 flex-col gap-3 text-foreground/90 text-sm leading-relaxed">
       {segments.map((segment, index) => {
         if (segment.kind === "heading") {
           if (segment.level === 2) {
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown order
-              <h3 key={index} className="pt-1 font-semibold text-foreground text-sm tracking-tight">
+              <h3 key={index} className="pt-2 font-semibold text-base text-foreground tracking-tight">
                 <FormattedRichText text={segment.text} />
               </h3>
             );
@@ -370,7 +370,7 @@ export function ExploreReportView({
               )}
             </div>
 
-            <h2 className="font-semibold text-foreground text-lg leading-snug tracking-tight">{reportTitle}</h2>
+            <h2 className="font-semibold text-foreground text-xl leading-snug tracking-tight">{reportTitle}</h2>
 
             {report.summary.trim() && (
               <div className="text-foreground/90 text-sm leading-relaxed">

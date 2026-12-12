@@ -56,6 +56,33 @@ import { formatStepTime, formatWorkedLabel } from "./explore-timer";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
+function ComparisonTableBody({ children }: { children: ReactNode }) {
+  const [expanded, setExpanded] = useState(false);
+  const rows = Children.toArray(children).filter(isValidElement);
+  const remaining = rows.length - 4;
+
+  return (
+    <tbody>
+      {expanded ? rows : rows.slice(0, 4)}
+      {remaining > 0 && (
+        <tr>
+          <td colSpan={100} className="px-2 py-2">
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? "Show fewer rows" : `Show ${remaining} more ${remaining === 1 ? "row" : "rows"}`}
+            </Button>
+          </td>
+        </tr>
+      )}
+    </tbody>
+  );
+}
+
 function formatCitationAuthors(authors: readonly string[] | undefined): string | null {
   if (!authors || authors.length === 0) return null;
   if (authors.length <= 3) return authors.join(", ");
@@ -93,7 +120,7 @@ function CitationChip({
           onClick={onClick}
           aria-label={ariaLabel}
           className={cn(
-            "mx-0.5 inline-flex h-4.5 min-w-5 cursor-pointer items-center justify-center rounded-md px-1 align-baseline font-medium font-mono text-[11px] leading-none transition-colors",
+            "mx-0.5 inline-flex h-4.5 min-w-5 cursor-pointer items-center justify-center rounded-md px-1 align-super font-medium text-[10px] leading-none transition-colors",
             FOCUS,
             chipTone,
           )}
@@ -381,7 +408,7 @@ export function ExplorePaperAnswer({
           );
 
         return (
-          <div className="flex min-w-0 flex-col gap-2 text-foreground/95 text-sm leading-relaxed">
+          <div className="flex min-w-0 flex-col gap-3 text-foreground/95 text-sm leading-relaxed sm:text-[15px]">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               components={{
@@ -399,10 +426,10 @@ export function ExplorePaperAnswer({
                   </blockquote>
                 ),
                 h1: ({ children }) => (
-                  <h3 className="pt-1 font-semibold text-base text-foreground tracking-tight">{withChips(children)}</h3>
+                  <h3 className="pt-1 font-semibold text-foreground text-xl tracking-tight">{withChips(children)}</h3>
                 ),
                 h2: ({ children }) => (
-                  <h4 className="pt-1 font-semibold text-foreground text-sm tracking-tight">{withChips(children)}</h4>
+                  <h4 className="pt-1 font-semibold text-foreground text-lg tracking-tight">{withChips(children)}</h4>
                 ),
                 h3: ({ children }) => <h5 className="font-medium text-foreground text-sm">{withChips(children)}</h5>,
                 code: ({ children, className }) => {
@@ -416,18 +443,21 @@ export function ExplorePaperAnswer({
                   );
                 },
                 table: ({ children }) => (
-                  <div className="overflow-x-auto rounded-lg ring-1 ring-border">
-                    <table className="w-full border-collapse text-xs">{children}</table>
+                  <div className="min-w-0 overflow-x-auto">
+                    <table className="w-full min-w-96 border-collapse text-sm">{children}</table>
                   </div>
                 ),
                 thead: ({ children }) => <thead className="[&:not(:has(th:not(:empty)))]:hidden">{children}</thead>,
+                tbody: ({ children }) => <ComparisonTableBody>{children}</ComparisonTableBody>,
                 th: ({ children }) => (
-                  <th className="border-b bg-muted/40 px-2.5 py-1.5 text-left font-medium text-foreground">
+                  <th className="bg-muted/50 px-3 py-2.5 text-left font-medium text-foreground">
                     {withChips(children)}
                   </th>
                 ),
                 td: ({ children }) => (
-                  <td className="border-b px-2.5 py-1.5 text-foreground/90">{withChips(children)}</td>
+                  <td className="border-b px-3 py-2.5 align-top text-foreground/90 first:font-medium">
+                    {withChips(children)}
+                  </td>
                 ),
               }}
             >

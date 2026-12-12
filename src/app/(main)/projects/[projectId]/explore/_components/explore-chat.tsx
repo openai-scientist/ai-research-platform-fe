@@ -108,7 +108,7 @@ function UserQuestionBubble({ question, parentNumber }: { question: string; pare
             <span>Follow-up to {parentNumber}</span>
           </span>
         )}
-        <div className="wrap-break-word rounded-2xl border border-border/75 bg-secondary/90 px-4 py-2.5 text-foreground text-sm leading-relaxed shadow-2xs dark:border-transparent dark:bg-muted/75 dark:shadow-none">
+        <div className="wrap-break-word rounded-2xl rounded-br-md bg-muted px-4 py-3 text-foreground text-sm leading-relaxed">
           {question}
         </div>
       </div>
@@ -1122,365 +1122,368 @@ export function ExploreChat({
     if (!el) return;
     followingRef.current = true;
     setShowScrollBottom(false);
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: reducedMotion ? "instant" : "smooth" });
   };
 
   const columnWidthClass = panelOpen ? "max-w-[760px]" : "max-w-[760px]";
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-5 pb-8 sm:px-6"
-      >
-        <div className={cn("mx-auto flex w-full min-w-0 flex-col gap-6", columnWidthClass)}>
-          {loadConfirmations.length > 0 && (
-            <div className="flex flex-col gap-1">
-              {loadConfirmations.map((item) => (
-                <div
-                  key={item.id}
-                  className="explore-message-enter flex items-center gap-1.5 text-muted-foreground text-xs"
-                >
-                  <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                  <span className="truncate">{item.text}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {ingestJobs.length > 0 && (
-            <ExploreIngestList
-              jobs={ingestJobs}
-              onRetry={onRetryIngest ?? (() => undefined)}
-              onDismiss={onDismissIngest ?? (() => undefined)}
-            />
-          )}
-
-          {stepsLoading && steps.length === 0 && (
-            <div role="status" aria-label="Loading conversation" className="flex flex-col gap-3">
-              <Skeleton className="ml-auto h-9 w-2/3 rounded-2xl" />
-              <Skeleton className="h-24 w-full rounded-xl" />
-              <Skeleton className="h-4 w-5/6 rounded" />
-            </div>
-          )}
-
-          {chain.map((item) => {
-            const { step } = item;
-            const reportStep = isReportStep(step);
-            const paperAnswerStep = isPaperAnswerStep(step);
-            const unsupportedStep = isUnsupportedStep(step);
-            const runningReport = isRunningReportStep(step);
-            const failed = step.status === "error";
-            const answeredFrom = getStepAnsweredFrom(step);
-            const hasPaperContext = papersEnabled ? true : Boolean(step.answered_from);
-            const showDataChip = hasPaperContext && answeredFrom === "data";
-            const isOpened = panelOpen && openedStepId === step.id;
-            const isReportOpened = panelOpen && openedReportStepId === step.id;
-
-            let assistantBody: ReactNode;
-            if (step.outcome === "clarification" && step.clarification) {
-              assistantBody = (
-                <Alert>
-                  <Info />
-                  <AlertTitle>More information needed</AlertTitle>
-                  <AlertDescription className="flex flex-col gap-2">
-                    <span>{step.clarification.question}</span>
-                    {step.clarification.choices.map((choice) => (
-                      <span key={choice}>{choice}</span>
-                    ))}
-                    {step.clarification.kind === "metric_definition" ? (
-                      <>
-                        <MetricClarification
-                          step={step}
-                          disabled={
-                            !canAsk ||
-                            askDisabled ||
-                            hasBrokenSource ||
-                            Boolean(staleClarificationIds?.has(step.id)) ||
-                            !onConfirmClarification
-                          }
-                          onConfirm={(source, column) => onConfirmClarification?.(step, source, column)}
-                        />
-                        {staleClarificationIds?.has(step.id) && (
-                          <span>
-                            Sources changed or could not be verified. Remove and reselect the source, choose a specific
-                            table when available, then start a new analysis.
-                          </span>
-                        )}
-                      </>
-                    ) : (
-                      <span>Rephrase your question to start a new analysis.</span>
-                    )}
-                  </AlertDescription>
-                </Alert>
-              );
-            } else if (
-              step.outcome === "insufficient_evidence" ||
-              step.outcome === "permission_denied" ||
-              step.verification?.status === "blocked"
-            ) {
-              assistantBody = (
-                <Alert>
-                  <Info />
-                  <AlertTitle>
-                    {step.outcome === "permission_denied" ? "Access denied" : "Insufficient evidence"}
-                  </AlertTitle>
-                  <AlertDescription>
-                    {step.message ||
-                      step.verification?.reasons.join(" ") ||
-                      "This result cannot be published with the available evidence."}
-                  </AlertDescription>
-                </Alert>
-              );
-            } else if (unsupportedStep) {
-              const noticeText = step.message?.trim() || UNSUPPORTED_STEP_FALLBACK_MESSAGE;
-              assistantBody = (
-                <Alert data-step-status="unsupported" className="rounded-xl bg-muted/35">
-                  <Info />
-                  <AlertTitle>Choose one source to answer</AlertTitle>
-                  <AlertDescription className="flex flex-col gap-2.5">
-                    <span>{noticeText}</span>
-                    {canAsk && onReaskWithScope && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={askDisabled || hasBrokenSource}
-                          onClick={() => onReaskWithScope(step, "data")}
-                          className="h-7 whitespace-nowrap"
-                        >
-                          <Database data-icon="inline-start" />
-                          Ask with Data
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={askDisabled}
-                          onClick={() => onReaskWithScope(step, "papers")}
-                          className="h-7 whitespace-nowrap"
-                        >
-                          <FileText data-icon="inline-start" />
-                          Ask with Papers
-                        </Button>
-                      </div>
-                    )}
-                  </AlertDescription>
-                </Alert>
-              );
-            } else if (failed) {
-              let fallbackErrorMessage = "The code Data Formulator wrote failed to run.";
-              if (reportStep) {
-                fallbackErrorMessage = "The report failed to finish.";
-              } else if (paperAnswerStep) {
-                fallbackErrorMessage = "Could not answer this question from the selected papers.";
-              }
-              let errorMessage = step.message || fallbackErrorMessage;
-              if (step.error_code === "REPORT_TIMEOUT") errorMessage = "The report timed out. Please try again.";
-              assistantBody = (
-                <div className="flex min-w-0 flex-col gap-2">
-                  {step.progress && step.progress.length > 0 && (
-                    <ReportProgressSummary durationMs={step.duration_ms} progress={step.progress} />
-                  )}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          onScroll={handleScroll}
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-5 pb-8 sm:px-6"
+        >
+          <div className={cn("mx-auto flex w-full min-w-0 flex-col gap-6", columnWidthClass)}>
+            {loadConfirmations.length > 0 && (
+              <div className="flex flex-col gap-1">
+                {loadConfirmations.map((item) => (
                   <div
-                    role="alert"
-                    className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-destructive/10 px-3.5 py-3 text-destructive text-xs leading-relaxed ring-1 ring-destructive/30"
+                    key={item.id}
+                    className="explore-message-enter flex items-center gap-1.5 text-muted-foreground text-xs"
                   >
-                    <div className="flex items-start gap-2">
-                      <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                      <span className="min-w-0 flex-1">{errorMessage}</span>
-                    </div>
-                    {canAsk && (
-                      <div className="flex flex-wrap items-center gap-1.5 pl-6">
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={askDisabled || hasBrokenSource}
-                          onClick={() => onRetryStep(step)}
-                          className="h-6 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        >
-                          Retry
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          disabled={askDisabled || hasBrokenSource}
-                          onClick={() => onEditStep(step)}
-                          className="h-6 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        >
-                          Edit
-                        </Button>
-                      </div>
-                    )}
+                    <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    <span className="truncate">{item.text}</span>
                   </div>
-                </div>
-              );
-            } else if (runningReport) {
-              assistantBody = <RunningReportBlock step={step} />;
-            } else if (reportStep) {
-              assistantBody = (
-                <ReportChatBlock
-                  step={step}
-                  item={item}
-                  opened={isReportOpened}
-                  canAsk={canAsk}
-                  askDisabled={askDisabled || hasBrokenSource}
-                  onOpenReport={() => (onOpenReport ?? onOpenStep)(step)}
-                  onAskAbout={() => onAskAboutStep(step)}
-                />
-              );
-            } else if (paperAnswerStep) {
-              assistantBody = (
-                <ExplorePaperAnswer
-                  step={step}
-                  papersByFileId={papersByFileId}
-                  papersLoaded={papersLoaded}
-                  activeCitationKey={activeCitationKey}
-                  confirmingCitationKeys={confirmingCitationKeys}
-                  canAsk={canAsk}
-                  askDisabled={askDisabled}
-                  canReaskWithData={Boolean(hasBothSourceKinds && canAsk && onReaskWithScope)}
-                  onOpenCitation={(targetStep, citation) => onOpenPaperCitation?.(targetStep, citation)}
-                  onConfirmCitation={onConfirmPaperCitation}
-                  onAskAbout={() => onAskAboutStep(step)}
-                  onOpenSources={onOpenSources}
-                  onReaskWithData={onReaskWithScope ? () => onReaskWithScope(step, "data") : undefined}
-                />
-              );
-            } else {
-              assistantBody = (
-                <div className="flex min-w-0 flex-col gap-2.5">
-                  <StepWorkSummary
-                    durationMs={step.duration_ms}
-                    createdAt={step.created_at}
-                    code={step.code}
-                    progress={step.progress}
-                    showDataChip={showDataChip}
-                  />
+                ))}
+              </div>
+            )}
 
-                  <ResultArtifactCard item={item} opened={isOpened} onOpen={() => onOpenStep(step)} />
+            {ingestJobs.length > 0 && (
+              <ExploreIngestList
+                jobs={ingestJobs}
+                onRetry={onRetryIngest ?? (() => undefined)}
+                onDismiss={onDismissIngest ?? (() => undefined)}
+              />
+            )}
 
-                  {item.takeaway && <AnswerExplanation text={item.takeaway} />}
+            {stepsLoading && steps.length === 0 && (
+              <div role="status" aria-label="Loading conversation" className="flex flex-col gap-3">
+                <Skeleton className="ml-auto h-9 w-2/3 rounded-2xl" />
+                <Skeleton className="h-24 w-full rounded-xl" />
+                <Skeleton className="h-4 w-5/6 rounded" />
+              </div>
+            )}
 
-                  <DetailedExplanationBlock
+            {chain.map((item) => {
+              const { step } = item;
+              const reportStep = isReportStep(step);
+              const paperAnswerStep = isPaperAnswerStep(step);
+              const unsupportedStep = isUnsupportedStep(step);
+              const runningReport = isRunningReportStep(step);
+              const failed = step.status === "error";
+              const answeredFrom = getStepAnsweredFrom(step);
+              const hasPaperContext = papersEnabled ? true : Boolean(step.answered_from);
+              const showDataChip = hasPaperContext && answeredFrom === "data";
+              const isOpened = panelOpen && openedStepId === step.id;
+              const isReportOpened = panelOpen && openedReportStepId === step.id;
+
+              let assistantBody: ReactNode;
+              if (step.outcome === "clarification" && step.clarification) {
+                assistantBody = (
+                  <Alert>
+                    <Info />
+                    <AlertTitle>More information needed</AlertTitle>
+                    <AlertDescription className="flex flex-col gap-2">
+                      <span>{step.clarification.question}</span>
+                      {step.clarification.choices.map((choice) => (
+                        <span key={choice}>{choice}</span>
+                      ))}
+                      {step.clarification.kind === "metric_definition" ? (
+                        <>
+                          <MetricClarification
+                            step={step}
+                            disabled={
+                              !canAsk ||
+                              askDisabled ||
+                              hasBrokenSource ||
+                              Boolean(staleClarificationIds?.has(step.id)) ||
+                              !onConfirmClarification
+                            }
+                            onConfirm={(source, column) => onConfirmClarification?.(step, source, column)}
+                          />
+                          {staleClarificationIds?.has(step.id) && (
+                            <span>
+                              Sources changed or could not be verified. Remove and reselect the source, choose a
+                              specific table when available, then start a new analysis.
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span>Rephrase your question to start a new analysis.</span>
+                      )}
+                    </AlertDescription>
+                  </Alert>
+                );
+              } else if (
+                step.outcome === "insufficient_evidence" ||
+                step.outcome === "permission_denied" ||
+                step.verification?.status === "blocked"
+              ) {
+                assistantBody = (
+                  <Alert>
+                    <Info />
+                    <AlertTitle>
+                      {step.outcome === "permission_denied" ? "Access denied" : "Insufficient evidence"}
+                    </AlertTitle>
+                    <AlertDescription>
+                      {step.message ||
+                        step.verification?.reasons.join(" ") ||
+                        "This result cannot be published with the available evidence."}
+                    </AlertDescription>
+                  </Alert>
+                );
+              } else if (unsupportedStep) {
+                const noticeText = step.message?.trim() || UNSUPPORTED_STEP_FALLBACK_MESSAGE;
+                assistantBody = (
+                  <Alert data-step-status="unsupported" className="rounded-xl bg-muted/35">
+                    <Info />
+                    <AlertTitle>Choose one source to answer</AlertTitle>
+                    <AlertDescription className="flex flex-col gap-2.5">
+                      <span>{noticeText}</span>
+                      {canAsk && onReaskWithScope && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={askDisabled || hasBrokenSource}
+                            onClick={() => onReaskWithScope(step, "data")}
+                            className="h-7 whitespace-nowrap"
+                          >
+                            <Database data-icon="inline-start" />
+                            Ask with Data
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={askDisabled}
+                            onClick={() => onReaskWithScope(step, "papers")}
+                            className="h-7 whitespace-nowrap"
+                          >
+                            <FileText data-icon="inline-start" />
+                            Ask with Papers
+                          </Button>
+                        </div>
+                      )}
+                    </AlertDescription>
+                  </Alert>
+                );
+              } else if (failed) {
+                let fallbackErrorMessage = "The code Data Formulator wrote failed to run.";
+                if (reportStep) {
+                  fallbackErrorMessage = "The report failed to finish.";
+                } else if (paperAnswerStep) {
+                  fallbackErrorMessage = "Could not answer this question from the selected papers.";
+                }
+                let errorMessage = step.message || fallbackErrorMessage;
+                if (step.error_code === "REPORT_TIMEOUT") errorMessage = "The report timed out. Please try again.";
+                assistantBody = (
+                  <div className="flex min-w-0 flex-col gap-2">
+                    {step.progress && step.progress.length > 0 && (
+                      <ReportProgressSummary durationMs={step.duration_ms} progress={step.progress} />
+                    )}
+                    <div
+                      role="alert"
+                      className="flex min-w-0 flex-col gap-2.5 rounded-xl bg-destructive/10 px-3.5 py-3 text-destructive text-xs leading-relaxed ring-1 ring-destructive/30"
+                    >
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                        <span className="min-w-0 flex-1">{errorMessage}</span>
+                      </div>
+                      {canAsk && (
+                        <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={askDisabled || hasBrokenSource}
+                            onClick={() => onRetryStep(step)}
+                            className="h-6 border-destructive/40 bg-background text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            Retry
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            disabled={askDisabled || hasBrokenSource}
+                            onClick={() => onEditStep(step)}
+                            className="h-6 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            Edit
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              } else if (runningReport) {
+                assistantBody = <RunningReportBlock step={step} />;
+              } else if (reportStep) {
+                assistantBody = (
+                  <ReportChatBlock
                     step={step}
-                    canExplain={canAsk}
-                    explainAvailable={explainAvailable}
-                    forcePending={pendingExplainStepIds?.has(step.id) ?? false}
-                    requesting={requestingExplainStepIds?.has(step.id) ?? false}
-                    onExplain={onExplainStep ? () => onExplainStep(step) : undefined}
-                    onOpenCodeLines={onOpenStepCodeLines ? (range) => onOpenStepCodeLines(step, range) : undefined}
-                  />
-
-                  <AnswerActions
                     item={item}
+                    opened={isReportOpened}
                     canAsk={canAsk}
                     askDisabled={askDisabled || hasBrokenSource}
-                    canReaskWithPapers={Boolean(hasBothSourceKinds && canAsk && onReaskWithScope)}
+                    onOpenReport={() => (onOpenReport ?? onOpenStep)(step)}
                     onAskAbout={() => onAskAboutStep(step)}
-                    onOpen={() => onOpenStep(step)}
-                    onReaskWithPapers={onReaskWithScope ? () => onReaskWithScope(step, "papers") : undefined}
                   />
-                </div>
+                );
+              } else if (paperAnswerStep) {
+                assistantBody = (
+                  <ExplorePaperAnswer
+                    step={step}
+                    papersByFileId={papersByFileId}
+                    papersLoaded={papersLoaded}
+                    activeCitationKey={activeCitationKey}
+                    confirmingCitationKeys={confirmingCitationKeys}
+                    canAsk={canAsk}
+                    askDisabled={askDisabled}
+                    canReaskWithData={Boolean(hasBothSourceKinds && canAsk && onReaskWithScope)}
+                    onOpenCitation={(targetStep, citation) => onOpenPaperCitation?.(targetStep, citation)}
+                    onConfirmCitation={onConfirmPaperCitation}
+                    onAskAbout={() => onAskAboutStep(step)}
+                    onOpenSources={onOpenSources}
+                    onReaskWithData={onReaskWithScope ? () => onReaskWithScope(step, "data") : undefined}
+                  />
+                );
+              } else {
+                assistantBody = (
+                  <div className="flex min-w-0 flex-col gap-2.5">
+                    <StepWorkSummary
+                      durationMs={step.duration_ms}
+                      createdAt={step.created_at}
+                      code={step.code}
+                      progress={step.progress}
+                      showDataChip={showDataChip}
+                    />
+
+                    <ResultArtifactCard item={item} opened={isOpened} onOpen={() => onOpenStep(step)} />
+
+                    {item.takeaway && <AnswerExplanation text={item.takeaway} />}
+
+                    <DetailedExplanationBlock
+                      step={step}
+                      canExplain={canAsk}
+                      explainAvailable={explainAvailable}
+                      forcePending={pendingExplainStepIds?.has(step.id) ?? false}
+                      requesting={requestingExplainStepIds?.has(step.id) ?? false}
+                      onExplain={onExplainStep ? () => onExplainStep(step) : undefined}
+                      onOpenCodeLines={onOpenStepCodeLines ? (range) => onOpenStepCodeLines(step, range) : undefined}
+                    />
+
+                    <AnswerActions
+                      item={item}
+                      canAsk={canAsk}
+                      askDisabled={askDisabled || hasBrokenSource}
+                      canReaskWithPapers={Boolean(hasBothSourceKinds && canAsk && onReaskWithScope)}
+                      onAskAbout={() => onAskAboutStep(step)}
+                      onOpen={() => onOpenStep(step)}
+                      onReaskWithPapers={onReaskWithScope ? () => onReaskWithScope(step, "papers") : undefined}
+                    />
+                  </div>
+                );
+              }
+
+              return (
+                <article key={step.id} className="explore-message-enter flex min-w-0 flex-col gap-3">
+                  <UserQuestionBubble question={step.question} parentNumber={item.parentNumber} />
+
+                  {assistantBody}
+                  {step.verification && <VerificationDetails verification={step.verification} />}
+                  {step.provenance && (
+                    <p className="text-muted-foreground text-xs">
+                      Selected sources: {step.provenance.selected_sources.length}. Loaded sources:{" "}
+                      {step.provenance.loaded_sources.length}.{" "}
+                      {step.provenance.used_sources === null
+                        ? "Sources used could not be verified."
+                        : `Sources used: ${step.provenance.used_sources.join(", ") || "none"}.`}{" "}
+                      {step.provenance.execution_source_evidence}
+                    </p>
+                  )}
+                </article>
               );
-            }
+            })}
 
-            return (
-              <article key={step.id} className="explore-message-enter flex min-w-0 flex-col gap-3">
-                <UserQuestionBubble question={step.question} parentNumber={item.parentNumber} />
-
-                {assistantBody}
-                {step.verification && <VerificationDetails verification={step.verification} />}
-                {step.provenance && (
-                  <p className="text-muted-foreground text-xs">
-                    Selected sources: {step.provenance.selected_sources.length}. Loaded sources:{" "}
-                    {step.provenance.loaded_sources.length}.{" "}
-                    {step.provenance.used_sources === null
-                      ? "Sources used could not be verified."
-                      : `Sources used: ${step.provenance.used_sources.join(", ") || "none"}.`}{" "}
-                    {step.provenance.execution_source_evidence}
-                  </p>
-                )}
-              </article>
-            );
-          })}
-
-          {pending && (
-            <div className="explore-message-enter flex min-w-0 flex-col gap-3">
-              <UserQuestionBubble
-                question={pending.question}
-                parentNumber={pending.parentId ? (numberById.get(pending.parentId) ?? null) : null}
-              />
-              <PendingAnswerBlock
-                startedAtMs={pending.startedAtMs}
-                mode={pending.mode}
-                scope={pending.scope}
-                progress={pending.progress}
-                stopping={pending.stopping}
-              />
-            </div>
-          )}
-
-          {stoppedTurn && !pending && (
-            <div className="explore-message-enter flex min-w-0 flex-col gap-2">
-              <UserQuestionBubble
-                question={stoppedTurn.question}
-                parentNumber={stoppedTurn.parentId ? (numberById.get(stoppedTurn.parentId) ?? null) : null}
-              />
-              <div
-                role="status"
-                className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-1 text-muted-foreground text-xs"
-              >
-                <Square className="size-2.5 fill-current" aria-hidden="true" />
-                <span>Stopped</span>
-              </div>
-            </div>
-          )}
-
-          {askFailure && !pending && (
-            <div className="explore-message-enter flex min-w-0 flex-col gap-2.5">
-              {askFailure.question && (
+            {pending && (
+              <div className="explore-message-enter flex min-w-0 flex-col gap-3">
                 <UserQuestionBubble
-                  question={askFailure.question}
-                  parentNumber={askFailure.parentId ? (numberById.get(askFailure.parentId) ?? null) : null}
+                  question={pending.question}
+                  parentNumber={pending.parentId ? (numberById.get(pending.parentId) ?? null) : null}
                 />
-              )}
-              <div className="flex min-w-0 flex-col gap-1.5">
-                <StudioErrorAlert error={askFailure.error} onAction={onAskErrorAction} />
-                {onDismissAskFailure && !askFailure.error.actions.some((a) => a.label === "Dismiss") && (
-                  <button
-                    type="button"
-                    onClick={onDismissAskFailure}
-                    className={cn(
-                      "w-fit cursor-pointer rounded-xs px-1 text-muted-foreground text-xs hover:text-foreground",
-                      FOCUS,
-                    )}
-                  >
-                    Dismiss
-                  </button>
-                )}
+                <PendingAnswerBlock
+                  startedAtMs={pending.startedAtMs}
+                  mode={pending.mode}
+                  scope={pending.scope}
+                  progress={pending.progress}
+                  stopping={pending.stopping}
+                />
               </div>
-            </div>
-          )}
-        </div>
-      </div>
+            )}
 
-      {showScrollBottom && (
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="secondary"
-          aria-label="Scroll to latest"
-          onClick={scrollToBottom}
-          className="absolute bottom-28 left-1/2 z-10 -translate-x-1/2 rounded-full border shadow-sm"
-        >
-          <ArrowDown className="size-4" />
-        </Button>
-      )}
+            {stoppedTurn && !pending && (
+              <div className="explore-message-enter flex min-w-0 flex-col gap-2">
+                <UserQuestionBubble
+                  question={stoppedTurn.question}
+                  parentNumber={stoppedTurn.parentId ? (numberById.get(stoppedTurn.parentId) ?? null) : null}
+                />
+                <div
+                  role="status"
+                  className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-1 text-muted-foreground text-xs"
+                >
+                  <Square className="size-2.5 fill-current" aria-hidden="true" />
+                  <span>Stopped</span>
+                </div>
+              </div>
+            )}
+
+            {askFailure && !pending && (
+              <div className="explore-message-enter flex min-w-0 flex-col gap-2.5">
+                {askFailure.question && (
+                  <UserQuestionBubble
+                    question={askFailure.question}
+                    parentNumber={askFailure.parentId ? (numberById.get(askFailure.parentId) ?? null) : null}
+                  />
+                )}
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <StudioErrorAlert error={askFailure.error} onAction={onAskErrorAction} />
+                  {onDismissAskFailure && !askFailure.error.actions.some((a) => a.label === "Dismiss") && (
+                    <button
+                      type="button"
+                      onClick={onDismissAskFailure}
+                      className={cn(
+                        "w-fit cursor-pointer rounded-xs px-1 text-muted-foreground text-xs hover:text-foreground",
+                        FOCUS,
+                      )}
+                    >
+                      Dismiss
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {showScrollBottom && (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="secondary"
+            aria-label="Scroll to latest"
+            onClick={scrollToBottom}
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border shadow-sm"
+          >
+            <ArrowDown className="size-4" />
+          </Button>
+        )}
+      </div>
 
       <div className="shrink-0 bg-gradient-to-t from-background via-background/95 to-transparent px-4 pt-3 pb-4 sm:px-6">
         <div className={cn("mx-auto w-full", columnWidthClass)}>{composer}</div>
