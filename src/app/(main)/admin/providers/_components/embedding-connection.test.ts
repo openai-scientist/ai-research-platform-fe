@@ -5,7 +5,7 @@ import { type EmbeddingSettings, fetchAdmin } from "@/lib/api/services/fetch-adm
 
 import { embeddingAvailable } from "./embedding-connection";
 
-vi.mock("@/lib/api/core", () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+vi.mock("@/lib/api/core", () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 
 const settings: EmbeddingSettings = {
   provider: "local",
@@ -39,5 +39,21 @@ describe("Document embeddings", () => {
       { provider: "gemini", version: 7 },
       expect.anything(),
     );
+  });
+  it("tests and saves the Gemini key, and removes it", async () => {
+    vi.mocked(apiService.put).mockResolvedValue({ data: { data: { configured: true } } } as Awaited<
+      ReturnType<typeof apiService.put>
+    >);
+    vi.mocked(apiService.delete).mockResolvedValue({ data: { data: { configured: false } } } as Awaited<
+      ReturnType<typeof apiService.delete>
+    >);
+    await fetchAdmin.saveGeminiKey("key-value");
+    expect(apiService.put).toHaveBeenCalledWith(
+      "/admin/embedding/gemini-key",
+      { api_key: "key-value" },
+      expect.anything(),
+    );
+    expect(await fetchAdmin.deleteGeminiKey()).toEqual({ configured: false });
+    expect(apiService.delete).toHaveBeenCalledWith("/admin/embedding/gemini-key");
   });
 });

@@ -214,9 +214,22 @@ export interface EmbeddingSettings {
   dimensions: number;
   models: Record<EmbeddingProvider, string>;
   gemini_configured: boolean;
+  /** "admin": saved in Models & Providers; "env": PAPERS_GEMINI_API_KEY on the Papers service (it wins). */
+  gemini_key_source?: "admin" | "env" | null;
+  gemini_key_updated_at?: string | null;
 }
 
 export const fetchAdmin = {
+  saveGeminiKey: async (apiKey: string) =>
+    (
+      await apiService.put<ApiResult<{ configured: boolean; updated_at: string; latency_ms: number }>>(
+        "/admin/embedding/gemini-key",
+        { api_key: apiKey },
+        { timeout: 65000 },
+      )
+    ).data.data,
+  deleteGeminiKey: async () =>
+    (await apiService.delete<ApiResult<{ configured: boolean }>>("/admin/embedding/gemini-key")).data.data,
   getEmbedding: async (signal?: AbortSignal) =>
     (await apiService.get<ApiResult<EmbeddingSettings>>("/admin/embedding", undefined, { signal })).data.data,
   testEmbedding: async (provider: EmbeddingProvider) =>
