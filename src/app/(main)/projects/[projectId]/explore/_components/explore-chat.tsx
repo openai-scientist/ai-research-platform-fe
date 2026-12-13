@@ -74,7 +74,7 @@ import {
 import { ReportMarkdownBlock } from "./explore-report-view";
 import { ExploreMarkdown, FormattedRichText } from "./explore-rich-text";
 import { formatStepTime, formatWorkedLabel, formatWorkingElapsed } from "./explore-timer";
-import { isAuthorizedMetricSelection, VerificationDetails } from "./explore-verification";
+import { isAuthorizedMetricSelection } from "./explore-verification";
 import { PaperWorkingNode } from "./paper-working-node";
 import { WorkingNode } from "./working-node";
 
@@ -1403,7 +1403,6 @@ export function ExploreChat({
                   <UserQuestionBubble question={step.question} parentNumber={item.parentNumber} />
 
                   {assistantBody}
-                  <VerificationDetails verification={step.verification} provenance={step.provenance} />
                 </article>
               );
             })}
