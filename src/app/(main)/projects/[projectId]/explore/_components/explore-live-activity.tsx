@@ -209,24 +209,22 @@ export function ExploreLiveActivity({
 /** Tables in an answer look like the tables of a saved answer. */
 const ANSWER_COMPONENTS: Components = {
   table: ({ children }) => (
-    <div
-      data-markdown-table="true"
-      className="my-1 min-w-0 overflow-x-auto rounded-xl border border-border/70 bg-card/85 shadow-2xs"
-    >
-      <table className="w-full border-collapse text-xs">{children}</table>
+    <div data-markdown-table="true" className="my-3 min-w-0 overflow-x-auto rounded-lg border border-border">
+      <table className="w-full border-collapse text-[13px] leading-5">{children}</table>
     </div>
   ),
-  thead: ({ children }) => <thead className="border-border/65 border-b bg-muted/40">{children}</thead>,
-  tr: ({ children }) => (
-    <tr className="border-border/50 border-b transition-colors last:border-b-0 hover:bg-muted/25">{children}</tr>
-  ),
+  thead: ({ children }) => <thead className="bg-muted/60">{children}</thead>,
+  tr: ({ children }) => <tr className="border-border border-b last:border-b-0">{children}</tr>,
   th: ({ children, style }) => (
-    <th className="whitespace-nowrap px-3 py-2 text-left font-medium text-foreground" style={style}>
+    <th
+      className="whitespace-nowrap border-border border-b px-4 py-3 text-left font-semibold text-foreground"
+      style={style}
+    >
       {children}
     </th>
   ),
   td: ({ children, style }) => (
-    <td className="px-3 py-2 text-foreground/90 tabular-nums" style={style}>
+    <td className="px-4 py-3 text-foreground/90 tabular-nums" style={style}>
       {children}
     </td>
   ),
