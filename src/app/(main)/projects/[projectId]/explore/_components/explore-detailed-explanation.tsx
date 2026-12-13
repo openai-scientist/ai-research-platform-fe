@@ -27,6 +27,8 @@ import {
   parseFormulaDisplay,
   resolveDetailedExplanationState,
 } from "./explore-explanation";
+import { explanationDraftMarkdown, useExplanationDraft } from "./explore-explanation-stream";
+import { DraftAnswerText } from "./explore-live-activity";
 import { ExploreInlineMarkdown, ExploreMarkdown } from "./explore-rich-text";
 import { WorkingNode } from "./working-node";
 
@@ -170,10 +172,15 @@ export function DetailedExplanationBlock({
   locale = DEFAULT_EXPLANATION_LOCALE,
   variant = "flat",
   initialOpenSections,
+  projectId,
   onExplain,
   onOpenCodeLines,
 }: {
-  step: Pick<ExploreStep, "id" | "kind" | "status" | "code" | "explanation_status" | "explanation_detail">;
+  step: Pick<ExploreStep, "id" | "kind" | "status" | "code" | "explanation_status" | "explanation_detail"> & {
+    session_id?: string;
+  };
+  /** Follow the explanation as the model writes it while it is pending. */
+  projectId?: string;
   canExplain?: boolean;
   explainAvailable?: boolean;
   forcePending?: boolean;
@@ -193,6 +200,8 @@ export function DetailedExplanationBlock({
   const copy = getExplanationCopy(locale);
   const maxCodeLine = useMemo(() => countCodeLines(step.code), [step.code]);
   const hasCode = maxCodeLine > 0;
+  const draftJson = useExplanationDraft(projectId, step.session_id, step.id, viewState.kind === "pending");
+  const draft = useMemo(() => explanationDraftMarkdown(draftJson, copy.sections), [draftJson, copy.sections]);
 
   if (viewState.kind === "hidden") {
     return null;
@@ -240,8 +249,8 @@ export function DetailedExplanationBlock({
       </div>
 
       {viewState.kind === "pending" && (
-        <div className={cn(isCard ? "p-3" : "py-2")} aria-live="polite">
-          <WorkingNode statusLabel={copy.pendingLabel} />
+        <div className={cn("text-[13px]", isCard ? "p-3" : "py-2")} aria-live="polite">
+          {draft ? <DraftAnswerText text={draft} writing /> : <WorkingNode statusLabel={copy.pendingLabel} />}
         </div>
       )}
 

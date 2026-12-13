@@ -921,6 +921,7 @@ function MetricClarification({
 
 export function ExploreChat({
   revealStepId = null,
+  projectId,
   draftStream = null,
   codeStream = null,
   steps,
@@ -1340,6 +1341,7 @@ export function ExploreChat({
 
                     <DetailedExplanationBlock
                       step={step}
+                      projectId={projectId}
                       canExplain={canAsk}
                       explainAvailable={explainAvailable}
                       forcePending={pendingExplainStepIds?.has(step.id) ?? false}
