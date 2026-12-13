@@ -140,7 +140,9 @@ export function useEmbeddingConnection() {
           provider: choice.provider,
         };
       }
-      return { ...(await fetchAdmin.testEmbedding(choice)), version, provider: choice.provider };
+      const result = await fetchAdmin.testEmbedding(choice);
+      toast.success(`Test passed · ${result.latency_ms} ms`);
+      return { ...result, version, provider: choice.provider };
     },
     onError: (error) => toast.error(error.message || "Embedding test failed."),
   });
@@ -168,12 +170,9 @@ function cardStatus(settings: EmbeddingSettings, verified: boolean) {
   return { tone: "muted" as const, label };
 }
 
-/** The line under the form; a failed test is told by its toast only. */
-function statusText(busy: boolean, result: ActionResult | undefined, draft: EmbeddingDraft) {
-  if (busy) return "Testing the connection…";
-  if (result && result.provider === draft.provider && result.model === draft.model.trim())
-    return `Test passed · ${result.latency_ms} ms`;
-  return "The model and key are tested before saving.";
+/** The line under the form; how a test went is told by its toast. */
+function statusText(busy: boolean) {
+  return busy ? "Testing the connection…" : "The model and key are tested before saving.";
 }
 
 function ModelField({
@@ -435,7 +434,7 @@ export function EmbeddingConnection({
                 </p>
               )}
               <div role="status" className="text-muted-foreground text-sm">
-                {statusText(busy, action.data, draft)}
+                {statusText(busy)}
               </div>
               <div className="flex justify-end gap-2">
                 <Button
