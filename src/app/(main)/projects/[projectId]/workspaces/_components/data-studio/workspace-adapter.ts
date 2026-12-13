@@ -137,3 +137,42 @@ export function planRun(mode: AgentMode, nextVersion: string): RunPlan {
     output: nextVersion,
   };
 }
+
+// ---- Inherited seal and purpose (MOCK) --------------------------------------------------------------------------
+// Backend gap: a seal belongs to one run record. When a dataset is already sealed by another workspace, the new
+// workspace records that it inherits it here instead of creating a second partition.
+
+export interface InheritedSeal {
+  fromWorkspaceId: string;
+  fromName: string;
+  at: string;
+}
+const EMPTY_INHERITED: Record<string, InheritedSeal> = {};
+const inheritedKey = (projectId: string) => `dsw-inherited-seals:${projectId}`;
+export const useInheritedSeals = (projectId: string) =>
+  useStored<Record<string, InheritedSeal>>(inheritedKey(projectId), EMPTY_INHERITED);
+export function inheritSeal(projectId: string, workspaceId: string, from: { id: string; name: string }) {
+  write(inheritedKey(projectId), {
+    ...read(inheritedKey(projectId), EMPTY_INHERITED),
+    [workspaceId]: { fromWorkspaceId: from.id, fromName: from.name, at: new Date().toISOString() },
+  });
+}
+
+/**
+ * Setup decisions the API does not return: the purpose text and the seal parameters. Kept with the workspace so the
+ * identity card and Settings can show them.
+ */
+export interface SetupNote {
+  purpose: string;
+  outcome: string | null;
+  method: string | null;
+  /** Holdout share, 0 to 1. */
+  fraction: number | null;
+}
+const EMPTY_NOTES: Record<string, SetupNote> = {};
+const notesKey = (projectId: string) => `dsw-setup-notes:${projectId}`;
+export const useSetupNotes = (projectId: string) =>
+  useStored<Record<string, SetupNote>>(notesKey(projectId), EMPTY_NOTES);
+export function saveSetupNote(projectId: string, workspaceId: string, note: SetupNote) {
+  write(notesKey(projectId), { ...read(notesKey(projectId), EMPTY_NOTES), [workspaceId]: note });
+}

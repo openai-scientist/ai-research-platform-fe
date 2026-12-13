@@ -46,6 +46,8 @@ export interface WorkspaceSummary {
   versionId: string | null;
   rows: number | null;
   columns: number | null;
+  /** Name of the workspace whose seal this one inherits (adapter), or null. */
+  inheritedFrom: string | null;
   /** Purpose line from the newest run that states one (the backend progress label). */
   description: string | null;
   /** "published v2" or "intake v1": the newest stage of the lineage known from existing endpoints. */

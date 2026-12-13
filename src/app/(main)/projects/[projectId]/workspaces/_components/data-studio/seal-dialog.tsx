@@ -33,7 +33,7 @@ import { StudioErrorAlert } from "./studio-error-alert";
 
 const count = new Intl.NumberFormat("en-US");
 
-const SEAL_METHOD_OPTIONS: { value: SealMethod; label: string; hint: string; needsColumn?: boolean }[] = [
+export const SEAL_METHOD_OPTIONS: { value: SealMethod; label: string; hint: string; needsColumn?: boolean }[] = [
   {
     value: "random",
     label: "Random split",

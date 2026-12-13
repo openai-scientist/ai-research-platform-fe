@@ -11,6 +11,7 @@ import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 
 import { groupDataRuns } from "./data-runs";
 import { type RunRecord, runRecords, useRunItems } from "./use-workspace-runs";
+import { useInheritedSeals } from "./workspace-adapter";
 import { hasRunWork, numberRuns, setupStateOf, statusOf, type WorkspaceSummary } from "./workspace-model";
 
 /**
@@ -41,6 +42,7 @@ export function useDataWorkspaces(projectId: string) {
     [homes, runsByHome],
   );
   const { runs: items, pending } = useRunItems(projectId, records, null);
+  const inherited = useInheritedSeals(projectId);
 
   const handoffs = useQueries({
     queries: homes.map((home) => ({
@@ -70,7 +72,9 @@ export function useDataWorkspaces(projectId: string) {
     const record = own.find((item) => item.legacy);
     const state = setupStateOf(record?.progress);
     const realRuns = numberRuns(own.filter((item) => !item.legacy || hasRunWork(item)));
-    const setupDone = state.checked && state.sealed;
+    const inheritedFrom = inherited[home.id]?.fromName ?? null;
+    const sealed = state.sealed || inheritedFrom !== null;
+    const setupDone = state.checked && sealed;
     const handoff = handoffs[index].data;
     const handedOff = realRuns.filter((run) => run.handedOff).length;
     const profile = dictionaries[index].data;
@@ -80,7 +84,8 @@ export function useDataWorkspaces(projectId: string) {
       runs: realRuns,
       setupDone,
       checked: state.checked,
-      sealed: state.sealed,
+      sealed,
+      inheritedFrom,
       status: statusOf(setupDone, realRuns),
       versionId: handoff?.platformVersionId ?? null,
       rows: handoff?.rows ?? null,
