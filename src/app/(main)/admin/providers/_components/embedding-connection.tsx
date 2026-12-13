@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { adminKeys } from "@/lib/api/query-keys";
 import { type EmbeddingSettings, type EmbeddingTestResult, fetchAdmin } from "@/lib/api/services/fetch-admin";
 
@@ -25,6 +26,21 @@ export function isModelId(value: string) {
 export function currentModel(settings: EmbeddingSettings): string {
   // An older server may omit both; the draft input must stay a string.
   return settings.model ?? settings.default_model ?? "";
+}
+
+/** What each suggested model suits, shown beside its id. */
+const MODEL_NOTES: Record<string, string> = {
+  "BAAI/bge-small-en-v1.5": "English, recommended",
+  "sentence-transformers/all-MiniLM-L6-v2": "English, fastest",
+  "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": "Multilingual, Vietnamese too",
+  "intfloat/multilingual-e5-small": "Multilingual, Vietnamese too",
+};
+
+/** The models the select offers: the server's suggestions, with the saved model first when it is another one. */
+export function modelOptions(settings: EmbeddingSettings): string[] {
+  const suggested = settings.suggested_models ?? [];
+  const saved = settings.model ?? settings.default_model;
+  return saved && !suggested.includes(saved) ? [saved, ...suggested] : [...suggested];
 }
 
 /** Whether the draft can be saved: a model id, a key (saved or new), and something changed. */
@@ -193,43 +209,31 @@ export function EmbeddingConnection({
                 <label htmlFor="embedding-model" className="block font-medium text-sm">
                   Hugging Face model
                 </label>
-                <Input
-                  id="embedding-model"
-                  list="embedding-model-suggestions"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="font-mono"
-                  placeholder={settings.default_model}
-                  value={model}
-                  aria-invalid={model.trim() !== "" && !isModelId(model)}
-                  onChange={(event) => {
+                <Select
+                  value={model || undefined}
+                  onValueChange={(value) => {
                     action.reset();
-                    setModel(event.target.value);
+                    setModel(value);
                   }}
-                />
-                <datalist id="embedding-model-suggestions">
-                  {(settings.suggested_models ?? []).map((item) => (
-                    <option key={item} value={item} />
-                  ))}
-                </datalist>
-                <div className="flex flex-wrap gap-1.5">
-                  {(settings.suggested_models ?? []).map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      className="rounded-full border px-2 py-0.5 font-mono text-xs hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary/10"
-                      aria-pressed={model.trim() === item}
-                      onClick={() => {
-                        action.reset();
-                        setModel(item);
-                      }}
-                    >
-                      {item}
-                    </button>
-                  ))}
-                </div>
+                >
+                  <SelectTrigger id="embedding-model" className="w-full">
+                    <SelectValue placeholder="Choose a model" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {modelOptions(settings).map((item) => (
+                        <SelectItem key={item} value={item}>
+                          <span className="font-mono text-xs">{item}</span>
+                          {MODEL_NOTES[item] && (
+                            <span className="text-muted-foreground text-xs"> · {MODEL_NOTES[item]}</span>
+                          )}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
                 <p className="text-muted-foreground text-xs">
-                  Any feature-extraction model on Hugging Face that gives {settings.dimensions} dimensions.
+                  Feature-extraction models on Hugging Face that give {settings.dimensions} dimensions.
                 </p>
               </fieldset>
               <fieldset disabled={busy} className="space-y-2">

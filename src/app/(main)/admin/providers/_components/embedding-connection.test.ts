@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import apiService from "@/lib/api/core";
 import { type EmbeddingSettings, fetchAdmin } from "@/lib/api/services/fetch-admin";
 
-import { canSaveEmbedding, currentModel, isModelId } from "./embedding-connection";
+import { canSaveEmbedding, currentModel, isModelId, modelOptions } from "./embedding-connection";
 
 vi.mock("@/lib/api/core", () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 
@@ -30,6 +30,13 @@ describe("Document embeddings on Hugging Face", () => {
     expect(currentModel({ ...settings, model: "org/m" })).toBe("org/m");
     // An older server without the model fields must not leave the draft input undefined.
     expect(currentModel({ ...settings, default_model: undefined as unknown as string })).toBe("");
+  });
+  it("offers the suggested models, with a saved model that is not one of them first", () => {
+    expect(modelOptions(settings)).toEqual(settings.suggested_models);
+    expect(modelOptions({ ...settings, model: "org/custom" })).toEqual(["org/custom", ...settings.suggested_models]);
+    expect(modelOptions({ ...settings, suggested_models: undefined as unknown as string[] })).toEqual([
+      "BAAI/bge-small-en-v1.5",
+    ]);
   });
   it("saves only with a key and a change", () => {
     expect(canSaveEmbedding(settings, "BAAI/bge-small-en-v1.5", "")).toBe(false);
