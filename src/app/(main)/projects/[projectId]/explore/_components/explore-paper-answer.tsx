@@ -34,7 +34,12 @@ import {
   RotateCw,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
+import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import type { PluggableList } from "unified";
+
+import "katex/dist/katex.min.css";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,6 +49,7 @@ import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 import type { PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
 import { normalizeCollapsedGfmTables } from "./explore-markdown-tables";
+import { latexDelimitersToMath } from "./explore-math";
 import {
   buildCitationMap,
   getCitationDisplayTitle,
@@ -53,6 +59,11 @@ import {
 } from "./explore-papers";
 import { ExploreProgressTimeline } from "./explore-progress-timeline";
 import { formatStepTime, formatWorkedLabel } from "./explore-timer";
+
+const ANSWER_REMARK_PLUGINS = [remarkGfm, [remarkMath, { singleDollarTextMath: false }]] satisfies PluggableList;
+const ANSWER_REHYPE_PLUGINS = [
+  [rehypeKatex, { trust: false, strict: "ignore", throwOnError: false, maxExpand: 1000 }],
+] satisfies PluggableList;
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
@@ -421,7 +432,8 @@ export function ExplorePaperAnswer({
         return (
           <div className="flex min-w-0 flex-col gap-3 text-foreground/95 text-sm leading-relaxed sm:text-[15px]">
             <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
+              remarkPlugins={ANSWER_REMARK_PLUGINS}
+              rehypePlugins={ANSWER_REHYPE_PLUGINS}
               components={{
                 p: ({ children }) => <p className="min-w-0 leading-relaxed">{withChips(children)}</p>,
                 ul: ({ children }) => (
@@ -472,7 +484,7 @@ export function ExplorePaperAnswer({
                 ),
               }}
             >
-              {normalizeCollapsedGfmTables(text)}
+              {latexDelimitersToMath(normalizeCollapsedGfmTables(text))}
             </ReactMarkdown>
           </div>
         );
