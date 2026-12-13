@@ -40,6 +40,7 @@ import {
 } from "@/lib/api/services/fetch-workspaces";
 
 import { CreateWorkspaceDialog } from "./create-workspace-dialog";
+import { groupDataRuns } from "./data-studio/data-runs";
 import { workspacesUrl, workspaceUrl } from "./workspace-links";
 import {
   formatStageTooltip,
@@ -387,11 +388,13 @@ function ExpandedStageItem({
 
 /** Research stage workspace groups rendered inside the RESEARCH sidebar menu. */
 export function WorkspaceTree({ projectId, canWrite }: { projectId: string; canWrite: boolean }) {
-  const pathname = usePathname();
+  const currentPath = usePathname();
   const { state, isMobile, setOpenMobile } = useSidebar();
   const isCollapsedDesktop = state === "collapsed" && !isMobile;
   const query = useWorkspacesQuery(projectId);
-  const workspaces = query.data ?? [];
+  const { visible: workspaces, parents } = useMemo(() => groupDataRuns(query.data ?? []), [query.data]);
+  const parentId = parents.get(currentPath.split("/").at(-1) ?? "");
+  const pathname = parentId ? workspaceUrl(projectId, parentId) : currentPath;
   const fileMissingIds = useWorkspacesFileMissing(projectId, workspaces);
   const [creating, setCreating] = useState<WorkspaceKind | null>(null);
   const [openOverrides, setOpenOverrides] = useState<WorkspaceTreeOpenOverrides>({});

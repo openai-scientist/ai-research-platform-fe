@@ -28,6 +28,7 @@ import {
 } from "@/lib/api/services/fetch-workspaces";
 
 import { CreateWorkspaceDialog } from "./create-workspace-dialog";
+import { groupDataRuns } from "./data-studio/data-runs";
 import { useCanWrite } from "./use-can-write";
 import { workspaceUrl } from "./workspace-links";
 
@@ -66,7 +67,7 @@ export function WorkspacesPage({ project }: { project: ProjectItem }) {
   const [creating, setCreating] = useState<{ kind: WorkspaceKind | null } | null>(null);
 
   const needle = filter.trim().toLowerCase();
-  const all = query.data ?? [];
+  const { visible: all } = groupDataRuns(query.data ?? []);
   const fileMissingIds = useWorkspacesFileMissing(project.id, all);
   const shown = all.filter((item) => item.name.toLowerCase().includes(needle));
 
