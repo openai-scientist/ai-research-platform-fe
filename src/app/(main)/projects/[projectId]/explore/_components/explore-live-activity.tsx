@@ -13,7 +13,14 @@ import type { PluggableList } from "unified";
 import { CodeBlock } from "@/components/affectui/code-block";
 import type { ExploreProgressSource, ExploreReportProgressItem } from "@/lib/api/services/fetch-explore";
 
-import { type DraftStream, markdownBlocks, useDraftText, useSmoothText } from "./explore-draft-stream";
+import {
+  createDraftStream,
+  type DraftStream,
+  markdownBlocks,
+  useDraftText,
+  useSmoothText,
+} from "./explore-draft-stream";
+import { explanationDraftMarkdown } from "./explore-explanation-stream";
 import { rehypeFadeWords } from "./explore-fade-words";
 import { normalizeCollapsedGfmTables } from "./explore-markdown-tables";
 import { latexDelimitersToMath } from "./explore-math";
@@ -290,11 +297,26 @@ export function DraftAnswerText({
   );
 }
 
-/** The answer as the model writes it, before it is checked and saved. */
-export function ExploreDraftAnswer({ stream, writing }: { stream: DraftStream; writing: boolean }) {
-  const text = useDraftText(stream);
+/**
+ * The answer as the model writes it, before it is checked and saved, and after it the detailed
+ * explanation as it is written (`explanation` streams the explanation's JSON).
+ */
+export function ExploreDraftAnswer({
+  stream,
+  explanation = null,
+  writing,
+}: {
+  stream: DraftStream;
+  explanation?: DraftStream | null;
+  writing: boolean;
+}) {
+  const answer = useDraftText(stream);
+  const explanationJson = useDraftText(explanation ?? EMPTY_STREAM);
+  const text = [answer.trim(), explanationDraftMarkdown(explanationJson)].filter(Boolean).join("\n\n");
   return text ? <DraftAnswerText text={text} writing={writing} /> : null;
 }
+
+const EMPTY_STREAM = createDraftStream();
 
 const FENCE = "```";
 

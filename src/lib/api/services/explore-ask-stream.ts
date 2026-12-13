@@ -46,6 +46,8 @@ export type ExploreAskStreamEvent =
   | { event: "draft"; data: { text: string } }
   /** A piece of what the data analysis model writes (its plan, then its code); `reset` starts over. */
   | { event: "code"; data: { text: string | null } }
+  /** A piece of the detailed explanation's JSON as the model writes it; `null` starts over. */
+  | { event: "explanation"; data: { text: string | null } }
   | { event: "result"; data: ExploreStep }
   | { event: "error"; data: ExploreAskStreamErrorEvent };
 
@@ -62,6 +64,8 @@ export interface StreamExploreAskHandlers {
   onDraft?: (text: string) => void;
   /** Each piece of the analysis code as the model writes it; null when it starts writing again. */
   onCode?: (text: string | null) => void;
+  /** Each piece of the detailed explanation's JSON as the model writes it; null when it starts again. */
+  onExplanation?: (text: string | null) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -283,6 +287,12 @@ export function parseExploreAskStreamFrame(frame: RawSseFrame): ExploreAskStream
     return typeof text === "string" && text ? { event: "draft", data: { text } } : null;
   }
 
+  if (frame.event === "explanation") {
+    const data = json && typeof json === "object" ? (json as Record<string, unknown>) : {};
+    if (data.reset === true) return { event: "explanation", data: { text: null } };
+    return typeof data.text === "string" && data.text ? { event: "explanation", data: { text: data.text } } : null;
+  }
+
   if (frame.event === "code") {
     const data = json && typeof json === "object" ? (json as Record<string, unknown>) : {};
     if (data.reset === true) return { event: "code", data: { text: null } };
@@ -452,6 +462,8 @@ export async function streamExploreAsk(
           handlers.onDraft?.(parsed.data.text);
         } else if (parsed.event === "code") {
           handlers.onCode?.(parsed.data.text);
+        } else if (parsed.event === "explanation") {
+          handlers.onExplanation?.(parsed.data.text);
         } else if (parsed.event === "result") {
           finalStep = parsed.data;
         } else if (parsed.event === "error") {

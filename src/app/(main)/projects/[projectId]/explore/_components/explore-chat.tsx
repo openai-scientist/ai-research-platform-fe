@@ -485,6 +485,8 @@ function PendingAnswerBlock({
   draftStream = null,
   coding = false,
   codeStream = null,
+  explaining = false,
+  explanationStream = null,
   stopping = false,
 }: {
   startedAtMs: number;
@@ -496,6 +498,8 @@ function PendingAnswerBlock({
   draftStream?: DraftStream | null;
   coding?: boolean;
   codeStream?: DraftStream | null;
+  explaining?: boolean;
+  explanationStream?: DraftStream | null;
   stopping?: boolean;
 }) {
   const progressItems = progress ?? [];
@@ -520,7 +524,13 @@ function PendingAnswerBlock({
           coding && codeStream ? <ExploreCodeStream stream={codeStream} writing={!drafting && !stopping} /> : null
         }
       />
-      {drafting && draftStream && <ExploreDraftAnswer stream={draftStream} writing={!stopping} />}
+      {[drafting, explaining].some(Boolean) && draftStream && (
+        <ExploreDraftAnswer
+          stream={draftStream}
+          explanation={explaining ? explanationStream : null}
+          writing={!stopping}
+        />
+      )}
     </div>
   );
 }
@@ -894,6 +904,7 @@ export function ExploreChat({
   projectId,
   draftStream = null,
   codeStream = null,
+  explanationStream = null,
   steps,
   stepsLoading,
   openedStepId,
@@ -940,6 +951,8 @@ export function ExploreChat({
   draftStream?: DraftStream | null;
   /** The code the running ask's analysis model is writing. */
   codeStream?: DraftStream | null;
+  /** The detailed explanation the running ask is writing after its answer. */
+  explanationStream?: DraftStream | null;
   projectId?: string;
   userId?: string;
   steps: readonly ExploreStep[];
@@ -1115,6 +1128,7 @@ export function ExploreChat({
                 revealStepId === step.id ||
                 (pending !== null &&
                   !pending.drafting &&
+                  !pending.explaining &&
                   step.question === pending.question &&
                   item === chain[chain.length - 1]);
               const isReportOpened = panelOpen && openedReportStepId === step.id;
@@ -1355,6 +1369,8 @@ export function ExploreChat({
                   draftStream={draftStream}
                   coding={pending.coding}
                   codeStream={codeStream}
+                  explaining={pending.explaining}
+                  explanationStream={explanationStream}
                   stopping={pending.stopping}
                 />
               </div>

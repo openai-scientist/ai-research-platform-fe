@@ -61,6 +61,8 @@ export interface PendingExploreStep {
   drafting?: boolean;
   /** True once the analysis model began writing its code over the ask stream (in the code stream). */
   coding?: boolean;
+  /** True once the detailed explanation began streaming as part of the ask (in the explanation stream). */
+  explaining?: boolean;
 }
 
 export interface ExploreLoadConfirmation {

@@ -693,6 +693,9 @@ export function ExploreStudio({
   /** The code the analysis model is writing for the running ask, kept the same way. */
   const codeStreamRef = useRef<DraftStream | null>(null);
   codeStreamRef.current ??= createDraftStream();
+  /** The detailed explanation the running ask is writing after its answer. */
+  const explanationStreamRef = useRef<DraftStream | null>(null);
+  explanationStreamRef.current ??= createDraftStream();
   const [reportAvailable, setReportAvailable] = useState(true);
   const [insightAvailable, setInsightAvailable] = useState(true);
   const [explainAvailable, setExplainAvailable] = useState(true);
@@ -2473,8 +2476,10 @@ export function ExploreStudio({
       let step: ExploreStep;
       let sawDraft = false;
       let sawCode = false;
+      let sawExplanation = false;
       draftStreamRef.current?.reset();
       codeStreamRef.current?.reset();
+      explanationStreamRef.current?.reset();
       if (askStreamAvailable) {
         let sawStreamEvent = false;
         if (activeAskRef.current) activeAskRef.current.streaming = true;
@@ -2504,6 +2509,20 @@ export function ExploreStudio({
                 current && current.startedAtMs === startedAtMs
                   ? { ...current, streaming: true, progress: appendExploreProgress(current.progress, item) }
                   : current,
+              );
+            },
+            onExplanation: (text) => {
+              sawStreamEvent = true;
+              if (!isCurrentRun()) return;
+              if (text === null) {
+                explanationStreamRef.current?.reset();
+                return;
+              }
+              explanationStreamRef.current?.append(text);
+              if (sawExplanation) return;
+              sawExplanation = true;
+              setPending((current) =>
+                current && current.startedAtMs === startedAtMs ? { ...current, explaining: true } : current,
               );
             },
             onCode: (text) => {
@@ -4022,6 +4041,7 @@ export function ExploreStudio({
               revealStepId={revealStepId}
               draftStream={draftStreamRef.current}
               codeStream={codeStreamRef.current}
+              explanationStream={explanationStreamRef.current}
               projectId={projectId}
               userId={userId}
               steps={sessionSteps}
