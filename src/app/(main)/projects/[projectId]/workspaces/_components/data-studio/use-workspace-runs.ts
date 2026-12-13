@@ -12,6 +12,20 @@ import { runTag } from "./data-runs";
 import { parseRunDataset, type RunItem, type RunState } from "./dossier-model";
 import { deriveHeaderPhaseSummary } from "./timeline-reducer";
 
+export interface RunRecord {
+  run: ProjectWorkspace;
+  tag: string;
+  legacy: boolean;
+}
+
+/** The run records of one workspace, newest first; a workspace that predates runs keeps its own record as the oldest. */
+export function runRecords(workspace: ProjectWorkspace, runs: readonly ProjectWorkspace[]): RunRecord[] {
+  const history = runs.map((run, index) => ({ run, tag: runTag(workspace, index), legacy: false })).reverse();
+  // Creation itself writes the first record. Keep pre-Home work reachable.
+  if (workspace.last_seq > 1) history.push({ run: workspace, tag: runTag(workspace, -1), legacy: true });
+  return history;
+}
+
 /** Every run of a workspace, newest first, with its progress and the dataset version it started from. */
 export function useWorkspaceRuns({
   projectId,
@@ -25,9 +39,11 @@ export function useWorkspaceRuns({
   /** A run being created right now, not shown until it is ready. */
   hideId: string | null;
 }) {
-  const history = runs.map((run, index) => ({ run, tag: runTag(workspace, index), legacy: false })).reverse();
-  // Creation itself writes the first record. Keep pre-Home work reachable.
-  if (workspace.last_seq > 1) history.push({ run: workspace, tag: runTag(workspace, -1), legacy: true });
+  return useRunItems(projectId, runRecords(workspace, runs), hideId);
+}
+
+/** Progress and source version for a flat list of run records. */
+export function useRunItems(projectId: string, history: readonly RunRecord[], hideId: string | null) {
   const progress = useQueries({
     queries: history.map(({ run }) => ({
       queryKey: dswProgressKey(projectId, run.id),

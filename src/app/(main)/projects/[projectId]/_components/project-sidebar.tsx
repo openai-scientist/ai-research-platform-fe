@@ -11,7 +11,6 @@ import { useProjectAccess } from "@/hooks/use-project-access";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { AuthUser } from "@/lib/auth/auth-config";
-import { getProjectAccess } from "@/lib/auth/project-access";
 import type { ProjectSummary } from "@/lib/projects/project-data";
 import {
   getProjectFooterItems,
@@ -20,7 +19,7 @@ import {
 } from "@/navigation/sidebar/project-sidebar-items";
 import type { NavMainLinkItem } from "@/navigation/sidebar/sidebar-items";
 
-import { WorkspaceTree } from "../workspaces/_components/workspace-tree";
+import { NeedsYouNavItem, WorkspaceModules } from "../workspaces/_components/workspace-modules";
 import { ProjectSwitcher } from "./project-switcher";
 
 function ProjectSidebarFooter({ items }: { readonly items: readonly NavMainLinkItem[] }) {
@@ -78,8 +77,6 @@ export function ProjectSidebar({
   const access = useProjectAccess(activeProject.id);
   const projectQuery = useProjectDetailQuery(activeProject.id);
   const currentRole = projectQuery.isError ? null : (projectQuery.data?.data ?? activeProject).my_role;
-  const project = projectQuery.isError ? null : (projectQuery.data?.data ?? activeProject);
-  const canWrite = project ? getProjectAccess(project.my_role, project.status).canWrite : false;
   const items = getProjectSidebarItems(activeProject.id).map((group) => ({
     ...group,
     items: group.items.filter(
@@ -93,7 +90,8 @@ export function ProjectSidebar({
       header={<ProjectSwitcher activeProject={activeProject} canCreate={canCreate} projects={projects} />}
       items={items}
       groupMenuAfter={{
-        [PROJECT_RESEARCH_GROUP_ID]: <WorkspaceTree projectId={activeProject.id} canWrite={canWrite} />,
+        1: <NeedsYouNavItem projectId={activeProject.id} />,
+        [PROJECT_RESEARCH_GROUP_ID]: <WorkspaceModules projectId={activeProject.id} />,
       }}
       footer={<ProjectSidebarFooter items={footerItems} />}
       showQuickCreate={false}
