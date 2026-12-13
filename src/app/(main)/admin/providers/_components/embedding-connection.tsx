@@ -2,18 +2,39 @@
 
 import { useState } from "react";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Network } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { type EmbeddingProvider, type EmbeddingSettings, fetchAdmin } from "@/lib/api/services/fetch-admin";
+import { adminKeys } from "@/lib/api/query-keys";
+import { type EmbeddingSettings, type EmbeddingTestResult, fetchAdmin } from "@/lib/api/services/fetch-admin";
 
 import { ConnectionCard, StatusChip } from "./connection-card";
 
+/** A Hugging Face model id: "organisation/name". */
+const MODEL_ID = /^[A-Za-z0-9][\w.-]{0,95}\/[\w.-]{1,96}$/;
+
+export function isModelId(value: string) {
+  return MODEL_ID.test(value.trim());
+}
+
+/** The model documents are embedded with now: the saved one, else the default Papers uses. */
+export function currentModel(settings: EmbeddingSettings) {
+  return settings.model ?? settings.default_model;
+}
+
+/** Whether the draft can be saved: a model id, a key (saved or new), and something changed. */
+export function canSaveEmbedding(settings: EmbeddingSettings, model: string, key: string) {
+  const trimmed = model.trim();
+  if (!isModelId(trimmed) || !(settings.token_configured || key.trim())) return false;
+  return trimmed !== settings.model || Boolean(key.trim());
+}
+
 export function useEmbeddingConnection() {
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: ["admin", "document-embedding"],
     queryFn: ({ signal }) => fetchAdmin.getEmbedding(signal),
@@ -21,21 +42,29 @@ export function useEmbeddingConnection() {
   });
   const action = useMutation({
     mutationFn: async ({
-      provider,
+      model,
+      key,
       version,
       save,
     }: {
-      provider: EmbeddingProvider;
+      model: string;
+      key?: string;
       version: number;
       save: boolean;
-    }) => {
+    }): Promise<EmbeddingTestResult & { version: number }> => {
       if (save) {
-        const result = await fetchAdmin.saveEmbedding(provider, version);
+        const result = await fetchAdmin.saveEmbedding(model, version, key);
         await query.refetch();
-        toast.success("Embedding model saved.");
-        return result;
+        // The key is the platform's Hugging Face integration key: its card shows the new one.
+        if (key) await queryClient.invalidateQueries({ queryKey: adminKeys.integrations() });
+        toast.success(
+          result.reindexing > 0
+            ? `Embedding model saved. Reindexing ${result.reindexing} document${result.reindexing === 1 ? "" : "s"}.`
+            : "Embedding model saved.",
+        );
+        return { latency_ms: result.latency_ms, model: result.model, version: result.version };
       }
-      return { ...(await fetchAdmin.testEmbedding(provider)), provider, version };
+      return { ...(await fetchAdmin.testEmbedding(model, key)), version };
     },
     onError: (error) => toast.error(error.message || "Embedding test failed."),
   });
@@ -45,90 +74,31 @@ export function useEmbeddingConnection() {
       return false;
     }
     try {
-      await action.mutateAsync({ ...query.data, save: false });
+      await action.mutateAsync({ model: currentModel(query.data), version: query.data.version, save: false });
       return true;
     } catch {
       return false;
     }
   };
-  const key = useMutation({
-    mutationFn: async (apiKey: string | null) => {
-      if (apiKey === null) {
-        await fetchAdmin.deleteGeminiKey();
-        toast.success("Gemini key removed.");
-      } else {
-        await fetchAdmin.saveGeminiKey(apiKey);
-        toast.success("Gemini key tested and saved.");
-      }
-      await query.refetch();
-    },
-    onError: (error) => toast.error(error.message || "The Gemini key did not work."),
-  });
-  return { query, action, key, testSaved, busy: action.isPending || key.isPending };
+  return { query, action, testSaved, busy: action.isPending };
 }
 
-function GeminiKey({
-  settings,
-  connection,
-}: {
-  readonly settings: EmbeddingSettings;
-  readonly connection: ReturnType<typeof useEmbeddingConnection>;
-}) {
-  const { key, busy } = connection;
-  const [value, setValue] = useState("");
-  if (settings.gemini_key_source === "env") {
-    return (
-      <p className="mt-2 text-muted-foreground text-xs">
-        The key is set with PAPERS_GEMINI_API_KEY on the Papers service. Remove it there to manage the key here.
-      </p>
-    );
-  }
-  const saved = settings.gemini_key_source === "admin";
-  const idleLabel = saved ? "Replace" : "Save key";
-  return (
-    <form
-      className="mt-2 space-y-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (value.trim()) key.mutate(value.trim(), { onSuccess: () => setValue("") });
-      }}
-    >
-      <label htmlFor="gemini-key" className="block font-medium text-xs">
-        Gemini API key
-        {saved && settings.gemini_key_updated_at && (
-          <span className="font-normal text-muted-foreground">
-            {" "}
-            · saved {new Date(settings.gemini_key_updated_at).toLocaleDateString()}
-          </span>
-        )}
-      </label>
-      <div className="flex gap-2">
-        <Input
-          id="gemini-key"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={saved ? "Enter a new key to replace the saved one" : "Paste a key from Google AI Studio"}
-          value={value}
-          disabled={busy}
-          onChange={(event) => setValue(event.target.value)}
-        />
-        <Button type="submit" size="sm" disabled={busy || !value.trim()}>
-          {key.isPending && key.variables !== null ? "Testing…" : idleLabel}
-        </Button>
-        {saved && (
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => key.mutate(null)}>
-            Remove
-          </Button>
-        )}
-      </div>
-      <p className="text-muted-foreground text-xs">The key is tested before it is saved, and stored encrypted.</p>
-    </form>
-  );
+function cardStatus(settings: EmbeddingSettings, verified: boolean) {
+  if (!settings.token_configured) return { tone: "warn" as const, label: "Key required" };
+  if (verified) return { tone: "ok" as const, label: "Hugging Face · Tested" };
+  return { tone: "muted" as const, label: "Hugging Face" };
 }
 
-export function embeddingAvailable(settings: EmbeddingSettings, provider: EmbeddingProvider) {
-  return provider === "local" || settings.gemini_configured;
+function statusText(
+  busy: boolean,
+  error: Error | null,
+  result: (EmbeddingTestResult & { version: number }) | undefined,
+  model: string,
+) {
+  if (busy) return "Testing on Hugging Face…";
+  if (error) return error.message;
+  if (result && result.model === model.trim()) return `Test passed · ${result.latency_ms} ms`;
+  return "The model and key are tested before saving.";
 }
 
 export function EmbeddingConnection({
@@ -138,14 +108,36 @@ export function EmbeddingConnection({
 }) {
   const { query, action, busy } = connection;
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<EmbeddingSettings>();
+  const [version, setVersion] = useState<number>();
+  const [model, setModel] = useState("");
+  const [key, setKey] = useState("");
   const settings = query.isError ? undefined : query.data;
-  const verified =
-    action.data && action.data.version === settings?.version && action.data.provider === settings?.provider;
-  const unavailable = settings && !embeddingAvailable(settings, settings.provider);
-  const canRun =
-    draft && settings && draft.version === settings.version && embeddingAvailable(settings, draft.provider) && !busy;
-  const result = action.data;
+  const verified = Boolean(
+    settings && action.data && action.data.version === settings.version && action.data.model === currentModel(settings),
+  );
+  const status = settings ? cardStatus(settings, verified) : undefined;
+  const fresh = settings !== undefined && version === settings.version;
+  // A first save also reindexes what the earlier local or Gemini embedding indexed.
+  const changed = settings !== undefined && model.trim() !== settings.model;
+  const run = (save: boolean) =>
+    settings &&
+    action.mutate(
+      { model: model.trim(), key: key.trim() || undefined, version: settings.version, save },
+      {
+        onSuccess: () => {
+          if (save) {
+            setKey("");
+            setOpen(false);
+          }
+        },
+      },
+    );
+  const reset = (next: EmbeddingSettings | undefined) => {
+    action.reset();
+    setVersion(next?.version);
+    setModel(next ? currentModel(next) : "");
+    setKey("");
+  };
   return (
     <>
       <ConnectionCard
@@ -157,11 +149,8 @@ export function EmbeddingConnection({
         title="Embedding model"
         actionLabel="Configure embedding model"
         status={
-          settings ? (
-            <StatusChip tone={unavailable ? "warn" : verified ? "ok" : "muted"}>
-              {settings.provider === "local" ? "Local" : "Gemini"}
-              {unavailable ? " · Key required" : verified ? " · Tested" : ""}
-            </StatusChip>
+          status ? (
+            <StatusChip tone={status.tone}>{status.label}</StatusChip>
           ) : (
             <StatusChip tone={query.isFetching ? "muted" : "warn"}>
               {query.isFetching ? "Loading…" : "Unavailable"}
@@ -171,14 +160,14 @@ export function EmbeddingConnection({
         meta={
           settings ? (
             <span className="font-mono">
-              {settings.models[settings.provider]} · {settings.dimensions}d
+              {currentModel(settings)} · {settings.dimensions}d
             </span>
           ) : (
             "Document search"
           )
         }
         onOpen={() => {
-          setDraft(settings);
+          reset(settings);
           setOpen(true);
         }}
       />
@@ -187,72 +176,117 @@ export function EmbeddingConnection({
           <DialogHeader>
             <DialogTitle>Embedding model</DialogTitle>
             <DialogDescription>
-              New and reindexed documents use this model. Existing documents keep their original model for search.
+              Documents and search questions are embedded on Hugging Face. Changing the model reindexes the documents
+              indexed with another one.
             </DialogDescription>
           </DialogHeader>
-          {draft && settings && settings.version === draft.version ? (
-            <>
+          {settings && fresh ? (
+            <form
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (canSaveEmbedding(settings, model, key)) run(true);
+              }}
+            >
               <fieldset disabled={busy} className="space-y-2">
-                <legend className="mb-2 font-medium text-sm">Provider · {settings.dimensions} dimensions</legend>
-                {(["local", "gemini"] as const).map((provider) => (
-                  <div
-                    key={provider}
-                    className="rounded-xl border p-3 text-sm has-checked:border-primary has-checked:bg-muted/50"
-                  >
-                    <label className="flex items-start gap-3">
-                      <input
-                        type="radio"
-                        name="embedding"
-                        className="mt-1 accent-primary"
-                        checked={draft.provider === provider}
-                        disabled={!embeddingAvailable(settings, provider)}
-                        onChange={() => {
-                          action.reset();
-                          setDraft({ ...draft, provider });
-                        }}
-                      />
-                      <span>
-                        <strong>{provider === "local" ? "Local" : "Google Gemini"}</strong> ·{" "}
-                        {settings.models[provider]}
-                        <span className="mt-1 block text-muted-foreground">
-                          {provider === "local"
-                            ? "Processes documents and queries on this server."
-                            : "Sends document text and search queries to Google."}
-                        </span>
-                        {provider === "gemini" && !settings.gemini_configured && (
-                          <span className="mt-1 block">Save a Gemini API key below to enable Gemini.</span>
-                        )}
-                      </span>
-                    </label>
-                    {provider === "gemini" && (
-                      <div className="pl-7">
-                        <GeminiKey settings={settings} connection={connection} />
-                      </div>
-                    )}
-                  </div>
-                ))}
+                <label htmlFor="embedding-model" className="block font-medium text-sm">
+                  Hugging Face model
+                </label>
+                <Input
+                  id="embedding-model"
+                  list="embedding-model-suggestions"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="font-mono"
+                  placeholder={settings.default_model}
+                  value={model}
+                  aria-invalid={model.trim() !== "" && !isModelId(model)}
+                  onChange={(event) => {
+                    action.reset();
+                    setModel(event.target.value);
+                  }}
+                />
+                <datalist id="embedding-model-suggestions">
+                  {settings.suggested_models.map((item) => (
+                    <option key={item} value={item} />
+                  ))}
+                </datalist>
+                <div className="flex flex-wrap gap-1.5">
+                  {settings.suggested_models.map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      className="rounded-full border px-2 py-0.5 font-mono text-xs hover:bg-muted aria-pressed:border-primary aria-pressed:bg-primary/10"
+                      aria-pressed={model.trim() === item}
+                      onClick={() => {
+                        action.reset();
+                        setModel(item);
+                      }}
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-muted-foreground text-xs">
+                  Any feature-extraction model on Hugging Face that gives {settings.dimensions} dimensions.
+                </p>
               </fieldset>
+              <fieldset disabled={busy} className="space-y-2">
+                <label htmlFor="embedding-key" className="block font-medium text-sm">
+                  Hugging Face key
+                  {settings.token_configured && settings.token_updated_at && (
+                    <span className="font-normal text-muted-foreground">
+                      {" "}
+                      · saved {new Date(settings.token_updated_at).toLocaleDateString()}
+                    </span>
+                  )}
+                </label>
+                <Input
+                  id="embedding-key"
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={settings.token_configured ? "Leave empty to keep the saved key" : "hf_…"}
+                  value={key}
+                  onChange={(event) => {
+                    action.reset();
+                    setKey(event.target.value);
+                  }}
+                />
+                <p className="text-muted-foreground text-xs">
+                  The platform's Hugging Face integration key; research runs use it too.{" "}
+                  <a
+                    className="underline underline-offset-2"
+                    href="https://huggingface.co/settings/tokens"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Create access token
+                  </a>
+                </p>
+              </fieldset>
+              {changed && (
+                <p className="rounded-lg bg-muted px-3 py-2 text-xs">
+                  Saving reindexes every document indexed with another model. Until then they cannot be searched.
+                </p>
+              )}
               <div role="status" className="text-muted-foreground text-sm">
-                {busy
-                  ? "Testing connection…"
-                  : action.isError
-                    ? action.error.message
-                    : result && result.provider === draft.provider && result.version === draft.version
-                      ? `Test passed · ${result.latency_ms} ms`
-                      : "The connection is tested before saving."}
+                {statusText(busy, action.error, action.data, model)}
               </div>
               <div className="flex justify-end gap-2">
-                <Button variant="outline" disabled={!canRun} onClick={() => action.mutate({ ...draft, save: false })}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy || !isModelId(model) || !(settings.token_configured || key.trim())}
+                  onClick={() => run(false)}
+                >
                   Test
                 </Button>
-                <Button
-                  disabled={!canRun || draft.provider === settings.provider}
-                  onClick={() => action.mutate({ ...draft, save: true }, { onSuccess: () => setOpen(false) })}
-                >
+                <Button type="submit" disabled={busy || !canSaveEmbedding(settings, model, key)}>
                   Test and save
                 </Button>
               </div>
-            </>
+            </form>
           ) : (
             <>
               <p className="text-sm">
@@ -260,7 +294,7 @@ export function EmbeddingConnection({
                   ? "Settings changed. Reload the current selection."
                   : "Check that Management and Papers support embedding configuration."}
               </p>
-              <Button disabled={query.isFetching} onClick={async () => setDraft((await query.refetch()).data)}>
+              <Button disabled={query.isFetching} onClick={async () => reset((await query.refetch()).data)}>
                 Reload settings
               </Button>
             </>

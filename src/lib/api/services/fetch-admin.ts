@@ -207,44 +207,41 @@ export interface IntegrationItem {
   updated_at: string | null;
 }
 
-export type EmbeddingProvider = "local" | "gemini";
+/** Documents are embedded on the Hugging Face Inference API; the store keeps 384 dimensions. */
 export interface EmbeddingSettings {
-  provider: EmbeddingProvider;
+  provider: "huggingface";
+  /** null until an admin saves one; Papers then uses default_model. */
+  model: string | null;
+  default_model: string;
+  suggested_models: string[];
   version: number;
   dimensions: number;
-  models: Record<EmbeddingProvider, string>;
-  gemini_configured: boolean;
-  /** "admin": saved in Models & Providers; "env": PAPERS_GEMINI_API_KEY on the Papers service (it wins). */
-  gemini_key_source?: "admin" | "env" | null;
-  gemini_key_updated_at?: string | null;
+  /** Whether the platform's Hugging Face key (an integration key, shared with research runs) is saved. */
+  token_configured: boolean;
+  token_updated_at: string | null;
+}
+
+export interface EmbeddingTestResult {
+  latency_ms: number;
+  model: string;
 }
 
 export const fetchAdmin = {
-  saveGeminiKey: async (apiKey: string) =>
-    (
-      await apiService.put<ApiResult<{ configured: boolean; updated_at: string; latency_ms: number }>>(
-        "/admin/embedding/gemini-key",
-        { api_key: apiKey },
-        { timeout: 65000 },
-      )
-    ).data.data,
-  deleteGeminiKey: async () =>
-    (await apiService.delete<ApiResult<{ configured: boolean }>>("/admin/embedding/gemini-key")).data.data,
   getEmbedding: async (signal?: AbortSignal) =>
     (await apiService.get<ApiResult<EmbeddingSettings>>("/admin/embedding", undefined, { signal })).data.data,
-  testEmbedding: async (provider: EmbeddingProvider) =>
+  testEmbedding: async (model: string | null, apiKey?: string) =>
     (
-      await apiService.post<ApiResult<{ latency_ms: number }>>(
+      await apiService.post<ApiResult<EmbeddingTestResult>>(
         "/admin/embedding/test",
-        { provider },
+        { model, ...(apiKey ? { api_key: apiKey } : {}) },
         { timeout: 65000 },
       )
     ).data.data,
-  saveEmbedding: async (provider: EmbeddingProvider, version: number) =>
+  saveEmbedding: async (model: string, version: number, apiKey?: string) =>
     (
-      await apiService.put<ApiResult<{ latency_ms: number; version: number; provider: EmbeddingProvider }>>(
+      await apiService.put<ApiResult<{ latency_ms: number; version: number; model: string; reindexing: number }>>(
         "/admin/embedding",
-        { provider, version },
+        { model, version, ...(apiKey ? { api_key: apiKey } : {}) },
         { timeout: 65000 },
       )
     ).data.data,
