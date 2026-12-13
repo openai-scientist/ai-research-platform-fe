@@ -42,6 +42,8 @@ export interface ExploreAskStreamErrorEvent {
 export type ExploreAskStreamEvent =
   | { event: "start"; data: ExploreAskStreamStartEvent }
   | { event: "progress"; data: ExploreReportProgressItem }
+  /** A piece of the answer as the model writes it; the saved answer arrives with `result`. */
+  | { event: "draft"; data: { text: string } }
   | { event: "result"; data: ExploreStep }
   | { event: "error"; data: ExploreAskStreamErrorEvent };
 
@@ -54,6 +56,8 @@ export interface RawSseFrame {
 export interface StreamExploreAskHandlers {
   onStart?: (event: ExploreAskStreamStartEvent) => void;
   onProgress?: (event: ExploreReportProgressItem) => void;
+  /** Each piece of the answer as the model writes it (document answers). */
+  onDraft?: (text: string) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -270,6 +274,11 @@ export function parseExploreAskStreamFrame(frame: RawSseFrame): ExploreAskStream
     return null;
   }
 
+  if (frame.event === "draft") {
+    const text = json && typeof json === "object" ? (json as Record<string, unknown>).text : undefined;
+    return typeof text === "string" && text ? { event: "draft", data: { text } } : null;
+  }
+
   if (frame.event === "result") {
     const step = unwrapStepPayload(json);
     if (step) {
@@ -429,6 +438,8 @@ export async function streamExploreAsk(
           handlers.onStart?.(parsed.data);
         } else if (parsed.event === "progress") {
           handlers.onProgress?.(parsed.data);
+        } else if (parsed.event === "draft") {
+          handlers.onDraft?.(parsed.data.text);
         } else if (parsed.event === "result") {
           finalStep = parsed.data;
         } else if (parsed.event === "error") {

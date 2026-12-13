@@ -2458,6 +2458,7 @@ export function ExploreStudio({
         ...(options?.confirmation ? { clarification_confirmation: options.confirmation } : {}),
       };
       let step: ExploreStep;
+      let sawDraft = false;
       if (askStreamAvailable) {
         let sawStreamEvent = false;
         if (activeAskRef.current) activeAskRef.current.streaming = true;
@@ -2489,6 +2490,16 @@ export function ExploreStudio({
                   : current,
               );
             },
+            onDraft: (text) => {
+              sawStreamEvent = true;
+              sawDraft = true;
+              if (!isCurrentRun()) return;
+              setPending((current) =>
+                current && current.startedAtMs === startedAtMs
+                  ? { ...current, streaming: true, draft: (current.draft ?? "") + text }
+                  : current,
+              );
+            },
           });
           step = streamed.step;
         } catch (streamError) {
@@ -2505,7 +2516,8 @@ export function ExploreStudio({
       }
       if (!isCurrentRun()) return;
 
-      setRevealStepId(step.id);
+      // An answer already written out live is not typed out again.
+      setRevealStepId(sawDraft ? null : step.id);
       queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, sid), (prev) =>
         upsertExploreStepInDetail(prev, step),
       );

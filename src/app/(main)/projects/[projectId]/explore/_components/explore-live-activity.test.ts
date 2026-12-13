@@ -5,7 +5,13 @@ import { describe, expect, it } from "vitest";
 
 import type { ExploreReportProgressItem } from "@/lib/api/services/fetch-explore";
 
-import { activitySources, ExploreLiveActivity, thinkingElapsed } from "./explore-live-activity";
+import {
+  activitySources,
+  draftMarkdown,
+  ExploreDraftAnswer,
+  ExploreLiveActivity,
+  thinkingElapsed,
+} from "./explore-live-activity";
 
 const paper = (id: string) => ({ id, kind: "paper" as const, label: `Paper ${id}` });
 const items: ExploreReportProgressItem[] = [
@@ -50,5 +56,20 @@ describe("Live ask activity", () => {
     );
     expect(html).toContain("Stopping");
     expect(html).not.toContain("explore-step-active");
+  });
+});
+
+describe("Answer being written", () => {
+  it("holds back a formula until it is closed and closes open emphasis", () => {
+    expect(draftMarkdown(String.raw`Size \(d_{model}\) and \(2\pi`)).toBe("Size $$d_{model}$$ and ");
+    expect(draftMarkdown("The **big model")).toBe("The **big model**");
+    expect(draftMarkdown("Eight heads [1")).toBe("Eight heads ");
+    expect(draftMarkdown("chose sinusoids because they **")).toBe("chose sinusoids because they ");
+    expect(draftMarkdown("set `")).toBe("set ");
+  });
+  it("shows the text with a caret while writing", () => {
+    const html = renderToStaticMarkup(createElement(ExploreDraftAnswer, { text: "The base **model", writing: true }));
+    expect(html).toContain('data-writing="true"');
+    expect(html).toContain("<strong>model</strong>");
   });
 });

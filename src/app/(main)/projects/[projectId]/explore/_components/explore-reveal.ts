@@ -25,11 +25,22 @@ export function revealSlice(text: string, count: number): string {
   if (count >= text.length) return text;
   let end = count;
   while (end < text.length && !/\s/.test(text[end] ?? "")) end++;
-  let shown = text.slice(0, end);
+  return closeOpenMarkdown(text.slice(0, end));
+}
+
+/**
+ * Markdown cut short (a reveal, or an answer still being written) with an open `**` or `` ` ``
+ * closed, and a formula or citation marker not yet whole held back, so it never shows raw syntax.
+ */
+export function closeOpenMarkdown(partial: string): string {
+  let shown = partial;
   if ((shown.match(/\$\$/g)?.length ?? 0) % 2 === 1) shown = shown.slice(0, shown.lastIndexOf("$$"));
-  if ((shown.match(/`/g)?.length ?? 0) % 2 === 1) shown += "`";
-  if ((shown.match(/\*\*/g)?.length ?? 0) % 2 === 1) shown += "**";
-  // A citation marker cut before its "]" would show as text; hold it back until it is whole.
+  for (const mark of ["`", "**"]) {
+    if (shown.split(mark).length % 2 === 1) continue;
+    // Closing a mark with nothing after it yet would show the marks themselves ("****").
+    const opened = shown.lastIndexOf(mark);
+    shown = shown.slice(opened + mark.length).trim() ? shown + mark : shown.slice(0, opened);
+  }
   return shown.replace(/\[\d*$/, "");
 }
 

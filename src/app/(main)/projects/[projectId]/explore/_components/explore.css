@@ -145,6 +145,23 @@
   animation: explore-think-pulse 1.2s ease-in-out infinite;
 }
 
+/* An answer still being written: blocks spaced like the saved answer, a caret after the last one. */
+.explore-draft-answer > * + * {
+  margin-top: 0.75rem;
+}
+
+.explore-draft-answer[data-writing] > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background: currentColor;
+  animation: explore-think-pulse 0.9s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .explore-message-enter,
   .explore-panel-enter,
@@ -158,7 +175,8 @@
   }
 
   .explore-think-grid-active > span,
-  .explore-step-active {
+  .explore-step-active,
+  .explore-draft-answer[data-writing] > :last-child::after {
     animation: none;
   }
 

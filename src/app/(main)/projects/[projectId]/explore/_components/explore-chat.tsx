@@ -45,7 +45,7 @@ import { DetailedExplanationBlock } from "./explore-detailed-explanation";
 import { formatResultCell, inferColumnPercentMode, parseExplanation } from "./explore-format";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
-import { ExploreLiveActivity } from "./explore-live-activity";
+import { ExploreDraftAnswer, ExploreLiveActivity } from "./explore-live-activity";
 import { containsMarkdownTable } from "./explore-markdown-tables";
 import {
   buildThreadChain,
@@ -516,6 +516,7 @@ function PendingAnswerBlock({
   startedAtMs,
   mode = "answer",
   progress,
+  draft,
   stopping = false,
 }: {
   startedAtMs: number;
@@ -523,6 +524,7 @@ function PendingAnswerBlock({
   scope?: ExploreAskScope;
   progress?: readonly ExploreReportProgressItem[];
   paperCount?: number;
+  draft?: string;
   stopping?: boolean;
 }) {
   const progressItems = progress ?? [];
@@ -537,7 +539,12 @@ function PendingAnswerBlock({
       </div>
     );
   }
-  return <ExploreLiveActivity startedAtMs={startedAtMs} items={progressItems} stopping={stopping} />;
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <ExploreLiveActivity startedAtMs={startedAtMs} items={progressItems} stopping={stopping} />
+      {draft && <ExploreDraftAnswer text={draft} writing={!stopping} />}
+    </div>
+  );
 }
 
 /** Julius-style live progress list for a running report step ("Running 3 steps" + vertical rail + WorkingNode). */
@@ -996,6 +1003,7 @@ export function ExploreChat({
   const numberById = useMemo(() => new Map(chain.map((item) => [item.step.id, item.number])), [chain]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   const lastStep = steps[steps.length - 1] ?? null;
@@ -1022,6 +1030,20 @@ export function ExploreChat({
     ingestJobs.length,
   ]);
 
+  // An answer being written (or typed out) grows without a new step: keep the bottom in view
+  // while the reader is following it.
+  useEffect(() => {
+    const el = scrollRef.current;
+    const content = el?.firstElementChild;
+    if (!el || !content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (followingRef.current) el.scrollTo({ top: el.scrollHeight });
+    });
+    observer.observe(content);
+    observer.observe(el); // the composer growing or shrinking changes the visible height
+    return () => observer.disconnect();
+  }, []);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: always re-anchor when a new ask begins
   useLayoutEffect(() => {
     if (pending) {
@@ -1035,7 +1057,11 @@ export function ExploreChat({
     if (!el) return;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const isNearBottom = distFromBottom < 64;
-    followingRef.current = isNearBottom;
+    // Only the reader scrolling up stops following; content or the composer resizing does not.
+    const scrolledUp = el.scrollTop < lastScrollTopRef.current - 2;
+    lastScrollTopRef.current = el.scrollTop;
+    if (isNearBottom) followingRef.current = true;
+    else if (scrolledUp) followingRef.current = false;
     setShowScrollBottom(!isNearBottom && el.scrollHeight > el.clientHeight + 120);
   };
 
@@ -1103,7 +1129,10 @@ export function ExploreChat({
               // Just answered here: it may reach the list while its waiting turn is still shown.
               const fresh =
                 revealStepId === step.id ||
-                (pending !== null && step.question === pending.question && item === chain[chain.length - 1]);
+                (pending !== null &&
+                  !pending.draft &&
+                  step.question === pending.question &&
+                  item === chain[chain.length - 1]);
               const isReportOpened = panelOpen && openedReportStepId === step.id;
 
               let assistantBody: ReactNode;
@@ -1339,6 +1368,7 @@ export function ExploreChat({
                   scope={pending.scope}
                   progress={pending.progress}
                   paperCount={pending.paperCount}
+                  draft={pending.draft}
                   stopping={pending.stopping}
                 />
               </div>

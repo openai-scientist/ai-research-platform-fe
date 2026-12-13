@@ -4,12 +4,41 @@ import { useEffect, useMemo, useState } from "react";
 
 import { cn } from "cn";
 import { FileText, Globe, Table2 } from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import rehypeKatex from "rehype-katex";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import type { PluggableList } from "unified";
 
 import type { ExploreProgressSource, ExploreReportProgressItem } from "@/lib/api/services/fetch-explore";
 
+import { latexDelimitersToMath } from "./explore-math";
 import { stripProgressLabelMarkdown } from "./explore-progress-timeline";
+import { closeOpenMarkdown } from "./explore-reveal";
+
+import "katex/dist/katex.min.css";
 
 const VISIBLE_SOURCES = 4;
+const DRAFT_REMARK_PLUGINS = [remarkGfm, [remarkMath, { singleDollarTextMath: false }]] satisfies PluggableList;
+const DRAFT_REHYPE_PLUGINS = [
+  [rehypeKatex, { trust: false, strict: "ignore", throwOnError: false, maxExpand: 1000 }],
+] satisfies PluggableList;
+
+/**
+ * Markdown for an answer still being written: a formula whose closing \) or \] has not arrived
+ * yet is held back, then open emphasis is closed, so nothing half-written shows as syntax.
+ */
+export function draftMarkdown(text: string): string {
+  let shown = text;
+  for (const [open, close] of [
+    ["\\(", "\\)"],
+    ["\\[", "\\]"],
+  ] as const) {
+    const at = shown.lastIndexOf(open);
+    if (at !== -1 && shown.indexOf(close, at) === -1) shown = shown.slice(0, at);
+  }
+  return closeOpenMarkdown(latexDelimitersToMath(shown));
+}
 
 /** Every source the backend reported handing to retrieval or analysis, once each, in order. */
 export function activitySources(items: readonly ExploreReportProgressItem[]): ExploreProgressSource[] {
@@ -151,6 +180,21 @@ export function ExploreLiveActivity({
           })}
         </ol>
       )}
+    </div>
+  );
+}
+
+/** The answer as the model writes it, before its citations are checked and it is saved. */
+export function ExploreDraftAnswer({ text, writing }: { text: string; writing: boolean }) {
+  return (
+    <div
+      className="explore-draft-answer min-w-0 text-foreground/95 text-sm leading-relaxed sm:text-[15px] [&_li]:min-w-0 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:min-w-0 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-5"
+      data-draft-answer="true"
+      data-writing={writing ? "true" : undefined}
+    >
+      <ReactMarkdown skipHtml remarkPlugins={DRAFT_REMARK_PLUGINS} rehypePlugins={DRAFT_REHYPE_PLUGINS}>
+        {draftMarkdown(text)}
+      </ReactMarkdown>
     </div>
   );
 }
