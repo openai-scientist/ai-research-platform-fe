@@ -60,7 +60,6 @@ import {
 } from "./explore-model";
 import { formatCheckedSourcesPlaceholder, getPaperDisplayTitle, isPaperSelectable } from "./explore-papers";
 import { ExploreTablePickerList } from "./explore-source-picker";
-import { formatWorkingElapsed } from "./explore-timer";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 const MAX_INLINE_COMPOSER_SOURCES = 2;
@@ -128,7 +127,7 @@ function QuestionSuggestions({
 /**
  * Julius-style Explore composer used both centred in the empty session view (`variant="entry"`)
  * and pinned at the bottom of the conversation column (`variant="floating"`):
- * - Integrated `"Working 0:22"` status strip + Stop button while an ask is running
+ * - A Stop button while an ask is running (its progress shows in the chat)
  * - Follow-up context chip when asking about a specific step (`parent_step_id`)
  * - Typing `@` or a dataset name opens inline dataset suggestions
  * - Paperclip & tables counter open Sources / dataset picker
@@ -150,7 +149,6 @@ export function ExploreComposer({
   showSuggestions = true,
   onHideFollowUps,
   running,
-  runningStartedAtMs = null,
   stopping = false,
   reason,
   error,
@@ -265,7 +263,6 @@ export function ExploreComposer({
   const [mentionIndex, setMentionIndex] = useState(0);
   const [dismissedForDraft, setDismissedForDraft] = useState<string | null>(null);
   const [localPickerOpen, setLocalPickerOpen] = useState(false);
-  const [nowMs, setNowMs] = useState<number>(() => runningStartedAtMs ?? Date.now());
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const pendingOpenSourcesRef = useRef<boolean>(false);
   const wasSourcesOpenRef = useRef(false);
@@ -277,13 +274,6 @@ export function ExploreComposer({
 
   const isPickerOpen = pickerOpen ?? localPickerOpen;
   const setPickerOpen = onPickerOpenChange ?? setLocalPickerOpen;
-
-  useEffect(() => {
-    if (!running || runningStartedAtMs === null) return;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => setNowMs(Date.now()), 500);
-    return () => window.clearInterval(timer);
-  }, [running, runningStartedAtMs]);
 
   useEffect(() => {
     if (!editRequest) return;
@@ -435,8 +425,6 @@ export function ExploreComposer({
   const ideasExpanded = !mention && (followUpsVisible || suggestionsVisible);
   let ideaLabel = "Prompt ideas";
   if (isFloating) ideaLabel = ideasExpanded ? "Hide suggested questions" : "Show suggested questions";
-  const showWorkingStrip = running && runningStartedAtMs !== null && !isPaperScope;
-  const elapsedText = showWorkingStrip ? formatWorkingElapsed(runningStartedAtMs, nowMs) : null;
 
   type InlineSourceChip =
     | { kind: "dataset"; key: string; entry: ResolvedThreadSource }
@@ -534,33 +522,6 @@ export function ExploreComposer({
           blocked && "border-border/75 bg-muted/40 shadow-none dark:border-border/65 dark:bg-muted/20",
         )}
       >
-        {showWorkingStrip && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="explore-collapsible-enter flex items-center justify-between gap-2 border-border/60 border-b bg-muted/30 px-4 py-1.5 text-xs"
-          >
-            <span className="flex items-center gap-2 font-medium text-sky-700 dark:text-sky-300">
-              <span className="relative flex size-2 shrink-0" aria-hidden="true">
-                <span className="absolute inline-flex size-full rounded-full bg-sky-500 opacity-60 motion-safe:animate-ping" />
-                <span className="relative inline-flex size-2 rounded-full bg-sky-500" />
-              </span>
-              {!isPaperScope && <span>{stopping ? "Stopping…" : "Working"}</span>}
-            </span>
-            <span className="flex items-center gap-2.5 text-muted-foreground text-xs">
-              {!stopping && (
-                <span className="hidden items-center gap-1 text-[11px] sm:inline-flex">
-                  <kbd className="rounded border border-border/75 bg-background/80 px-1 py-px font-mono text-[10px] text-foreground/80">
-                    Esc
-                  </kbd>
-                  <span>to stop</span>
-                </span>
-              )}
-              <span className="font-mono tabular-nums">{elapsedText}</span>
-            </span>
-          </div>
-        )}
-
         <div className="flex flex-col gap-2.5 px-4 pt-3 pb-2.5">
           {hasInlineSourcesBar && (
             <div data-composer-sources-bar="true" className="flex min-w-0 flex-wrap items-center gap-1.5">

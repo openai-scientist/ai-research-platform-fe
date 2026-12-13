@@ -572,7 +572,7 @@ describe("Truthful streaming timeline, citation metadata, and Esc-to-stop UI ren
         onStop: () => undefined,
       }),
     );
-    expect(composerRunningHtml).toContain("Esc");
-    expect(composerRunningHtml).toContain("to stop");
+    expect(composerRunningHtml).toContain("Stop (Esc)");
+    expect(composerRunningHtml).not.toContain("to stop");
   });
 });

@@ -730,7 +730,7 @@ describe("Explore UI rendering", () => {
         onStop: () => undefined,
       }),
     );
-    expect(workingFloatingHtml).toContain("Working");
+    expect(workingFloatingHtml).not.toContain("Working"); // progress shows in the chat, not the composer
     expect(workingFloatingHtml).toContain('aria-label="Stop"');
     expect(workingFloatingHtml).not.toContain("Agent is working…");
   });

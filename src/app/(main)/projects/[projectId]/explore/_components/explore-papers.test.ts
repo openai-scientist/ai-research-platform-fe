@@ -1075,7 +1075,7 @@ describe("not_found rendering and Papers tab visibility", () => {
     );
     expect(runningComposerHtml).toContain("Stop");
     expect(runningComposerHtml).toContain("Esc");
-    expect(runningComposerHtml).toContain("to stop");
+    expect(runningComposerHtml).not.toContain("to stop");
 
     const idlePaperComposerHtml = renderToStaticMarkup(
       createElement(ExploreComposer, {
