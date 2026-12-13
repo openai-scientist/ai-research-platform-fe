@@ -75,8 +75,8 @@ function prefersReducedMotion(): boolean {
  * `text` as it grows, a word at a time at an even pace from one animation frame to the next,
  * instead of in the bursts the network delivers it in. `done` shows the last word too.
  */
-export function useSmoothText(text: string, done = false): string {
-  const [shown, setShown] = useState(() => (prefersReducedMotion() ? text.length : 0));
+export function useSmoothText(text: string, done = false, settled = 0): string {
+  const [shown, setShown] = useState(() => (prefersReducedMotion() ? text.length : Math.min(settled, text.length)));
   const targetRef = useRef(text);
   targetRef.current = text;
 
@@ -97,7 +97,9 @@ export function useSmoothText(text: string, done = false): string {
     return () => cancelAnimationFrame(frame);
   }, [text.length]);
 
-  return wholeWords(text, Math.min(shown, text.length), done);
+  const count = Math.min(shown, text.length);
+  // Text already on screen when this began (`settled`) is shown as it is, whole words or not.
+  return count <= settled ? text.slice(0, count) : wholeWords(text, count, done);
 }
 
 /**

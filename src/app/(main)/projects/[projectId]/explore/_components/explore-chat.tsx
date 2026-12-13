@@ -7,7 +7,6 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUpRight,
-  BarChart2,
   BarChart3,
   Check,
   ChevronRight,
@@ -22,7 +21,6 @@ import {
   Layers,
   PanelRightOpen,
   RotateCw,
-  Search,
   Square,
   Table2,
 } from "lucide-react";
@@ -41,13 +39,12 @@ import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_com
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import { planChart } from "./ask-chart-spec";
 import { ChartThumb } from "./chart-thumb";
-import { DetailedExplanationBlock } from "./explore-detailed-explanation";
+import { DataAnswerText } from "./explore-data-answer";
 import type { DraftStream } from "./explore-draft-stream";
-import { formatResultCell, inferColumnPercentMode, parseExplanation } from "./explore-format";
+import { formatResultCell, inferColumnPercentMode } from "./explore-format";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
 import { ExploreCodeStream, ExploreDraftAnswer, ExploreLiveActivity } from "./explore-live-activity";
-import { containsMarkdownTable } from "./explore-markdown-tables";
 import {
   buildThreadChain,
   type ExploreComposerMode,
@@ -74,9 +71,7 @@ import {
   summarizeReportBlocks,
 } from "./explore-report";
 import { ReportMarkdownBlock } from "./explore-report-view";
-import { useRevealedText } from "./explore-reveal";
-import { ExploreMarkdown, FormattedRichText } from "./explore-rich-text";
-import { formatStepTime, formatWorkedLabel, formatWorkingElapsed } from "./explore-timer";
+import { formatStepTime, formatWorkedLabel } from "./explore-timer";
 import { isAuthorizedMetricSelection } from "./explore-verification";
 import { WorkingNode } from "./working-node";
 
@@ -379,37 +374,6 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
 
       {hasMiniTable && <ResultMiniTable step={step} />}
     </button>
-  );
-}
-
-/** Markdown lead + bullets explanation block (falls back to full `ExploreMarkdown` when tables are present). */
-function AnswerExplanation({ text: fullText, revealKey = null }: { text: string; revealKey?: string | null }) {
-  const { text } = useRevealedText(fullText, revealKey);
-  const hasTable = useMemo(() => containsMarkdownTable(text), [text]);
-  const parsed = useMemo(() => (hasTable ? { lead: "", bullets: [] } : parseExplanation(text)), [hasTable, text]);
-
-  if (hasTable) {
-    return <ExploreMarkdown text={text} />;
-  }
-
-  if (!parsed.lead) return null;
-
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5 text-foreground/90 text-sm leading-relaxed">
-      <p className="text-foreground">
-        <FormattedRichText text={parsed.lead} />
-      </p>
-      {parsed.bullets.length > 0 && (
-        <ul className="flex list-disc flex-col gap-1 pl-5 marker:text-muted-foreground/70">
-          {parsed.bullets.map((bullet, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: static parsed bullet order
-            <li key={index} className="min-w-0">
-              <FormattedRichText text={bullet} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }
 
@@ -947,7 +911,6 @@ export function ExploreChat({
   pendingExplainStepIds,
   requestingExplainStepIds,
   onOpenStep,
-  onOpenStepCodeLines,
   onOpenReport,
   onOpenPaperCitation,
   onConfirmPaperCitation,
@@ -1337,17 +1300,15 @@ export function ExploreChat({
 
                     <ResultArtifactCard item={item} opened={isOpened} onOpen={() => onOpenStep(step)} />
 
-                    {item.takeaway && <AnswerExplanation text={item.takeaway} revealKey={fresh ? step.id : null} />}
-
-                    <DetailedExplanationBlock
+                    <DataAnswerText
                       step={step}
+                      takeaway={item.takeaway}
+                      fresh={fresh}
                       projectId={projectId}
-                      canExplain={canAsk}
-                      explainAvailable={explainAvailable}
                       forcePending={pendingExplainStepIds?.has(step.id) ?? false}
+                      canExplain={Boolean(canAsk && explainAvailable)}
                       requesting={requestingExplainStepIds?.has(step.id) ?? false}
                       onExplain={onExplainStep ? () => onExplainStep(step) : undefined}
-                      onOpenCodeLines={onOpenStepCodeLines ? (range) => onOpenStepCodeLines(step, range) : undefined}
                     />
 
                     <AnswerActions

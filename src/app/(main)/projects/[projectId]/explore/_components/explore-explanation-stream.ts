@@ -6,7 +6,7 @@ import apiService from "@/lib/api/core";
 import { projectPath } from "@/lib/api/request";
 import { SseFrameParser } from "@/lib/api/services/explore-ask-stream";
 
-import type { ExplanationSectionKey } from "./explore-explanation";
+import { type ExplanationSectionKey, getExplanationCopy } from "./explore-explanation";
 
 /**
  * JSON cut off mid-way, read as far as it goes: an open string is closed, an unfinished key or
@@ -61,13 +61,14 @@ interface DraftMethod {
 const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
 /**
- * The detailed explanation written so far, as Markdown under the same section titles the saved
- * explanation shows; "" before any section has text.
+ * A detailed explanation (saved, or as far as it has been written) as Markdown: each section that
+ * has text under its title, in the explanation's own language; "" before any section has text.
  */
-export function explanationDraftMarkdown(json: string, titles: Record<ExplanationSectionKey, string>): string {
-  const detail = parsePartialJson(json);
+export function explanationMarkdown(detail: unknown, sectionTitles?: Record<ExplanationSectionKey, string>): string {
   if (!detail || typeof detail !== "object") return "";
   const value = detail as Record<string, unknown>;
+  const titles =
+    sectionTitles ?? getExplanationCopy(typeof value.language === "string" ? value.language : undefined).sections;
   const parts: string[] = [];
   if (text(value.result)) parts.push(`**${titles.result}**\n\n${text(value.result)}`);
   const method = Array.isArray(value.method)
@@ -86,6 +87,11 @@ export function explanationDraftMarkdown(json: string, titles: Record<Explanatio
   const caveats = Array.isArray(value.caveats) ? value.caveats.map(text).filter(Boolean) : [];
   if (caveats.length) parts.push(`**${titles.caveats}**\n\n${caveats.map((item) => `- ${item}`).join("\n")}`);
   return parts.join("\n\n");
+}
+
+/** The detailed explanation's JSON as far as it has been written, as Markdown. */
+export function explanationDraftMarkdown(json: string, titles?: Record<ExplanationSectionKey, string>): string {
+  return explanationMarkdown(parsePartialJson(json), titles);
 }
 
 /**

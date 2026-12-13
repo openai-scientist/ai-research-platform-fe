@@ -4,7 +4,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 
 import { cn } from "cn";
 import { Code2, FileText, Globe, Table2 } from "lucide-react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -15,6 +15,7 @@ import type { ExploreProgressSource, ExploreReportProgressItem } from "@/lib/api
 
 import { type DraftStream, markdownBlocks, useDraftText, useSmoothText } from "./explore-draft-stream";
 import { rehypeFadeWords } from "./explore-fade-words";
+import { normalizeCollapsedGfmTables } from "./explore-markdown-tables";
 import { latexDelimitersToMath } from "./explore-math";
 import { stripProgressLabelMarkdown } from "./explore-progress-timeline";
 import { closeOpenMarkdown } from "./explore-reveal";
@@ -26,6 +27,9 @@ const DRAFT_REMARK_PLUGINS = [remarkGfm, [remarkMath, { singleDollarTextMath: fa
 const DRAFT_REHYPE_PLUGINS = [
   [rehypeKatex, { trust: false, strict: "ignore", throwOnError: false, maxExpand: 1000 }],
   rehypeFadeWords,
+] satisfies PluggableList;
+const SETTLED_REHYPE_PLUGINS = [
+  [rehypeKatex, { trust: false, strict: "ignore", throwOnError: false, maxExpand: 1000 }],
 ] satisfies PluggableList;
 
 /**
@@ -41,7 +45,7 @@ export function draftMarkdown(text: string): string {
     const at = shown.lastIndexOf(open);
     if (at !== -1 && shown.indexOf(close, at) === -1) shown = shown.slice(0, at);
   }
-  return closeOpenMarkdown(latexDelimitersToMath(shown));
+  return closeOpenMarkdown(latexDelimitersToMath(normalizeCollapsedGfmTables(shown)));
 }
 
 /** Every source the backend reported handing to retrieval or analysis, once each, in order. */
@@ -188,18 +192,76 @@ export function ExploreLiveActivity({
   );
 }
 
+/** Tables in an answer look like the tables of a saved answer. */
+const ANSWER_COMPONENTS: Components = {
+  table: ({ children }) => (
+    <div
+      data-markdown-table="true"
+      className="my-1 min-w-0 overflow-x-auto rounded-xl border border-border/70 bg-card/85 shadow-2xs"
+    >
+      <table className="w-full border-collapse text-xs">{children}</table>
+    </div>
+  ),
+  thead: ({ children }) => <thead className="border-border/65 border-b bg-muted/40">{children}</thead>,
+  tr: ({ children }) => (
+    <tr className="border-border/50 border-b transition-colors last:border-b-0 hover:bg-muted/25">{children}</tr>
+  ),
+  th: ({ children, style }) => (
+    <th className="whitespace-nowrap px-3 py-2 text-left font-medium text-foreground" style={style}>
+      {children}
+    </th>
+  ),
+  td: ({ children, style }) => (
+    <td className="px-3 py-2 text-foreground/90 tabular-nums" style={style}>
+      {children}
+    </td>
+  ),
+};
+
 /** One block of the answer; a finished block is not parsed or rendered again. */
 const DraftBlock = memo(function DraftBlock({ source }: { source: string }) {
   return (
-    <ReactMarkdown skipHtml remarkPlugins={DRAFT_REMARK_PLUGINS} rehypePlugins={DRAFT_REHYPE_PLUGINS}>
+    <ReactMarkdown
+      skipHtml
+      remarkPlugins={DRAFT_REMARK_PLUGINS}
+      rehypePlugins={DRAFT_REHYPE_PLUGINS}
+      components={ANSWER_COMPONENTS}
+    >
       {source}
     </ReactMarkdown>
   );
 });
 
-/** The answer `text` so far, each word fading in as it appears. */
-export function DraftAnswerText({ text, writing }: { text: string; writing: boolean }) {
-  const shown = useSmoothText(text, !writing);
+/** A block that was on screen before the answer grew: shown as it is, without fading in. */
+const SettledBlock = memo(function SettledBlock({ source }: { source: string }) {
+  return (
+    <ReactMarkdown
+      skipHtml
+      remarkPlugins={DRAFT_REMARK_PLUGINS}
+      rehypePlugins={SETTLED_REHYPE_PLUGINS}
+      components={ANSWER_COMPONENTS}
+    >
+      {source}
+    </ReactMarkdown>
+  );
+});
+
+/**
+ * The answer `text` so far, each word fading in as it appears. With `animate` false the text
+ * there when it is first shown appears at once, and only what is added later fades in.
+ */
+export function DraftAnswerText({
+  text,
+  writing,
+  animate = true,
+}: {
+  text: string;
+  writing: boolean;
+  animate?: boolean;
+}) {
+  const [settled] = useState(() => (animate ? 0 : text.length));
+  const [settledBlocks] = useState(() => (animate ? 0 : markdownBlocks(draftMarkdown(text)).length));
+  const shown = useSmoothText(text, !writing, settled);
   const blocks = useMemo(() => markdownBlocks(draftMarkdown(shown)), [shown]);
   if (!blocks.length) return null;
   return (
@@ -208,10 +270,15 @@ export function DraftAnswerText({ text, writing }: { text: string; writing: bool
       data-draft-answer="true"
       data-writing={writing ? "true" : undefined}
     >
-      {blocks.map((block, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: blocks only grow at the end
-        <DraftBlock key={index} source={block} />
-      ))}
+      {blocks.map((block, index) =>
+        index < settledBlocks ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: blocks only grow at the end
+          <SettledBlock key={index} source={block} />
+        ) : (
+          // biome-ignore lint/suspicious/noArrayIndexKey: blocks only grow at the end
+          <DraftBlock key={index} source={block} />
+        ),
+      )}
     </div>
   );
 }
