@@ -1,7 +1,7 @@
-import type { ApiResult } from "@/types/api";
+import { ApiError, type ApiResult } from "@/types/api";
 
 import apiService from "../../core";
-import { dataWorkspacePath } from "../fetch-workspaces";
+import { dataWorkspacePath, workspacePath } from "../fetch-workspaces";
 import type { CoverageCard, CritiqueState } from "./findings-coverage-cards-critique";
 import type { HandedConstraint, HandedVerification, Readiness } from "./handoff";
 import type { DataJob } from "./jobs";
@@ -221,7 +221,21 @@ export const dswProgressPhase = {
       undefined,
       { signal },
     );
-    return response.data;
+    const result = response.data;
+    // Older servers include phases inline. The workspace phase service now owns them.
+    if (Array.isArray(result.data.phases)) return result;
+    let phases: ProgressPhaseItem[] = [];
+    try {
+      const phaseResponse = await apiService.get<ApiResult<{ phases?: ProgressPhaseItem[] }>>(
+        `${workspacePath(projectId, workspaceId)}/phases`,
+        undefined,
+        { signal },
+      );
+      phases = phaseResponse.data.data.phases ?? [];
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === "NO_PHASES")) throw error;
+    }
+    return { ...result, data: { ...result.data, phases } };
   },
 
   changePhase: async (

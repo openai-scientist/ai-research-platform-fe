@@ -1,6 +1,7 @@
 import type { ApiResult } from "@/types/api";
 
 import apiService from "../core";
+import { dswProgressPhase } from "./dsw/progress-phase";
 import { dataWorkspacePath } from "./fetch-workspaces";
 
 /** Data Formulator's chart spec: which mark to draw and which column feeds each channel. */
@@ -222,12 +223,8 @@ export const fetchDataAsk = {
     workspaceId: string,
     signal?: AbortSignal,
   ): Promise<ApiResult<DataProgress>> => {
-    const response = await apiService.get<ApiResult<DataProgress>>(
-      `${dataPath(projectId, workspaceId)}/progress`,
-      undefined,
-      { signal },
-    );
-    return response.data;
+    const result = await dswProgressPhase.getProgress(projectId, workspaceId, signal);
+    return { ...result, data: { ...result.data } };
   },
   /** Polls a job every 1.5 s until `finished` or `failed`; calls `onUpdate` on each poll. */
   waitForJob: async (

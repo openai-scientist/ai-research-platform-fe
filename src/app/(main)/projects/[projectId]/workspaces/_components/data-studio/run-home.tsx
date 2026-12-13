@@ -3,10 +3,15 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
+import { ChevronDown } from "lucide-react";
+
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import type { AgentMode } from "@/lib/api/services/dsw";
 
@@ -16,11 +21,20 @@ import type { RunItem } from "./dossier-model";
 import { draftPlan, reviews, setupFor, startedAt } from "./run-adapter";
 import { runDecisions, useRunSteps } from "./use-run-decisions";
 
+function EmptyRun({ children }: { children: React.ReactNode }) {
+  return (
+    <Empty className="gap-1 p-2 md:p-2">
+      <EmptyHeader>
+        <EmptyDescription>{children}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  );
+}
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <Card size="sm" className="min-w-0">
+    <Card className="min-w-0 gap-4">
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
+        <CardTitle className="font-semibold text-base tracking-tight">{title}</CardTitle>
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-3 wrap-anywhere text-sm">{children}</CardContent>
     </Card>
@@ -31,17 +45,19 @@ export function NeedsYou({ runs }: { runs: readonly RunItem[] }) {
   const pending = runs.filter((r) => r.state === "waiting");
   return (
     <div className="flex flex-col gap-2">
-      {pending.length
-        ? pending.map((r) => (
-            <Link
-              key={r.run.id}
-              href={runHref(r) + (r.legacy ? "&" : "?") + "decision=1"}
-              className="rounded-lg bg-amber-500/10 p-2 text-xs hover:underline"
-            >
-              {r.tag} · {r.open[0] || r.phaseText}
-            </Link>
-          ))
-        : "No pending decisions."}
+      {pending.length ? (
+        pending.map((r) => (
+          <Link
+            key={r.run.id}
+            href={runHref(r) + (r.legacy ? "&" : "?") + "decision=1"}
+            className="rounded-lg bg-amber-500/10 p-2 text-xs hover:underline"
+          >
+            {r.tag} · {r.open[0] || r.phase?.summary || r.phaseText}
+          </Link>
+        ))
+      ) : (
+        <EmptyRun>No pending decisions.</EmptyRun>
+      )}
     </div>
   );
 }
@@ -92,7 +108,7 @@ export function RunHome({
     </div>
   );
   return (
-    <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]">
       <div className="flex min-w-0 flex-col gap-4">
         {canWrite && (
           <Panel title="Start a new run">
@@ -107,18 +123,20 @@ export function RunHome({
               }}
             />
             <div className="flex flex-wrap justify-between gap-2">
-              <NativeSelect
-                aria-label="Review mode"
-                value={mode}
-                disabled={busy}
-                onChange={(e) => setMode(e.target.value as AgentMode)}
-              >
-                {Object.entries(reviews).map(([value, label]) => (
-                  <NativeSelectOption key={value} value={value}>
-                    Review · {label}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+              <Select value={mode} disabled={busy} onValueChange={(value) => setMode(value as AgentMode)}>
+                <SelectTrigger size="sm" aria-label="Review mode" className="min-w-0 max-w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper" align="start">
+                  <SelectGroup>
+                    {Object.entries(reviews).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        Review · {label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
               <Button size="sm" disabled={busy || !goal.trim()} onClick={() => setDraft(true)}>
                 Draft plan
               </Button>
@@ -139,12 +157,19 @@ export function RunHome({
                 <span className="text-muted-foreground text-xs">
                   Sample estimate · {plan.estimate} · Review stops may vary with data.
                 </span>
-                <details>
-                  <summary className="cursor-pointer text-xs">API contract</summary>
-                  <pre className="overflow-auto whitespace-pre-wrap text-xs">
-                    {JSON.stringify({ session: { mode }, turn: { text: goal.trim() } }, null, 2)}
-                  </pre>
-                </details>
+                <Collapsible>
+                  <CollapsibleTrigger asChild>
+                    <Button type="button" variant="ghost" size="sm" className="group w-full justify-between">
+                      API contract
+                      <ChevronDown className="group-data-[state=open]:rotate-180" />
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="pt-3">
+                    <pre className="overflow-auto whitespace-pre-wrap text-xs">
+                      {JSON.stringify({ session: { mode }, turn: { text: goal.trim() } }, null, 2)}
+                    </pre>
+                  </CollapsibleContent>
+                </Collapsible>
                 <Button disabled={busy} className="self-start" onClick={() => start(goal.trim(), mode)}>
                   Start run
                 </Button>
@@ -154,34 +179,34 @@ export function RunHome({
         )}
         <Panel title="Run history">
           {runs.length ? (
-            <div className="overflow-x-auto">
-              <table className="w-full whitespace-nowrap text-left text-xs">
-                <thead className="text-muted-foreground">
-                  <tr>
+            <div className="@container min-w-0">
+              <Table aria-label="Run history" className="@max-[42rem]:block">
+                <TableHeader className="@max-[42rem]:sr-only text-muted-foreground">
+                  <TableRow>
                     {["Run", "What it did", "Status", "Output", "Started"].map((h) => (
-                      <th key={h} className="px-2 pb-2 font-medium">
+                      <TableHead key={h} className="px-2 font-medium">
                         {h}
-                      </th>
+                      </TableHead>
                     ))}
-                  </tr>
-                </thead>
-                <tbody>
+                  </TableRow>
+                </TableHeader>
+                <TableBody className="@max-[42rem]:block">
                   {runs.map((r) => {
-                    const date = startedAt(r.run.id);
+                    const date = startedAt(r.run);
                     return (
-                      <tr
+                      <TableRow
                         key={r.run.id}
-                        className="cursor-pointer border-t hover:bg-muted/50 [&>td]:p-2"
+                        className="cursor-pointer border-t hover:bg-muted/50 [&>td]:p-2 @max-[42rem]:grid @max-[42rem]:grid-cols-[auto_minmax(0,1fr)_auto] @max-[42rem]:items-center @max-[42rem]:py-2 @max-[42rem]:[&>td]:p-1"
                         onClick={() => router.push(runHref(r))}
                       >
-                        <td>
+                        <TableCell>
                           <Link className="font-mono" href={runHref(r)} onClick={(e) => e.stopPropagation()}>
                             {r.tag}
                           </Link>
-                        </td>
-                        <td>
-                          <div className="max-w-56 truncate font-medium" title={r.run.name}>
-                            {r.run.name}
+                        </TableCell>
+                        <TableCell>
+                          <div className="max-w-40 truncate font-medium @max-[42rem]:max-w-full" title={r.title}>
+                            {r.title}
                           </div>
                           <span className="text-muted-foreground">
                             {r.state === "done"
@@ -190,30 +215,47 @@ export function RunHome({
                                 ? r.phase.title + " · " + r.phase.phase + "/9"
                                 : r.loading
                                   ? "Loading…"
-                                  : "—"}
+                                  : "Phase unavailable"}
                           </span>
-                        </td>
-                        <td>
+                        </TableCell>
+                        <TableCell>
                           {r.state === "unknown" ? (
-                            "—"
+                            <Badge variant="secondary">{r.loading ? "Loading…" : "Status unavailable"}</Badge>
                           ) : (
                             <StatusPill
                               status={r.state === "active" ? "running" : r.state === "done" ? "completed" : "waiting"}
                             />
                           )}
-                        </td>
-                        <td className="max-w-24 truncate" title={r.progress?.clean_version ?? undefined}>
-                          {r.progress?.clean_version || "—"}
-                        </td>
-                        <td>{date ? new Date(date).toLocaleString() : "—"}</td>
-                      </tr>
+                        </TableCell>
+                        <TableCell
+                          className="max-w-32 truncate @max-[42rem]:col-span-2 @max-[42rem]:max-w-full @max-[42rem]:text-xs"
+                          title={r.progress?.clean_version ?? undefined}
+                        >
+                          <span className="hidden @max-[42rem]:inline">Output · </span>
+                          {r.progress?.clean_version || "No output yet"}
+                        </TableCell>
+                        <TableCell className="@max-[42rem]:text-xs">
+                          {date ? (
+                            <time dateTime={date} title={new Date(date).toLocaleString()}>
+                              {new Date(date).toLocaleString("en", {
+                                month: "short",
+                                day: "numeric",
+                                hour: "numeric",
+                                minute: "2-digit",
+                              })}
+                            </time>
+                          ) : (
+                            "Not recorded"
+                          )}
+                        </TableCell>
+                      </TableRow>
                     );
                   })}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           ) : (
-            "No runs yet."
+            <EmptyRun>No runs yet.</EmptyRun>
           )}
         </Panel>
       </div>
@@ -228,7 +270,7 @@ export function RunHome({
               {current.tag} · {current.phaseText} · {current.state === "waiting" ? "Waiting for you" : "In progress"}
             </Link>
           ) : (
-            "No active run."
+            <EmptyRun>No active run.</EmptyRun>
           )}
         </Panel>
         <Panel title="Setup">
@@ -238,13 +280,15 @@ export function RunHome({
           )}
         </Panel>
         <Panel title="Recent agent activity">
-          {activity.length
-            ? activity.map((a) => (
-                <Link key={a.r.run.id + a.key} className="text-xs hover:underline" href={runHref(a.r)}>
-                  {a.r.tag} · {a.what}
-                </Link>
-              ))
-            : "No activity recorded."}
+          {activity.length ? (
+            activity.map((a) => (
+              <Link key={a.r.run.id + a.key} className="text-sm hover:underline" href={runHref(a.r)}>
+                {a.r.tag} · {a.what}
+              </Link>
+            ))
+          ) : (
+            <EmptyRun>No activity recorded.</EmptyRun>
+          )}
         </Panel>
       </aside>
     </div>

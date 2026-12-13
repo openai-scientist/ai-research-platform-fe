@@ -150,12 +150,12 @@ export function useDataSheetWorkspace({
   const queryClient = useQueryClient();
 
   const checked = Boolean(progress.clean_version);
-  const intakeItem = progress.phases.find((p) => p.key === "intake");
-  const understandItem = progress.phases.find((p) => p.key === "understand");
-  const exploreItem = progress.phases.find((p) => p.key === "explore");
+  const intakeItem = progress.phases?.find((p) => p.key === "intake");
+  const understandItem = progress.phases?.find((p) => p.key === "understand");
+  const exploreItem = progress.phases?.find((p) => p.key === "explore");
   const sealed =
     intakeItem?.sealed === true || (intakeItem?.exit?.some((e) => e.key === "seal_decided" && e.met) ?? false);
-  const exploratoryOnly = progress.constraints.some((c) => c.kind === "exploratory_only");
+  const exploratoryOnly = progress.constraints?.some((c) => c.kind === "exploratory_only");
   const declaredOutcome =
     handoff?.outcome ??
     (typeof understandItem?.outcome === "string" && understandItem.outcome ? understandItem.outcome : null);
@@ -466,7 +466,7 @@ export function useDataSheetWorkspace({
     selectedUnderstandCol,
   ]);
 
-  const constraints = handoff?.constraints ?? progress.constraints;
+  const constraints = handoff?.constraints ?? progress.constraints ?? [];
   const { forbiddenColumns } = useMemo(() => partitionConstraints(constraints), [constraints]);
 
   const previewOutcome = declaredOutcome || (activePhase === "intake" ? sealOutcomePick || null : null);

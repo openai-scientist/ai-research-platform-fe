@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { Minimize2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 
 import { workspaceUrl } from "../workspace-links";
@@ -34,19 +34,22 @@ export function RunExplorer({
   return (
     <div className="flex flex-col gap-2 border-b p-3 text-xs">
       <div className="flex items-center justify-between gap-1">
-        <NativeSelect
-          aria-label="Switch workspace"
-          value={workspace.id}
-          onChange={(e) => router.push(workspaceUrl(projectId, e.target.value))}
-        >
-          {workspaces
-            .filter((w) => w.kind === "data")
-            .map((w) => (
-              <NativeSelectOption key={w.id} value={w.id}>
-                {w.name}
-              </NativeSelectOption>
-            ))}
-        </NativeSelect>
+        <Select value={workspace.id} onValueChange={(value) => router.push(workspaceUrl(projectId, value))}>
+          <SelectTrigger size="sm" aria-label="Switch workspace" className="min-w-0 max-w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" align="start">
+            <SelectGroup>
+              {workspaces
+                .filter((w) => w.kind === "data")
+                .map((w) => (
+                  <SelectItem key={w.id} value={w.id}>
+                    {w.name}
+                  </SelectItem>
+                ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
         <Button variant="ghost" size="icon-sm" aria-label="Exit full screen" onClick={exit}>
           <Minimize2 />
         </Button>
@@ -71,10 +74,10 @@ export function RunExplorer({
         .filter((r) => r.run.id !== currentId)
         .map((r) => (
           <Link key={r.run.id} href={runHref(r)} className="truncate hover:underline">
-            {r.tag} · {r.run.name}
+            {r.tag} · {r.title}
           </Link>
         ))}
-      <strong className="truncate">{runs.find((r) => r.run.id === currentId)?.run.name}</strong>
+      <strong className="truncate">{runs.find((r) => r.run.id === currentId)?.title}</strong>
     </div>
   );
 }

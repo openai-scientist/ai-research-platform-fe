@@ -14,7 +14,7 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { isWorkspaceKind, WORKSPACE_KIND_INFO } from "@/lib/api/services/fetch-workspaces";
 
 import { CreateWorkspaceDialog } from "./create-workspace-dialog";
-import { groupDataRuns } from "./data-studio/data-runs";
+import { groupDataRuns, runTag } from "./data-studio/data-runs";
 import { DataStudio, DataStudioSkeleton } from "./data-studio/data-studio";
 import { StudioHeader } from "./data-studio/studio-header";
 import { WorkspaceHome } from "./data-studio/workspace-home";
@@ -99,7 +99,7 @@ export function WorkspaceStudio({
           workspace={workspace}
           siblings={siblings}
           homeWorkspace={parent ?? workspace}
-          runLabel={parentId ? "Run #" + String(siblings.indexOf(workspace) + 1).padStart(3, "0") : "Original run"}
+          runLabel={"Run " + runTag(parent ?? workspace, siblings.indexOf(workspace))}
           workspaces={workspaces}
           canWrite={canWrite}
           fullScreen={fullScreen}

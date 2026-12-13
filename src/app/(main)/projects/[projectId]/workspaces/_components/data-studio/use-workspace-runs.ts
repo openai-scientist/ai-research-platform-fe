@@ -8,6 +8,7 @@ import { dswProgressPhase } from "@/lib/api/services/dsw";
 import { fetchDataAsk, parseHandoffSummary } from "@/lib/api/services/fetch-data-ask";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 
+import { runTag } from "./data-runs";
 import { parseRunDataset, type RunItem, type RunState } from "./dossier-model";
 import { deriveHeaderPhaseSummary } from "./timeline-reducer";
 
@@ -24,11 +25,9 @@ export function useWorkspaceRuns({
   /** A run being created right now, not shown until it is ready. */
   hideId: string | null;
 }) {
-  const history = runs
-    .map((run, index) => ({ run, tag: "#" + String(index + 1).padStart(3, "0"), legacy: false }))
-    .reverse();
+  const history = runs.map((run, index) => ({ run, tag: runTag(workspace, index), legacy: false })).reverse();
   // Creation itself writes the first record. Keep pre-Home work reachable.
-  if (workspace.last_seq > 1) history.push({ run: workspace, tag: "Original", legacy: true });
+  if (workspace.last_seq > 1) history.push({ run: workspace, tag: runTag(workspace, -1), legacy: true });
   const progress = useQueries({
     queries: history.map(({ run }) => ({
       queryKey: dswProgressKey(projectId, run.id),
@@ -44,7 +43,7 @@ export function useWorkspaceRuns({
       queryFn: async ({ signal }: { signal: AbortSignal }) =>
         parseHandoffSummary((await fetchDataAsk.getHandoff(projectId, run.id, signal)).data),
       // The handoff names the source dataset version as soon as checks have run, long before a clean version exists.
-      enabled: Boolean(progress[index].data?.phases.some((p) => p.key === "choose" && p.state === "done")),
+      enabled: Boolean(progress[index]?.data?.phases?.some((p) => p.key === "choose" && p.state === "done")),
       retry: false,
       staleTime: 60000,
     })),
@@ -54,15 +53,23 @@ export function useWorkspaceRuns({
       const result = progress[index];
       const summary = deriveHeaderPhaseSummary(result.data);
       const done = summary.totalCount > 0 && summary.doneCount === summary.totalCount;
-      const phase = summary.states.find((state) => state.key === summary.currentPhase);
+      const phase = result.data?.phases?.length
+        ? summary.states.find((state) => state.key === summary.currentPhase)
+        : undefined;
       const needsYou = summary.states.some((state) => state.status === "needs_you");
-      const state: RunState = !result.data ? "unknown" : done ? "done" : needsYou ? "waiting" : "active";
+      const state: RunState = !result.data?.phases?.length
+        ? "unknown"
+        : done
+          ? "done"
+          : needsYou
+            ? "waiting"
+            : "active";
       const number = phase ? String(phase.phase).padStart(2, "0") + " " + phase.title : "";
       const phases = result.data?.phases ?? [];
       return {
         run: item.run,
         tag: item.tag,
-        title: item.legacy ? "Original run" : "Run " + item.tag,
+        title: item.legacy ? "Initial data preparation" : item.run.name,
         legacy: item.legacy,
         state,
         loading: result.isPending,

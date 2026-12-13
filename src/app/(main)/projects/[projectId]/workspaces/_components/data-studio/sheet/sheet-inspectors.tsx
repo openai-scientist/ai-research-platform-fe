@@ -419,7 +419,7 @@ export function SheetInspectorDialog({
               versionId={versionId}
               canWrite={canWrite}
               checked={checked}
-              published={progress.phases.find((p) => p.key === "handoff")?.published === true}
+              published={progress.phases?.find((p) => p.key === "handoff")?.published === true}
               progress={progress}
               handoff={handoff}
               handoffLoading={handoffLoading}

@@ -447,10 +447,10 @@ export function deriveCleanConditions(params: {
   const signalCount = activeProblems.filter((f) => f.status === "signal").length;
 
   const verification = progress.verification ?? handoff?.verification ?? null;
-  const treatPhase = progress.phases.find((p) => p.key === "treat");
+  const treatPhase = progress.phases?.find((p) => p.key === "treat");
   const pendingSteps = typeof treatPhase?.pending === "number" ? treatPhase.pending : 0;
   const totalSteps = typeof treatPhase?.steps === "number" ? treatPhase.steps : 0;
-  const inFoldCount = progress.constraints.filter((c) => c.kind === "learn_in_fold").length;
+  const inFoldCount = (progress.constraints ?? []).filter((c) => c.kind === "learn_in_fold").length;
   const covSummary = summarizeCoverage(coverage);
 
   // Condition 1: Every finding has a status / treatment

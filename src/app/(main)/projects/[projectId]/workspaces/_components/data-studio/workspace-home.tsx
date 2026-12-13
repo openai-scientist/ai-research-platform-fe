@@ -6,10 +6,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, ChevronRight, Plus, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Plus, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -61,7 +62,7 @@ function OtherRuns({ runs, title = "Other runs" }: { runs: readonly RunItem[]; t
             key={run.run.id}
             className="flex flex-wrap items-center gap-x-4 gap-y-1 border-border/60 border-b py-3 last:border-b-0"
           >
-            <b className="font-mono font-semibold text-xs">{run.legacy ? "Original" : run.tag}</b>
+            <b className="font-mono font-semibold text-xs">{run.tag}</b>
             <span className="min-w-28 flex-1 truncate text-sm" title={run.run.name}>
               {run.run.name}
             </span>
@@ -192,12 +193,6 @@ export function WorkspaceHome({
     onAskSteward: () => setAsking(true),
   };
 
-  const waiting = runs.filter((run) => run.state === "waiting").length;
-  const stats = [
-    { n: entries.length, text: entries.length === 1 ? "dataset" : "datasets" },
-    { n: runs.length, text: runs.length === 1 ? "run" : "runs" },
-    ...(waiting ? [{ n: waiting, text: "needs you" }] : []),
-  ];
   const empty = runs.length === 0;
 
   let body: React.ReactNode;
@@ -259,58 +254,51 @@ export function WorkspaceHome({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3 sm:px-4">
-        <Button asChild size="icon-sm" variant="ghost">
-          <Link href={workspacesUrl(project.id)} aria-label="All workspaces">
-            <ArrowLeft />
-          </Link>
-        </Button>
-        <span className="text-muted-foreground text-sm">Data /</span>
-        <strong className="min-w-0 truncate font-medium text-sm">{workspace.name}</strong>
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {busy && (
-            <span role="status" className="mr-1 flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
-              <Spinner />
-              <span className="hidden max-w-48 truncate sm:inline">{busy}</span>
-            </span>
-          )}
-          {canWrite && (
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={Boolean(busy)}
-                aria-expanded={asking}
-                onClick={() => setAsking(!asking)}
-              >
-                <Sparkles data-icon="inline-start" />
-                <span className="hidden sm:inline">Find data with Steward</span>
-                <span className="sm:hidden">Find</span>
+      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-6">
+        <div className="mx-auto flex max-w-7xl flex-col gap-6">
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2">
+              <Button asChild size="icon-sm" variant="ghost">
+                <Link href={workspacesUrl(project.id)} aria-label="All workspaces">
+                  <ArrowLeft />
+                </Link>
               </Button>
-              <Button size="sm" disabled={Boolean(busy)} onClick={() => setTab("library")}>
-                <Plus data-icon="inline-start" />
-                {empty ? "Add data" : "New run"}
-              </Button>
-            </>
-          )}
-        </div>
-      </header>
-      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-7 sm:py-7">
-        <div className="mx-auto flex max-w-6xl flex-col gap-5">
-          {!opened && (
-            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <h1 className="min-w-0 break-words font-semibold text-[22px] tracking-tight">{workspace.name}</h1>
-              {!loading && (
-                <p className="flex flex-wrap gap-x-3.5 text-muted-foreground text-xs">
-                  {stats.map((stat) => (
-                    <span key={stat.text}>
-                      <b className="font-semibold text-foreground tabular-nums">{stat.n}</b> {stat.text}
-                    </span>
-                  ))}
+              <div className="flex min-w-0 flex-col gap-1">
+                <h1 className="truncate font-semibold text-xl tracking-tight">{workspace.name}</h1>
+                <p className="text-muted-foreground text-sm">
+                  Prepare datasets, review agent decisions and follow each run.
                 </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {" "}
+              {busy && (
+                <span role="status" className="mr-1 flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
+                  <Spinner />
+                  <span className="hidden max-w-48 truncate sm:inline">{busy}</span>
+                </span>
+              )}
+              {canWrite && (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={Boolean(busy)}
+                    aria-expanded={asking}
+                    onClick={() => setAsking(!asking)}
+                  >
+                    <Sparkles data-icon="inline-start" />
+                    <span className="hidden sm:inline">Find data with Steward</span>
+                    <span className="sm:hidden">Find</span>
+                  </Button>
+                  <Button size="sm" disabled={Boolean(busy)} onClick={() => setTab("library")}>
+                    <Plus data-icon="inline-start" />
+                    Add data
+                  </Button>
+                </>
               )}
             </div>
-          )}
+          </header>
           {asking && canWrite && (
             <form
               className="flex flex-wrap gap-2"
@@ -347,10 +335,20 @@ export function WorkspaceHome({
               start={(prompt, mode) => void start({ prompt, mode })}
             />
           )}
-          <details open={Boolean(opened)}>
-            <summary className="cursor-pointer py-3 text-sm font-medium">Dataset library and previous versions</summary>
-            {body}
-          </details>
+          <Collapsible
+            className="rounded-xl border bg-card p-3"
+            onOpenChange={(open) => {
+              if (!open) setOpenId(null);
+            }}
+          >
+            <CollapsibleTrigger asChild>
+              <Button type="button" variant="ghost" size="sm" className="group w-full justify-between">
+                Dataset library and previous versions
+                <ChevronDown className="group-data-[state=open]:rotate-180" />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-3">{body}</CollapsibleContent>
+          </Collapsible>
         </div>
       </main>
       <DatasetSheet

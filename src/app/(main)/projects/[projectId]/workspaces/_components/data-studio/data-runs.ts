@@ -4,6 +4,9 @@ import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 // temporary parent reference in one place until the API exposes a run relation.
 const runPrefix = /^\[dsw-run:([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\] /i;
 
+export function runTag(parent: ProjectWorkspace, index: number) {
+  return "#" + String(index < 0 ? 1 : index + (parent.last_seq > 1 ? 2 : 1)).padStart(3, "0");
+}
 export function runName(parentId: string, title: string) {
   return Array.from(`[dsw-run:${parentId}] ${title}`).slice(0, 200).join("");
 }
