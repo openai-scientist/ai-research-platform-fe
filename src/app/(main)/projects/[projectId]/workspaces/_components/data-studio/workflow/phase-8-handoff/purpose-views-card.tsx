@@ -47,19 +47,24 @@ function CopyHashChip({ hash }: { hash: string }) {
   };
 
   return (
-    <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground">
+    <Badge
+      variant="secondary"
+      className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground"
+    >
       <span title={hash}>
         tier3:{hash.slice(0, 10)}…{hash.slice(-4)}
       </span>
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
         type="button"
         onClick={handleCopy}
         aria-label="Copy tier 3 SHA-256"
-        className="text-muted-foreground hover:text-foreground"
+        className="h-auto justify-start whitespace-normal text-muted-foreground hover:text-foreground"
       >
         {copied ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
-      </button>
-    </span>
+      </Button>
+    </Badge>
   );
 }
 

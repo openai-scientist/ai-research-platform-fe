@@ -5,6 +5,7 @@ import { useState } from "react";
 import { cn } from "cn";
 import { ChevronDown } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
@@ -80,7 +81,9 @@ export function PhaseChipPopover({
           {states.map((st) => {
             const isSelected = viewingPhase ? st.key === viewingPhase : st.key === currentPhase;
             return (
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 key={st.key}
                 type="button"
                 aria-current={isSelected ? "step" : undefined}
@@ -89,7 +92,7 @@ export function PhaseChipPopover({
                   setOpen(false);
                 }}
                 className={cn(
-                  "flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                  "h-auto justify-start whitespace-normal flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
                   isSelected && "bg-muted",
                 )}
               >
@@ -104,9 +107,12 @@ export function PhaseChipPopover({
                   <span className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium text-foreground text-xs">{st.title}</span>
                     {st.isCurrent && (
-                      <span className="shrink-0 rounded bg-sky-500/12 px-1.5 py-0.5 font-mono text-[10px] text-sky-700 dark:text-sky-300">
+                      <Badge
+                        variant="secondary"
+                        className="shrink-0 rounded bg-sky-500/12 px-1.5 py-0.5 font-mono text-[10px] text-sky-700 dark:text-sky-300"
+                      >
                         Current
-                      </span>
+                      </Badge>
                     )}
                   </span>
                   <span className="truncate text-[11px] text-muted-foreground">{st.summary}</span>
@@ -116,7 +122,7 @@ export function PhaseChipPopover({
                     </span>
                   )}
                 </span>
-              </button>
+              </Button>
             );
           })}
         </div>

@@ -214,7 +214,7 @@ export function ChoosePhase({
     return (
       <section className="mx-auto flex max-w-[820px] flex-col gap-4 rounded-md border bg-card p-6 shadow-sm">
         <p className="font-mono text-muted-foreground text-xs uppercase tracking-wider">01 · Selected data</p>
-        <h1 className="break-words font-[family-name:var(--font-lora)] text-2xl">
+        <h1 className="break-words font-semibold text-xl tracking-tight">
           {datasetInfo?.datasetName ?? datasetInfo?.filename ?? "Current dataset"}
           {datasetInfo?.versionNumber != null && " · v" + datasetInfo.versionNumber}
         </h1>
@@ -236,9 +236,7 @@ export function ChoosePhase({
       <section className="relative">
         <p className="font-mono text-[11px] text-muted-foreground uppercase tracking-wider">01 · Choose the data</p>
 
-        <h1 className="mt-3 font-[family-name:var(--font-lora)] font-normal text-3xl text-foreground leading-[1.28] tracking-[-0.01em] sm:text-[34px]">
-          What do you want to study?
-        </h1>
+        <h1 className="mt-3 font-semibold text-xl tracking-tight">What do you want to study?</h1>
 
         <p className="mt-2.5 max-w-[60ch] text-[14.5px] text-muted-foreground leading-relaxed">
           Pick project data or describe your question to find a public dataset.
@@ -332,15 +330,17 @@ export function ChoosePhase({
         {/* Example chips */}
         <div className="mt-3 flex flex-wrap gap-2">
           {EXAMPLE_PROMPTS.map((example) => (
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
               key={example}
               type="button"
               disabled={!canWrite || agentBusy}
               onClick={() => setQuery(example)}
-              className="inline-flex h-7 cursor-pointer items-center rounded-full bg-muted px-3 text-muted-foreground text-xs transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className="max-w-full truncate"
             >
               {example}
-            </button>
+            </Button>
           ))}
         </div>
 
@@ -524,16 +524,18 @@ export function ChoosePhase({
                     <Table2 className="size-3.5" aria-hidden="true" />
                   </span>
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <button
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       type="button"
                       disabled={!version || compare}
-                      className="truncate text-left font-medium text-sm enabled:hover:underline"
+                      className="h-auto justify-start whitespace-normal truncate text-left font-medium text-sm enabled:hover:underline"
                       title={dataset.name}
                       aria-expanded={compare || expandedId === dataset.id}
                       onClick={() => setExpandedId(expandedId === dataset.id ? null : dataset.id)}
                     >
                       {dataset.name}
-                    </button>
+                    </Button>
                     <span className="text-muted-foreground text-xs">{formatDatasetMeta(dataset)}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
@@ -580,23 +582,27 @@ export function ChoosePhase({
 
         <p className="mt-4 text-muted-foreground text-xs">
           Or bring new data:{" "}
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
             disabled={!canWrite}
             onClick={() => onOpenAddData("upload")}
-            className="cursor-pointer font-medium text-sky-700 underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-400"
+            className="h-auto p-0 underline"
           >
             upload a CSV or Excel file
-          </button>{" "}
+          </Button>{" "}
           ·{" "}
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
             disabled={!canWrite}
             onClick={() => onOpenAddData("connection")}
-            className="cursor-pointer font-medium text-sky-700 underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-50 dark:text-sky-400"
+            className="h-auto p-0 underline"
           >
             connect Google Sheets, BigQuery, PostgreSQL or MySQL
-          </button>
+          </Button>
         </p>
       </section>
     </div>

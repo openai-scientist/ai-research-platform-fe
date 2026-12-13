@@ -5,6 +5,7 @@ import { useId, useState } from "react";
 import { cn } from "cn";
 import { ArrowRight, Check, ExternalLink, X } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -82,9 +83,13 @@ export function ApprovalRequestCard({
         <div className="flex flex-col gap-2 rounded-lg bg-background p-2.5 ring-1 ring-border">
           {item.preview.fromPhase && item.preview.toPhase && (
             <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground text-xs">
-              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{item.preview.fromPhase}</span>
+              <Badge variant="secondary" className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+                {item.preview.fromPhase}
+              </Badge>
               <ArrowRight className="size-3 text-muted-foreground" aria-hidden="true" />
-              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{item.preview.toPhase}</span>
+              <Badge variant="secondary" className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+                {item.preview.toPhase}
+              </Badge>
               {item.preview.direction === "back" && (
                 <span className="text-[11px] text-amber-700 dark:text-amber-300">(going back)</span>
               )}

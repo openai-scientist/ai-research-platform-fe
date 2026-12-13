@@ -1,6 +1,8 @@
 import { cn } from "cn";
 import { Check, Circle, Flag } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
+
 import type { DerivedPhaseState, WorkflowPhaseKey } from "./workflow/types";
 
 /**
@@ -62,12 +64,14 @@ export function RunProgress({
               className="relative pb-3.5 last:pb-0 before:absolute before:top-5 before:bottom-0.5 before:left-[8.5px] before:w-px before:bg-border last:before:hidden data-[done=true]:before:bg-foreground"
               data-done={finished}
             >
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 type="button"
                 aria-current={selected ? "step" : undefined}
                 disabled={chooseOnly && phase.key !== "choose"}
                 onClick={() => onSelect(phase.key)}
-                className="grid w-full cursor-pointer grid-cols-[18px_minmax(0,1fr)] gap-2.5 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed"
+                className="grid h-auto w-full grid-cols-[18px_minmax(0,1fr)] items-start gap-2.5 px-0 text-left whitespace-normal"
               >
                 <span
                   aria-hidden
@@ -112,7 +116,7 @@ export function RunProgress({
                     </small>
                   )}
                 </span>
-              </button>
+              </Button>
               {phase.isCurrent && phase.exitConditions.length > 0 && (
                 <ul className="mt-1.5 ml-7 flex flex-col gap-1 text-muted-foreground text-xs">
                   {phase.exitConditions.map((exit, index) => {

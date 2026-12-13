@@ -5,6 +5,7 @@ import { type FormEvent, useState } from "react";
 import { cn } from "cn";
 import { Check, HelpCircle, Send } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -92,25 +93,30 @@ export function AskResearcherCard({
           {item.options.length > 0 && (
             <div className="flex flex-col gap-1.5">
               {item.options.map((option) => (
-                <button
+                <Button
+                  variant="ghost"
+                  size="sm"
                   key={option.label}
                   type="button"
                   disabled={disabled}
                   onClick={() => onAnswer(item.callId, { response: "choose", answer: option.label })}
-                  className="flex w-full cursor-pointer flex-col gap-0.5 rounded-lg bg-background px-2.5 py-2 text-left shadow-2xs ring-1 ring-border transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="h-auto justify-start whitespace-normal flex w-full cursor-pointer flex-col gap-0.5 rounded-lg bg-background px-2.5 py-2 text-left shadow-2xs ring-1 ring-border transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <span className="flex flex-wrap items-center gap-1.5 font-medium text-[13px] text-foreground">
                     <span>{option.label}</span>
                     {option.recommended && (
-                      <span className="inline-flex h-4 items-center rounded-full bg-emerald-500/15 px-1.5 font-semibold text-[10px] text-emerald-700 dark:text-emerald-300">
+                      <Badge
+                        variant="secondary"
+                        className="inline-flex h-4 items-center rounded-full bg-emerald-500/15 px-1.5 font-semibold text-[10px] text-emerald-700 dark:text-emerald-300"
+                      >
                         recommended
-                      </span>
+                      </Badge>
                     )}
                   </span>
                   {option.consequence && (
                     <span className="text-[11.5px] text-muted-foreground leading-snug">{option.consequence}</span>
                   )}
-                </button>
+                </Button>
               ))}
             </div>
           )}

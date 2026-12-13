@@ -3,10 +3,11 @@
 import { type FormEvent, type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, Square, X } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 
 import type { StudioErrorAction, StudioInlineError } from "./data-studio-errors";
@@ -108,23 +109,45 @@ export function StudioComposer({
         )}
       >
         <div className="flex flex-wrap items-center gap-1">
-          <Button variant="ghost" size="xs" type="button" className="max-w-full" onClick={() => setAttach(!attach)}>
-            <span className="truncate">{attach ? "@ " + context + " ×" : "+ Add current view"}</span>
-          </Button>
-          <NativeSelect aria-label="Message mode" value={mode} onChange={(e) => setMode(e.target.value)}>
-            <NativeSelectOption value="ask">Ask · read only</NativeSelectOption>
-            {canWrite && (
-              <>
-                {canAnswer ? (
-                  <NativeSelectOption value="answer">Answer question</NativeSelectOption>
-                ) : (
-                  <NativeSelectOption value="guide">Guide · next step</NativeSelectOption>
+          {attach ? (
+            <Badge variant="outline" className="h-auto max-w-full gap-1 pr-0">
+              <span className="truncate">@ {context}</span>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Remove current view"
+                type="button"
+                onClick={() => setAttach(false)}
+              >
+                <X />
+              </Button>
+            </Badge>
+          ) : (
+            <Button variant="ghost" size="xs" type="button" onClick={() => setAttach(true)}>
+              + Add current view
+            </Button>
+          )}
+          <Select value={mode} onValueChange={(value) => setMode(value)}>
+            <SelectTrigger size="sm" aria-label="Message mode" className="min-w-0 max-w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" align="start">
+              <SelectGroup>
+                <SelectItem value="ask">Ask · read only</SelectItem>
+                {canWrite && (
+                  <>
+                    {canAnswer ? (
+                      <SelectItem value="answer">Answer question</SelectItem>
+                    ) : (
+                      <SelectItem value="guide">Guide · next step</SelectItem>
+                    )}
+                    <SelectItem value="branch">Branch a new run</SelectItem>
+                    {hasOpenDecision && <SelectItem value="change">Change proposal</SelectItem>}
+                  </>
                 )}
-                <NativeSelectOption value="branch">Branch a new run</NativeSelectOption>
-                {hasOpenDecision && <NativeSelectOption value="change">Change proposal</NativeSelectOption>}
-              </>
-            )}
-          </NativeSelect>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </div>
         <label className="block">
           <span className="sr-only">Message</span>

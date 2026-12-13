@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 
-import { ArrowLeftRight } from "lucide-react";
+import { ArrowLeftRight, ChevronDown } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -23,9 +24,12 @@ function Question({ n, title, children }: { n: number; title: string; children: 
   return (
     <section className="flex min-w-0 flex-col gap-2 rounded-xl border p-3.5" aria-label={title}>
       <h4 className="flex items-center gap-2 font-medium text-sm">
-        <span className="inline-flex size-5 items-center justify-center rounded-full bg-muted font-mono text-[11px] text-muted-foreground">
+        <Badge
+          variant="secondary"
+          className="inline-flex size-5 items-center justify-center rounded-full bg-muted font-mono text-[11px] text-muted-foreground"
+        >
           {n}
-        </span>
+        </Badge>
         {title}
       </h4>
       {children}
@@ -122,16 +126,23 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
       </Question>
 
       {view.text.length > 0 && (
-        <details className="rounded-lg border px-3 py-2 text-xs">
-          <summary className="cursor-pointer font-medium">Backend summary</summary>
-          <ul className="mt-2 flex flex-col gap-1 text-muted-foreground">
-            {view.text.map((t) => (
-              <li key={t} className="break-words">
-                {t}
-              </li>
-            ))}
-          </ul>
-        </details>
+        <Collapsible className="rounded-lg border px-3 py-2 text-xs">
+          <CollapsibleTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" className="group w-full justify-between">
+              Backend summary
+              <ChevronDown className="group-data-[state=open]:rotate-180" />
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-3">
+            <ul className="mt-2 flex flex-col gap-1 text-muted-foreground">
+              {view.text.map((t) => (
+                <li key={t} className="break-words">
+                  {t}
+                </li>
+              ))}
+            </ul>
+          </CollapsibleContent>
+        </Collapsible>
       )}
     </div>
   );

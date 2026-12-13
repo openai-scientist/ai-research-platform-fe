@@ -9,6 +9,7 @@ import { cn } from "cn";
 import { ArrowLeft, ChevronRight, Plug, Plus, Upload } from "lucide-react";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -328,7 +329,9 @@ export function AddDataDialog({
               {navItems.map((item) => {
                 const active = tab === item.key;
                 return (
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     key={item.key}
                     type="button"
                     aria-current={active ? "page" : undefined}
@@ -338,7 +341,7 @@ export function AddDataDialog({
                       setUploadError(null);
                     }}
                     className={cn(
-                      "flex h-8.5 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:w-full",
+                      "h-auto justify-start whitespace-normal flex h-8.5 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:w-full",
                       active
                         ? "bg-background font-semibold text-foreground shadow-2xs ring-1 ring-foreground/10"
                         : "font-medium text-muted-foreground hover:bg-background/60 hover:text-foreground",
@@ -346,7 +349,7 @@ export function AddDataDialog({
                   >
                     <span className="flex-1">{item.label}</span>
                     {item.count && <span className="text-[11px] text-muted-foreground tabular-nums">{item.count}</span>}
-                  </button>
+                  </Button>
                 );
               })}
             </nav>
@@ -384,11 +387,13 @@ export function AddDataDialog({
                             {datasets.map((dataset) => {
                               const missing = !dataset.latest_version || dataset.latest_version.storage === "local";
                               return (
-                                <button
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
                                   key={dataset.id}
                                   type="button"
                                   onClick={() => setPickedDataset(dataset)}
-                                  className="flex w-full items-center gap-3 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                                  className="h-auto justify-start whitespace-normal flex w-full items-center gap-3 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                                 >
                                   <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted font-mono text-[10px] text-muted-foreground">
                                     {fileTag(dataset.latest_version?.original_filename)}
@@ -400,12 +405,15 @@ export function AddDataDialog({
                                     </span>
                                   </span>
                                   {missing && (
-                                    <span className="shrink-0 rounded-full bg-destructive/12 px-2 py-0.5 font-medium text-[11px] text-destructive">
+                                    <Badge
+                                      variant="secondary"
+                                      className="shrink-0 rounded-full bg-destructive/12 px-2 py-0.5 font-medium text-[11px] text-destructive"
+                                    >
                                       {dataset.latest_version?.storage === "local" ? "Local only" : "File missing"}
-                                    </span>
+                                    </Badge>
                                   )}
                                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                                </button>
+                                </Button>
                               );
                             })}
                           </div>
@@ -429,7 +437,9 @@ export function AddDataDialog({
                             event.target.value = "";
                           }}
                         />
-                        <button
+                        <Button
+                          variant="ghost"
+                          size="sm"
                           type="button"
                           disabled={uploading || !fileTypes.ready || fileTypes.types.length === 0}
                           onClick={() => fileInputRef.current?.click()}
@@ -444,7 +454,7 @@ export function AddDataDialog({
                             void handleUploadFile(event.dataTransfer.files?.[0]);
                           }}
                           className={cn(
-                            "flex min-h-60 flex-1 cursor-pointer flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed p-6 text-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed",
+                            "h-auto justify-start whitespace-normal flex min-h-60 flex-1 cursor-pointer flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed p-6 text-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed",
                             dragging ? "border-sky-500 bg-sky-500/5" : "border-border bg-muted/20 hover:bg-muted/35",
                           )}
                         >
@@ -468,7 +478,7 @@ export function AddDataDialog({
                               Choose file
                             </span>
                           )}
-                        </button>
+                        </Button>
                         {uploadError && (
                           <div
                             role="alert"
@@ -525,7 +535,9 @@ export function AddDataDialog({
                             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                               {showGoogle &&
                                 GOOGLE_PICKS.map((pick) => (
-                                  <button
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
                                     key={pick.kind}
                                     type="button"
                                     disabled={google.pending || connectionAccess.rateLimited}
@@ -533,7 +545,7 @@ export function AddDataDialog({
                                       setGoogleKind(pick.kind);
                                       google.startCreate(pick.kind, () => undefined);
                                     }}
-                                    className="flex items-center gap-2.5 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60"
+                                    className="h-auto justify-start whitespace-normal flex items-center gap-2.5 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60"
                                   >
                                     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted [&_img]:size-5 [&_svg]:size-5">
                                       {google.pending && googleKind === pick.kind ? (
@@ -548,7 +560,7 @@ export function AddDataDialog({
                                       </span>
                                       <span className="truncate text-[11px] text-muted-foreground">{pick.note}</span>
                                     </span>
-                                  </button>
+                                  </Button>
                                 ))}
 
                               {connections.map((conn) => {
@@ -559,12 +571,14 @@ export function AddDataDialog({
                                 const provider = CONNECTION_PROVIDERS[connectionProvider(conn)];
                                 const target = connectionTarget(conn);
                                 return (
-                                  <button
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
                                     key={conn.id}
                                     type="button"
                                     disabled={revoked}
                                     onClick={() => setChosenConnection(conn)}
-                                    className="flex items-center gap-2.5 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+                                    className="h-auto justify-start whitespace-normal flex items-center gap-2.5 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
                                   >
                                     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted [&_img]:size-5 [&_svg]:size-5">
                                       <ConnectionLogo kind={conn.kind} />
@@ -575,7 +589,7 @@ export function AddDataDialog({
                                         {revoked ? "Reconnect required" : target || provider.label}
                                       </span>
                                     </span>
-                                  </button>
+                                  </Button>
                                 );
                               })}
                             </div>

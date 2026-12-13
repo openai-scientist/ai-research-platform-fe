@@ -7,6 +7,7 @@ import Link from "next/link";
 import { cn } from "cn";
 import { Play, Sparkles, Table2, Upload } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useWorkspaceSchemaQuery } from "@/hooks/use-data-studio";
@@ -26,13 +27,15 @@ function PickCard({ item, selected, onSelect }: { item: DatasetItem; selected: b
   const reason = unavailable(item, version);
   const columns = version?.column_names ?? [];
   return (
-    <button
+    <Button
+      variant="ghost"
+      size="sm"
       type="button"
       aria-pressed={selected}
       disabled={Boolean(reason)}
       onClick={onSelect}
       className={cn(
-        "flex min-w-0 cursor-pointer flex-col gap-3 rounded-xl bg-card p-4 text-left ring-1 ring-foreground/10 outline-none transition-shadow hover:ring-foreground/25 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60",
+        "h-auto justify-start whitespace-normal flex min-w-0 cursor-pointer flex-col gap-3 rounded-xl bg-card p-4 text-left ring-1 ring-foreground/10 outline-none transition-shadow hover:ring-foreground/25 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60",
         selected && "ring-2 ring-foreground",
       )}
     >
@@ -49,19 +52,20 @@ function PickCard({ item, selected, onSelect }: { item: DatasetItem; selected: b
       {columns.length > 0 && (
         <span className="flex flex-wrap gap-1.5">
           {columns.slice(0, CHIPS).map((column) => (
-            <span
+            <Badge
+              variant="secondary"
               key={column}
               className="max-w-full truncate rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
             >
               {column}
-            </span>
+            </Badge>
           ))}
           {columns.length > CHIPS && (
             <span className="px-1 py-0.5 text-[11px] text-muted-foreground">+{columns.length - CHIPS}</span>
           )}
         </span>
       )}
-    </button>
+    </Button>
   );
 }
 
@@ -156,7 +160,7 @@ export function DossierPicker({
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
       <div className="flex flex-col gap-1.5">
         <span className={EYEBROW}>New data workspace</span>
-        <h1 className="max-w-3xl text-balance font-[family-name:var(--font-lora)] text-[28px] leading-tight tracking-tight">
+        <h1 className="max-w-3xl text-balance font-semibold text-xl tracking-tight">
           Pick the data for this research. Steward will read it first.
         </h1>
       </div>
@@ -172,16 +176,18 @@ export function DossierPicker({
             <PickCard key={item.id} item={item} selected={item.id === pickedId} onSelect={() => setPickedId(item.id)} />
           ))}
           {actions.canWrite && (
-            <button
+            <Button
+              variant="ghost"
+              size="sm"
               type="button"
               disabled={actions.busy}
               onClick={actions.onUpload}
-              className="flex min-h-36 cursor-pointer flex-col items-start justify-center gap-1.5 rounded-xl border border-dashed p-4 text-left text-muted-foreground outline-none transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
+              className="h-auto justify-start whitespace-normal flex min-h-36 cursor-pointer flex-col items-start justify-center gap-1.5 rounded-xl border border-dashed p-4 text-left text-muted-foreground outline-none transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
             >
               <Upload className="size-4" aria-hidden />
               <b className="font-medium text-foreground text-sm">Upload a file</b>
               <span className="text-xs">CSV or Excel. It is saved to the project's datasets.</span>
-            </button>
+            </Button>
           )}
         </div>
       )}

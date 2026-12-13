@@ -5,6 +5,9 @@ import type { ReactNode } from "react";
 import { cn } from "cn";
 import { Check } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+
 import { AgentAvatar, PulseDot } from "../../../_components/run-studio/run-bits";
 import { READINESS_LABEL, type Readiness } from "./dossier-model";
 import type { DerivedPhaseState } from "./workflow/types";
@@ -30,7 +33,8 @@ export function ReadinessPill({
 }) {
   const tone = READINESS_TONE[readiness];
   return (
-    <span
+    <Badge
+      variant="secondary"
       className={cn(
         "inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 font-medium text-xs",
         tone.pill,
@@ -44,7 +48,7 @@ export function ReadinessPill({
       )}
       {READINESS_LABEL[readiness]}
       {detail && <span className="font-normal opacity-80">· {detail}</span>}
-    </span>
+    </Badge>
   );
 }
 
@@ -144,9 +148,12 @@ export function VersionTrail({ versions }: { versions: readonly TrailVersion[] }
                   {version.label}
                 </b>
                 {version.best && (
-                  <span className="rounded-full bg-emerald-500/12 px-1.5 font-medium text-[11px] text-emerald-700 dark:text-emerald-300">
+                  <Badge
+                    variant="secondary"
+                    className="rounded-full bg-emerald-500/12 px-1.5 font-medium text-[11px] text-emerald-700 dark:text-emerald-300"
+                  >
                     latest
-                  </span>
+                  </Badge>
                 )}
               </span>
               {version.note && <small className="block text-[11.5px] text-muted-foreground">{version.note}</small>}
@@ -159,14 +166,16 @@ export function VersionTrail({ versions }: { versions: readonly TrailVersion[] }
             className="relative pb-3.5 last:pb-0 before:absolute before:top-5 before:bottom-0.5 before:left-[8.5px] before:w-px before:bg-border last:before:hidden"
           >
             {version.onSelect ? (
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 type="button"
                 aria-pressed={version.selected}
                 onClick={version.onSelect}
-                className="grid w-full cursor-pointer grid-cols-[18px_minmax(0,1fr)] gap-2.5 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="h-auto justify-start whitespace-normal grid w-full cursor-pointer grid-cols-[18px_minmax(0,1fr)] gap-2.5 rounded-md text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 {content}
-              </button>
+              </Button>
             ) : (
               <div className="grid grid-cols-[18px_minmax(0,1fr)] gap-2.5">{content}</div>
             )}

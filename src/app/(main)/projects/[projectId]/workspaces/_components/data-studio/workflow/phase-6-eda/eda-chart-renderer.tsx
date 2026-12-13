@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 import {
   type BoxSummary,
@@ -439,33 +440,33 @@ function MatrixView({ model }: { model: MatrixChartModel }) {
   return (
     <div className="flex flex-col gap-2">
       <div className="overflow-x-auto">
-        <table
+        <Table
           className="w-full border-collapse text-[10px]"
           aria-label={model.meta.title ?? `${model.valueTitle} matrix`}
         >
-          <thead>
-            <tr>
-              <th className="p-1 text-left font-normal text-muted-foreground" />
+          <TableHeader>
+            <TableRow>
+              <TableHead className="p-1 text-left font-normal text-muted-foreground" />
               {model.labels.map((col) => (
-                <th
+                <TableHead
                   key={col}
                   className="max-w-16 truncate p-1 text-center font-medium font-mono text-muted-foreground"
                   title={col}
                 >
                   {col.length > 9 ? `${col.slice(0, 8)}…` : col}
-                </th>
+                </TableHead>
               ))}
-            </tr>
-          </thead>
-          <tbody>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {model.labels.map((row) => (
-              <tr key={row}>
-                <th
+              <TableRow key={row}>
+                <TableHead
                   className="max-w-24 truncate pr-2 text-right font-medium font-mono text-muted-foreground"
                   title={row}
                 >
                   {row.length > 12 ? `${row.slice(0, 11)}…` : row}
-                </th>
+                </TableHead>
                 {model.labels.map((col) => {
                   const val = valueByPair.get(`${row}\u0000${col}`) ?? null;
                   const mag = val !== null ? Math.min(1, Math.abs(val)) : 0;
@@ -480,20 +481,20 @@ function MatrixView({ model }: { model: MatrixChartModel }) {
                     else cellTone = "bg-muted/40 text-muted-foreground";
                   }
                   return (
-                    <td
+                    <TableCell
                       key={`${row}:${col}`}
                       title={`${row} × ${col}: ${val !== null ? val.toFixed(2) : "—"}`}
                       className={`h-7 min-w-7 border border-background text-center font-mono ${cellTone}`}
                       style={val !== null && mag > 0 ? undefined : undefined}
                     >
                       {showNumbers && val !== null ? val.toFixed(2) : ""}
-                    </td>
+                    </TableCell>
                   );
                 })}
-              </tr>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <span>{model.valueTitle} (−1 to +1)</span>

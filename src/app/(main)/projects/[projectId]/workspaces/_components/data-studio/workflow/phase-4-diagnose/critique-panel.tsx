@@ -99,19 +99,21 @@ function EvidenceColumn({ label, ids, replays }: { label: string; ids: string[];
           {ids.map((id) => {
             const replay = replays[id];
             return (
-              <li key={id} className="inline-flex items-center gap-1 rounded border bg-background px-1.5 py-0.5">
-                <code className="font-mono text-[10px] text-foreground">{id}</code>
-                {replay && (
-                  <span
-                    className={
-                      replay === "reproduced"
-                        ? "text-[10px] text-emerald-700 dark:text-emerald-300"
-                        : "text-[10px] text-amber-700 dark:text-amber-300"
-                    }
-                  >
-                    ({replay})
-                  </span>
-                )}
+              <li key={id}>
+                <Badge variant="outline">
+                  <code className="font-mono text-[10px] text-foreground">{id}</code>
+                  {replay && (
+                    <span
+                      className={
+                        replay === "reproduced"
+                          ? "text-[10px] text-emerald-700 dark:text-emerald-300"
+                          : "text-[10px] text-amber-700 dark:text-amber-300"
+                      }
+                    >
+                      ({replay})
+                    </span>
+                  )}
+                </Badge>
               </li>
             );
           })}
@@ -510,16 +512,18 @@ export function CritiquePanel({
             {(blindFindings.length > 0 || detail.critique.text) && (
               <Collapsible open={blindOpen} onOpenChange={setBlindOpen} className="rounded-lg border bg-muted/20 p-3">
                 <CollapsibleTrigger asChild>
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     type="button"
-                    className="flex w-full items-center justify-between text-left font-medium text-foreground text-xs"
+                    className="h-auto justify-start whitespace-normal flex w-full items-center justify-between text-left font-medium text-foreground text-xs"
                   >
                     <span>
                       Blind analysis notes & comparison summary ({blindFindings.length} critic finding
                       {blindFindings.length === 1 ? "" : "s"})
                     </span>
                     {blindOpen ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-                  </button>
+                  </Button>
                 </CollapsibleTrigger>
 
                 <CollapsibleContent className="mt-3 flex flex-col gap-3 border-t pt-3 text-xs">

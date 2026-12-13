@@ -8,12 +8,14 @@ import { cn } from "cn";
 import { ArrowDown, Check, Play, ShieldAlert, Sparkles, X } from "lucide-react";
 
 import { ThinkingLoader } from "@/components/affectui/thinking-loader";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import type { WorkspaceStreamStatus } from "@/lib/api/services/dsw";
 
-import { Caret } from "../../../_components/run-studio/run-bits";
+import { AgentAvatar, Caret } from "../../../_components/run-studio/run-bits";
+import { AGENTS } from "../../../_components/run-studio/run-meta";
 import { ApprovalRequestCard } from "./approval-request-card";
 import { AskResearcherCard } from "./ask-researcher-card";
 import { AskerAvatar } from "./asker-avatar";
@@ -35,62 +37,13 @@ import type { WorkflowPhaseKey } from "./workflow/types";
 
 import "./rail.css";
 
-const TEAM_MEMBERS: readonly {
-  actor: "steward" | "agent" | "critic";
-  name: string;
-  ab: string;
-  avatarBg: string;
-  pillBg: string;
-  text: string;
-}[] = [
-  {
-    actor: "steward",
-    name: "Steward",
-    ab: "ST",
-    avatarBg: "bg-slate-600 text-white dark:bg-slate-500",
-    pillBg: "bg-slate-500/12",
-    text: "text-slate-700 dark:text-slate-300",
-  },
-  {
-    actor: "agent",
-    name: "Data agent",
-    ab: "DA",
-    avatarBg: "bg-sky-600 text-white dark:bg-sky-500",
-    pillBg: "bg-sky-500/12",
-    text: "text-sky-700 dark:text-sky-300",
-  },
-  {
-    actor: "critic",
-    name: "Critic",
-    ab: "CR",
-    avatarBg: "bg-violet-600 text-white dark:bg-violet-500",
-    pillBg: "bg-violet-500/12",
-    text: "text-violet-700 dark:text-violet-300",
-  },
-];
-
-const ACTOR_STYLE: Record<TimelineActor, { name: string; ab: string; bg: string; text: string }> = {
-  steward: {
-    name: "Steward",
-    ab: "ST",
-    bg: "bg-slate-600 text-white dark:bg-slate-500",
-    text: "text-slate-700 dark:text-slate-300",
-  },
-  agent: {
-    name: "Data agent",
-    ab: "DA",
-    bg: "bg-sky-600 text-white dark:bg-sky-500",
-    text: "text-sky-700 dark:text-sky-300",
-  },
-  critic: {
-    name: "Critic",
-    ab: "CR",
-    bg: "bg-violet-600 text-white dark:bg-violet-500",
-    text: "text-violet-700 dark:text-violet-300",
-  },
-  you: { name: "You", ab: "YO", bg: "bg-amber-500 text-white", text: "text-amber-800 dark:text-amber-300" },
+const roles = { steward: "steward", agent: "methodologist", critic: "skeptic" } as const;
+const ACTOR_STYLE = {
+  steward: AGENTS.steward,
+  agent: { ...AGENTS.methodologist, name: "Data agent" },
+  critic: AGENTS.skeptic,
+  you: { name: "You", text: "text-foreground" },
 };
-
 const THINKING_PHASES = [
   "Reading the table and checking columns…",
   "Reviewing the codebook and study record…",
@@ -118,57 +71,10 @@ function formatResolvedApprovalSummary(item: ApprovalRequestItem): string {
   return item.predictionGiven ? `Approved · ${item.title} (${item.predictionGiven})` : `Approved · ${item.title}`;
 }
 
-function ActorDot({
-  actor,
-  questionIcon = false,
-  projectId,
-  userId,
-}: {
-  actor: TimelineActor;
-  questionIcon?: boolean;
-  projectId: string;
-  userId?: string;
-}) {
-  if (questionIcon) {
-    return (
-      <span className="relative z-10 grid size-6 shrink-0 place-items-center rounded-full bg-amber-500 font-mono font-semibold text-[10px] text-white">
-        ?
-      </span>
-    );
-  }
-  if (actor === "you") {
-    return (
-      <span className="relative z-10 flex size-6 shrink-0 items-center justify-center">
-        <AskerAvatar projectId={projectId} userId={userId} />
-      </span>
-    );
-  }
-  const style = ACTOR_STYLE[actor];
-  return (
-    <span
-      className={cn(
-        "relative z-10 grid size-6 shrink-0 place-items-center rounded-full font-mono font-semibold text-[9px]",
-        style.bg,
-      )}
-    >
-      {style.ab}
-    </span>
-  );
+function ActorDot({ actor, projectId, userId }: { actor: TimelineActor; projectId: string; userId?: string }) {
+  if (actor === "you") return <AskerAvatar projectId={projectId} userId={userId} />;
+  return <AgentAvatar agent={roles[actor]} size="sm" className="relative" />;
 }
-
-function PhasePill({ phase, tag }: { phase?: WorkflowPhaseKey; tag?: string }) {
-  if (tag) {
-    return <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">{tag}</span>;
-  }
-  if (!phase) return null;
-  const meta = PHASE_META_BY_KEY[phase];
-  return (
-    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-      {String(meta.number).padStart(2, "0")} {meta.shortTitle}
-    </span>
-  );
-}
-
 const noopHoverPreview = () => undefined;
 
 /**
@@ -201,6 +107,7 @@ export function WorkspaceTimeline({
   onSelectPhaseCard,
   onAnswerAsk,
   onDecideApproval,
+  controls,
   composer,
 }: {
   projectId: string;
@@ -230,6 +137,7 @@ export function WorkspaceTimeline({
     payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
   ) => void;
   onDecideApproval: (input: { callId: string; approve: boolean; prediction?: string; rejectReason?: string }) => void;
+  controls?: ReactNode;
   composer: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -295,32 +203,10 @@ export function WorkspaceTimeline({
     >
       {/* Team header row */}
       <div className="flex shrink-0 items-center gap-1 border-b px-3 py-2">
-        {TEAM_MEMBERS.map((member) => {
-          const on = member.actor === effectiveTeamActive;
-          return (
-            <span
-              key={member.actor}
-              title={member.name}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full p-0.5 transition-all",
-                on && member.pillBg,
-                on && "pr-2.5",
-              )}
-            >
-              <span
-                className={cn(
-                  "grid size-6 shrink-0 place-items-center rounded-full font-mono font-semibold text-[9px] transition-opacity",
-                  member.avatarBg,
-                  !on && "opacity-45",
-                )}
-              >
-                {member.ab}
-              </span>
-              {on && <span className={cn("whitespace-nowrap font-semibold text-xs", member.text)}>{member.name}</span>}
-            </span>
-          );
-        })}
-
+        <div className="flex items-center gap-2">
+          <AgentAvatar agent={roles[effectiveTeamActive]} />
+          <strong className="font-semibold text-sm">{ACTOR_STYLE[effectiveTeamActive].name}</strong>
+        </div>{" "}
         <span className="ml-auto flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
           {streamStatus === "reconnecting" && (
             <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
@@ -332,6 +218,7 @@ export function WorkspaceTimeline({
         </span>
       </div>
 
+      {controls}
       {exploreHref && (
         <div className="flex shrink-0 items-center justify-end border-b bg-muted/20 px-3 py-1.5">
           <Link
@@ -415,25 +302,25 @@ export function WorkspaceTimeline({
                     className="relative col-span-2 bg-sidebar py-1 font-semibold text-xs"
                     id={groupedEntries.findIndex((g) => g.phase === phase) === index ? "thread-" + phase : undefined}
                   >
-                    {meta.number} · {meta.title}
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="w-full justify-start"
+                      onClick={() =>
+                        onSelectPhaseCard(phase, entry.kind === "single" ? entry.item.id : entry.tools[0].id)
+                      }
+                    >
+                      {meta.number} · {meta.title}
+                      <span className="ml-auto text-muted-foreground">
+                        {phase === "handoff"
+                          ? "Data card"
+                          : phase === "explore" || phase === "verify"
+                            ? "Run report"
+                            : "Dataset"}{" "}
+                        →
+                      </span>
+                    </Button>
                   </h3>
-                );
-                const chip = (
-                  <Button
-                    className="max-w-full justify-start self-start"
-                    size="xs"
-                    variant="outline"
-                    onClick={() =>
-                      onSelectPhaseCard(phase, entry.kind === "single" ? entry.item.id : entry.tools[0].id)
-                    }
-                  >
-                    {phase === "handoff"
-                      ? "Data card"
-                      : phase === "explore" || phase === "verify"
-                        ? "Run report"
-                        : "Dataset"}{" "}
-                    · {meta.title}
-                  </Button>
                 );
                 if (entry.kind === "tool_group") {
                   const actorMeta = ACTOR_STYLE[entry.actor];
@@ -447,9 +334,8 @@ export function WorkspaceTimeline({
                       <div className="flex min-w-0 flex-col gap-1.5">
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                           <span className={cn("font-semibold", actorMeta.text)}>{actorMeta.name}</span>
-                          <PhasePill phase={entry.phase} />
                         </div>
-                        {chip}
+
                         {entry.tools
                           .filter((t) => t.status === "refused" || t.status === "withheld")
                           .map((t) => (
@@ -478,7 +364,7 @@ export function WorkspaceTimeline({
 
                 // Open ask/approval rendered in the docked Decision Card directly above the composer
                 if (isOpenDecision && activeDecision && activeDecision.id === item.callId) {
-                  return null;
+                  return heading ? <div key={item.id}>{section}</div> : null;
                 }
 
                 // Resolved decisions show as "You" with green Studio4 pill row
@@ -493,12 +379,7 @@ export function WorkspaceTimeline({
                     className="ds-land relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5"
                   >
                     {section}
-                    <ActorDot
-                      actor={displayActor}
-                      questionIcon={isOpenDecision}
-                      projectId={projectId}
-                      userId={userId}
-                    />
+                    <ActorDot actor={displayActor} projectId={projectId} userId={userId} />
 
                     <div className="flex min-w-0 flex-col gap-1.5">
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -508,22 +389,28 @@ export function WorkspaceTimeline({
                             isOpenDecision ? "text-amber-800 dark:text-amber-300" : displayActorMeta.text,
                           )}
                         >
-                          {headerWho} {item.decidedAt && new Date(item.decidedAt).toLocaleString()}
+                          {headerWho} {entry.repeats && <Badge variant="secondary">{entry.repeats} events</Badge>}{" "}
+                          {item.decidedAt && new Date(item.decidedAt).toLocaleString()}
                         </span>
-                        {item.kind === "user_message" ? <PhasePill tag={item.tag} /> : <PhasePill phase={item.phase} />}
+
                         {item.kind === "user_message" && item.queued && (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-800 dark:text-amber-300">
+                          <Badge
+                            variant="secondary"
+                            className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-800 dark:text-amber-300"
+                          >
                             queued
-                          </span>
+                          </Badge>
                         )}
                         {item.kind === "agent_message" && item.claim && (
-                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                          <Badge
+                            variant="secondary"
+                            className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                          >
                             {item.claim}
-                          </span>
+                          </Badge>
                         )}
                       </div>
 
-                      {item.phase && chip}
                       {item.kind === "user_message" && (
                         <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3 py-2 text-[13px] text-foreground leading-relaxed">
                           {item.text}
@@ -589,12 +476,14 @@ export function WorkspaceTimeline({
                       )}
 
                       {item.kind === "critic_card" && (
-                        <button
+                        <Button
+                          variant="ghost"
+                          size="sm"
                           type="button"
                           onClick={() => onSelectPhaseCard(item.artifactPhase, item.id)}
                           aria-pressed={selected}
                           className={cn(
-                            "flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                            "h-auto justify-start whitespace-normal flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
                             selected
                               ? "bg-violet-500/12 ring-[1.5px] ring-violet-500/70"
                               : "bg-card ring-1 ring-violet-500/25 hover:bg-violet-500/8",
@@ -607,7 +496,7 @@ export function WorkspaceTimeline({
                             </span>
                           </span>
                           <span className="text-[11.5px] text-muted-foreground">{item.subtitle}</span>
-                        </button>
+                        </Button>
                       )}
 
                       {item.kind === "system_job" && <SystemJobRow item={item} onSelectPhaseCard={onSelectPhaseCard} />}
@@ -631,13 +520,15 @@ export function WorkspaceTimeline({
                               <span>{item.title}</span>
                             </span>
                             {item.artifactPhase && (
-                              <button
+                              <Button
+                                variant="ghost"
+                                size="sm"
                                 type="button"
                                 onClick={() => onSelectPhaseCard(item.artifactPhase as WorkflowPhaseKey, item.id)}
-                                className="shrink-0 cursor-pointer font-medium text-[11px] text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
+                                className="h-auto justify-start whitespace-normal shrink-0 cursor-pointer font-medium text-[11px] text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
                               >
                                 Open
-                              </button>
+                              </Button>
                             )}
                           </div>
                           {item.detail && <span className="text-[11.5px] opacity-85">{item.detail}</span>}

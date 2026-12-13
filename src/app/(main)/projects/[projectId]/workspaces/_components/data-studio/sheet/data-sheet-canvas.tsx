@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 import { scrollGridToColumn } from "../../../../_components/dataset-sheet-utils";
 import { StudioErrorAlert } from "../studio-error-alert";
@@ -226,7 +227,7 @@ export function DataSheetCanvas({
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-muted/20">
       {/* ===== Compact Scene Line (Studio4) ===== */}
       <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 px-4 pt-4 pb-3 sm:px-6">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-72">
           <p
             className={cn(
               "flex items-center gap-2 font-mono text-[11px] tracking-[0.14em] uppercase",
@@ -241,15 +242,14 @@ export function DataSheetCanvas({
             <span className="truncate">{eyebrow}</span>
           </p>
 
-          <h1 className="mt-1 font-[family-name:var(--font-lora)] font-normal text-xl text-foreground leading-snug sm:text-[25px]">
-            {title}
-          </h1>
+          <h1 className="mt-1 font-semibold text-xl tracking-tight">{title}</h1>
 
           {/* Phase 08 Verify: 4 conditions tick right in the scene line */}
           {activePhase === "verify" && (
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {verifyConditions.map((cond) => (
-                <span
+                <Badge
+                  variant="secondary"
                   key={cond.name}
                   className={cn(
                     "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] ring-1",
@@ -264,13 +264,13 @@ export function DataSheetCanvas({
                     <Circle className="size-2.5" aria-hidden="true" />
                   )}
                   {cond.name}
-                </span>
+                </Badge>
               ))}
             </div>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-4 pb-0.5 sm:gap-5">
+        <div className="flex flex-wrap items-center gap-4 pb-0.5 sm:gap-5">
           {stats.map((s) => (
             <span key={s.label} className="flex flex-col items-end">
               <b className="font-mono font-medium text-base text-foreground tabular-nums sm:text-[17px]">{s.value}</b>
@@ -332,14 +332,16 @@ export function DataSheetCanvas({
                 <Check className="size-3.5 shrink-0" aria-hidden="true" />
                 {actionNotice}
               </span>
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 type="button"
                 aria-label="Dismiss notice"
                 onClick={() => setActionNotice(null)}
-                className="cursor-pointer rounded p-0.5 hover:bg-emerald-500/15"
+                className="h-auto justify-start whitespace-normal cursor-pointer rounded p-0.5 hover:bg-emerald-500/15"
               >
                 <X className="size-3" />
-              </button>
+              </Button>
             </div>
           )}
         </div>
@@ -421,19 +423,21 @@ export function DataSheetCanvas({
           {activePhase === "treat" && sortedSteps.length > 1 && (
             <div className="inline-flex items-center gap-1">
               {sortedSteps.slice(0, 4).map((step, i) => (
-                <button
+                <Button
+                  variant="ghost"
+                  size="sm"
                   key={step.id}
                   type="button"
                   onClick={() => setSelectedStepId(step.id)}
                   className={cn(
-                    "h-6 cursor-pointer whitespace-nowrap rounded-md px-2 font-mono text-[11px] transition-colors",
+                    "h-auto justify-start whitespace-normal h-6 cursor-pointer whitespace-nowrap rounded-md px-2 font-mono text-[11px] transition-colors",
                     activeTreatStep?.id === step.id
                       ? "bg-foreground text-background"
                       : "bg-muted text-muted-foreground hover:text-foreground",
                   )}
                 >
                   Step {i + 1}
-                </button>
+                </Button>
               ))}
             </div>
           )}
@@ -470,20 +474,22 @@ export function DataSheetCanvas({
             <div className="flex items-center gap-1.5">
               <fieldset aria-label="Sheet version" className="inline-flex rounded-md border-0 bg-muted p-0.5">
                 {(["v1", "v2"] as const).map((ver) => (
-                  <button
+                  <Button
+                    variant="ghost"
+                    size="sm"
                     key={ver}
                     type="button"
                     aria-pressed={verifyVersionMode === ver}
                     onClick={() => setVerifyVersionMode(ver)}
                     className={cn(
-                      "h-5.5 cursor-pointer whitespace-nowrap rounded px-2 font-mono text-[11px] transition-colors",
+                      "h-auto justify-start whitespace-normal h-5.5 cursor-pointer whitespace-nowrap rounded px-2 font-mono text-[11px] transition-colors",
                       verifyVersionMode === ver
                         ? "bg-background font-semibold text-foreground shadow-2xs"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
                     {ver === "v2" && headVersion ? versionLabel(headVersion) : ver}
-                  </button>
+                  </Button>
                 ))}
               </fieldset>
               {canWrite && (
@@ -614,7 +620,10 @@ export function DataSheetCanvas({
           <span>Old → new · Edited</span>
           <span>Stripes · Restricted</span>
         </div>
-        <div ref={gridRef} className="min-h-0 flex-1 overflow-auto overscroll-contain">
+        <div
+          ref={gridRef}
+          className="[&>[data-slot=table-container]]:overflow-visible min-h-0 flex-1 overflow-auto overscroll-contain"
+        >
           {reviewing ? (
             <ColumnReview controller={controller} />
           ) : previewLoading && previewRows.length === 0 ? (
@@ -642,15 +651,15 @@ export function DataSheetCanvas({
             </div>
           ) : (
             <>
-              <table className="w-full border-separate border-spacing-0 text-[12.5px] tabular-nums">
-                <thead>
-                  <tr>
-                    <th
+              <Table className="w-full border-separate border-spacing-0 text-[12.5px] tabular-nums">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead
                       scope="col"
                       className="sticky top-0 left-0 z-20 w-11 border-b bg-muted px-2 py-2 text-right align-top font-mono font-medium text-[11px] text-muted-foreground"
                     >
                       #
-                    </th>
+                    </TableHead>
                     {sheetData.headers.map((h) => {
                       const step = controller.sortedSteps.find(
                         (s) => s.columns.includes(h.name) && s.state !== "rejected",
@@ -660,7 +669,7 @@ export function DataSheetCanvas({
                         ? (ROLE_CHIP_STYLE[h.meaning.role] ?? ROLE_CHIP_STYLE.other)
                         : null;
                       return (
-                        <th
+                        <TableHead
                           key={h.name}
                           scope="col"
                           data-cursor={`col:${h.name}`}
@@ -715,7 +724,8 @@ export function DataSheetCanvas({
                             <div className="mt-1 flex flex-col gap-0.5 border-t border-border/60 pt-1 font-normal">
                               <div className="flex items-center gap-1">
                                 {h.meaning ? (
-                                  <span
+                                  <Badge
+                                    variant="secondary"
                                     className={cn(
                                       "inline-flex items-center gap-1 rounded px-1.5 py-px font-medium text-[10px] capitalize",
                                       roleStyle,
@@ -723,11 +733,14 @@ export function DataSheetCanvas({
                                   >
                                     {h.meaning.confirmed_by && <Check className="size-2.5" aria-hidden="true" />}
                                     {h.meaning.role}
-                                  </span>
+                                  </Badge>
                                 ) : (
-                                  <span className="rounded bg-background/70 px-1.5 py-px text-[10px] text-muted-foreground">
+                                  <Badge
+                                    variant="secondary"
+                                    className="rounded bg-background/70 px-1.5 py-px text-[10px] text-muted-foreground"
+                                  >
                                     unassigned
-                                  </span>
+                                  </Badge>
                                 )}
                                 {h.meaning?.unit && (
                                   <span className="truncate font-mono text-[10px] text-muted-foreground">
@@ -753,14 +766,14 @@ export function DataSheetCanvas({
                               lookLabel={`hypothesis · recorded look #${Math.max(1, recordedLooksCount)}`}
                             />
                           )}
-                        </th>
+                        </TableHead>
                       );
                     })}
-                  </tr>
-                </thead>
-                <tbody>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {sheetData.rows.map((row) => (
-                    <tr
+                    <TableRow
                       key={row.rowIndex}
                       className={cn(
                         "ds-land transition-colors",
@@ -769,16 +782,16 @@ export function DataSheetCanvas({
                         row.dropped && "bg-rose-500/8 line-through opacity-55",
                       )}
                     >
-                      <td
+                      <TableCell
                         className={cn(
                           "sticky left-0 z-10 border-b bg-card px-2 py-1.5 text-right font-mono text-[11px] text-muted-foreground",
                           sealed && exploratoryOnly && "shadow-[inset_3px_0_0_var(--color-sky-500)]",
                         )}
                       >
                         {row.rowNumber}
-                      </td>
+                      </TableCell>
                       {row.cells.map((cell) => (
-                        <td
+                        <TableCell
                           key={cell.column}
                           title={cell.title}
                           className={cn(
@@ -812,12 +825,12 @@ export function DataSheetCanvas({
                           ) : (
                             cell.displayValue
                           )}
-                        </td>
+                        </TableCell>
                       ))}
-                    </tr>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
 
               {previewRows.length === 0 && (
                 <p className="px-4 py-6 text-center text-muted-foreground text-xs">
@@ -828,7 +841,7 @@ export function DataSheetCanvas({
           )}
         </div>
         {showSplit && <IntakeSplit key={datasetInfo?.versionId} controller={controller} />}
-        {reviewing && progress.phases.some((phase) => phase.key === "understand" && phase.state === "done") && (
+        {reviewing && progress.phases?.some((phase) => phase.key === "understand" && phase.state === "done") && (
           <div className="flex justify-end border-t p-3">
             <Button size="sm" onClick={() => onSelectPhase("survey")}>
               Continue to Survey

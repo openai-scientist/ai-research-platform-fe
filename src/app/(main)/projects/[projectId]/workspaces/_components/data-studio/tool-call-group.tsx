@@ -5,11 +5,13 @@ import { useState } from "react";
 import { cn } from "cn";
 import { Check, ChevronDown, ChevronUp, CircleAlert } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
+
 import type { SystemJobItem, TimelineItem, ToolCardItem } from "./timeline-reducer";
 import type { WorkflowPhaseKey } from "./workflow/types";
 
 export type GroupedTimelineEntry =
-  | { kind: "single"; item: TimelineItem }
+  | { kind: "single"; item: TimelineItem; repeats?: number }
   | { kind: "tool_group"; id: string; actor: ToolCardItem["actor"]; phase?: WorkflowPhaseKey; tools: ToolCardItem[] };
 
 /**
@@ -19,8 +21,29 @@ export type GroupedTimelineEntry =
 export function groupTimelineEntries(items: readonly TimelineItem[]): GroupedTimelineEntry[] {
   const result: GroupedTimelineEntry[] = [];
   for (const item of items) {
+    const prev = result.at(-1);
+    if (prev?.kind === "single" && prev.item.phase === item.phase && prev.item.actor === item.actor) {
+      const prior = prev.item;
+      const sameJob =
+        prior.kind === "system_job" &&
+        item.kind === "system_job" &&
+        prior.jobKind === item.jobKind &&
+        prior.label === item.label &&
+        prior.detail === item.detail &&
+        prior.status === item.status;
+      const sameNote =
+        prior.kind === "decision_note" &&
+        item.kind === "decision_note" &&
+        prior.title === item.title &&
+        prior.detail === item.detail &&
+        prior.tone === item.tone;
+      if (sameJob || sameNote) {
+        prev.repeats = (prev.repeats ?? 1) + 1;
+        prev.item = item;
+        continue;
+      }
+    }
     if (item.kind === "tool_card") {
-      const prev = result[result.length - 1];
       if (prev && prev.kind === "tool_group" && prev.actor === item.actor && prev.phase === item.phase) {
         prev.tools.push(item);
         if (item.phase) prev.phase = item.phase;
@@ -75,11 +98,13 @@ export function ToolCallGroup({
 
   return (
     <div className="overflow-hidden rounded-xl bg-card ring-1 ring-border">
-      <button
+      <Button
+        variant="ghost"
+        size="sm"
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={isOpen}
-        className="flex w-full cursor-pointer items-center gap-2 bg-muted/45 px-2.5 py-2 text-left text-xs text-foreground transition-colors hover:bg-muted/70"
+        className="h-auto justify-start whitespace-normal flex w-full cursor-pointer items-center gap-2 bg-muted/45 px-2.5 py-2 text-left text-xs text-foreground transition-colors hover:bg-muted/70"
       >
         {isRunning ? (
           <span
@@ -99,7 +124,7 @@ export function ToolCallGroup({
             {isOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
           </span>
         )}
-      </button>
+      </Button>
 
       {isOpen && (
         <div className="divide-y divide-border/60 border-t border-border/70">
@@ -112,7 +137,9 @@ export function ToolCallGroup({
             const canOpen = tool.clickable && Boolean(tool.artifactPhase);
 
             return (
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 key={tool.id}
                 type="button"
                 disabled={!canOpen}
@@ -122,7 +149,7 @@ export function ToolCallGroup({
                   }
                 }}
                 className={cn(
-                  "grid w-full grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors",
+                  "h-auto justify-start whitespace-normal grid w-full grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors",
                   canOpen ? "cursor-pointer hover:bg-accent/50" : "cursor-default",
                   selected && "bg-sky-500/10",
                 )}
@@ -151,7 +178,7 @@ export function ToolCallGroup({
                 <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
                   {timeLabel || (canOpen ? "Open" : "")}
                 </span>
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -194,13 +221,15 @@ export function SystemJobRow({
         {item.detail && <span className="truncate text-[11px] opacity-80">· {item.detail}</span>}
       </span>
       {item.artifactPhase && (
-        <button
+        <Button
+          variant="ghost"
+          size="sm"
           type="button"
           onClick={() => onSelectPhaseCard(item.artifactPhase as WorkflowPhaseKey, item.id)}
-          className="shrink-0 cursor-pointer font-medium text-[11px] text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
+          className="h-auto justify-start whitespace-normal shrink-0 cursor-pointer font-medium text-[11px] text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
         >
           Open
-        </button>
+        </Button>
       )}
     </div>
   );

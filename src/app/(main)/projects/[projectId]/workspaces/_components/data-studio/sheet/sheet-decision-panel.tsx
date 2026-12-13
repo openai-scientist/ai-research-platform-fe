@@ -5,6 +5,8 @@ import { type ReactNode, useEffect } from "react";
 import { cn } from "cn";
 import { Flag } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 
 import { dedupeDecisionContext, resolveDecisionKeyAction, type SheetHoverPreview } from "./sheet-model";
@@ -131,13 +133,14 @@ export function SheetDecisionPanel({
       {decision.metrics && decision.metrics.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
           {decision.metrics.map((metric) => (
-            <span
+            <Badge
+              variant="secondary"
               key={metric.label}
               className="inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-0.5 text-[11px] ring-1 ring-border/70"
             >
               <span className="text-muted-foreground">{metric.label}</span>
               <span className="font-mono font-semibold text-foreground tabular-nums">{metric.value}</span>
-            </span>
+            </Badge>
           ))}
         </div>
       )}
@@ -150,7 +153,9 @@ export function SheetDecisionPanel({
           {options.map((opt, idx) => {
             const isDisabled = opt.disabled ? true : !canWrite || submitting;
             return (
-              <button
+              <Button
+                variant="ghost"
+                size="sm"
                 key={opt.id}
                 type="button"
                 disabled={isDisabled}
@@ -172,7 +177,7 @@ export function SheetDecisionPanel({
                 }}
                 onBlur={() => onHoverPreview(null)}
                 className={cn(
-                  "flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+                  "h-auto justify-start whitespace-normal flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
                   opt.disabled
                     ? "cursor-not-allowed border border-dashed border-border bg-muted/40 opacity-55"
                     : !canWrite || submitting
@@ -189,16 +194,19 @@ export function SheetDecisionPanel({
                   <span className="flex flex-wrap items-center gap-1.5 font-medium text-[13px] text-foreground leading-tight">
                     <span>{opt.label}</span>
                     {opt.recommended && (
-                      <span className="inline-flex h-4 shrink-0 items-center rounded-full bg-emerald-500/15 px-1.5 font-semibold text-[10px] text-emerald-700 dark:text-emerald-300">
+                      <Badge
+                        variant="secondary"
+                        className="inline-flex h-4 shrink-0 items-center rounded-full bg-emerald-500/15 px-1.5 font-semibold text-[10px] text-emerald-700 dark:text-emerald-300"
+                      >
                         recommended
-                      </span>
+                      </Badge>
                     )}
                   </span>
                   {opt.consequence && (
                     <span className="text-[11.5px] text-muted-foreground leading-snug">{opt.consequence}</span>
                   )}
                 </span>
-              </button>
+              </Button>
             );
           })}
         </div>

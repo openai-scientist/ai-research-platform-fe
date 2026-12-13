@@ -51,13 +51,15 @@ export function ColumnReview({ controller }: { controller: DataSheetWorkspaceCon
       {(pendingOnly ? pending : names).map((name) => {
         const entry = entries.get(name);
         return (
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
             key={name}
             onClick={() => handleHeaderClick(name)}
             aria-pressed={focusedColumn === name}
             className={cn(
-              "flex w-full items-center gap-3 px-4 py-3 text-left text-xs hover:bg-muted/50",
+              "h-auto justify-start whitespace-normal flex w-full items-center gap-3 px-4 py-3 text-left text-xs hover:bg-muted/50",
               focusedColumn === name && "bg-muted",
             )}
           >
@@ -70,7 +72,7 @@ export function ColumnReview({ controller }: { controller: DataSheetWorkspaceCon
             {entry?.confirmed_by && <Check className="size-4" aria-label="Confirmed" />}
             <Badge variant="secondary">{name === declaredOutcome ? "Outcome" : (entry?.role ?? "Unassigned")}</Badge>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-          </button>
+          </Button>
         );
       })}
       {!names.length && <p className="p-4 text-muted-foreground text-sm">No column metadata available.</p>}

@@ -10,7 +10,7 @@ import { AlertCircle, ArrowDown } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   dataHandoffKey,
@@ -52,7 +52,7 @@ import { DataSheetCanvas } from "./sheet/data-sheet-canvas";
 import { useDataSheetWorkspace } from "./sheet/use-data-sheet-workspace";
 import { StudioComposer } from "./studio-composer";
 import { StudioErrorAlert } from "./studio-error-alert";
-import { StudioHeader } from "./studio-header";
+import { AgentControls, StudioHeader } from "./studio-header";
 import { deriveSealControl, deriveStudioPhase, isStudioBroken } from "./studio-model";
 import {
   type ApprovalRequestItem,
@@ -263,7 +263,7 @@ export function DataStudio({
     phase: studioPhase,
     broken,
     turnStatus: agent.timeline.turnStatus,
-    hasPendingApproval,
+    hasPendingApproval: hasPendingApproval || (!turnRunning && phaseStates.some((p) => p.status === "needs_you")),
     allPhasesDone,
   });
 
@@ -464,7 +464,7 @@ export function DataStudio({
 
   const schemaColumns = schemaQuery.data?.columns ?? [];
   const selectedPhaseState = phaseStates.find((st) => st.key === activePhaseKey) ?? phaseStates[0];
-  const selectedPhaseItem = dswProgress.data?.phases.find((item) => item.key === activePhaseKey) ?? null;
+  const selectedPhaseItem = dswProgress.data?.phases?.find((item) => item.key === activePhaseKey) ?? null;
   const fallbackEmptyProgress = dswProgress.data ?? EMPTY_PROGRESS_FALLBACK;
   const latestAgentPhaseMeta = agent.timeline.latestAgentArtifact
     ? PHASE_META_BY_KEY[agent.timeline.latestAgentArtifact.selection.phase]
@@ -519,21 +519,34 @@ export function DataStudio({
       </div>
       {mode === "branch" && (
         <div className="px-3">
-          <NativeSelect
-            aria-label="Branch from phase"
+          <Select
             value={branchPhase ?? activePhaseKey}
-            onChange={(e) => setBranchPhase(parseWorkflowPhase(e.target.value))}
+            onValueChange={(value) => setBranchPhase(parseWorkflowPhase(value))}
           >
-            {phaseStates.map((p) => (
-              <NativeSelectOption key={p.key} value={p.key}>
-                From · {p.title}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+            <SelectTrigger size="sm" aria-label="Branch from phase" className="min-w-0 max-w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper" align="start">
+              <SelectGroup>
+                {phaseStates.map((p) => (
+                  <SelectItem key={p.key} value={p.key}>
+                    From · {p.title}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </div>
       )}
       <StudioComposer
-        context={[version, view, activePhaseKey, sheetController.focusedColumn].filter(Boolean).join(" · ")}
+        context={[
+          version ?? (view === "grid" ? "Dataset" : undefined),
+          view === "grid" ? undefined : view === "card" ? "Data card" : "Run report",
+          PHASE_META_BY_KEY[activePhaseKey].title,
+          sheetController.focusedColumn,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
         mode={mode}
         setMode={setMode}
         canWrite={canWrite}
@@ -641,16 +654,9 @@ export function DataStudio({
         workspace={homeWorkspace}
         runLabel={runLabel}
         workspaces={workspaces}
-        subtitle={workspace.name}
+        subtitle={homeWorkspace.id === workspace.id ? "Initial data preparation" : workspace.name}
         phaseLabel={phaseLabel}
         status={status}
-        turnRunning={turnRunning}
-        stoppingTurn={agent.busyAction}
-        onStopTurn={() => void agent.cancelTurn()}
-        agentMode={agent.mode}
-        onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
-        sealControl={sealControl}
-        onOpenSeal={() => setSealOpen(true)}
         fullScreen={fullScreen}
         onToggleFullScreen={onToggleFullScreen}
         canWrite={canWrite}
@@ -823,6 +829,18 @@ export function DataStudio({
         {/* RIGHT / BOTTOM TIMELINE (~400px on desktop, stacks below sheet on narrow viewports) */}
         <div className="flex min-h-[24rem] flex-none flex-col border-t lg:h-full lg:min-h-0 lg:w-auto lg:border-t-0">
           <WorkspaceTimeline
+            controls={
+              <AgentControls
+                canWrite={canWrite}
+                turnRunning={turnRunning}
+                stoppingTurn={agent.busyAction}
+                onStopTurn={() => void agent.cancelTurn()}
+                agentMode={agent.mode}
+                onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
+                sealControl={sealControl}
+                onOpenSeal={() => setSealOpen(true)}
+              />
+            }
             projectId={projectId}
             userId={userId}
             studioPhase={studioPhase}

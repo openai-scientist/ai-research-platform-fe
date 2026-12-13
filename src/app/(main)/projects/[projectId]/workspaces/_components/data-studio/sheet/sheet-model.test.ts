@@ -367,6 +367,29 @@ describe("resolveDecisionKeyAction", () => {
 });
 
 describe("affectUI timeline grouping & composer free-text answers", () => {
+  it("collapses repeated seal events without hiding failures or later retries", () => {
+    const job = {
+      id: "job1",
+      seq: 1,
+      createdAt: "2026-12-09T10:00:00Z",
+      actor: "steward",
+      phase: "intake",
+      kind: "system_job",
+      jobId: "seal1",
+      jobKind: "seal",
+      label: "Seal finished",
+      status: "finished",
+    } as const;
+    const grouped = groupTimelineEntries([
+      job,
+      { ...job, id: "job2", jobId: "seal2", seq: 2 },
+      { ...job, id: "job3", status: "failed", seq: 3, label: "Seal failed" },
+      { ...job, id: "job4", seq: 4 },
+    ]);
+    expect(grouped).toHaveLength(3);
+    expect(grouped[0]).toMatchObject({ repeats: 2, item: { id: "job2" } });
+    expect(grouped[1]).toMatchObject({ item: { status: "failed" } });
+  });
   it("groups consecutive tool_card items by actor and formats durations", () => {
     const items: TimelineItem[] = [
       {
