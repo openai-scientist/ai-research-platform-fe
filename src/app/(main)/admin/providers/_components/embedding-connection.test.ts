@@ -28,6 +28,8 @@ describe("Document embeddings on Hugging Face", () => {
   it("uses the default model until one is saved", () => {
     expect(currentModel(settings)).toBe("BAAI/bge-small-en-v1.5");
     expect(currentModel({ ...settings, model: "org/m" })).toBe("org/m");
+    // An older server without the model fields must not leave the draft input undefined.
+    expect(currentModel({ ...settings, default_model: undefined as unknown as string })).toBe("");
   });
   it("saves only with a key and a change", () => {
     expect(canSaveEmbedding(settings, "BAAI/bge-small-en-v1.5", "")).toBe(false);

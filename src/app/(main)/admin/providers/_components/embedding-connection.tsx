@@ -22,8 +22,9 @@ export function isModelId(value: string) {
 }
 
 /** The model documents are embedded with now: the saved one, else the default Papers uses. */
-export function currentModel(settings: EmbeddingSettings) {
-  return settings.model ?? settings.default_model;
+export function currentModel(settings: EmbeddingSettings): string {
+  // An older server may omit both; the draft input must stay a string.
+  return settings.model ?? settings.default_model ?? "";
 }
 
 /** Whether the draft can be saved: a model id, a key (saved or new), and something changed. */
@@ -207,12 +208,12 @@ export function EmbeddingConnection({
                   }}
                 />
                 <datalist id="embedding-model-suggestions">
-                  {settings.suggested_models.map((item) => (
+                  {(settings.suggested_models ?? []).map((item) => (
                     <option key={item} value={item} />
                   ))}
                 </datalist>
                 <div className="flex flex-wrap gap-1.5">
-                  {settings.suggested_models.map((item) => (
+                  {(settings.suggested_models ?? []).map((item) => (
                     <button
                       key={item}
                       type="button"
