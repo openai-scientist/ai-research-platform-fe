@@ -151,7 +151,7 @@
 }
 
 /* The analysis code as it is written: its older lines fade out at the top. */
-.explore-code-stream {
+.explore-code-stream .ui-code__scroll {
   mask-image: linear-gradient(to bottom, transparent 0, black 2rem);
 }
 

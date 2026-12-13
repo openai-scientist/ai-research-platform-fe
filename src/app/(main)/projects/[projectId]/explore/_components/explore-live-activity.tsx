@@ -10,6 +10,7 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import type { PluggableList } from "unified";
 
+import { CodeBlock } from "@/components/affectui/code-block";
 import type { ExploreProgressSource, ExploreReportProgressItem } from "@/lib/api/services/fetch-explore";
 
 import { type DraftStream, markdownBlocks, useDraftText, useSmoothText } from "./explore-draft-stream";
@@ -224,40 +225,50 @@ export function ExploreDraftAnswer({ stream, writing }: { stream: DraftStream; w
 const FENCE = "```";
 
 /**
- * The code in what the analysis model has written so far: what follows its first code fence, up
- * to the closing one; null before the code begins (the model writes its plan first).
+ * The block the analysis model is writing, or wrote last: the text inside its latest code fence
+ * (its JSON plan, then its Python) and the fence's language; null before a fence has content.
  */
-export function streamedCode(text: string): string | null {
-  const open = text.indexOf(FENCE);
-  if (open === -1) return null;
-  const start = text.indexOf("\n", open);
-  if (start === -1) return null;
-  const close = text.indexOf(FENCE, start);
-  const code = text.slice(start + 1, close === -1 ? undefined : close);
-  return code.trim() ? code.replace(/\s+$/, "") : null;
+export function streamedCode(text: string): { code: string; language?: string } | null {
+  const blocks: { code: string; language?: string }[] = [];
+  let at = 0;
+  for (;;) {
+    const open = text.indexOf(FENCE, at);
+    if (open === -1) break;
+    const start = text.indexOf("\n", open);
+    if (start === -1) break;
+    const close = text.indexOf(FENCE, start);
+    blocks.push({
+      language: text.slice(open + FENCE.length, start).trim() || undefined,
+      code: text.slice(start + 1, close === -1 ? undefined : close).replace(/\s+$/, ""),
+    });
+    if (close === -1) break;
+    at = close + FENCE.length;
+  }
+  return blocks.findLast((block) => block.code.trim()) ?? null;
 }
 
-/** The analysis code as the model writes it, its latest lines in view. */
+/** The analysis code as the model writes it, colored, its latest lines in view. */
 export function ExploreCodeStream({ stream, writing }: { stream: DraftStream; writing: boolean }) {
-  const code = streamedCode(useDraftText(stream));
-  const boxRef = useRef<HTMLPreElement>(null);
+  const block = streamedCode(useDraftText(stream));
+  const boxRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const box = boxRef.current;
-    if (box && code) box.scrollTop = box.scrollHeight;
-  }, [code]);
-  if (!code) return null;
+    const scroller = boxRef.current?.querySelector(".ui-code__scroll");
+    if (scroller && block) scroller.scrollTop = scroller.scrollHeight;
+  }, [block]);
+  if (!block) return null;
   return (
-    <div className="explore-message-enter flex min-w-0 flex-col gap-2" data-code-stream="true">
+    <div ref={boxRef} className="explore-message-enter flex min-w-0 flex-col gap-2" data-code-stream="true">
       <div className="flex items-center gap-2.5 text-muted-foreground">
         <Code2 className="size-4 shrink-0" aria-hidden="true" />
         <span className={cn(writing && "explore-title-shimmer")}>{writing ? "Generating code" : "Code"}</span>
       </div>
-      <pre
-        ref={boxRef}
-        className="explore-code-stream max-h-44 overflow-hidden rounded-xl border border-border/70 bg-muted/40 px-4 py-3 font-mono text-[12px] text-foreground/85 leading-relaxed"
-      >
-        <code>{code}</code>
-      </pre>
+      <CodeBlock
+        className="explore-code-stream"
+        code={block.code}
+        language={block.language ?? "python"}
+        maxHeight={176}
+        copyable={false}
+      />
     </div>
   );
 }

@@ -111,12 +111,15 @@ describe("Answer being written", () => {
 });
 
 describe("Analysis code being written", () => {
-  it("shows only the code, from its first fence to the closing one", () => {
-    expect(streamedCode('{"chart": {}}')).toBeNull(); // the plan comes first
-    expect(streamedCode('{"chart": {}}\n```python')).toBeNull();
-    expect(streamedCode("plan\n```python\nimport pandas as pd\nresult_df = df")).toBe(
-      "import pandas as pd\nresult_df = df",
-    );
-    expect(streamedCode("```python\nresult_df = df\n```\nmore")).toBe("result_df = df");
+  it("shows the block being written, with its language", () => {
+    expect(streamedCode("Planning the chart")).toBeNull();
+    expect(streamedCode('```json\n{"chart": {}}')).toEqual({ code: '{"chart": {}}', language: "json" });
+    const plan = '```json\n{"chart": {}}\n```\n';
+    expect(streamedCode(`${plan}\`\`\`python`)).toEqual({ code: '{"chart": {}}', language: "json" });
+    expect(streamedCode(`${plan}\`\`\`python\nimport pandas as pd\nresult_df = df`)).toEqual({
+      code: "import pandas as pd\nresult_df = df",
+      language: "python",
+    });
+    expect(streamedCode("```\nresult_df = df\n```\nmore")).toEqual({ code: "result_df = df", language: undefined });
   });
 });
