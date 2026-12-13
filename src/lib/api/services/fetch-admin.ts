@@ -207,18 +207,40 @@ export interface IntegrationItem {
   updated_at: string | null;
 }
 
-/** Documents are embedded on the Hugging Face Inference API; the store keeps 384 dimensions. */
+export type EmbeddingProviderId = "huggingface" | "openai" | "gemini" | "jina" | "openai_compatible";
+
+export interface EmbeddingProvider {
+  id: EmbeddingProviderId;
+  label: string;
+  /** Models known to give 384 dimensions. */
+  models: string[];
+  needs_key: boolean;
+  needs_base_url: boolean;
+  key_link: string | null;
+  /** Hugging Face's key is the platform's integration key, which research runs use too. */
+  shared_key: boolean;
+  key_configured: boolean;
+  key_updated_at: string | null;
+}
+
+/** Documents are embedded on a remote provider; the store keeps 384 dimensions. */
 export interface EmbeddingSettings {
-  provider: "huggingface";
+  provider: EmbeddingProviderId;
   /** null until an admin saves one; Papers then uses default_model. */
   model: string | null;
+  base_url: string | null;
+  default_provider: EmbeddingProviderId;
   default_model: string;
-  suggested_models: string[];
   version: number;
   dimensions: number;
-  /** Whether the platform's Hugging Face key (an integration key, shared with research runs) is saved. */
-  token_configured: boolean;
-  token_updated_at: string | null;
+  providers: EmbeddingProvider[];
+}
+
+export interface EmbeddingChoice {
+  provider: EmbeddingProviderId;
+  model: string;
+  base_url?: string;
+  api_key?: string;
 }
 
 export interface EmbeddingTestResult {
@@ -226,24 +248,36 @@ export interface EmbeddingTestResult {
   model: string;
 }
 
+/** Drops empty optional fields so the server keeps its saved values. */
+function embeddingBody(choice: EmbeddingChoice) {
+  return {
+    provider: choice.provider,
+    model: choice.model,
+    ...(choice.base_url ? { base_url: choice.base_url } : {}),
+    ...(choice.api_key ? { api_key: choice.api_key } : {}),
+  };
+}
+
 export const fetchAdmin = {
   getEmbedding: async (signal?: AbortSignal) =>
     (await apiService.get<ApiResult<EmbeddingSettings>>("/admin/embedding", undefined, { signal })).data.data,
-  testEmbedding: async (model: string | null, apiKey?: string) =>
+  testEmbedding: async (choice: EmbeddingChoice) =>
     (
-      await apiService.post<ApiResult<EmbeddingTestResult>>(
-        "/admin/embedding/test",
-        { model, ...(apiKey ? { api_key: apiKey } : {}) },
-        { timeout: 65000 },
-      )
+      await apiService.post<ApiResult<EmbeddingTestResult>>("/admin/embedding/test", embeddingBody(choice), {
+        timeout: 65000,
+      })
     ).data.data,
-  saveEmbedding: async (model: string, version: number, apiKey?: string) =>
+  saveEmbedding: async (choice: EmbeddingChoice, version: number) =>
     (
-      await apiService.put<ApiResult<{ latency_ms: number; version: number; model: string; reindexing: number }>>(
-        "/admin/embedding",
-        { model, version, ...(apiKey ? { api_key: apiKey } : {}) },
-        { timeout: 65000 },
-      )
+      await apiService.put<
+        ApiResult<{
+          latency_ms: number;
+          version: number;
+          provider: EmbeddingProviderId;
+          model: string;
+          reindexing: number;
+        }>
+      >("/admin/embedding", { ...embeddingBody(choice), version }, { timeout: 65000 })
     ).data.data,
   createUser: async (data: CreateUserRequest): Promise<ApiResult<UserCreated>> => {
     const response = await apiService.post<ApiResult<UserCreated>>("/users", data);

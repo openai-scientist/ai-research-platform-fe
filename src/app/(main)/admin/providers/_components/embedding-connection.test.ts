@@ -1,77 +1,106 @@
 import { describe, expect, it, vi } from "vitest";
 
 import apiService from "@/lib/api/core";
-import { type EmbeddingSettings, fetchAdmin } from "@/lib/api/services/fetch-admin";
+import { type EmbeddingProvider, type EmbeddingSettings, fetchAdmin } from "@/lib/api/services/fetch-admin";
 
-import { canSaveEmbedding, currentModel, isModelId, modelOptions } from "./embedding-connection";
+import {
+  canSaveEmbedding,
+  canTestEmbedding,
+  choiceOf,
+  currentModel,
+  draftOf,
+  isModelId,
+  switchProvider,
+} from "./embedding-connection";
 
 vi.mock("@/lib/api/core", () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+
+function provider(id: EmbeddingProvider["id"], extra: Partial<EmbeddingProvider> = {}): EmbeddingProvider {
+  return {
+    id,
+    label: id,
+    models: [],
+    needs_key: true,
+    needs_base_url: false,
+    key_link: null,
+    shared_key: false,
+    key_configured: false,
+    key_updated_at: null,
+    ...extra,
+  };
+}
 
 const settings: EmbeddingSettings = {
   provider: "huggingface",
   model: null,
+  base_url: null,
+  default_provider: "huggingface",
   default_model: "BAAI/bge-small-en-v1.5",
-  suggested_models: ["BAAI/bge-small-en-v1.5", "sentence-transformers/all-MiniLM-L6-v2"],
-  dimensions: 384,
   version: 7,
-  token_configured: false,
-  token_updated_at: null,
+  dimensions: 384,
+  providers: [
+    provider("huggingface", { models: ["BAAI/bge-small-en-v1.5"], shared_key: true }),
+    provider("openai", { models: ["text-embedding-3-small", "text-embedding-3-large"], key_configured: true }),
+    provider("openai_compatible", { needs_key: false, needs_base_url: true }),
+  ],
 };
 
-describe("Document embeddings on Hugging Face", () => {
-  it("accepts Hugging Face model ids only", () => {
+describe("Document embeddings on several providers", () => {
+  it("accepts provider model ids", () => {
     expect(isModelId("BAAI/bge-small-en-v1.5")).toBe(true);
-    expect(isModelId(" intfloat/multilingual-e5-small ")).toBe(true);
-    expect(isModelId("bge-small")).toBe(false);
-    expect(isModelId("a/b/c")).toBe(false);
+    expect(isModelId("text-embedding-3-small")).toBe(true);
+    expect(isModelId("nomic-embed-text:latest")).toBe(true);
+    expect(isModelId("has space")).toBe(false);
   });
-  it("uses the default model until one is saved", () => {
+  it("opens on the saved choice and the default model until one is saved", () => {
     expect(currentModel(settings)).toBe("BAAI/bge-small-en-v1.5");
-    expect(currentModel({ ...settings, model: "org/m" })).toBe("org/m");
-    // An older server without the model fields must not leave the draft input undefined.
-    expect(currentModel({ ...settings, default_model: undefined as unknown as string })).toBe("");
+    expect(draftOf(settings)).toEqual({
+      provider: "huggingface",
+      model: "BAAI/bge-small-en-v1.5",
+      baseUrl: "",
+      key: "",
+    });
   });
-  it("offers the suggested models, with a saved model that is not one of them first", () => {
-    expect(modelOptions(settings)).toEqual(settings.suggested_models);
-    expect(modelOptions({ ...settings, model: "org/custom" })).toEqual(["org/custom", ...settings.suggested_models]);
-    expect(modelOptions({ ...settings, suggested_models: undefined as unknown as string[] })).toEqual([
-      "BAAI/bge-small-en-v1.5",
-    ]);
+  it("switches to another provider's first model, and back to the saved choice", () => {
+    expect(switchProvider(settings, "openai")).toEqual({
+      provider: "openai",
+      model: "text-embedding-3-small",
+      baseUrl: "",
+      key: "",
+    });
+    expect(switchProvider(settings, "openai_compatible").model).toBe("");
+    expect(switchProvider(settings, "huggingface")).toEqual(draftOf(settings));
   });
-  it("saves only with a key and a change", () => {
-    expect(canSaveEmbedding(settings, "BAAI/bge-small-en-v1.5", "")).toBe(false);
-    expect(canSaveEmbedding(settings, "BAAI/bge-small-en-v1.5", "hf_x")).toBe(true);
-    const saved = { ...settings, model: "org/m", token_configured: true };
-    expect(canSaveEmbedding(saved, "org/m", "")).toBe(false);
-    expect(canSaveEmbedding(saved, "org/m", "hf_new")).toBe(true);
-    expect(canSaveEmbedding(saved, "org/other", "")).toBe(true);
-    expect(canSaveEmbedding(saved, "not-a-model", "")).toBe(false);
+  it("tests and saves only with what the provider needs", () => {
+    const hf = draftOf(settings);
+    expect(canTestEmbedding(settings, hf)).toBe(false); // no Hugging Face key yet
+    expect(canSaveEmbedding(settings, { ...hf, key: "hf_x" })).toBe(true);
+    const openai = switchProvider(settings, "openai");
+    expect(canSaveEmbedding(settings, openai)).toBe(true); // its key is saved
+    const custom = { ...switchProvider(settings, "openai_compatible"), model: "nomic-embed-text" };
+    expect(canTestEmbedding(settings, custom)).toBe(false); // no base URL
+    expect(canSaveEmbedding(settings, { ...custom, baseUrl: "http://ollama:11434/v1" })).toBe(true);
+    const saved = { ...settings, provider: "openai" as const, model: "text-embedding-3-small" };
+    expect(canSaveEmbedding(saved, draftOf(saved))).toBe(false); // nothing changed
   });
-  it("tests without saving and saves the model and key against the loaded revision", async () => {
-    vi.mocked(apiService.get).mockResolvedValue({ data: { data: settings } } as Awaited<
-      ReturnType<typeof apiService.get>
-    >);
-    vi.mocked(apiService.post).mockResolvedValue({ data: { data: { latency_ms: 42, model: "org/m" } } } as Awaited<
+  it("sends only the fields that are set", async () => {
+    vi.mocked(apiService.post).mockResolvedValue({ data: { data: { latency_ms: 4, model: "m" } } } as Awaited<
       ReturnType<typeof apiService.post>
     >);
     vi.mocked(apiService.put).mockResolvedValue({
-      data: { data: { latency_ms: 5, version: 8, model: "org/m", reindexing: 3 } },
+      data: { data: { latency_ms: 5, version: 8, provider: "openai", model: "m", reindexing: 3 } },
     } as Awaited<ReturnType<typeof apiService.put>>);
-    const loaded = await fetchAdmin.getEmbedding();
-    expect(loaded).toEqual(settings);
-    expect(await fetchAdmin.testEmbedding("org/m")).toEqual({ latency_ms: 42, model: "org/m" });
-    expect(apiService.post).toHaveBeenCalledWith("/admin/embedding/test", { model: "org/m" }, expect.anything());
-    expect(apiService.put).not.toHaveBeenCalled();
-    await fetchAdmin.testEmbedding("org/m", "hf_key");
-    expect(apiService.post).toHaveBeenLastCalledWith(
+    await fetchAdmin.testEmbedding(choiceOf(switchProvider(settings, "openai")));
+    expect(apiService.post).toHaveBeenCalledWith(
       "/admin/embedding/test",
-      { model: "org/m", api_key: "hf_key" },
+      { provider: "openai", model: "text-embedding-3-small" },
       expect.anything(),
     );
-    expect((await fetchAdmin.saveEmbedding("org/m", loaded.version, "hf_key")).reindexing).toBe(3);
+    const custom = { provider: "openai_compatible" as const, model: " m ", baseUrl: "http://x/v1", key: " k " };
+    expect((await fetchAdmin.saveEmbedding(choiceOf(custom), 7)).reindexing).toBe(3);
     expect(apiService.put).toHaveBeenCalledWith(
       "/admin/embedding",
-      { model: "org/m", version: 7, api_key: "hf_key" },
+      { provider: "openai_compatible", model: "m", base_url: "http://x/v1", api_key: "k", version: 7 },
       expect.anything(),
     );
   });

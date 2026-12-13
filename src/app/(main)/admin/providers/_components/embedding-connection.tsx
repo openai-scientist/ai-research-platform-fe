@@ -11,22 +11,21 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { adminKeys } from "@/lib/api/query-keys";
-import { type EmbeddingSettings, type EmbeddingTestResult, fetchAdmin } from "@/lib/api/services/fetch-admin";
+import {
+  type EmbeddingChoice,
+  type EmbeddingProvider,
+  type EmbeddingProviderId,
+  type EmbeddingSettings,
+  type EmbeddingTestResult,
+  fetchAdmin,
+} from "@/lib/api/services/fetch-admin";
 
 import { ConnectionCard, StatusChip } from "./connection-card";
 
-/** A Hugging Face model id: "organisation/name". */
-const MODEL_ID = /^[A-Za-z0-9][\w.-]{0,95}\/[\w.-]{1,96}$/;
-
-export function isModelId(value: string) {
-  return MODEL_ID.test(value.trim());
-}
-
-/** The model documents are embedded with now: the saved one, else the default Papers uses. */
-export function currentModel(settings: EmbeddingSettings): string {
-  // An older server may omit both; the draft input must stay a string.
-  return settings.model ?? settings.default_model ?? "";
-}
+/** A model id: Hugging Face's "organisation/name", or a provider's own name. */
+const MODEL_ID = /^[A-Za-z0-9][\w.:/-]{0,127}$/;
+/** The select's value for a model typed by hand. */
+const OTHER_MODEL = "__other__";
 
 /** What each suggested model suits, shown beside its id. */
 const MODEL_NOTES: Record<string, string> = {
@@ -34,21 +33,77 @@ const MODEL_NOTES: Record<string, string> = {
   "sentence-transformers/all-MiniLM-L6-v2": "English, fastest",
   "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2": "Multilingual, Vietnamese too",
   "intfloat/multilingual-e5-small": "Multilingual, Vietnamese too",
+  "text-embedding-3-small": "Multilingual, low cost",
+  "text-embedding-3-large": "Multilingual, most accurate",
+  "gemini-embedding-001": "Multilingual",
+  "jina-embeddings-v3": "Multilingual",
 };
 
-/** The models the select offers: the server's suggestions, with the saved model first when it is another one. */
-export function modelOptions(settings: EmbeddingSettings): string[] {
-  const suggested = settings.suggested_models ?? [];
-  const saved = settings.model ?? settings.default_model;
-  return saved && !suggested.includes(saved) ? [saved, ...suggested] : [...suggested];
+export interface EmbeddingDraft {
+  provider: EmbeddingProviderId;
+  model: string;
+  baseUrl: string;
+  key: string;
 }
 
-/** Whether the draft can be saved: a model id, a key (saved or new), and something changed. */
-export function canSaveEmbedding(settings: EmbeddingSettings, model: string, key: string) {
-  const trimmed = model.trim();
-  if (!isModelId(trimmed) || !(settings.token_configured || key.trim())) return false;
-  return trimmed !== settings.model || Boolean(key.trim());
+export function isModelId(value: string) {
+  return MODEL_ID.test(value.trim());
 }
+
+export function providerOf(settings: EmbeddingSettings, id: EmbeddingProviderId): EmbeddingProvider | undefined {
+  return (settings.providers ?? []).find((provider) => provider.id === id);
+}
+
+/** The model documents are embedded with now: the saved one, else the default Papers uses. */
+export function currentModel(settings: EmbeddingSettings): string {
+  return settings.model ?? settings.default_model ?? "";
+}
+
+/** The draft the dialog opens with: the saved choice. */
+export function draftOf(settings: EmbeddingSettings): EmbeddingDraft {
+  return {
+    provider: settings.provider ?? settings.default_provider ?? "huggingface",
+    model: currentModel(settings),
+    baseUrl: settings.base_url ?? "",
+    key: "",
+  };
+}
+
+/** The draft for another provider: its first suggested model, or none to type. */
+export function switchProvider(settings: EmbeddingSettings, id: EmbeddingProviderId): EmbeddingDraft {
+  if (id === settings.provider) return draftOf(settings);
+  return { provider: id, model: providerOf(settings, id)?.models[0] ?? "", baseUrl: "", key: "" };
+}
+
+/** Whether the draft has what its provider needs to be tested. */
+export function canTestEmbedding(settings: EmbeddingSettings, draft: EmbeddingDraft) {
+  const provider = providerOf(settings, draft.provider);
+  if (!provider || !isModelId(draft.model)) return false;
+  if (provider.needs_base_url && !/^https?:\/\/\S+$/.test(draft.baseUrl.trim())) return false;
+  return !provider.needs_key || provider.key_configured || Boolean(draft.key.trim());
+}
+
+/** Whether the draft can be saved: testable, and something changed. */
+export function canSaveEmbedding(settings: EmbeddingSettings, draft: EmbeddingDraft) {
+  if (!canTestEmbedding(settings, draft)) return false;
+  return (
+    draft.provider !== settings.provider ||
+    draft.model.trim() !== settings.model ||
+    (draft.baseUrl.trim() || null) !== (settings.base_url ?? null) ||
+    Boolean(draft.key.trim())
+  );
+}
+
+export function choiceOf(draft: EmbeddingDraft): EmbeddingChoice {
+  return {
+    provider: draft.provider,
+    model: draft.model.trim(),
+    base_url: draft.baseUrl.trim() || undefined,
+    api_key: draft.key.trim() || undefined,
+  };
+}
+
+type ActionResult = EmbeddingTestResult & { version: number; provider: EmbeddingProviderId };
 
 export function useEmbeddingConnection() {
   const queryClient = useQueryClient();
@@ -59,29 +114,33 @@ export function useEmbeddingConnection() {
   });
   const action = useMutation({
     mutationFn: async ({
-      model,
-      key,
+      choice,
       version,
       save,
     }: {
-      model: string;
-      key?: string;
+      choice: EmbeddingChoice;
       version: number;
       save: boolean;
-    }): Promise<EmbeddingTestResult & { version: number }> => {
+    }): Promise<ActionResult> => {
       if (save) {
-        const result = await fetchAdmin.saveEmbedding(model, version, key);
+        const result = await fetchAdmin.saveEmbedding(choice, version);
         await query.refetch();
-        // The key is the platform's Hugging Face integration key: its card shows the new one.
-        if (key) await queryClient.invalidateQueries({ queryKey: adminKeys.integrations() });
+        // A Hugging Face key is the platform's integration key: its card shows the new one.
+        if (choice.api_key && choice.provider === "huggingface")
+          await queryClient.invalidateQueries({ queryKey: adminKeys.integrations() });
         toast.success(
           result.reindexing > 0
             ? `Embedding model saved. Reindexing ${result.reindexing} document${result.reindexing === 1 ? "" : "s"}.`
             : "Embedding model saved.",
         );
-        return { latency_ms: result.latency_ms, model: result.model, version: result.version };
+        return {
+          latency_ms: result.latency_ms,
+          model: result.model,
+          version: result.version,
+          provider: choice.provider,
+        };
       }
-      return { ...(await fetchAdmin.testEmbedding(model, key)), version };
+      return { ...(await fetchAdmin.testEmbedding(choice)), version, provider: choice.provider };
     },
     onError: (error) => toast.error(error.message || "Embedding test failed."),
   });
@@ -91,7 +150,7 @@ export function useEmbeddingConnection() {
       return false;
     }
     try {
-      await action.mutateAsync({ model: currentModel(query.data), version: query.data.version, save: false });
+      await action.mutateAsync({ choice: choiceOf(draftOf(query.data)), version: query.data.version, save: false });
       return true;
     } catch {
       return false;
@@ -101,21 +160,131 @@ export function useEmbeddingConnection() {
 }
 
 function cardStatus(settings: EmbeddingSettings, verified: boolean) {
-  if (!settings.token_configured) return { tone: "warn" as const, label: "Key required" };
-  if (verified) return { tone: "ok" as const, label: "Hugging Face · Tested" };
-  return { tone: "muted" as const, label: "Hugging Face" };
+  const provider = providerOf(settings, settings.provider);
+  const label = provider?.label ?? settings.provider;
+  if (provider?.needs_key && !provider.key_configured)
+    return { tone: "warn" as const, label: `${label} · Key required` };
+  if (verified) return { tone: "ok" as const, label: `${label} · Tested` };
+  return { tone: "muted" as const, label };
 }
 
-function statusText(
-  busy: boolean,
-  error: Error | null,
-  result: (EmbeddingTestResult & { version: number }) | undefined,
-  model: string,
-) {
-  if (busy) return "Testing on Hugging Face…";
+function statusText(busy: boolean, error: Error | null, result: ActionResult | undefined, draft: EmbeddingDraft) {
+  if (busy) return "Testing the connection…";
   if (error) return error.message;
-  if (result && result.model === model.trim()) return `Test passed · ${result.latency_ms} ms`;
+  if (result && result.provider === draft.provider && result.model === draft.model.trim())
+    return `Test passed · ${result.latency_ms} ms`;
   return "The model and key are tested before saving.";
+}
+
+function ModelField({
+  provider,
+  draft,
+  dimensions,
+  onChange,
+}: {
+  readonly provider: EmbeddingProvider;
+  readonly draft: EmbeddingDraft;
+  readonly dimensions: number;
+  readonly onChange: (model: string) => void;
+}) {
+  const [typing, setTyping] = useState(
+    provider.models.length > 0 && draft.model !== "" && !provider.models.includes(draft.model),
+  );
+  const showInput = provider.models.length === 0 || typing;
+  const fixedSize = provider.id === "huggingface" || provider.id === "openai_compatible";
+  return (
+    <div className="space-y-2">
+      <label htmlFor="embedding-model" className="block font-medium text-sm">
+        Model
+      </label>
+      {provider.models.length > 0 && (
+        <Select
+          value={typing ? OTHER_MODEL : draft.model || undefined}
+          onValueChange={(value) => {
+            setTyping(value === OTHER_MODEL);
+            onChange(value === OTHER_MODEL ? "" : value);
+          }}
+        >
+          <SelectTrigger id="embedding-model" className="w-full">
+            <SelectValue placeholder="Choose a model" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {provider.models.map((item) => (
+                <SelectItem key={item} value={item}>
+                  <span className="font-mono text-xs">{item}</span>
+                  {MODEL_NOTES[item] && <span className="text-muted-foreground text-xs"> · {MODEL_NOTES[item]}</span>}
+                </SelectItem>
+              ))}
+              <SelectItem value={OTHER_MODEL}>Another model…</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      )}
+      {showInput && (
+        <Input
+          id={provider.models.length > 0 ? "embedding-model-other" : "embedding-model"}
+          aria-label="Model id"
+          autoComplete="off"
+          spellCheck={false}
+          className="font-mono"
+          placeholder={provider.id === "huggingface" ? "organisation/model" : "model name"}
+          value={draft.model}
+          aria-invalid={draft.model.trim() !== "" && !isModelId(draft.model)}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      )}
+      <p className="text-muted-foreground text-xs">
+        {fixedSize
+          ? `The model must give ${dimensions} dimensions; the test checks it.`
+          : `${provider.label} is asked for ${dimensions}-dimension vectors.`}
+      </p>
+    </div>
+  );
+}
+
+function KeyField({
+  provider,
+  value,
+  onChange,
+}: {
+  readonly provider: EmbeddingProvider;
+  readonly value: string;
+  readonly onChange: (key: string) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <label htmlFor="embedding-key" className="block font-medium text-sm">
+        {provider.label} key
+        {!provider.needs_key && <span className="font-normal text-muted-foreground"> · optional</span>}
+        {provider.key_configured && provider.key_updated_at && (
+          <span className="font-normal text-muted-foreground">
+            {" "}
+            · saved {new Date(provider.key_updated_at).toLocaleDateString()}
+          </span>
+        )}
+      </label>
+      <Input
+        id="embedding-key"
+        type="password"
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={provider.key_configured ? "Leave empty to keep the saved key" : "Paste a key"}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {(provider.shared_key || provider.key_link) && (
+        <p className="text-muted-foreground text-xs">
+          {provider.shared_key && "The platform's Hugging Face integration key; research runs use it too. "}
+          {provider.key_link && (
+            <a className="underline underline-offset-2" href={provider.key_link} target="_blank" rel="noreferrer">
+              Get a key
+            </a>
+          )}
+        </p>
+      )}
+    </div>
+  );
 }
 
 export function EmbeddingConnection({
@@ -126,34 +295,38 @@ export function EmbeddingConnection({
   const { query, action, busy } = connection;
   const [open, setOpen] = useState(false);
   const [version, setVersion] = useState<number>();
-  const [model, setModel] = useState("");
-  const [key, setKey] = useState("");
+  const [draft, setDraft] = useState<EmbeddingDraft>();
   const settings = query.isError ? undefined : query.data;
   const verified = Boolean(
-    settings && action.data && action.data.version === settings.version && action.data.model === currentModel(settings),
+    settings &&
+      action.data &&
+      action.data.version === settings.version &&
+      action.data.provider === settings.provider &&
+      action.data.model === currentModel(settings),
   );
   const status = settings ? cardStatus(settings, verified) : undefined;
+  const provider = settings && draft ? providerOf(settings, draft.provider) : undefined;
   const fresh = settings !== undefined && version === settings.version;
-  // A first save also reindexes what the earlier local or Gemini embedding indexed.
-  const changed = settings !== undefined && model.trim() !== settings.model;
-  const run = (save: boolean) =>
-    settings &&
+  // A first save also reindexes what the earlier local embedding indexed.
+  const changed =
+    settings !== undefined &&
+    draft !== undefined &&
+    (draft.provider !== settings.provider || draft.model.trim() !== settings.model);
+  const update = (next: EmbeddingDraft) => {
+    action.reset();
+    setDraft(next);
+  };
+  const run = (save: boolean) => {
+    if (!settings || !draft) return;
     action.mutate(
-      { model: model.trim(), key: key.trim() || undefined, version: settings.version, save },
-      {
-        onSuccess: () => {
-          if (save) {
-            setKey("");
-            setOpen(false);
-          }
-        },
-      },
+      { choice: choiceOf(draft), version: settings.version, save },
+      { onSuccess: () => save && setOpen(false) },
     );
+  };
   const reset = (next: EmbeddingSettings | undefined) => {
     action.reset();
     setVersion(next?.version);
-    setModel(next ? currentModel(next) : "");
-    setKey("");
+    setDraft(next ? draftOf(next) : undefined);
   };
   return (
     <>
@@ -193,82 +366,68 @@ export function EmbeddingConnection({
           <DialogHeader>
             <DialogTitle>Embedding model</DialogTitle>
             <DialogDescription>
-              Documents and search questions are embedded on Hugging Face. Changing the model reindexes the documents
-              indexed with another one.
+              Documents and search questions are embedded on the provider chosen here. Changing it reindexes the
+              documents indexed with another one.
             </DialogDescription>
           </DialogHeader>
-          {settings && fresh ? (
+          {settings && draft && provider && fresh ? (
             <form
               className="space-y-4"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (canSaveEmbedding(settings, model, key)) run(true);
+                if (canSaveEmbedding(settings, draft)) run(true);
               }}
             >
-              <fieldset disabled={busy} className="space-y-2">
-                <label htmlFor="embedding-model" className="block font-medium text-sm">
-                  Hugging Face model
-                </label>
-                <Select
-                  value={model || undefined}
-                  onValueChange={(value) => {
-                    action.reset();
-                    setModel(value);
-                  }}
-                >
-                  <SelectTrigger id="embedding-model" className="w-full">
-                    <SelectValue placeholder="Choose a model" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {modelOptions(settings).map((item) => (
-                        <SelectItem key={item} value={item}>
-                          <span className="font-mono text-xs">{item}</span>
-                          {MODEL_NOTES[item] && (
-                            <span className="text-muted-foreground text-xs"> · {MODEL_NOTES[item]}</span>
-                          )}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <p className="text-muted-foreground text-xs">
-                  Feature-extraction models on Hugging Face that give {settings.dimensions} dimensions.
-                </p>
-              </fieldset>
-              <fieldset disabled={busy} className="space-y-2">
-                <label htmlFor="embedding-key" className="block font-medium text-sm">
-                  Hugging Face key
-                  {settings.token_configured && settings.token_updated_at && (
-                    <span className="font-normal text-muted-foreground">
-                      {" "}
-                      · saved {new Date(settings.token_updated_at).toLocaleDateString()}
-                    </span>
-                  )}
-                </label>
-                <Input
-                  id="embedding-key"
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={settings.token_configured ? "Leave empty to keep the saved key" : "hf_…"}
-                  value={key}
-                  onChange={(event) => {
-                    action.reset();
-                    setKey(event.target.value);
-                  }}
-                />
-                <p className="text-muted-foreground text-xs">
-                  The platform's Hugging Face integration key; research runs use it too.{" "}
-                  <a
-                    className="underline underline-offset-2"
-                    href="https://huggingface.co/settings/tokens"
-                    target="_blank"
-                    rel="noreferrer"
+              <fieldset disabled={busy} className="space-y-4">
+                <div className="space-y-2">
+                  <label htmlFor="embedding-provider" className="block font-medium text-sm">
+                    Provider
+                  </label>
+                  <Select
+                    value={draft.provider}
+                    onValueChange={(value) => update(switchProvider(settings, value as EmbeddingProviderId))}
                   >
-                    Create access token
-                  </a>
-                </p>
+                    <SelectTrigger id="embedding-provider" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {settings.providers.map((item) => (
+                          <SelectItem key={item.id} value={item.id}>
+                            {item.label}
+                            {item.key_configured && <span className="text-muted-foreground text-xs"> · key saved</span>}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <ModelField
+                  key={draft.provider}
+                  provider={provider}
+                  draft={draft}
+                  dimensions={settings.dimensions}
+                  onChange={(model) => update({ ...draft, model })}
+                />
+                {provider.needs_base_url && (
+                  <div className="space-y-2">
+                    <label htmlFor="embedding-base-url" className="block font-medium text-sm">
+                      Base URL
+                    </label>
+                    <Input
+                      id="embedding-base-url"
+                      type="url"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="font-mono"
+                      placeholder="http://ollama:11434/v1"
+                      value={draft.baseUrl}
+                      onChange={(event) => update({ ...draft, baseUrl: event.target.value })}
+                    />
+                    <p className="text-muted-foreground text-xs">An endpoint that serves the OpenAI /embeddings API.</p>
+                  </div>
+                )}
+                <KeyField provider={provider} value={draft.key} onChange={(key) => update({ ...draft, key })} />
               </fieldset>
               {changed && (
                 <p className="rounded-lg bg-muted px-3 py-2 text-xs">
@@ -276,18 +435,18 @@ export function EmbeddingConnection({
                 </p>
               )}
               <div role="status" className="text-muted-foreground text-sm">
-                {statusText(busy, action.error, action.data, model)}
+                {statusText(busy, action.error, action.data, draft)}
               </div>
               <div className="flex justify-end gap-2">
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={busy || !isModelId(model) || !(settings.token_configured || key.trim())}
+                  disabled={busy || !canTestEmbedding(settings, draft)}
                   onClick={() => run(false)}
                 >
                   Test
                 </Button>
-                <Button type="submit" disabled={busy || !canSaveEmbedding(settings, model, key)}>
+                <Button type="submit" disabled={busy || !canSaveEmbedding(settings, draft)}>
                   Test and save
                 </Button>
               </div>
