@@ -48,6 +48,7 @@ import { fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { DocumentClassificationType, ProjectFileItem } from "@/lib/api/services/fetch-project-files";
+import { displayFilename } from "@/lib/display-filename";
 
 import { PackageBadge, ResourceRoleBadge } from "../../_components/dataset-package-badge";
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
@@ -1287,8 +1288,8 @@ function PaperCheckboxRow({
   onReindexPaper?: (paper: PaperIndexItem) => Promise<void> | void;
   onRemovePaperFromIndex?: (paper: PaperIndexItem) => Promise<void> | void;
 }) {
-  const title =
-    paper.title?.trim() || paper.profile_preview?.title?.trim() || paper.filename?.trim() || "Untitled document";
+  // The content-based name (display_name) when the paper has one; the original file name stays below it.
+  const title = getPaperDisplayTitle(paper);
   const filename = paper.filename?.trim();
   const meta = getPaperStatusMeta(paper);
   const checkboxDisabled = !canAsk || busy || (!isChecked && !meta.checkable);
@@ -1347,7 +1348,7 @@ function PaperCheckboxRow({
             >
               {title}
             </span>
-            {filename && filename !== title && (
+            {filename && filename !== title && displayFilename(filename) !== title && (
               <span className="truncate text-[11px] text-muted-foreground" title={filename}>
                 {filename}
               </span>
