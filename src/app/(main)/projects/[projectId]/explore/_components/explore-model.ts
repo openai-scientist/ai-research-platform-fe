@@ -57,8 +57,8 @@ export interface PendingExploreStep {
   progress?: readonly ExploreReportProgressItem[];
   /** True once `start` or `progress` has been received from `/ask/stream`. */
   streaming?: boolean;
-  /** The answer so far, as the model writes it (document answers over the ask stream). */
-  draft?: string;
+  /** True once the model began writing the answer over the ask stream (its text is in the draft stream). */
+  drafting?: boolean;
 }
 
 export interface ExploreLoadConfirmation {

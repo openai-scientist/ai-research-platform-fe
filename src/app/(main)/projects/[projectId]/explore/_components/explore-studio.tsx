@@ -120,6 +120,7 @@ import {
 import { type ExploreAskFailure, ExploreChat, type ExploreStoppedTurn } from "./explore-chat";
 import { ExploreComposer } from "./explore-composer";
 import { ExploreDetailPanel } from "./explore-detail-panel";
+import { createDraftStream, type DraftStream } from "./explore-draft-stream";
 import { type EntryChatTurn, ExploreEntryView } from "./explore-entry-view";
 import {
   classifyExplainTriggerError,
@@ -680,6 +681,9 @@ export function ExploreStudio({
   const [askStreamAvailable, setAskStreamAvailable] = useState(true);
   /** The step just answered in this tab: its answer is typed out once. */
   const [revealStepId, setRevealStepId] = useState<string | null>(null);
+  /** The answer the running ask is writing, outside React state so its pieces do not re-render the chat. */
+  const draftStreamRef = useRef<DraftStream | null>(null);
+  draftStreamRef.current ??= createDraftStream();
   const [reportAvailable, setReportAvailable] = useState(true);
   const [insightAvailable, setInsightAvailable] = useState(true);
   const [explainAvailable, setExplainAvailable] = useState(true);
@@ -2459,6 +2463,7 @@ export function ExploreStudio({
       };
       let step: ExploreStep;
       let sawDraft = false;
+      draftStreamRef.current?.reset();
       if (askStreamAvailable) {
         let sawStreamEvent = false;
         if (activeAskRef.current) activeAskRef.current.streaming = true;
@@ -2492,11 +2497,13 @@ export function ExploreStudio({
             },
             onDraft: (text) => {
               sawStreamEvent = true;
-              sawDraft = true;
               if (!isCurrentRun()) return;
+              draftStreamRef.current?.append(text);
+              if (sawDraft) return;
+              sawDraft = true;
               setPending((current) =>
                 current && current.startedAtMs === startedAtMs
-                  ? { ...current, streaming: true, draft: (current.draft ?? "") + text }
+                  ? { ...current, streaming: true, drafting: true }
                   : current,
               );
             },
@@ -3996,6 +4003,7 @@ export function ExploreStudio({
           ) : (
             <ExploreChat
               revealStepId={revealStepId}
+              draftStream={draftStreamRef.current}
               projectId={projectId}
               userId={userId}
               steps={sessionSteps}

@@ -42,6 +42,7 @@ import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studi
 import { planChart } from "./ask-chart-spec";
 import { ChartThumb } from "./chart-thumb";
 import { DetailedExplanationBlock } from "./explore-detailed-explanation";
+import type { DraftStream } from "./explore-draft-stream";
 import { formatResultCell, inferColumnPercentMode, parseExplanation } from "./explore-format";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
@@ -516,7 +517,8 @@ function PendingAnswerBlock({
   startedAtMs,
   mode = "answer",
   progress,
-  draft,
+  drafting = false,
+  draftStream = null,
   stopping = false,
 }: {
   startedAtMs: number;
@@ -524,7 +526,8 @@ function PendingAnswerBlock({
   scope?: ExploreAskScope;
   progress?: readonly ExploreReportProgressItem[];
   paperCount?: number;
-  draft?: string;
+  drafting?: boolean;
+  draftStream?: DraftStream | null;
   stopping?: boolean;
 }) {
   const progressItems = progress ?? [];
@@ -542,7 +545,7 @@ function PendingAnswerBlock({
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <ExploreLiveActivity startedAtMs={startedAtMs} items={progressItems} stopping={stopping} />
-      {draft && <ExploreDraftAnswer text={draft} writing={!stopping} />}
+      {drafting && draftStream && <ExploreDraftAnswer stream={draftStream} writing={!stopping} />}
     </div>
   );
 }
@@ -913,6 +916,7 @@ function MetricClarification({
 
 export function ExploreChat({
   revealStepId = null,
+  draftStream = null,
   steps,
   stepsLoading,
   openedStepId,
@@ -956,6 +960,8 @@ export function ExploreChat({
 }: {
   /** The step just answered in this tab, whose answer is typed out once. */
   revealStepId?: string | null;
+  /** The answer the running ask is writing, read only by the part that shows it. */
+  draftStream?: DraftStream | null;
   projectId?: string;
   userId?: string;
   steps: readonly ExploreStep[];
@@ -1130,7 +1136,7 @@ export function ExploreChat({
               const fresh =
                 revealStepId === step.id ||
                 (pending !== null &&
-                  !pending.draft &&
+                  !pending.drafting &&
                   step.question === pending.question &&
                   item === chain[chain.length - 1]);
               const isReportOpened = panelOpen && openedReportStepId === step.id;
@@ -1368,7 +1374,8 @@ export function ExploreChat({
                   scope={pending.scope}
                   progress={pending.progress}
                   paperCount={pending.paperCount}
-                  draft={pending.draft}
+                  drafting={pending.drafting}
+                  draftStream={draftStream}
                   stopping={pending.stopping}
                 />
               </div>

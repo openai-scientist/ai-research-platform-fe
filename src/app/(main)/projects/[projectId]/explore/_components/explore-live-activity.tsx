@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 
 import { cn } from "cn";
 import { FileText, Globe, Table2 } from "lucide-react";
@@ -12,6 +12,8 @@ import type { PluggableList } from "unified";
 
 import type { ExploreProgressSource, ExploreReportProgressItem } from "@/lib/api/services/fetch-explore";
 
+import { type DraftStream, markdownBlocks, useDraftText, useSmoothText } from "./explore-draft-stream";
+import { rehypeFadeWords } from "./explore-fade-words";
 import { latexDelimitersToMath } from "./explore-math";
 import { stripProgressLabelMarkdown } from "./explore-progress-timeline";
 import { closeOpenMarkdown } from "./explore-reveal";
@@ -22,6 +24,7 @@ const VISIBLE_SOURCES = 4;
 const DRAFT_REMARK_PLUGINS = [remarkGfm, [remarkMath, { singleDollarTextMath: false }]] satisfies PluggableList;
 const DRAFT_REHYPE_PLUGINS = [
   [rehypeKatex, { trust: false, strict: "ignore", throwOnError: false, maxExpand: 1000 }],
+  rehypeFadeWords,
 ] satisfies PluggableList;
 
 /**
@@ -184,17 +187,36 @@ export function ExploreLiveActivity({
   );
 }
 
-/** The answer as the model writes it, before its citations are checked and it is saved. */
-export function ExploreDraftAnswer({ text, writing }: { text: string; writing: boolean }) {
+/** One block of the answer; a finished block is not parsed or rendered again. */
+const DraftBlock = memo(function DraftBlock({ source }: { source: string }) {
+  return (
+    <ReactMarkdown skipHtml remarkPlugins={DRAFT_REMARK_PLUGINS} rehypePlugins={DRAFT_REHYPE_PLUGINS}>
+      {source}
+    </ReactMarkdown>
+  );
+});
+
+/** The answer `text` so far, each word fading in as it appears. */
+export function DraftAnswerText({ text, writing }: { text: string; writing: boolean }) {
+  const shown = useSmoothText(text, !writing);
+  const blocks = useMemo(() => markdownBlocks(draftMarkdown(shown)), [shown]);
+  if (!blocks.length) return null;
   return (
     <div
       className="explore-draft-answer min-w-0 text-foreground/95 text-sm leading-relaxed sm:text-[15px] [&_li]:min-w-0 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:min-w-0 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-5"
       data-draft-answer="true"
       data-writing={writing ? "true" : undefined}
     >
-      <ReactMarkdown skipHtml remarkPlugins={DRAFT_REMARK_PLUGINS} rehypePlugins={DRAFT_REHYPE_PLUGINS}>
-        {draftMarkdown(text)}
-      </ReactMarkdown>
+      {blocks.map((block, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: blocks only grow at the end
+        <DraftBlock key={index} source={block} />
+      ))}
     </div>
   );
+}
+
+/** The answer as the model writes it, before it is checked and saved. */
+export function ExploreDraftAnswer({ stream, writing }: { stream: DraftStream; writing: boolean }) {
+  const text = useDraftText(stream);
+  return text ? <DraftAnswerText text={text} writing={writing} /> : null;
 }

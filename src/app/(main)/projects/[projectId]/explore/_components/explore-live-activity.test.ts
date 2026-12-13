@@ -1,10 +1,13 @@
 import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
+import ReactMarkdown from "react-markdown";
 import { describe, expect, it } from "vitest";
 
 import type { ExploreReportProgressItem } from "@/lib/api/services/fetch-explore";
 
+import { createDraftStream, markdownBlocks, nextShown, wholeWords } from "./explore-draft-stream";
+import { rehypeFadeWords } from "./explore-fade-words";
 import {
   activitySources,
   draftMarkdown,
@@ -67,9 +70,41 @@ describe("Answer being written", () => {
     expect(draftMarkdown("chose sinusoids because they **")).toBe("chose sinusoids because they ");
     expect(draftMarkdown("set `")).toBe("set ");
   });
-  it("shows the text with a caret while writing", () => {
-    const html = renderToStaticMarkup(createElement(ExploreDraftAnswer, { text: "The base **model", writing: true }));
-    expect(html).toContain('data-writing="true"');
-    expect(html).toContain("<strong>model</strong>");
+  it("shows a word only once it is whole, at an even pace that catches up with bursts", () => {
+    expect(wholeWords("The base mod", 12, false)).toBe("The base ");
+    expect(wholeWords("The base model", 14, true)).toBe("The base model");
+    expect(wholeWords("Eight", 5, false)).toBe("");
+    expect(nextShown(0, 400, 16)).toBeGreaterThan(nextShown(0, 40, 16)); // a burst is caught up faster
+    expect(nextShown(10, 12, 1000)).toBe(12); // never past what has arrived
+    expect(nextShown(0, 1, 1)).toBe(1); // always moves
+  });
+  it("splits Markdown into blocks, never inside a fence or a formula", () => {
+    expect(markdownBlocks("Lead.\n\n- a\n- b\n\n$$\nx\n\ny\n$$")).toEqual(["Lead.", "- a\n- b", "$$\nx\n\ny\n$$"]);
+    expect(markdownBlocks("```\na\n\nb\n```")).toEqual(["```\na\n\nb\n```"]);
+  });
+  it("fades each word in, leaving code alone", () => {
+    const html = renderToStaticMarkup(
+      createElement(ReactMarkdown, { rehypePlugins: [rehypeFadeWords] }, "The **base** model `x y`"),
+    );
+    expect(html).toContain(
+      '<span class="explore-word">The</span> <strong><span class="explore-word">base</span></strong>',
+    );
+    expect(html).toContain("<code>x y</code>");
+  });
+  it("streams the answer outside React state to whoever listens", () => {
+    const stream = createDraftStream();
+    let heard = 0;
+    const stop = stream.subscribe(() => heard++);
+    stream.append("Eight ");
+    stream.append("heads.");
+    expect(stream.read()).toBe("Eight heads.");
+    stream.reset();
+    stop();
+    stream.append("x");
+    expect(heard).toBe(3);
+    const html = renderToStaticMarkup(
+      createElement(ExploreDraftAnswer, { stream: createDraftStream(), writing: true }),
+    );
+    expect(html).toBe(""); // nothing written yet
   });
 });
