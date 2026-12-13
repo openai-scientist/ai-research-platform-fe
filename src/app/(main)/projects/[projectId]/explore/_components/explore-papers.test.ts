@@ -129,6 +129,15 @@ describe("explore-papers scope inference and availability", () => {
     expect(getPaperDisplayTitle(makePaper({ display_name: "attention.pdf" }))).toBe("attention.pdf");
     expect(getPaperDisplayTitle(makePaper({ display_name: undefined }))).toBe("Attention Is All You Need");
   });
+  it("never shows the project file ID as a paper label", () => {
+    const stub = { display_name: undefined, title: null, profile_preview: undefined };
+    expect(getPaperDisplayTitle(makePaper({ ...stub, filename: "bert.pdf", project_file_id: "8a2051fe" }))).toBe(
+      "bert.pdf",
+    );
+    expect(getPaperDisplayTitle(makePaper({ ...stub, filename: null, project_file_id: "8a2051fe" }))).toBe(
+      "Untitled document",
+    );
+  });
   it("infers scope automatically for single source types and respects user selection when both are loaded", () => {
     // Only papers -> always papers, segmented control hidden
     expect(shouldShowScopeSelector({ hasDatasets: false, hasPapers: true })).toBe(false);

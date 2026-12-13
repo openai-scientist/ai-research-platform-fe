@@ -429,7 +429,8 @@ export function ExploreStudio({
             id: fileId,
             project_id: projectId,
             project_file_id: fileId,
-            filename: null,
+            // Not in the papers list: keep the uploaded name so chips never fall back to the file ID.
+            filename: projectDocuments.find((file) => file.id === fileId)?.filename ?? null,
             title: null,
             doi: null,
             sha256: null,
@@ -444,7 +445,7 @@ export function ExploreStudio({
             updated_at: null,
           },
       ),
-    [activePaperFileIds, papersByFileId, projectId],
+    [activePaperFileIds, papersByFileId, projectDocuments, projectId],
   );
   const readySelectedPaperCount = useMemo(
     () => loadedPapers.filter((paper) => isPaperSelectable(paper)).length,
