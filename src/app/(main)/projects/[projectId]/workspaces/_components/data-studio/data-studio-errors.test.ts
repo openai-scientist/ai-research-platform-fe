@@ -230,6 +230,10 @@ describe("Data studio UI rendering", () => {
   it("renders agent-only StudioComposer without Explore target switch", () => {
     const blockedHtml = renderToStaticMarkup(
       createElement(StudioComposer, {
+        context: "Dataset",
+        canWrite: true,
+        mode: "guide",
+        setMode: () => undefined,
         running: false,
         reason: { text: "You have read-only access.", tone: "muted" },
         error: null,
@@ -250,6 +254,10 @@ describe("Data studio UI rendering", () => {
     );
     const errorHtml = renderToStaticMarkup(
       createElement(StudioComposer, {
+        context: "Dataset",
+        canWrite: true,
+        mode: "guide",
+        setMode: () => undefined,
         running: false,
         reason: null,
         error: err,

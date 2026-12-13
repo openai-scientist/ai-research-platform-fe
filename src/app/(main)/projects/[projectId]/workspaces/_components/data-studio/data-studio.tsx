@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowDown } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   dataHandoffKey,
@@ -22,14 +24,18 @@ import {
 } from "@/hooks/use-data-studio";
 import { invalidateDswWorkspace, useDswHandoffQuery, useDswProgressQuery } from "@/hooks/use-dsw-workflow";
 import { useWorkspaceAgent } from "@/hooks/use-workspace-agent";
+import { useCreateWorkspaceMutation } from "@/hooks/use-workspaces-query";
+import { dswAgentChat } from "@/lib/api/services/dsw";
 import { type DataJob, fetchDataAsk, formatJobErrorMessage, jobErrorCode } from "@/lib/api/services/fetch-data-ask";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { ApiError } from "@/types/api";
 
 import { exploreUrl } from "../../../explore/_components/explore-url";
+import { workspaceUrl } from "../workspace-links";
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./add-data-dialog";
 import { affectTheme } from "./affect-theme";
+import { runName } from "./data-runs";
 import {
   datasetDetailHref,
   datasetsListHref,
@@ -37,6 +43,10 @@ import {
   type StudioErrorAction,
   type StudioInlineError,
 } from "./data-studio-errors";
+import { readOnlyAnswer, recordStart, reviews } from "./run-adapter";
+import { RunEditor, type View, viewOf } from "./run-editor";
+import { RunExplorer } from "./run-explorer";
+import { RunProgress } from "./run-progress";
 import { SealDialog } from "./seal-dialog";
 import { DataSheetCanvas } from "./sheet/data-sheet-canvas";
 import { useDataSheetWorkspace } from "./sheet/use-data-sheet-workspace";
@@ -53,6 +63,7 @@ import {
   deriveUnifiedComposerReason,
   deriveUnifiedStudioStatus,
   findLatestCanvasSelection,
+  type TimelineItem,
 } from "./timeline-reducer";
 import { ChoosePhase } from "./workflow/phase-0-choose";
 import { PHASE_META_BY_KEY, parseWorkflowPhase } from "./workflow/phase-status";
@@ -107,6 +118,9 @@ export function DataStudio({
   project,
   userId,
   workspace,
+  siblings,
+  homeWorkspace,
+  runLabel,
   workspaces,
   canWrite,
   fullScreen,
@@ -116,6 +130,9 @@ export function DataStudio({
   project: ProjectItem;
   userId: string;
   workspace: ProjectWorkspace;
+  siblings: readonly ProjectWorkspace[];
+  homeWorkspace: ProjectWorkspace;
+  runLabel: string;
   workspaces: readonly ProjectWorkspace[];
   canWrite: boolean;
   fullScreen: boolean;
@@ -175,11 +192,20 @@ export function DataStudio({
   );
   const [detachedAtSeq, setDetachedAtSeq] = useState<number | null>(null);
 
-  const timelineItems = useMemo(() => [...agent.timeline.items].sort((a, b) => a.seq - b.seq), [agent.timeline.items]);
+  const router = useRouter();
+  const create = useCreateWorkspaceMutation(projectId);
+  const [branchPhase, setBranchPhase] = useState<WorkflowPhaseKey | null>(null);
+  const [branching, setBranching] = useState(false);
+  const [mode, setMode] = useState("ask");
+  const [local, setLocal] = useState<TimelineItem[]>([]);
+  const timelineItems = useMemo(
+    () => [...agent.timeline.items, ...local].sort((a, b) => a.seq - b.seq),
+    [agent.timeline.items, local],
+  );
 
   const latestSelection = useMemo(
-    () => findLatestCanvasSelection(timelineItems, dswProgress.data),
-    [dswProgress.data, timelineItems],
+    () => findLatestCanvasSelection(agent.timeline.items, dswProgress.data),
+    [dswProgress.data, agent.timeline.items],
   );
 
   const isChecking = checkingSelection !== null;
@@ -261,8 +287,10 @@ export function DataStudio({
     setAddDataDialog({ open: true, tab });
   }, []);
 
+  const [view, setView] = useState<View>("grid");
   const handleSelectPhase = useCallback(
     (phaseKey: WorkflowPhaseKey, sourceId?: string) => {
+      setView(sourceId ? viewOf(phaseKey) : "grid");
       setManualSelection({ kind: "phase", phase: phaseKey, sourceId });
       setFollowing(false);
       setDetachedAtSeq(agent.timeline.lastSeq);
@@ -341,6 +369,13 @@ export function DataStudio({
     isChecking,
     agentWorking: turnRunning,
     progress: dswProgress.data ?? EMPTY_PROGRESS_FALLBACK,
+    onRequestDefinitions:
+      !composerReason && canWrite && !openAsk && !turnRunning && !agent.busyAction
+        ? () =>
+            void agent.sendText(
+              "Propose missing column meanings, units and roles in this dataset's dictionary. Use available documentation, flag uncertainty and leave confirmation to me.",
+            )
+        : undefined,
     handoff: dswHandoff.data,
     handoffLoading: dswHandoff.isPending,
     datasetInfo: resolvedDatasetInfo,
@@ -394,6 +429,8 @@ export function DataStudio({
         queryClient.invalidateQueries({ queryKey: dataHandoffKey(projectId, workspace.id) }),
         queryClient.invalidateQueries({ queryKey: dataSchemaKey(projectId, workspace.id, selection.versionId) }),
       ]);
+      if (controller.signal.aborted) return;
+      handleSelectPhase("intake");
       setCheckingSelection(null);
       setCheckingJob(null);
     } catch (error) {
@@ -425,10 +462,6 @@ export function DataStudio({
     }
   };
 
-  if (progress.isPending) {
-    return <DataStudioSkeleton />;
-  }
-
   const schemaColumns = schemaQuery.data?.columns ?? [];
   const selectedPhaseState = phaseStates.find((st) => st.key === activePhaseKey) ?? phaseStates[0];
   const selectedPhaseItem = dswProgress.data?.phases.find((item) => item.key === activePhaseKey) ?? null;
@@ -440,36 +473,176 @@ export function DataStudio({
   const railDecision = !broken ? sheetController.dockedDecision : null;
   const exploreHref = checked && !broken && loadedVersionId ? exploreUrl(projectId, loadedVersionId) : null;
 
+  const meta = PHASE_META_BY_KEY[headerPhaseSummary.currentPhase ?? activePhaseKey];
+  const phaseLabel = meta.title + " · " + meta.number + " / 9";
+  const version = datasetInfo.data?.datasetName
+    ? datasetInfo.data.datasetName + " · v" + (datasetInfo.data.versionNumber ?? "—")
+    : undefined;
+  const decisionId = railDecision?.id ?? openAsk?.callId ?? openApproval?.callId;
+  useEffect(() => {
+    if (decisionId && searchParams.has("decision")) {
+      const el = document.getElementById("current-decision") ?? document.getElementById("decision-" + decisionId);
+      el?.scrollIntoView({ block: "center" });
+      el?.querySelector("button")?.focus({ preventScroll: true });
+    }
+  }, [decisionId, searchParams]);
+  useEffect(() => {
+    if (
+      (!openAsk && mode === "answer") ||
+      (!openAsk && !openApproval && mode === "change") ||
+      (openAsk && mode === "guide")
+    )
+      setMode("ask");
+  }, [openAsk, openApproval, mode]);
+  if (progress.isPending) {
+    return <DataStudioSkeleton />;
+  }
+
   const composer = (
-    <StudioComposer
-      running={turnRunning || agent.busyAction}
-      canQueueWhileRunning={turnRunning}
-      hasOpenDecision={railDecision !== null}
-      reason={composerReason}
-      error={agent.error}
-      onErrorAction={(action) => handleErrorAction(action, "agent")}
-      onSubmit={(text) => {
-        if (openAsk) {
-          void agent.answerAsk(openAsk.callId, { response: "answer", answer: text });
-        } else {
-          void agent.sendText(text);
-        }
-      }}
-      onStop={() => void agent.cancelTurn()}
-    />
+    <>
+      <div className="flex flex-wrap gap-1 px-2">
+        {canWrite && openAsk && activePhaseKey === "choose" && (
+          <Button variant="outline" size="xs" onClick={() => openAddData("upload")}>
+            Upload dataset
+          </Button>
+        )}
+        {canWrite && (openAsk ?? openApproval) && (
+          <>
+            <Button size="xs" variant="ghost" onClick={() => setMode("change")}>
+              {openApproval ? "Reject and propose a change" : "Change proposal"}
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => setMode("branch")}>
+              Branch instead
+            </Button>
+          </>
+        )}
+      </div>
+      {mode === "branch" && (
+        <div className="px-3">
+          <NativeSelect
+            aria-label="Branch from phase"
+            value={branchPhase ?? activePhaseKey}
+            onChange={(e) => setBranchPhase(parseWorkflowPhase(e.target.value))}
+          >
+            {phaseStates.map((p) => (
+              <NativeSelectOption key={p.key} value={p.key}>
+                From · {p.title}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+      )}
+      <StudioComposer
+        context={[version, view, activePhaseKey, sheetController.focusedColumn].filter(Boolean).join(" · ")}
+        mode={mode}
+        setMode={setMode}
+        canWrite={canWrite}
+        running={turnRunning || agent.busyAction || branching}
+        canQueueWhileRunning={turnRunning && !branching}
+        canAnswer={Boolean(openAsk)}
+        hasOpenDecision={Boolean(openAsk ?? openApproval)}
+        reason={composerReason}
+        error={agent.error}
+        onErrorAction={(action) => handleErrorAction(action, "agent")}
+        onSubmit={async (text) => {
+          if (mode === "ask") {
+            const now = new Date().toISOString(),
+              id = crypto.randomUUID(),
+              seq = agent.timeline.lastSeq + 0.1;
+            const facts = agent.timeline.items.flatMap((i) =>
+              i.kind === "agent_message" ? [i.text] : i.kind === "tool_card" ? [i.subtitle] : [],
+            );
+            setLocal((prev) => [
+              ...prev,
+              {
+                id,
+                kind: "user_message",
+                actor: "you",
+                text,
+                phase: activePhaseKey,
+                tag: "to the agent",
+                createdAt: now,
+                seq,
+              },
+              {
+                id: id + "-answer",
+                kind: "agent_message",
+                turnId: id,
+                actor: "agent",
+                phase: activePhaseKey,
+                text:
+                  "Local summary · " +
+                  readOnlyAnswer(text, phaseLabel, status.label, [
+                    ...facts,
+                    ...sheetController.constraints.map((c) => c.rule),
+                  ]),
+                createdAt: now,
+                seq,
+              },
+            ]);
+            return;
+          }
+          if (!canWrite) return;
+          if (mode === "branch") {
+            if (branching) return;
+            setBranching(true);
+            let href = "";
+            try {
+              const fork = await create.mutateAsync({
+                kind: "data",
+                name: runName(homeWorkspace.id, text.split("\n")[0]),
+              });
+              recordStart(fork.id);
+              href = workspaceUrl(projectId, fork.id);
+              const { data: session } = await dswAgentChat.openSession(projectId, fork.id, { mode: agent.mode });
+              await dswAgentChat.sendTurn(
+                projectId,
+                fork.id,
+                session.id,
+                [
+                  "Branch from " + workspace.name + " at " + (branchPhase ?? activePhaseKey),
+                  loadedVersionId && "Source version " + loadedVersionId,
+                  ...sheetController.constraints.filter((c) => c.binding).map((c) => c.rule),
+                  text,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
+              );
+            } catch (e) {
+              toast.error(e instanceof Error ? e.message : "Could not start the branch.");
+            }
+            setBranching(false);
+            if (href) router.push(href);
+            return;
+          }
+          if (mode === "change") {
+            if (openAsk) void agent.answerAsk(openAsk.callId, { response: "clarify", answer: text });
+            else if (openApproval)
+              void agent.decideApproval({ callId: openApproval.callId, approve: false, rejectReason: text });
+            setMode("ask");
+            return;
+          }
+          if (mode === "answer") {
+            if (openAsk) void agent.answerAsk(openAsk.callId, { response: "answer", answer: text });
+            setMode("ask");
+            return;
+          }
+          if (!openAsk) void agent.sendText("Guide for the next step: " + text);
+        }}
+        onStop={() => void agent.cancelTurn()}
+      />
+    </>
   );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background" style={affectTheme}>
       <StudioHeader
         projectId={projectId}
-        workspace={workspace}
+        workspace={homeWorkspace}
+        runLabel={runLabel}
         workspaces={workspaces}
-        currentPhase={!broken ? headerPhaseSummary.currentPhase : undefined}
-        viewingPhase={!broken ? viewingPhaseKey : undefined}
-        phaseStates={!broken ? phaseStates : undefined}
-        doneCount={headerPhaseSummary.doneCount}
-        onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
+        subtitle={workspace.name}
+        phaseLabel={phaseLabel}
         status={status}
         turnRunning={turnRunning}
         stoppingTurn={agent.busyAction}
@@ -486,105 +659,145 @@ export function DataStudio({
 
       {/* Responsive split: side-by-side on desktop (lg+), stacked with horizontally-scrolling sheet on top + chat below at ~500px */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+        {fullScreen && !broken && (
+          <RunProgress
+            before={
+              <RunExplorer
+                workspace={homeWorkspace}
+                workspaces={workspaces}
+                siblings={siblings}
+                currentId={workspace.id}
+                exit={onToggleFullScreen}
+              />
+            }
+            states={phaseStates}
+            active={activePhaseKey}
+            onSelect={(key) => {
+              handleSelectPhase(key);
+              document.getElementById("thread-" + key)?.scrollIntoView({ block: "start" });
+            }}
+            chooseOnly={studioPhase === "empty" || isChecking}
+            runLabel={runLabel}
+            datasetLabel={
+              datasetInfo.data?.datasetName
+                ? datasetInfo.data.datasetName +
+                  (datasetInfo.data.versionNumber ? " · v" + datasetInfo.data.versionNumber : "")
+                : null
+            }
+          />
+        )}
         {/* LEFT / TOP CANVAS: Choose (Studio2) | Data Sheet (Studio4) | Explore Result */}
         <main
           aria-label="Data sheet canvas"
           className="relative flex min-h-[26rem] min-w-0 flex-none flex-col overflow-hidden bg-muted/20 lg:min-h-0 lg:flex-1"
         >
-          {/* PHASE 01: CHOOSE (Studio2 approved state) */}
-          {showChooseView && (
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background">
-              {checksError && (
-                <div className="mx-auto max-w-[820px] px-4 pt-5 sm:px-10">
-                  <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
-                </div>
-              )}
-              <ChoosePhase
-                project={project}
-                workspace={workspace}
-                canWrite={canWrite}
-                progress={fallbackEmptyProgress}
-                phaseItem={selectedPhaseItem}
-                phaseState={selectedPhaseState}
-                handoff={dswHandoff.data}
-                handoffLoading={dswHandoff.isPending}
-                datasetInfo={resolvedDatasetInfo}
-                datasetInfoLoading={false}
-                schema={schemaQuery.data}
-                schemaLoading={false}
-                onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
-                onOpenAddData={openAddData}
-                onOpenSeal={() => setSealOpen(true)}
-                onRunChecks={runChecksForSelection}
-                checkingJob={checkingJob}
-                isChecking={isChecking}
-                chooseArtifacts={agent.timeline.chooseArtifacts}
-                onAskAgent={(prompt) => void agent.sendText(prompt)}
-                onPickCandidate={(candidateKey, candidateName) => {
-                  if (openAsk) {
-                    const matchedOpt = openAsk.options.find(
-                      (o) => o.label.includes(candidateKey) || o.label.includes(candidateName),
-                    );
-                    void agent.answerAsk(openAsk.callId, {
-                      response: matchedOpt ? "choose" : "answer",
-                      answer: matchedOpt ? matchedOpt.label : `Use ${candidateKey} (${candidateName})`,
-                    });
-                  } else {
-                    void agent.sendText(
-                      `Use ${candidateKey} (${candidateName}) and take it in through platform intake.`,
-                    );
-                  }
-                }}
-                agentBusy={turnRunning || agent.busyAction}
-              />
-            </div>
-          )}
-
-          {/* BROKEN FILE */}
-          {studioPhase === "ready" && broken && (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 py-8 text-center">
-              <span className="grid size-10 place-items-center rounded-full bg-destructive/10 text-destructive ring-1 ring-destructive/30">
-                <AlertCircle className="size-5" aria-hidden="true" />
-              </span>
-              <b className="font-semibold text-base text-foreground">Dataset file missing</b>
-              <p className="max-w-md text-muted-foreground text-xs leading-relaxed">
-                {progress.error instanceof ApiError && progress.error.message
-                  ? progress.error.message
-                  : "The file of this dataset version is no longer in storage; upload it again."}
-              </p>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <Button asChild size="sm" variant="destructive">
-                  <Link
-                    href={
-                      datasetInfo.data?.datasetId
-                        ? datasetDetailHref(projectId, datasetInfo.data.datasetId)
-                        : datasetsListHref(projectId)
-                    }
-                  >
-                    Upload again
-                  </Link>
-                </Button>
-                {canWrite && (
-                  <Button type="button" size="sm" variant="outline" onClick={() => openAddData("library")}>
-                    Change data
-                  </Button>
+          <RunEditor
+            sheet={sheetController}
+            items={agent.timeline.items}
+            view={view}
+            select={setView}
+            version={version}
+            waiting={Boolean(railDecision ?? openAsk ?? openApproval)}
+            working={turnRunning}
+          >
+            {/* PHASE 01: CHOOSE (Studio2 approved state) */}
+            {showChooseView && (
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-muted/20 p-3 sm:p-6">
+                {checksError && (
+                  <div className="mx-auto max-w-[820px] px-4 pt-5 sm:px-10">
+                    <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
+                  </div>
                 )}
+                <ChoosePhase
+                  project={project}
+                  homeHref={homeWorkspace.id !== workspace.id ? workspaceUrl(projectId, homeWorkspace.id) : undefined}
+                  workspace={workspace}
+                  canWrite={canWrite}
+                  progress={fallbackEmptyProgress}
+                  phaseItem={selectedPhaseItem}
+                  phaseState={selectedPhaseState}
+                  handoff={dswHandoff.data}
+                  handoffLoading={dswHandoff.isPending}
+                  datasetInfo={resolvedDatasetInfo}
+                  datasetInfoLoading={false}
+                  schema={schemaQuery.data}
+                  schemaLoading={false}
+                  onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
+                  onOpenAddData={openAddData}
+                  onOpenSeal={() => setSealOpen(true)}
+                  onRunChecks={runChecksForSelection}
+                  checkingJob={checkingJob}
+                  isChecking={isChecking}
+                  chooseArtifacts={agent.timeline.chooseArtifacts}
+                  onAskAgent={(prompt) => void agent.sendText(prompt)}
+                  onPickCandidate={(candidateKey, candidateName) => {
+                    if (openAsk) {
+                      const matchedOpt = openAsk.options.find(
+                        (o) => o.label.includes(candidateKey) || o.label.includes(candidateName),
+                      );
+                      void agent.answerAsk(openAsk.callId, {
+                        response: matchedOpt ? "choose" : "answer",
+                        answer: matchedOpt ? matchedOpt.label : `Use ${candidateKey} (${candidateName})`,
+                      });
+                    } else {
+                      void agent.sendText(
+                        `Use ${candidateKey} (${candidateName}) and take it in through platform intake.`,
+                      );
+                    }
+                  }}
+                  agentBusy={turnRunning || agent.busyAction}
+                />
               </div>
-            </div>
-          )}
+            )}
 
-          {/* PHASES 02–09 & CHECKING: SHARED DATA SHEET */}
-          {showSheetView && (
-            <>
-              {checksError && (
-                <div className="mx-4 mt-3 shrink-0 sm:mx-6">
-                  <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
+            {/* BROKEN FILE */}
+            {studioPhase === "ready" && broken && (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 py-8 text-center">
+                <span className="grid size-10 place-items-center rounded-full bg-destructive/10 text-destructive ring-1 ring-destructive/30">
+                  <AlertCircle className="size-5" aria-hidden="true" />
+                </span>
+                <b className="font-semibold text-base text-foreground">Dataset file missing</b>
+                <p className="max-w-md text-muted-foreground text-xs leading-relaxed">
+                  {progress.error instanceof ApiError && progress.error.message
+                    ? progress.error.message
+                    : "The file of this dataset version is no longer in storage; upload it again."}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button asChild size="sm" variant="destructive">
+                    <Link
+                      href={
+                        datasetInfo.data?.datasetId
+                          ? datasetDetailHref(projectId, datasetInfo.data.datasetId)
+                          : datasetsListHref(projectId)
+                      }
+                    >
+                      Upload again
+                    </Link>
+                  </Button>
+                  {canWrite && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => openAddData("library")}>
+                      Change data
+                    </Button>
+                  )}
                 </div>
-              )}
-              <DataSheetCanvas controller={sheetController} />
-            </>
-          )}
+              </div>
+            )}
 
+            {/* PHASES 02–09 & CHECKING: SHARED DATA SHEET */}
+            {showSheetView && (
+              <>
+                {checksError && (
+                  <div className="mx-4 mt-3 shrink-0 sm:mx-6">
+                    <StudioErrorAlert error={checksError} onAction={(action) => handleErrorAction(action, "checks")} />
+                  </div>
+                )}
+                <DataSheetCanvas
+                  source={timelineItems.find((item) => item.id === effectiveSelection.sourceId)}
+                  controller={sheetController}
+                />
+              </>
+            )}
+          </RunEditor>
           {/* Docked bottom "Follow the agent" bar */}
           {studioPhase === "ready" && !broken && showFollowButton && (
             <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-background/95 px-4 py-2 backdrop-blur">
@@ -636,6 +849,16 @@ export function DataStudio({
         </div>
       </div>
 
+      {fullScreen && (
+        <footer className="flex flex-wrap items-center gap-x-4 border-t bg-sidebar px-3 py-1 text-xs">
+          <b>{runLabel}</b>
+          {status.label}
+          <span>{phaseLabel}</span>
+          <span className="ml-auto">Cost unavailable</span>
+          {reviews[agent.mode]}
+          <span>{sealed ? "Sealed" : "Unsealed"}</span>
+        </footer>
+      )}
       <AddDataDialog
         project={project}
         workspaceId={workspace.id}

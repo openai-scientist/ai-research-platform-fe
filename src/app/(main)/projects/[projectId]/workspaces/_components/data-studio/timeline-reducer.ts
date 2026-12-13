@@ -47,6 +47,7 @@ export interface ApprovalPreviewInfo {
 export interface TimelineItemBase {
   id: string;
   seq: number;
+  decidedAt?: string;
   createdAt: string;
   actor: TimelineActor;
   phase?: WorkflowPhaseKey;
@@ -1044,6 +1045,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           matched = true;
           return {
             ...item,
+            decidedAt: record.created_at,
             state: "answered" as const,
             responseKind,
             answerText,
@@ -1053,6 +1055,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           matched = true;
           return {
             ...item,
+            decidedAt: record.created_at,
             state: decision === "rejected" ? ("rejected" as const) : ("approved" as const),
             predictionGiven: prediction,
           };

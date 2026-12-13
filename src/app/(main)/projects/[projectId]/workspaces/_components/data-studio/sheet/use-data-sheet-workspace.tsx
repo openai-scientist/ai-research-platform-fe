@@ -79,7 +79,6 @@ import {
   deriveDiagnoseHoverPreview,
   deriveFindingDecisionCopy,
   deriveHoverPreviewFromAskOption,
-  deriveSealHoverPreview,
   deriveSheetCells,
   deriveSheetMode,
   detectQuestionColumn,
@@ -98,6 +97,7 @@ export interface UseDataSheetWorkspaceOptions {
   activePhase: WorkflowPhaseKey;
   isChecking: boolean;
   agentWorking: boolean;
+  onRequestDefinitions?: () => void;
   progress: DataProgressResponse;
   handoff: DataHandoffDocument | undefined;
   handoffLoading: boolean;
@@ -130,6 +130,7 @@ export function useDataSheetWorkspace({
   activePhase,
   isChecking,
   agentWorking,
+  onRequestDefinitions,
   progress,
   handoff,
   handoffLoading,
@@ -299,6 +300,13 @@ export function useDataSheetWorkspace({
   const [selectedUnderstandCol, setSelectedUnderstandCol] = useState<string | null>(null);
   const [understandBusy, setUnderstandBusy] = useState(false);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A new dataset version invalidates the previous selection.
+  useEffect(() => {
+    setSealOutcomePick("");
+    setSelectedUnderstandCol(null);
+    setActionNotice(null);
+  }, [datasetInfo?.versionId]);
+
   // Diagnose state (Phase 05)
   const [diagnoseBusy, setDiagnoseBusy] = useState(false);
   const [localDiagnoseAnswers, setLocalDiagnoseAnswers] = useState<Map<string, FindingStatus>>(() => new Map());
@@ -359,7 +367,7 @@ export function useDataSheetWorkspace({
 
   const totalRows = schema?.rows ?? datasetInfo?.rows ?? handoff?.dataset_version.rows ?? previewRows.length;
   const totalColumnsCount =
-    schema?.column_count ?? datasetInfo?.columns ?? handoff?.dataset_version.columns ?? columns.length;
+    columns.length || schema?.column_count || datasetInfo?.columns || handoff?.dataset_version.columns || 0;
   const outcomeUnlocked = recordedLooksCount > 0 || outcomeView !== null;
 
   const allFindings = findingsQuery.data ?? [];
@@ -461,6 +469,7 @@ export function useDataSheetWorkspace({
   const constraints = handoff?.constraints ?? progress.constraints;
   const { forbiddenColumns } = useMemo(() => partitionConstraints(constraints), [constraints]);
 
+  const previewOutcome = declaredOutcome || (activePhase === "intake" ? sealOutcomePick || null : null);
   const sheetData = useMemo(
     () =>
       deriveSheetCells({
@@ -468,7 +477,7 @@ export function useDataSheetWorkspace({
         schemaTypes,
         rows: previewRows,
         mode,
-        declaredOutcome,
+        declaredOutcome: previewOutcome,
         outcomeUnlocked,
         findings: allFindings,
         dictionary: dictionaryQuery.data?.columns ?? [],
@@ -488,7 +497,7 @@ export function useDataSheetWorkspace({
       columnAnswers,
       columns,
       constraints,
-      declaredOutcome,
+      previewOutcome,
       dictionaryQuery.data?.columns,
       focusedColumn,
       hoverPreview,
@@ -508,9 +517,9 @@ export function useDataSheetWorkspace({
   // ---- Action handlers (all guarded by canWrite, surfacing errors inline via StudioErrorAlert) ----
 
   const handleRunSeal = useCallback(
-    async (method: SealMethod, fraction: number) => {
-      if (!canWrite || sealingBusy || sealJob.isRunning) return;
-      const targetOutcome = declaredOutcome ?? (sealOutcomePick || null);
+    async (method: Extract<SealMethod, "random" | "none">, fraction: number) => {
+      if (!canWrite || sealed || sealingBusy || sealJob.isRunning) return;
+      const targetOutcome = declaredOutcome ?? (columns.includes(sealOutcomePick) ? sealOutcomePick : null);
       if (!targetOutcome) {
         onOpenSeal();
         return;
@@ -522,12 +531,11 @@ export function useDataSheetWorkspace({
         if (!declaredOutcome) {
           await dswProgressPhase.declareOutcome(projectId, workspaceId, targetOutcome);
         }
-        const timeCols = columns.filter((c) => schemaTypes.get(c) === "datetime");
         await sealJob.start(() =>
           dswProgressPhase.seal(projectId, workspaceId, {
             method,
             fraction: method === "none" ? 0 : fraction,
-            columns: method === "by_time" && timeCols[0] ? [timeCols[0]] : [],
+            columns: [],
           }),
         );
         setActionNotice(
@@ -539,6 +547,8 @@ export function useDataSheetWorkspace({
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setActionError(describeDswError(err, { area: "seal", projectId, datasetId: datasetInfo?.datasetId }));
+        // Outcome declaration can succeed independently of the seal job.
+        await invalidateDswWorkspace(queryClient, projectId, workspaceId);
       } finally {
         setSealingBusy(false);
       }
@@ -551,8 +561,8 @@ export function useDataSheetWorkspace({
       onOpenSeal,
       projectId,
       queryClient,
-      schemaTypes,
       sealJob,
+      sealed,
       sealOutcomePick,
       sealingBusy,
       workspaceId,
@@ -915,87 +925,6 @@ export function useDataSheetWorkspace({
 
     if (!sheetActive || isChecking || !checked) return null;
 
-    // 3. Phase 02 Intake: Seal decision when unsealed
-    if (activePhase === "intake" && !sealed) {
-      const hasTimeCol = columns.some((c) => schemaTypes.get(c) === "datetime");
-      const randomCounts = deriveSealHoverPreview(totalRows, "random", 0.3);
-      const timeCounts = deriveSealHoverPreview(totalRows, "by_time", 0.3);
-      const noneCounts = deriveSealHoverPreview(totalRows, "none", 0);
-      const needOutcomePick = !declaredOutcome;
-
-      return {
-        id: "phase-intake-seal",
-        kicker: "Steward asks you · Intake",
-        counter: "once, before the first look",
-        question: "Keep some rows aside before anyone looks?",
-        context: "Sealed rows stay hidden until a locked test plan asks for them. Hover an option to preview counts.",
-        submitting: sealingBusy || sealJob.isRunning,
-        extraControls: needOutcomePick ? (
-          <div className="flex flex-col gap-1.5">
-            <span className="text-muted-foreground text-xs">Outcome column (needed to seal):</span>
-            <Select value={sealOutcomePick} onValueChange={setSealOutcomePick}>
-              <SelectTrigger size="sm" aria-label="Choose outcome column for seal" className="h-7.5 w-full text-xs">
-                <SelectValue placeholder="Choose outcome column…" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {columns.map((c) => (
-                    <SelectItem key={c} value={c} className="font-mono text-xs">
-                      {c}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-        ) : undefined,
-        options: [
-          {
-            id: "seal-random",
-            label: "Seal 30% at random",
-            consequence:
-              randomCounts.explorationRows !== null && randomCounts.confirmationRows !== null
-                ? `${numFmt.format(randomCounts.explorationRows)} explore · ${numFmt.format(randomCounts.confirmationRows)} sealed`
-                : "30% held back for confirmation",
-            recommended: true,
-            disabled: needOutcomePick && !sealOutcomePick,
-            hoverPreview: randomCounts,
-            onPick: () => void handleRunSeal("random", 0.3),
-          },
-          {
-            id: "seal-time",
-            label: "Seal the latest rows",
-            consequence: hasTimeCol ? "Hold back the most recent 30% by time" : "No datetime column in this data",
-            disabled: !hasTimeCol || (needOutcomePick && !sealOutcomePick),
-            hoverPreview: hasTimeCol ? timeCounts : null,
-            onPick: () => void handleRunSeal("by_time", 0.3),
-          },
-          {
-            id: "seal-none",
-            label: "Explore only",
-            consequence:
-              noneCounts.explorationRows !== null
-                ? `All ${numFmt.format(noneCounts.explorationRows)} rows readable · results stay exploratory`
-                : "All rows readable · results stay exploratory",
-            disabled: needOutcomePick && !sealOutcomePick,
-            hoverPreview: noneCounts,
-            onPick: () => void handleRunSeal("none", 0),
-          },
-        ],
-        footerActions: (
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            onClick={onOpenSeal}
-            className="text-muted-foreground text-xs"
-          >
-            Custom fraction or group split…
-          </Button>
-        ),
-      };
-    }
-
     // 4. Phase 03 Understand: Outcome / Role confirmation on clicked header
     if (activePhase === "understand" && selectedUnderstandCol) {
       const meaning = dictionaryQuery.data?.columns.find((m) => m.column === selectedUnderstandCol) ?? null;
@@ -1046,13 +975,19 @@ export function useDataSheetWorkspace({
             : meaning.meaning
           : meaning?.unit
             ? `Unit: ${meaning.unit}`
-            : "Click any column header on the sheet to inspect or choose the outcome.",
+            : "Ask Steward to propose a definition before confirming this field’s role.",
       );
 
       return {
         id: `understand-${selectedUnderstandCol}`,
         kicker: "Data agent asks you · Understand",
-        counter: isCurrentOutcome ? "declared outcome" : meaning?.confirmed_by ? "confirmed" : "proposed",
+        counter: isCurrentOutcome
+          ? "declared outcome"
+          : meaning?.confirmed_by
+            ? "confirmed"
+            : meaning
+              ? "proposed"
+              : "unassigned",
         question,
         context,
         options: roleOptions.slice(0, 3),
@@ -1336,7 +1271,6 @@ export function useDataSheetWorkspace({
     handleDeclareOutcomeFromHeader,
     handleOpenOutcomeGate,
     handlePreviewStep,
-    handleRunSeal,
     isChecking,
     onAnswerAsk,
     onDecideApproval,
@@ -1354,11 +1288,7 @@ export function useDataSheetWorkspace({
     previewStepJob.isRunning,
     rejectStepReason,
     rejectingStep,
-    schemaTypes,
-    sealJob.isRunning,
-    sealOutcomePick,
     sealed,
-    sealingBusy,
     selectedUnderstandCol,
     sheetActive,
     stepPreviews,
@@ -1394,7 +1324,7 @@ export function useDataSheetWorkspace({
       ? exploratoryOnly
         ? `${datasetInfo?.datasetName ?? activeDatasetName} is in — exploratory only`
         : `${datasetInfo?.datasetName ?? activeDatasetName} is in — confirmation rows sealed`
-      : "Clean enough to start. Keep some rows aside first?";
+      : "Keep some rows unseen for the final test?";
   } else if (activePhase === "understand") {
     const described = dictionaryQuery.data?.columns.length ?? 0;
     eyebrow = declaredOutcome
@@ -1402,7 +1332,7 @@ export function useDataSheetWorkspace({
       : "03 · UNDERSTAND · PICK OUTCOME";
     title = declaredOutcome
       ? `${described} of ${totalColumnsCount} columns described · outcome is ${declaredOutcome}`
-      : "Click a column header to pick the outcome or confirm roles";
+      : "Choose the outcome and review column roles";
   } else if (activePhase === "survey") {
     const countFindings = activeProblemFindings.length;
     eyebrow = "04 · SURVEY · DISTRIBUTIONS & FINDINGS";
@@ -1590,6 +1520,15 @@ export function useDataSheetWorkspace({
     constraints,
     forbiddenColumns,
     dictionary: dictionaryQuery.data,
+    dictionaryLoading: dictionaryQuery.isPending,
+    onRequestDefinitions,
+    dictionaryError: dictionaryQuery.isError,
+    retryDictionary: dictionaryQuery.refetch,
+    declaredOutcome,
+    sealOutcomePick,
+    setSealOutcomePick,
+    sealingBusy: sealingBusy || sealJob.isRunning,
+    handleRunSeal,
     context: contextQuery.data,
     coverage: coverageQuery.data,
     sheetData,

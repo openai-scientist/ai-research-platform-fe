@@ -240,7 +240,18 @@ export function WorkspaceTimeline({
   const latestActor = activeActor ?? (isWorking ? "agent" : (items[items.length - 1]?.actor ?? "steward"));
   const effectiveTeamActive = latestActor === "critic" ? "critic" : latestActor === "steward" ? "steward" : "agent";
 
-  const groupedEntries = useMemo(() => groupTimelineEntries(items), [items]);
+  const groupedEntries = useMemo(() => {
+    let phase: WorkflowPhaseKey = "choose";
+    return groupTimelineEntries(items).map((entry, index) => {
+      const next = entry.kind === "tool_group" ? entry.phase : entry.item.phase;
+      const heading = index === 0 || Boolean(next && next !== phase);
+      phase = next ?? phase;
+      return { entry, phase, heading };
+    });
+  }, [items]);
+  const skeptic = activeDecision
+    ? items.findLast((i) => i.kind === "critic_card" && i.artifactPhase === selection?.phase)
+    : null;
   const selectedSourceId = selection?.sourceId ?? null;
 
   const lastKey = `${items.length}:${items[items.length - 1]?.id ?? ""}:${streaming?.text.length ?? 0}`;
@@ -266,7 +277,10 @@ export function WorkspaceTimeline({
     if (!el) return;
     followingScrollRef.current = true;
     setScrolledUp(false);
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
   };
 
   const isItemSelected = (item: TimelineItem): boolean => {
@@ -277,7 +291,7 @@ export function WorkspaceTimeline({
   return (
     <section
       aria-label="Workspace timeline"
-      className="relative flex h-full min-h-0 w-full flex-1 flex-col bg-background lg:w-[25rem] lg:flex-none lg:border-l xl:w-[26rem]"
+      className="relative flex h-full min-h-0 w-full flex-1 flex-col bg-sidebar lg:w-[22rem] lg:flex-none lg:border-l"
     >
       {/* Team header row */}
       <div className="flex shrink-0 items-center gap-1 border-b px-3 py-2">
@@ -394,7 +408,33 @@ export function WorkspaceTimeline({
             <div className="relative flex flex-col gap-3.5 pb-4">
               <span aria-hidden="true" className="absolute top-2 bottom-2 left-[11px] w-px bg-border" />
 
-              {groupedEntries.map((entry) => {
+              {groupedEntries.map(({ entry, phase, heading }, index) => {
+                const meta = PHASE_META_BY_KEY[phase];
+                const section = heading && (
+                  <h3
+                    className="relative col-span-2 bg-sidebar py-1 font-semibold text-xs"
+                    id={groupedEntries.findIndex((g) => g.phase === phase) === index ? "thread-" + phase : undefined}
+                  >
+                    {meta.number} · {meta.title}
+                  </h3>
+                );
+                const chip = (
+                  <Button
+                    className="max-w-full justify-start self-start"
+                    size="xs"
+                    variant="outline"
+                    onClick={() =>
+                      onSelectPhaseCard(phase, entry.kind === "single" ? entry.item.id : entry.tools[0].id)
+                    }
+                  >
+                    {phase === "handoff"
+                      ? "Data card"
+                      : phase === "explore" || phase === "verify"
+                        ? "Run report"
+                        : "Dataset"}{" "}
+                    · {meta.title}
+                  </Button>
+                );
                 if (entry.kind === "tool_group") {
                   const actorMeta = ACTOR_STYLE[entry.actor];
                   return (
@@ -402,12 +442,21 @@ export function WorkspaceTimeline({
                       key={entry.id}
                       className="ds-land relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5"
                     >
+                      {section}
                       <ActorDot actor={entry.actor} projectId={projectId} userId={userId} />
                       <div className="flex min-w-0 flex-col gap-1.5">
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                           <span className={cn("font-semibold", actorMeta.text)}>{actorMeta.name}</span>
                           <PhasePill phase={entry.phase} />
                         </div>
+                        {chip}
+                        {entry.tools
+                          .filter((t) => t.status === "refused" || t.status === "withheld")
+                          .map((t) => (
+                            <p key={t.id} className="text-destructive text-xs">
+                              Blocked · {t.subtitle || t.title}
+                            </p>
+                          ))}
                         <ToolCallGroup
                           tools={entry.tools}
                           selectedSourceId={selectedSourceId}
@@ -440,8 +489,10 @@ export function WorkspaceTimeline({
                 return (
                   <div
                     key={item.id}
+                    id={isOpenDecision ? "decision-" + item.callId : undefined}
                     className="ds-land relative grid grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5"
                   >
+                    {section}
                     <ActorDot
                       actor={displayActor}
                       questionIcon={isOpenDecision}
@@ -457,7 +508,7 @@ export function WorkspaceTimeline({
                             isOpenDecision ? "text-amber-800 dark:text-amber-300" : displayActorMeta.text,
                           )}
                         >
-                          {headerWho}
+                          {headerWho} {item.decidedAt && new Date(item.decidedAt).toLocaleString()}
                         </span>
                         {item.kind === "user_message" ? <PhasePill tag={item.tag} /> : <PhasePill phase={item.phase} />}
                         {item.kind === "user_message" && item.queued && (
@@ -472,8 +523,9 @@ export function WorkspaceTimeline({
                         )}
                       </div>
 
+                      {item.phase && chip}
                       {item.kind === "user_message" && (
-                        <div className="w-fit max-w-full rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[13px] text-foreground leading-relaxed dark:bg-amber-400/12">
+                        <div className="w-fit max-w-full rounded-2xl rounded-tl-md bg-muted px-3 py-2 text-[13px] text-foreground leading-relaxed">
                           {item.text}
                         </div>
                       )}
@@ -663,7 +715,16 @@ export function WorkspaceTimeline({
 
       {/* AffectUI Decision Card docked directly above the composer */}
       {activeDecision && (
-        <div className="shrink-0 border-t border-border/70 bg-background/95 px-3 pt-2.5 pb-2">
+        <div
+          id="current-decision"
+          className="max-h-[45%] shrink-0 overflow-y-auto border-t border-border/70 bg-background/95 px-3 pt-2.5 pb-2"
+        >
+          {skeptic?.kind === "critic_card" && (
+            <p className="pb-2 text-xs">
+              <strong>Skeptic · </strong>
+              {skeptic.subtitle}
+            </p>
+          )}
           <SheetDecisionPanel
             decision={activeDecision}
             canWrite={canWrite}

@@ -21,7 +21,7 @@ export function groupTimelineEntries(items: readonly TimelineItem[]): GroupedTim
   for (const item of items) {
     if (item.kind === "tool_card") {
       const prev = result[result.length - 1];
-      if (prev && prev.kind === "tool_group" && prev.actor === item.actor) {
+      if (prev && prev.kind === "tool_group" && prev.actor === item.actor && prev.phase === item.phase) {
         prev.tools.push(item);
         if (item.phase) prev.phase = item.phase;
         continue;

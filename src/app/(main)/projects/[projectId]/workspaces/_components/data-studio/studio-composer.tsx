@@ -6,6 +6,7 @@ import { cn } from "cn";
 import { ArrowUp, Square } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 
 import type { StudioErrorAction, StudioInlineError } from "./data-studio-errors";
@@ -19,8 +20,13 @@ import type { ComposerReason } from "./studio-model";
  * errors inline via `StudioErrorAlert`.
  */
 export function StudioComposer({
+  context,
+  canWrite,
+  mode,
+  setMode,
   running,
   canQueueWhileRunning = false,
+  canAnswer = false,
   hasOpenDecision = false,
   reason,
   error,
@@ -28,10 +34,15 @@ export function StudioComposer({
   onSubmit,
   onStop,
 }: {
+  context: string;
+  canWrite: boolean;
+  mode: string;
+  setMode: (value: string) => void;
   running: boolean;
   /** True while a turn runs: messages are queued via POST /messages. */
   canQueueWhileRunning?: boolean;
   /** True when a decision is open so the composer invites a free-text answer. */
+  canAnswer?: boolean;
   hasOpenDecision?: boolean;
   reason: ComposerReason | null;
   error: StudioInlineError | null;
@@ -39,6 +50,7 @@ export function StudioComposer({
   onSubmit: (text: string) => void;
   onStop: () => void;
 }) {
+  const [attach, setAttach] = useState(true);
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -51,7 +63,7 @@ export function StudioComposer({
   }, [draft]);
 
   const blockedByError = error?.code === "AGENT_UNAVAILABLE";
-  const blocked = Boolean(reason) || blockedByError;
+  const blocked = mode === "guide" ? Boolean(reason) || blockedByError || canAnswer : mode !== "ask" && !canWrite;
   const inputDisabled = blocked || (running && !canQueueWhileRunning);
   const sendDisabled = inputDisabled || !draft.trim();
 
@@ -67,7 +79,7 @@ export function StudioComposer({
     const text = draft.trim();
     if (!text || inputDisabled) return;
     setDraft("");
-    onSubmit(text);
+    onSubmit(attach && mode !== "answer" ? text + "\nView: " + context : text);
   };
 
   const hint =
@@ -76,25 +88,48 @@ export function StudioComposer({
       : "Data agent · works through the phases, stops when a decision is yours";
 
   let placeholder = "Tell the data agent what to do, or ask why…";
-  if (reason) placeholder = reason.text;
+  if (mode === "ask") placeholder = "Ask about this run…";
+  else if (mode === "branch") placeholder = "What should the new run do differently?";
+  else if (mode === "change") placeholder = "Describe your alternative…";
+  else if (reason) placeholder = reason.text;
   else if (blockedByError) placeholder = "No agent model configured.";
   else if (hasOpenDecision) placeholder = "Or answer in your own words, or ask the agent why…";
   else if (running && canQueueWhileRunning) placeholder = "Send a note while the data agent works…";
 
   return (
-    <div className="flex flex-col gap-2 border-t bg-background px-3 pt-2.5 pb-3">
+    <div className="flex flex-col gap-2 border-t bg-sidebar px-3 pt-2.5 pb-3">
       {error && <StudioErrorAlert error={error} onAction={onErrorAction} />}
 
       <form
         onSubmit={submit}
         className={cn(
-          "flex flex-col gap-1.5 rounded-xl bg-background px-3 pt-2.5 pb-2 shadow-2xs ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/60",
+          "flex flex-col gap-1.5 rounded-2xl bg-card px-3.5 pt-3 pb-2 shadow-xs ring-1 ring-border transition-shadow focus-within:ring-2 focus-within:ring-ring/40",
           blocked && "bg-muted/30",
         )}
       >
+        <div className="flex flex-wrap items-center gap-1">
+          <Button variant="ghost" size="xs" type="button" className="max-w-full" onClick={() => setAttach(!attach)}>
+            <span className="truncate">{attach ? "@ " + context + " ×" : "+ Add current view"}</span>
+          </Button>
+          <NativeSelect aria-label="Message mode" value={mode} onChange={(e) => setMode(e.target.value)}>
+            <NativeSelectOption value="ask">Ask · read only</NativeSelectOption>
+            {canWrite && (
+              <>
+                {canAnswer ? (
+                  <NativeSelectOption value="answer">Answer question</NativeSelectOption>
+                ) : (
+                  <NativeSelectOption value="guide">Guide · next step</NativeSelectOption>
+                )}
+                <NativeSelectOption value="branch">Branch a new run</NativeSelectOption>
+                {hasOpenDecision && <NativeSelectOption value="change">Change proposal</NativeSelectOption>}
+              </>
+            )}
+          </NativeSelect>
+        </div>
         <label className="block">
           <span className="sr-only">Message</span>
           <textarea
+            aria-label="Message"
             ref={inputRef}
             rows={1}
             value={draft}
@@ -121,7 +156,15 @@ export function StudioComposer({
               Stop
             </Button>
           ) : (
-            <span className="min-w-0 truncate text-[11px] text-muted-foreground">{blocked ? "" : hint}</span>
+            <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+              {mode === "branch"
+                ? "New run with phase instructions"
+                : mode === "ask"
+                  ? "Local run summary"
+                  : blocked
+                    ? ""
+                    : hint}
+            </span>
           )}
           <Button
             type="submit"

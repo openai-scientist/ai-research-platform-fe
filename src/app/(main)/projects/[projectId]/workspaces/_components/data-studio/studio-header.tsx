@@ -17,16 +17,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { AGENT_MODE_META, AGENT_MODES, type AgentMode } from "@/lib/api/services/dsw";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, WORKSPACE_KINDS } from "@/lib/api/services/fetch-workspaces";
 
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
-import { PhaseChipPopover } from "./phase-chip-popover";
+import { reviews } from "./run-adapter";
 import { type SealControlState, workspaceLabel } from "./studio-model";
 import type { UnifiedStudioStatus } from "./timeline-reducer";
-import type { DerivedPhaseState, WorkflowPhaseKey } from "./workflow/types";
 
 const STATUS_STYLE: Record<UnifiedStudioStatus["kind"], { pill: string; dot: string }> = {
   no_data: {
@@ -89,12 +89,10 @@ export function StudioStatusBadge({ status, className }: { status: UnifiedStudio
 export function StudioHeader({
   projectId,
   workspace,
+  phaseLabel,
+  runLabel,
   workspaces,
-  currentPhase,
-  viewingPhase,
-  phaseStates,
-  doneCount,
-  onSelectPhase,
+  subtitle,
   status,
   turnRunning = false,
   stoppingTurn = false,
@@ -110,12 +108,11 @@ export function StudioHeader({
 }: {
   projectId: string;
   workspace: ProjectWorkspace;
+  phaseLabel?: string;
+  runLabel?: string;
   workspaces: readonly ProjectWorkspace[];
-  currentPhase?: WorkflowPhaseKey;
-  viewingPhase?: WorkflowPhaseKey | null;
-  phaseStates?: readonly DerivedPhaseState[];
-  doneCount?: number;
-  onSelectPhase?: (phase: WorkflowPhaseKey) => void;
+  /** What the run works on, e.g. "bank-full · v2". */
+  subtitle?: string | null;
   status?: UnifiedStudioStatus;
   turnRunning?: boolean;
   stoppingTurn?: boolean;
@@ -138,103 +135,122 @@ export function StudioHeader({
     items: workspaces.filter((item) => item.kind === kind),
   })).filter((group) => group.items.length > 0);
 
-  const resolvedDoneCount = doneCount ?? (phaseStates ? phaseStates.filter((s) => s.status === "done").length : 0);
-
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between gap-1.5 border-b bg-background px-2 sm:gap-2 sm:px-3">
+    <header className="flex min-h-14 flex-wrap shrink-0 items-center justify-between gap-1.5 border-b bg-background px-2 sm:gap-2 sm:px-3">
       <TooltipProvider>
         <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" asChild className="shrink-0">
-                <Link href={workspacesUrl(projectId)} aria-label="Workspaces">
-                  <ArrowLeft />
-                </Link>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">Workspaces</TooltipContent>
-          </Tooltip>
-
-          <DropdownMenu>
+          {runLabel ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              asChild
+              className="shrink-0"
+              title="Back to the workspace. The run keeps its place."
+            >
+              <Link href={workspaceUrl(projectId, workspace.id)} aria-label="Workspace home">
+                <ArrowLeft data-icon="inline-start" />
+                <span className="hidden max-w-40 truncate md:inline">{workspace.name}</span>
+              </Link>
+            </Button>
+          ) : (
             <Tooltip>
               <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 font-mono font-semibold text-sm"
-                    aria-label={`Switch workspace, current ${currentLabel} (${workspace.name})`}
-                  >
-                    <span>{currentLabel}</span>
-                    <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
-                  </Button>
-                </DropdownMenuTrigger>
+                <Button variant="ghost" size="icon-sm" asChild className="shrink-0">
+                  <Link href={workspacesUrl(projectId)} aria-label="Workspaces">
+                    <ArrowLeft />
+                  </Link>
+                </Button>
               </TooltipTrigger>
-              <TooltipContent side="top">{workspace.name}</TooltipContent>
+              <TooltipContent side="top">Workspaces</TooltipContent>
             </Tooltip>
-            <DropdownMenuContent align="start" className="min-w-64">
-              {grouped.map((group, groupIndex) => (
-                <div key={group.kind}>
-                  {groupIndex > 0 && <DropdownMenuSeparator />}
-                  <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
-                  <DropdownMenuGroup>
-                    {group.items.map((item) => {
-                      const itemLabel = workspaceLabel(workspaces, item);
-                      const active = item.id === workspace.id;
-                      return (
-                        <DropdownMenuItem
-                          key={item.id}
-                          onSelect={() => {
-                            if (!active) router.push(workspaceUrl(projectId, item.id));
-                          }}
-                        >
-                          <Check className={cn("shrink-0", active ? "opacity-100" : "opacity-0")} />
-                          <span className="shrink-0 font-mono text-muted-foreground text-xs">{itemLabel}</span>
-                          <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                        </DropdownMenuItem>
-                      );
-                    })}
-                  </DropdownMenuGroup>
-                </div>
-              ))}
-              {canWrite && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuItem onSelect={onNewDataWorkspace}>
-                      <Plus />
-                      <span>New Data workspace</span>
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          )}
+          {runLabel && <Separator orientation="vertical" className="h-5 max-md:hidden" />}
 
-          <span
-            className="hidden min-w-0 max-w-32 truncate text-muted-foreground text-sm md:inline-block"
-            title={workspace.name}
-          >
-            {workspace.name}
-          </span>
-
-          {currentPhase && phaseStates && onSelectPhase && (
-            <>
-              <span aria-hidden="true" className="hidden h-4 w-px shrink-0 bg-border sm:inline-block" />
-              <PhaseChipPopover
-                currentPhase={currentPhase}
-                viewingPhase={viewingPhase}
-                states={phaseStates}
-                doneCount={resolvedDoneCount}
-                onSelectPhase={onSelectPhase}
-              />
-            </>
+          {!runLabel && (
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 font-mono font-semibold text-sm"
+                      aria-label={`Switch workspace, current ${currentLabel} (${workspace.name})`}
+                    >
+                      <span>{currentLabel}</span>
+                      <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="top">{workspace.name}</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="start" className="min-w-64">
+                {grouped.map((group, groupIndex) => (
+                  <div key={group.kind}>
+                    {groupIndex > 0 && <DropdownMenuSeparator />}
+                    <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
+                    <DropdownMenuGroup>
+                      {group.items.map((item) => {
+                        const itemLabel = workspaceLabel(workspaces, item);
+                        const active = item.id === workspace.id;
+                        return (
+                          <DropdownMenuItem
+                            key={item.id}
+                            onSelect={() => {
+                              if (!active || runLabel) router.push(workspaceUrl(projectId, item.id));
+                            }}
+                          >
+                            <Check className={cn("shrink-0", active ? "opacity-100" : "opacity-0")} />
+                            <span className="shrink-0 font-mono text-muted-foreground text-xs">{itemLabel}</span>
+                            <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuGroup>
+                  </div>
+                ))}
+                {canWrite && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem onSelect={onNewDataWorkspace}>
+                        <Plus />
+                        <span>New Data workspace</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
 
-          {status && <StudioStatusBadge status={status} className="hidden lg:inline-flex" />}
+          {runLabel && <b className="shrink-0 whitespace-nowrap font-mono font-semibold text-sm">{runLabel}</b>}
+          {runLabel && subtitle && (
+            <span
+              className="hidden min-w-0 flex-1 truncate text-muted-foreground text-sm md:inline-block"
+              title={subtitle}
+            >
+              · {subtitle}
+            </span>
+          )}
+          {!runLabel && (
+            <span
+              className="hidden min-w-0 max-w-48 truncate text-muted-foreground text-sm md:inline-block"
+              title={workspace.name}
+            >
+              {workspace.name}
+            </span>
+          )}
+
+          {status && <StudioStatusBadge status={status} className="hidden sm:inline-flex" />}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {phaseLabel && !fullScreen && (
+            <Button variant="outline" size="sm" onClick={onToggleFullScreen}>
+              {phaseLabel}
+            </Button>
+          )}
           {turnRunning && canWrite && onStopTurn && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -269,22 +285,21 @@ export function StudioHeader({
                 <TooltipTrigger asChild>
                   <SelectTrigger
                     size="sm"
-                    aria-label={`Involvement mode: ${AGENT_MODE_META[agentMode].label}`}
+                    aria-label={`Involvement mode: ${reviews[agentMode]}`}
                     className="h-7 shrink-0 whitespace-nowrap px-2 text-xs"
                   >
-                    <SelectValue>{AGENT_MODE_META[agentMode].label}</SelectValue>
+                    <SelectValue>{reviews[agentMode]}</SelectValue>
                   </SelectTrigger>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="max-w-xs">
-                  <span className="font-medium">{AGENT_MODE_META[agentMode].label}:</span>{" "}
-                  {AGENT_MODE_META[agentMode].description}
+                  <span className="font-medium">{reviews[agentMode]}:</span> {AGENT_MODE_META[agentMode].description}
                 </TooltipContent>
               </Tooltip>
               <SelectContent align="end" position="popper" className="min-w-60">
                 {AGENT_MODES.map((modeKey) => (
                   <SelectItem key={modeKey} value={modeKey} className="py-1.5 text-xs">
                     <span className="flex flex-col">
-                      <span className="font-medium text-foreground">{AGENT_MODE_META[modeKey].label}</span>
+                      <span className="font-medium text-foreground">{reviews[modeKey]}</span>
                       <span className="max-w-52 whitespace-normal text-[11px] text-muted-foreground">
                         {AGENT_MODE_META[modeKey].description}
                       </span>

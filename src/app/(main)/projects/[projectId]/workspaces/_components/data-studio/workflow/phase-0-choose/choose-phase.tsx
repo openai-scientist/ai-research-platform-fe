@@ -114,7 +114,10 @@ function formatDatasetMeta(dataset: DatasetItem): string {
  * "Search with the data agent", example chips, ranked agent search results with fit ✓/✗ and score,
  * "Already in this project" real dataset list, and bring-new-data links.
  */
+type ChooseProps = WorkflowPhaseProps & { homeHref?: string };
+
 export function ChoosePhase({
+  homeHref,
   project,
   canWrite,
   progress,
@@ -127,8 +130,10 @@ export function ChoosePhase({
   onAskAgent,
   onPickCandidate,
   agentBusy = false,
-}: WorkflowPhaseProps) {
+}: ChooseProps) {
   const [query, setQuery] = useState("");
+  const [compare, setCompare] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const projectListRef = useRef<HTMLElement>(null);
 
   const datasetsQuery = useDatasetsQuery(
@@ -205,25 +210,38 @@ export function ChoosePhase({
     }
   };
 
-  return (
-    <div className="relative mx-auto w-full max-w-[820px] px-4 py-8 pb-24 sm:px-10 sm:py-10">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-28 right-8 h-64 w-[480px] max-w-full rounded-full bg-sky-500/[0.07] blur-3xl dark:bg-sky-400/[0.08]"
-      />
+  if (checked && homeHref) {
+    return (
+      <section className="mx-auto flex max-w-[820px] flex-col gap-4 rounded-md border bg-card p-6 shadow-sm">
+        <p className="font-mono text-muted-foreground text-xs uppercase tracking-wider">01 · Selected data</p>
+        <h1 className="break-words font-[family-name:var(--font-lora)] text-2xl">
+          {datasetInfo?.datasetName ?? datasetInfo?.filename ?? "Current dataset"}
+          {datasetInfo?.versionNumber != null && " · v" + datasetInfo.versionNumber}
+        </h1>
+        <p className="text-muted-foreground text-sm">Start a new run from Home to work with a different dataset.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline">
+            <Link href={homeHref}>Workspace home</Link>
+          </Button>
+          <Button onClick={() => onSelectPhase("intake")}>
+            Open Intake <ArrowRight data-icon="inline-end" />
+          </Button>
+        </div>
+      </section>
+    );
+  }
 
+  return (
+    <div className="relative mx-auto w-full max-w-[820px] rounded-md border bg-card px-4 py-6 shadow-sm sm:p-9">
       <section className="relative">
-        <p className="font-mono text-[11px] tracking-[0.14em] text-sky-700 uppercase dark:text-sky-400">
-          01 · Choose the data
-        </p>
+        <p className="font-mono text-[11px] text-muted-foreground uppercase tracking-wider">01 · Choose the data</p>
 
         <h1 className="mt-3 font-[family-name:var(--font-lora)] font-normal text-3xl text-foreground leading-[1.28] tracking-[-0.01em] sm:text-[34px]">
           What do you want to study?
         </h1>
 
         <p className="mt-2.5 max-w-[60ch] text-[14.5px] text-muted-foreground leading-relaxed">
-          Pick data you already have, or describe what you need and the data agent will look for a public dataset.
-          Nothing is analysed until you choose.
+          Pick project data or describe your question to find a public dataset.
         </p>
 
         {checked && (
@@ -274,7 +292,7 @@ export function ChoosePhase({
               type="button"
               size="xs"
               variant="ghost"
-              disabled={!canWrite}
+              disabled={!canWrite || isChecking}
               onClick={() => onOpenAddData("upload")}
               className="h-7.5 whitespace-nowrap px-2.5 font-normal text-muted-foreground text-xs hover:text-foreground"
             >
@@ -445,9 +463,21 @@ export function ChoosePhase({
       )}
 
       {/* Already in this project */}
-      <section ref={projectListRef} id="choose-project-data" className="mt-10 border-t pt-5">
-        <div className="flex items-baseline justify-between gap-2">
+      <section ref={projectListRef} id="choose-project-data" className="mt-7">
+        <div className="flex flex-wrap items-center gap-2">
           <h2 className="font-semibold text-foreground text-sm">Already in this project</h2>
+          {projectDatasets.length > 1 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="ml-auto"
+              aria-pressed={compare}
+              onClick={() => setCompare(!compare)}
+            >
+              {compare ? "Hide comparison" : "Compare fields"}
+            </Button>
+          )}
           <span className="text-muted-foreground text-xs">
             {datasetsQuery.isPending
               ? "Loading…"
@@ -460,10 +490,14 @@ export function ChoosePhase({
             <Skeleton className="h-12 w-full rounded-lg" />
             <Skeleton className="h-12 w-full rounded-lg" />
           </div>
+        ) : datasetsQuery.isError ? (
+          <Button type="button" variant="outline" size="sm" onClick={() => void datasetsQuery.refetch()}>
+            Couldn’t load datasets. Retry
+          </Button>
         ) : projectDatasets.length === 0 ? (
           <p className="mt-3 text-muted-foreground text-xs">No datasets in this project yet.</p>
         ) : (
-          <ul className="mt-2 divide-y">
+          <ul className="mt-3 divide-y rounded-xl border">
             {projectDatasets.map((dataset) => {
               const version = dataset.latest_version;
               const approval = datasetApproval(dataset);
@@ -485,13 +519,22 @@ export function ChoosePhase({
               }
 
               return (
-                <li key={dataset.id} className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-3.5 py-3">
+                <li key={dataset.id} className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 p-3">
                   <span className="grid size-7 place-items-center rounded-md bg-muted text-muted-foreground">
                     <Table2 className="size-3.5" aria-hidden="true" />
                   </span>
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="truncate font-medium text-foreground text-sm">{dataset.name}</span>
-                    <span className="truncate text-muted-foreground text-xs">{formatDatasetMeta(dataset)}</span>
+                    <button
+                      type="button"
+                      disabled={!version || compare}
+                      className="truncate text-left font-medium text-sm enabled:hover:underline"
+                      title={dataset.name}
+                      aria-expanded={compare || expandedId === dataset.id}
+                      onClick={() => setExpandedId(expandedId === dataset.id ? null : dataset.id)}
+                    >
+                      {dataset.name}
+                    </button>
+                    <span className="text-muted-foreground text-xs">{formatDatasetMeta(dataset)}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
                     <span className={cn("hidden whitespace-nowrap text-xs sm:inline", statusClass)}>{statusText}</span>
@@ -499,11 +542,11 @@ export function ChoosePhase({
                       <Button
                         type="button"
                         size="xs"
-                        disabled={!canWrite || isChecking}
+                        disabled={!canWrite || isChecking || agentBusy}
                         onClick={() => handleUseProjectDataset(dataset)}
                         className="h-7.5 whitespace-nowrap px-3 text-xs"
                       >
-                        Use
+                        Use dataset
                       </Button>
                     ) : (
                       <Button
@@ -516,6 +559,19 @@ export function ChoosePhase({
                       </Button>
                     )}
                   </div>
+                  {version && (compare || expandedId === dataset.id) && (
+                    <div className="col-span-full flex max-h-32 flex-wrap gap-1 overflow-y-auto border-t pt-2">
+                      {version.column_names.length ? (
+                        version.column_names.map((name) => (
+                          <Badge key={name} variant="secondary">
+                            {name}
+                          </Badge>
+                        ))
+                      ) : (
+                        <span className="text-muted-foreground text-xs">Field names unavailable</span>
+                      )}
+                    </div>
+                  )}
                 </li>
               );
             })}

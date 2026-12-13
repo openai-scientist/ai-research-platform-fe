@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
 import {
@@ -28,7 +28,10 @@ import { Spinner } from "@/components/ui/spinner";
 
 import { scrollGridToColumn } from "../../../../_components/dataset-sheet-utils";
 import { StudioErrorAlert } from "../studio-error-alert";
+import type { TimelineItem } from "../timeline-reducer";
 import { versionLabel } from "../workflow/phase-5-treat/treat-model";
+import { ColumnReview } from "./column-review";
+import { IntakeSplit } from "./intake-split";
 import { SheetInspectorDialog } from "./sheet-inspectors";
 import type { ColumnSparkline, OutcomeRelationHeaderInfo } from "./sheet-model";
 import type { DataSheetWorkspaceController } from "./use-data-sheet-workspace";
@@ -103,8 +106,15 @@ function OutcomeRelationBar({ relation, lookLabel }: { relation: OutcomeRelation
  * Renders the compact scene line and masked preview data sheet with live column focus
  * and hover-preview marks driven by the Decision Card docked in the right chat rail.
  */
-export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspaceController }) {
+export function DataSheetCanvas({
+  controller,
+  source,
+}: {
+  source?: TimelineItem;
+  controller: DataSheetWorkspaceController;
+}) {
   const gridRef = useRef<HTMLDivElement>(null);
+  const [showRows, setShowRows] = useState(false);
 
   const {
     projectId,
@@ -178,12 +188,22 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
     onOpenSeal,
   } = controller;
 
+  const reference =
+    source?.kind === "tool_card"
+      ? source.subtitle
+      : source?.kind === "ask_question"
+        ? source.question
+        : source && "text" in source
+          ? source.text
+          : "";
+  const words = new Set(reference.split(/[^\p{L}\p{N}_]+/u));
+  const target = columns.find((name) => words.has(name)) ?? focusedColumn;
   // Smoothly scroll focused or scanning column into view
   useEffect(() => {
-    if (focusedColumn) {
-      scrollGridToColumn(gridRef.current, focusedColumn);
+    if (target) {
+      scrollGridToColumn(gridRef.current, target);
     }
-  }, [focusedColumn]);
+  }, [target]);
 
   useEffect(() => {
     if (scanningColumnIndex !== null && columns[scanningColumnIndex]) {
@@ -199,9 +219,11 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
   const candidateQuestions = handoff?.candidate_questions ?? [];
   const hasDecision = dockedDecision !== null;
   const liveWorking = isChecking || isScanningAnim || agentWorking || verifyRunning || edaRunning;
+  const reviewing = activePhase === "understand" && !showRows && checked && !isChecking;
+  const showSplit = activePhase === "intake" && checked && !isChecking && !hasDecision;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/20">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-muted/20">
       {/* ===== Compact Scene Line (Studio4) ===== */}
       <div className="flex shrink-0 flex-wrap items-end justify-between gap-4 px-4 pt-4 pb-3 sm:px-6">
         <div className="min-w-0 flex-1">
@@ -324,7 +346,12 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
       )}
 
       {/* ===== THE SHEET CARD ===== */}
-      <div className="relative mx-4 mb-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-card shadow-2xs ring-1 ring-border sm:mx-6 sm:mb-5">
+      <div
+        className={cn(
+          "relative mx-4 mb-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-card shadow-2xs ring-1 ring-border sm:mx-6 sm:mb-5",
+          (showSplit || reviewing) && "min-h-96",
+        )}
+      >
         {/* Sheet toolbar */}
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3.5 py-2 text-xs text-muted-foreground">
           <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-foreground">
@@ -333,8 +360,14 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
           </span>
 
           <span className="truncate font-mono text-[11px] tabular-nums">
-            preview · {previewRows.length} of {numFmt.format(totalRows)} rows
-            {previewMaskingApplied ? " · personal values masked" : ""}
+            {reviewing ? (
+              "Data dictionary"
+            ) : (
+              <>
+                preview · {previewRows.length} of {numFmt.format(totalRows)} rows
+                {previewMaskingApplied ? " · personal values masked" : ""}
+              </>
+            )}
           </span>
 
           <span className="flex-1" />
@@ -354,6 +387,11 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
             </Button>
           )}
 
+          {activePhase === "understand" && (
+            <Button type="button" size="xs" variant="outline" onClick={() => setShowRows(!showRows)}>
+              {showRows ? "View dictionary" : "Preview rows"}
+            </Button>
+          )}
           {activePhase === "understand" && (
             <Button
               type="button"
@@ -570,8 +608,16 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
         )}
 
         {/* Scrollable Sheet Grid (no docked overlay or bottom spacer — decisions live in the right rail) */}
+        <div className="flex flex-wrap gap-x-3 border-b px-3 py-1 text-muted-foreground text-xs">
+          <span>+ Added</span>
+          <span>Amber · Review</span>
+          <span>Old → new · Edited</span>
+          <span>Stripes · Restricted</span>
+        </div>
         <div ref={gridRef} className="min-h-0 flex-1 overflow-auto overscroll-contain">
-          {previewLoading && previewRows.length === 0 ? (
+          {reviewing ? (
+            <ColumnReview controller={controller} />
+          ) : previewLoading && previewRows.length === 0 ? (
             <div className="flex flex-col gap-2.5 p-4" role="status" aria-label="Loading dataset preview">
               <Skeleton className="h-9 w-full" />
               <Skeleton className="h-7 w-full" />
@@ -606,6 +652,9 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
                       #
                     </th>
                     {sheetData.headers.map((h) => {
+                      const step = controller.sortedSteps.find(
+                        (s) => s.columns.includes(h.name) && s.state !== "rejected",
+                      );
                       const clickable = mode.columnClickAction !== "none";
                       const roleStyle = h.meaning?.role
                         ? (ROLE_CHIP_STYLE[h.meaning.role] ?? ROLE_CHIP_STYLE.other)
@@ -620,6 +669,7 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
                           className={cn(
                             "sticky top-0 z-10 min-w-32 border-b bg-muted px-3 py-2 text-left align-top font-semibold transition-colors",
                             clickable && "cursor-pointer hover:bg-accent",
+                            h.name === target && "ring-2 ring-inset ring-amber-500",
                             h.highlight === "focus" && "bg-amber-500/12 shadow-[inset_0_-2px_0_var(--color-amber-500)]",
                             h.highlight === "scanning" && "bg-sky-500/12 shadow-[inset_0_-2px_0_var(--color-sky-500)]",
                             h.highlight === "added" &&
@@ -633,6 +683,12 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
                           <div className="flex items-center gap-1.5 whitespace-nowrap">
                             <span className="font-mono font-normal text-[10px] text-muted-foreground">{h.typeTag}</span>
                             <span className="truncate text-foreground">{h.name}</span>
+                            {(h.highlight === "added" || step?.state === "proposed") && (
+                              <Badge variant="outline">
+                                {step?.state === "proposed" ? "Proposed" : "+ "} {step?.proposed_by ?? "Agent"}
+                              </Badge>
+                            )}
+                            {h.highlight === "forbidden" && <Badge variant="outline">Locked</Badge>}
                             {h.locked && (
                               <Lock
                                 className="size-3 shrink-0 text-muted-foreground"
@@ -708,6 +764,8 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
                       key={row.rowIndex}
                       className={cn(
                         "ds-land transition-colors",
+                        row.cells.some((cell) => cell.tone === "focus_empty" || cell.tone === "odd") &&
+                          "bg-amber-500/10",
                         row.dropped && "bg-rose-500/8 line-through opacity-55",
                       )}
                     >
@@ -725,6 +783,7 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
                           title={cell.title}
                           className={cn(
                             "max-w-52 truncate whitespace-nowrap border-b px-3 py-1.5 transition-colors",
+                            cell.column === target && "bg-amber-500/10",
                             cell.numeric ? "text-right font-mono" : "text-left",
                             cell.tone === "empty" && "bg-rose-500/12 text-rose-700 dark:text-rose-300",
                             cell.tone === "focus_empty" &&
@@ -768,6 +827,14 @@ export function DataSheetCanvas({ controller }: { controller: DataSheetWorkspace
             </>
           )}
         </div>
+        {showSplit && <IntakeSplit key={datasetInfo?.versionId} controller={controller} />}
+        {reviewing && progress.phases.some((phase) => phase.key === "understand" && phase.state === "done") && (
+          <div className="flex justify-end border-t p-3">
+            <Button size="sm" onClick={() => onSelectPhase("survey")}>
+              Continue to Survey
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Secondary Inspector Dialog (per-column EDA chart, codebook/context, coverage, critique/compare, publish) */}
