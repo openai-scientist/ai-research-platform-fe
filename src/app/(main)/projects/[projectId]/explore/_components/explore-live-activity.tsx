@@ -1,9 +1,9 @@
 "use client";
 
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { FileText, Globe, Table2 } from "lucide-react";
+import { Code2, FileText, Globe, Table2 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -219,4 +219,45 @@ export function DraftAnswerText({ text, writing }: { text: string; writing: bool
 export function ExploreDraftAnswer({ stream, writing }: { stream: DraftStream; writing: boolean }) {
   const text = useDraftText(stream);
   return text ? <DraftAnswerText text={text} writing={writing} /> : null;
+}
+
+const FENCE = "```";
+
+/**
+ * The code in what the analysis model has written so far: what follows its first code fence, up
+ * to the closing one; null before the code begins (the model writes its plan first).
+ */
+export function streamedCode(text: string): string | null {
+  const open = text.indexOf(FENCE);
+  if (open === -1) return null;
+  const start = text.indexOf("\n", open);
+  if (start === -1) return null;
+  const close = text.indexOf(FENCE, start);
+  const code = text.slice(start + 1, close === -1 ? undefined : close);
+  return code.trim() ? code.replace(/\s+$/, "") : null;
+}
+
+/** The analysis code as the model writes it, its latest lines in view. */
+export function ExploreCodeStream({ stream, writing }: { stream: DraftStream; writing: boolean }) {
+  const code = streamedCode(useDraftText(stream));
+  const boxRef = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (box && code) box.scrollTop = box.scrollHeight;
+  }, [code]);
+  if (!code) return null;
+  return (
+    <div className="explore-message-enter flex min-w-0 flex-col gap-2" data-code-stream="true">
+      <div className="flex items-center gap-2.5 text-muted-foreground">
+        <Code2 className="size-4 shrink-0" aria-hidden="true" />
+        <span className={cn(writing && "explore-title-shimmer")}>{writing ? "Generating code" : "Code"}</span>
+      </div>
+      <pre
+        ref={boxRef}
+        className="explore-code-stream max-h-44 overflow-hidden rounded-xl border border-border/70 bg-muted/40 px-4 py-3 font-mono text-[12px] text-foreground/85 leading-relaxed"
+      >
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
 }

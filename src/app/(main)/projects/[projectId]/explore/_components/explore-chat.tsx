@@ -46,7 +46,7 @@ import type { DraftStream } from "./explore-draft-stream";
 import { formatResultCell, inferColumnPercentMode, parseExplanation } from "./explore-format";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
-import { ExploreDraftAnswer, ExploreLiveActivity } from "./explore-live-activity";
+import { ExploreCodeStream, ExploreDraftAnswer, ExploreLiveActivity } from "./explore-live-activity";
 import { containsMarkdownTable } from "./explore-markdown-tables";
 import {
   buildThreadChain,
@@ -519,6 +519,8 @@ function PendingAnswerBlock({
   progress,
   drafting = false,
   draftStream = null,
+  coding = false,
+  codeStream = null,
   stopping = false,
 }: {
   startedAtMs: number;
@@ -528,6 +530,8 @@ function PendingAnswerBlock({
   paperCount?: number;
   drafting?: boolean;
   draftStream?: DraftStream | null;
+  coding?: boolean;
+  codeStream?: DraftStream | null;
   stopping?: boolean;
 }) {
   const progressItems = progress ?? [];
@@ -545,6 +549,7 @@ function PendingAnswerBlock({
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <ExploreLiveActivity startedAtMs={startedAtMs} items={progressItems} stopping={stopping} />
+      {coding && codeStream && <ExploreCodeStream stream={codeStream} writing={!drafting && !stopping} />}
       {drafting && draftStream && <ExploreDraftAnswer stream={draftStream} writing={!stopping} />}
     </div>
   );
@@ -917,6 +922,7 @@ function MetricClarification({
 export function ExploreChat({
   revealStepId = null,
   draftStream = null,
+  codeStream = null,
   steps,
   stepsLoading,
   openedStepId,
@@ -962,6 +968,8 @@ export function ExploreChat({
   revealStepId?: string | null;
   /** The answer the running ask is writing, read only by the part that shows it. */
   draftStream?: DraftStream | null;
+  /** The code the running ask's analysis model is writing. */
+  codeStream?: DraftStream | null;
   projectId?: string;
   userId?: string;
   steps: readonly ExploreStep[];
@@ -1376,6 +1384,8 @@ export function ExploreChat({
                   paperCount={pending.paperCount}
                   drafting={pending.drafting}
                   draftStream={draftStream}
+                  coding={pending.coding}
+                  codeStream={codeStream}
                   stopping={pending.stopping}
                 />
               </div>

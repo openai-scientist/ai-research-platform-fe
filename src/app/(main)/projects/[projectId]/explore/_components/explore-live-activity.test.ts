@@ -13,6 +13,7 @@ import {
   draftMarkdown,
   ExploreDraftAnswer,
   ExploreLiveActivity,
+  streamedCode,
   thinkingElapsed,
 } from "./explore-live-activity";
 
@@ -106,5 +107,16 @@ describe("Answer being written", () => {
       createElement(ExploreDraftAnswer, { stream: createDraftStream(), writing: true }),
     );
     expect(html).toBe(""); // nothing written yet
+  });
+});
+
+describe("Analysis code being written", () => {
+  it("shows only the code, from its first fence to the closing one", () => {
+    expect(streamedCode('{"chart": {}}')).toBeNull(); // the plan comes first
+    expect(streamedCode('{"chart": {}}\n```python')).toBeNull();
+    expect(streamedCode("plan\n```python\nimport pandas as pd\nresult_df = df")).toBe(
+      "import pandas as pd\nresult_df = df",
+    );
+    expect(streamedCode("```python\nresult_df = df\n```\nmore")).toBe("result_df = df");
   });
 });

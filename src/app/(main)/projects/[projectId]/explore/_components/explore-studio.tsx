@@ -690,6 +690,9 @@ export function ExploreStudio({
   /** The answer the running ask is writing, outside React state so its pieces do not re-render the chat. */
   const draftStreamRef = useRef<DraftStream | null>(null);
   draftStreamRef.current ??= createDraftStream();
+  /** The code the analysis model is writing for the running ask, kept the same way. */
+  const codeStreamRef = useRef<DraftStream | null>(null);
+  codeStreamRef.current ??= createDraftStream();
   const [reportAvailable, setReportAvailable] = useState(true);
   const [insightAvailable, setInsightAvailable] = useState(true);
   const [explainAvailable, setExplainAvailable] = useState(true);
@@ -2469,7 +2472,9 @@ export function ExploreStudio({
       };
       let step: ExploreStep;
       let sawDraft = false;
+      let sawCode = false;
       draftStreamRef.current?.reset();
+      codeStreamRef.current?.reset();
       if (askStreamAvailable) {
         let sawStreamEvent = false;
         if (activeAskRef.current) activeAskRef.current.streaming = true;
@@ -2498,6 +2503,22 @@ export function ExploreStudio({
               setPending((current) =>
                 current && current.startedAtMs === startedAtMs
                   ? { ...current, streaming: true, progress: appendExploreProgress(current.progress, item) }
+                  : current,
+              );
+            },
+            onCode: (text) => {
+              sawStreamEvent = true;
+              if (!isCurrentRun()) return;
+              if (text === null) {
+                codeStreamRef.current?.reset();
+                return;
+              }
+              codeStreamRef.current?.append(text);
+              if (sawCode) return;
+              sawCode = true;
+              setPending((current) =>
+                current && current.startedAtMs === startedAtMs
+                  ? { ...current, streaming: true, coding: true }
                   : current,
               );
             },
@@ -4000,6 +4021,7 @@ export function ExploreStudio({
             <ExploreChat
               revealStepId={revealStepId}
               draftStream={draftStreamRef.current}
+              codeStream={codeStreamRef.current}
               projectId={projectId}
               userId={userId}
               steps={sessionSteps}

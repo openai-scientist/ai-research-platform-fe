@@ -150,6 +150,11 @@
   margin-top: 0.75rem;
 }
 
+/* The analysis code as it is written: its older lines fade out at the top. */
+.explore-code-stream {
+  mask-image: linear-gradient(to bottom, transparent 0, black 2rem);
+}
+
 /* Each word of an answer being written fades in from a soft blur as it appears. */
 .explore-word {
   animation: explore-word-in 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
