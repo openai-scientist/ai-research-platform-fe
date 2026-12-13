@@ -1403,17 +1403,7 @@ export function ExploreChat({
                   <UserQuestionBubble question={step.question} parentNumber={item.parentNumber} />
 
                   {assistantBody}
-                  {step.verification && <VerificationDetails verification={step.verification} />}
-                  {step.provenance && (
-                    <p className="text-muted-foreground text-xs">
-                      Selected sources: {step.provenance.selected_sources.length}. Loaded sources:{" "}
-                      {step.provenance.loaded_sources.length}.{" "}
-                      {step.provenance.used_sources === null
-                        ? "Sources used could not be verified."
-                        : `Sources used: ${step.provenance.used_sources.join(", ") || "none"}.`}{" "}
-                      {step.provenance.execution_source_evidence}
-                    </p>
-                  )}
+                  <VerificationDetails verification={step.verification} provenance={step.provenance} />
                 </article>
               );
             })}

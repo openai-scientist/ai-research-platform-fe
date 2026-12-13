@@ -32,20 +32,56 @@ export function isAuthorizedMetricSelection(step: ExploreStep, sourceId: string,
   );
 }
 
-export function VerificationDetails({ verification }: { verification: ExploreVerification }) {
-  const labels: Record<string, string> = { output: "Numeric output", source_usage: "Source usage" };
+const CHECK_LABELS: Record<string, string> = {
+  metric: "Metric",
+  operation: "Operation",
+  output: "Numeric result",
+  source_usage: "Sources used",
+};
+
+const SUMMARY: Record<ExploreVerification["status"], string> = {
+  pass: "Checked against the data",
+  unverified: "Not independently checked",
+  blocked: "Check failed",
+};
+
+/** One quiet line under an answer; the checks and sources open on demand. */
+export function VerificationDetails({
+  verification,
+  provenance,
+}: {
+  verification?: ExploreVerification | null;
+  provenance?: ExploreStep["provenance"];
+}) {
+  if (!verification && !provenance) return null;
+  const checks = verification?.checks ?? [];
+  // Each reason is repeated by its check; show the reasons only when no check carries them.
+  const reasons = checks.length > 0 ? [] : (verification?.reasons ?? []);
   return (
-    <div className="flex min-w-0 flex-col gap-1 text-muted-foreground text-xs">
-      <p>Overall verification: {verification.status}</p>
-      {verification.reasons.map((reason) => (
-        <p key={reason}>{reason}</p>
-      ))}
-      {verification.checks.map((check) => (
-        <p key={JSON.stringify(check)} className="break-words">
-          {labels[check.code] ?? check.code}: {check.status}
-          {check.reason ? ` — ${check.reason}` : ""}
-        </p>
-      ))}
-    </div>
+    <details className="group min-w-0 text-muted-foreground text-xs">
+      <summary className="w-fit cursor-pointer list-none select-none hover:text-foreground">
+        {verification ? SUMMARY[verification.status] : "Sources"}
+        <span className="ml-1 group-open:hidden">· details</span>
+      </summary>
+      <ul className="mt-1.5 flex flex-col gap-1 border-l pl-3">
+        {checks.map((check) => (
+          <li key={JSON.stringify(check)} className="break-words">
+            <span className="font-medium">{CHECK_LABELS[check.code] ?? check.code}</span>: {check.status}
+            {check.reason ? ` — ${check.reason}` : ""}
+          </li>
+        ))}
+        {reasons.map((reason) => (
+          <li key={reason}>{reason}</li>
+        ))}
+        {provenance && (
+          <li>
+            Sources: {provenance.selected_sources.length} selected, {provenance.loaded_sources.length} loaded
+            {provenance.used_sources === null
+              ? "; which were used could not be confirmed."
+              : `; used ${provenance.used_sources.join(", ") || "none"}.`}
+          </li>
+        )}
+      </ul>
+    </details>
   );
 }
