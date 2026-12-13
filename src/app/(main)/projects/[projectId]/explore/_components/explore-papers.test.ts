@@ -88,7 +88,7 @@ function makePaperStep(overrides: Partial<ExploreStep> = {}): ExploreStep {
 }
 
 describe("explore-papers scope inference and availability", () => {
-  it("renders a paper-specific waiting state without a simulated chart or code", () => {
+  it("renders a waiting state without a simulated chart, code or steps", () => {
     const html = renderToStaticMarkup(
       createElement(
         QueryClientProvider,
@@ -117,10 +117,9 @@ describe("explore-papers scope inference and availability", () => {
         }),
       ),
     );
-    expect(html).toContain("Preparing your answer");
-    expect(html).toContain('data-paper-phase="waiting"');
-    expect(html).toContain('role="status"');
-    expect(html.match(/<time\b/g)).toHaveLength(1);
+    // Only what the backend reported: before its first progress event, "Thinking" and the time.
+    expect(html).toContain("Thinking");
+    expect(html).toContain('data-live-progress="true"');
     expect(html).not.toContain("ds-working");
     expect(html).not.toContain("Searching selected papers");
   });

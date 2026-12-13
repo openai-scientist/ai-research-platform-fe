@@ -735,7 +735,7 @@ describe("Explore UI rendering", () => {
     expect(workingFloatingHtml).not.toContain("Agent is working…");
   });
 
-  it("renders ExploreChat with Worked duration, collapsible code, result card, actions, Running 1 step loader, and Stopped notice", () => {
+  it("renders ExploreChat with Worked duration, collapsible code, result card, actions, Thinking loader, and Stopped notice", () => {
     const step1 = makeStep("s1", null, {
       question: "Average alcohol by class",
       duration_ms: 22_000,
@@ -786,8 +786,8 @@ describe("Explore UI rendering", () => {
     expect(chatHtml).toContain("Sort descending");
     expect(chatHtml).toContain("Follow-up to Q1");
     expect(chatHtml).toContain("Compare flavanoids across classes");
-    expect(chatHtml).toContain("Running 1 step");
-    expect(chatHtml).toContain("Reading the columns…");
+    expect(chatHtml).toContain("Thinking");
+    expect(chatHtml).toContain('data-live-progress="true"');
     expect(chatHtml).not.toContain("Thread - 1");
 
     const stoppedHtml = renderToStaticMarkup(

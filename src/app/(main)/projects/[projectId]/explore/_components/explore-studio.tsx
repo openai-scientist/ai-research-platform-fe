@@ -678,6 +678,8 @@ export function ExploreStudio({
   } | null>(null);
   const intentSequenceRef = useRef(0);
   const [askStreamAvailable, setAskStreamAvailable] = useState(true);
+  /** The step just answered in this tab: its answer is typed out once. */
+  const [revealStepId, setRevealStepId] = useState<string | null>(null);
   const [reportAvailable, setReportAvailable] = useState(true);
   const [insightAvailable, setInsightAvailable] = useState(true);
   const [explainAvailable, setExplainAvailable] = useState(true);
@@ -2503,6 +2505,7 @@ export function ExploreStudio({
       }
       if (!isCurrentRun()) return;
 
+      setRevealStepId(step.id);
       queryClient.setQueryData<ExploreSessionDetail>(exploreKeys.session(projectId, sid), (prev) =>
         upsertExploreStepInDetail(prev, step),
       );
@@ -3980,6 +3983,7 @@ export function ExploreStudio({
             />
           ) : (
             <ExploreChat
+              revealStepId={revealStepId}
               projectId={projectId}
               userId={userId}
               steps={sessionSteps}

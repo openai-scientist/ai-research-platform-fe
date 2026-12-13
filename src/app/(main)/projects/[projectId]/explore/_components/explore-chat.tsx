@@ -45,6 +45,7 @@ import { DetailedExplanationBlock } from "./explore-detailed-explanation";
 import { formatResultCell, inferColumnPercentMode, parseExplanation } from "./explore-format";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
+import { ExploreLiveActivity } from "./explore-live-activity";
 import { containsMarkdownTable } from "./explore-markdown-tables";
 import {
   buildThreadChain,
@@ -72,10 +73,10 @@ import {
   summarizeReportBlocks,
 } from "./explore-report";
 import { ReportMarkdownBlock } from "./explore-report-view";
+import { useRevealedText } from "./explore-reveal";
 import { ExploreMarkdown, FormattedRichText } from "./explore-rich-text";
 import { formatStepTime, formatWorkedLabel, formatWorkingElapsed } from "./explore-timer";
 import { isAuthorizedMetricSelection } from "./explore-verification";
-import { PaperWorkingNode } from "./paper-working-node";
 import { WorkingNode } from "./working-node";
 
 import "../../workspaces/_components/data-studio/rail.css";
@@ -381,7 +382,8 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
 }
 
 /** Markdown lead + bullets explanation block (falls back to full `ExploreMarkdown` when tables are present). */
-function AnswerExplanation({ text }: { text: string }) {
+function AnswerExplanation({ text: fullText, revealKey = null }: { text: string; revealKey?: string | null }) {
+  const { text } = useRevealedText(fullText, revealKey);
   const hasTable = useMemo(() => containsMarkdownTable(text), [text]);
   const parsed = useMemo(() => (hasTable ? { lead: "", bullets: [] } : parseExplanation(text)), [hasTable, text]);
 
@@ -513,9 +515,7 @@ function AnswerActions({
 function PendingAnswerBlock({
   startedAtMs,
   mode = "answer",
-  scope = "data",
   progress,
-  paperCount,
   stopping = false,
 }: {
   startedAtMs: number;
@@ -525,107 +525,19 @@ function PendingAnswerBlock({
   paperCount?: number;
   stopping?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(true);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-
-  useEffect(() => {
-    if (scope === "papers") return;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => setNowMs(Date.now()), 500);
-    return () => window.clearInterval(timer);
-  }, [scope]);
-
   const progressItems = progress ?? [];
-  const elapsedLabel = formatWorkingElapsed(startedAtMs, nowMs);
-
-  if (scope === "papers") {
-    return (
-      <div className="explore-message-enter flex min-w-0 flex-col gap-2">
-        <PaperWorkingNode
-          startedAtMs={startedAtMs}
-          progress={progressItems}
-          paperCount={paperCount}
-          stopping={stopping}
-        />
-        {progressItems.length > 0 && (
-          <Collapsible open={expanded} onOpenChange={setExpanded} className="flex min-w-0 flex-col gap-2">
-            <CollapsibleTrigger asChild>
-              <button
-                type="button"
-                className={cn(
-                  "inline-flex w-fit items-center gap-1 rounded-md px-1 py-0.5 text-muted-foreground text-xs hover:bg-muted/60 hover:text-foreground",
-                  FOCUS,
-                )}
-              >
-                <ChevronRight
-                  className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")}
-                  aria-hidden="true"
-                />
-                Progress details
-              </button>
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <ExploreProgressTimeline items={progressItems} activeLast={!stopping} />
-            </CollapsibleContent>
-          </Collapsible>
-        )}
-      </div>
-    );
-  }
-
-  if (progressItems.length > 0) {
-    return (
-      <div className="explore-message-enter flex min-w-0 flex-col gap-2" aria-live="polite" data-live-progress="true">
-        <Collapsible open={expanded} onOpenChange={setExpanded} className="flex min-w-0 flex-col gap-2">
-          <CollapsibleTrigger asChild>
-            <button
-              type="button"
-              className={cn(
-                "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
-                FOCUS,
-              )}
-            >
-              <ChevronRight
-                className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")}
-                aria-hidden="true"
-              />
-              <span className="font-medium text-foreground/90">{stopping ? "Stopping" : "Thinking"}</span>
-              <span className="font-mono text-muted-foreground tabular-nums">{elapsedLabel}</span>
-            </button>
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <ExploreProgressTimeline items={progressItems} activeLast={!stopping} />
-          </CollapsibleContent>
-        </Collapsible>
-      </div>
-    );
-  }
-
-  if (scope === "auto") {
+  if (mode === "report" && progressItems.length === 0) {
     return (
       <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
         <div className="flex items-center gap-2 text-muted-foreground text-xs">
-          <Search className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>Choosing the best source for your question</span>
+          <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Starting report</span>
         </div>
-        <WorkingNode statusLabel="Analyzing your question…" />
+        <WorkingNode statusLabel="Starting multi-step report…" />
       </div>
     );
   }
-
-  return (
-    <div className="explore-message-enter flex flex-col gap-2" aria-live="polite">
-      <div className="flex items-center gap-2 text-muted-foreground text-xs">
-        {mode === "report" ? (
-          <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-        ) : (
-          <BarChart2 className="size-3.5 shrink-0" aria-hidden="true" />
-        )}
-        <span>{mode === "report" ? "Starting report" : "Running 1 step"}</span>
-      </div>
-      <WorkingNode statusLabel={mode === "report" ? "Starting multi-step report…" : undefined} />
-    </div>
-  );
+  return <ExploreLiveActivity startedAtMs={startedAtMs} items={progressItems} stopping={stopping} />;
 }
 
 /** Julius-style live progress list for a running report step ("Running 3 steps" + vertical rail + WorkingNode). */
@@ -993,6 +905,7 @@ function MetricClarification({
 }
 
 export function ExploreChat({
+  revealStepId = null,
   steps,
   stepsLoading,
   openedStepId,
@@ -1034,6 +947,8 @@ export function ExploreChat({
   onDismissIngest,
   composer,
 }: {
+  /** The step just answered in this tab, whose answer is typed out once. */
+  revealStepId?: string | null;
   projectId?: string;
   userId?: string;
   steps: readonly ExploreStep[];
@@ -1185,6 +1100,10 @@ export function ExploreChat({
               const hasPaperContext = papersEnabled ? true : Boolean(step.answered_from);
               const showDataChip = hasPaperContext && answeredFrom === "data";
               const isOpened = panelOpen && openedStepId === step.id;
+              // Just answered here: it may reach the list while its waiting turn is still shown.
+              const fresh =
+                revealStepId === step.id ||
+                (pending !== null && step.question === pending.question && item === chain[chain.length - 1]);
               const isReportOpened = panelOpen && openedReportStepId === step.id;
 
               let assistantBody: ReactNode;
@@ -1346,6 +1265,7 @@ export function ExploreChat({
                 assistantBody = (
                   <ExplorePaperAnswer
                     step={step}
+                    reveal={fresh}
                     papersByFileId={papersByFileId}
                     papersLoaded={papersLoaded}
                     activeCitationKey={activeCitationKey}
@@ -1373,7 +1293,7 @@ export function ExploreChat({
 
                     <ResultArtifactCard item={item} opened={isOpened} onOpen={() => onOpenStep(step)} />
 
-                    {item.takeaway && <AnswerExplanation text={item.takeaway} />}
+                    {item.takeaway && <AnswerExplanation text={item.takeaway} revealKey={fresh ? step.id : null} />}
 
                     <DetailedExplanationBlock
                       step={step}

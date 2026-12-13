@@ -58,6 +58,7 @@ import {
   parseCitationTokens,
 } from "./explore-papers";
 import { ExploreProgressTimeline } from "./explore-progress-timeline";
+import { useRevealedText } from "./explore-reveal";
 import { formatStepTime, formatWorkedLabel } from "./explore-timer";
 
 const ANSWER_REMARK_PLUGINS = [remarkGfm, [remarkMath, { singleDollarTextMath: false }]] satisfies PluggableList;
@@ -347,6 +348,7 @@ export function PaperNotFoundCard({
  */
 export function ExplorePaperAnswer({
   step,
+  reveal = false,
   papersByFileId,
   papersLoaded = false,
   activeCitationKey = null,
@@ -359,6 +361,8 @@ export function ExplorePaperAnswer({
   onReaskWithData,
 }: {
   step: ExploreStep;
+  /** Type the answer out: it was just answered in this tab. */
+  reveal?: boolean;
   papersByFileId?: ReadonlyMap<string, PaperIndexItem>;
   papersLoaded?: boolean;
   activeCitationKey?: string | null;
@@ -374,6 +378,7 @@ export function ExplorePaperAnswer({
 }) {
   const payload = useMemo(() => getPaperAnswerPayload(step), [step]);
   const citationMap = useMemo(() => buildCitationMap(payload.citations), [payload.citations]);
+  const { text: shownAnswer } = useRevealedText(payload.answer, reveal ? step.id : null);
   const sourcesChanged = useMemo(
     () => hasStepSourcesChanged(step, papersByFileId, papersLoaded),
     [papersByFileId, papersLoaded, step],
@@ -392,10 +397,10 @@ export function ExplorePaperAnswer({
 
   const threadMessage = useMemo(() => {
     const contentParts: ThreadAssistantMessagePart[] = [];
-    if (payload.answer.trim()) {
+    if (shownAnswer.trim()) {
       contentParts.push({
         type: "text",
-        text: payload.answer,
+        text: shownAnswer,
       });
     }
     for (const citation of payload.citations) {
@@ -419,7 +424,7 @@ export function ExplorePaperAnswer({
       step.id,
       { type: "complete", reason: "stop" },
     );
-  }, [papersByFileId, payload.answer, payload.citations, step.created_at, step.id]);
+  }, [papersByFileId, shownAnswer, payload.citations, step.created_at, step.id]);
 
   const TextPart: TextMessagePartComponent = useMemo(
     () =>

@@ -1,0 +1,156 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+
+import { cn } from "cn";
+import { FileText, Globe, Table2 } from "lucide-react";
+
+import type { ExploreProgressSource, ExploreReportProgressItem } from "@/lib/api/services/fetch-explore";
+
+import { stripProgressLabelMarkdown } from "./explore-progress-timeline";
+
+const VISIBLE_SOURCES = 4;
+
+/** Every source the backend reported handing to retrieval or analysis, once each, in order. */
+export function activitySources(items: readonly ExploreReportProgressItem[]): ExploreProgressSource[] {
+  const seen = new Map<string, ExploreProgressSource>();
+  for (const item of items)
+    for (const source of item.sources ?? []) {
+      const key = `${source.kind}:${source.id || source.label}`;
+      if (!seen.has(key)) seen.set(key, source);
+    }
+  return [...seen.values()];
+}
+
+/** Whole seconds since the ask started, as "7s" or "1m 05s". */
+export function thinkingElapsed(startedAtMs: number, nowMs: number): string {
+  const seconds = Math.max(0, Math.floor((nowMs - startedAtMs) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+}
+
+function ThinkingGlyph({ active }: { active: boolean }) {
+  return (
+    <span aria-hidden="true" className={cn("explore-think-grid", active && "explore-think-grid-active")}>
+      {Array.from({ length: 9 }, (_, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: fixed 3×3 glyph
+        <span key={i} />
+      ))}
+    </span>
+  );
+}
+
+function SourceChip({ source }: { source: ExploreProgressSource }) {
+  const Icon = source.kind === "paper" ? FileText : Table2;
+  return (
+    <span
+      title={source.label}
+      className="inline-flex max-w-60 items-center gap-1.5 rounded-md border border-border/70 bg-muted/50 px-2 py-1 text-foreground/90 text-xs"
+    >
+      <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="truncate">{source.label}</span>
+    </span>
+  );
+}
+
+/**
+ * What the model is doing while an ask runs, as the backend reports it over the ask stream:
+ * "Thinking" with the time so far, the sources it searched, then each step, the current one
+ * highlighted. Nothing is shown that the backend did not report.
+ */
+export function ExploreLiveActivity({
+  startedAtMs,
+  items,
+  stopping = false,
+}: {
+  startedAtMs: number;
+  items: readonly ExploreReportProgressItem[];
+  stopping?: boolean;
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const sources = useMemo(() => activitySources(items), [items]);
+  const steps = items.filter((item) => item.type !== "route" || items.length === 1);
+  const hiddenSources = sources.length - VISIBLE_SOURCES;
+  const searchedPapers = sources.some((source) => source.kind === "paper");
+
+  return (
+    <div
+      className="explore-message-enter flex min-w-0 flex-col gap-3 text-sm"
+      aria-live="polite"
+      data-live-progress="true"
+    >
+      <div className="flex items-center gap-2.5">
+        <ThinkingGlyph active={!stopping} />
+        <span className={cn("font-medium", stopping ? "text-muted-foreground" : "explore-title-shimmer")}>
+          {stopping ? "Stopping" : "Thinking"}
+        </span>
+        <span className="text-muted-foreground tabular-nums">{thinkingElapsed(startedAtMs, nowMs)}</span>
+      </div>
+
+      {sources.length > 0 && (
+        <div className="explore-message-enter flex min-w-0 flex-col gap-2">
+          <div className="flex items-center gap-2.5 text-foreground/80">
+            <Globe className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>{searchedPapers ? "Searched" : "Loaded"}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 pl-6.5">
+            {sources.slice(0, VISIBLE_SOURCES).map((source) => (
+              <SourceChip key={`${source.kind}:${source.id || source.label}`} source={source} />
+            ))}
+            {hiddenSources > 0 && (
+              <span
+                title={sources
+                  .slice(VISIBLE_SOURCES)
+                  .map((source) => source.label)
+                  .join(", ")}
+                className="inline-flex items-center rounded-md border border-border/70 px-2 py-1 text-muted-foreground text-xs tabular-nums"
+              >
+                +{hiddenSources} more
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {steps.length > 0 && (
+        <ol className="flex min-w-0 flex-col">
+          {steps.map((item, index) => {
+            const last = index === steps.length - 1;
+            const active = last && !stopping && item.type !== "error";
+            return (
+              <li key={`${item.at}-${item.type}`} className="explore-message-enter flex min-w-0 items-stretch gap-2.5">
+                <span aria-hidden="true" className="relative flex w-4 shrink-0 flex-col items-center">
+                  {index > 0 && <span className="h-1.5 w-px bg-border" />}
+                  <span
+                    className={cn(
+                      "mt-[3px] shrink-0",
+                      index === 0 && "mt-[9px]",
+                      active ? "explore-step-active size-2 rounded-[2px] bg-sky-500" : "size-1.5 rounded-full",
+                      !active && (item.type === "error" ? "bg-destructive" : "bg-muted-foreground/50"),
+                    )}
+                  />
+                  {!last && <span className="w-px flex-1 bg-border" />}
+                </span>
+                <span
+                  className={cn(
+                    "min-w-0 pb-3 leading-6",
+                    last && "pb-0",
+                    active && "explore-title-shimmer",
+                    !active && (item.type === "error" ? "text-destructive" : "text-muted-foreground"),
+                  )}
+                >
+                  {stripProgressLabelMarkdown(item.label)}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
+  );
+}
