@@ -324,16 +324,16 @@ export function ExploreCodeStream({ stream, writing }: { stream: DraftStream; wr
   }, [block]);
   if (!block) return null;
   return (
-    <div ref={boxRef} className="explore-message-enter flex min-w-0 flex-col gap-2" data-code-stream="true">
-      <div className="flex items-center gap-2.5 text-muted-foreground">
-        <Code2 className="size-4 shrink-0" aria-hidden="true" />
+    <div ref={boxRef} className="explore-message-enter flex min-w-0 flex-col gap-1.5" data-code-stream="true">
+      <div className="flex items-center gap-2 text-muted-foreground text-xs">
+        <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
         <span className={cn(writing && "explore-title-shimmer")}>{writing ? "Generating code" : "Code"}</span>
       </div>
       <CodeBlock
-        className="explore-code-stream"
+        className="explore-code-stream ml-5.5 max-w-2xl"
         code={block.code}
         language={block.language ?? "python"}
-        maxHeight={176}
+        maxHeight={98}
         copyable={false}
       />
     </div>

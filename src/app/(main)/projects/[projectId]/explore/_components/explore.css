@@ -152,7 +152,29 @@
 
 /* The analysis code as it is written: its older lines fade out at the top. */
 .explore-code-stream .ui-code__scroll {
-  mask-image: linear-gradient(to bottom, transparent 0, black 2rem);
+  mask-image: linear-gradient(to bottom, transparent 0, black 1.5rem);
+}
+
+/* A small box, a few lines high, without the code block's header. */
+.explore-code-stream.ui-code {
+  padding: 0;
+  border: 1px solid var(--border);
+  background: transparent;
+}
+
+.explore-code-stream .ui-code__head {
+  display: none;
+}
+
+.explore-code-stream .ui-code__pre {
+  padding: 6px 0;
+  font-size: 11.5px;
+}
+
+.explore-code-stream .ui-code__line {
+  min-height: 17px;
+  padding: 0 12px;
+  line-height: 17px;
 }
 
 /* Each word of an answer being written fades in from a soft blur as it appears. */
