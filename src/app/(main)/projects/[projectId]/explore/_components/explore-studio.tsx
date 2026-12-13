@@ -678,6 +678,12 @@ export function ExploreStudio({
     state: "checking" | "clarify" | "unavailable" | "paper-report";
   } | null>(null);
   const intentSequenceRef = useRef(0);
+  // The check is a quick lookup, so it shows nothing; the dialog opens only when the reader must
+  // choose, and keeps its last choice on screen while it closes.
+  const outputChoice = intentPrompt && intentPrompt.state !== "checking" ? intentPrompt : null;
+  const shownChoiceRef = useRef(outputChoice);
+  if (outputChoice) shownChoiceRef.current = outputChoice;
+  const shownChoice = outputChoice ?? shownChoiceRef.current;
   const [askStreamAvailable, setAskStreamAvailable] = useState(true);
   /** The step just answered in this tab: its answer is typed out once. */
   const [revealStepId, setRevealStepId] = useState<string | null>(null);
@@ -3608,44 +3614,34 @@ export function ExploreStudio({
     >
       {documentReviews.dialog}
       <Dialog
-        open={Boolean(intentPrompt)}
+        open={Boolean(outputChoice)}
         onOpenChange={(open) => {
           if (!open) resolveIntentPrompt(null);
         }}
       >
-        <DialogContent showCloseButton={intentPrompt?.state !== "checking"}>
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle>
-              {intentPrompt?.state === "checking" ? "Checking your request" : "Choose an output"}
-            </DialogTitle>
+            <DialogTitle>Choose an output</DialogTitle>
             <DialogDescription>
-              {intentPrompt?.state === "checking"
-                ? "Determining whether to answer or create a report…"
-                : intentPrompt?.state === "paper-report"
-                  ? "Reports are not available for documents. You can ask for an answer instead."
-                  : intentPrompt?.state === "unavailable"
-                    ? "Automatic selection is unavailable. Choose how to continue."
-                    : "Would you like a direct answer or a report?"}
+              {shownChoice?.state === "paper-report"
+                ? "Reports are not available for documents. You can ask for an answer instead."
+                : shownChoice?.state === "unavailable"
+                  ? "Automatic selection is unavailable. Choose how to continue."
+                  : "Would you like a direct answer or a report?"}
             </DialogDescription>
           </DialogHeader>
-          {intentPrompt?.state !== "checking" && (
-            <p className="max-h-32 overflow-y-auto break-words rounded-md bg-muted p-3 text-sm">
-              {intentPrompt?.question}
-            </p>
-          )}
+          <p className="max-h-32 overflow-y-auto break-words rounded-md bg-muted p-3 text-sm">
+            {shownChoice?.question}
+          </p>
           <DialogFooter>
             <Button variant="outline" onClick={() => resolveIntentPrompt(null)}>
               Cancel
             </Button>
-            {intentPrompt?.state !== "checking" && (
-              <>
-                <Button variant="outline" onClick={() => resolveIntentPrompt("answer")}>
-                  Answer
-                </Button>
-                {intentPrompt?.scope === "data" && reportAvailable && (
-                  <Button onClick={() => resolveIntentPrompt("report")}>Create report</Button>
-                )}
-              </>
+            <Button variant="outline" onClick={() => resolveIntentPrompt("answer")}>
+              Answer
+            </Button>
+            {shownChoice?.scope === "data" && reportAvailable && (
+              <Button onClick={() => resolveIntentPrompt("report")}>Create report</Button>
             )}
           </DialogFooter>
         </DialogContent>
