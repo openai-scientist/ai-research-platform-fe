@@ -512,8 +512,14 @@ function PendingAnswerBlock({
   }
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <ExploreLiveActivity startedAtMs={startedAtMs} items={progressItems} stopping={stopping} />
-      {coding && codeStream && <ExploreCodeStream stream={codeStream} writing={!drafting && !stopping} />}
+      <ExploreLiveActivity
+        startedAtMs={startedAtMs}
+        items={progressItems}
+        stopping={stopping}
+        analysisDetail={
+          coding && codeStream ? <ExploreCodeStream stream={codeStream} writing={!drafting && !stopping} /> : null
+        }
+      />
       {drafting && draftStream && <ExploreDraftAnswer stream={draftStream} writing={!stopping} />}
     </div>
   );

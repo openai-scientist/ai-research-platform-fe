@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
 import { Code2, FileText, Globe, Table2 } from "lucide-react";
@@ -99,10 +99,13 @@ export function ExploreLiveActivity({
   startedAtMs,
   items,
   stopping = false,
+  analysisDetail = null,
 }: {
   startedAtMs: number;
   items: readonly ExploreReportProgressItem[];
   stopping?: boolean;
+  /** Shown inside the analysis step (the code the model is writing for it). */
+  analysisDetail?: ReactNode;
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
@@ -114,6 +117,7 @@ export function ExploreLiveActivity({
   const steps = items.filter((item) => item.type !== "route" || items.length === 1);
   const hiddenSources = sources.length - VISIBLE_SOURCES;
   const searchedPapers = sources.some((source) => source.kind === "paper");
+  const analysisIndex = steps.findLastIndex((item) => item.type === "synthesize");
 
   return (
     <div
@@ -158,6 +162,7 @@ export function ExploreLiveActivity({
         <ol className="flex min-w-0 flex-col">
           {steps.map((item, index) => {
             const last = index === steps.length - 1;
+            const detail = index === analysisIndex ? analysisDetail : null;
             const active = last && !stopping && item.type !== "error";
             return (
               <li key={`${item.at}-${item.type}`} className="explore-message-enter flex min-w-0 items-stretch gap-2.5">
@@ -173,16 +178,18 @@ export function ExploreLiveActivity({
                   />
                   {!last && <span className="w-px flex-1 bg-border" />}
                 </span>
-                <span
-                  className={cn(
-                    "min-w-0 pb-3 leading-6",
-                    last && "pb-0",
-                    active && "explore-title-shimmer",
-                    !active && (item.type === "error" ? "text-destructive" : "text-muted-foreground"),
-                  )}
-                >
-                  {stripProgressLabelMarkdown(item.label)}
-                </span>
+                <div className={cn("flex min-w-0 flex-1 flex-col pb-3", last && "pb-0")}>
+                  <span
+                    className={cn(
+                      "min-w-0 leading-6",
+                      active && "explore-title-shimmer",
+                      !active && (item.type === "error" ? "text-destructive" : "text-muted-foreground"),
+                    )}
+                  >
+                    {stripProgressLabelMarkdown(item.label)}
+                  </span>
+                  {detail}
+                </div>
               </li>
             );
           })}
@@ -324,13 +331,13 @@ export function ExploreCodeStream({ stream, writing }: { stream: DraftStream; wr
   }, [block]);
   if (!block) return null;
   return (
-    <div ref={boxRef} className="explore-message-enter flex min-w-0 flex-col gap-1.5" data-code-stream="true">
-      <div className="flex items-center gap-2 text-muted-foreground text-xs">
-        <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
+    <div ref={boxRef} className="explore-message-enter flex min-w-0 flex-col gap-1 pt-1" data-code-stream="true">
+      <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
+        <Code2 className="size-3 shrink-0" aria-hidden="true" />
         <span className={cn(writing && "explore-title-shimmer")}>{writing ? "Generating code" : "Code"}</span>
       </div>
       <CodeBlock
-        className="explore-code-stream ml-5.5 max-w-2xl"
+        className="explore-code-stream max-w-2xl"
         code={block.code}
         language={block.language ?? "python"}
         maxHeight={98}

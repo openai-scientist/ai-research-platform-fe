@@ -54,6 +54,20 @@ describe("Live ask activity", () => {
     expect(html).not.toContain("Selected papers source"); // routing is not a step worth showing
     expect(html.match(/explore-step-active/g)).toHaveLength(1);
   });
+  it("shows the analysis code inside the analysis step, not after the steps", () => {
+    const html = renderToStaticMarkup(
+      createElement(ExploreLiveActivity, {
+        startedAtMs: Date.now(),
+        items,
+        analysisDetail: createElement("pre", { "data-detail": "code" }, "result_df = df"),
+      }),
+    );
+    const step = html.indexOf("Generating an answer from retrieved excerpts");
+    const detail = html.indexOf('data-detail="code"');
+    expect(step).toBeGreaterThan(-1);
+    expect(detail).toBeGreaterThan(step);
+    expect(html.indexOf("</ol>")).toBeGreaterThan(detail);
+  });
   it("stops highlighting once stopping", () => {
     const html = renderToStaticMarkup(
       createElement(ExploreLiveActivity, { startedAtMs: Date.now(), items, stopping: true }),
