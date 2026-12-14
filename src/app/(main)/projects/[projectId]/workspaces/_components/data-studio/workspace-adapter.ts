@@ -168,6 +168,11 @@ export interface SetupNote {
   method: string | null;
   /** Holdout share, 0 to 1. */
   fraction: number | null;
+  /** Rules locked at setup, such as "duration: not a predictor". */
+  locks?: string[];
+  /** Column the split keeps whole (a group) or orders by (time). */
+  splitColumn?: string | null;
+  lockedAt?: string;
 }
 const EMPTY_NOTES: Record<string, SetupNote> = {};
 const notesKey = (projectId: string) => `dsw-setup-notes:${projectId}`;

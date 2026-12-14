@@ -18,7 +18,7 @@ import { FirstRunView } from "./first-run-view";
 import { HandoffsView, SettingsView } from "./handoffs-settings-views";
 import { NewRunSheet } from "./new-run-sheet";
 import { RunHistoryView } from "./run-history-view";
-import { SetupWizard } from "./setup-wizard";
+import { SetupScreen } from "./setup-screen";
 import { useDataWorkspaces } from "./use-data-workspaces";
 import { useStartRun } from "./use-start-run";
 import { useWorkspaceDataset } from "./use-workspace-dataset";
@@ -68,6 +68,7 @@ export function WorkspaceShell({
   const [activePhase, setActivePhase] = useState<WorkflowPhaseKey | null>(null);
   const [phaseRequest, setPhaseRequest] = useState<{ key: WorkflowPhaseKey; nonce: number } | null>(null);
   const draining = useRef(false);
+  const [holdSetup, setHoldSetup] = useState(false);
 
   const base = workspacesUrl(project.id);
   const home = workspaceUrl(project.id, homeId);
@@ -83,7 +84,7 @@ export function WorkspaceShell({
 
   let view: WorkspaceView | null = openRun ? "run" : asked === "run" ? null : asked;
   if (summary && !summary.setupDone && view !== "setup" && !openRun) view = "setup";
-  if (summary?.setupDone && view === "setup") view = null;
+  if (summary?.setupDone && view === "setup" && !holdSetup) view = null;
 
   // A queued run starts when no run of the workspace is active any more.
   const active = summary?.runs.some((run) => run.state === "active" || run.state === "waiting") ?? false;
@@ -169,19 +170,7 @@ export function WorkspaceShell({
         </Suspense>
       );
     } else {
-      if (view === "setup") {
-        content = (
-          <SetupWizard
-            project={project}
-            userId={userId}
-            summary={summary}
-            others={summaries}
-            canWrite={canWrite}
-            onFinished={() => router.replace(`${home}?view=first`)}
-            onAskSteward={() => router.push(`${home}?view=setup&steward=1`)}
-          />
-        );
-      } else if (view === "first") {
+      if (view === "first") {
         content = <FirstRunView {...shared} canWrite={canWrite} />;
       } else if (view === "runs") {
         content = <RunHistoryView {...shared} />;
@@ -216,6 +205,33 @@ export function WorkspaceShell({
       );
     }
     body = content;
+  }
+
+  if (summary && !summary.loading && view === "setup" && params.get("steward") !== "1") {
+    return (
+      <TooltipProvider>
+        <section
+          aria-label={`${summary.name} workspace setup`}
+          data-workspace-studio=""
+          className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background md:flex-row"
+        >
+          <SetupScreen
+            project={project}
+            userId={userId}
+            canWrite={canWrite}
+            summary={summary}
+            summaries={summaries}
+            dataset={dataset}
+            onSealed={() => setHoldSetup(true)}
+            onFinished={() => {
+              setHoldSetup(false);
+              router.replace(`${home}?view=first`);
+            }}
+            onAskSteward={() => router.push(`${home}?view=setup&steward=1`)}
+          />
+        </section>
+      </TooltipProvider>
+    );
   }
 
   return (

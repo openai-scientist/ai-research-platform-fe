@@ -43,7 +43,7 @@ export function IdentityCard({
   dataset: ReturnType<typeof useWorkspaceDataset>;
 }) {
   const note = useSetupNotes(projectId)[summary.home.id];
-  const locks = setupFor(summary.runs).locks;
+  const locks = [...setupFor(summary.runs).locks, ...(note?.locks ?? [])];
   const rows = summary.rows;
   const fraction = note?.fraction ?? null;
   const protectedRows = rows !== null && fraction !== null ? Math.round(rows * fraction) : null;

@@ -129,7 +129,7 @@ export function SettingsView({
                   }`
                 : "Not sealed"}
           </Row>
-          <Row label="Locks">{setup.locks.length ? setup.locks.join(" · ") : "No locked constraints"}</Row>
+          <Row label="Locks">{[...setup.locks, ...(note?.locks ?? [])].join(" · ") || "No locked constraints"}</Row>
         </dl>
       </section>
       <section aria-label="Archive" className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-4">

@@ -112,6 +112,9 @@ export function WorkspaceTimeline({
   controls,
   composer,
   context = NO_CONTEXT,
+  decisionLabel = "Decision",
+  decisionExtra,
+  contextNode,
 }: {
   projectId: string;
   userId?: string;
@@ -143,6 +146,12 @@ export function WorkspaceTimeline({
   controls?: ReactNode;
   composer: ReactNode;
   context?: StewardContext;
+  /** Name of the first tab; setup calls it "Steward notes". */
+  decisionLabel?: string;
+  /** Shown above the decision (or the empty state) in the first tab. */
+  decisionExtra?: ReactNode;
+  /** Replaces the run context tab, e.g. with the setup context. */
+  contextNode?: ReactNode;
 }) {
   const [tab, setTab] = useState<"decision" | "timeline" | "context">(activeDecision ? "decision" : "timeline");
   const [collapsed, setCollapsed] = useState(false);
@@ -268,7 +277,7 @@ export function WorkspaceTimeline({
       <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="shrink-0 border-b px-2 pt-1">
         <TabsList variant="line" aria-label="Steward panel">
           <TabsTrigger value="decision">
-            Decision
+            {decisionLabel}
             {context.pending > 0 && (
               <Badge className="h-4 min-w-4 bg-amber-500/15 px-1 text-amber-800 dark:text-amber-300">
                 {context.pending}
@@ -281,6 +290,7 @@ export function WorkspaceTimeline({
       </Tabs>
 
       <div className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-3", tab !== "decision" && "hidden")}>
+        {decisionExtra}
         {activeDecision ? (
           <div id="current-decision">
             {skeptic?.kind === "critic_card" && (
@@ -296,20 +306,20 @@ export function WorkspaceTimeline({
             />
           </div>
         ) : (
-          <Empty className="border-0 bg-transparent p-4">
-            <EmptyHeader>
-              <EmptyTitle>Nothing is waiting for you</EmptyTitle>
-              <EmptyDescription className="text-xs">
-                Steward stops here when a call is yours. Decisions you already made stay in the timeline.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          !decisionExtra && (
+            <Empty className="border-0 bg-transparent p-4">
+              <EmptyHeader>
+                <EmptyTitle>Nothing is waiting for you</EmptyTitle>
+                <EmptyDescription className="text-xs">
+                  Steward stops here when a call is yours. Decisions you already made stay in the timeline.
+                </EmptyDescription>
+              </EmptyHeader>
+            </Empty>
+          )
         )}
       </div>
       {tab === "context" && (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <StewardContextTab context={context} />
-        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">{contextNode ?? <StewardContextTab context={context} />}</div>
       )}
 
       {/* Scrollable timeline rail + jump-to-latest button */}

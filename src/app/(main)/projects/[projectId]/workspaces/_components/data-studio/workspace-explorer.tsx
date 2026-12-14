@@ -104,6 +104,7 @@ export function WorkspaceExplorer({
   canWrite,
   onNewRun,
   onSelectPhase,
+  setupSlot,
 }: {
   projectId: string;
   summary: WorkspaceSummary;
@@ -115,6 +116,8 @@ export function WorkspaceExplorer({
   canWrite: boolean;
   onNewRun: () => void;
   onSelectPhase: (key: WorkflowPhaseKey) => void;
+  /** While setting up, the workspace contract takes the place of the run lists. */
+  setupSlot?: React.ReactNode;
 }) {
   const base = workspacesUrl(projectId);
   const home = workspaceUrl(projectId, summary.home.id);
@@ -154,15 +157,17 @@ export function WorkspaceExplorer({
       </div>
 
       {!set ? (
-        <>
-          <Button asChild variant="ghost" size="sm" className={cn("justify-start", view === "setup" && "bg-accent")}>
-            <Link href={`${home}?view=setup`} aria-current={view === "setup" ? "page" : undefined}>
-              <Check data-icon="inline-start" />
-              Setup
-            </Link>
-          </Button>
-          <p className="px-2 text-muted-foreground text-xs">Choose the dataset and seal it to unlock runs.</p>
-        </>
+        (setupSlot ?? (
+          <>
+            <Button asChild variant="ghost" size="sm" className={cn("justify-start", view === "setup" && "bg-accent")}>
+              <Link href={`${home}?view=setup`} aria-current={view === "setup" ? "page" : undefined}>
+                <Circle data-icon="inline-start" />
+                Setup
+              </Link>
+            </Button>
+            <p className="px-2 text-muted-foreground text-xs">Choose the dataset and seal it to unlock runs.</p>
+          </>
+        ))
       ) : (
         <>
           {waiting.length > 0 && (
