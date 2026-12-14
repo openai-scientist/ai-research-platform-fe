@@ -44,15 +44,14 @@ import {
   type StudioInlineError,
 } from "./data-studio-errors";
 import { readOnlyAnswer, recordStart, reviews } from "./run-adapter";
+import { RunBar } from "./run-bar";
 import { RunEditor, type View, viewOf } from "./run-editor";
-import { RunExplorer } from "./run-explorer";
-import { RunProgress } from "./run-progress";
 import { SealDialog } from "./seal-dialog";
 import { DataSheetCanvas } from "./sheet/data-sheet-canvas";
 import { useDataSheetWorkspace } from "./sheet/use-data-sheet-workspace";
 import { StudioComposer } from "./studio-composer";
 import { StudioErrorAlert } from "./studio-error-alert";
-import { AgentControls, StudioHeader } from "./studio-header";
+import { AgentControls } from "./studio-header";
 import { deriveSealControl, deriveStudioPhase, isStudioBroken } from "./studio-model";
 import {
   type ApprovalRequestItem,
@@ -68,7 +67,19 @@ import {
 import { ChoosePhase } from "./workflow/phase-0-choose";
 import { PHASE_META_BY_KEY, parseWorkflowPhase } from "./workflow/phase-status";
 import type { WorkflowPhaseKey } from "./workflow/types";
+import { isRunPhase } from "./workspace-model";
 import { WorkspaceTimeline } from "./workspace-timeline";
+
+const runStatus = {
+  done: "completed",
+  needs_you: "waiting",
+  working: "running",
+  checking: "running",
+  starting: "running",
+  paused: "paused",
+  ready: "paused",
+  no_data: "waiting",
+} as const;
 
 const EMPTY_PROGRESS_FALLBACK = {
   phases: [],
@@ -118,26 +129,30 @@ export function DataStudio({
   project,
   userId,
   workspace,
-  siblings,
   homeWorkspace,
   runLabel,
-  workspaces,
+  runTitle,
+  historyHref,
+  galleryHref,
   canWrite,
-  fullScreen,
-  onToggleFullScreen,
-  onNewDataWorkspace,
+  phaseRequest,
+  onActivePhase,
 }: {
   project: ProjectItem;
   userId: string;
+  /** The run's own record. */
   workspace: ProjectWorkspace;
-  siblings: readonly ProjectWorkspace[];
   homeWorkspace: ProjectWorkspace;
   runLabel: string;
-  workspaces: readonly ProjectWorkspace[];
+  runTitle: string;
+  /** The workspace's run history, where the run bar's back link goes. */
+  historyHref: string;
+  /** The Data workspaces gallery, where the run bar's exit goes. */
+  galleryHref: string;
   canWrite: boolean;
-  fullScreen: boolean;
-  onToggleFullScreen: () => void;
-  onNewDataWorkspace: () => void;
+  /** A phase picked in the explorer's stepper; `nonce` makes the same phase selectable twice. */
+  phaseRequest?: { key: WorkflowPhaseKey; nonce: number } | null;
+  onActivePhase?: (key: WorkflowPhaseKey) => void;
 }) {
   const projectId = project.id;
   const queryClient = useQueryClient();
@@ -298,6 +313,14 @@ export function DataStudio({
     [agent.timeline.lastSeq],
   );
 
+  const lastRequest = useRef(0);
+  useEffect(() => {
+    if (!phaseRequest || phaseRequest.nonce === lastRequest.current) return;
+    lastRequest.current = phaseRequest.nonce;
+    handleSelectPhase(phaseRequest.key);
+    document.getElementById("thread-" + phaseRequest.key)?.scrollIntoView({ block: "start" });
+  }, [phaseRequest, handleSelectPhase]);
+
   const handleFollowAgent = useCallback(() => {
     setFollowing(true);
     setManualSelection(null);
@@ -354,6 +377,10 @@ export function DataStudio({
       : studioPhase === "checking"
         ? "intake"
         : (viewingPhaseKey ?? headerPhaseSummary.currentPhase);
+
+  useEffect(() => {
+    onActivePhase?.(activePhaseKey);
+  }, [activePhaseKey, onActivePhase]);
 
   const showChooseView = studioPhase === "empty" || (studioPhase === "ready" && !broken && activePhaseKey === "choose");
   const showSheetView =
@@ -474,7 +501,7 @@ export function DataStudio({
   const exploreHref = checked && !broken && loadedVersionId ? exploreUrl(projectId, loadedVersionId) : null;
 
   const meta = PHASE_META_BY_KEY[headerPhaseSummary.currentPhase ?? activePhaseKey];
-  const phaseLabel = meta.title + " · " + meta.number + " / 9";
+  const phaseLabel = isRunPhase(meta.key) ? meta.title + " · " + (meta.number - 2) + " / 7" : meta.title;
   const version = datasetInfo.data?.datasetName
     ? datasetInfo.data.datasetName + " · v" + (datasetInfo.data.versionNumber ?? "—")
     : undefined;
@@ -528,11 +555,13 @@ export function DataStudio({
             </SelectTrigger>
             <SelectContent position="popper" align="start">
               <SelectGroup>
-                {phaseStates.map((p) => (
-                  <SelectItem key={p.key} value={p.key}>
-                    From · {p.title}
-                  </SelectItem>
-                ))}
+                {phaseStates
+                  .filter((p) => isRunPhase(p.key))
+                  .map((p) => (
+                    <SelectItem key={p.key} value={p.key}>
+                      From · {p.title}
+                    </SelectItem>
+                  ))}
               </SelectGroup>
             </SelectContent>
           </Select>
@@ -649,49 +678,16 @@ export function DataStudio({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background" style={affectTheme}>
-      <StudioHeader
-        projectId={projectId}
-        workspace={homeWorkspace}
+      <RunBar
         runLabel={runLabel}
-        workspaces={workspaces}
-        subtitle={homeWorkspace.id === workspace.id ? "Initial data preparation" : workspace.name}
-        phaseLabel={phaseLabel}
-        status={status}
-        fullScreen={fullScreen}
-        onToggleFullScreen={onToggleFullScreen}
-        canWrite={canWrite}
-        onNewDataWorkspace={onNewDataWorkspace}
+        title={runTitle}
+        status={runStatus[status.kind]}
+        historyHref={historyHref}
+        galleryHref={galleryHref}
       />
 
       {/* Responsive split: side-by-side on desktop (lg+), stacked with horizontally-scrolling sheet on top + chat below at ~500px */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-        {fullScreen && !broken && (
-          <RunProgress
-            before={
-              <RunExplorer
-                workspace={homeWorkspace}
-                workspaces={workspaces}
-                siblings={siblings}
-                currentId={workspace.id}
-                exit={onToggleFullScreen}
-              />
-            }
-            states={phaseStates}
-            active={activePhaseKey}
-            onSelect={(key) => {
-              handleSelectPhase(key);
-              document.getElementById("thread-" + key)?.scrollIntoView({ block: "start" });
-            }}
-            chooseOnly={studioPhase === "empty" || isChecking}
-            runLabel={runLabel}
-            datasetLabel={
-              datasetInfo.data?.datasetName
-                ? datasetInfo.data.datasetName +
-                  (datasetInfo.data.versionNumber ? " · v" + datasetInfo.data.versionNumber : "")
-                : null
-            }
-          />
-        )}
         {/* LEFT / TOP CANVAS: Choose (Studio2) | Data Sheet (Studio4) | Explore Result */}
         <main
           aria-label="Data sheet canvas"
@@ -863,20 +859,17 @@ export function DataStudio({
             onAnswerAsk={(callId, payload) => void agent.answerAsk(callId, payload)}
             onDecideApproval={(input) => void agent.decideApproval(input)}
             composer={composer}
+            context={{
+              version: version ?? null,
+              sealed,
+              locks: sheetController.constraints.filter((c) => c.binding).map((c) => c.rule),
+              review: reviews[agent.mode],
+              pending: (railDecision ? 1 : 0) + (!railDecision && (openAsk ?? openApproval) ? 1 : 0),
+            }}
           />
         </div>
       </div>
 
-      {fullScreen && (
-        <footer className="flex flex-wrap items-center gap-x-4 border-t bg-sidebar px-3 py-1 text-xs">
-          <b>{runLabel}</b>
-          {status.label}
-          <span>{phaseLabel}</span>
-          <span className="ml-auto">Cost unavailable</span>
-          {reviews[agent.mode]}
-          <span>{sealed ? "Sealed" : "Unsealed"}</span>
-        </footer>
-      )}
       <AddDataDialog
         project={project}
         workspaceId={workspace.id}

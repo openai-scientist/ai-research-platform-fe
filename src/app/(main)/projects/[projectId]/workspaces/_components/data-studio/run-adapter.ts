@@ -1,8 +1,5 @@
-import type { AgentMode } from "@/lib/api/services/dsw";
-
 import { MODES } from "../../../_components/run-studio/run-meta";
 import type { RunItem } from "./dossier-model";
-import { WORKFLOW_PHASES } from "./workflow/phase-status";
 
 export const reviews = { guided: MODES.copilot.label, together: MODES.light.label, auto: MODES.auto.label };
 export function setupFor(runs: readonly RunItem[]) {
@@ -11,16 +8,6 @@ export function setupFor(runs: readonly RunItem[]) {
     purpose: latest?.progress?.label,
     locks: latest?.progress?.constraints?.filter((c) => c.binding).map((c) => c.rule) || [],
     source: latest?.versionId,
-  };
-}
-// Mock estimates until DSW exposes a planning and billing API. Review gates remain server controlled.
-export function draftPlan(mode: AgentMode) {
-  return {
-    estimate: "$0.10–0.40",
-    steps: WORKFLOW_PHASES.map((p) => ({
-      ...p,
-      stop: mode === "guided" || (mode === "together" && [2, 6, 9].includes(p.number)),
-    })),
   };
 }
 // Mock read-only Ask. Do not send a question into a mutating agent turn.

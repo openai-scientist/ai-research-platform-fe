@@ -1,17 +1,18 @@
 "use client";
 
-import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
 
 import { cn } from "cn";
-import { ArrowDown, Check, Play, ShieldAlert, Sparkles, X } from "lucide-react";
+import { ArrowDown, Check, PanelRightClose, PanelRightOpen, Play, ShieldAlert, Sparkles, X } from "lucide-react";
 
 import { ThinkingLoader } from "@/components/affectui/thinking-loader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { WorkspaceStreamStatus } from "@/lib/api/services/dsw";
 
 import { AgentAvatar, Caret } from "../../../_components/run-studio/run-bits";
@@ -21,6 +22,7 @@ import { AskResearcherCard } from "./ask-researcher-card";
 import { AskerAvatar } from "./asker-avatar";
 import { type DockedDecisionSpec, SheetDecisionPanel } from "./sheet/sheet-decision-panel";
 import type { SheetHoverPreview } from "./sheet/sheet-model";
+import { type StewardContext, StewardContextTab } from "./steward-context";
 import type { StudioPhase } from "./studio-model";
 import type {
   AgentTurnStatus,
@@ -34,7 +36,6 @@ import type {
 import { groupTimelineEntries, SystemJobRow, ToolCallGroup } from "./tool-call-group";
 import { PHASE_META_BY_KEY } from "./workflow/phase-status";
 import type { WorkflowPhaseKey } from "./workflow/types";
-
 import "./rail.css";
 
 const roles = { steward: "steward", agent: "methodologist", critic: "skeptic" } as const;
@@ -76,6 +77,7 @@ function ActorDot({ actor, projectId, userId }: { actor: TimelineActor; projectI
   return <AgentAvatar agent={roles[actor]} size="sm" className="relative" />;
 }
 const noopHoverPreview = () => undefined;
+const NO_CONTEXT: StewardContext = { version: null, sealed: false, locks: [], review: "Copilot", pending: 0 };
 
 /**
  * Right-side (~400px) unified workspace timeline in affectUI style:
@@ -109,6 +111,7 @@ export function WorkspaceTimeline({
   onDecideApproval,
   controls,
   composer,
+  context = NO_CONTEXT,
 }: {
   projectId: string;
   userId?: string;
@@ -139,7 +142,15 @@ export function WorkspaceTimeline({
   onDecideApproval: (input: { callId: string; approve: boolean; prediction?: string; rejectReason?: string }) => void;
   controls?: ReactNode;
   composer: ReactNode;
+  context?: StewardContext;
 }) {
+  const [tab, setTab] = useState<"decision" | "timeline" | "context">(activeDecision ? "decision" : "timeline");
+  const [collapsed, setCollapsed] = useState(false);
+  const decisionId = activeDecision?.id ?? null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: open on Decision whenever a new decision arrives
+  useEffect(() => {
+    if (decisionId) setTab("decision");
+  }, [decisionId]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const followingScrollRef = useRef(true);
   const [scrolledUp, setScrolledUp] = useState(false);
@@ -196,6 +207,28 @@ export function WorkspaceTimeline({
     return selection.sourceId === item.id;
   };
 
+  if (collapsed) {
+    return (
+      <section
+        aria-label="Steward panel, collapsed"
+        className="flex shrink-0 flex-row items-center gap-2 border-t bg-sidebar p-2 lg:w-12 lg:flex-col lg:border-t-0 lg:border-l"
+      >
+        <Button variant="ghost" size="icon-sm" aria-label="Open Steward panel" onClick={() => setCollapsed(false)}>
+          <PanelRightOpen />
+        </Button>
+        <AgentAvatar agent={roles[effectiveTeamActive]} />
+        {context.pending > 0 && (
+          <Badge
+            aria-label={`${context.pending} waiting for you`}
+            className="bg-amber-500/15 text-amber-800 dark:text-amber-300"
+          >
+            {context.pending}
+          </Badge>
+        )}
+      </section>
+    );
+  }
+
   return (
     <section
       aria-label="Workspace timeline"
@@ -214,8 +247,10 @@ export function WorkspaceTimeline({
               Reconnecting
             </span>
           )}
-          {streamStatus !== "reconnecting" && <span>Timeline</span>}
         </span>
+        <Button variant="ghost" size="icon-sm" aria-label="Collapse Steward panel" onClick={() => setCollapsed(true)}>
+          <PanelRightClose />
+        </Button>
       </div>
 
       {controls}
@@ -230,8 +265,55 @@ export function WorkspaceTimeline({
         </div>
       )}
 
+      <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="shrink-0 border-b px-2 pt-1">
+        <TabsList variant="line" aria-label="Steward panel">
+          <TabsTrigger value="decision">
+            Decision
+            {context.pending > 0 && (
+              <Badge className="h-4 min-w-4 bg-amber-500/15 px-1 text-amber-800 dark:text-amber-300">
+                {context.pending}
+              </Badge>
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="timeline">Timeline</TabsTrigger>
+          <TabsTrigger value="context">Context</TabsTrigger>
+        </TabsList>
+      </Tabs>
+
+      <div className={cn("min-h-0 flex-1 overflow-y-auto px-3 py-3", tab !== "decision" && "hidden")}>
+        {activeDecision ? (
+          <div id="current-decision">
+            {skeptic?.kind === "critic_card" && (
+              <p className="pb-2 text-xs">
+                <strong>Skeptic · </strong>
+                {skeptic.subtitle}
+              </p>
+            )}
+            <SheetDecisionPanel
+              decision={activeDecision}
+              canWrite={canWrite}
+              onHoverPreview={onHoverPreview ?? noopHoverPreview}
+            />
+          </div>
+        ) : (
+          <Empty className="border-0 bg-transparent p-4">
+            <EmptyHeader>
+              <EmptyTitle>Nothing is waiting for you</EmptyTitle>
+              <EmptyDescription className="text-xs">
+                Steward stops here when a call is yours. Decisions you already made stay in the timeline.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        )}
+      </div>
+      {tab === "context" && (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <StewardContextTab context={context} />
+        </div>
+      )}
+
       {/* Scrollable timeline rail + jump-to-latest button */}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className={cn("relative min-h-0 flex-1 flex-col", tab === "timeline" ? "flex" : "hidden")}>
         <div
           ref={scrollRef}
           onScroll={handleScroll}
@@ -603,26 +685,6 @@ export function WorkspaceTimeline({
           </div>
         )}
       </div>
-
-      {/* AffectUI Decision Card docked directly above the composer */}
-      {activeDecision && (
-        <div
-          id="current-decision"
-          className="max-h-[45%] shrink-0 overflow-y-auto border-t border-border/70 bg-background/95 px-3 pt-2.5 pb-2"
-        >
-          {skeptic?.kind === "critic_card" && (
-            <p className="pb-2 text-xs">
-              <strong>Skeptic · </strong>
-              {skeptic.subtitle}
-            </p>
-          )}
-          <SheetDecisionPanel
-            decision={activeDecision}
-            canWrite={canWrite}
-            onHoverPreview={onHoverPreview ?? noopHoverPreview}
-          />
-        </div>
-      )}
 
       <div className="shrink-0">{composer}</div>
     </section>
