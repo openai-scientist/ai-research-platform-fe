@@ -14,6 +14,7 @@ export function NewRunSheet({
   canWrite,
   open,
   onOpenChange,
+  initialGoal,
 }: {
   projectId: string;
   summary: WorkspaceSummary;
@@ -21,11 +22,12 @@ export function NewRunSheet({
   canWrite: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  initialGoal?: string;
 }) {
   const next = String(summary.runs.length + 1).padStart(3, "0");
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-xl">
+      <SheetContent side="right" className="w-full gap-0 data-[side=right]:sm:max-w-xl">
         <SheetHeader className="border-b">
           <SheetTitle>New run</SheetTitle>
           <SheetDescription>
@@ -38,6 +40,7 @@ export function NewRunSheet({
             summary={summary}
             dataset={dataset}
             canWrite={canWrite}
+            initialGoal={initialGoal}
             onDone={() => onOpenChange(false)}
           />
         </div>
