@@ -18,34 +18,51 @@ import { Textarea } from "@/components/ui/textarea";
 import { dataHandoffKey, dataProgressKey, dataSchemaKey, useWorkspaceSchemaQuery } from "@/hooks/use-data-studio";
 import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
 import { fetchDataAsk, formatJobErrorMessage, jobErrorCode, type SealMethod } from "@/lib/api/services/fetch-data-ask";
+import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { ApiError } from "@/types/api";
 
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./add-data-dialog";
 import { describeStudioError } from "./data-studio-errors";
 import { SEAL_METHOD_OPTIONS } from "./seal-dialog";
+import { SetupChooseStep, selectionOf } from "./setup-choose-step";
 import { deriveSealHoverPreview } from "./sheet/sheet-model";
 import { inheritSeal, saveSetupNote } from "./workspace-adapter";
 import { formatCount, type WorkspaceSummary } from "./workspace-model";
 
-const STEPS = ["Choose", "Intake", "Seal"] as const;
-const SOURCES: readonly { key: AddDataTab | "steward"; title: string; hint: string; icon: typeof Database }[] = [
-  { key: "library", title: "Dataset library", hint: "Use data already in this project", icon: Database },
-  { key: "upload", title: "Upload files", hint: "CSV, Excel or Parquet", icon: Upload },
-  { key: "connection", title: "Connect a source", hint: "Sheets, PostgreSQL, BigQuery", icon: Plug },
-  { key: "steward", title: "Ask Steward", hint: "Find a public dataset", icon: Sparkles },
-];
+const INTAKE_STAGES = [
+  { label: "Reading the file", at: 30 },
+  { label: "Inferring column types", at: 60 },
+  { label: "Scanning rows for read errors", at: 90 },
+] as const;
+
+const STEPS = [
+  { label: "Choose", hint: "Pick the dataset" },
+  { label: "Intake", hint: "Read and check it" },
+  { label: "Seal", hint: "Set the holdout aside" },
+] as const;
 
 function Stepper({ step }: { step: number }) {
   return (
-    <ol aria-label="Setup steps" className="flex flex-wrap items-center gap-3">
-      {STEPS.map((label, index) => (
-        <li key={label} className="flex items-center gap-2" aria-current={index === step ? "step" : undefined}>
-          <Badge variant={index === step ? "default" : "outline"} className="size-6 justify-center p-0">
+    <ol aria-label="Setup steps" className="grid gap-3 sm:grid-cols-3">
+      {STEPS.map((item, index) => (
+        <li
+          key={item.label}
+          aria-current={index === step ? "step" : undefined}
+          className="flex items-center gap-3 rounded-lg border p-3 aria-[current=step]:border-foreground aria-[current=step]:bg-accent/40"
+        >
+          <Badge
+            variant={index === step ? "default" : index < step ? "secondary" : "outline"}
+            className="size-6 shrink-0 justify-center p-0"
+          >
             {index < step ? <Check /> : index + 1}
           </Badge>
-          <span className={index === step ? "font-medium text-sm" : "text-muted-foreground text-sm"}>{label}</span>
-          {index < STEPS.length - 1 && <span aria-hidden className="h-px w-8 bg-border" />}
+          <span className="flex min-w-0 flex-col">
+            <span className={index > step ? "font-medium text-muted-foreground text-sm" : "font-medium text-sm"}>
+              {item.label}
+            </span>
+            <span className="truncate text-muted-foreground text-xs">{item.hint}</span>
+          </span>
         </li>
       ))}
     </ol>
@@ -80,6 +97,7 @@ export function SetupWizard({
   const [step, setStep] = useState(summary.checked ? 1 : 0);
   const [tab, setTab] = useState<AddDataTab | null>(null);
   const [picked, setPicked] = useState<LoadWorkspaceSelection | null>(null);
+  const [choice, setChoice] = useState<DatasetItem | null>(null);
   const [checking, setChecking] = useState(false);
   const [progress, setProgress] = useState(0);
   const [readErrors, setReadErrors] = useState<number | null>(null);
@@ -222,7 +240,7 @@ export function SetupWizard({
   );
 
   return (
-    <div className="flex max-w-5xl flex-col gap-6 rounded-xl border bg-card p-6">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 rounded-xl border bg-card p-6 shadow-xs">
       <div className="flex flex-col gap-1">
         <h2 className="font-heading text-xl tracking-tight">Set up this workspace</h2>
         <p className="text-muted-foreground text-sm">
@@ -233,27 +251,33 @@ export function SetupWizard({
 
       {step === 0 && (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {SOURCES.map((source) => (
-              <Button
-                key={source.key}
-                type="button"
-                variant="outline"
-                disabled={!canWrite}
-                onClick={() => (source.key === "steward" ? onAskSteward() : setTab(source.key))}
-                className="h-auto flex-col items-start gap-1 whitespace-normal p-3 text-left"
-              >
-                <span className="flex items-center gap-2 font-medium">
-                  <source.icon />
-                  {source.title}
-                </span>
-                <span className="font-normal text-muted-foreground text-xs">{source.hint}</span>
-              </Button>
-            ))}
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-muted-foreground text-xs">Choose a dataset to continue.</p>
-            <Button disabled>Continue</Button>
+          <SetupChooseStep
+            projectId={projectId}
+            canWrite={canWrite}
+            selectedId={choice?.id ?? null}
+            onSelect={setChoice}
+            onOther={(key) => (key === "steward" ? onAskSteward() : setTab(key))}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+            <p className="text-muted-foreground text-sm">
+              {choice ? (
+                <>
+                  Selected <b className="font-medium text-foreground">{choice.name}</b>
+                  {choice.latest_version ? ` · v${choice.latest_version.version_number}, the latest version` : ""}
+                </>
+              ) : (
+                "Choose a dataset to continue."
+              )}
+            </p>
+            <Button
+              disabled={!choice || !canWrite || selectionOf(choice) === null}
+              onClick={() => {
+                const selection = choice ? selectionOf(choice) : null;
+                if (selection) void runChecks(selection);
+              }}
+            >
+              Read this dataset
+            </Button>
           </div>
         </>
       )}
@@ -261,12 +285,40 @@ export function SetupWizard({
       {step === 1 && (
         <>
           {checking || !summary.checked ? (
-            <div role="status" className="flex flex-col gap-3">
-              <p className="flex items-center gap-2 text-sm">
+            <div role="status" className="flex flex-col gap-4 rounded-lg border p-4">
+              <p className="flex items-center gap-2 font-medium text-sm">
                 <Spinner />
-                Reading {datasetName ?? "the dataset"}: types, rows and read errors…
+                Reading {datasetName ?? "the dataset"}
               </p>
               <Progress value={progress} aria-label="Intake progress" />
+              <ul className="flex flex-col gap-1.5 text-sm">
+                {INTAKE_STAGES.map((stage, index) => {
+                  const done = progress >= stage.at;
+                  const current = !done && (index === 0 || progress >= INTAKE_STAGES[index - 1].at);
+                  return (
+                    <li
+                      key={stage.label}
+                      className={
+                        done
+                          ? "flex items-center gap-2"
+                          : current
+                            ? "flex items-center gap-2 font-medium"
+                            : "flex items-center gap-2 text-muted-foreground"
+                      }
+                    >
+                      {done ? (
+                        <Check aria-hidden className="size-4 text-emerald-600 dark:text-emerald-400" />
+                      ) : current ? (
+                        <Spinner className="size-4" />
+                      ) : (
+                        <span aria-hidden className="size-4" />
+                      )}
+                      {stage.label}
+                      <span className="sr-only">{done ? " done" : current ? " in progress" : " not started"}</span>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           ) : (
             <div className="flex flex-col gap-4">
@@ -285,6 +337,15 @@ export function SetupWizard({
               </dl>
               {schemaTable}
               <div className="flex justify-end">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setStep(0);
+                    setPicked(null);
+                  }}
+                >
+                  Choose another dataset
+                </Button>
                 <Button onClick={() => setStep(2)}>Continue to seal</Button>
               </div>
             </div>
@@ -426,7 +487,10 @@ export function SetupWizard({
               Sealing cannot be undone. Sealed rows stay hidden from every run and every workspace that uses this
               dataset.
             </p>
-            <div className="flex justify-end">
+            <div className="flex justify-between gap-2">
+              <Button variant="outline" onClick={() => setStep(1)} disabled={sealing}>
+                Back
+              </Button>
               {sealedElsewhere ? (
                 <Button onClick={confirmInherited} disabled={!canWrite}>
                   Use inherited seal
