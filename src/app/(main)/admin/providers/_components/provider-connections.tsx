@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { Bot, Copy, RefreshCw, ScanEye } from "lucide-react";
+import { Bot, ChartColumnBig, Copy, RefreshCw, ScanEye } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -15,60 +15,31 @@ import { fetchAdmin, type ModelProfile, type ModelRole } from "@/lib/api/service
 import { timeAgo } from "../../../projects/[projectId]/_components/dataset-format";
 import { ModelForm, RUN_MODEL_DETAILS, RUN_MODEL_ROLES, useRunModelProfiles } from "../../_components/run-models";
 import { ConnectionCard, ConnectionSection, StatusChip } from "./connection-card";
-import { hostOf } from "./provider-data";
+import { EmbeddingConnection, useEmbeddingConnection } from "./embedding-connection";
+import {
+  deriveModelCardState,
+  isModelProfileConfigured,
+  type ModelTestOutcome,
+  modelProfileVersion,
+} from "./model-card-state";
 
-type TestOutcome = { ok: boolean; latency: number | null; message: string; version: string };
+const ROLE_ICON = { stage: Bot, review: ScanEye, explore: ChartColumnBig } satisfies Record<ModelRole, typeof Bot>;
 
-const ROLE_ICON = { stage: Bot, review: ScanEye } satisfies Record<ModelRole, typeof Bot>;
-
-/** A test result belongs to the profile it ran against; a later save makes it stale. */
-const versionOf = (profile: ModelProfile) => `${profile.base_url}\n${profile.model}\n${profile.updated_at}`;
-
-async function probe(role: ModelRole, profile: ModelProfile): Promise<TestOutcome> {
+async function probe(role: ModelRole, profile: ModelProfile): Promise<ModelTestOutcome> {
   try {
     const { data } = await fetchAdmin.testModel(role, {
       base_url: profile.base_url ?? undefined,
       model: profile.model,
     });
-    return { ok: data.ok, latency: data.latency_ms, message: data.message, version: versionOf(profile) };
+    return { ok: data.ok, latency: data.latency_ms, message: data.message, version: modelProfileVersion(profile) };
   } catch (error) {
     return {
       ok: false,
       latency: null,
       message: error instanceof Error ? error.message : "The connection test failed.",
-      version: versionOf(profile),
+      version: modelProfileVersion(profile),
     };
   }
-}
-
-function ModelStatus({
-  profile,
-  outcome,
-  testing,
-}: {
-  readonly profile: ModelProfile | null;
-  readonly outcome: TestOutcome | undefined;
-  readonly testing: boolean;
-}) {
-  if (!profile?.base_url || !profile.model) return <StatusChip tone="warn">Not configured</StatusChip>;
-  return (
-    <>
-      {profile.has_api_key ? <StatusChip tone="ok">Key saved</StatusChip> : <StatusChip tone="warn">No key</StatusChip>}
-      {testing && (
-        <StatusChip tone="muted" dot={false}>
-          <Spinner className="size-3" />
-          Testing
-        </StatusChip>
-      )}
-      {!testing && outcome && (
-        <span title={outcome.ok ? undefined : outcome.message}>
-          <StatusChip tone={outcome.ok ? "ok" : "error"}>
-            {outcome.ok ? `Connected${outcome.latency === null ? "" : ` · ${outcome.latency} ms`}` : "Test failed"}
-          </StatusChip>
-        </span>
-      )}
-    </>
-  );
 }
 
 function ModelCard({
@@ -79,12 +50,13 @@ function ModelCard({
 }: {
   readonly role: ModelRole;
   readonly profile: ModelProfile | null;
-  readonly outcome: TestOutcome | undefined;
+  readonly outcome: ModelTestOutcome | undefined;
   readonly testing: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const Icon = ROLE_ICON[role];
   const details = RUN_MODEL_DETAILS[role];
+  const view = deriveModelCardState(role, profile, outcome, testing);
   const copy = async () => {
     if (!profile?.base_url) return;
     try {
@@ -95,6 +67,13 @@ function ModelCard({
     }
   };
 
+  let dialogHeading = `Configure ${details.title.toLowerCase()}`;
+  if (profile) {
+    dialogHeading = `Edit ${details.title.toLowerCase()}`;
+  } else if (details.optional) {
+    dialogHeading = `Set up ${details.title.toLowerCase()}`;
+  }
+
   return (
     <>
       <ConnectionCard
@@ -104,18 +83,39 @@ function ModelCard({
           </span>
         }
         title={details.title}
-        status={<ModelStatus profile={profile} outcome={outcome} testing={testing} />}
-        meta={
-          profile?.model ? (
-            <span className="font-mono">
-              {profile.model}
-              {profile.base_url && <span className="font-sans"> · {hostOf(profile.base_url)}</span>}
+        status={view.chips.map((chip) => {
+          const pill = (
+            <StatusChip key={chip.label} tone={chip.tone} dot={!chip.spinning}>
+              {chip.spinning && <Spinner className="size-3" />}
+              {chip.label}
+            </StatusChip>
+          );
+          return chip.tooltip ? (
+            <span key={chip.label} title={chip.tooltip}>
+              {pill}
             </span>
           ) : (
-            "Runs cannot start until it is saved."
+            pill
+          );
+        })}
+        meta={
+          view.meta.kind === "configured" ? (
+            <span className="font-mono">
+              {view.meta.model}
+              {view.meta.host && <span className="font-sans"> · {view.meta.host}</span>}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="truncate">{view.meta.text}</span>
+              {view.meta.ctaLabel && (
+                <span className="shrink-0 font-medium text-primary underline-offset-2 group-hover:underline">
+                  {view.meta.ctaLabel}
+                </span>
+              )}
+            </span>
           )
         }
-        actionLabel={`${profile ? "Edit" : "Configure"} the ${details.title.toLowerCase()}`}
+        actionLabel={view.actionLabel}
         onOpen={() => setOpen(true)}
       />
       <Dialog open={open} onOpenChange={setOpen}>
@@ -125,9 +125,7 @@ function ModelCard({
               <Icon className="size-5" aria-hidden="true" />
             </span>
             <div className="flex min-w-0 flex-col gap-1">
-              <DialogTitle>
-                {profile ? `Edit ${details.title.toLowerCase()}` : `Configure ${details.title.toLowerCase()}`}
-              </DialogTitle>
+              <DialogTitle>{dialogHeading}</DialogTitle>
               <DialogDescription>{details.description}</DialogDescription>
             </div>
           </DialogHeader>
@@ -163,17 +161,21 @@ function ModelCard({
 /** The models every run uses, one card per role. A card opens its editor; Test all checks every saved one. */
 export function ProviderConnections() {
   const models = useRunModelProfiles();
-  const [outcomes, setOutcomes] = useState<Partial<Record<ModelRole, TestOutcome>>>({});
+  const embedding = useEmbeddingConnection();
+  const [outcomes, setOutcomes] = useState<Partial<Record<ModelRole, ModelTestOutcome>>>({});
   const [testing, setTesting] = useState<ModelRole[]>([]);
   const targets = RUN_MODEL_ROLES.flatMap((role) => {
     const profile = models.data?.[role];
-    return profile?.base_url && profile.model ? [{ role, profile }] : [];
+    return isModelProfileConfigured(profile) ? [{ role, profile }] : [];
   });
 
   const run = useApiMutation(async (items: { role: ModelRole; profile: ModelProfile }[]) => {
     setTesting(items.map((item) => item.role));
     try {
-      const results = await Promise.all(items.map(({ role, profile }) => probe(role, profile)));
+      const [results, embeddingPassed] = await Promise.all([
+        Promise.all(items.map(({ role, profile }) => probe(role, profile))),
+        embedding.testSaved(),
+      ]);
       setOutcomes((current) => {
         const next = { ...current };
         items.forEach(({ role }, index) => {
@@ -181,7 +183,7 @@ export function ProviderConnections() {
         });
         return next;
       });
-      return items.map(({ role }, index) => ({ role, ...results[index] }));
+      return { results: items.map(({ role }, index) => ({ role, ...results[index] })), embeddingPassed };
     } finally {
       setTesting([]);
     }
@@ -189,10 +191,10 @@ export function ProviderConnections() {
 
   const testAll = () =>
     run.mutate(targets, {
-      onSuccess: (results) => {
+      onSuccess: ({ results, embeddingPassed }) => {
         const failures = results.filter((result) => !result.ok);
-        if (failures.length === 0) {
-          toast.success(results.length === 1 ? "Connection passed." : `${results.length} connections passed.`);
+        if (failures.length === 0 && embeddingPassed) {
+          toast.success(results.length === 0 ? "Connection passed." : `${results.length + 1} connections passed.`);
         }
         for (const failure of failures) {
           toast.error(failure.message, { description: RUN_MODEL_DETAILS[failure.role].title });
@@ -203,13 +205,13 @@ export function ProviderConnections() {
   return (
     <ConnectionSection
       title="Model connections"
-      description="The OpenAI-compatible provider and model each role calls through the gateway."
+      description="Configure models for research, review, Explore and document search."
       actions={
         <Button
           type="button"
           variant="outline"
           size="sm"
-          disabled={targets.length === 0 || run.isPending}
+          disabled={models.isLoading || embedding.query.isLoading || embedding.busy || run.isPending}
           onClick={testAll}
         >
           {run.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
@@ -220,13 +222,12 @@ export function ProviderConnections() {
       {models.data &&
         RUN_MODEL_ROLES.map((role) => {
           const profile = models.data[role];
-          const outcome = outcomes[role];
           return (
             <ModelCard
               key={role}
               role={role}
               profile={profile}
-              outcome={profile && outcome?.version === versionOf(profile) ? outcome : undefined}
+              outcome={outcomes[role]}
               testing={testing.includes(role)}
             />
           );
@@ -246,7 +247,8 @@ export function ProviderConnections() {
       )}
       {!models.data &&
         !models.isError &&
-        ["a", "b"].map((key) => <Skeleton key={key} className="h-[4.5rem] rounded-xl" />)}
+        ["a", "b", "c"].map((key) => <Skeleton key={key} className="h-[4.5rem] rounded-xl" />)}
+      <EmbeddingConnection connection={embedding} />
     </ConnectionSection>
   );
 }

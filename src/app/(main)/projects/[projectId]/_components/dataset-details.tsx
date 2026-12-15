@@ -6,10 +6,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Download, History, Pencil, ShieldAlert, Trash2 } from "lucide-react";
+import { ChartColumnBig, ChevronDown, Download, History, Package, Pencil, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { Badge } from "@/components/ui/badge";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -30,10 +31,29 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { showConnectionError, useAllDataConnections, useDatasetsByConnection } from "@/hooks/use-data-connections";
+import {
+  useExportPackageMutation,
+  usePackageFeatureAvailable,
+  usePackageVersionDetailQuery,
+} from "@/hooks/use-dataset-packages";
 import { useDatasetDetailQuery, useUpdateDatasetMutation } from "@/hooks/use-datasets-query";
+import { useExploreSourcesQuery } from "@/hooks/use-explore";
+import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, connectionKeys, projectKeys } from "@/lib/api/query-keys";
+import {
+  formatPackageError,
+  formatVersionSourceLabel,
+  getPackageFileCount,
+  isPackageVersion,
+  mergeVersionDetail,
+  needsVersionLayoutFallback,
+  resolveVersionPreviewFlow,
+} from "@/lib/api/services/dataset-package-schemas";
 import { fetchDataConnections, isGoogleConnection } from "@/lib/api/services/fetch-data-connections";
 import {
   connectionOrigin,
@@ -41,17 +61,22 @@ import {
   type DatasetVersionItem,
   fetchDatasets,
 } from "@/lib/api/services/fetch-datasets";
+import { displayDatasetName } from "@/lib/display-filename";
 import { ProjectRole } from "@/types/enums";
 
+import { resolveDatasetExploreAction, resolveVersionExploreAction } from "../explore/_components/explore-url";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connections/dataset-connection-source";
 import { useDatasetApproval } from "./dataset-approval";
 import { timeAgo } from "./dataset-format";
 import { DatasetHistory } from "./dataset-history";
+import { PackageBadge } from "./dataset-package-badge";
+import { DatasetPackageView } from "./dataset-package-view";
 import { PersonalColumnsButton } from "./dataset-personal-columns";
 import { DatasetSourceIcon } from "./dataset-source-icon";
 import { DatasetPreview, UploadVersionButton } from "./dataset-versions";
 import { MemberByline } from "./member-byline";
+import { saveProjectFile } from "./project-file-download";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { DatasetBodySkeleton } from "./workspace-skeletons";
 import { ListState, perform, type WorkspaceProps } from "./workspace-ui";
@@ -115,8 +140,9 @@ function DatasetEditDialog({
 
 /** Where a version came from, in a word or two. */
 function sourceLabel(version: DatasetVersionItem) {
-  if (version.source_type === "connection") return CONNECTION_PROVIDERS[version.source.connection_kind].label;
-  return version.source_type === "upload" ? "CSV upload" : "Public data";
+  return formatVersionSourceLabel(version, (kind) =>
+    kind in CONNECTION_PROVIDERS ? CONNECTION_PROVIDERS[kind as keyof typeof CONNECTION_PROVIDERS].label : undefined,
+  );
 }
 
 /** The separator between facts in the heading. */
@@ -143,16 +169,86 @@ export function DatasetDetails({
     isManager: project.my_role === ProjectRole.ProjectManager,
     canWrite,
   });
-  const latest = dataset?.latest_version;
+  const latest = dataset?.latest_version ?? null;
+  const packageAvailable = usePackageFeatureAvailable();
+  const access = useProjectAccess(project.id);
+  const canReadDatasets = access.context?.permissions.can_read_raw_datasets !== false;
+  const exploreSourcesQuery = useExploreSourcesQuery(project.id, canReadDatasets);
   const router = useRouter();
   const queryClient = useQueryClient();
   const [viewing, setViewing] = useState<DatasetVersionItem | null>(null);
+
+  // Fetch GET /versions/{id} for known packages (shared cache with DatasetPackageView) and as a
+  // fallback when a version item omits `layout` so package versions never call ordinary CSV preview.
+  const latestNeedsDetail = Boolean(
+    latest && (isPackageVersion(latest) || (needsVersionLayoutFallback(latest) && packageAvailable)),
+  );
+  const latestDetailQuery = usePackageVersionDetailQuery(project.id, datasetId, latest?.id, latestNeedsDetail);
+  const resolvedLatest = mergeVersionDetail(latest, latestDetailQuery.data?.data);
+
+  const viewingIsDistinct = Boolean(viewing && viewing.id !== latest?.id);
+  const viewingNeedsDetail = Boolean(
+    viewingIsDistinct &&
+      viewing &&
+      (isPackageVersion(viewing) || (needsVersionLayoutFallback(viewing) && packageAvailable)),
+  );
+  const viewingDetailQuery = usePackageVersionDetailQuery(project.id, datasetId, viewing?.id, viewingNeedsDetail);
+  const resolvedViewing = viewingIsDistinct ? mergeVersionDetail(viewing, viewingDetailQuery.data?.data) : null;
+
+  let exploreAction = null;
+  if (dataset) {
+    exploreAction = viewing
+      ? resolveVersionExploreAction({
+          projectId: project.id,
+          version: resolvedViewing ?? viewing,
+          sources: exploreSourcesQuery.data,
+          canReadDatasets,
+        })
+      : resolveDatasetExploreAction({
+          projectId: project.id,
+          dataset: resolvedLatest ? { ...dataset, latest_version: resolvedLatest } : dataset,
+          sources: exploreSourcesQuery.data,
+          canReadDatasets,
+        });
+  }
   const [historyOpen, setHistoryOpen] = useState(false);
   const [personalOpen, setPersonalOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [packageEditOpen, setPackageEditOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const exportPackage = useExportPackageMutation(project.id, datasetId);
   // An older version picked in the history, or else the latest.
-  const shown = viewing ?? latest ?? null;
+  const shown = resolvedViewing ?? resolvedLatest;
+  const shownDetailQuery = viewingIsDistinct ? viewingDetailQuery : latestDetailQuery;
+  const shownFlow = resolveVersionPreviewFlow({
+    version: viewingIsDistinct ? viewing : latest,
+    detail: shownDetailQuery.data?.data,
+    detailPending: shownDetailQuery.isPending,
+    detailFailed: shownDetailQuery.isError,
+    packageFeatureAvailable: packageAvailable,
+  });
+  const latestFlow = resolveVersionPreviewFlow({
+    version: latest,
+    detail: latestDetailQuery.data?.data,
+    detailPending: latestDetailQuery.isPending,
+    detailFailed: latestDetailQuery.isError,
+    packageFeatureAvailable: packageAvailable,
+  });
+  const shownIsPackage = shownFlow === "package";
+  const shownFileCount = getPackageFileCount(shown);
+
+  async function handleExportDataPackage() {
+    if (!dataset || !shown) return;
+    try {
+      const download = await exportPackage.mutateAsync({ versionId: shown.id, format: "datapackage" });
+      saveProjectFile(download, `${dataset.name}-v${shown.version_number}-datapackage.zip`);
+      toast.success("Data Package exported", { description: `${dataset.name} (v${shown.version_number})` });
+    } catch (error) {
+      toast.error("Couldn't export Data Package", {
+        description: formatPackageError(error),
+      });
+    }
+  }
   // The source of the last dataset imported from it can go with it, for whoever may delete the source.
   const connections = useAllDataConnections(canWrite ? project.id : "");
   const byConnection = useDatasetsByConnection(canWrite ? project.id : "");
@@ -237,12 +333,82 @@ export function DatasetDetails({
         <>
           <header className="flex min-w-0 flex-col gap-3">
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-3">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <DatasetSourceIcon dataset={dataset} large />
-                <h1 className="min-w-0 break-words font-heading font-semibold text-xl">{dataset.name}</h1>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+                <DatasetSourceIcon dataset={dataset} version={shown} large />
+                <h1 className="min-w-0 break-words font-heading font-semibold text-xl" title={dataset.name}>
+                  {dataset.display_name?.trim() ||
+                    displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
+                </h1>
+                {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
+                  <span className="text-muted-foreground text-xs">Suggested</span>
+                )}
+                {shownIsPackage && <PackageBadge count={shownFileCount} />}
               </div>
               <div className="flex max-w-full flex-wrap items-center gap-2">
+                {exploreAction &&
+                  (exploreAction.href ? (
+                    <Button asChild variant="secondary">
+                      <Link prefetch={false} href={exploreAction.href}>
+                        <ChartColumnBig data-icon="inline-start" />
+                        Open in Explore
+                      </Link>
+                    </Button>
+                  ) : (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="inline-flex">
+                          <Button type="button" variant="secondary" disabled>
+                            <ChartColumnBig data-icon="inline-start" />
+                            Open in Explore
+                          </Button>
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">{exploreAction.disabledReason}</TooltipContent>
+                    </Tooltip>
+                  ))}
                 <DatasetConnectionActions dataset={dataset} projectId={project.id} canWrite={canWrite} />
+                {shownIsPackage && shown && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="outline" disabled={exportPackage.isPending}>
+                        {exportPackage.isPending ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <Download data-icon="inline-start" />
+                        )}
+                        Export
+                        <ChevronDown data-icon="inline-end" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="min-w-64">
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem onSelect={() => void handleExportDataPackage()}>
+                          <Package />
+                          <span>Data Package (.zip)</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem disabled className="justify-between gap-3">
+                          <span>Croissant (JSON-LD)</span>
+                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                            Coming soon
+                          </Badge>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled className="justify-between gap-3">
+                          <span>DataCite (JSON)</span>
+                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                            Coming soon
+                          </Badge>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled className="justify-between gap-3">
+                          <span>DCAT-US 3.0 (JSON)</span>
+                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                            Coming soon
+                          </Badge>
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="outline">
@@ -252,12 +418,18 @@ export function DatasetDetails({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="min-w-56">
                     <DropdownMenuGroup>
-                      {shown && (
+                      {shown && shownFlow === "file" && (
                         <DropdownMenuItem asChild>
                           <a href={fetchDatasets.getVersionDownloadUrl(project.id, dataset.id, shown.id)}>
                             <Download />
                             {shown.id === latest?.id ? "Download CSV" : `Download v${shown.version_number}`}
                           </a>
+                        </DropdownMenuItem>
+                      )}
+                      {shownIsPackage && canWrite && (
+                        <DropdownMenuItem onSelect={() => setPackageEditOpen(true)}>
+                          <Package />
+                          Edit package roles &amp; metadata
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
@@ -297,31 +469,35 @@ export function DatasetDetails({
                 {canWrite && <UploadVersionButton dataset={dataset} projectId={project.id} />}
               </div>
             </div>
-            {latest ? (
+            {resolvedLatest ? (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-sm tabular-nums">
-                <span>v{latest.version_number}</span>
+                <span>v{resolvedLatest.version_number}</span>
                 <Dot />
-                <span>{latest.row_count.toLocaleString("en-US")} rows</span>
+                <span>{resolvedLatest.row_count.toLocaleString("en-US")} rows</span>
                 <Dot />
-                <span>{latest.column_names.length} columns</span>
+                <span>{resolvedLatest.column_names.length} columns</span>
                 <Dot />
-                <span>{sourceLabel(latest)}</span>
+                {latestFlow === "resolving" ? (
+                  <Skeleton className="inline-block h-3.5 w-24 align-middle" />
+                ) : (
+                  <span>{sourceLabel(resolvedLatest)}</span>
+                )}
                 <Dot />
                 <span className="inline-flex flex-wrap items-center gap-x-1.5">
                   <time
                     dateTime={dataset.updated_at}
                     title={
-                      latest.source_type === "connection"
-                        ? `Fetched ${new Date(latest.source.fetched_at).toLocaleString("en-US")} from ${latest.source.connection_name}`
+                      resolvedLatest.source_type === "connection"
+                        ? `Fetched ${new Date(resolvedLatest.source.fetched_at).toLocaleString("en-US")} from ${resolvedLatest.source.connection_name}`
                         : new Date(dataset.updated_at).toLocaleString("en-US")
                     }
                   >
                     Updated {timeAgo(dataset.updated_at)}
                   </time>
                   <span>by</span>
-                  <MemberByline projectId={project.id} userId={latest.created_by_user_id} quiet />
+                  <MemberByline projectId={project.id} userId={resolvedLatest.created_by_user_id} quiet />
                 </span>
-                {latest.created_by_user_id !== dataset.created_by_user_id && (
+                {resolvedLatest.created_by_user_id !== dataset.created_by_user_id && (
                   <>
                     <Dot />
                     <span className="inline-flex flex-wrap items-center gap-x-1.5">
@@ -347,18 +523,41 @@ export function DatasetDetails({
           {latest?.source_type === "connection" && <DatasetConnectionSource dataset={dataset} />}
           {approval.banner}
           {approval.dialogs}
-          <DatasetPreview
-            dataset={dataset}
-            projectId={project.id}
-            version={shown}
-            onShowLatest={() => setViewing(null)}
-          />
+          {shownFlow === "package" && shown && (
+            <DatasetPackageView
+              key={shown.id}
+              dataset={dataset}
+              projectId={project.id}
+              version={shown}
+              canWrite={canWrite}
+              onShowLatest={() => setViewing(null)}
+              editOpen={packageEditOpen}
+              onEditOpenChange={setPackageEditOpen}
+            />
+          )}
+          {shownFlow === "resolving" && (
+            <div role="status" className="flex flex-col gap-4" aria-label="Loading version details">
+              <Skeleton className="h-6 w-56" />
+              <Skeleton className="h-72 w-full rounded-xl" />
+            </div>
+          )}
+          {(shownFlow === "file" || shownFlow === "empty") && (
+            <DatasetPreview
+              dataset={dataset}
+              projectId={project.id}
+              version={shown}
+              onShowLatest={() => setViewing(null)}
+            />
+          )}
           <DatasetHistory
             dataset={dataset}
             projectId={project.id}
             open={historyOpen}
             onOpenChange={setHistoryOpen}
             viewingId={shown?.id}
+            resolvedLatest={resolvedLatest}
+            exploreSources={exploreSourcesQuery.data}
+            canReadDatasets={canReadDatasets}
             onView={(version) => {
               setViewing(version.id === latest?.id ? null : version);
               setHistoryOpen(false);

@@ -57,11 +57,30 @@ export function subscribeNotifications(userId: string, handlers: NotificationHan
     stream.close();
     stream = null;
   };
+  const handleVisibility = () => {
+    if (disposed) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      clearTimeout(reconnectTimer);
+      closeStream();
+    } else if (!stream) {
+      connect();
+    }
+  };
+  const handlePageHide = () => {
+    clearTimeout(reconnectTimer);
+    closeStream();
+  };
   const stop = () => {
     disposed = true;
     clearTimeout(reconnectTimer);
     controller.abort();
     closeStream();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibility);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pagehide", handlePageHide);
+    }
   };
   const endSession = (code: SessionEndedCode) => {
     stop();
@@ -135,7 +154,16 @@ export function subscribeNotifications(userId: string, handlers: NotificationHan
     }
   };
 
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleVisibility);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", handlePageHide);
+  }
+
   handlers.onStatus("connecting");
-  connect();
+  if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+    connect();
+  }
   return stop;
 }

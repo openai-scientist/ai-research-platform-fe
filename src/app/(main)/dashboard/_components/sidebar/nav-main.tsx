@@ -37,6 +37,7 @@ import type {
 } from "@/navigation/sidebar/sidebar-items";
 
 interface NavMainProps {
+  readonly groupMenuAfter?: Partial<Record<number, React.ReactNode>>;
   readonly items: readonly NavGroup[];
   readonly showQuickCreate?: boolean;
 }
@@ -83,7 +84,7 @@ function hasSubItems(item: NavMainItem): item is NavMainParentItem {
   return Boolean(item.subItems?.length);
 }
 
-export function NavMain({ items, showQuickCreate = true }: NavMainProps) {
+export function NavMain({ groupMenuAfter, items, showQuickCreate = true }: NavMainProps) {
   const path = usePathname();
 
   const isItemActive = (item: NavMainItem) => {
@@ -147,6 +148,7 @@ export function NavMain({ items, showQuickCreate = true }: NavMainProps) {
                   isSubmenuOpen={isSubmenuOpen}
                 />
               ))}
+              {groupMenuAfter?.[group.id]}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

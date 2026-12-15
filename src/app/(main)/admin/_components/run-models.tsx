@@ -24,9 +24,9 @@ import {
 
 import { timeAgo } from "../../projects/[projectId]/_components/dataset-format";
 
-export const RUN_MODEL_ROLES = ["stage", "review"] as const;
+export const RUN_MODEL_ROLES = ["stage", "review", "explore"] as const;
 
-export const RUN_MODEL_DETAILS: Record<ModelRole, { title: string; description: string }> = {
+export const RUN_MODEL_DETAILS: Record<ModelRole, { title: string; description: string; optional?: boolean }> = {
   stage: {
     title: "Stage model",
     description: "Does the research: the goal, the searches, the cards, the debate and the hypotheses.",
@@ -35,6 +35,12 @@ export const RUN_MODEL_DETAILS: Record<ModelRole, { title: string; description: 
     title: "Review model",
     description:
       "Reviews what the stage model wrote, before the researcher sees it. It must differ from the stage model.",
+  },
+  explore: {
+    title: "Explore model",
+    description:
+      "Data Formulator in Explore and the workspace answers. Separate key so exploring never uses the research stages' limits.",
+    optional: true,
   },
 };
 
@@ -164,6 +170,13 @@ export function ModelForm({
     );
   };
 
+  let footerStatus = "Not configured. Runs cannot start.";
+  if (profile) {
+    footerStatus = `Updated ${timeAgo(profile.updated_at)}`;
+  } else if (RUN_MODEL_DETAILS[role].optional) {
+    footerStatus = "Not set. Uses the Stage model until saved.";
+  }
+
   return (
     <form onSubmit={submit} className="flex h-full flex-col gap-4">
       <FieldGroup className="grid gap-4 md:grid-cols-2">
@@ -231,9 +244,7 @@ export function ModelForm({
             Connected · {passed.result.latency_ms} ms
           </span>
         ) : (
-          <span className="text-muted-foreground text-xs">
-            {profile ? `Updated ${timeAgo(profile.updated_at)}` : "Not configured. Runs cannot start."}
-          </span>
+          <span className="text-muted-foreground text-xs">{footerStatus}</span>
         )}
         <div className="flex flex-wrap items-center gap-2">
           {onCancel && (

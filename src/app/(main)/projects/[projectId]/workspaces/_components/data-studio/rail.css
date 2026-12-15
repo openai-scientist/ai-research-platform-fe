@@ -1,0 +1,180 @@
+/* The moving "Writing Python code…" line of a running node in the Data studio rail. */
+
+.ds-shimmer {
+  background: linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%);
+  background-size: 250% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: ds-shimmer 1.8s linear infinite;
+}
+
+@keyframes ds-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+/* The running node: ghost code types itself line by line, a chart rises, the stage fades in. */
+.ds-code-line {
+  clip-path: inset(0 100% 0 0);
+  animation: ds-type 2.8s steps(14, end) infinite;
+}
+
+@keyframes ds-type {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  30%,
+  85% {
+    clip-path: inset(0 0 0 0);
+  }
+  100% {
+    clip-path: inset(0 0 0 0);
+    opacity: 0.35;
+  }
+}
+
+.ds-caret {
+  animation: ds-blink 0.7s step-end infinite;
+}
+
+@keyframes ds-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.ds-bar {
+  transform-origin: bottom;
+  animation: ds-rise 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes ds-rise {
+  from {
+    transform: scaleY(0.15);
+    opacity: 0.45;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.ds-stage {
+  animation:
+    ds-fade-in 0.4s ease-out,
+    ds-shimmer 1.8s linear infinite;
+}
+
+@keyframes ds-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+.ds-pulse-dot {
+  animation: ds-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes ds-pulse {
+  50% {
+    transform: scale(1.8);
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-shimmer,
+  .ds-stage {
+    animation: none;
+    background: none;
+    color: var(--muted-foreground);
+  }
+  .ds-code-line,
+  .ds-caret,
+  .ds-bar,
+  .ds-pulse-dot,
+  .ds-land,
+  .ds-composer-expand,
+  .ds-scan-bar {
+    animation: none;
+    clip-path: none;
+  }
+}
+
+/* Smooth arrival animation for sheet rows, docked decisions, and timeline entries (Studio4). */
+.ds-land {
+  animation: ds-land 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes ds-land {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Decision tray expanding smoothly upward from the bottom composer shell. */
+.ds-composer-expand {
+  animation: ds-composer-expand 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: bottom center;
+}
+
+@keyframes ds-composer-expand {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Diagonal hatch pattern for forbidden / sealed visual cues using semantic border tokens. */
+.ds-stripes {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--muted-foreground) 12%, transparent) 0 5px,
+    transparent 5px 11px
+  );
+}
+
+.ds-stripes-forbidden {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--destructive) 12%, transparent) 0 5px,
+    transparent 5px 11px
+  );
+}
+
+/* Research-Run-style scanning sweep synced to live backend agent / job activity. */
+.ds-scan-bar {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--color-sky-500) 75%, transparent) 50%,
+    transparent 100%
+  );
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: ds-scan-sweep 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes ds-scan-sweep {
+  from {
+    background-position: -45% 0;
+  }
+  to {
+    background-position: 145% 0;
+  }
+}

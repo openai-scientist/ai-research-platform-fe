@@ -6,7 +6,7 @@ import Link from "next/link";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { CircleSlash, CloudDownload, Eye, Search, SearchX, Trash2 } from "lucide-react";
+import { ChartColumnBig, CircleSlash, CloudDownload, Eye, RefreshCw, Search, SearchX, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -19,21 +19,37 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { markPackageFeatureUnavailable } from "@/hooks/use-dataset-packages";
+import { useExploreSourcesQuery } from "@/hooks/use-explore";
 import { useMembersQuery } from "@/hooks/use-members-query";
+import { isNamePending, usePendingNameRefresh } from "@/hooks/use-pending-name-refresh";
+import { useProjectAccess } from "@/hooks/use-project-access";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
-import { type DatasetItem, datasetApproval, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { requestContentName } from "@/lib/api/services/content-name-suggestion";
+import {
+  formatPackageError,
+  getPackageFileCount,
+  isPackageRouteUnavailable,
+  isPackageVersion,
+  partitionBulkDownloadItems,
+} from "@/lib/api/services/dataset-package-schemas";
+import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
+import { displayDatasetName } from "@/lib/display-filename";
 import { getInitials } from "@/lib/utils";
 import { ApiError } from "@/types/api";
 
+import { resolveDatasetExploreAction } from "../explore/_components/explore-url";
 import { ApprovalBadge } from "./dataset-approval";
 import { formatSize, timeAgo } from "./dataset-format";
+import { PackageBadge } from "./dataset-package-badge";
 import { DatasetSourceIcon } from "./dataset-source-icon";
 import { RoleBadge } from "./member-badges";
 import { saveProjectFile } from "./project-file-download";
 
 function RowAction({
   label,
+  tooltip,
   onClick,
   href,
   disabled,
@@ -41,6 +57,7 @@ function RowAction({
   children,
 }: {
   label: string;
+  tooltip?: string;
   onClick?: () => void;
   href?: string;
   disabled?: boolean;
@@ -48,29 +65,35 @@ function RowAction({
   children: React.ReactNode;
 }) {
   const className = cn("text-muted-foreground", destructive ? "hover:text-destructive" : "hover:text-foreground");
+  const tooltipText = tooltip ?? label;
+  let trigger: React.ReactNode;
+  if (href && !disabled) {
+    trigger = (
+      <Button asChild variant="ghost" size="icon-sm" className={className} aria-label={label}>
+        <Link prefetch={false} href={href}>
+          {children}
+        </Link>
+      </Button>
+    );
+  } else if (disabled) {
+    trigger = (
+      <span className="inline-flex">
+        <Button variant="ghost" size="icon-sm" className={className} aria-label={label} disabled>
+          {children}
+        </Button>
+      </span>
+    );
+  } else {
+    trigger = (
+      <Button variant="ghost" size="icon-sm" className={className} aria-label={label} onClick={onClick}>
+        {children}
+      </Button>
+    );
+  }
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        {href ? (
-          <Button asChild variant="ghost" size="icon-sm" className={className} aria-label={label}>
-            <Link prefetch={false} href={href}>
-              {children}
-            </Link>
-          </Button>
-        ) : (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className={className}
-            aria-label={label}
-            disabled={disabled}
-            onClick={onClick}
-          >
-            {children}
-          </Button>
-        )}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+      <TooltipContent className="max-w-xs">{tooltipText}</TooltipContent>
     </Tooltip>
   );
 }
@@ -116,7 +139,18 @@ export function DatasetLibrary({
   pending: boolean;
 }) {
   const queryClient = useQueryClient();
+  usePendingNameRefresh(
+    projectId,
+    datasets.flatMap((item) =>
+      item.latest_version && isNamePending(item.latest_version.name_suggestion) ? [item.latest_version.id] : [],
+    ),
+    projectKeys.datasetLists(projectId),
+  );
   const members = useMembersQuery(projectId);
+  const access = useProjectAccess(projectId);
+  const canReadDatasets = access.context?.permissions.can_read_raw_datasets !== false;
+  const exploreSourcesQuery = useExploreSourcesQuery(projectId, canReadDatasets);
+  const exploreSources = exploreSourcesQuery.data;
   const uploaderOf = (dataset: DatasetItem) =>
     members.data?.data.find((item) => item.user_id === dataset.created_by_user_id);
   const uploader = (dataset: DatasetItem) => {
@@ -127,6 +161,7 @@ export function DatasetLibrary({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [downloading, setDownloading] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
+  const [naming, setNaming] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<DatasetItem[] | null>(null);
 
   const term = search.trim();
@@ -145,17 +180,37 @@ export function DatasetLibrary({
     });
 
   async function download(items: DatasetItem[]) {
-    const files = items.filter((dataset) => dataset.latest_version);
-    setDownloading(new Set(files.map((dataset) => dataset.id)));
-    if (files.length > 1) {
+    const withVersion = items.filter((dataset) => dataset.latest_version);
+    const { files: fileItems, packages: packageItems } = partitionBulkDownloadItems(withVersion);
+
+    // Bulk download skips Data Packages on the backend: notify the user and only bulk-download single-file datasets.
+    if (withVersion.length > 1 && packageItems.length > 0) {
+      if (fileItems.length === 0) {
+        toast.info("Bulk download skips Data Packages", {
+          description: "Export each Data Package (.zip) from its row action or dataset page.",
+        });
+        return;
+      }
+      const skippedLabel =
+        packageItems.length === 1
+          ? `"${packageItems[0].name}" is a Data Package and was skipped.`
+          : `${packageItems.length} Data Packages were skipped.`;
+      toast.info("Bulk download skips Data Packages", {
+        description: `${skippedLabel} Export packages (.zip) individually.`,
+      });
+    }
+
+    const targets = withVersion.length > 1 ? fileItems : withVersion;
+    setDownloading(new Set(targets.map((dataset) => dataset.id)));
+    if (targets.length > 1) {
       // One request and one file: browsers drop downloads started back to back.
       try {
         saveProjectFile(
           await fetchDatasets.bulkDownload(
             projectId,
-            files.map((dataset) => dataset.id),
+            targets.map((dataset) => dataset.id),
           ),
-          `datasets-${files.length}.zip`,
+          `datasets-${targets.length}.zip`,
         );
         setDownloading(new Set());
         return;
@@ -163,22 +218,39 @@ export function DatasetLibrary({
         // A backend without the zip route answers 405: fall through to one file at a time.
         if (!isBulkUnsupported(error)) {
           toast.error("Couldn't download the datasets", {
-            description: error instanceof Error ? error.message : "Please try again.",
+            description: formatPackageError(error, "Please try again."),
           });
           setDownloading(new Set());
           return;
         }
       }
     }
-    for (const [index, dataset] of files.entries()) {
+    for (const [index, dataset] of targets.entries()) {
       const version = dataset.latest_version;
       if (!version) continue;
       try {
-        saveProjectFile(await fetchDatasets.downloadVersion(projectId, dataset.id, version.id), `${dataset.name}.csv`);
+        if (isPackageVersion(version)) {
+          saveProjectFile(
+            await fetchDatasets.exportVersion(projectId, dataset.id, version.id, "datapackage"),
+            `${dataset.name}-datapackage.zip`,
+          );
+        } else {
+          saveProjectFile(
+            await fetchDatasets.downloadVersion(projectId, dataset.id, version.id),
+            `${dataset.name}.csv`,
+          );
+        }
       } catch (error) {
-        toast.error(`Couldn't download ${dataset.name}`, {
-          description: error instanceof Error ? error.message : "Please try again.",
-        });
+        if (isPackageVersion(version) && isPackageRouteUnavailable(error)) {
+          markPackageFeatureUnavailable();
+        }
+        let description = "Please try again.";
+        if (isPackageVersion(version) || (error instanceof ApiError && error.code === "USE_PACKAGE_EXPORT")) {
+          description = formatPackageError(error);
+        } else if (error instanceof Error) {
+          description = error.message;
+        }
+        toast.error(`Couldn't download ${dataset.name}`, { description });
       }
       setDownloading((current) => {
         const next = new Set(current);
@@ -186,7 +258,7 @@ export function DatasetLibrary({
         return next;
       });
       // Browsers drop downloads started back to back.
-      if (index < files.length - 1) await pause(400);
+      if (index < targets.length - 1) await pause(400);
     }
   }
 
@@ -317,7 +389,7 @@ export function DatasetLibrary({
             <TableHead className="hidden w-20 md:table-cell">Size</TableHead>
             <TableHead className="hidden w-16 sm:table-cell">Version</TableHead>
             <TableHead className="hidden w-28 sm:table-cell">Updated</TableHead>
-            <TableHead className={cn("text-right", canWrite ? "w-28" : "w-24")}>
+            <TableHead className={cn("text-right", canWrite ? "w-36" : "w-32")}>
               <span className="sr-only">Actions</span>
             </TableHead>
           </TableRow>
@@ -362,6 +434,12 @@ export function DatasetLibrary({
             const version = dataset.latest_version;
             const on = selected.has(dataset.id);
             const details = `/projects/${projectId}/datasets/${dataset.id}`;
+            const exploreAction = resolveDatasetExploreAction({
+              projectId,
+              dataset,
+              sources: exploreSources,
+              canReadDatasets,
+            });
             return (
               <TableRow key={dataset.id} data-state={on ? "selected" : undefined}>
                 <TableCell>
@@ -378,14 +456,21 @@ export function DatasetLibrary({
                       <DatasetSourceIcon dataset={dataset} />
                     </span>
                     <div className="flex min-w-0 flex-col">
-                      <Link
-                        prefetch={false}
-                        href={details}
-                        className="truncate font-medium underline-offset-4 hover:underline"
-                        title={dataset.name}
-                      >
-                        {dataset.name}
-                      </Link>
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <Link
+                          prefetch={false}
+                          href={details}
+                          className="truncate font-medium underline-offset-4 hover:underline"
+                          title={dataset.name}
+                        >
+                          {dataset.display_name?.trim() ||
+                            displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
+                        </Link>
+                        {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
+                          <span className="text-muted-foreground text-xs">Suggested</span>
+                        )}
+                        {version && isPackageVersion(version) && <PackageBadge count={getPackageFileCount(version)} />}
+                      </div>
                       <ApprovalBadge dataset={dataset} className="mt-0.5 self-start" />
                       {(uploader(dataset) || dataset.description?.trim()) && (
                         <span
@@ -445,8 +530,42 @@ export function DatasetLibrary({
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center justify-end gap-0.5">
+                    {canWrite && canDelete(dataset) && version && !isPackageVersion(version) && (
+                      <RowAction
+                        label="Retry name suggestion"
+                        disabled={naming !== null}
+                        onClick={() => {
+                          setNaming(dataset.id);
+                          void requestContentName(projectId, "dataset", version.id, dataset.id, { refresh: true }).then(
+                            (ok) => {
+                              setNaming(null);
+                              if (!ok) {
+                                toast.error("Could not request a name suggestion.");
+                                return;
+                              }
+                              toast.success("Name suggestion requested");
+                              void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+                              setTimeout(
+                                () => void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) }),
+                                10000,
+                              );
+                            },
+                          );
+                        }}
+                      >
+                        {naming === dataset.id ? <Spinner /> : <RefreshCw />}
+                      </RowAction>
+                    )}
                     <RowAction
-                      label="Download CSV"
+                      label="Open in Explore"
+                      tooltip={exploreAction.disabledReason ?? "Open in Explore"}
+                      href={exploreAction.href ?? undefined}
+                      disabled={!exploreAction.href}
+                    >
+                      <ChartColumnBig />
+                    </RowAction>
+                    <RowAction
+                      label={version && isPackageVersion(version) ? "Export Data Package (.zip)" : "Download CSV"}
                       disabled={!version || busy}
                       onClick={() => void download([dataset])}
                     >

@@ -6,16 +6,24 @@ import { cn } from "cn";
 
 import { Skeleton } from "@/components/ui/skeleton";
 
-type PdfPreviewProps = { url: string; filename: string; className?: string };
+type PdfPreviewProps = { url: string; filename: string; page?: number | null; className?: string };
 
 export function PdfPreview(props: PdfPreviewProps) {
-  return <PdfFrame key={props.url} {...props} />;
+  const iframeSrc =
+    typeof props.page === "number" && Number.isFinite(props.page) && props.page >= 1
+      ? `${props.url}#page=${Math.trunc(props.page)}`
+      : props.url;
+  return <PdfFrame key={iframeSrc} {...props} url={iframeSrc} />;
 }
 
 function PdfFrame({ url, filename, className }: PdfPreviewProps) {
   const [loaded, setLoaded] = useState(false);
   return (
-    <div className="relative w-full" aria-busy={!loaded}>
+    <div
+      data-slot="pdf-preview-frame"
+      className={cn("relative flex min-h-0 w-full flex-1 flex-col overflow-hidden", className)}
+      aria-busy={!loaded}
+    >
       {!loaded && (
         <div role="status" aria-label={`Loading ${filename}`} className="absolute inset-0">
           <Skeleton className="size-full motion-reduce:animate-none" />
@@ -25,7 +33,7 @@ function PdfFrame({ url, filename, className }: PdfPreviewProps) {
         title={filename}
         src={url}
         onLoad={() => setLoaded(true)}
-        className={cn("w-full", className, !loaded && "invisible")}
+        className={cn("block size-full min-h-0 flex-1 border-0", !loaded && "invisible")}
       />
     </div>
   );

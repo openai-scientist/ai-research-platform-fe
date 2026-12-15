@@ -28,12 +28,15 @@ import {
   SectionSkeleton,
 } from "../[projectId]/_components/workspace-skeletons";
 
-// The project navigation, group by group (Settings shows only for managers).
+// The project navigation, group by group (project utility links live in the footer).
 const NAV_GROUPS = [
   { id: "overview", label: false, items: ["overview"] },
-  { id: "research", label: true, items: ["research-flow"] },
+  {
+    id: "research",
+    label: true,
+    items: ["research-flow", "data", "question", "design", "execution", "all-workspaces"],
+  },
   { id: "library", label: true, items: ["datasets", "connections", "documents"] },
-  { id: "project", label: true, items: ["members"] },
 ];
 
 // The sidebar cookie only changes when the sidebar is toggled, which this placeholder doesn't offer.
@@ -90,6 +93,10 @@ export function WorkspaceShellSkeleton() {
         </SidebarContent>
         <SidebarFooter>
           <SidebarMenu>
+            <SidebarMenuItem className="flex h-8 items-center gap-2 px-2">
+              <Skeleton className="size-4 shrink-0" />
+              <Skeleton className="h-4 w-24 group-data-[collapsible=icon]:hidden" />
+            </SidebarMenuItem>
             <SidebarMenuItem className="flex h-12 items-center gap-2 p-2">
               <Skeleton className="size-8 shrink-0 rounded-lg" />
               <div className="flex flex-1 flex-col gap-1.5 group-data-[collapsible=icon]:hidden">

@@ -1,17 +1,41 @@
 "use client";
 
+import Link from "next/link";
+
+import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Download } from "lucide-react";
+import { ChartColumnBig, Download, MoreHorizontal } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { packageVersionDetailQueryKey } from "@/hooks/use-dataset-packages";
 import { useDatasetVersionUsageQuery, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
-import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import {
+  formatPackageVersionLabel,
+  getPackageFileCount,
+  isPackageVersion,
+  mergeVersionDetail,
+} from "@/lib/api/services/dataset-package-schemas";
+import {
+  type DatasetItem,
+  type DatasetVersionItem,
+  fetchDatasets,
+  type PackageVersionDetailResponse,
+} from "@/lib/api/services/fetch-datasets";
+import type { ExploreSource } from "@/lib/api/services/fetch-explore";
+import { displayFilename } from "@/lib/display-filename";
 
+import { resolveVersionExploreAction } from "../explore/_components/explore-url";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { formatSize, timeAgo } from "./dataset-format";
+import { PackageBadge } from "./dataset-package-badge";
 import { VersionHash, VersionRuns, VersionUploader } from "./dataset-version-integrity";
 import { LoadMore } from "./workspace-ui";
 
@@ -33,10 +57,11 @@ function changes(version: DatasetVersionItem, previous?: DatasetVersionItem) {
 }
 
 function source(version: DatasetVersionItem) {
+  if (isPackageVersion(version)) return formatPackageVersionLabel(getPackageFileCount(version));
   const origin = version.source_type === "connection" ? version.source : null;
   return origin
     ? `Read from ${origin.connection_name} (${CONNECTION_PROVIDERS[origin.connection_kind].label})`
-    : `Uploaded ${version.original_filename}`;
+    : `Uploaded ${displayFilename(version.original_filename)}`;
 }
 
 /** Every saved version, newest first. Picking one shows it in the page's preview. */
@@ -46,6 +71,9 @@ export function DatasetHistory({
   open,
   onOpenChange,
   viewingId,
+  resolvedLatest,
+  exploreSources,
+  canReadDatasets = true,
   onView,
 }: {
   dataset: DatasetItem;
@@ -53,8 +81,12 @@ export function DatasetHistory({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   viewingId: string | undefined;
+  resolvedLatest?: DatasetVersionItem | null;
+  exploreSources?: readonly ExploreSource[];
+  canReadDatasets?: boolean;
   onView: (version: DatasetVersionItem) => void;
 }) {
+  const queryClient = useQueryClient();
   const query = useInfiniteDatasetVersions(projectId, dataset.id, { enabled: open });
   const versions = query.versions;
   const usage = useDatasetVersionUsageQuery(projectId, dataset.id, { enabled: open });
@@ -86,11 +118,25 @@ export function DatasetHistory({
             </Button>
           )}
           <ol className="flex flex-col">
-            {versions.map((version, index) => {
+            {versions.map((rawVersion, index) => {
+              const cachedDetail = queryClient.getQueryData<PackageVersionDetailResponse>(
+                packageVersionDetailQueryKey(projectId, dataset.id, rawVersion.id),
+              )?.data;
+              const withLatest =
+                resolvedLatest && resolvedLatest.id === rawVersion.id
+                  ? (mergeVersionDetail(rawVersion, resolvedLatest) ?? rawVersion)
+                  : rawVersion;
+              const version = mergeVersionDetail(withLatest, cachedDetail) ?? withLatest;
               const viewing = version.id === viewingId;
               const latest = version.id === latestId;
               const delta = changes(version, versions[index + 1]);
               const last = index === versions.length - 1;
+              const versionExplore = resolveVersionExploreAction({
+                projectId,
+                version,
+                sources: exploreSources,
+                canReadDatasets,
+              });
               return (
                 <li key={version.id} className="relative">
                   {/* The timeline rail joins each version to the one before it. */}
@@ -122,8 +168,9 @@ export function DatasetHistory({
                       )}
                     />
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
-                      <div className="flex items-baseline gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium font-mono text-sm">v{version.version_number}</span>
+                        {isPackageVersion(version) && <PackageBadge count={getPackageFileCount(version)} />}
                         {latest && <span className="text-muted-foreground text-xs">Latest</span>}
                         {viewing && !latest && <span className="text-muted-foreground text-xs">In preview</span>}
                         <time
@@ -146,7 +193,7 @@ export function DatasetHistory({
                         userId={version.created_by_user_id}
                         createdAt={version.created_at}
                       />
-                      <VersionHash hash={version.sha256} />
+                      <VersionHash hash={version.package_sha256 ?? version.sha256} />
                       <VersionRuns projectId={projectId} usage={usageOf(version.id)} />
                       {delta.length > 0 && (
                         <ul className="mt-0.5 flex flex-wrap gap-1" aria-label="Changes from the version before">
@@ -166,24 +213,53 @@ export function DatasetHistory({
                         </ul>
                       )}
                     </div>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
                         <Button
-                          asChild
+                          type="button"
                           variant="ghost"
                           size="icon-sm"
+                          aria-label={`Actions for version ${version.version_number}`}
                           className="relative z-10 shrink-0 self-start text-muted-foreground hover:text-foreground"
                         >
+                          <MoreHorizontal />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="min-w-52">
+                        {versionExplore.href ? (
+                          <DropdownMenuItem asChild>
+                            <Link prefetch={false} href={versionExplore.href}>
+                              <ChartColumnBig />
+                              Explore this version
+                            </Link>
+                          </DropdownMenuItem>
+                        ) : (
+                          <DropdownMenuItem disabled className="flex-col items-start gap-0.5">
+                            <span className="inline-flex items-center gap-2">
+                              <ChartColumnBig className="size-4" aria-hidden="true" />
+                              <span>Explore this version</span>
+                            </span>
+                            {versionExplore.disabledReason && (
+                              <span className="pl-6 text-[11px] text-muted-foreground leading-snug">
+                                {versionExplore.disabledReason}
+                              </span>
+                            )}
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem asChild>
                           <a
-                            href={fetchDatasets.getVersionDownloadUrl(projectId, dataset.id, version.id)}
-                            aria-label={`Download version ${version.version_number}`}
+                            href={
+                              isPackageVersion(version)
+                                ? fetchDatasets.getVersionExportUrl(projectId, dataset.id, version.id, "datapackage")
+                                : fetchDatasets.getVersionDownloadUrl(projectId, dataset.id, version.id)
+                            }
                           >
                             <Download />
+                            {isPackageVersion(version) ? "Export package (.zip)" : "Download CSV"}
                           </a>
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Download CSV</TooltipContent>
-                    </Tooltip>
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 </li>
               );

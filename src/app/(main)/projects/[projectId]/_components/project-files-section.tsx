@@ -1,11 +1,10 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
-
-import dynamic from "next/dynamic";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { FileText, FileUp, Grid2X2, List, Search, SearchX, Upload } from "lucide-react";
+import { FileText, FileUp, Grid2X2, List, Search, SearchX, Upload, X } from "lucide-react";
+import { toast } from "sonner";
 
 import { PageNav, useFitPageSize, useServerPages } from "@/components/page-nav";
 import { Button } from "@/components/ui/button";
@@ -14,20 +13,26 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { usePaperContentNames } from "@/hooks/use-paper-content-names";
+import { usePapersStatusPolling, useProjectPapersQuery, useReindexPaperMutation } from "@/hooks/use-papers";
 import { projectKeys } from "@/lib/api/query-keys";
+import { fetchPapers } from "@/lib/api/services/fetch-papers";
 import { fetchProjectFiles, type ProjectFileItem, type ProjectFileKind } from "@/lib/api/services/fetch-project-files";
 
+import { hasInProgressPapers, isPapersFeatureEnabled } from "../explore/_components/explore-papers";
+import { FileUploadQueue } from "./file-upload-queue";
+import { type DocumentStatusFilter, matchesDocumentStatus } from "./project-document-library";
+import ProjectFilePreview from "./project-file-preview";
 import { ProjectFilesView } from "./project-files-view";
+import { useDocumentReviewQueue } from "./use-document-review-queue";
 import { PROJECT_FILE_ACCEPT, useProjectFileUpload } from "./use-project-file-upload";
 import type { WorkspaceProps } from "./workspace-ui";
-
-const ProjectFilePreview = dynamic(() => import("./project-file-preview"));
 
 // What a page spends height on besides its rows: the search bar above and the page bar below (plus the table
 // header in the list). The grid is 1, 2 or 4 cards wide, like its `sm:grid-cols-2 xl:grid-cols-4`.
 const LIST_ROW = 57;
 const LIST_CHROME = 56 + 41 + 70;
-const GRID_ROW = 256;
+const GRID_ROW = 216;
 const GRID_CHROME = 56 + 70;
 const gridColumns = () =>
   window.matchMedia("(min-width: 1280px)").matches ? 4 : window.matchMedia("(min-width: 640px)").matches ? 2 : 1;
@@ -35,12 +40,52 @@ const gridColumns = () =>
 export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProps & { header?: ReactNode }) {
   const [search, setSearch] = useState("");
   const [view, setView] = useState<"grid" | "list">("grid");
-  const [previewFile, setPreviewFile] = useState<ProjectFileItem | null>(null);
+  const [status, setStatus] = useState<DocumentStatusFilter>("all");
+  const [previewModal, setPreviewModal] = useState<{
+    file: ProjectFileItem;
+    initialView: "overview" | "profile";
+  } | null>(null);
+  const [reindexingFileId, setReindexingFileId] = useState<string | null>(null);
   const previewTriggerRef = useRef<HTMLElement | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const [filters, setFilters] = useState({ q: "", kind: "all" as "all" | ProjectFileKind });
   const fileInput = useRef<HTMLInputElement>(null);
-  const upload = useProjectFileUpload(project.id, canWrite);
+  const papersQuery = useProjectPapersQuery(project.id);
+  const reindexPaper = useReindexPaperMutation(project.id);
+  const papersEnabled = isPapersFeatureEnabled({
+    papersEnabled: papersQuery.data?.enabled,
+    papersQueryError: papersQuery.error,
+  });
+  const reviewQueue = useDocumentReviewQueue(project.id, canWrite, papersEnabled);
+  const upload = useProjectFileUpload(project.id, canWrite, reviewQueue.enqueue);
+  const papers = papersQuery.data?.items ?? [];
+  usePaperContentNames(project.id, papers, canWrite && papersEnabled && papersQuery.isSuccess);
+  const papersByFileId = useMemo(() => new Map(papers.map((item) => [item.project_file_id, item])), [papers]);
+
+  usePapersStatusPolling({
+    projectId: project.id,
+    enabled: papersEnabled && hasInProgressPapers(papers),
+  });
+
+  const handleRetryIndexing = async (file: ProjectFileItem) => {
+    if (!canWrite || !papersEnabled || reindexPaper.isPending) return;
+    setReindexingFileId(file.id);
+    try {
+      if (papersByFileId.has(file.id)) {
+        await reindexPaper.mutateAsync(file.id);
+      } else {
+        await fetchPapers.index(project.id, { project_file_id: file.id });
+        await papersQuery.refetch();
+      }
+      toast.success("Document indexing queued", { description: file.filename });
+    } catch (error) {
+      if (!papersByFileId.has(file.id)) {
+        toast.error(error instanceof Error && error.message ? error.message : "Could not index document.");
+      }
+    } finally {
+      setReindexingFileId((current) => (current === file.id ? null : current));
+    }
+  };
 
   useEffect(() => {
     const q = search.trim();
@@ -63,10 +108,10 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
     resetKey: `${filters.q}|${filters.kind}`,
   });
   const filtered = Boolean(filters.q || filters.kind !== "all");
+  const visibleRows = paged.rows.filter((file) => matchesDocumentStatus(file, papersByFileId.get(file.id), status));
   const showReload = query.isError && !query.data;
   const showEmpty = !showReload && query.isSuccess && (paged.total ?? 0) === 0;
-  const hasFiles = (paged.total ?? 0) > 0 || filtered;
-  const compact = hasFiles || query.isPending;
+  const compact = (paged.total ?? 0) > 0 || filtered || query.isPending;
   const defaultEmptyDescription = canWrite
     ? "Drag files into the upload area above to add reference documents."
     : "Reference documents shared with this project will appear here.";
@@ -75,6 +120,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
   const clearFilters = () => {
     setSearch("");
     setFilters({ q: "", kind: "all" });
+    setStatus("all");
   };
 
   return (
@@ -84,6 +130,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
       className="relative flex min-h-96 min-w-0 flex-col gap-6 outline-none focus-visible:ring-2 focus-visible:ring-ring"
       aria-label="Project documents"
     >
+      {reviewQueue.dialog}
       {header && <div className="flex min-w-0 flex-wrap items-start justify-between gap-4">{header}</div>}
       {canWrite && (
         <div className="overflow-hidden rounded-xl border bg-card">
@@ -122,7 +169,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
                   upload.isDragging ? "bg-sky-500/15 text-sky-600 dark:text-sky-400" : "bg-muted text-muted-foreground",
                 )}
               >
-                {upload.disabled && !upload.isDragging ? (
+                {upload.uploading && !upload.isDragging ? (
                   <Spinner aria-hidden="true" />
                 ) : (
                   <FileUp className={compact ? "size-4" : "size-5"} aria-hidden="true" />
@@ -140,11 +187,22 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
                   )}
                 </span>
                 <span className="text-muted-foreground text-xs">
-                  PDF, Word (.docx), Text/Markdown (.txt, .md, .json, .yaml), CSV/TSV or Excel · up to 50 MiB per file
+                  PDF, Word (.docx), Text/Markdown (.txt, .md, .json, .yaml), CSV/TSV or Excel · up to 50 MiB per file.
+                  Indexing uses third-party AI services.
                 </span>
               </span>
             </button>
           </div>
+          {upload.queueItems.length > 0 && (
+            <FileUploadQueue
+              title="Files"
+              items={upload.queueItems}
+              onCancel={upload.cancelUpload}
+              onRetry={upload.retryUpload}
+              onRemove={upload.removeUpload}
+              className="border-t bg-card"
+            />
+          )}
         </div>
       )}
       {showReload ? (
@@ -165,12 +223,19 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
               </InputGroupAddon>
               <InputGroupInput
                 type="search"
-                placeholder="Search documents"
-                aria-label="Search documents by filename"
+                placeholder="Search titles or filenames"
+                aria-label="Search documents by title or filename"
                 maxLength={120}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
+              {search && (
+                <InputGroupAddon align="inline-end">
+                  <Button variant="ghost" size="icon-xs" aria-label="Clear search" onClick={() => setSearch("")}>
+                    <X />
+                  </Button>
+                </InputGroupAddon>
+              )}
             </InputGroup>
             <Select
               value={filters.kind}
@@ -190,7 +255,22 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
                 </SelectGroup>
               </SelectContent>
             </Select>
-            {filtered && (
+            <Select value={status} onValueChange={(value) => setStatus(value as DocumentStatusFilter)}>
+              <SelectTrigger aria-label="Filter documents on this page by status" className="w-full sm:w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="all">All statuses</SelectItem>
+                  <SelectItem value="review">Needs review</SelectItem>
+                  <SelectItem value="processing">Processing</SelectItem>
+                  <SelectItem value="ready">Ready</SelectItem>
+                  <SelectItem value="failed">Failed</SelectItem>
+                  <SelectItem value="other">Other documents</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {(filtered || status !== "all") && (
               <Button variant="ghost" onClick={clearFilters}>
                 Clear filters
               </Button>
@@ -217,6 +297,11 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
               </ToggleGroupItem>
             </ToggleGroup>
           </div>
+          {status !== "all" && (
+            <p role="status" className="pb-3 text-muted-foreground text-xs">
+              {visibleRows.length} of {paged.rows.length} documents on this page match. Change pages to see more.
+            </p>
+          )}
           <div
             className={cn(
               "flex min-w-0 flex-col",
@@ -234,26 +319,45 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
             ) : (
               <ProjectFilesView
                 projectId={project.id}
-                files={paged.rows}
+                files={visibleRows}
                 view={view}
                 canWrite={canWrite}
                 pending={query.isPending || fit.size === null}
+                papersByFileId={papersByFileId}
+                papersEnabled={papersEnabled}
+                papersLoading={papersQuery.isLoading}
+                reindexingFileId={reindexingFileId}
                 onPreview={(file, trigger) => {
                   previewTriggerRef.current = trigger;
-                  setPreviewFile(file);
+                  setPreviewModal({ file, initialView: "overview" });
                 }}
+                onOpenProfile={(file, trigger) => {
+                  previewTriggerRef.current = trigger;
+                  setPreviewModal({ file, initialView: "profile" });
+                }}
+                onRetryIndexing={handleRetryIndexing}
               />
             )}
           </div>
           <PageNav paged={paged} noun="documents" className="pt-4" />
         </div>
       )}
-      {previewFile && (
+      {previewModal && (
         <ProjectFilePreview
-          key={previewFile.id}
+          key={`${previewModal.file.id}:${previewModal.initialView}`}
           projectId={project.id}
-          file={previewFile}
-          onClose={() => setPreviewFile(null)}
+          file={paged.rows.find((item) => item.id === previewModal.file.id) ?? previewModal.file}
+          canWrite={canWrite}
+          initialView={previewModal.initialView}
+          paper={papersByFileId.get(previewModal.file.id) ?? null}
+          papersEnabled={papersEnabled}
+          papersLoading={papersQuery.isLoading}
+          reindexing={reindexingFileId === previewModal.file.id}
+          onRetryIndexing={async () => {
+            const liveFile = paged.rows.find((item) => item.id === previewModal.file.id) ?? previewModal.file;
+            await handleRetryIndexing(liveFile);
+          }}
+          onClose={() => setPreviewModal(null)}
           restoreFocus={() => {
             const trigger = previewTriggerRef.current;
             if (trigger?.isConnected) trigger.focus();

@@ -6,15 +6,24 @@ import { FileCode2, FileSpreadsheet, FileText } from "lucide-react";
 
 import { FileCardsSkeleton } from "@/app/(main)/_components/content-skeletons";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useMembersQuery } from "@/hooks/use-members-query";
-import type { ProjectFileItem, ProjectFileKind } from "@/lib/api/services/fetch-project-files";
+import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
+import {
+  isClassifiableDocumentKind,
+  type ProjectFileItem,
+  type ProjectFileKind,
+} from "@/lib/api/services/fetch-project-files";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { getInitials } from "@/lib/utils";
 
+import { formatPaperProgress } from "../explore/_components/explore-papers";
+import { DocumentCardThumbnail } from "./document-card-thumbnail";
+import { DocumentClassificationPopover } from "./document-classification-control";
+import { DocumentPaperStatusButton, getDocumentPaperStatusMeta } from "./document-paper-profile-status";
 import { RoleBadge } from "./member-badges";
+import { documentDisplayName, duplicateFileIds } from "./project-document-library";
 import { ProjectFileActions } from "./project-file-actions";
 
 const FILE_TYPES = {
@@ -67,16 +76,29 @@ export function ProjectFilesView({
   view,
   canWrite,
   pending,
+  papersByFileId,
+  papersEnabled = true,
+  papersLoading = false,
+  reindexingFileId = null,
   onPreview,
+  onOpenProfile,
+  onRetryIndexing,
 }: {
   projectId: string;
   files: readonly ProjectFileItem[];
   view: "grid" | "list";
   canWrite: boolean;
   pending: boolean;
+  papersByFileId?: ReadonlyMap<string, PaperIndexItem>;
+  papersEnabled?: boolean;
+  papersLoading?: boolean;
+  reindexingFileId?: string | null;
   onPreview: (file: ProjectFileItem, trigger: HTMLElement | null) => void;
+  onOpenProfile?: (file: ProjectFileItem, trigger: HTMLElement | null) => void;
+  onRetryIndexing?: (file: ProjectFileItem) => Promise<void> | void;
 }) {
   const members = useMembersQuery(projectId);
+  const duplicates = duplicateFileIds(files);
   const uploaderOf = (file: ProjectFileItem) =>
     members.data?.data.find((item) => item.user_id === file.created_by_user_id);
 
@@ -89,71 +111,118 @@ export function ProjectFilesView({
       );
     }
     return (
-      <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid min-w-0 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {files.map((file) => {
-          const fileType = FILE_TYPES[file.kind] ?? FILE_TYPES.text;
-          const FileIcon = fileType.icon;
           const member = uploaderOf(file);
           const name = member ? (member.display_name ?? member.email) : null;
+          const classifiable = isClassifiableDocumentKind(file.kind);
+          const paper = papersByFileId?.get(file.id) ?? null;
+          const paperStatusMeta = getDocumentPaperStatusMeta({
+            confirmedType: file.classification?.confirmed_type,
+            paper,
+            papersEnabled,
+            papersLoading,
+          });
+          const measuredProgress =
+            paper && (paper.status === "parsing" || paper.status === "embedding")
+              ? formatPaperProgress(paper.progress)
+              : null;
+          const formattedDate = format(new Date(file.created_at), "MMM d, yyyy");
+          const uploaderTitle = member && name ? `${name} · ${member.email}` : formattedDate;
           return (
-            <Card key={file.id} size="sm" className="min-w-0">
-              <CardContent>
-                <button
-                  type="button"
-                  className={cn(
-                    "relative flex h-36 w-full cursor-pointer items-center justify-center rounded-lg outline-none",
-                    "transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring",
-                    fileType.chipClassName,
-                  )}
-                  aria-label={`Preview ${file.filename}`}
-                  title={`Preview ${file.filename}`}
-                  onClick={(event) => onPreview(file, event.currentTarget)}
-                >
-                  <FileIcon className={cn("size-12", fileType.iconClassName)} aria-hidden="true" />
-                  <span className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-3 text-muted-foreground text-xs">
-                    <span className={fileType.iconClassName}>{fileType.label}</span>
-                    <span className="tabular-nums">{formatFileSize(file.size_bytes)}</span>
-                  </span>
-                </button>
-              </CardContent>
-              <CardHeader className="min-w-0">
-                <CardTitle className="min-w-0 truncate" title={file.filename}>
-                  <button
-                    type="button"
-                    className="block w-full cursor-pointer truncate text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                    aria-label={`Preview ${file.filename}`}
-                    onClick={(event) => onPreview(file, event.currentTarget)}
-                  >
-                    {file.filename}
-                  </button>
-                </CardTitle>
-                <CardDescription className="flex min-w-0 items-center gap-2">
-                  {member && name && (
-                    <Avatar className="size-6 shrink-0" title={`${name} · ${member.email}`}>
-                      <AvatarImage src={resolveAvatarUrl(member.avatar_url)} alt="" crossOrigin="use-credentials" />
-                      <AvatarFallback className="text-[9px]">{getInitials(name)}</AvatarFallback>
-                    </Avatar>
-                  )}
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate">{name ?? "Unknown member"}</span>
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
-                      {member && <RoleBadge role={member.role} className="h-4 px-1.5 text-[10px]" />}
-                      <time dateTime={file.created_at} className="whitespace-nowrap">
-                        {format(new Date(file.created_at), "MMM d, yyyy")}
-                      </time>
+            <article
+              key={file.id}
+              data-slot="document-card"
+              className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border/80 bg-card transition-colors duration-150 hover:border-foreground/20"
+            >
+              <button
+                type="button"
+                className="block w-full cursor-pointer text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                aria-label={`Preview ${file.filename}`}
+                title={`Preview ${file.filename}`}
+                onClick={(event) => onPreview(file, event.currentTarget)}
+              >
+                <DocumentCardThumbnail
+                  projectId={projectId}
+                  file={file}
+                  indexingInProgress={Boolean(paperStatusMeta?.inProgress)}
+                  indexingProgressPct={measuredProgress}
+                />
+              </button>
+              <div className="flex min-w-0 flex-1 flex-col gap-2 p-3">
+                <div className="flex min-w-0 items-start gap-1.5">
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <button
+                      type="button"
+                      className="line-clamp-2 block w-full cursor-pointer text-left font-medium text-[13px] text-foreground leading-snug outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={`Preview ${file.filename}`}
+                      title={file.filename}
+                      onClick={(event) => onPreview(file, event.currentTarget)}
+                    >
+                      {documentDisplayName(file, paper)}
+                    </button>
+                    <span className="truncate text-muted-foreground text-xs" title={file.filename}>
+                      {file.filename}
                     </span>
-                  </span>
-                </CardDescription>
-                <CardAction>
-                  <ProjectFileActions
-                    projectId={projectId}
-                    file={file}
-                    canWrite={canWrite}
-                    onPreview={(trigger) => onPreview(file, trigger)}
-                  />
-                </CardAction>
-              </CardHeader>
-            </Card>
+                    {duplicates.has(file.id) && (
+                      <span className="text-muted-foreground text-xs">Matching file detected</span>
+                    )}
+                    {paper?.profile_preview &&
+                      (paper.profile_preview.authors.length > 0 || paper.profile_preview.year) && (
+                        <span className="truncate text-muted-foreground text-xs">
+                          {[paper.profile_preview.authors.join(", "), paper.profile_preview.year]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      )}
+                  </div>
+                  <div className="-mr-1 shrink-0">
+                    <ProjectFileActions
+                      projectId={projectId}
+                      file={file}
+                      canWrite={canWrite}
+                      paper={paper}
+                      papersEnabled={papersEnabled}
+                      papersLoading={papersLoading}
+                      reindexing={reindexingFileId === file.id}
+                      onPreview={(trigger) => onPreview(file, trigger)}
+                      onOpenProfile={onOpenProfile ? (trigger) => onOpenProfile(file, trigger) : undefined}
+                      onRetryIndexing={onRetryIndexing ? () => onRetryIndexing(file) : undefined}
+                    />
+                  </div>
+                </div>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <p className="min-w-0 flex-1 truncate text-muted-foreground text-xs" title={uploaderTitle}>
+                    <span>{name ?? "Unknown member"}</span>
+                    <span aria-hidden="true"> · </span>
+                    <time dateTime={file.created_at}>{formattedDate}</time>
+                  </p>
+                  {classifiable && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <DocumentClassificationPopover
+                        projectId={projectId}
+                        fileId={file.id}
+                        filename={file.filename}
+                        classification={file.classification}
+                        canWrite={canWrite}
+                        papersEnabled={papersEnabled}
+                        align="start"
+                      />
+                      {onOpenProfile && (
+                        <DocumentPaperStatusButton
+                          filename={file.filename}
+                          confirmedType={file.classification?.confirmed_type}
+                          paper={paper}
+                          papersEnabled={papersEnabled}
+                          papersLoading={papersLoading}
+                          onOpenProfile={(trigger) => onOpenProfile(file, trigger)}
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </article>
           );
         })}
       </div>
@@ -165,6 +234,7 @@ export function ProjectFilesView({
       <TableHeader>
         <TableRow className="hover:bg-transparent">
           <TableHead className="pl-4">Name</TableHead>
+          <TableHead className="hidden w-52 whitespace-nowrap md:table-cell">Type &amp; profile</TableHead>
           <TableHead className="hidden w-56 xl:table-cell">Uploaded by</TableHead>
           <TableHead className="hidden w-20 sm:table-cell">Type</TableHead>
           <TableHead className="hidden w-24 md:table-cell">Size</TableHead>
@@ -178,7 +248,7 @@ export function ProjectFilesView({
         {pending &&
           [0, 1, 2, 3].map((i) => (
             <TableRow key={i} className="hover:bg-transparent">
-              <TableCell colSpan={6}>
+              <TableCell colSpan={7}>
                 <Skeleton className="h-8 w-full" />
               </TableCell>
             </TableRow>
@@ -189,6 +259,8 @@ export function ProjectFilesView({
             const FileIcon = fileType.icon;
             const member = uploaderOf(file);
             const name = member ? (member.display_name ?? member.email) : null;
+            const classifiable = isClassifiableDocumentKind(file.kind);
+            const paper = papersByFileId?.get(file.id) ?? null;
             return (
               <TableRow key={file.id}>
                 <TableCell className="max-w-0 pl-4">
@@ -196,20 +268,49 @@ export function ProjectFilesView({
                     <span className={cn("grid size-8 shrink-0 place-items-center rounded-md", fileType.chipClassName)}>
                       <FileIcon className={cn("size-4", fileType.iconClassName)} aria-hidden="true" />
                     </span>
-                    <div className="flex min-w-0 flex-col">
+                    <div className="flex min-w-0 flex-col gap-0.5">
                       <button
                         type="button"
-                        className="cursor-pointer truncate text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                        className="line-clamp-2 cursor-pointer text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                         title={file.filename}
                         aria-label={`Preview ${file.filename}`}
                         onClick={(event) => onPreview(file, event.currentTarget)}
                       >
-                        {file.filename}
+                        {documentDisplayName(file, paper)}
                       </button>
+                      <span className="truncate text-muted-foreground text-xs" title={file.filename}>
+                        {file.filename}
+                      </span>
+                      {duplicates.has(file.id) && (
+                        <span className="text-muted-foreground text-xs">Matching file detected</span>
+                      )}
                       <span className="truncate text-muted-foreground text-xs md:hidden">
                         {fileType.label} · {formatFileSize(file.size_bytes)}
                         {name ? ` · by ${name}` : ""}
                       </span>
+                      {classifiable && (
+                        <span className="flex flex-wrap items-center gap-1.5 md:hidden">
+                          <DocumentClassificationPopover
+                            projectId={projectId}
+                            fileId={file.id}
+                            filename={file.filename}
+                            classification={file.classification}
+                            canWrite={canWrite}
+                            papersEnabled={papersEnabled}
+                            align="start"
+                          />
+                          {onOpenProfile && (
+                            <DocumentPaperStatusButton
+                              filename={file.filename}
+                              confirmedType={file.classification?.confirmed_type}
+                              paper={paper}
+                              papersEnabled={papersEnabled}
+                              papersLoading={papersLoading}
+                              onOpenProfile={(trigger) => onOpenProfile(file, trigger)}
+                            />
+                          )}
+                        </span>
+                      )}
                       {name && (
                         <span className="hidden truncate text-muted-foreground text-xs md:block xl:hidden">
                           by {name}
@@ -217,6 +318,33 @@ export function ProjectFilesView({
                       )}
                     </div>
                   </div>
+                </TableCell>
+                <TableCell className="hidden md:table-cell">
+                  {classifiable ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <DocumentClassificationPopover
+                        projectId={projectId}
+                        fileId={file.id}
+                        filename={file.filename}
+                        classification={file.classification}
+                        canWrite={canWrite}
+                        papersEnabled={papersEnabled}
+                        align="start"
+                      />
+                      {onOpenProfile && (
+                        <DocumentPaperStatusButton
+                          filename={file.filename}
+                          confirmedType={file.classification?.confirmed_type}
+                          paper={paper}
+                          papersEnabled={papersEnabled}
+                          papersLoading={papersLoading}
+                          onOpenProfile={(trigger) => onOpenProfile(file, trigger)}
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-muted-foreground text-xs">—</span>
+                  )}
                 </TableCell>
                 <TableCell className="hidden xl:table-cell">
                   {member && name ? (
@@ -250,7 +378,13 @@ export function ProjectFilesView({
                       projectId={projectId}
                       file={file}
                       canWrite={canWrite}
+                      paper={paper}
+                      papersEnabled={papersEnabled}
+                      papersLoading={papersLoading}
+                      reindexing={reindexingFileId === file.id}
                       onPreview={(trigger) => onPreview(file, trigger)}
+                      onOpenProfile={onOpenProfile ? (trigger) => onOpenProfile(file, trigger) : undefined}
+                      onRetryIndexing={onRetryIndexing ? () => onRetryIndexing(file) : undefined}
                     />
                   </div>
                 </TableCell>

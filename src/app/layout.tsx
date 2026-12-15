@@ -13,6 +13,7 @@ import { PREFERENCE_DEFAULTS } from "@/lib/preferences/preferences-config";
 import { ThemeBootScript } from "@/scripts/theme-boot";
 import { PreferencesStoreProvider } from "@/stores/preferences/preferences-provider";
 
+import "@xyflow/react/dist/style.css";
 import "./globals.css";
 
 // Icons, share images and the manifest come from the file conventions in this folder.

@@ -1,8 +1,6 @@
 import {
   DM_Sans,
   Figtree,
-  Geist,
-  Geist_Mono,
   Inter,
   JetBrains_Mono,
   Lora,
@@ -18,7 +16,9 @@ import {
   Roboto_Slab,
 } from "next/font/google";
 
+import { GeistMono } from "geist/font/mono";
 import { GeistPixelSquare } from "geist/font/pixel";
+import { GeistSans } from "geist/font/sans";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -35,19 +35,9 @@ const roboto = Roboto({
   variable: "--font-roboto",
 });
 
-const geist = Geist({
-  subsets: ["latin"],
-  variable: "--font-geist",
-});
-
 const outfit = Outfit({
   subsets: ["latin"],
   variable: "--font-outfit",
-});
-
-const geistMono = Geist_Mono({
-  subsets: ["latin"],
-  variable: "--font-geist-mono",
 });
 
 const dmSans = DM_Sans({
@@ -108,7 +98,7 @@ const playfairDisplay = Playfair_Display({
 export const fontRegistry = {
   geist: {
     label: "Geist",
-    font: geist,
+    font: GeistSans,
   },
   inter: {
     label: "Inter",
@@ -148,7 +138,7 @@ export const fontRegistry = {
   },
   geistMono: {
     label: "Geist Mono",
-    font: geistMono,
+    font: GeistMono,
   },
   geistPixelSquare: {
     label: "Geist Pixel Square",

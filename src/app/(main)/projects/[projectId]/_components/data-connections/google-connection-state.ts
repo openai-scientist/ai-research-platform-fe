@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { getApiBaseUrl } from "@/lib/api/config";
 
-const GOOGLE_RETURN_PAGES = ["connections", "datasets"] as const;
+const GOOGLE_RETURN_PAGES = ["connections", "datasets", "explore"] as const;
 export type GoogleReturnPage = (typeof GOOGLE_RETURN_PAGES)[number];
 
 const intentSchema = z.discriminatedUnion("action", [

@@ -25,8 +25,10 @@ import { NavUser } from "./nav-user";
 
 interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
   readonly brandLabel?: string;
-  /** Extra sidebar content shown below the main navigation. */
-  readonly extra?: React.ReactNode;
+  /** Sidebar items rendered in the footer above the user menu. */
+  readonly footer?: React.ReactNode;
+  /** Extra menu items rendered inside specific navigation groups by group ID. */
+  readonly groupMenuAfter?: Partial<Record<number, React.ReactNode>>;
   readonly header?: React.ReactNode;
   readonly homeUrl?: string;
   readonly items?: readonly NavGroup[];
@@ -41,7 +43,8 @@ interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
 
 export function AppSidebar({
   brandLabel = APP_CONFIG.shortName,
-  extra,
+  footer,
+  groupMenuAfter,
   header,
   homeUrl = "/dashboard/default",
   items: customItems,
@@ -79,10 +82,10 @@ export function AppSidebar({
         )}
       </SidebarHeader>
       <SidebarContent>
-        <NavMain items={items} showQuickCreate={showQuickCreate} />
-        {extra}
+        <NavMain items={items} groupMenuAfter={groupMenuAfter} showQuickCreate={showQuickCreate} />
       </SidebarContent>
       <SidebarFooter>
+        {footer}
         <NavUser user={{ ...user, avatar: user.avatar ?? "" }} />
       </SidebarFooter>
     </Sidebar>

@@ -149,7 +149,7 @@ export interface ModelProfile {
   updated_at: string;
 }
 
-export type ModelRole = "stage" | "review";
+export type ModelRole = "stage" | "review" | "explore";
 
 /** `null` for a role that has no model yet. */
 export type ModelProfiles = Record<ModelRole, ModelProfile | null>;
@@ -207,7 +207,78 @@ export interface IntegrationItem {
   updated_at: string | null;
 }
 
+export type EmbeddingProviderId = "huggingface" | "openai" | "gemini" | "jina" | "openai_compatible";
+
+export interface EmbeddingProvider {
+  id: EmbeddingProviderId;
+  label: string;
+  /** Models known to give 384 dimensions. */
+  models: string[];
+  needs_key: boolean;
+  needs_base_url: boolean;
+  key_link: string | null;
+  /** Hugging Face's key is the platform's integration key, which research runs use too. */
+  shared_key: boolean;
+  key_configured: boolean;
+  key_updated_at: string | null;
+}
+
+/** Documents are embedded on a remote provider; the store keeps 384 dimensions. */
+export interface EmbeddingSettings {
+  provider: EmbeddingProviderId;
+  /** null until an admin saves one; Papers then uses default_model. */
+  model: string | null;
+  base_url: string | null;
+  default_provider: EmbeddingProviderId;
+  default_model: string;
+  version: number;
+  dimensions: number;
+  providers: EmbeddingProvider[];
+}
+
+export interface EmbeddingChoice {
+  provider: EmbeddingProviderId;
+  model: string;
+  base_url?: string;
+  api_key?: string;
+}
+
+export interface EmbeddingTestResult {
+  latency_ms: number;
+  model: string;
+}
+
+/** Drops empty optional fields so the server keeps its saved values. */
+function embeddingBody(choice: EmbeddingChoice) {
+  return {
+    provider: choice.provider,
+    model: choice.model,
+    ...(choice.base_url ? { base_url: choice.base_url } : {}),
+    ...(choice.api_key ? { api_key: choice.api_key } : {}),
+  };
+}
+
 export const fetchAdmin = {
+  getEmbedding: async (signal?: AbortSignal) =>
+    (await apiService.get<ApiResult<EmbeddingSettings>>("/admin/embedding", undefined, { signal })).data.data,
+  testEmbedding: async (choice: EmbeddingChoice) =>
+    (
+      await apiService.post<ApiResult<EmbeddingTestResult>>("/admin/embedding/test", embeddingBody(choice), {
+        timeout: 65000,
+      })
+    ).data.data,
+  saveEmbedding: async (choice: EmbeddingChoice, version: number) =>
+    (
+      await apiService.put<
+        ApiResult<{
+          latency_ms: number;
+          version: number;
+          provider: EmbeddingProviderId;
+          model: string;
+          reindexing: number;
+        }>
+      >("/admin/embedding", { ...embeddingBody(choice), version }, { timeout: 65000 })
+    ).data.data,
   createUser: async (data: CreateUserRequest): Promise<ApiResult<UserCreated>> => {
     const response = await apiService.post<ApiResult<UserCreated>>("/users", data);
     return response.data;
@@ -257,8 +328,16 @@ export const fetchAdmin = {
     return response.data;
   },
   getModels: async (signal?: AbortSignal): Promise<ApiResult<ModelProfiles>> => {
-    const response = await apiService.get<ApiResult<ModelProfiles>>("/admin/models", undefined, { signal });
-    return response.data;
+    const response = await apiService.get<ApiResult<Partial<ModelProfiles>>>("/admin/models", undefined, { signal });
+    const raw = response.data.data;
+    return {
+      ...response.data,
+      data: {
+        stage: raw.stage ?? null,
+        review: raw.review ?? null,
+        explore: raw.explore ?? null,
+      },
+    };
   },
   getProviderMetrics: async (signal?: AbortSignal): Promise<ProviderMetrics | null> => {
     try {

@@ -1,37 +1,59 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
+import axios from "axios";
 import { cn } from "cn";
-import { Check, FileSpreadsheet, FileUp, Plug, RotateCw, Upload, X } from "lucide-react";
+import { FileUp, Plug, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Progress } from "@/components/ui/progress";
 import { useAllDataConnections } from "@/hooks/use-data-connections";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
+import { usePackageFeatureAvailable } from "@/hooks/use-dataset-packages";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
+import { requestContentName } from "@/lib/api/services/content-name-suggestion";
+import {
+  ABORTED_COLLECTION_UPLOAD_WARNING_DESCRIPTION,
+  ABORTED_COLLECTION_UPLOAD_WARNING_TITLE,
+  AMBIGUOUS_UPLOAD_WARNING_DESCRIPTION,
+  AMBIGUOUS_UPLOAD_WARNING_TITLE,
+  formatPackageError,
+  isAmbiguousUploadResponseError,
+  isPackageRouteUnavailable,
+  MAX_PACKAGE_RESOURCES,
+  PACKAGE_ERROR_MESSAGES,
+} from "@/lib/api/services/dataset-package-schemas";
 import { connectionProvider } from "@/lib/api/services/fetch-data-connections";
-import { type DatasetUploadOutcome, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { type CollectionProgress, type DatasetUploadOutcome, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { type CollectionInspection, inspectDatasetCollection } from "@/lib/api/services/inspect-dataset-collection";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
 
 import { ConnectionLogo } from "./data-connections/connection-display";
-import { formatSize } from "./dataset-format";
+import { DatasetCollectionDialog } from "./dataset-collection-dialog";
+import { isZipFile, packageNameFor } from "./dataset-package-inspect";
+import { FileUploadQueue, type FileUploadQueueItem } from "./file-upload-queue";
+import { useWindowFileDrop } from "./use-window-file-drop";
 
 type QueuedUpload = {
   id: string;
   file: File;
-  progress: number;
-  status: "queued" | "uploading" | "done" | "failed";
+  progress: number | null;
+  status: "queued" | "uploading" | "processing" | "done" | "failed" | "cancelled";
   datasetId?: string;
   datasetName?: string;
+  errorMessage?: string;
 };
+
+type CollectionUploadPhase = "idle" | "uploading" | "processing";
 
 /** The dataset name a file gets: its name without the extension, kept within the 2 to 160 characters allowed. */
 export function datasetNameFor(fileName: string) {
-  const base = fileName.replace(/\.(csv|xlsx)$/i, "").trim();
+  const base = fileName.replace(/\.(csv|xlsx|sav|zsav|dta|parquet)$/i, "").trim();
   return (base.length >= 2 ? base : `Dataset ${base}`.trim()).slice(0, 160);
 }
 
@@ -49,16 +71,38 @@ export function DatasetUpload({
   /** Opens the choice of a saved data connection to import from. */
   onImport: () => void;
 }) {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const fileTypes = useDatasetFileTypes(projectId);
-  const accept = datasetFileAccept(fileTypes.types);
-  const canDrop = fileTypes.ready && fileTypes.types.length > 0 && !dragDisabled;
+  const packageAvailable = usePackageFeatureAvailable();
+  const baseAccept = datasetFileAccept(fileTypes.types);
+  const accept = packageAvailable ? `${baseAccept},.zip,application/zip` : baseAccept;
+  const [pendingPackageFiles, setPendingPackageFiles] = useState<File[]>([]);
+  const [collectionName, setCollectionName] = useState("");
+  const [collectionNameEdited, setCollectionNameEdited] = useState(false);
+  const [collectionPhase, setCollectionPhase] = useState<CollectionUploadPhase>("idle");
+  const [fileProgress, setFileProgress] = useState<CollectionProgress | null>(null);
+  const [collectionProgress, setCollectionProgress] = useState<number | null>(null);
+  const collectionAbortRef = useRef<AbortController | null>(null);
+  const [stage, setStage] = useState<"choose" | "review">("choose");
+  const [importMode, setImportMode] = useState<"collection" | "separate">("collection");
+  const [inspection, setInspection] = useState<CollectionInspection | null>(null);
+  const [inspectionUnavailable, setInspectionUnavailable] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectProgress, setInspectProgress] = useState<number | null>(null);
+  const inspectAbortRef = useRef<AbortController | null>(null);
+  const collectionBusy = collectionPhase !== "idle" || inspecting;
+  const canDrop =
+    fileTypes.ready &&
+    fileTypes.types.length > 0 &&
+    !dragDisabled &&
+    pendingPackageFiles.length === 0 &&
+    !collectionBusy;
   const connections = useAllDataConnections(projectId).data ?? [];
   const input = useRef<HTMLInputElement>(null);
-  const dragDepth = useRef(0);
-  const [dragging, setDragging] = useState(false);
   const [uploads, setUploads] = useState<QueuedUpload[]>([]);
   const running = useRef(false);
+  const activeUploadRef = useRef<{ id: string; controller: AbortController } | null>(null);
   const section = useRef<HTMLElement>(null);
   // Links to #upload-dataset (from the project overview) bring this into view and flash it.
   const [highlight, setHighlight] = useState(false);
@@ -99,16 +143,29 @@ export function DatasetUpload({
       return;
     }
     running.current = true;
-    patch(next.id, { status: "uploading", progress: 0 });
+    const controller = new AbortController();
+    activeUploadRef.current = { id: next.id, controller };
+    patch(next.id, { status: "uploading", progress: null, errorMessage: undefined });
     void (async () => {
       const base = datasetNameFor(next.file.name);
       try {
         const { data: dataset, meta } = await fetchDatasets.create(
           projectId,
           { name: base, file: next.file },
-          (progress) => patch(next.id, { progress }),
+          (progress) => {
+            if (controller.signal.aborted) return;
+            patch(
+              next.id,
+              progress >= 100 ? { status: "processing", progress: 100 } : { status: "uploading", progress },
+            );
+          },
+          controller.signal,
         );
         patch(next.id, { status: "done", progress: 100, datasetId: dataset.id, datasetName: dataset.name });
+        if (!dataset.latest_version?.name_suggestion)
+          void requestContentName(projectId, "dataset", meta.upload.version_id, dataset.id).then((ok) => {
+            if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+          });
         finished.current[meta.upload.outcome] += 1;
         await Promise.all(
           [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
@@ -118,88 +175,271 @@ export function DatasetUpload({
         // Finished rows make room once the table shows the new dataset.
         setTimeout(() => setUploads((list) => list.filter((item) => item.id !== next.id)), 2500);
       } catch (error) {
-        patch(next.id, { status: "failed" });
-        toast.error(error instanceof Error ? error.message : "Unable to upload the dataset. Please try again.", {
-          description: next.file.name,
-        });
+        if (controller.signal.aborted || axios.isCancel(error)) {
+          patch(next.id, { status: "cancelled", progress: null });
+        } else {
+          const message = error instanceof Error ? error.message : "Unable to upload the dataset. Please try again.";
+          patch(next.id, { status: "failed", errorMessage: message });
+          toast.error(message, { description: next.file.name });
+        }
       } finally {
+        if (activeUploadRef.current?.id === next.id) {
+          activeUploadRef.current = null;
+        }
         running.current = false;
         setUploads((list) => [...list]);
       }
     })();
   }, [uploads, projectId, queryClient, patch]);
 
-  const add = useCallback(
-    (files: FileList | null) => {
-      if (!fileTypes.ready || !files?.length) return;
+  const cancelSingleUpload = useCallback((id: string) => {
+    if (activeUploadRef.current?.id === id) {
+      activeUploadRef.current.controller.abort();
+      return;
+    }
+    setUploads((list) => list.filter((item) => item.id !== id));
+  }, []);
+
+  const queueSingleFiles = useCallback(
+    (files: readonly File[]) => {
       const accepted: QueuedUpload[] = [];
-      for (const file of Array.from(files)) {
+      for (const file of files) {
         const reason = datasetFileRejection(file, fileTypes.types);
         if (reason) toast.error(reason, { description: file.name });
-        else accepted.push({ id: crypto.randomUUID(), file, progress: 0, status: "queued" });
+        else accepted.push({ id: crypto.randomUUID(), file, progress: null, status: "queued" });
       }
       if (accepted.length) setUploads((list) => [...list, ...accepted]);
     },
-    [fileTypes.ready, fileTypes.types],
+    [fileTypes.types],
   );
 
-  useEffect(() => {
-    const isFileDrag = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
-    const reset = () => {
-      dragDepth.current = 0;
-      setDragging(false);
-    };
-    if (!canDrop) {
-      reset();
+  const add = useCallback(
+    (files: FileList | null) => {
+      if (!fileTypes.ready || !files?.length || collectionBusy) return;
+      const list = Array.from(files);
+      const isSingleZip = list.length === 1 && isZipFile(list[0]);
+      // Single non-zip file stays fast: upload immediately as a single dataset.
+      if (packageAvailable && (list.length > 1 || isSingleZip)) {
+        if (list.length > MAX_PACKAGE_RESOURCES) {
+          toast.error(PACKAGE_ERROR_MESSAGES.PACKAGE_TOO_MANY_RESOURCES);
+          return;
+        }
+        setPendingPackageFiles(list);
+        setCollectionName(packageNameFor(list));
+        setCollectionNameEdited(false);
+        setStage("choose");
+        setImportMode("collection");
+        setInspection(null);
+        setInspectionUnavailable(false);
+        return;
+      }
+      queueSingleFiles(list);
+    },
+    [collectionBusy, fileTypes.ready, packageAvailable, queueSingleFiles],
+  );
+
+  const continueImport = useCallback(async () => {
+    if (collectionBusy || pendingPackageFiles.length === 0) return;
+    if (importMode === "separate") {
+      const files = pendingPackageFiles;
+      setPendingPackageFiles([]);
+      setCollectionName("");
+      queueSingleFiles(files);
       return;
     }
-    const enter = (event: DragEvent) => {
-      if (!isFileDrag(event)) return;
-      event.preventDefault();
-      dragDepth.current += 1;
-      setDragging(true);
-    };
-    const over = (event: DragEvent) => {
-      if (!isFileDrag(event)) return;
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-    };
-    const leave = (event: DragEvent) => {
-      if (!isFileDrag(event)) return;
-      dragDepth.current = Math.max(0, dragDepth.current - 1);
-      if (!dragDepth.current) setDragging(false);
-    };
-    const drop = (event: DragEvent) => {
-      if (!isFileDrag(event)) return;
-      event.preventDefault();
-      const files = event.dataTransfer?.files ?? null;
-      reset();
-      add(files);
-    };
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") reset();
-    };
-    window.addEventListener("dragenter", enter);
-    window.addEventListener("dragover", over);
-    window.addEventListener("dragleave", leave);
-    window.addEventListener("drop", drop);
-    window.addEventListener("dragend", reset);
-    window.addEventListener("blur", reset);
-    window.addEventListener("keydown", keydown);
-    return () => {
-      window.removeEventListener("dragenter", enter);
-      window.removeEventListener("dragover", over);
-      window.removeEventListener("dragleave", leave);
-      window.removeEventListener("drop", drop);
-      window.removeEventListener("dragend", reset);
-      window.removeEventListener("blur", reset);
-      window.removeEventListener("keydown", keydown);
-      dragDepth.current = 0;
-    };
-  }, [canDrop, add]);
+    const controller = new AbortController();
+    inspectAbortRef.current = controller;
+    setInspecting(true);
+    setInspectProgress(null);
+    setInspection(null);
+    setInspectionUnavailable(false);
+    try {
+      const result = await inspectDatasetCollection(
+        projectId,
+        pendingPackageFiles,
+        setInspectProgress,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        setInspection(result);
+        setStage("review");
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && !axios.isCancel(error)) {
+        if (isPackageRouteUnavailable(error)) {
+          setInspectionUnavailable(true);
+          setStage("review");
+        } else {
+          toast.error(formatPackageError(error, "Could not inspect the selected files. Please try again."));
+        }
+      }
+    } finally {
+      if (inspectAbortRef.current === controller) inspectAbortRef.current = null;
+      setInspecting(false);
+      setInspectProgress(null);
+    }
+  }, [collectionBusy, importMode, pendingPackageFiles, projectId, queueSingleFiles]);
+
+  const uploadCollectionAsDataset = useCallback(async () => {
+    if (collectionBusy || pendingPackageFiles.length === 0) return;
+    const trimmedName = collectionName.trim();
+    if (trimmedName.length < 2) {
+      toast.error("Dataset name must be at least 2 characters.");
+      return;
+    }
+
+    const controller = new AbortController();
+    collectionAbortRef.current = controller;
+    setCollectionPhase("uploading");
+    setCollectionProgress(null);
+    setFileProgress(null);
+
+    try {
+      const created = await fetchDatasets.createPackage(
+        projectId,
+        { name: trimmedName, name_edited: collectionNameEdited, files: pendingPackageFiles },
+        (progress) => {
+          if (controller.signal.aborted) return;
+          if (progress >= 100) {
+            setCollectionPhase("processing");
+            setCollectionProgress(100);
+          } else {
+            setCollectionProgress(progress);
+          }
+        },
+        controller.signal,
+        setFileProgress,
+      );
+      if (controller.signal.aborted) return;
+
+      const targetDatasetId = created.data.id || created.meta.upload.dataset_id;
+      if (!created.data.latest_version?.name_suggestion)
+        void requestContentName(projectId, "dataset", created.meta.upload.version_id, targetDatasetId).then((ok) => {
+          if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+        });
+      await Promise.all(
+        [
+          projectKeys.detail(projectId),
+          projectKeys.lists(),
+          projectKeys.dataset(projectId, targetDatasetId),
+          adminKeys.all,
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
+
+      const outcome = created.meta.upload.outcome;
+      const fileCountLabel =
+        pendingPackageFiles.length === 1 && isZipFile(pendingPackageFiles[0])
+          ? pendingPackageFiles[0].name
+          : `${pendingPackageFiles.length} files`;
+      let outcomeTitle = "Dataset collection uploaded";
+      if (outcome === "created_version") outcomeTitle = "New collection version added";
+      else if (outcome === "created_copy") outcomeTitle = "Dataset collection uploaded as copy";
+      toast.success(outcomeTitle, {
+        description: `${created.data.name} · ${fileCountLabel}`,
+      });
+      setPendingPackageFiles([]);
+      setCollectionName("");
+      setStage("choose");
+      setInspection(null);
+      router.push(`/projects/${projectId}/datasets/${targetDatasetId}`);
+    } catch (error) {
+      if (controller.signal.aborted || axios.isCancel(error)) {
+        // Browser abort cannot guarantee server rollback; refresh project datasets before any manual retry.
+        void Promise.all(
+          [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
+            queryClient.invalidateQueries({ queryKey }),
+          ),
+        );
+        toast.warning(ABORTED_COLLECTION_UPLOAD_WARNING_TITLE, {
+          description: ABORTED_COLLECTION_UPLOAD_WARNING_DESCRIPTION,
+        });
+      } else if (isAmbiguousUploadResponseError(error)) {
+        // Server may have committed before the connection dropped; refresh list before any manual retry.
+        void Promise.all(
+          [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
+            queryClient.invalidateQueries({ queryKey }),
+          ),
+        );
+        toast.warning(AMBIGUOUS_UPLOAD_WARNING_TITLE, {
+          description: AMBIGUOUS_UPLOAD_WARNING_DESCRIPTION,
+        });
+      } else if (isPackageRouteUnavailable(error)) {
+        toast.info(formatPackageError(error));
+      } else {
+        toast.error(formatPackageError(error, "Could not upload the file collection. Please try again."));
+      }
+    } finally {
+      if (collectionAbortRef.current === controller) {
+        collectionAbortRef.current = null;
+      }
+      setCollectionPhase("idle");
+      setCollectionProgress(null);
+    }
+  }, [collectionBusy, collectionName, collectionNameEdited, pendingPackageFiles, projectId, queryClient, router]);
+
+  useEffect(() => {
+    if (!packageAvailable && pendingPackageFiles.length > 0) {
+      setPendingPackageFiles([]);
+      setCollectionName("");
+    }
+  }, [packageAvailable, pendingPackageFiles.length]);
+
+  const dragging = useWindowFileDrop({ enabled: canDrop, onDropFiles: add });
 
   const shownConnections = connections.filter((connection) => connection.kind !== "google").slice(0, 3);
   const acceptedTypesLabel = describeDatasetFileTypes(fileTypes.types);
+  const canUploadPendingSeparately = pendingPackageFiles.every((file) => !isZipFile(file));
+  const pendingTotalBytes = useMemo(
+    () => pendingPackageFiles.reduce((sum, file) => sum + file.size, 0),
+    [pendingPackageFiles],
+  );
+  const pendingQueueItems = useMemo<FileUploadQueueItem[]>(() => {
+    let status: FileUploadQueueItem["status"] = "uploading";
+    let detail: string | null = null;
+    if (collectionPhase === "idle") {
+      status = "ready";
+    } else if (collectionPhase === "processing") {
+      status = "processing";
+      detail = "Processing collection…";
+    } else {
+      detail = "Uploading with collection…";
+    }
+    return pendingPackageFiles.map((file, idx) => ({
+      id: `${file.name}:${file.size}:${file.lastModified}:${idx}`,
+      name: file.name,
+      size: file.size,
+      status:
+        fileProgress?.files[idx]?.status === "committed"
+          ? "done"
+          : fileProgress?.files[idx]?.status === "failed" || fileProgress?.files[idx]?.status === "rolled_back"
+            ? "failed"
+            : status,
+      progress: null,
+      detail: fileProgress?.files[idx]?.status.replaceAll("_", " ") ?? detail,
+      cancellable: false,
+      kind: isZipFile(file) ? "archive" : "table",
+    }));
+  }, [collectionPhase, fileProgress, pendingPackageFiles]);
+  const singleUploadQueueItems = useMemo<FileUploadQueueItem[]>(
+    () =>
+      uploads.map((item) => {
+        let detail: string | undefined;
+        if (item.status === "done") detail = `Added as ${item.datasetName}`;
+        else if (item.status === "failed") detail = item.errorMessage ?? "Upload failed";
+        else if (item.status === "processing") detail = "Checking file…";
+        return {
+          id: item.id,
+          name: item.file.name,
+          size: item.file.size,
+          status: item.status,
+          progress: item.progress,
+          detail,
+          cancellable: item.status === "queued" || item.status === "uploading",
+          kind: "table",
+        };
+      }),
+    [uploads],
+  );
 
   return (
     <>
@@ -258,63 +498,85 @@ export function DatasetUpload({
                 )}
               </span>
               <span className="text-muted-foreground text-xs">
-                {acceptedTypesLabel} files · up to 50 MiB · existing names follow the project's version/copy policy
+                {acceptedTypesLabel} files · up to 50 MiB
+                {packageAvailable
+                  ? " · drop several files to upload as one multi-table dataset"
+                  : " · existing names follow the project's version/copy policy"}
               </span>
             </span>
           </button>
         </div>
-        {uploads.length > 0 && (
-          <ul className="flex flex-col divide-y border-t" aria-label="Uploads">
-            {uploads.map((item) => (
-              <li key={item.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-                <FileSpreadsheet className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                  <div className="flex min-w-0 items-baseline justify-between gap-3">
-                    <span className="truncate" title={item.file.name}>
-                      {item.file.name}
-                    </span>
-                    <span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-                      {item.status === "queued" && `Waiting · ${formatSize(item.file.size)}`}
-                      {item.status === "uploading" &&
-                        (item.progress < 100
-                          ? `${item.progress}% of ${formatSize(item.file.size)}`
-                          : "Checking the file…")}
-                      {item.status === "failed" && <span className="text-destructive">Upload failed</span>}
-                      {item.status === "done" && (
-                        <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                          <Check className="size-3.5" aria-hidden="true" />
-                          Added as {item.datasetName}
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                  {item.status === "uploading" && (
-                    <Progress value={item.progress} className="h-1" aria-label={`Uploading ${item.file.name}`} />
-                  )}
-                </div>
-                {item.status === "failed" && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Retry ${item.file.name}`}
-                      onClick={() => patch(item.id, { status: "queued", progress: 0 })}
-                    >
-                      <RotateCw />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`Remove ${item.file.name}`}
-                      onClick={() => setUploads((list) => list.filter((upload) => upload.id !== item.id))}
-                    >
-                      <X />
-                    </Button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
+        {packageAvailable && pendingPackageFiles.length > 0 && (
+          <DatasetCollectionDialog
+            stage={stage}
+            mode={importMode}
+            setMode={setImportMode}
+            separateAvailable={canUploadPendingSeparately}
+            files={pendingQueueItems}
+            totalBytes={pendingTotalBytes}
+            accept={accept}
+            onAdd={(selected) => {
+              const additions = Array.from(selected);
+              if (pendingPackageFiles.length + additions.length > MAX_PACKAGE_RESOURCES) {
+                toast.error(PACKAGE_ERROR_MESSAGES.PACKAGE_TOO_MANY_RESOURCES);
+                return;
+              }
+              if ([...pendingPackageFiles, ...additions].some(isZipFile)) {
+                toast.error("A ZIP archive must be imported on its own.");
+                return;
+              }
+              const accepted = additions.filter((file) => {
+                const reason = datasetFileRejection(file, fileTypes.types);
+                if (reason) toast.error(reason, { description: file.name });
+                return !reason;
+              });
+              setPendingPackageFiles((current) => [...current, ...accepted]);
+              setInspection(null);
+            }}
+            onRemove={(id) => {
+              const index = pendingQueueItems.findIndex((item) => item.id === id);
+              if (index < 0) return;
+              setPendingPackageFiles((current) => current.filter((_, itemIndex) => itemIndex !== index));
+              setInspection(null);
+            }}
+            name={collectionName}
+            setName={(name) => {
+              setCollectionName(name);
+              setCollectionNameEdited(true);
+            }}
+            inspection={inspection}
+            inspectionUnavailable={inspectionUnavailable}
+            inspecting={inspecting}
+            inspectProgress={inspectProgress}
+            collectionPhase={collectionPhase}
+            collectionProgress={collectionProgress}
+            onContinue={() => void continueImport()}
+            onCreate={() => void uploadCollectionAsDataset()}
+            onBack={() => {
+              setStage("choose");
+              setInspection(null);
+              setInspectionUnavailable(false);
+            }}
+            onClose={() => {
+              setPendingPackageFiles([]);
+              setCollectionName("");
+              setStage("choose");
+              setInspection(null);
+            }}
+            onCancelTransfer={() =>
+              inspecting ? inspectAbortRef.current?.abort() : collectionAbortRef.current?.abort()
+            }
+          />
+        )}
+        {singleUploadQueueItems.length > 0 && (
+          <FileUploadQueue
+            title="Files"
+            items={singleUploadQueueItems}
+            onCancel={cancelSingleUpload}
+            onRetry={(id) => patch(id, { status: "queued", progress: null, errorMessage: undefined })}
+            onRemove={(id) => setUploads((list) => list.filter((upload) => upload.id !== id))}
+            className="border-t bg-card"
+          />
         )}
         <div className="flex flex-wrap items-center gap-2 border-t bg-muted/30 px-4 py-3">
           <Button
@@ -354,7 +616,10 @@ export function DatasetUpload({
               <Upload />
             </EmptyMedia>
             <EmptyTitle>Drop files to upload</EmptyTitle>
-            <EmptyDescription>{acceptedTypesLabel} files · Up to 50 MiB per file.</EmptyDescription>
+            <EmptyDescription>
+              {acceptedTypesLabel} files · Up to 50 MiB per file.
+              {packageAvailable && " Multiple files or a .zip can be kept together in a collection."}
+            </EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}
