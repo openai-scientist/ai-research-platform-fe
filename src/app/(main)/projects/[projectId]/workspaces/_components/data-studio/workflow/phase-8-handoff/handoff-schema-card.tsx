@@ -16,6 +16,7 @@ import { dswRootKey } from "@/hooks/use-dsw-workflow";
 import { type DataHandoffDocument, dswHandoff } from "@/lib/api/services/dsw";
 
 import { StudioErrorAlert } from "../../studio-error-alert";
+import { dswTone } from "../../studio-tone";
 import { describeHandoffError, extractSchemaSummary } from "./handoff-helpers";
 
 const SILENT_CODES = ["DATA_REFUSED", "NOT_SEALED", "DATASET_FILE_MISSING", "PARENT_UNREADABLE", "NOT_FOUND"] as const;
@@ -71,7 +72,7 @@ export function HandoffSchemaAndQuestions({
           <CardTitle className="flex items-center gap-2 text-sm">
             <HelpCircle className="size-4 text-muted-foreground" aria-hidden="true" />
             Candidate questions
-            <Badge variant="secondary" className="font-mono text-[11px]">
+            <Badge variant="secondary" className={`font-mono text-[11px] ${dswTone.analysis}`}>
               {candidateQuestions.length}
             </Badge>
           </CardTitle>
@@ -177,7 +178,11 @@ export function HandoffSchemaAndQuestions({
           {schemaQuery.data && (
             <>
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                {schemaSummary.title && <Badge variant="secondary">{schemaSummary.title}</Badge>}
+                {schemaSummary.title && (
+                  <Badge variant="secondary" className={dswTone.data}>
+                    {schemaSummary.title}
+                  </Badge>
+                )}
                 {schemaSummary.id && (
                   <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                     {schemaSummary.id}
@@ -189,7 +194,7 @@ export function HandoffSchemaAndQuestions({
                 <div className="max-h-64 overflow-auto rounded-lg border">
                   <Table>
                     <TableHeader>
-                      <TableRow className="bg-muted/50">
+                      <TableRow className="bg-teal-500/5">
                         <TableHead>Field</TableHead>
                         <TableHead>Type</TableHead>
                         <TableHead>Required</TableHead>

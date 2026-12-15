@@ -30,6 +30,7 @@ import { ApiError } from "@/types/api";
 
 import { describeStudioError, type StudioInlineError } from "./data-studio-errors";
 import { StudioErrorAlert } from "./studio-error-alert";
+import { rememberSeal } from "./workspace-adapter";
 
 const count = new Intl.NumberFormat("en-US");
 
@@ -71,6 +72,7 @@ export function SealDialog({
   projectId,
   workspaceId,
   datasetId,
+  versionId,
   rowCount,
   currentOutcome,
   columns,
@@ -81,6 +83,7 @@ export function SealDialog({
   projectId: string;
   workspaceId: string;
   datasetId: string | null;
+  versionId?: string | null;
   rowCount: number | null;
   currentOutcome: string | null;
   columns: readonly SchemaColumn[];
@@ -141,6 +144,7 @@ export function SealDialog({
         throw new ApiError(409, jobErrorCode(finished) ?? "SEAL_FAILED", formatJobErrorMessage(finished, "Seal"));
       }
 
+      rememberSeal(projectId, workspaceId, versionId, finished.result);
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
       toast.success(method === "none" ? "Recorded exploratory-only decision." : "Confirmation rows sealed.");
       onOpenChange(false);

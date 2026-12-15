@@ -30,6 +30,7 @@ import {
 
 import type { StudioInlineError } from "../data-studio-errors";
 import { StudioErrorAlert } from "../studio-error-alert";
+import { dswTone } from "../studio-tone";
 import { CoveragePanel } from "../workflow/phase-4-diagnose/coverage-panel";
 import { CritiquePanel } from "../workflow/phase-4-diagnose/critique-panel";
 import { formatFindingKind } from "../workflow/phase-4-diagnose/diagnose-model";
@@ -311,8 +312,8 @@ export function SheetInspectorDialog({
                   {Object.entries(context.datasheet)
                     .filter(([, v]) => Boolean(v && v !== "unknown"))
                     .map(([k, v]) => (
-                      <div key={k} className="rounded-md bg-muted/40 px-2.5 py-1.5">
-                        <dt className="text-[11px] text-muted-foreground capitalize">{k.replaceAll("_", " ")}</dt>
+                      <div key={k} className="rounded-md bg-teal-500/5 px-2.5 py-1.5">
+                        <dt className={`text-[11px] capitalize ${dswTone.dataIcon}`}>{k.replaceAll("_", " ")}</dt>
                         <dd className="text-foreground">{v}</dd>
                       </div>
                     ))}

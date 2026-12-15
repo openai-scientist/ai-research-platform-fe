@@ -15,6 +15,7 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 
 import { useCanWrite } from "../use-can-write";
 import { HandoffApprovalDialog } from "./handoff-approval-dialog";
+import { dswTone } from "./studio-tone";
 import { type InboxItem, useProjectInbox } from "./use-project-inbox";
 
 type Filter = "all" | "mine" | "approvals" | "resolved";
@@ -55,7 +56,7 @@ export function NeedsYouView({
         <p className="text-muted-foreground text-sm">Decisions and approvals waiting across this project.</p>
       </header>
       <Tabs value={filter} onValueChange={(value) => setFilter(value as Filter)}>
-        <TabsList aria-label="Filter">
+        <TabsList variant="line" aria-label="Filter">
           {FILTERS.map((entry) => (
             <TabsTrigger key={entry.value} value={entry.value}>
               {entry.label}
@@ -66,11 +67,11 @@ export function NeedsYouView({
       </Tabs>
       {loading ? (
         <div className="flex flex-col gap-2">
-          <Skeleton className="h-16 rounded-xl" />
-          <Skeleton className="h-16 rounded-xl" />
+          <Skeleton className="h-14" />
+          <Skeleton className="h-14" />
         </div>
       ) : shown.length === 0 ? (
-        <Empty className="border">
+        <Empty className="border-y">
           <EmptyHeader>
             <EmptyTitle>{filter === "resolved" ? "Nothing resolved yet" : "You are all caught up"}</EmptyTitle>
             <EmptyDescription>
@@ -81,9 +82,9 @@ export function NeedsYouView({
           </EmptyHeader>
         </Empty>
       ) : (
-        <ul className="flex flex-col divide-y rounded-xl border bg-card">
+        <ul className="flex flex-col divide-y border-y">
           {shown.map((item) => (
-            <li key={item.id} className="flex flex-wrap items-center gap-3 p-4">
+            <li key={item.id} className="flex flex-wrap items-center gap-3 px-2 py-3.5">
               {item.kind === "decision" ? (
                 <Flag aria-hidden className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
               ) : (
@@ -97,7 +98,9 @@ export function NeedsYouView({
               </div>
               {isOpen(item) ? (
                 <>
-                  <Badge variant="secondary">{item.kind === "decision" ? "Decision" : "Approval"}</Badge>
+                  <Badge variant="secondary" className={dswTone.attention}>
+                    {item.kind === "decision" ? "Decision" : "Approval"}
+                  </Badge>
                   {item.kind === "decision" ? (
                     <Button asChild size="sm">
                       <Link href={item.href}>Open</Link>
@@ -109,7 +112,9 @@ export function NeedsYouView({
                   )}
                 </>
               ) : (
-                <Badge variant="outline">{item.state === "approved" ? "Approved" : "Rejected"}</Badge>
+                <Badge variant="outline" className={item.state === "approved" ? dswTone.complete : dswTone.rejected}>
+                  {item.state === "approved" ? "Approved" : "Rejected"}
+                </Badge>
               )}
             </li>
           ))}

@@ -46,7 +46,6 @@ import {
 import { readOnlyAnswer, recordStart, reviews } from "./run-adapter";
 import { RunBar } from "./run-bar";
 import { RunEditor, type View, viewOf } from "./run-editor";
-import { SealDialog } from "./seal-dialog";
 import { DataSheetCanvas } from "./sheet/data-sheet-canvas";
 import { useDataSheetWorkspace } from "./sheet/use-data-sheet-workspace";
 import { StudioComposer } from "./studio-composer";
@@ -67,6 +66,7 @@ import {
 import { ChoosePhase } from "./workflow/phase-0-choose";
 import { PHASE_META_BY_KEY, parseWorkflowPhase } from "./workflow/phase-status";
 import type { WorkflowPhaseKey } from "./workflow/types";
+import { rememberSeal } from "./workspace-adapter";
 import { isRunPhase } from "./workspace-model";
 import { WorkspaceTimeline } from "./workspace-timeline";
 
@@ -173,7 +173,6 @@ export function DataStudio({
     open: false,
     tab: "library",
   });
-  const [sealOpen, setSealOpen] = useState(false);
 
   // Checks job state
   const [checkingSelection, setCheckingSelection] = useState<LoadWorkspaceSelection | null>(null);
@@ -213,10 +212,41 @@ export function DataStudio({
   const [branching, setBranching] = useState(false);
   const [mode, setMode] = useState("ask");
   const [local, setLocal] = useState<TimelineItem[]>([]);
-  const timelineItems = useMemo(
-    () => [...agent.timeline.items, ...local].sort((a, b) => a.seq - b.seq),
-    [agent.timeline.items, local],
-  );
+  const [localTutor, setLocalTutor] = useState<TimelineItem[]>([]);
+  const timelineItems = useMemo(() => {
+    const serverUserTexts = new Set(
+      agent.timeline.items.filter((i) => i.kind === "user_message").map((i) => i.text.trim()),
+    );
+    const pendingLocal = local.filter(
+      (item) =>
+        !(
+          item.kind === "user_message" &&
+          item.id.startsWith("optimistic-") &&
+          (serverUserTexts.has(item.text.trim()) ||
+            Array.from(serverUserTexts).some((st) => st.startsWith(item.text.trim())))
+        ),
+    );
+    return [...agent.timeline.items, ...pendingLocal].sort((a, b) => a.seq - b.seq);
+  }, [agent.timeline.items, local]);
+
+  const tutorTimeline = useMemo(() => {
+    const serverTutorTexts = new Set(
+      agent.timeline.tutor.items.filter((i) => i.kind === "user_message").map((i) => i.text.trim()),
+    );
+    const pendingTutor = localTutor.filter(
+      (item) =>
+        !(
+          item.kind === "user_message" &&
+          item.id.startsWith("optimistic-tutor-") &&
+          (serverTutorTexts.has(item.text.trim()) ||
+            Array.from(serverTutorTexts).some((st) => st.startsWith(item.text.trim())))
+        ),
+    );
+    return {
+      ...agent.timeline.tutor,
+      items: [...agent.timeline.tutor.items, ...pendingTutor].sort((a, b) => a.seq - b.seq),
+    };
+  }, [agent.timeline.tutor, localTutor]);
 
   const latestSelection = useMemo(
     () => findLatestCanvasSelection(agent.timeline.items, dswProgress.data),
@@ -243,6 +273,8 @@ export function DataStudio({
     headerPhaseSummary.totalCount > 0 && headerPhaseSummary.doneCount === headerPhaseSummary.totalCount;
   const hasPendingApproval = agent.timeline.pendingCallIds.length > 0;
   const turnRunning = agent.timeline.turnStatus === "working" || agent.timeline.turnStatus === "starting";
+  const tutorRunning =
+    agent.timeline.tutor.turnStatus === "working" || agent.timeline.tutor.turnStatus === "starting" || agent.tutorBusy;
 
   // Find active open ask_question / approval_request from the timeline so decisions dock on the sheet
   const openAsk = useMemo<AskQuestionItem | null>(() => {
@@ -261,17 +293,20 @@ export function DataStudio({
     return null;
   }, [agent.timeline.items]);
 
+  // Keep the viewport steady on the workspace's monotonic frontier phase (1 → 9) while following
+  // the agent; background read/critic tool calls stay in the live status strip & Activity tab
+  // instead of bouncing the user's screen up and down between phases.
   const { effective: effectiveSelection, showFollowButton } = useMemo(
     () =>
       computeFollowState({
         following,
         manualSelection,
         latestSelection,
-        latestAgentArtifact: agent.timeline.latestAgentArtifact,
+        latestAgentArtifact: null,
         detachedAtSeq,
         agentWorking: turnRunning,
       }),
-    [agent.timeline.latestAgentArtifact, detachedAtSeq, following, latestSelection, manualSelection, turnRunning],
+    [detachedAtSeq, following, latestSelection, manualSelection, turnRunning],
   );
 
   const status = deriveUnifiedStudioStatus({
@@ -327,7 +362,10 @@ export function DataStudio({
     setDetachedAtSeq(null);
   }, []);
 
-  const handleOpenSeal = useCallback(() => setSealOpen(true), []);
+  const handleOpenSeal = useCallback(() => {
+    setView("grid");
+    handleSelectPhase("intake");
+  }, [handleSelectPhase]);
   const handleAnswerAsk = useCallback(
     (
       callId: string,
@@ -403,6 +441,10 @@ export function DataStudio({
               "Propose missing column meanings, units and roles in this dataset's dictionary. Use available documentation, flag uncertainty and leave confirmation to me.",
             )
         : undefined,
+    onGuideAgent:
+      !composerReason && canWrite && !openAsk && !openApproval && !turnRunning && !agent.busyAction
+        ? (prompt, displayText) => void agent.sendText(prompt, displayText)
+        : undefined,
     handoff: dswHandoff.data,
     handoffLoading: dswHandoff.isPending,
     datasetInfo: resolvedDatasetInfo,
@@ -450,6 +492,7 @@ export function DataStudio({
         throw new ApiError(409, jobErrorCode(finished) ?? "CHECKS_FAILED", formatJobErrorMessage(finished, "Checks"));
       }
 
+      rememberSeal(projectId, workspace.id, selection.versionId, finished.result);
       await Promise.all([
         invalidateDswWorkspace(queryClient, projectId, workspace.id),
         queryClient.invalidateQueries({ queryKey: dataProgressKey(projectId, workspace.id) }),
@@ -483,13 +526,12 @@ export function DataStudio({
     if (action.kind === "choose_data") {
       openAddData("library");
     } else if (action.kind === "open_seal") {
-      setSealOpen(true);
+      handleOpenSeal();
     } else if (action.kind === "retry" && source === "checks" && lastAttemptedSelection) {
       void runChecksForSelection(lastAttemptedSelection);
     }
   };
 
-  const schemaColumns = schemaQuery.data?.columns ?? [];
   const selectedPhaseState = phaseStates.find((st) => st.key === activePhaseKey) ?? phaseStates[0];
   const selectedPhaseItem = dswProgress.data?.phases?.find((item) => item.key === activePhaseKey) ?? null;
   const fallbackEmptyProgress = dswProgress.data ?? EMPTY_PROGRESS_FALLBACK;
@@ -497,55 +539,46 @@ export function DataStudio({
     ? PHASE_META_BY_KEY[agent.timeline.latestAgentArtifact.selection.phase]
     : null;
 
+  const [decisionRequest, setDecisionRequest] = useState(0);
   const railDecision = !broken ? sheetController.dockedDecision : null;
   const exploreHref = checked && !broken && loadedVersionId ? exploreUrl(projectId, loadedVersionId) : null;
 
   const meta = PHASE_META_BY_KEY[headerPhaseSummary.currentPhase ?? activePhaseKey];
-  const phaseLabel = isRunPhase(meta.key) ? meta.title + " · " + (meta.number - 2) + " / 7" : meta.title;
+  const phaseLabel = `${meta.key === "verify" ? "Validate" : meta.title} · ${meta.number} / 9`;
   const version = datasetInfo.data?.datasetName
     ? datasetInfo.data.datasetName + " · v" + (datasetInfo.data.versionNumber ?? "—")
     : undefined;
-  const decisionId = railDecision?.id ?? openAsk?.callId ?? openApproval?.callId;
+  const lastOpenAskIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (decisionId && searchParams.has("decision")) {
-      const el = document.getElementById("current-decision") ?? document.getElementById("decision-" + decisionId);
-      el?.scrollIntoView({ block: "center" });
-      el?.querySelector("button")?.focus({ preventScroll: true });
-    }
-  }, [decisionId, searchParams]);
-  useEffect(() => {
-    if (
+    const nextAskId = openAsk?.callId ?? null;
+    if (nextAskId && nextAskId !== lastOpenAskIdRef.current && canWrite && !showSheetView) {
+      setMode("answer");
+    } else if (
       (!openAsk && mode === "answer") ||
       (!openAsk && !openApproval && mode === "change") ||
       (openAsk && mode === "guide")
-    )
+    ) {
       setMode("ask");
-  }, [openAsk, openApproval, mode]);
+    }
+    lastOpenAskIdRef.current = nextAskId;
+  }, [openAsk, openApproval, mode, canWrite, showSheetView]);
   if (progress.isPending) {
     return <DataStudioSkeleton />;
   }
 
+  const showUploadShortcut = Boolean(canWrite && openAsk && activePhaseKey === "choose");
+
   const composer = (
     <>
-      <div className="flex flex-wrap gap-1 px-2">
-        {canWrite && openAsk && activePhaseKey === "choose" && (
+      {showUploadShortcut && (
+        <div className="flex flex-wrap items-center gap-1 px-3 pt-2">
           <Button variant="outline" size="xs" onClick={() => openAddData("upload")}>
             Upload dataset
           </Button>
-        )}
-        {canWrite && (openAsk ?? openApproval) && (
-          <>
-            <Button size="xs" variant="ghost" onClick={() => setMode("change")}>
-              {openApproval ? "Reject and propose a change" : "Change proposal"}
-            </Button>
-            <Button size="xs" variant="ghost" onClick={() => setMode("branch")}>
-              Branch instead
-            </Button>
-          </>
-        )}
-      </div>
+        </div>
+      )}
       {mode === "branch" && (
-        <div className="px-3">
+        <div className="px-3 pt-2">
           <Select
             value={branchPhase ?? activePhaseKey}
             onValueChange={(value) => setBranchPhase(parseWorkflowPhase(value))}
@@ -579,28 +612,66 @@ export function DataStudio({
         mode={mode}
         setMode={setMode}
         canWrite={canWrite}
-        running={turnRunning || agent.busyAction || branching}
-        canQueueWhileRunning={turnRunning && !branching}
+        running={mode === "ask" ? tutorRunning : turnRunning || agent.busyAction || branching}
+        canQueueWhileRunning={mode !== "ask" && turnRunning && !branching}
         canAnswer={Boolean(openAsk)}
         hasOpenDecision={Boolean(openAsk ?? openApproval)}
-        reason={composerReason}
+        reason={mode === "ask" && hasPendingApproval && canWrite ? null : composerReason}
         error={agent.error}
         onErrorAction={(action) => handleErrorAction(action, "agent")}
-        onSubmit={async (text) => {
+        onUploadDataset={canWrite && activePhaseKey === "choose" ? () => openAddData("upload") : undefined}
+        extraControls={
+          mode === "ask" ? undefined : (
+            <AgentControls
+              inline
+              canWrite={canWrite}
+              agentMode={agent.mode}
+              onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
+              sealControl={sealControl}
+              onOpenSeal={handleOpenSeal}
+            />
+          )
+        }
+        onSubmit={async (displayText, attachedContext) => {
+          const text = attachedContext ? `${displayText}\nView: ${attachedContext}` : displayText;
           if (mode === "ask") {
+            if (canWrite) {
+              const now = new Date().toISOString();
+              setLocalTutor((prev) => [
+                ...prev,
+                {
+                  id: `optimistic-tutor-${crypto.randomUUID()}`,
+                  kind: "user_message",
+                  actor: "you",
+                  text: displayText,
+                  phase: activePhaseKey,
+                  tag: "to the agent",
+                  createdAt: now,
+                  seq: agent.timeline.lastSeq + 0.1 + prev.length * 0.01,
+                },
+              ]);
+              void agent.askTutor(displayText, {
+                stage: activePhaseKey,
+                stage_label: PHASE_META_BY_KEY[activePhaseKey].title,
+                tab: attachedContext || undefined,
+                waiting: openAsk ? [openAsk.question] : openApproval ? [openApproval.title] : [],
+                editable: canWrite,
+              });
+              return;
+            }
             const now = new Date().toISOString(),
               id = crypto.randomUUID(),
               seq = agent.timeline.lastSeq + 0.1;
             const facts = agent.timeline.items.flatMap((i) =>
               i.kind === "agent_message" ? [i.text] : i.kind === "tool_card" ? [i.subtitle] : [],
             );
-            setLocal((prev) => [
+            setLocalTutor((prev) => [
               ...prev,
               {
                 id,
                 kind: "user_message",
                 actor: "you",
-                text,
+                text: displayText,
                 phase: activePhaseKey,
                 tag: "to the agent",
                 createdAt: now,
@@ -669,7 +740,24 @@ export function DataStudio({
             setMode("ask");
             return;
           }
-          if (!openAsk) void agent.sendText("Guide for the next step: " + text);
+          if (!openAsk) {
+            const now = new Date().toISOString();
+            setLocal((prev) => [
+              ...prev,
+              {
+                id: `optimistic-${crypto.randomUUID()}`,
+                kind: "user_message",
+                actor: "you",
+                text: displayText,
+                phase: activePhaseKey,
+                tag: "to the agent",
+                queued: turnRunning,
+                createdAt: now,
+                seq: agent.timeline.lastSeq + 0.1 + prev.length * 0.01,
+              },
+            ]);
+            void agent.sendText("Guide for the next step: " + text, displayText);
+          }
         }}
         onStop={() => void agent.cancelTurn()}
       />
@@ -684,6 +772,12 @@ export function DataStudio({
         status={runStatus[status.kind]}
         historyHref={historyHref}
         galleryHref={galleryHref}
+        agentMode={agent.mode}
+        onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
+        canWrite={canWrite}
+        running={turnRunning}
+        stopping={agent.busyAction}
+        onStop={() => void agent.cancelTurn()}
       />
 
       {/* Responsive split: side-by-side on desktop (lg+), stacked with horizontally-scrolling sheet on top + chat below at ~500px */}
@@ -691,13 +785,14 @@ export function DataStudio({
         {/* LEFT / TOP CANVAS: Choose (Studio2) | Data Sheet (Studio4) | Explore Result */}
         <main
           aria-label="Data sheet canvas"
-          className="relative flex min-h-[26rem] min-w-0 flex-none flex-col overflow-hidden bg-muted/20 lg:min-h-0 lg:flex-1"
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-muted/20"
         >
           <RunEditor
             sheet={sheetController}
             items={agent.timeline.items}
             view={view}
             select={setView}
+            onSelectPhase={handleSelectPhase}
             version={version}
             waiting={Boolean(railDecision ?? openAsk ?? openApproval)}
             working={turnRunning}
@@ -726,7 +821,7 @@ export function DataStudio({
                   schemaLoading={false}
                   onSelectPhase={(phaseKey) => handleSelectPhase(phaseKey)}
                   onOpenAddData={openAddData}
-                  onOpenSeal={() => setSealOpen(true)}
+                  onOpenSeal={handleOpenSeal}
                   onRunChecks={runChecksForSelection}
                   checkingJob={checkingJob}
                   isChecking={isChecking}
@@ -794,7 +889,13 @@ export function DataStudio({
                   </div>
                 )}
                 <DataSheetCanvas
+                  onReviewDecision={() => setDecisionRequest((n) => n + 1)}
                   source={timelineItems.find((item) => item.id === effectiveSelection.sourceId)}
+                  activeLiveStep={
+                    agent.timeline.liveSteps.findLast((step) => step.status === "running") ??
+                    agent.timeline.liveSteps.at(-1) ??
+                    null
+                  }
                   controller={sheetController}
                 />
               </>
@@ -805,7 +906,9 @@ export function DataStudio({
             <div className="flex shrink-0 items-center justify-between gap-3 border-t bg-background/95 px-4 py-2 backdrop-blur">
               <span className="min-w-0 truncate text-muted-foreground text-xs">
                 {latestAgentPhaseMeta
-                  ? `Data agent is on ${String(latestAgentPhaseMeta.number).padStart(2, "0")} ${latestAgentPhaseMeta.title}`
+                  ? `Data agent is on ${String(latestAgentPhaseMeta.number).padStart(2, "0")} ${
+                      latestAgentPhaseMeta.key === "verify" ? "Validate" : latestAgentPhaseMeta.title
+                    }`
                   : "Newer agent activity is available"}
               </span>
               <Button
@@ -823,25 +926,17 @@ export function DataStudio({
         </main>
 
         {/* RIGHT / BOTTOM TIMELINE (~400px on desktop, stacks below sheet on narrow viewports) */}
-        <div className="flex min-h-[24rem] flex-none flex-col border-t lg:h-full lg:min-h-0 lg:w-auto lg:border-t-0">
+        <div className="contents">
           <WorkspaceTimeline
-            controls={
-              <AgentControls
-                canWrite={canWrite}
-                turnRunning={turnRunning}
-                stoppingTurn={agent.busyAction}
-                onStopTurn={() => void agent.cancelTurn()}
-                agentMode={agent.mode}
-                onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
-                sealControl={sealControl}
-                onOpenSeal={() => setSealOpen(true)}
-              />
-            }
+            userTextOverrides={agent.userTextOverrides}
             projectId={projectId}
             userId={userId}
             studioPhase={studioPhase}
             items={timelineItems}
+            tutor={tutorTimeline}
             streaming={agent.timeline.streaming}
+            liveSteps={agent.timeline.liveSteps}
+            turnStartedAtMs={agent.timeline.turnStartedAtMs}
             turnStatus={agent.timeline.turnStatus}
             activeActor={agent.timeline.activeActor}
             streamStatus={agent.streamStatus}
@@ -852,7 +947,9 @@ export function DataStudio({
             submittingCallId={agent.submittingCallId}
             allPhasesDone={allPhasesDone}
             hasAgentActivity={agent.timeline.hasAgentActivity}
+            openRequest={decisionRequest}
             activeDecision={railDecision}
+            focusDecision={searchParams.get("decision") === "1"}
             onHoverPreview={sheetController.setHoverPreview}
             onStartAgent={() => void agent.startAgent()}
             onSelectPhaseCard={(phaseKey, sourceId) => handleSelectPhase(phaseKey, sourceId)}
@@ -881,18 +978,6 @@ export function DataStudio({
         onLoad={(selection) => {
           void runChecksForSelection(selection);
         }}
-      />
-
-      <SealDialog
-        projectId={projectId}
-        workspaceId={workspace.id}
-        datasetId={datasetInfo.data?.datasetId ?? null}
-        rowCount={activeRowCount}
-        currentOutcome={progress.data?.outcome ?? null}
-        columns={schemaColumns}
-        open={sealOpen}
-        onOpenChange={setSealOpen}
-        onChooseData={() => openAddData("library")}
       />
     </div>
   );

@@ -156,11 +156,46 @@ export interface StreamingBuffer {
   createdAt: string;
 }
 
+export interface LiveThinkingStep {
+  id: string;
+  kind: "reasoning" | "plan" | "skill" | "tool" | "job" | "phase" | "artifact";
+  label: string;
+  detail?: string | null;
+  status: "running" | "done" | "error";
+  durationMs?: number;
+  at: string;
+  callId?: string;
+  jobId?: string;
+  phase?: WorkflowPhaseKey;
+  sourceId?: string;
+  clickable?: boolean;
+}
+
 export interface AgentArtifactPointer {
   id: string;
   seq: number;
   selection: CanvasSelection;
 }
+
+export interface TutorTimelineState {
+  sessionId: string | null;
+  items: TimelineItem[];
+  turnStatus: "idle" | "starting" | "working";
+  activeTurnId: string | null;
+  streaming: StreamingBuffer | null;
+  turnStartedAtMs: number | null;
+  liveSteps: LiveThinkingStep[];
+}
+
+export const INITIAL_TUTOR_STATE: TutorTimelineState = {
+  sessionId: null,
+  items: [],
+  turnStatus: "idle",
+  activeTurnId: null,
+  streaming: null,
+  turnStartedAtMs: null,
+  liveSteps: [],
+};
 
 export interface TimelineState {
   items: TimelineItem[];
@@ -172,6 +207,8 @@ export interface TimelineState {
   activeActor: TimelineActor | null;
   pendingCallIds: string[];
   streaming: StreamingBuffer | null;
+  turnStartedAtMs: number | null;
+  liveSteps: LiveThinkingStep[];
   hasAgentActivity: boolean;
   /** Most recent artifact produced by the data agent / critic / phase transition. */
   latestAgentArtifact: AgentArtifactPointer | null;
@@ -181,6 +218,8 @@ export interface TimelineState {
   currentPhase: WorkflowPhaseKey | null;
   /** Catalogue searches & dataset choice records surfaced on Phase 01 (Choose). */
   chooseArtifacts: ChooseArtifactsState;
+  /** Independent side-channel Tutor Q&A state (`POST /workspaces/{id}/ask`, `role="tutor"`). */
+  tutor: TutorTimelineState;
 }
 
 export const INITIAL_TIMELINE_STATE: TimelineState = {
@@ -193,6 +232,8 @@ export const INITIAL_TIMELINE_STATE: TimelineState = {
   activeActor: null,
   pendingCallIds: [],
   streaming: null,
+  turnStartedAtMs: null,
+  liveSteps: [],
   hasAgentActivity: false,
   latestAgentArtifact: null,
   phaseEnteredKey: null,
@@ -202,6 +243,7 @@ export const INITIAL_TIMELINE_STATE: TimelineState = {
     choices: [],
     hasPendingChoiceQuestion: false,
   },
+  tutor: INITIAL_TUTOR_STATE,
 };
 
 export interface UnifiedStudioStatus {
@@ -230,14 +272,19 @@ function phaseKeyFromRaw(key: unknown): WorkflowPhaseKey | undefined {
   return isWorkflowPhaseKey(normalized) ? normalized : undefined;
 }
 
-/** Strips the backend `continuation()` preamble so the researcher only sees their own words. */
+/** Strips the backend `continuation()` preamble and `<screen>` context block so the researcher only sees their own words. */
 export function cleanUserTurnText(raw: string): string {
-  const marker = "\n\nThe researcher now says: ";
-  const idx = raw.lastIndexOf(marker);
-  if (idx >= 0) {
-    return raw.slice(idx + marker.length).trim();
+  let text = raw;
+  const screenIdx = text.indexOf("\n\n<screen>");
+  if (screenIdx >= 0) {
+    text = text.slice(0, screenIdx);
   }
-  return raw.trim();
+  const marker = "\n\nThe researcher now says: ";
+  const idx = text.lastIndexOf(marker);
+  if (idx >= 0) {
+    return text.slice(idx + marker.length).trim();
+  }
+  return text.trim();
 }
 
 export function actorFromRecord(record: StudyRecordItem): TimelineActor {
@@ -339,6 +386,37 @@ const JOB_LABELS: Record<string, { name: string; phase: WorkflowPhaseKey }> = {
   eda: { name: "EDA", phase: "explore" },
 };
 
+function formatChecksDetail(result: Record<string, unknown>): string | null {
+  const findings = asNumber(result.findings);
+  if (findings === null) return null;
+  const affected = asNumber(result.affected_columns);
+  const byCheck = asRecord(result.by_check);
+  const skipped = asNumber(result.skipped);
+
+  if (findings === 0) {
+    return skipped && skipped > 0 ? `All clear · ${skipped} skipped` : "All clear";
+  }
+
+  const base = `${findings} ${findings === 1 ? "finding" : "findings"}`;
+  const scope = affected !== null && affected > 0 ? ` across ${affected} ${affected === 1 ? "column" : "columns"}` : "";
+
+  const breakdown: string[] = [];
+  if (byCheck) {
+    for (const [checkName, count] of Object.entries(byCheck).slice(0, 3)) {
+      if (typeof count === "number" && Number.isFinite(count) && count > 0) {
+        breakdown.push(`${checkName.replaceAll("_", " ")} (${count})`);
+      }
+    }
+  }
+
+  const parts = [`${base}${scope}`];
+  if (breakdown.length > 0) parts.push(breakdown.join(", "));
+  if (skipped !== null && skipped > 0 && (affected !== null || breakdown.length > 0)) {
+    parts.push(`${skipped} skipped`);
+  }
+  return parts.join(" · ");
+}
+
 function describePlatformJob(
   kind: "job.queued" | "job.finished" | "job.failed",
   payload: Record<string, unknown>,
@@ -359,7 +437,7 @@ function describePlatformJob(
     mapped?.name ?? (jobKind ? `${jobKind.charAt(0).toUpperCase()}${jobKind.slice(1).replaceAll("_", " ")}` : "");
 
   const statusWord = status === "queued" ? "queued" : status === "finished" ? "finished" : "failed";
-  const label = baseName ? `${baseName} ${statusWord}` : (asString(payload.summary) ?? `Job ${statusWord}`);
+  let label = baseName ? `${baseName} ${statusWord}` : (asString(payload.summary) ?? `Job ${statusWord}`);
 
   let detail: string | null = null;
   if (status === "failed") {
@@ -367,12 +445,31 @@ function describePlatformJob(
   } else if (status === "finished") {
     const result = asRecord(payload.result);
     if (jobKind === "checks" && result) {
-      const findings = asNumber(result.findings);
-      if (findings !== null) {
-        detail = `${findings} ${findings === 1 ? "finding" : "findings"}`;
+      const datasetName = asString(result.dataset_name);
+      const outcome = asString(result.outcome);
+      const rerun = result.rerun === true;
+      if (rerun || datasetName || outcome) {
+        const prefix = rerun ? "Checks re-ran" : "Checks finished";
+        const suffix = [datasetName, outcome ? `outcome: ${outcome}` : null].filter(Boolean).join(" · ");
+        label = suffix ? `${prefix} · ${suffix}` : prefix;
       }
+      detail = formatChecksDetail(result);
+    } else if (jobKind === "seal" && result) {
+      const sealObj = asRecord(result.seal);
+      const method = asString(sealObj?.method);
+      const fraction = asNumber(sealObj?.fraction);
+      if (method === "none") {
+        label = "No holdout sealed";
+      } else if (method) {
+        const pct = fraction !== null && fraction > 0 ? ` ${Math.round(fraction * 100)}%` : "";
+        label = `Holdout sealed · ${method.replaceAll("_", " ")}${pct}`;
+      }
+      detail = formatChecksDetail(result);
     } else if (jobKind === "verify" && result) {
       detail = asString(result.label);
+    } else if (jobKind === "eda" && result) {
+      const items = Array.isArray(result.items) ? result.items.length : null;
+      if (items !== null) detail = `${items} ${items === 1 ? "chart" : "charts"} generated`;
     }
   }
 
@@ -442,6 +539,11 @@ function formatSealSummaryDetail(rawSummary: string | null): string | null {
   return rawSummary;
 }
 
+function formatRunStepLabel(meta: { number: number; key: WorkflowPhaseKey; title: string }): string {
+  const title = meta.key === "verify" ? "Validate" : meta.title;
+  return `${String(meta.number).padStart(2, "0")} ${title}`;
+}
+
 export function describeToolCall(
   tool: string,
   args: Record<string, unknown> | null,
@@ -459,7 +561,7 @@ export function describeToolCall(
     if (targetPhase) {
       phase = targetPhase;
       const meta = PHASE_META_BY_KEY[targetPhase];
-      title = `Move to ${String(meta.number).padStart(2, "0")} ${meta.title}`;
+      title = `Move to ${formatRunStepLabel(meta)}`;
     }
     const summary = asString(args?.summary);
     if (summary) subtitle = summary;
@@ -611,6 +713,73 @@ function formatDurationMs(value: unknown): string {
   return `${(value / 1000).toFixed(1)} s`;
 }
 
+const MAX_LIVE_STEPS = 40;
+
+function parseTimestampMs(iso: string | null | undefined): number {
+  if (iso) {
+    const parsed = Date.parse(iso);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return Date.now();
+}
+
+function summarizeStepText(raw: string, maxLen = 120): string {
+  const clean = raw.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function settleRunningReasoning(steps: readonly LiveThinkingStep[]): LiveThinkingStep[] {
+  let changed = false;
+  const out = steps.map((step) => {
+    if (step.kind === "reasoning" && step.status === "running") {
+      changed = true;
+      return { ...step, status: "done" as const };
+    }
+    return step;
+  });
+  return changed ? out : [...steps];
+}
+
+function upsertLiveStep(steps: readonly LiveThinkingStep[], incoming: LiveThinkingStep): LiveThinkingStep[] {
+  const base = incoming.kind === "reasoning" || incoming.kind === "tool" ? settleRunningReasoning(steps) : [...steps];
+  const idx = incoming.callId
+    ? base.findIndex((s) => s.callId === incoming.callId)
+    : incoming.jobId
+      ? base.findIndex((s) => s.jobId === incoming.jobId)
+      : base.findIndex((s) => s.id === incoming.id);
+  if (idx >= 0) {
+    const prev = base[idx];
+    base[idx] = {
+      ...prev,
+      ...incoming,
+      label: incoming.label || prev.label,
+      detail: incoming.detail ?? prev.detail,
+      durationMs: incoming.durationMs ?? prev.durationMs,
+      phase: incoming.phase ?? prev.phase,
+      sourceId: incoming.sourceId ?? prev.sourceId,
+    };
+    return base;
+  }
+  const appended = [...base, incoming];
+  return appended.length > MAX_LIVE_STEPS ? appended.slice(-MAX_LIVE_STEPS) : appended;
+}
+
+function settleAllLiveSteps(steps: readonly LiveThinkingStep[]): LiveThinkingStep[] {
+  if (!steps.some((s) => s.status === "running")) return [...steps];
+  return steps.map((s) => (s.status === "running" ? { ...s, status: "done" as const } : s));
+}
+
+function silentToolLiveLabel(tool: string, args: Record<string, unknown> | null): string | null {
+  if (tool === "set_plan") return "Updating plan";
+  if (tool === "list_skills") return "Checking available skills";
+  if (tool === "read_skill") {
+    const name = asString(args?.name) ?? asString(args?.skill);
+    return name ? `Reading skill: ${name}` : "Reading skill";
+  }
+  return null;
+}
+
 function computeHasPendingChoice(items: readonly TimelineItem[]): boolean {
   return items.some((item) => {
     if (item.kind === "approval_request" && item.state === "open") {
@@ -638,6 +807,183 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
   const p = record.payload;
   const actor = actorFromRecord(record);
   const payloadSessionId = asString(p.session_id);
+  const payloadRole = asString(p.role)?.trim().toLowerCase() ?? "";
+  const actorRole = record.actor.label?.split(":")[0]?.trim().toLowerCase() ?? "";
+  const isTutor =
+    payloadRole === "tutor" ||
+    actorRole === "tutor" ||
+    Boolean(state.tutor.sessionId && payloadSessionId && payloadSessionId === state.tutor.sessionId);
+
+  if (isTutor) {
+    let nextTutor: TutorTimelineState = {
+      ...state.tutor,
+      sessionId: payloadSessionId ?? state.tutor.sessionId,
+    };
+    const pushTutor = (item: TimelineItem) => {
+      nextTutor = { ...nextTutor, items: [...nextTutor.items, item] };
+    };
+
+    switch (record.kind) {
+      case "turn.started": {
+        const turnId = asString(p.turn_id);
+        const rawText = asString(p.text);
+        nextTutor = {
+          ...nextTutor,
+          turnStatus: "working",
+          activeTurnId: turnId ?? nextTutor.activeTurnId,
+          streaming: null,
+          turnStartedAtMs: parseTimestampMs(record.created_at),
+          liveSteps: [],
+        };
+        if (rawText) {
+          pushTutor({
+            id: record.id,
+            seq: record.seq,
+            createdAt: record.created_at,
+            actor: "you",
+            kind: "user_message",
+            text: cleanUserTurnText(rawText),
+            tag: "to the agent",
+          });
+        }
+        break;
+      }
+      case "reasoning.summary": {
+        const summary = asString(p.summary) ?? asString(p.text);
+        if (summary) {
+          nextTutor = {
+            ...nextTutor,
+            liveSteps: upsertLiveStep(nextTutor.liveSteps, {
+              id: record.id,
+              kind: "reasoning",
+              label: summarizeStepText(summary),
+              status: "running",
+              at: record.created_at,
+            }),
+          };
+        }
+        break;
+      }
+      case "tool.started": {
+        const toolName = asString(p.tool) ?? "tool";
+        const callId = asString(p.call_id) ?? record.id;
+        const label = TOOL_DESCRIPTORS[toolName]?.title ?? toolName.replace(/_/g, " ");
+        nextTutor = {
+          ...nextTutor,
+          liveSteps: upsertLiveStep(nextTutor.liveSteps, {
+            id: record.id,
+            callId,
+            kind: "tool",
+            label,
+            status: "running",
+            at: record.created_at,
+          }),
+        };
+        break;
+      }
+      case "tool.finished": {
+        const toolName = asString(p.tool) ?? "tool";
+        const callId = asString(p.call_id) ?? record.id;
+        const label = TOOL_DESCRIPTORS[toolName]?.title ?? toolName.replace(/_/g, " ");
+        const status = asString(p.status);
+        nextTutor = {
+          ...nextTutor,
+          liveSteps: upsertLiveStep(nextTutor.liveSteps, {
+            id: record.id,
+            callId,
+            kind: "tool",
+            label,
+            status: status === "refused" || status === "withheld" ? "error" : "done",
+            durationMs: typeof p.duration_ms === "number" ? p.duration_ms : undefined,
+            at: record.created_at,
+          }),
+        };
+        break;
+      }
+      case "message.done": {
+        const text = asString(p.text);
+        const turnId = asString(p.turn_id) ?? nextTutor.activeTurnId ?? "";
+        nextTutor = {
+          ...nextTutor,
+          streaming: nextTutor.streaming?.turnId === turnId ? null : nextTutor.streaming,
+        };
+        if (text) {
+          pushTutor({
+            id: record.id,
+            seq: record.seq,
+            createdAt: record.created_at,
+            actor: "agent",
+            kind: "agent_message",
+            text,
+            turnId,
+          });
+        }
+        break;
+      }
+      case "turn.finished":
+      case "turn.cancelled": {
+        const finishSummary = asString(p.summary);
+        const finishStatus = asString(p.status);
+        const finishTurnId = asString(p.turn_id);
+        const isFailure =
+          finishStatus === "failed" ||
+          finishStatus === "interrupted" ||
+          (finishSummary !== null &&
+            /did not answer|provider|failed|error|503|502|504|timeout|timed out/i.test(finishSummary));
+        const hasTurnReply =
+          finishTurnId !== null &&
+          nextTutor.items.some((it) => it.kind === "agent_message" && it.turnId === finishTurnId);
+        nextTutor = {
+          ...nextTutor,
+          turnStatus: "idle",
+          activeTurnId: null,
+          streaming: null,
+          liveSteps: settleAllLiveSteps(nextTutor.liveSteps),
+        };
+        if (isFailure && finishSummary && !hasTurnReply) {
+          pushTutor({
+            id: `tutor-err-${record.seq}`,
+            seq: record.seq,
+            createdAt: record.created_at,
+            actor: "agent",
+            kind: "agent_message",
+            text: finishSummary,
+            turnId: finishTurnId ?? record.id,
+          });
+        }
+        break;
+      }
+      case "turn.error": {
+        const message = asString(p.message) ?? asString(p.error) ?? "Tutor could not answer right now.";
+        nextTutor = {
+          ...nextTutor,
+          turnStatus: "idle",
+          activeTurnId: null,
+          streaming: null,
+          liveSteps: settleAllLiveSteps(nextTutor.liveSteps),
+        };
+        pushTutor({
+          id: record.id,
+          seq: record.seq,
+          createdAt: record.created_at,
+          actor: "steward",
+          kind: "decision_note",
+          tone: "error",
+          title: message,
+        });
+        break;
+      }
+      default:
+        break;
+    }
+
+    return {
+      ...state,
+      lastSeq: record.seq,
+      tutor: nextTutor,
+    };
+  }
+
   let next: TimelineState = {
     ...state,
     lastSeq: record.seq,
@@ -684,10 +1030,47 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         };
         const updatedItems = [...next.items];
         updatedItems[existingIdx] = updatedItem;
-        next = { ...next, items: updatedItems };
+        const jobStepStatus = desc.status === "queued" ? "running" : desc.status === "failed" ? "error" : "done";
+        next = {
+          ...next,
+          items: updatedItems,
+          liveSteps:
+            next.turnStatus === "working" || next.turnStatus === "starting"
+              ? upsertLiveStep(next.liveSteps, {
+                  id: updatedItem.id,
+                  jobId,
+                  kind: "job",
+                  label: desc.label,
+                  detail: desc.detail ?? existing.detail,
+                  status: jobStepStatus,
+                  at: record.created_at,
+                  phase: desc.artifactPhase ?? existing.phase,
+                  sourceId: updatedItem.id,
+                  clickable: Boolean(desc.artifactPhase ?? existing.artifactPhase),
+                })
+              : next.liveSteps,
+        };
         return next;
       }
 
+      if (next.turnStatus === "working" || next.turnStatus === "starting") {
+        const jobStepStatus = desc.status === "queued" ? "running" : desc.status === "failed" ? "error" : "done";
+        next = {
+          ...next,
+          liveSteps: upsertLiveStep(next.liveSteps, {
+            id: record.id,
+            jobId,
+            kind: "job",
+            label: desc.label,
+            detail: desc.detail,
+            status: jobStepStatus,
+            at: record.created_at,
+            phase: desc.artifactPhase,
+            sourceId: record.id,
+            clickable: Boolean(desc.artifactPhase),
+          }),
+        };
+      }
       pushItem({
         id: record.id,
         seq: record.seq,
@@ -734,6 +1117,8 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         activeActor: actorFromRole(asString(p.role)),
         hasAgentActivity: true,
         streaming: null,
+        turnStartedAtMs: parseTimestampMs(record.created_at),
+        liveSteps: [],
       };
       if (rawText) {
         pushItem({
@@ -823,17 +1208,49 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       const callId = asString(p.call_id) ?? record.id;
       const phase = phaseKeyFromRaw(p.phase);
       const toolActor = actorFromRole(asString(p.role));
+      const args = asRecord(p.arguments);
       next = {
         ...next,
         hasAgentActivity: true,
         activeActor: toolActor,
         currentPhase: phase ?? next.currentPhase,
+        turnStartedAtMs: next.turnStartedAtMs ?? parseTimestampMs(record.created_at),
       };
-      if (SILENT_TOOLS.has(tool)) return next;
+      if (SILENT_TOOLS.has(tool)) {
+        const silentLabel = silentToolLiveLabel(tool, args);
+        if (silentLabel) {
+          next = {
+            ...next,
+            liveSteps: upsertLiveStep(next.liveSteps, {
+              id: record.id,
+              callId,
+              kind: tool === "set_plan" ? "plan" : "skill",
+              label: silentLabel,
+              status: "running",
+              at: record.created_at,
+            }),
+          };
+        }
+        return next;
+      }
 
-      const args = asRecord(p.arguments);
       const desc = describeToolCall(tool, args, p.phase, asString(p.title));
       const why = asString(p.why);
+      next = {
+        ...next,
+        liveSteps: upsertLiveStep(next.liveSteps, {
+          id: record.id,
+          callId,
+          kind: "tool",
+          label: desc.title,
+          detail: desc.subtitle.length > 0 ? desc.subtitle : why,
+          status: "running",
+          at: record.created_at,
+          phase: desc.phase ?? phase ?? next.currentPhase ?? undefined,
+          sourceId: record.id,
+          clickable: desc.clickable,
+        }),
+      };
       pushItem({
         id: record.id,
         seq: record.seq,
@@ -864,6 +1281,20 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       const refPhase = record.refs.map((r) => phaseFromObjectKind(r.kind ?? null)).find((ph) => ph !== undefined);
 
       if (SILENT_TOOLS.has(tool)) {
+        if (callId && next.liveSteps.some((s) => s.callId === callId)) {
+          next = {
+            ...next,
+            liveSteps: upsertLiveStep(next.liveSteps, {
+              id: record.id,
+              callId,
+              kind: tool === "set_plan" ? "plan" : "skill",
+              label: "",
+              status: status === "refused" || status === "withheld" ? "error" : "done",
+              durationMs,
+              at: record.created_at,
+            }),
+          };
+        }
         return next;
       }
 
@@ -898,6 +1329,19 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           items: updatedItems,
           hasAgentActivity: true,
           currentPhase: artifactPhase ?? next.currentPhase,
+          liveSteps: upsertLiveStep(next.liveSteps, {
+            id: updatedItem.id,
+            callId: updatedItem.callId,
+            kind: "tool",
+            label: updatedItem.title,
+            detail: baseSub || null,
+            status: status === "refused" || status === "withheld" ? "error" : "done",
+            durationMs: durationMs ?? existing.durationMs,
+            at: record.created_at,
+            phase: artifactPhase,
+            sourceId: updatedItem.id,
+            clickable: updatedItem.clickable,
+          }),
           ...(updatedItem.clickable && artifactPhase
             ? {
                 latestAgentArtifact: {
@@ -934,6 +1378,19 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         ...next,
         hasAgentActivity: true,
         currentPhase: artifactPhase ?? next.currentPhase,
+        liveSteps: upsertLiveStep(next.liveSteps, {
+          id: item.id,
+          callId: item.callId,
+          kind: "tool",
+          label: item.title,
+          detail: desc.subtitle || null,
+          status: status === "refused" || status === "withheld" ? "error" : "done",
+          durationMs,
+          at: record.created_at,
+          phase: artifactPhase,
+          sourceId: item.id,
+          clickable,
+        }),
       };
       pushItem(
         item,
@@ -957,6 +1414,8 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         activeActor: reqActor,
         pendingCallIds,
         streaming: null,
+        turnStartedAtMs: null,
+        liveSteps: settleAllLiveSteps(next.liveSteps),
       };
 
       if (isAskResearcherRequest(p)) {
@@ -1063,11 +1522,13 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         return item;
       });
 
+      const resumedWorking = pendingCallIds.length === 0;
       next = {
         ...next,
         items: updatedItems,
         pendingCallIds,
-        turnStatus: pendingCallIds.length > 0 ? "waiting_approval" : "working",
+        turnStatus: resumedWorking ? "working" : "waiting_approval",
+        ...(resumedWorking ? { turnStartedAtMs: parseTimestampMs(record.created_at), liveSteps: [] } : {}),
         chooseArtifacts: {
           ...next.chooseArtifacts,
           hasPendingChoiceQuestion: computeHasPendingChoice(updatedItems),
@@ -1351,6 +1812,8 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           currentPhase: targetPhase,
         };
       }
+      const enteredTitle = meta ? `Entered step ${formatRunStepLabel(meta)}` : (asString(p.summary) ?? "Phase entered");
+      const enteredDetail = asString(p.reason);
       pushItem(
         {
           id: record.id,
@@ -1360,14 +1823,28 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           phase: targetPhase,
           kind: "decision_note",
           tone: "positive",
-          title: meta
-            ? `Entered phase ${String(meta.number).padStart(2, "0")} ${meta.title}`
-            : (asString(p.summary) ?? "Phase entered"),
-          detail: asString(p.reason),
+          title: enteredTitle,
+          detail: enteredDetail,
           artifactPhase: targetPhase,
         },
         targetPhase ? { kind: "phase", phase: targetPhase, sourceId: record.id } : undefined,
       );
+      if (next.turnStatus === "working" || next.turnStatus === "starting") {
+        next = {
+          ...next,
+          liveSteps: upsertLiveStep(next.liveSteps, {
+            id: record.id,
+            kind: "plan",
+            label: enteredTitle,
+            detail: enteredDetail ? summarizeStepText(enteredDetail, 120) : undefined,
+            status: "done",
+            phase: targetPhase,
+            sourceId: record.id,
+            clickable: Boolean(targetPhase),
+            at: record.created_at,
+          }),
+        };
+      }
       return next;
     }
 
@@ -1376,6 +1853,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       const meta = targetPhase ? PHASE_META_BY_KEY[targetPhase] : null;
       const openList = Array.isArray(p.open) ? p.open.filter((o): o is string => typeof o === "string") : [];
       const text = asString(p.text) ?? asString(p.summary);
+      const summaryTitle = meta ? `Summary of ${formatRunStepLabel(meta)}` : "Phase summary";
       pushItem(
         {
           id: record.id,
@@ -1385,16 +1863,33 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           phase: targetPhase,
           kind: "decision_note",
           tone: openList.length > 0 ? "warning" : "muted",
-          title: meta ? `Summary of ${String(meta.number).padStart(2, "0")} ${meta.title}` : "Phase summary",
+          title: summaryTitle,
           detail: text,
           artifactPhase: targetPhase,
         },
         targetPhase && next.hasAgentActivity ? { kind: "phase", phase: targetPhase, sourceId: record.id } : undefined,
       );
+      if (next.turnStatus === "working" || next.turnStatus === "starting") {
+        next = {
+          ...next,
+          liveSteps: upsertLiveStep(next.liveSteps, {
+            id: record.id,
+            kind: "plan",
+            label: summaryTitle,
+            detail: text ? summarizeStepText(text, 140) : undefined,
+            status: "done",
+            phase: targetPhase,
+            sourceId: record.id,
+            clickable: Boolean(targetPhase),
+            at: record.created_at,
+          }),
+        };
+      }
       return next;
     }
 
     case "critic.answered": {
+      const criticSummary = asString(p.summary) ?? "Independent model finished reviewing the workspace.";
       pushItem(
         {
           id: record.id,
@@ -1404,11 +1899,27 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           phase: "verify",
           kind: "critic_card",
           title: "Independent critic review",
-          subtitle: asString(p.summary) ?? "Independent model finished reviewing the workspace.",
+          subtitle: criticSummary,
           artifactPhase: "verify",
         },
         { kind: "phase", phase: "verify", sourceId: record.id },
       );
+      if (next.turnStatus === "working" || next.turnStatus === "starting") {
+        next = {
+          ...next,
+          liveSteps: upsertLiveStep(next.liveSteps, {
+            id: record.id,
+            kind: "plan",
+            label: "Independent critic review",
+            detail: summarizeStepText(criticSummary, 140),
+            status: "done",
+            phase: "verify",
+            sourceId: record.id,
+            clickable: true,
+            at: record.created_at,
+          }),
+        };
+      }
       return next;
     }
 
@@ -1599,6 +2110,8 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         activeTurnId: turnStatus === "waiting_approval" ? (turnId ?? next.activeTurnId) : null,
         activeActor: turnStatus === "waiting_approval" ? next.activeActor : null,
         streaming: null,
+        turnStartedAtMs: null,
+        liveSteps: settleAllLiveSteps(next.liveSteps),
       };
 
       if (status === "cancelled") {
@@ -1639,11 +2152,98 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       return next;
     }
 
+    case "agent.reasoning": {
+      const thought =
+        asString(p.summary) ?? asString(p.text) ?? asString(p.thought) ?? asString(p.reasoning) ?? asString(p.content);
+      const trimmed = thought?.trim() ?? "";
+      // Skip empty / 0-token placeholder thoughts that add no meaning for the user.
+      if (trimmed && !/^the agent thought\s*\(\s*0\s*tokens?\s*\)\.?$/i.test(trimmed)) {
+        next = {
+          ...next,
+          hasAgentActivity: true,
+          turnStartedAtMs: next.turnStartedAtMs ?? parseTimestampMs(record.created_at),
+          liveSteps: upsertLiveStep(next.liveSteps, {
+            id: record.id,
+            kind: "reasoning",
+            label: summarizeStepText(trimmed, 140),
+            status: "running",
+            at: record.created_at,
+          }),
+        };
+      }
+      return next;
+    }
+
+    case "plan.updated": {
+      const summary = asString(p.summary) ?? asString(p.title);
+      const stepCount = Array.isArray(p.steps) ? p.steps.length : null;
+      const label = summary
+        ? summarizeStepText(summary, 120)
+        : stepCount !== null
+          ? `Updated plan (${stepCount} ${stepCount === 1 ? "step" : "steps"})`
+          : "Updated plan";
+      next = {
+        ...next,
+        hasAgentActivity: true,
+        turnStartedAtMs: next.turnStartedAtMs ?? parseTimestampMs(record.created_at),
+        liveSteps: upsertLiveStep(next.liveSteps, {
+          id: record.id,
+          kind: "plan",
+          label,
+          status: "done",
+          at: record.created_at,
+        }),
+      };
+      return next;
+    }
+
+    case "skill.read": {
+      const skillName = asString(p.name) ?? asString(p.skill) ?? asString(p.summary);
+      const lastStep = next.liveSteps.at(-1);
+      if (lastStep && lastStep.kind === "skill") {
+        const existingNames = (lastStep.detail ?? lastStep.label.replace(/^Loaded guide:\s*/i, ""))
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (skillName && !existingNames.includes(skillName)) existingNames.push(skillName);
+        next = {
+          ...next,
+          hasAgentActivity: true,
+          liveSteps: [
+            ...next.liveSteps.slice(0, -1),
+            {
+              ...lastStep,
+              label:
+                existingNames.length > 1
+                  ? `Loaded ${existingNames.length} domain guides`
+                  : skillName
+                    ? `Loaded guide: ${skillName}`
+                    : "Loaded domain guides",
+              detail: existingNames.join(", "),
+              at: record.created_at,
+            },
+          ],
+        };
+        return next;
+      }
+      next = {
+        ...next,
+        hasAgentActivity: true,
+        turnStartedAtMs: next.turnStartedAtMs ?? parseTimestampMs(record.created_at),
+        liveSteps: upsertLiveStep(next.liveSteps, {
+          id: record.id,
+          kind: "skill",
+          label: skillName ? `Loaded guide: ${skillName}` : "Loaded domain guide",
+          detail: skillName ?? undefined,
+          status: "done",
+          at: record.created_at,
+        }),
+      };
+      return next;
+    }
+
     // High-frequency or object-lifecycle metadata records: consumed quietly without cluttering the rail.
     case "usage":
-    case "agent.reasoning":
-    case "plan.updated":
-    case "skill.read":
     case "skill.upgrade_offered":
     case "skill.upgraded":
     case "ask.resolved":
@@ -1683,8 +2283,37 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
 /** Appends live streamed tokens (`event: delta`) into the active streaming buffer. */
 export function reduceAgentDelta(state: TimelineState, delta: AgentDeltaEvent): TimelineState {
   if (!delta.text) return state;
+  const isTutorDelta =
+    delta.role?.trim().toLowerCase() === "tutor" ||
+    Boolean(state.tutor.activeTurnId && delta.turn_id === state.tutor.activeTurnId);
+  if (isTutorDelta) {
+    const existing = state.tutor.streaming;
+    const settledLive = settleRunningReasoning(state.tutor.liveSteps);
+    const turnStartedAtMs = state.tutor.turnStartedAtMs ?? Date.now();
+    return {
+      ...state,
+      tutor: {
+        ...state.tutor,
+        turnStatus: "working",
+        activeTurnId: delta.turn_id,
+        turnStartedAtMs,
+        liveSteps: settledLive,
+        streaming:
+          existing && existing.turnId === delta.turn_id
+            ? { ...existing, text: existing.text + delta.text }
+            : {
+                turnId: delta.turn_id,
+                actor: "agent",
+                text: delta.text,
+                createdAt: new Date().toISOString(),
+              },
+      },
+    };
+  }
   const actor = actorFromRole(delta.role);
   const existing = state.streaming;
+  const settledLive = settleRunningReasoning(state.liveSteps);
+  const turnStartedAtMs = state.turnStartedAtMs ?? Date.now();
   if (existing && existing.turnId === delta.turn_id && existing.actor === actor) {
     return {
       ...state,
@@ -1692,6 +2321,8 @@ export function reduceAgentDelta(state: TimelineState, delta: AgentDeltaEvent): 
       turnStatus: "working",
       activeTurnId: delta.turn_id,
       activeActor: actor,
+      turnStartedAtMs,
+      liveSteps: settledLive,
       streaming: {
         ...existing,
         text: existing.text + delta.text,
@@ -1704,6 +2335,8 @@ export function reduceAgentDelta(state: TimelineState, delta: AgentDeltaEvent): 
     turnStatus: "working",
     activeTurnId: delta.turn_id,
     activeActor: actor,
+    turnStartedAtMs,
+    liveSteps: settledLive,
     streaming: {
       turnId: delta.turn_id,
       actor,

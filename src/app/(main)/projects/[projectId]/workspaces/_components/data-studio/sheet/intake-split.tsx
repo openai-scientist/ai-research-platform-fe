@@ -5,6 +5,7 @@ import { ArrowRight, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
+import { dswTone } from "../studio-tone";
 import { deriveSealHoverPreview } from "./sheet-model";
 import type { DataSheetWorkspaceController } from "./use-data-sheet-workspace";
 
@@ -78,16 +79,16 @@ export function IntakeSplit({ controller }: { controller: DataSheetWorkspaceCont
         </Select>
       </div>
       <div aria-live="polite" className="flex flex-col gap-2">
-        <div aria-hidden="true" className="h-2 overflow-hidden rounded-sm bg-muted">
+        <div aria-hidden="true" className="h-2 overflow-hidden rounded-sm bg-amber-500/45">
           <div
-            className="h-full bg-primary motion-safe:transition-[width]"
+            className="h-full bg-teal-500 motion-safe:transition-[width]"
             style={{ width: 100 - Number(choice) + "%" }}
           />
         </div>
         {counts.explorationRows !== null && counts.confirmationRows !== null && (
           <div className="flex flex-wrap justify-between gap-1 tabular-nums">
-            <span>≈ {counts.explorationRows.toLocaleString()} to explore</span>
-            <span>≈ {counts.confirmationRows.toLocaleString()} held back</span>
+            <span className={dswTone.dataIcon}>≈ {counts.explorationRows.toLocaleString()} to explore</span>
+            <span className={dswTone.attentionIcon}>≈ {counts.confirmationRows.toLocaleString()} held back</span>
           </div>
         )}
         <p className="text-muted-foreground">

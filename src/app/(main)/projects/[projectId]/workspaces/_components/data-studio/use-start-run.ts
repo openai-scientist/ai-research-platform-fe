@@ -15,6 +15,7 @@ import { fetchDataAsk, formatJobErrorMessage } from "@/lib/api/services/fetch-da
 import { workspaceUrl } from "../workspace-links";
 import { runName } from "./data-runs";
 import { recordStart } from "./run-adapter";
+import { rememberSeal } from "./workspace-adapter";
 
 export interface StartRunInput {
   workspaceId: string;
@@ -56,6 +57,7 @@ export function useStartRun(projectId: string) {
       });
       const finished = await fetchDataAsk.waitForJob(projectId, run.id, job.id, request.signal);
       if (finished.status === "failed") throw new Error(formatJobErrorMessage(finished));
+      rememberSeal(projectId, run.id, input.versionId, finished.result);
       await invalidateDswWorkspace(client, projectId, run.id);
       setBusy("Starting Steward…");
       const { data: session } = await dswAgentChat.openSession(projectId, run.id, { mode: input.mode });

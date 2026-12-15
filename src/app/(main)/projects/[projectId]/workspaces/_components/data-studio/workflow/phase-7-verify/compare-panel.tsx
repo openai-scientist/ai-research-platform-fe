@@ -15,6 +15,7 @@ import { type CleanVersionItem, type CompareVersionsResult, dswVerifyCompare } f
 
 import type { StudioInlineError } from "../../data-studio-errors";
 import { StudioErrorAlert } from "../../studio-error-alert";
+import { dswTone } from "../../studio-tone";
 import { ImpactView } from "../phase-5-treat/impact-view";
 import { describeTreatError } from "../phase-5-treat/treat-errors";
 import { versionLabel } from "../phase-5-treat/treat-model";
@@ -26,7 +27,7 @@ function Question({ n, title, children }: { n: number; title: string; children: 
       <h4 className="flex items-center gap-2 font-medium text-sm">
         <Badge
           variant="secondary"
-          className="inline-flex size-5 items-center justify-center rounded-full bg-muted font-mono text-[11px] text-muted-foreground"
+          className={`inline-flex size-5 items-center justify-center rounded-full font-mono text-[11px] ${dswTone.analysis}`}
         >
           {n}
         </Badge>

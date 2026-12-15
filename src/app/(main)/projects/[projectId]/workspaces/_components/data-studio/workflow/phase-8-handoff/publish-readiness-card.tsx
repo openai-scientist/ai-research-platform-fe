@@ -190,9 +190,9 @@ export function PublishReadinessCard({
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="@container flex flex-col gap-4">
       {/* Row 1: Readiness Levels & Publish / Export State */}
-      <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+      <div className="grid min-w-0 items-start gap-4 @2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         {/* Readiness checklist */}
         <Card>
           <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">

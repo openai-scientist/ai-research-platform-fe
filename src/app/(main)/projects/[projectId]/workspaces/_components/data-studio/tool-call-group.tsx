@@ -3,10 +3,11 @@
 import { useState } from "react";
 
 import { cn } from "cn";
-import { Check, ChevronDown, ChevronUp, CircleAlert } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, CircleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
+import { ChatProgressToggle } from "../../../_components/chat-primitives";
 import type { SystemJobItem, TimelineItem, ToolCardItem } from "./timeline-reducer";
 import type { WorkflowPhaseKey } from "./workflow/types";
 
@@ -69,6 +70,17 @@ export function formatToolDuration(ms: number | undefined): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+/** Use the human description when available; identifiers are a fallback, not a second label. */
+export function toolActionLabel(tool: Pick<ToolCardItem, "title" | "subtitle" | "tool">): string {
+  const title = tool.title.trim();
+  const subtitle = tool.subtitle.trim();
+  const humanTitle = title && title !== tool.tool && !/^[a-z0-9]+(?:_[a-z0-9]+)+$/i.test(title);
+  if (humanTitle) return title;
+  if (subtitle && !/^(running|completed|ran|failed|refused|withheld)[….]*$/i.test(subtitle)) return subtitle;
+  const words = (tool.tool || title).replace(/[_-]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : "Working";
+}
+
 /**
  * affectUI-styled Tool Call Group card matching Studio4:
  * - While running: shimmering "Using tools… <tool>" with animated indicator, expanded by default
@@ -90,21 +102,23 @@ export function ToolCallGroup({
   const isOpen = isRunning || expanded;
 
   const totalMs = tools.reduce((sum, t) => sum + (t.durationMs ?? 0), 0);
-  const totalTimeLabel = formatToolDuration(totalMs);
+  const totalTimeLabel = tools.every((tool) => typeof tool.durationMs === "number") ? formatToolDuration(totalMs) : "";
 
   const headerText = isRunning
-    ? `Using tools… ${runningTool?.tool ?? ""}`
-    : `Used ${tools.length} ${tools.length === 1 ? "tool" : "tools"}${totalTimeLabel ? ` · ${totalTimeLabel}` : ""}`;
+    ? runningTool
+      ? toolActionLabel(runningTool)
+      : "Working…"
+    : `${tools.length} ${tools.length === 1 ? "step" : "steps"}${totalTimeLabel ? ` · ${totalTimeLabel}` : ""}`;
 
   return (
-    <div className="overflow-hidden rounded-xl bg-card ring-1 ring-border">
-      <Button
-        variant="ghost"
-        size="sm"
-        type="button"
+    <div className="flex min-w-0 flex-col gap-1">
+      <ChatProgressToggle
         onClick={() => setExpanded((v) => !v)}
-        aria-expanded={isOpen}
-        className="h-auto justify-start whitespace-normal flex w-full cursor-pointer items-center gap-2 bg-muted/45 px-2.5 py-2 text-left text-xs text-foreground transition-colors hover:bg-muted/70"
+        expanded={isOpen}
+        className={cn(
+          "h-auto w-fit max-w-full justify-start gap-1.5 whitespace-normal rounded-md px-1 py-0.5 text-left text-xs transition-colors hover:bg-muted/50 hover:text-foreground",
+          isRunning ? "text-foreground" : "text-muted-foreground",
+        )}
       >
         {isRunning ? (
           <span
@@ -114,74 +128,79 @@ export function ToolCallGroup({
         ) : hasFailure ? (
           <CircleAlert className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
         ) : (
-          <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
         )}
 
-        <span className={cn("min-w-0 flex-1 truncate font-medium", isRunning && "ds-shimmer")}>{headerText}</span>
+        <span className={cn("min-w-0 truncate font-medium tabular-nums", isRunning && "explore-title-shimmer")}>
+          {headerText}
+        </span>
 
         {!isRunning && (
-          <span className="shrink-0 text-muted-foreground" aria-hidden="true">
-            {isOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-          </span>
+          <ChevronDown
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150",
+              !isOpen && "-rotate-90",
+            )}
+            aria-hidden="true"
+          />
         )}
-      </Button>
+      </ChatProgressToggle>
 
-      {isOpen && (
-        <div className="divide-y divide-border/60 border-t border-border/70">
-          {tools.map((tool) => {
-            const done = tool.status === "ran";
-            const failed = tool.status === "failed";
-            const warned = tool.status === "refused" || tool.status === "withheld";
-            const selected = selectedSourceId === tool.id;
-            const timeLabel = formatToolDuration(tool.durationMs);
-            const canOpen = tool.clickable && Boolean(tool.artifactPhase);
+      {isOpen && tools.some((tool) => tool !== runningTool) && (
+        <ol className="explore-collapsible-enter ml-2.5 flex min-w-0 flex-col gap-1.5 border-l border-border/70 py-0.5 pl-3 text-xs">
+          {tools
+            .filter((tool) => tool !== runningTool)
+            .map((tool) => {
+              const done = tool.status === "ran";
+              const failed = tool.status === "failed";
+              const warned = tool.status === "refused" || tool.status === "withheld";
+              const selected = selectedSourceId === tool.id;
+              const timeLabel = formatToolDuration(tool.durationMs);
+              const canOpen = tool.clickable && Boolean(tool.artifactPhase);
 
-            return (
-              <Button
-                variant="ghost"
-                size="sm"
-                key={tool.id}
-                type="button"
-                disabled={!canOpen}
-                onClick={() => {
-                  if (canOpen && tool.artifactPhase) {
-                    onSelectPhaseCard(tool.artifactPhase, tool.id);
-                  }
-                }}
-                className={cn(
-                  "h-auto justify-start whitespace-normal grid w-full grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-2 px-2.5 py-1.5 text-left text-xs transition-colors",
-                  canOpen ? "cursor-pointer hover:bg-accent/50" : "cursor-default",
-                  selected && "bg-sky-500/10",
-                )}
-              >
-                <span className="flex justify-center">
-                  {tool.status === "running" ? (
-                    <span className="ds-pulse-dot size-2 rounded-full bg-sky-500" aria-hidden="true" />
-                  ) : done ? (
-                    <Check className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                  ) : failed ? (
-                    <CircleAlert className="size-3 text-destructive" aria-hidden="true" />
-                  ) : warned ? (
-                    <CircleAlert className="size-3 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                  ) : (
-                    <Check className="size-3 text-muted-foreground" aria-hidden="true" />
+              return (
+                <li
+                  key={tool.id}
+                  className={cn(
+                    "flex min-w-0 items-center justify-between gap-2 rounded-md py-0.5",
+                    selected && "-mx-1.5 bg-sky-500/10 px-1.5",
                   )}
-                </span>
-
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate font-mono text-[11.5px] text-foreground">{tool.tool || tool.title}</span>
-                  <span className="truncate text-[11px] text-muted-foreground">
-                    {tool.status === "running" ? "running…" : tool.subtitle || tool.title}
+                >
+                  <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full",
+                        done ? "bg-emerald-500" : failed || warned ? "bg-destructive" : "bg-muted-foreground/50",
+                      )}
+                    />
+                    <span className="min-w-0 truncate text-muted-foreground">{toolActionLabel(tool)}</span>
                   </span>
-                </span>
-
-                <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                  {timeLabel || (canOpen ? "Open" : "")}
-                </span>
-              </Button>
-            );
-          })}
-        </div>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {timeLabel && (
+                      <span className="text-[11px] text-muted-foreground/80 tabular-nums">{timeLabel}</span>
+                    )}
+                    {canOpen && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        type="button"
+                        aria-label={`Open ${toolActionLabel(tool)}`}
+                        onClick={() => {
+                          if (canOpen && tool.artifactPhase) {
+                            onSelectPhaseCard(tool.artifactPhase, tool.id);
+                          }
+                        }}
+                        className="h-auto px-1 py-0 font-medium text-[11px] text-muted-foreground hover:text-foreground"
+                      >
+                        Open
+                      </Button>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
+        </ol>
       )}
     </div>
   );
@@ -198,38 +217,41 @@ export function SystemJobRow({
   const isQueued = item.status === "queued";
   const isFailed = item.status === "failed";
   return (
-    <div
-      className={cn(
-        "flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs ring-1",
-        isFailed
-          ? "bg-destructive/10 text-destructive ring-destructive/30"
-          : "bg-muted/45 text-muted-foreground ring-border",
-      )}
-    >
-      <span className="flex min-w-0 items-center gap-1.5">
-        {isQueued && (
-          <span
-            aria-hidden="true"
-            className="size-3 shrink-0 animate-spin rounded-full border-2 border-sky-500/30 border-t-sky-500"
-          />
+    <div className={cn("flex flex-col gap-0.5 py-1 text-xs", isFailed ? "text-destructive" : "text-muted-foreground")}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex min-w-0 items-center gap-1.5">
+          {isQueued && (
+            <span
+              aria-hidden="true"
+              className="size-3 shrink-0 animate-spin rounded-full border-2 border-sky-500/30 border-t-sky-500"
+            />
+          )}
+          {item.status === "finished" && (
+            <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          )}
+          {isFailed && <CircleAlert className="size-3.5 shrink-0" aria-hidden="true" />}
+          <span className={cn("min-w-0 truncate font-medium text-foreground/90", isQueued && "ds-shimmer")}>
+            {item.label}
+          </span>
+        </span>
+        {item.artifactPhase && (
+          <Button
+            variant="ghost"
+            size="xs"
+            type="button"
+            onClick={() => onSelectPhaseCard(item.artifactPhase as WorkflowPhaseKey, item.id)}
+            className="h-auto shrink-0 cursor-pointer px-1 py-0 font-medium text-[11px] text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
+          >
+            Open
+          </Button>
         )}
-        {item.status === "finished" && (
-          <Check className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-        )}
-        {isFailed && <CircleAlert className="size-3 shrink-0" aria-hidden="true" />}
-        <span className={cn("truncate font-medium text-foreground/90", isQueued && "ds-shimmer")}>{item.label}</span>
-        {item.detail && <span className="truncate text-[11px] opacity-80">· {item.detail}</span>}
-      </span>
-      {item.artifactPhase && (
-        <Button
-          variant="ghost"
-          size="sm"
-          type="button"
-          onClick={() => onSelectPhaseCard(item.artifactPhase as WorkflowPhaseKey, item.id)}
-          className="h-auto justify-start whitespace-normal shrink-0 cursor-pointer font-medium text-[11px] text-sky-700 underline-offset-2 hover:underline dark:text-sky-300"
+      </div>
+      {item.detail && (
+        <span
+          className={cn("pl-5 text-[11.5px] leading-snug", isFailed ? "text-destructive/90" : "text-muted-foreground")}
         >
-          Open
-        </Button>
+          {item.detail}
+        </span>
       )}
     </div>
   );

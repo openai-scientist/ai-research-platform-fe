@@ -48,6 +48,7 @@ import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { MAX_PREVIEW_ROWS, useDatasetVersionPreview } from "../../../../_components/dataset-sheet-utils";
 import type { AddDataTab } from "../add-data-dialog";
 import type { StudioInlineError } from "../data-studio-errors";
+import { SEAL_METHOD_OPTIONS } from "../seal-dialog";
 import type { ApprovalRequestItem, AskQuestionItem } from "../timeline-reducer";
 import { isProblemFinding } from "../workflow/phase-4-diagnose/diagnose-model";
 import { describeTreatError } from "../workflow/phase-5-treat/treat-errors";
@@ -67,10 +68,11 @@ import {
   writeCachedEdaStory,
   writeCachedOutcomeView,
 } from "../workflow/phase-6-eda/eda-spec-parser";
-import { englishVerdict, viewVerification } from "../workflow/phase-7-verify/verify-model";
-import { describeHandoffError, partitionConstraints } from "../workflow/phase-8-handoff/handoff-helpers";
+import { viewVerification } from "../workflow/phase-7-verify/verify-model";
+import { partitionConstraints } from "../workflow/phase-8-handoff/handoff-helpers";
 import type { WorkflowPhaseKey } from "../workflow/types";
 import { describeDswError } from "../workflow/workflow-errors";
+import { rememberSeal } from "../workspace-adapter";
 import type { DockedDecisionMetric, DockedDecisionOption, DockedDecisionSpec } from "./sheet-decision-panel";
 import type { ActiveSheetInspector } from "./sheet-inspectors";
 import {
@@ -79,6 +81,7 @@ import {
   deriveDiagnoseHoverPreview,
   deriveFindingDecisionCopy,
   deriveHoverPreviewFromAskOption,
+  deriveSealHoverPreview,
   deriveSheetCells,
   deriveSheetMode,
   detectQuestionColumn,
@@ -98,6 +101,7 @@ export interface UseDataSheetWorkspaceOptions {
   isChecking: boolean;
   agentWorking: boolean;
   onRequestDefinitions?: () => void;
+  onGuideAgent?: (prompt: string, displayText?: string) => void;
   progress: DataProgressResponse;
   handoff: DataHandoffDocument | undefined;
   handoffLoading: boolean;
@@ -131,6 +135,7 @@ export function useDataSheetWorkspace({
   isChecking,
   agentWorking,
   onRequestDefinitions,
+  onGuideAgent,
   progress,
   handoff,
   handoffLoading,
@@ -294,6 +299,10 @@ export function useDataSheetWorkspace({
   // Seal state (Phase 02)
   const sealJob = useDswJob<ChecksJobResult>(projectId, workspaceId, { label: "Seal" });
   const [sealOutcomePick, setSealOutcomePick] = useState("");
+  const [customSplitOpen, setCustomSplitOpen] = useState(false);
+  const [customSplitMethod, setCustomSplitMethod] = useState<SealMethod>("random");
+  const [customSplitPercent, setCustomSplitPercent] = useState("20");
+  const [customSplitColumn, setCustomSplitColumn] = useState("");
   const [sealingBusy, setSealingBusy] = useState(false);
 
   // Understand column selection state (Phase 03)
@@ -337,9 +346,6 @@ export function useDataSheetWorkspace({
   const verifyJob = useDswJob<VerificationResult>(projectId, workspaceId, { label: "Verification" });
   const [verifyVersionMode, setVerifyVersionMode] = useState<"v1" | "v2">("v2");
   const [verifyResult, setVerifyResult] = useState<VerificationResult | null>(null);
-
-  // Handoff timing state (Phase 09)
-  const [timingBusy, setTimingBusy] = useState(false);
 
   // Guided-mode prediction & reject inputs for agent approval_request
   const [approvalPrediction, setApprovalPrediction] = useState("");
@@ -517,13 +523,10 @@ export function useDataSheetWorkspace({
   // ---- Action handlers (all guarded by canWrite, surfacing errors inline via StudioErrorAlert) ----
 
   const handleRunSeal = useCallback(
-    async (method: Extract<SealMethod, "random" | "none">, fraction: number) => {
+    async (method: SealMethod, fraction: number, splitColumns: string[] = []) => {
       if (!canWrite || sealed || sealingBusy || sealJob.isRunning) return;
       const targetOutcome = declaredOutcome ?? (columns.includes(sealOutcomePick) ? sealOutcomePick : null);
-      if (!targetOutcome) {
-        onOpenSeal();
-        return;
-      }
+      if (!targetOutcome) return;
       setSealingBusy(true);
       setActionError(null);
       setActionNotice(null);
@@ -531,17 +534,17 @@ export function useDataSheetWorkspace({
         if (!declaredOutcome) {
           await dswProgressPhase.declareOutcome(projectId, workspaceId, targetOutcome);
         }
-        await sealJob.start(() =>
+        const result = await sealJob.start(() =>
           dswProgressPhase.seal(projectId, workspaceId, {
             method,
             fraction: method === "none" ? 0 : fraction,
-            columns: [],
+            columns: splitColumns,
           }),
         );
+        rememberSeal(projectId, workspaceId, datasetInfo?.versionId, result);
+        setCustomSplitOpen(false);
         setActionNotice(
-          method === "none"
-            ? "Exploratory-only recorded · all rows readable."
-            : `Confirmation rows sealed (${Math.round(fraction * 100)}%).`,
+          method === "none" ? "Exploratory-only recorded · all rows readable." : "Confirmation rows sealed.",
         );
         await invalidateDswWorkspace(queryClient, projectId, workspaceId);
       } catch (err) {
@@ -557,8 +560,8 @@ export function useDataSheetWorkspace({
       canWrite,
       columns,
       datasetInfo?.datasetId,
+      datasetInfo?.versionId,
       declaredOutcome,
-      onOpenSeal,
       projectId,
       queryClient,
       sealJob,
@@ -754,35 +757,32 @@ export function useDataSheetWorkspace({
     }
   }, [canWrite, datasetInfo?.datasetId, projectId, queryClient, verifyJob, workspaceId]);
 
-  const handleAnswerTiming = useCallback(
-    async (column: string, knownBefore: boolean) => {
-      if (!canWrite || timingBusy) return;
-      setTimingBusy(true);
-      setActionError(null);
-      try {
-        await dswHandoff.answerTiming(projectId, workspaceId, {
-          column,
-          known_before: knownBefore,
-          reason: knownBefore
-            ? "Confirmed known before the outcome is observed."
-            : "Observed after the outcome; forbidden as a predictor.",
-        });
-        setActionNotice(
-          knownBefore ? `${column} confirmed known before outcome.` : `${column} marked forbidden (post-outcome).`,
-        );
-        await invalidateDswWorkspace(queryClient, projectId, workspaceId);
-      } catch (err) {
-        setActionError(describeHandoffError(err, { area: "answer", projectId, datasetId: datasetInfo?.datasetId }));
-      } finally {
-        setTimingBusy(false);
-      }
-    },
-    [canWrite, datasetInfo?.datasetId, projectId, queryClient, timingBusy, workspaceId],
-  );
-
   // ---- Build Right-Rail Decision Card (priority: open agent decision -> phase-native decision) ----
   const dockedDecision = useMemo<DockedDecisionSpec | null>(() => {
-    const phaseLabel = activePhase.charAt(0).toUpperCase() + activePhase.slice(1);
+    const phaseOrder: WorkflowPhaseKey[] = [
+      "choose",
+      "intake",
+      "understand",
+      "survey",
+      "diagnose",
+      "treat",
+      "explore",
+      "verify",
+      "handoff",
+    ];
+    const activeIdx = phaseOrder.indexOf(activePhase);
+    let furthestIdx = -1;
+    for (const p of progress.phases ?? []) {
+      if (p.state !== "not_started") {
+        const idx = phaseOrder.indexOf(p.key);
+        if (idx > furthestIdx) furthestIdx = idx;
+      }
+    }
+    const isViewingPastPhase = furthestIdx > activeIdx && activeIdx >= 0;
+    const isViewingFuturePhase = activeIdx > furthestIdx && furthestIdx >= 0;
+    const agentPhaseKey = furthestIdx >= 0 ? phaseOrder[furthestIdx] : activePhase;
+    const agentPhaseLabel =
+      agentPhaseKey === "verify" ? "Validate" : agentPhaseKey.charAt(0).toUpperCase() + agentPhaseKey.slice(1);
 
     // 1. Open agent `ask_researcher` question (exact backend question, deduped context, all backend options)
     if (openAsk) {
@@ -807,7 +807,7 @@ export function useDataSheetWorkspace({
 
       return {
         id: openAsk.callId,
-        kicker: `${actorName} asks you · ${phaseLabel}`,
+        kicker: `${actorName} asks you · ${agentPhaseLabel}`,
         counter: openAsk.questionKind ? openAsk.questionKind.replaceAll("_", " ") : undefined,
         question: openAsk.question,
         context: dedupeDecisionContext(openAsk.question, openAsk.contextSeen, openAsk.explanation),
@@ -890,7 +890,7 @@ export function useDataSheetWorkspace({
 
       return {
         id: openApproval.callId,
-        kicker: `${actorName} asks you · ${phaseLabel}`,
+        kicker: `${actorName} asks you · ${agentPhaseLabel}`,
         counter: isBudget ? "budget pause" : openApproval.tool.replaceAll("_", " "),
         question,
         context: dedupeDecisionContext(question, openApproval.why),
@@ -925,7 +925,273 @@ export function useDataSheetWorkspace({
 
     if (!sheetActive || isChecking || !checked) return null;
 
-    // 4. Phase 03 Understand: Outcome / Role confirmation on clicked header
+    // 3. Phase 02 Intake: Seal holdout split (or advance to Understand once sealed)
+    if (activePhase === "intake") {
+      if (sealed) {
+        return {
+          id: "intake-sealed-next",
+          kicker: "Steward · Intake complete",
+          counter: "sealed",
+          question: "Test set is sealed — ready to review column roles",
+          context: "Move to Understand to confirm column meanings, units, and roles before surveying.",
+          options: [
+            {
+              id: "intake-to-understand",
+              label: "Review column roles",
+              consequence: "Open Phase 3 · Understand",
+              recommended: true,
+              onPick: () => onSelectPhase("understand"),
+            },
+          ],
+        };
+      }
+
+      if (canWrite) {
+        const outcome = declaredOutcome ?? (columns.includes(sealOutcomePick) ? sealOutcomePick : "");
+        const split20 = deriveSealHoverPreview(totalRows, "random", 0.2);
+        const split30 = deriveSealHoverPreview(totalRows, "random", 0.3);
+        const split0 = deriveSealHoverPreview(totalRows, "none", 0);
+        const rowsSummary = (preview: ReturnType<typeof deriveSealHoverPreview>, fallback: string) =>
+          preview.explorationRows !== null && preview.confirmationRows !== null
+            ? `≈ ${numFmt.format(preview.explorationRows)} to explore · ≈ ${numFmt.format(preview.confirmationRows)} held back`
+            : fallback;
+
+        const busySeal = sealingBusy || sealJob.isRunning;
+        const customMethodMeta =
+          SEAL_METHOD_OPTIONS.find((item) => item.value === customSplitMethod) ?? SEAL_METHOD_OPTIONS[0];
+        const customPct = Number(customSplitPercent);
+        const customFraction = customSplitMethod === "none" ? 0 : customPct / 100;
+        const validCustomFraction =
+          customSplitMethod === "none" || (Number.isFinite(customFraction) && customFraction > 0 && customFraction < 1);
+        const customColumnValid = !customMethodMeta.needsColumn || columns.includes(customSplitColumn);
+        const customPreview = deriveSealHoverPreview(totalRows, customSplitMethod, customFraction);
+        const canRunCustom = Boolean(outcome) && validCustomFraction && customColumnValid;
+
+        const outcomeControl = (
+          <div
+            className={
+              outcome
+                ? "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/80 px-2.5 py-2 text-xs"
+                : "flex flex-col gap-1.5 rounded-lg border border-amber-500/50 bg-background px-2.5 py-2 text-xs shadow-2xs"
+            }
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-foreground">
+                {outcome ? "Outcome column" : "Step 1 · Outcome column"}
+              </span>
+              {declaredOutcome ? (
+                <Badge variant="secondary" className="font-mono text-[11px]">
+                  {declaredOutcome}
+                </Badge>
+              ) : (
+                <Select value={outcome} onValueChange={setSealOutcomePick} disabled={busySeal || columns.length === 0}>
+                  <SelectTrigger size="sm" aria-label="Outcome column" className="h-7 w-44 text-xs">
+                    <SelectValue placeholder="Choose column" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {columns.map((column) => (
+                        <SelectItem key={column} value={column} className="font-mono text-xs">
+                          {column}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+            {!outcome && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                Select the target column you want to predict to unlock the split options below.
+              </p>
+            )}
+          </div>
+        );
+
+        return {
+          id: customSplitOpen ? "intake-seal-custom" : "intake-seal-decision",
+          kicker: "Steward asks you · Intake & seal",
+          counter: outcome ? `target: ${outcome}` : "pick outcome",
+          question: customSplitOpen ? "Configure custom holdout split" : "Keep some rows unseen for the final test?",
+          context:
+            "Held-back rows stay hidden until a locked test plan requests them. This choice is final for this dataset.",
+          hint: outcome ? undefined : "Choose an outcome column above first",
+          submitting: busySeal,
+          extraControls: customSplitOpen ? (
+            <div className="flex flex-col gap-2">
+              {outcomeControl}
+              <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-background/80 p-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-muted-foreground">Split method</span>
+                  <Select
+                    value={customSplitMethod}
+                    onValueChange={(value) => {
+                      setCustomSplitMethod(value as SealMethod);
+                      setCustomSplitColumn("");
+                    }}
+                    disabled={busySeal}
+                  >
+                    <SelectTrigger size="sm" aria-label="Split method" className="h-7 w-44 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {SEAL_METHOD_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {customMethodMeta.needsColumn && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-muted-foreground">
+                      {customSplitMethod === "by_time" ? "Time column" : "Group column"}
+                    </span>
+                    <Select
+                      value={customSplitColumn}
+                      onValueChange={setCustomSplitColumn}
+                      disabled={busySeal || columns.length === 0}
+                    >
+                      <SelectTrigger size="sm" aria-label="Split column" className="h-7 w-44 text-xs">
+                        <SelectValue placeholder="Choose column" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {columns.map((column) => (
+                            <SelectItem key={column} value={column} className="font-mono text-xs">
+                              {column}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                {customSplitMethod !== "none" && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-muted-foreground">Holdout (%)</span>
+                    <Input
+                      type="number"
+                      min={5}
+                      max={50}
+                      step={5}
+                      value={customSplitPercent}
+                      onChange={(e) => setCustomSplitPercent(e.target.value)}
+                      disabled={busySeal}
+                      aria-label="Holdout percentage"
+                      className="h-7 w-24 bg-background text-right font-mono text-xs"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            outcomeControl
+          ),
+          options: customSplitOpen
+            ? [
+                {
+                  id: "seal-custom-confirm",
+                  label:
+                    customSplitMethod === "none"
+                      ? "Record explore only"
+                      : `Seal ${Math.round(customFraction * 100)}% (${customMethodMeta.label})`,
+                  consequence:
+                    customSplitMethod === "none"
+                      ? "All rows remain readable · results stay exploratory"
+                      : rowsSummary(customPreview, "Hold back confirmation rows for final validation"),
+                  recommended: true,
+                  disabled: !canRunCustom,
+                  hoverPreview: customPreview,
+                  onPick: () =>
+                    void handleRunSeal(
+                      customSplitMethod,
+                      customFraction,
+                      customMethodMeta.needsColumn && customSplitColumn ? [customSplitColumn] : [],
+                    ),
+                },
+              ]
+            : [
+                {
+                  id: "seal-20",
+                  label: "Seal 20% at random",
+                  consequence: rowsSummary(split20, "Keep 20% hidden for final validation"),
+                  recommended: true,
+                  disabled: !outcome,
+                  hoverPreview: split20,
+                  onPick: () => void handleRunSeal("random", 0.2),
+                },
+                {
+                  id: "seal-30",
+                  label: "Seal 30% at random",
+                  consequence: rowsSummary(split30, "Keep 30% hidden for final validation"),
+                  disabled: !outcome,
+                  hoverPreview: split30,
+                  onPick: () => void handleRunSeal("random", 0.3),
+                },
+                {
+                  id: "seal-explore",
+                  label: "Explore only (no holdout)",
+                  consequence: "All rows remain readable · results stay exploratory",
+                  disabled: !outcome,
+                  hoverPreview: split0,
+                  onPick: () => void handleRunSeal("none", 0),
+                },
+              ],
+          footerActions: (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={busySeal}
+              onClick={() => setCustomSplitOpen((open) => !open)}
+            >
+              {customSplitOpen ? "Back to quick options" : "Time, group or custom split"}
+            </Button>
+          ),
+        };
+      }
+    }
+
+    // 4. Phase 03 Understand: Outcome / Role confirmation on clicked header (or next step when done)
+    if (activePhase === "understand" && !selectedUnderstandCol && !agentWorking && !isViewingPastPhase) {
+      const understandReady =
+        Boolean(declaredOutcome) ||
+        progress.phases?.some((phase) => phase.key === "understand" && phase.state === "done");
+      if (understandReady) {
+        return {
+          id: "understand-done-next",
+          kicker: "Data agent · 3 · Understand ready",
+          counter: `${columns.length} cols`,
+          question: "Column dictionary is ready — continue to 4 · Survey?",
+          context:
+            "Click any column on the left to edit its role, or move to Survey so the agent checks distributions and findings across the whole table.",
+          options: [
+            {
+              id: "understand-to-survey",
+              label: "Continue to 4 · Survey",
+              consequence: onGuideAgent
+                ? "Switch to Survey and run full-table checks with Data agent"
+                : "Open Phase 4 · Survey",
+              recommended: true,
+              onPick: () => {
+                onSelectPhase("survey");
+                onGuideAgent?.(
+                  "Continue to Survey: inspect the full-table check findings and structure profile, then summarize the key issues that need diagnosis.",
+                  "Continue to 4 · Survey",
+                );
+              },
+            },
+          ],
+        };
+      }
+    }
+
     if (activePhase === "understand" && selectedUnderstandCol) {
       const meaning = dictionaryQuery.data?.columns.find((m) => m.column === selectedUnderstandCol) ?? null;
       const isCurrentOutcome = declaredOutcome === selectedUnderstandCol;
@@ -1033,8 +1299,13 @@ export function useDataSheetWorkspace({
       };
     }
 
-    // 5. Phase 05 Diagnose: One unclassified finding at a time with finding-kind-specific copy
-    if (activePhase === "diagnose" && activeDiagnoseFinding) {
+    // 5. Phase 05 Diagnose: Do NOT auto-pop 20+ per-finding gates (agent classifies automatically; user only answers real backend openAsk/openApproval).
+    if (
+      activePhase === "diagnose" &&
+      manualDiagnoseFindingId &&
+      activeDiagnoseFinding?.id === manualDiagnoseFindingId &&
+      !agentWorking
+    ) {
       const col = activeDiagnoseFinding.columns[0] ?? null;
       const card = cardsQuery.data?.findings.find((c) => c.id === activeDiagnoseFinding.id) ?? null;
       const idx = unclassifiedFindings.findIndex((f) => f.id === activeDiagnoseFinding.id);
@@ -1063,8 +1334,8 @@ export function useDataSheetWorkspace({
       };
     }
 
-    // 6. Phase 06 Treat: Approve / Reject proposed step with impact counts
-    if (activePhase === "treat" && activeTreatStep && activeTreatStep.state === "proposed") {
+    // 6. Phase 06 Treat: Approve / Reject proposed step with impact counts (only when idle)
+    if (activePhase === "treat" && activeTreatStep && activeTreatStep.state === "proposed" && !agentWorking) {
       const previewInfo = stepPreviews[activeTreatStep.id] ?? null;
       const imp = previewInfo?.impact;
       const metrics: DockedDecisionMetric[] = imp
@@ -1211,40 +1482,217 @@ export function useDataSheetWorkspace({
       };
     }
 
-    // 8. Phase 09 Handoff: Open timing question
-    if (activePhase === "handoff" && activeTimingQuestion && activeTimingQuestion.column) {
-      const col = activeTimingQuestion.column;
-      const question = activeTimingQuestion.question || `Is ${col} known before the outcome happens?`;
-      return {
-        id: `handoff-timing-${activeTimingQuestion.id}`,
-        kicker: "Data agent asks you · Handoff",
-        counter: `1 of ${openTimingQuestions.length}`,
-        question,
-        context: dedupeDecisionContext(
-          question,
-          activeTimingQuestion.why,
-          "Columns recorded after the outcome are marked forbidden to prevent leakage.",
-        ),
-        submitting: timingBusy,
-        options: [
-          {
-            id: "timing-before",
-            label: "Known before outcome",
-            consequence: "Safe predictor for downstream models",
-            recommended: true,
-            hoverPreview: { kind: "timing", column: col, knownBefore: true },
-            onPick: () => void handleAnswerTiming(col, true),
-          },
-          {
-            id: "timing-after",
-            label: "After outcome — forbid",
-            consequence: "Striped as forbidden in handoff constraints",
-            tone: "destructive",
-            hoverPreview: { kind: "timing", column: col, knownBefore: false },
-            onPick: () => void handleAnswerTiming(col, false),
-          },
-        ],
-      };
+    // 9. Guided next-step card when idle on Survey / Diagnose / Treat / Explore / Validate / Handoff
+    // Never pop up guided gates when peeking at past completed phases or future not-started phases.
+    if (!agentWorking && canWrite && !isViewingPastPhase && !isViewingFuturePhase) {
+      const phaseState = progress.phases?.find((p) => p.key === activePhase)?.state;
+      if (activePhase === "survey") {
+        const done = phaseState === "done";
+        return {
+          id: done ? "survey-done-next" : "survey-start-next",
+          kicker: done ? "Data agent · 4 · Survey complete" : "Data agent · 4 · Survey",
+          question: done ? "Survey complete — continue to 5 · Diagnose?" : "Run Survey across all columns?",
+          context: done
+            ? "Move to Diagnose to classify findings into errors, signals, or limitations."
+            : "Data agent will review all findings and column distributions, then highlight what needs diagnosis.",
+          options: [
+            done
+              ? {
+                  id: "survey-to-diagnose",
+                  label: "Continue to 5 · Diagnose",
+                  consequence: "Review and classify findings from Survey",
+                  recommended: true,
+                  onPick: () => {
+                    onSelectPhase("diagnose");
+                    onGuideAgent?.(
+                      "Continue to Diagnose: walk through the highest-impact findings from Survey and help classify each as error, signal, or limitation.",
+                      "Continue to 5 · Diagnose",
+                    );
+                  },
+                }
+              : {
+                  id: "survey-run-agent",
+                  label: "Start 4 · Survey with Data agent",
+                  consequence: "Profile distributions and summarize check findings",
+                  recommended: true,
+                  disabled: !onGuideAgent,
+                  onPick: () =>
+                    onGuideAgent?.(
+                      "Run Survey on this dataset: review the check findings and structure profile across all columns, and summarize what needs diagnosis.",
+                      "Start 4 · Survey",
+                    ),
+                },
+          ],
+        };
+      }
+
+      if (activePhase === "diagnose" && !activeDiagnoseFinding) {
+        const done = phaseState === "done";
+        return {
+          id: done ? "diagnose-done-next" : "diagnose-start-next",
+          kicker: done ? "Data agent · 5 · Diagnose complete" : "Data agent · 5 · Diagnose",
+          question: done ? "Diagnosis complete — continue to 6 · Treat?" : "Start diagnosing data quality findings?",
+          context: done
+            ? "Move to Treat so Data agent can propose cleaning steps for the diagnosed errors."
+            : "Data agent will inspect findings and surface items that need your classification.",
+          options: [
+            done
+              ? {
+                  id: "diagnose-to-treat",
+                  label: "Continue to 6 · Treat",
+                  consequence: "Review proposed cleaning steps",
+                  recommended: true,
+                  onPick: () => {
+                    onSelectPhase("treat");
+                    onGuideAgent?.(
+                      "Continue to Treat: propose concrete cleaning steps for the diagnosed errors and leave approval to me.",
+                      "Continue to 6 · Treat",
+                    );
+                  },
+                }
+              : {
+                  id: "diagnose-run-agent",
+                  label: "Start 5 · Diagnose with Data agent",
+                  consequence: "Inspect findings and surface items for classification",
+                  recommended: true,
+                  disabled: !onGuideAgent,
+                  onPick: () =>
+                    onGuideAgent?.(
+                      "Work through Diagnose: review the check findings and classify or ask me about each real issue.",
+                      "Start 5 · Diagnose",
+                    ),
+                },
+          ],
+        };
+      }
+
+      if (activePhase === "treat" && (!activeTreatStep || activeTreatStep.state !== "proposed")) {
+        const done = phaseState === "done";
+        return {
+          id: done ? "treat-done-next" : "treat-start-next",
+          kicker: done ? "Data agent · 6 · Treat complete" : "Data agent · 6 · Treat",
+          question: done ? "Cleaning complete — continue to 7 · Explore?" : "Ask Data agent to propose cleaning steps?",
+          context: done
+            ? "Move to Explore to run exploratory analysis on the clean dataset."
+            : "Data agent will draft cleaning steps based on diagnosed issues and wait for your approval.",
+          options: done
+            ? [
+                {
+                  id: "treat-to-explore",
+                  label: "Continue to 7 · Explore",
+                  consequence: "Inspect patterns and outcome relations",
+                  recommended: true,
+                  onPick: () => onSelectPhase("explore"),
+                },
+              ]
+            : [
+                {
+                  id: "treat-run-agent",
+                  label: "Propose cleaning steps",
+                  consequence: "Draft cleaning recipe for your review",
+                  recommended: true,
+                  disabled: !onGuideAgent,
+                  onPick: () =>
+                    onGuideAgent?.(
+                      "Work through Treat: propose cleaning steps for the diagnosed issues and wait for my approval before applying.",
+                      "Propose cleaning steps",
+                    ),
+                },
+                {
+                  id: "treat-skip-to-explore",
+                  label: "Continue to 7 · Explore",
+                  consequence: "Keep the table as is and move on to exploratory analysis",
+                  onPick: () => onSelectPhase("explore"),
+                },
+              ],
+        };
+      }
+
+      if (activePhase === "explore" && (outcomeUnlocked || !declaredOutcome)) {
+        return {
+          id: "explore-next",
+          kicker: "Data agent · 7 · Explore",
+          question: edaStory ? "EDA ready — continue to 8 · Validate?" : "Run exploratory analysis (EDA)?",
+          context: edaStory
+            ? "Review features and patterns, or continue to Validate to verify the clean version."
+            : "Compute distributions, feature patterns, and summary charts on the exploration split.",
+          submitting: edaJob.isRunning,
+          options: [
+            edaStory
+              ? {
+                  id: "explore-to-verify",
+                  label: "Continue to 8 · Validate",
+                  consequence: "Rebuild and verify the clean dataset",
+                  recommended: true,
+                  onPick: () => onSelectPhase("verify"),
+                }
+              : {
+                  id: "explore-run-eda",
+                  label: "Run EDA now",
+                  consequence: "Generate distributions and feature patterns",
+                  recommended: true,
+                  onPick: () => void handleRunEda(),
+                },
+          ],
+        };
+      }
+
+      if (activePhase === "verify") {
+        const clean =
+          (verifyResult ? viewVerification(verifyResult)?.clean : null) ??
+          progress.verification?.clean ??
+          handoff?.verification?.clean ??
+          false;
+        return {
+          id: clean ? "verify-done-next" : "verify-run-next",
+          kicker: clean ? "Data agent · 8 · Validate passed" : "Data agent · 8 · Validate",
+          question: clean ? "Validation passed — continue to 9 · Handoff?" : "Verify the clean dataset version?",
+          context: clean
+            ? "All checks passed. Move to Handoff to publish and export the clean version."
+            : "Rebuild the clean version from scratch and run independent verification checks.",
+          submitting: verifyJob.isRunning,
+          options: [
+            clean
+              ? {
+                  id: "verify-to-handoff",
+                  label: "Continue to 9 · Handoff",
+                  consequence: "Review constraints and publish clean version",
+                  recommended: true,
+                  onPick: () => onSelectPhase("handoff"),
+                }
+              : {
+                  id: "verify-run-now",
+                  label: "Run validation",
+                  consequence: "Verify reproducibility and data quality",
+                  recommended: true,
+                  onPick: () => void handleRunVerify(),
+                },
+          ],
+        };
+      }
+
+      if (activePhase === "handoff" && !activeTimingQuestion) {
+        return {
+          id: "handoff-next",
+          kicker: "Data agent · 9 · Handoff",
+          question: "Ready to prepare the final handoff?",
+          context: "Ask Data agent to summarize constraints and publish the clean version, or click Publish & export.",
+          options: [
+            {
+              id: "handoff-run-agent",
+              label: "Finalize handoff with Data agent",
+              consequence: "Summarize constraints, limitations, and readiness",
+              recommended: true,
+              disabled: !onGuideAgent,
+              onPick: () =>
+                onGuideAgent?.(
+                  "Complete Handoff: check all remaining timing constraints, summarize data limitations, and prepare the clean version for publishing.",
+                  "Finalize handoff",
+                ),
+            },
+          ],
+        };
+      }
     }
 
     return null;
@@ -1253,7 +1701,9 @@ export function useDataSheetWorkspace({
     activePhase,
     activeTimingQuestion,
     activeTreatStep,
+    manualDiagnoseFindingId,
     agentAskColumn,
+    agentWorking,
     approvalPrediction,
     approvalRejectReason,
     approvalRejecting,
@@ -1261,24 +1711,33 @@ export function useDataSheetWorkspace({
     cardsQuery.data?.findings,
     checked,
     columns,
+    customSplitColumn,
+    customSplitMethod,
+    customSplitOpen,
+    customSplitPercent,
     declaredOutcome,
     diagnoseBusy,
     dictionaryQuery.data?.columns,
-    handleAnswerTiming,
+    edaJob.isRunning,
+    edaStory,
     handleClassifyFinding,
     handleConfirmRole,
     handleDecideStep,
     handleDeclareOutcomeFromHeader,
     handleOpenOutcomeGate,
     handlePreviewStep,
+    handleRunEda,
+    handleRunSeal,
+    handleRunVerify,
+    handoff?.verification,
     isChecking,
     onAnswerAsk,
     onDecideApproval,
+    onGuideAgent,
     onOpenSeal,
     onSelectPhase,
     openApproval,
     openAsk,
-    openTimingQuestions.length,
     openingOutcome,
     outcomeUnlocked,
     pendingSteps,
@@ -1286,37 +1745,38 @@ export function useDataSheetWorkspace({
     predictionNote,
     previewRows,
     previewStepJob.isRunning,
+    progress.phases,
+    progress.verification,
     rejectStepReason,
     rejectingStep,
+    sealJob.isRunning,
+    sealOutcomePick,
     sealed,
+    sealingBusy,
     selectedUnderstandCol,
     sheetActive,
     stepPreviews,
     submittingCallId,
-    timingBusy,
     totalRows,
     treatBusy,
     treatDiff?.changedCells.size,
     unclassifiedFindings,
     understandBusy,
+    verifyJob.isRunning,
+    verifyResult,
   ]);
 
   // ---- Scene line copy (eyebrow, serif title, big mono stats) ----
   const activeDatasetName = datasetInfo?.filename ?? datasetInfo?.datasetName ?? "Workspace table";
   const verifyView = verifyResult ? viewVerification(verifyResult) : null;
   const verifyEarlier = progress.verification ?? handoff?.verification ?? null;
-  const verifyVerdictText = useMemo(() => {
-    const label = verifyView?.label ?? verifyEarlier?.label ?? null;
-    if (!label) return null;
-    return englishVerdict(label, verifyView?.failing ?? []) ?? label;
-  }, [verifyEarlier?.label, verifyView?.failing, verifyView?.label]);
 
   let eyebrow = mode.eyebrowPrefix;
   let title = activeDatasetName;
 
   if (isChecking || isScanningAnim) {
     const scanColName = scanningColumnIndex !== null ? columns[scanningColumnIndex] : null;
-    eyebrow = scanColName ? `02 · TAKING IN · SCANNING ${scanColName.toUpperCase()}` : "02 · TAKING IN · READING ROWS";
+    eyebrow = scanColName ? `02 · INTAKE · SCANNING ${scanColName.toUpperCase()}` : "02 · INTAKE · READING ROWS";
     title = `Reading ${datasetInfo?.datasetName ?? activeDatasetName}, exactly as it is`;
   } else if (activePhase === "intake") {
     eyebrow = sealed ? "02 · INTAKE" : "02 · INTAKE · WAITING FOR YOU";
@@ -1339,12 +1799,16 @@ export function useDataSheetWorkspace({
     title = countFindings > 0 ? `${countFindings} findings marked across the sheet` : "Whole-table checks complete";
   } else if (activePhase === "diagnose") {
     const remaining = unclassifiedFindings.length;
-    eyebrow = remaining > 0 ? "05 · DIAGNOSE · WAITING FOR YOU" : "05 · DIAGNOSE";
+    const diagnoseDone = progress.phases?.find((p) => p.key === "diagnose")?.state === "done";
+    const sortedCount = Math.max(0, activeProblemFindings.length - remaining);
+    eyebrow = remaining > 0 && !diagnoseDone ? "05 · DIAGNOSE · WAITING FOR YOU" : "05 · DIAGNOSE";
     title =
       remaining > 0
-        ? remaining === 1
-          ? "1 finding needs what only you know"
-          : `${remaining} findings need what only you know`
+        ? diagnoseDone
+          ? `${sortedCount} findings classified · ${remaining} kept open`
+          : remaining === 1
+            ? "1 finding needs what only you know"
+            : `${remaining} findings need what only you know`
         : "Every finding is sorted. Treat comes next.";
   } else if (activePhase === "treat") {
     eyebrow = pendingSteps.length > 0 ? "06 · TREAT · PREVIEW BEFORE APPROVAL" : "06 · TREAT";
@@ -1362,12 +1826,22 @@ export function useDataSheetWorkspace({
       ? `Hypothesis · ${outcomeView?.above_noise.length ?? 0} columns beat the permutation noise line`
       : "Predict which columns matter before unlocking the outcome";
   } else if (activePhase === "verify") {
-    eyebrow = "08 · VERIFY";
-    title = verifyVerdictText ?? "Rebuild from raw source + recipe and verify all 4 conditions";
+    eyebrow = "08 · VALIDATE";
+    if (verifyView) {
+      const held = verifyView.conditions.filter((c) => c.holds).length;
+      const total = verifyView.conditions.length || 4;
+      title = verifyView.clean
+        ? `Validation passed · all ${total} conditions met`
+        : `${held} of ${total} validation conditions met`;
+    } else if (verifyEarlier) {
+      title = verifyEarlier.clean ? "Validation passed" : "Validation has unmet conditions";
+    } else {
+      title = "Verify the clean dataset against all 4 conditions";
+    }
   } else if (activePhase === "handoff") {
     eyebrow = "09 · HANDOFF";
     title = handoff?.readiness
-      ? `Ready for ${handoff.readiness.level} · ${constraints.length} constraints on record`
+      ? `Readiness · ${handoff.readiness.level} · ${constraints.length} constraints on record`
       : "Final column roles, constraints, and candidate questions";
   }
 
@@ -1547,6 +2021,8 @@ export function useDataSheetWorkspace({
     actionNotice,
     setActionNotice,
     handleHeaderClick,
+    handleConfirmRole,
+    understandBusy,
     handleRunEda,
     handleRunVerify,
     onSelectPhase,

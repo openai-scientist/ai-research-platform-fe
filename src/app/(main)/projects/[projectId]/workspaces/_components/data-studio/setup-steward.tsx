@@ -1,60 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { Lightbulb } from "lucide-react";
+import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
+import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { useWorkspaceAgent } from "@/hooks/use-workspace-agent";
 
-import { QUICK_PROMPTS, type StewardNote, stewardNotes } from "./setup-adapter";
 import type { SetupFlow } from "./setup-flow";
+import { SetupStewardWelcome } from "./setup-steward-welcome";
 import { StewardContextTab } from "./steward-context";
 import { StudioComposer } from "./studio-composer";
+import { useSetupTestDecision } from "./use-setup-test-decision";
 import { WorkspaceTimeline } from "./workspace-timeline";
 
-const STEP_NAMES = ["Choose", "Intake", "Seal"] as const;
-
-function NoteList({
-  notes,
-  canWrite,
-  onApply,
-  onWhy,
-}: {
-  notes: readonly StewardNote[];
-  canWrite: boolean;
-  onApply: (note: StewardNote) => void;
-  onWhy: (note: StewardNote) => void;
-}) {
-  return (
-    <section aria-label="Steward notes" className="flex flex-col gap-2">
-      {notes.length === 0 && <p className="text-muted-foreground text-xs">Steward has no notes for this step yet.</p>}
-      <ul className="flex flex-col gap-2">
-        {notes.map((note) => (
-          <li key={note.id} className="flex flex-col gap-2 rounded-lg border bg-card p-3">
-            <p className="flex items-start gap-2 text-[13px] leading-snug">
-              <Lightbulb aria-hidden className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-              {note.text}
-            </p>
-            <div className="flex gap-1.5 pl-5">
-              {note.apply && (
-                <Button size="xs" disabled={!canWrite} onClick={() => onApply(note)}>
-                  Apply
-                </Button>
-              )}
-              <Button size="xs" variant="ghost" disabled={!canWrite} onClick={() => onWhy(note)}>
-                Why?
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
-      <p className="text-[11px] text-muted-foreground">
-        Notes come from column names and types for now. Steward's answers in the chat are real.
-      </p>
-    </section>
-  );
-}
+const STEP_NAMES = ["Dataset", "Goal", "Goal", "Goal", "Goal"] as const;
 
 /** The run's Steward panel and composer, with a setup context: notes for the step and quick prompts. */
 export function SetupSteward({
@@ -63,43 +23,80 @@ export function SetupSteward({
   workspaceId,
   flow,
   canWrite,
+  enabled = true,
+  externalDraftRequest,
 }: {
   projectId: string;
   userId: string;
   workspaceId: string;
   flow: SetupFlow;
   canWrite: boolean;
+  enabled?: boolean;
+  externalDraftRequest?: { text: string; id: number };
 }) {
-  const agent = useWorkspaceAgent({ projectId, workspaceId, enabled: true, canWrite });
-  const [mode, setMode] = useState("guide");
-  const notes = stewardNotes({
-    step: flow.step,
-    columns: flow.columns,
-    outcome: flow.outcome,
-    rows: flow.rows,
-    sealedBy: flow.sealedElsewhere?.name ?? null,
-    datasetName: flow.datasetName,
-  });
+  const agent = useWorkspaceAgent({ projectId, workspaceId, enabled, canWrite });
+  const datasets = useDatasetsQuery(projectId, { limit: 2 }, { enabled });
+  const [mode, setMode] = useState("ask");
+  useEffect(() => {
+    if (enabled && agent.error) toast.error(agent.error.message || "Unable to contact Steward.");
+  }, [enabled, agent.error]);
+  const [draftRequest, setDraftRequest] = useState<{ text: string; id: number }>();
   const turnRunning = agent.timeline.turnStatus === "working" || agent.timeline.turnStatus === "starting";
-  const openAsk = agent.timeline.items.some((i) => i.kind === "ask_question" && i.state === "open");
-  const ask = (text: string) => void agent.sendText(text);
+  const openAskItem = useMemo(() => {
+    for (let i = agent.timeline.items.length - 1; i >= 0; i -= 1) {
+      const item = agent.timeline.items[i];
+      if (item.kind === "ask_question" && item.state === "open") return item;
+    }
+    return null;
+  }, [agent.timeline.items]);
+  const openAsk = openAskItem !== null;
+  const decision = useSetupTestDecision(flow, false);
+  const openApprovalItem = useMemo(() => {
+    for (let i = agent.timeline.items.length - 1; i >= 0; i -= 1) {
+      const item = agent.timeline.items[i];
+      if (item.kind === "approval_request" && item.state === "open") return item;
+    }
+    return null;
+  }, [agent.timeline.items]);
+  const openApproval = openApprovalItem !== null;
+
+  const lastOpenAskIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const nextAskId = openAskItem?.callId ?? null;
+    if (nextAskId && nextAskId !== lastOpenAskIdRef.current && canWrite) {
+      setMode("answer");
+    } else if ((!openAskItem && mode === "answer") || (!openAskItem && !openApproval && mode === "change")) {
+      setMode("ask");
+    }
+    lastOpenAskIdRef.current = nextAskId;
+  }, [canWrite, mode, openApproval, openAskItem]);
+
+  const ask = (text: string, context: string | null) => {
+    if (mode === "answer" && openAskItem) {
+      void agent.answerAsk(openAskItem.callId, { response: "answer", answer: text });
+      setMode("ask");
+      return;
+    }
+    if (mode === "change") {
+      if (openAskItem) {
+        void agent.answerAsk(openAskItem.callId, { response: "clarify", answer: text });
+        setMode("ask");
+        return;
+      }
+      if (openApprovalItem) {
+        void agent.decideApproval({ callId: openApprovalItem.callId, approve: false, rejectReason: text });
+        setMode("ask");
+        return;
+      }
+    }
+    void agent.sendText(context ? `${text}\nView: ${context}` : text, text);
+  };
 
   const composer = (
     <>
-      <div className="flex flex-wrap gap-1 px-2 pb-1">
-        {QUICK_PROMPTS.map((prompt) => (
-          <Button
-            key={prompt}
-            variant="outline"
-            size="xs"
-            disabled={!canWrite || turnRunning}
-            onClick={() => ask(prompt)}
-          >
-            {prompt}
-          </Button>
-        ))}
-      </div>
       <StudioComposer
+        setupChat
+        draftRequest={(externalDraftRequest?.id ?? 0) > (draftRequest?.id ?? 0) ? externalDraftRequest : draftRequest}
         context={`Setup · ${STEP_NAMES[flow.step]}${flow.datasetName ? ` · ${flow.datasetName}` : ""}`}
         mode={mode}
         setMode={setMode}
@@ -107,11 +104,11 @@ export function SetupSteward({
         running={turnRunning || agent.busyAction}
         canQueueWhileRunning={turnRunning}
         canAnswer={openAsk}
-        hasOpenDecision={openAsk}
+        hasOpenDecision={openAsk || openApproval}
         reason={null}
         error={agent.error}
         onErrorAction={() => agent.clearError()}
-        onSubmit={(text) => ask(text)}
+        onSubmit={ask}
         onStop={() => void agent.cancelTurn()}
       />
     </>
@@ -121,9 +118,13 @@ export function SetupSteward({
     <WorkspaceTimeline
       projectId={projectId}
       userId={userId}
+      openRequest={externalDraftRequest?.id}
+      userTextOverrides={agent.userTextOverrides}
       studioPhase="ready"
       items={agent.timeline.items}
       streaming={agent.timeline.streaming}
+      liveSteps={agent.timeline.liveSteps}
+      turnStartedAtMs={agent.timeline.turnStartedAtMs}
       turnStatus={agent.timeline.turnStatus}
       activeActor={agent.timeline.activeActor}
       streamStatus={agent.streamStatus}
@@ -138,16 +139,26 @@ export function SetupSteward({
       onAnswerAsk={(callId, payload) => void agent.answerAsk(callId, payload)}
       onDecideApproval={(input) => void agent.decideApproval(input)}
       composer={composer}
-      decisionLabel="Steward notes"
-      decisionExtra={
-        <NoteList notes={notes} canWrite={canWrite} onApply={flow.apply} onWhy={(note) => ask(`Why? ${note.text}`)} />
+      activeDecision={!openAsk && !openApproval ? decision : null}
+      focusDecision={Boolean(decision && !openAsk && !openApproval)}
+      emptyWelcome={
+        <SetupStewardWelcome
+          step={flow.step}
+          selection={flow.picked}
+          canCompare={(datasets.data?.data.length ?? 0) > 1}
+          disabled={!canWrite}
+          onPick={(text) => {
+            setMode("ask");
+            setDraftRequest({ text, id: Date.now() });
+          }}
+        />
       }
       context={{
         version: flow.datasetName,
         sealed: false,
         locks: flow.locks,
         review: "Setup",
-        pending: openAsk ? 1 : 0,
+        pending: Number(openAsk) + Number(openApproval),
       }}
       contextNode={
         <div className="flex flex-col">
@@ -161,7 +172,7 @@ export function SetupSteward({
             }}
           />
           <p className="px-3.5 pb-3.5 text-muted-foreground text-xs">
-            Every run in this workspace inherits the dataset, the seal and the locks.
+            Runs use the workspace dataset and any reserved test data.
           </p>
         </div>
       }

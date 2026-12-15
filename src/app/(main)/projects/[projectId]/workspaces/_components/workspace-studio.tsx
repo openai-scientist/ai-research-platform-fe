@@ -12,6 +12,7 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { isWorkspaceKind, WORKSPACE_KIND_INFO } from "@/lib/api/services/fetch-workspaces";
 
 import { WorkspaceShell } from "./data-studio/workspace-shell";
+import { QuestionStudio } from "./question-studio/question-studio";
 import { useCanWrite } from "./use-can-write";
 import { workspacesUrl } from "./workspace-links";
 
@@ -36,6 +37,9 @@ export function WorkspaceStudio({
   }
   if (!workspace || kind === "data") {
     return <WorkspaceShell project={project} userId={userId} canWrite={canWrite} workspaceId={workspaceId} />;
+  }
+  if (kind === "question") {
+    return <QuestionStudio project={project} userId={userId} canWrite={canWrite} workspace={workspace} />;
   }
   const info = kind ? WORKSPACE_KIND_INFO[kind] : null;
   return (

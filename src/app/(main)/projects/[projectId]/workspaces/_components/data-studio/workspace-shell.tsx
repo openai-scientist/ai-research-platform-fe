@@ -12,6 +12,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 
+import { StudioNavigation } from "../studio-navigation";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
 import { DataStudio, DataStudioSkeleton } from "./data-studio";
 import { FirstRunView } from "./first-run-view";
@@ -239,21 +240,23 @@ export function WorkspaceShell({
       <section
         aria-label={summary ? `${summary.name} workspace` : "Data workspace"}
         data-workspace-studio=""
-        className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background md:flex-row"
+        className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background xl:flex-row"
       >
         {summary && (
-          <WorkspaceExplorer
-            projectId={project.id}
-            summary={summary}
-            dataset={dataset.info?.datasetName ?? null}
-            view={view ?? "runs"}
-            openRun={openRun}
-            activePhase={activePhase}
-            queued={queued}
-            canWrite={canWrite}
-            onNewRun={() => setSheet(true)}
-            onSelectPhase={(key) => setPhaseRequest({ key, nonce: Date.now() })}
-          />
+          <StudioNavigation>
+            <WorkspaceExplorer
+              projectId={project.id}
+              summary={summary}
+              dataset={dataset.info?.datasetName ?? null}
+              view={view ?? "runs"}
+              openRun={openRun}
+              activePhase={activePhase}
+              queued={queued}
+              canWrite={canWrite}
+              onNewRun={() => setSheet(true)}
+              onSelectPhase={(key) => setPhaseRequest({ key, nonce: Date.now() })}
+            />
+          </StudioNavigation>
         )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</div>
         {summary?.setupDone && (

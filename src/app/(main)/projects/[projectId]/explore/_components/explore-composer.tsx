@@ -46,6 +46,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ExploreSource, ExploreSuggestionItem } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
+import { ChatComposerForm, ChatComposerInput, ChatComposerToolbar } from "../../_components/chat-primitives";
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import type { ComposerReason } from "../../workspaces/_components/data-studio/studio-model";
@@ -514,10 +515,10 @@ export function ExploreComposer({
         />
       )}
 
-      <form
+      <ChatComposerForm
         onSubmit={submit}
         className={cn(
-          "flex flex-col overflow-hidden rounded-2xl border border-border bg-card transition-[border-color,box-shadow,background-color] focus-within:border-foreground/35 focus-within:ring-2 focus-within:ring-ring/20 dark:border-border/80 dark:focus-within:border-foreground/25 dark:focus-within:ring-0",
+          "dark:border-border/80 dark:focus-within:border-foreground/25 dark:focus-within:ring-0",
           isFloating ? "shadow-sm" : "shadow-xs",
           blocked && "border-border/75 bg-muted/40 shadow-none dark:border-border/65 dark:bg-muted/20",
         )}
@@ -773,9 +774,10 @@ export function ExploreComposer({
             </span>
           )}
 
-          <label className="block">
+          <label htmlFor="explore-question" className="block">
             <span className="sr-only">Question</span>
-            <textarea
+            <ChatComposerInput
+              id="explore-question"
               ref={inputRef}
               rows={1}
               value={draft}
@@ -804,7 +806,7 @@ export function ExploreComposer({
             />
           </label>
 
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <ChatComposerToolbar>
             <div className="flex min-w-0 flex-wrap items-center gap-1">
               {!running && hasPickerActions && onLoadVersion && onRemoveVersion && (
                 <>
@@ -1058,9 +1060,9 @@ export function ExploreComposer({
                 </Button>
               )}
             </div>
-          </div>
+          </ChatComposerToolbar>
         </div>
-      </form>
+      </ChatComposerForm>
     </div>
   );
 }

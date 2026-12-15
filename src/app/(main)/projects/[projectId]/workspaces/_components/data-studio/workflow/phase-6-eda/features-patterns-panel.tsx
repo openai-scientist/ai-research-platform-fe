@@ -11,6 +11,7 @@ import { dswFeaturesKey, dswPatternsKey } from "@/hooks/use-dsw-workflow";
 import { dswEdaFeaturesPatternsOutcome, type FeatureItem, type PatternItem } from "@/lib/api/services/dsw";
 
 import { StudioErrorAlert } from "../../studio-error-alert";
+import { dswTone } from "../../studio-tone";
 import { describeEdaError } from "./eda-spec-parser";
 
 const SILENT_CODES = ["DATA_REFUSED", "NOT_SEALED", "DATASET_FILE_MISSING", "PARENT_UNREADABLE", "NOT_FOUND"] as const;
@@ -76,7 +77,7 @@ export function FeaturesPatternsPanel({
           <CardTitle className="flex items-center gap-2 text-sm">
             <FlaskConical className="size-4 text-muted-foreground" aria-hidden="true" />
             Engineered features
-            <Badge variant="secondary" className="font-mono text-[11px]">
+            <Badge variant="secondary" className={`font-mono text-[11px] ${dswTone.analysis}`}>
               {features.length}
             </Badge>
           </CardTitle>
@@ -184,7 +185,7 @@ export function FeaturesPatternsPanel({
           <CardTitle className="flex items-center gap-2 text-sm">
             <Sparkles className="size-4 text-muted-foreground" aria-hidden="true" />
             Discovered patterns
-            <Badge variant="secondary" className="font-mono text-[11px]">
+            <Badge variant="secondary" className={`font-mono text-[11px] ${dswTone.analysis}`}>
               {patterns.length}
             </Badge>
           </CardTitle>

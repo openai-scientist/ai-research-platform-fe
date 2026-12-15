@@ -99,7 +99,9 @@
   .ds-caret,
   .ds-bar,
   .ds-pulse-dot,
-  .ds-land {
+  .ds-land,
+  .ds-composer-expand,
+  .ds-scan-bar {
     animation: none;
     clip-path: none;
   }
@@ -121,6 +123,23 @@
   }
 }
 
+/* Decision tray expanding smoothly upward from the bottom composer shell. */
+.ds-composer-expand {
+  animation: ds-composer-expand 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: bottom center;
+}
+
+@keyframes ds-composer-expand {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* Diagonal hatch pattern for forbidden / sealed visual cues using semantic border tokens. */
 .ds-stripes {
   background-image: repeating-linear-gradient(
@@ -136,4 +155,26 @@
     color-mix(in oklab, var(--destructive) 12%, transparent) 0 5px,
     transparent 5px 11px
   );
+}
+
+/* Research-Run-style scanning sweep synced to live backend agent / job activity. */
+.ds-scan-bar {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--color-sky-500) 75%, transparent) 50%,
+    transparent 100%
+  );
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: ds-scan-sweep 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes ds-scan-sweep {
+  from {
+    background-position: -45% 0;
+  }
+  to {
+    background-position: 145% 0;
+  }
 }

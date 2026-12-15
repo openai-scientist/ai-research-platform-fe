@@ -4,10 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type { FindingCard, FindingItem, StepItem } from "@/lib/api/services/dsw";
 
 import { deriveUnifiedComposerReason, type TimelineItem } from "../timeline-reducer";
-import { formatToolDuration, groupTimelineEntries } from "../tool-call-group";
+import { formatToolDuration, groupTimelineEntries, toolActionLabel } from "../tool-call-group";
 import { WorkspaceTimeline } from "../workspace-timeline";
 import {
   computeColumnSparkline,
@@ -367,6 +368,17 @@ describe("resolveDecisionKeyAction", () => {
 });
 
 describe("affectUI timeline grouping & composer free-text answers", () => {
+  it("prefers human-readable action descriptions and humanizes tool identifiers as a fallback", () => {
+    expect(toolActionLabel({ tool: "profile_columns", title: "Profile columns", subtitle: "Completed" })).toBe(
+      "Profile columns",
+    );
+    expect(
+      toolActionLabel({ tool: "check_missing", title: "check_missing", subtitle: "Checking missing values" }),
+    ).toBe("Checking missing values");
+    expect(toolActionLabel({ tool: "check_missing", title: "check_missing", subtitle: "Running…" })).toBe(
+      "Check missing",
+    );
+  });
   it("collapses repeated seal events without hiding failures or later retries", () => {
     const job = {
       id: "job1",
@@ -563,7 +575,7 @@ describe("decision copy deduplication, finding-kind phrasing & rail Decision Car
     expect(hoverReal.rows[0].cells[1]).toMatchObject({ tone: "odd", outlined: true, displayValue: "0" });
   });
 
-  it("renders the Decision Card docked in the right rail above the composer without sheet reminders or duplicate ask cards", () => {
+  it("renders the decision inline once before the composer", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const openAskItem: TimelineItem = {
       id: "ask-1",
@@ -591,38 +603,48 @@ describe("decision copy deduplication, finding-kind phrasing & rail Decision Car
       createElement(
         QueryClientProvider,
         { client: qc },
-        createElement(WorkspaceTimeline, {
-          projectId: "p1",
-          userId: "u1",
-          studioPhase: "ready",
-          items: [openAskItem],
-          streaming: null,
-          turnStatus: "waiting_approval",
-          activeActor: "agent",
-          streamStatus: "live",
-          selection: { kind: "phase", phase: "diagnose" },
-          canWrite: true,
-          busyAgentAction: false,
-          submittingCallId: null,
-          allPhasesDone: false,
-          hasAgentActivity: true,
-          activeDecision: {
-            id: "call-1",
-            kicker: "Data agent asks you · Diagnose",
-            counter: "1 of 3",
-            question: openAskItem.question,
-            context: openAskItem.contextSeen,
-            options: [
-              { id: "o1", label: "An error", consequence: "fix it in Treat", onPick: () => undefined },
-              { id: "o2", label: "Real values", consequence: "keep them", recommended: true, onPick: () => undefined },
-            ],
-          },
-          onStartAgent: () => undefined,
-          onSelectPhaseCard: () => undefined,
-          onAnswerAsk: () => undefined,
-          onDecideApproval: () => undefined,
-          composer: createElement("div", { "data-testid": "composer" }, "Composer slot"),
-        }),
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(WorkspaceTimeline, {
+            projectId: "p1",
+            userId: "u1",
+            studioPhase: "ready",
+            items: [openAskItem],
+            streaming: null,
+            turnStatus: "waiting_approval",
+            activeActor: "agent",
+            streamStatus: "live",
+            selection: { kind: "phase", phase: "diagnose" },
+            canWrite: true,
+            busyAgentAction: false,
+            submittingCallId: null,
+            allPhasesDone: false,
+            hasAgentActivity: true,
+            activeDecision: {
+              id: "call-1",
+              kicker: "Data agent asks you · Diagnose",
+              counter: "1 of 3",
+              question: openAskItem.question,
+              context: openAskItem.contextSeen,
+              options: [
+                { id: "o1", label: "An error", consequence: "fix it in Treat", onPick: () => undefined },
+                {
+                  id: "o2",
+                  label: "Real values",
+                  consequence: "keep them",
+                  recommended: true,
+                  onPick: () => undefined,
+                },
+              ],
+            },
+            onStartAgent: () => undefined,
+            onSelectPhaseCard: () => undefined,
+            onAnswerAsk: () => undefined,
+            onDecideApproval: () => undefined,
+            composer: createElement("div", { "data-testid": "composer" }, "Composer slot"),
+          }),
+        ),
       ),
     );
 

@@ -6,20 +6,21 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Gavel,
+  Handshake,
   RefreshCw,
-  Scale,
+  Shield,
   ShieldAlert,
+  Swords,
 } from "lucide-react";
+import { motion } from "motion/react";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -33,14 +34,12 @@ import {
   dswFindingsCoverageCardsCritique,
 } from "@/lib/api/services/dsw";
 
+import { AgentAvatar } from "../../../../../_components/run-studio/run-bits";
+import { LiveAgentStrip } from "../../../../../_components/run-studio/scenes/stage-live-ui";
 import type { StudioInlineError } from "../../data-studio-errors";
 import { StudioErrorAlert } from "../../studio-error-alert";
-import {
-  describeDiagnoseError,
-  formatDisagreementKind,
-  readDisagreementReplays,
-  summarizeCritique,
-} from "./diagnose-model";
+import { dswTone } from "../../studio-tone";
+import { describeDiagnoseError, formatDisagreementKind, summarizeCritique } from "./diagnose-model";
 
 const CHOICE_OPTIONS: { value: CritiqueDecisionChoice; label: string; hint: string }[] = [
   { value: "assistant", label: "Keep assistant", hint: "Retain the assistant's treatment and record why." },
@@ -55,10 +54,7 @@ const CHOICE_OPTIONS: { value: CritiqueDecisionChoice; label: string; hint: stri
 function DisagreementStatusPill({ disagreement }: { disagreement: CritiqueDisagreement }) {
   if (disagreement.resolved) {
     return (
-      <Badge
-        variant="outline"
-        className="border-emerald-600/30 bg-emerald-500/12 text-[10px] capitalize text-emerald-800 dark:text-emerald-300"
-      >
+      <Badge variant="outline" className={`text-[10px] capitalize ${dswTone.complete}`}>
         <Check className="mr-1 size-3" aria-hidden="true" />
         Decided: {disagreement.resolved.choice}
       </Badge>
@@ -66,10 +62,7 @@ function DisagreementStatusPill({ disagreement }: { disagreement: CritiqueDisagr
   }
   if (disagreement.status === "open") {
     return (
-      <Badge
-        variant="outline"
-        className="border-amber-600/35 bg-amber-500/15 text-[10px] text-amber-900 dark:text-amber-200"
-      >
+      <Badge variant="outline" className={`text-[10px] ${dswTone.attention}`}>
         Needs decision
       </Badge>
     );
@@ -88,39 +81,27 @@ function DisagreementStatusPill({ disagreement }: { disagreement: CritiqueDisagr
   );
 }
 
-function EvidenceColumn({ label, ids, replays }: { label: string; ids: string[]; replays: Record<string, string> }) {
-  return (
-    <div className="flex flex-col gap-1.5 rounded-md border bg-muted/20 p-2.5">
-      <span className="font-medium text-[11px] text-muted-foreground">{label}</span>
-      {ids.length === 0 ? (
-        <span className="text-[11px] text-muted-foreground">None cited</span>
-      ) : (
-        <ul className="flex flex-wrap gap-1.5">
-          {ids.map((id) => {
-            const replay = replays[id];
-            return (
-              <li key={id}>
-                <Badge variant="outline">
-                  <code className="font-mono text-[10px] text-foreground">{id}</code>
-                  {replay && (
-                    <span
-                      className={
-                        replay === "reproduced"
-                          ? "text-[10px] text-emerald-700 dark:text-emerald-300"
-                          : "text-[10px] text-amber-700 dark:text-amber-300"
-                      }
-                    >
-                      ({replay})
-                    </span>
-                  )}
-                </Badge>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
+function summarizeEvidence(ids: string[]): string | null {
+  if (ids.length === 0) return null;
+  const counts = new Map<string, number>();
+  for (const id of ids) {
+    const prefix = id.split(/[-:~]/)[0]?.toLowerCase() || "record";
+    const label =
+      prefix === "finding"
+        ? "finding"
+        : prefix === "constraint"
+          ? "constraint"
+          : prefix === "limitation"
+            ? "limitation"
+            : prefix === "step"
+              ? "cleaning step"
+              : prefix === "run"
+                ? "run"
+                : "record";
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  const parts = Array.from(counts.entries()).map(([label, n]) => `${n} ${label}${n === 1 ? "" : "s"}`);
+  return `Cited ${parts.join(", ")}`;
 }
 
 function DisagreementCard({
@@ -149,7 +130,8 @@ function DisagreementCard({
   const [inlineError, setInlineError] = useState<StudioInlineError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const replays = readDisagreementReplays(disagreement);
+  const criticCited = summarizeEvidence(disagreement.critic_evidence);
+  const assistantCited = summarizeEvidence(disagreement.assistant_evidence);
   const canDecide = canWrite && critiqueDone && disagreement.status === "open" && !disagreement.resolved;
 
   const handleDecide = async () => {
@@ -173,110 +155,182 @@ function DisagreementCard({
   };
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border bg-card p-3.5 text-xs">
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25, delay: Math.min(index, 6) * 0.04, ease: [0.16, 1, 0.3, 1] }}
+      className="flex flex-col gap-3 py-4 text-xs"
+    >
+      {/* Thread title bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-mono text-muted-foreground text-xs">#{index + 1}</span>
-          <Badge variant="secondary" className="text-[10px]">
-            {formatDisagreementKind(disagreement.kind)}
-          </Badge>
-          <DisagreementStatusPill disagreement={disagreement} />
-        </div>
-      </div>
-
-      <p className="text-foreground text-xs leading-relaxed">{disagreement.text}</p>
-
-      {disagreement.reason && (
-        <p className="text-[11px] text-muted-foreground">
-          <strong className="font-medium text-foreground">Verification note:</strong> {disagreement.reason}
-        </p>
-      )}
-
-      {disagreement.unsourced_numbers && disagreement.unsourced_numbers.length > 0 && (
-        <div className="flex items-start gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200">
-          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          <span>
-            Numbers not backed by cited evidence:{" "}
-            <code className="font-mono">{disagreement.unsourced_numbers.join(", ")}</code>
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+            #{String(index + 1).padStart(2, "0")}
           </span>
+          <span className="font-semibold text-foreground text-xs">{formatDisagreementKind(disagreement.kind)}</span>
         </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <EvidenceColumn label="Critic evidence" ids={disagreement.critic_evidence} replays={replays} />
-        <EvidenceColumn label="Assistant evidence" ids={disagreement.assistant_evidence} replays={replays} />
+        <DisagreementStatusPill disagreement={disagreement} />
       </div>
 
-      {disagreement.resolved && (
-        <div className="rounded-md border border-emerald-600/30 bg-emerald-500/10 px-3 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5 font-medium text-emerald-900 dark:text-emerald-200">
-            <CheckCircle2 className="size-3.5" aria-hidden="true" />
-            <span>Resolved in favor of {disagreement.resolved.choice}</span>
+      {/* Comment-style debate thread with agent avatars inside */}
+      <div className="flex flex-col gap-3 rounded-xl border bg-muted/15 p-3.5">
+        {/* Turn 1: Independent Critic challenges */}
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+          className="grid grid-cols-[auto_minmax(0,1fr)] gap-3"
+        >
+          <div className="flex flex-col items-center">
+            <AgentAvatar agent="skeptic" size="md" />
+            <span className="mt-1.5 w-px flex-1 bg-border" aria-hidden />
           </div>
-          <p className="mt-1 text-foreground/90">{disagreement.resolved.reason}</p>
-        </div>
-      )}
+          <div className="flex min-w-0 flex-col gap-1 pb-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-foreground text-xs">Independent Critic</span>
+              <span className="inline-flex h-4.5 items-center gap-1 rounded-full bg-orange-500/12 px-1.5 font-medium text-[10.5px] text-orange-700 dark:text-orange-300">
+                <Swords className="size-2.5" aria-hidden="true" />
+                Challenges
+              </span>
+              {criticCited && <span className="text-[11px] text-muted-foreground">· {criticCited}</span>}
+            </div>
+            <p className="max-w-3xl text-foreground/95 text-[13px] leading-relaxed">{disagreement.text}</p>
+            {disagreement.unsourced_numbers && disagreement.unsourced_numbers.length > 0 && (
+              <div className="mt-1 flex items-start gap-1.5 border-l-2 border-amber-500/70 py-0.5 pl-2.5 text-[11px] text-amber-900 dark:text-amber-200">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Numbers not backed by cited evidence:{" "}
+                  <code className="font-mono">{disagreement.unsourced_numbers.join(", ")}</code>
+                </span>
+              </div>
+            )}
+          </div>
+        </motion.div>
 
-      {notice && (
-        <p role="status" className="text-emerald-700 text-xs dark:text-emerald-300">
-          {notice}
-        </p>
-      )}
+        {/* Turn 2: Data agent position / verification note */}
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className="grid grid-cols-[auto_minmax(0,1fr)] gap-3"
+        >
+          <div className="flex flex-col items-center">
+            <AgentAvatar agent="methodologist" size="md" />
+            {(Boolean(disagreement.resolved) || canDecide) && (
+              <span className="mt-1.5 w-px flex-1 bg-border" aria-hidden />
+            )}
+          </div>
+          <div className="flex min-w-0 flex-col gap-1 pb-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-foreground text-xs">Data agent</span>
+              <span className="inline-flex h-4.5 items-center gap-1 rounded-full bg-indigo-500/12 px-1.5 font-medium text-[10.5px] text-indigo-700 dark:text-indigo-300">
+                <Shield className="size-2.5" aria-hidden="true" />
+                Defends
+              </span>
+              {assistantCited && <span className="text-[11px] text-muted-foreground">· {assistantCited}</span>}
+            </div>
+            <p className="max-w-3xl text-muted-foreground text-xs leading-relaxed">
+              {disagreement.reason?.trim()
+                ? disagreement.reason
+                : assistantCited
+                  ? `Stands by the current treatment (${assistantCited.toLowerCase()}).`
+                  : "No counter-evidence recorded by the Data agent."}
+            </p>
+          </div>
+        </motion.div>
 
-      {inlineError && <StudioErrorAlert error={inlineError} onAction={onErrorAction} />}
-
-      {canDecide && (
-        <div className="flex flex-col gap-3 rounded-lg border bg-muted/25 p-3">
-          <div className="flex flex-col gap-1.5">
-            <span className="font-medium text-foreground text-xs">Your decision</span>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              spacing={0}
-              value={choice}
-              onValueChange={(value) => {
-                if (value === "assistant" || value === "critic" || value === "neither") setChoice(value);
-              }}
-              aria-label={`Decision for disagreement ${index + 1}`}
-              className="w-fit"
-            >
-              {CHOICE_OPTIONS.map((opt) => (
-                <ToggleGroupItem key={opt.value} value={opt.value} className="text-xs">
-                  {opt.label}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            <span className="text-[11px] text-muted-foreground">
-              {CHOICE_OPTIONS.find((o) => o.value === choice)?.hint}
+        {/* Turn 3: User ruling (if already decided) */}
+        {disagreement.resolved && (
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.24, delay: 0.36, ease: [0.16, 1, 0.3, 1] }}
+            className="grid grid-cols-[auto_minmax(0,1fr)] gap-3"
+          >
+            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+              <Gavel className="size-3.5" aria-hidden="true" />
             </span>
-          </div>
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="font-semibold text-emerald-800 text-xs dark:text-emerald-300">
+                Your ruling · in favor of {disagreement.resolved.choice}
+              </span>
+              <p className="text-foreground/90 leading-relaxed">{disagreement.resolved.reason}</p>
+            </div>
+          </motion.div>
+        )}
 
-          <Field>
-            <FieldLabel htmlFor={`critique-decision-reason-${index}`}>Reason (required)</FieldLabel>
-            <Textarea
-              id={`critique-decision-reason-${index}`}
-              rows={2}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              placeholder="Explain why you kept this side. Any data change still goes through preview & approval."
-              disabled={submitting}
-            />
-          </Field>
+        {notice && (
+          <p role="status" className="pl-10 text-emerald-700 text-xs dark:text-emerald-300">
+            {notice}
+          </p>
+        )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="xs" disabled={submitting || !reason.trim()} onClick={() => void handleDecide()}>
-              {submitting && <Spinner data-icon="inline-start" />}
-              Record decision
-            </Button>
+        {inlineError && <StudioErrorAlert error={inlineError} onAction={onErrorAction} />}
+
+        {/* Turn 3: Interactive ruling form when open */}
+        {canDecide && (
+          <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 pt-1">
+            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+              <Gavel className="size-3.5" aria-hidden="true" />
+            </span>
+            <div className="flex min-w-0 flex-col gap-3">
+              <div className="flex flex-col gap-1.5">
+                <span className="font-semibold text-foreground text-xs">Your ruling</span>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  size="sm"
+                  spacing={0}
+                  value={choice}
+                  onValueChange={(value) => {
+                    if (value === "assistant" || value === "critic" || value === "neither") setChoice(value);
+                  }}
+                  aria-label={`Decision for disagreement ${index + 1}`}
+                  className="w-fit"
+                >
+                  {CHOICE_OPTIONS.map((opt) => (
+                    <ToggleGroupItem key={opt.value} value={opt.value} className="text-xs">
+                      {opt.label}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+                <span className="text-[11px] text-muted-foreground">
+                  {CHOICE_OPTIONS.find((o) => o.value === choice)?.hint}
+                </span>
+              </div>
+
+              <Field>
+                <FieldLabel htmlFor={`critique-decision-reason-${index}`}>Reason (required)</FieldLabel>
+                <Textarea
+                  id={`critique-decision-reason-${index}`}
+                  rows={2}
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                  placeholder="Explain why you kept this side. Any data change still goes through preview & approval."
+                  disabled={submitting}
+                />
+              </Field>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={submitting || !reason.trim()}
+                  onClick={() => void handleDecide()}
+                >
+                  {submitting ? <Spinner data-icon="inline-start" /> : <Gavel data-icon="inline-start" />}
+                  Record ruling
+                </Button>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {!canWrite && disagreement.status === "open" && !disagreement.resolved && (
         <p className="text-[11px] text-muted-foreground">Write access required to resolve open disagreements.</p>
       )}
-    </div>
+    </motion.div>
   );
 }
 
@@ -327,50 +381,45 @@ export function CritiquePanel({
   };
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-col gap-1">
-          <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
-            <Scale className="size-4 text-muted-foreground" aria-hidden="true" />
-            <span>Independent critique review</span>
-            {detail && (
-              <Badge variant="secondary" className="font-mono text-[10px]">
-                v{detail.version}
-              </Badge>
-            )}
-            {detail?.critique.model && (
-              <Badge variant="outline" className="font-mono text-[10px]">
-                model: {detail.critique.model}
-              </Badge>
-            )}
-          </CardTitle>
-          <CardDescription>
-            A separate critic model analyzes the dataset blind first, then compares against the assistant. Every cited
-            run is replayed; both sides reproduced becomes a disagreement you decide here.
-          </CardDescription>
+    <section className="flex flex-col gap-3.5 border-t pt-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <div className="flex items-center -space-x-1.5">
+            <AgentAvatar agent="methodologist" size="sm" className="ring-2 ring-background" />
+            <AgentAvatar agent="skeptic" size="sm" className="ring-2 ring-background" />
+          </div>
+          <h3 className="font-semibold text-sm">Agent debate · Critic vs Data agent</h3>
+          {detail && (
+            <Badge variant="secondary" className="font-mono text-[10px]">
+              v{detail.version}
+            </Badge>
+          )}
+          {detail?.critique.model && (
+            <span className="font-mono text-[11px] text-muted-foreground">{detail.critique.model}</span>
+          )}
         </div>
 
-        {canWrite && (
+        {canWrite && !isRunning && (
           <Button
             type="button"
-            variant="outline"
-            size="sm"
-            disabled={starting || isRunning}
+            variant={detail ? "ghost" : "outline"}
+            size="xs"
+            disabled={starting}
             onClick={() => void handleStartCritique()}
+            className={detail ? "text-muted-foreground hover:text-foreground" : undefined}
           >
-            {starting || isRunning ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
-            {isRunning ? "Critique running…" : detail ? "Re-run critique" : "Run independent critique"}
+            {starting ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
+            {starting ? "Starting…" : detail ? "Re-run" : "Run critique"}
           </Button>
         )}
-      </CardHeader>
+      </div>
 
-      <CardContent className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4">
         {startError && <StudioErrorAlert error={startError} onAction={onErrorAction} />}
 
         {isLoading && (
           <div className="flex flex-col gap-2" role="status" aria-label="Loading independent critique">
-            <Skeleton className="h-16 w-full" />
-            <Skeleton className="h-24 w-full" />
+            <Skeleton className="h-12 w-full rounded-xl" />
           </div>
         )}
 
@@ -382,36 +431,21 @@ export function CritiquePanel({
         )}
 
         {!isLoading && !isError && isRunning && (
-          <div role="status" className="flex items-center gap-2.5 rounded-lg border bg-sky-500/10 px-3.5 py-3 text-xs">
-            <Spinner />
-            <div className="flex flex-col gap-0.5">
-              <span className="font-medium text-sky-900 dark:text-sky-200">
-                Independent critique is running in the background…
-              </span>
-              <span className="text-sky-800/90 dark:text-sky-300/90">
-                Phase 1 runs a blind analysis on the critic model, then Phase 2 compares and replays cited runs. This
-                panel refreshes automatically.
-              </span>
-            </div>
-          </div>
+          <LiveAgentStrip
+            agent="skeptic"
+            actorLabel="Independent critic"
+            action="Reviewing dataset blind and replaying cited runs"
+            detail="Runs in the background — disagreements appear here automatically when finished."
+            working
+            orbStep="review"
+          />
         )}
 
         {!isLoading && !isError && summary.state === "none" && (
-          <Empty className="border">
-            <EmptyHeader>
-              <EmptyTitle>No independent critique recorded yet</EmptyTitle>
-              <EmptyDescription>
-                Start an independent critique now to stress-test findings and cleaning proposals, or run Phase 7 Verify
-                (which triggers it automatically).
-              </EmptyDescription>
-            </EmptyHeader>
-            {canWrite && (
-              <Button type="button" size="sm" disabled={starting} onClick={() => void handleStartCritique()}>
-                {starting && <Spinner data-icon="inline-start" />}
-                Run independent critique
-              </Button>
-            )}
-          </Empty>
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            No independent critique recorded yet. A separate critic model checks the dataset blind and replays cited
+            runs automatically during validation.
+          </p>
         )}
 
         {!isLoading && !isError && detail && (
@@ -441,55 +475,39 @@ export function CritiquePanel({
             )}
 
             {detail.state === "done" && (
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="flex flex-col gap-0.5 rounded-lg border bg-amber-500/10 px-3 py-2 text-xs">
-                  <span className="text-amber-900 dark:text-amber-200">Open (needs you)</span>
-                  <span className="font-mono font-semibold text-base text-amber-900 dark:text-amber-200">
-                    {summary.openUndecided}
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 border-y py-2.5 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-medium text-orange-700 dark:text-orange-300">
+                  <Swords className="size-3.5" aria-hidden />
+                  <span className="font-mono tabular-nums">{summary.openUndecided}</span> open objection
+                  {summary.openUndecided === 1 ? "" : "s"}
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-300">
+                  <Handshake className="size-3.5" aria-hidden />
+                  <span className="font-mono tabular-nums">{summary.resolvedCount}</span> resolved
+                </span>
+                {summary.unreproducedCount > 0 && (
+                  <span className="text-muted-foreground">
+                    <span className="font-mono tabular-nums">{summary.unreproducedCount}</span> not reproduced
                   </span>
-                </div>
-                <div className="flex flex-col gap-0.5 rounded-lg border bg-emerald-500/10 px-3 py-2 text-xs">
-                  <span className="text-emerald-900 dark:text-emerald-200">Decided</span>
-                  <span className="font-mono font-semibold text-base text-emerald-900 dark:text-emerald-200">
-                    {summary.resolvedCount}
+                )}
+                {summary.rejectedCount > 0 && (
+                  <span className="text-muted-foreground">
+                    <span className="font-mono tabular-nums">{summary.rejectedCount}</span> guardrail rejected
                   </span>
-                </div>
-                <div className="flex flex-col gap-0.5 rounded-lg border bg-muted/40 px-3 py-2 text-xs">
-                  <span className="text-muted-foreground">Not reproduced</span>
-                  <span className="font-mono font-semibold text-base text-foreground">{summary.unreproducedCount}</span>
-                </div>
-                <div className="flex flex-col gap-0.5 rounded-lg border bg-muted/40 px-3 py-2 text-xs">
-                  <span className="text-muted-foreground">Guardrail rejected</span>
-                  <span className="font-mono font-semibold text-base text-foreground">{summary.rejectedCount}</span>
-                </div>
+                )}
               </div>
             )}
 
-            {/* Disagreements list */}
+            {/* Disagreements debate threads */}
             {detail.state !== "not_independent" && (
-              <div className="flex flex-col gap-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-semibold text-foreground text-xs">Disagreements ({disagreements.length})</h3>
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
-                    {Array.isArray(detail.critique.runs) && <span>{detail.critique.runs.length} critic runs</span>}
-                    {typeof detail.critique.looks === "number" && <span>{detail.critique.looks} looks</span>}
-                    {Array.isArray(detail.critique.steps) && detail.critique.steps.length > 0 && (
-                      <span>{detail.critique.steps.length} critic-proposed steps</span>
-                    )}
-                  </div>
-                </div>
-
+              <div className="flex flex-col gap-2">
                 {disagreements.length === 0 ? (
-                  <Empty className="border">
-                    <EmptyHeader>
-                      <EmptyTitle>No disagreements recorded</EmptyTitle>
-                      <EmptyDescription>
-                        The independent critic did not record any reproduced disagreements with the assistant’s work.
-                      </EmptyDescription>
-                    </EmptyHeader>
-                  </Empty>
+                  <div className="flex items-center gap-2 border-l-2 border-emerald-500/60 py-1.5 pl-3 text-muted-foreground text-xs">
+                    <Handshake className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                    <span>Critic and Data agent are in agreement — no reproduced disagreements recorded.</span>
+                  </div>
                 ) : (
-                  <div className="flex flex-col gap-3">
+                  <div className="divide-y border-b">
                     {disagreements.map((item, idx) => (
                       <DisagreementCard
                         key={`${item.kind}-${idx}-${item.text.slice(0, 24)}`}
@@ -573,7 +591,7 @@ export function CritiquePanel({
             )}
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }

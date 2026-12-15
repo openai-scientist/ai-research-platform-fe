@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { matchWorkspaceDatasetVersion } from "@/hooks/use-data-studio";
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 import { ApiError } from "@/types/api";
@@ -18,7 +19,11 @@ import { WorkspaceTimeline } from "./workspace-timeline";
 
 /** Renders a component under a fresh QueryClient (the timeline reads project members for user avatars). */
 function withQueryClient<P extends object>(type: ComponentType<P>, props: P) {
-  return createElement(QueryClientProvider, { client: new QueryClient() }, createElement(type, props));
+  return createElement(
+    QueryClientProvider,
+    { client: new QueryClient() },
+    createElement(TooltipProvider, null, createElement(type, props)),
+  );
 }
 
 describe("describeStudioError", () => {
@@ -196,6 +201,31 @@ describe("matchWorkspaceDatasetVersion", () => {
   });
 });
 
+function renderComposer(composer: ReturnType<typeof createElement>) {
+  return renderToStaticMarkup(
+    withQueryClient(WorkspaceTimeline, {
+      projectId: "p1",
+      studioPhase: "ready",
+      items: [],
+      streaming: null,
+      turnStatus: "idle",
+      activeActor: null,
+      streamStatus: "live",
+      selection: null,
+      canWrite: true,
+      busyAgentAction: false,
+      submittingCallId: null,
+      allPhasesDone: false,
+      hasAgentActivity: false,
+      onStartAgent: () => undefined,
+      onSelectPhaseCard: () => undefined,
+      onAnswerAsk: () => undefined,
+      onDecideApproval: () => undefined,
+      composer,
+    }),
+  );
+}
+
 describe("Data studio UI rendering", () => {
   it("renders WorkspaceTimeline with Start the data agent CTA and link to Project Explore", () => {
     const startHtml = renderToStaticMarkup(
@@ -228,7 +258,7 @@ describe("Data studio UI rendering", () => {
   });
 
   it("renders agent-only StudioComposer without Explore target switch", () => {
-    const blockedHtml = renderToStaticMarkup(
+    const blockedHtml = renderComposer(
       createElement(StudioComposer, {
         context: "Dataset",
         canWrite: true,
@@ -252,7 +282,7 @@ describe("Data studio UI rendering", () => {
         projectId: "p1",
       },
     );
-    const errorHtml = renderToStaticMarkup(
+    const errorHtml = renderComposer(
       createElement(StudioComposer, {
         context: "Dataset",
         canWrite: true,
@@ -340,6 +370,7 @@ describe("Data studio UI rendering", () => {
         userId: "u1",
         studioPhase: "ready",
         items: [jobItem],
+        setupChat: true,
         streaming: null,
         turnStatus: "idle",
         activeActor: null,

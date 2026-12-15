@@ -4,16 +4,17 @@ import { Badge } from "@/components/ui/badge";
 
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
+import { dswTone } from "./studio-tone";
 import { STATUS_LABEL, type WorkspaceStatus } from "./workspace-model";
 
-const TONE: Record<WorkspaceStatus, (typeof STATUS_TONE)[keyof typeof STATUS_TONE]> = {
-  needs_you: STATUS_TONE.waiting,
-  running: STATUS_TONE.running,
-  ready: STATUS_TONE.completed,
+const TONE = {
+  needs_you: { dot: STATUS_TONE.waiting.dot, className: dswTone.attention },
+  running: { dot: STATUS_TONE.running.dot, className: dswTone.analysis },
+  ready: { dot: STATUS_TONE.completed.dot, className: dswTone.complete },
   setup: STATUS_TONE.paused,
-};
+} satisfies Record<WorkspaceStatus, { dot: string; className: string }>;
 
-/** A workspace's state in words and colour; the colour tones come from `STATUS_TONE`. */
+/** Keep status dots aligned with Run Studio. */
 export function WorkspaceStatusBadge({ status, className }: { status: WorkspaceStatus; className?: string }) {
   const tone = TONE[status];
   return (

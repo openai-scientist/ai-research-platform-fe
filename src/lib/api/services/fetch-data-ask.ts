@@ -194,15 +194,26 @@ export const fetchDataAsk = {
     );
     return response.data;
   },
-  runChecks: async (projectId: string, workspaceId: string, body: ChecksRequest): Promise<ApiResult<DataJob>> => {
-    const response = await apiService.post<ApiResult<DataJob>>(`${dataPath(projectId, workspaceId)}/checks`, {
-      dataset_version_id: body.dataset_version_id,
-      outcome: body.outcome,
-    });
+  runChecks: async (
+    projectId: string,
+    workspaceId: string,
+    body: ChecksRequest,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<DataJob>> => {
+    const response = await apiService.post<ApiResult<DataJob>>(
+      `${dataPath(projectId, workspaceId)}/checks`,
+      {
+        dataset_version_id: body.dataset_version_id,
+        outcome: body.outcome,
+      },
+      { timeout: 120_000, signal },
+    );
     return response.data;
   },
   seal: async (projectId: string, workspaceId: string, body: SealRequest): Promise<ApiResult<DataJob>> => {
-    const response = await apiService.post<ApiResult<DataJob>>(`${dataPath(projectId, workspaceId)}/seal`, body);
+    const response = await apiService.post<ApiResult<DataJob>>(`${dataPath(projectId, workspaceId)}/seal`, body, {
+      timeout: 120_000,
+    });
     return response.data;
   },
   getJob: async (

@@ -181,3 +181,45 @@ export const useSetupNotes = (projectId: string) =>
 export function saveSetupNote(projectId: string, workspaceId: string, note: SetupNote) {
   write(notesKey(projectId), { ...read(notesKey(projectId), EMPTY_NOTES), [workspaceId]: note });
 }
+
+type SealCounts = { exploration: number; confirmation: number };
+const countsKey = (project: string, workspace: string, version: string) =>
+  ["dsw-seal-counts", project, workspace, version].join(":");
+
+function validCounts(counts: SealCounts | null): counts is SealCounts {
+  return Boolean(counts && [counts.exploration, counts.confirmation].every((n) => Number.isSafeInteger(n) && n >= 0));
+}
+
+export function readSealCounts(seal: unknown): SealCounts | null {
+  if (
+    !seal ||
+    typeof seal !== "object" ||
+    !("confirmation_rows" in seal) ||
+    !("exploration_rows" in seal) ||
+    typeof seal.exploration_rows !== "number" ||
+    typeof seal.confirmation_rows !== "number"
+  )
+    return null;
+  const counts = { exploration: seal.exploration_rows, confirmation: seal.confirmation_rows };
+  if (!validCounts(counts)) return null;
+  if ("rows" in seal && seal.rows !== counts.exploration + counts.confirmation) return null;
+  return counts;
+}
+
+// Only retain aggregate counts from the completed job, never the seed or row digests.
+export function rememberSeal(
+  project: string,
+  workspace: string,
+  platformVersion: string | null | undefined,
+  result: unknown,
+) {
+  // The job's dataset_version is a core ID. Workspace lookups use the platform version passed to checks.
+  if (!platformVersion || !result || typeof result !== "object" || !("seal" in result)) return;
+  const counts = readSealCounts(result.seal);
+  if (counts) write(countsKey(project, workspace, platformVersion), counts);
+}
+
+export function useSealCounts(project: string, workspace: string, version?: string | null) {
+  const counts = useStored<SealCounts | null>(countsKey(project, workspace, version ?? ""), null);
+  return version && validCounts(counts) ? counts : null;
+}

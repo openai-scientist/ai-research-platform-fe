@@ -22,6 +22,7 @@ import {
 import { CreateWorkspaceDialog } from "./create-workspace-dialog";
 import { useDataWorkspaces } from "./data-studio/use-data-workspaces";
 import { WorkspacesGalleryView } from "./data-studio/workspaces-gallery";
+import { QuestionWorkspacesGallery } from "./question-studio/question-workspaces-gallery";
 import { useCanWrite } from "./use-can-write";
 import { workspaceUrl } from "./workspace-links";
 
@@ -95,9 +96,31 @@ function OtherModule({ project, kind }: { project: ProjectItem; kind: WorkspaceK
   );
 }
 
-/** The project's module page: the Data gallery, or the plain list of another module's workspaces. */
+function QuestionGallery({ project }: { project: ProjectItem }) {
+  const canWrite = useCanWrite(project);
+  const query = useWorkspacesQuery(project.id);
+  const [creating, setCreating] = useState(false);
+  const items: ProjectWorkspace[] = (query.data ?? []).filter((item) => item.kind === "question");
+  return (
+    <>
+      <QuestionWorkspacesGallery
+        projectId={project.id}
+        workspaces={items}
+        loading={query.isPending}
+        canWrite={canWrite}
+        onCreate={() => setCreating(true)}
+      />
+      {canWrite && (
+        <CreateWorkspaceDialog projectId={project.id} kind="question" open={creating} onOpenChange={setCreating} />
+      )}
+    </>
+  );
+}
+
+/** The project's module page: the Data or Question gallery, or the plain list of another module's workspaces. */
 export function WorkspacesPage({ project }: { project: ProjectItem }) {
   const module = useSearchParams().get("module");
+  if (module === "question") return <QuestionGallery project={project} />;
   if (module && isWorkspaceKind(module) && module !== "data") return <OtherModule project={project} kind={module} />;
   return <DataGallery project={project} />;
 }

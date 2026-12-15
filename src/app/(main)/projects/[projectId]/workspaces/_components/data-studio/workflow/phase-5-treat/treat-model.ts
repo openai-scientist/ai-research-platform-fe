@@ -1,12 +1,14 @@
 import type { CleanVersionItem, StepItem, StepPreviewResult, StepState } from "@/lib/api/services/dsw";
 import { ApiError } from "@/types/api";
 
+import { dswTone } from "../../studio-tone";
+
 export type Tone = "done" | "working" | "needs_you" | "error" | "muted";
 
 export const TONE_CLASS: Record<Tone, string> = {
-  done: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
-  working: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
-  needs_you: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+  done: dswTone.complete,
+  working: dswTone.analysis,
+  needs_you: dswTone.attention,
   error: "bg-destructive/10 text-destructive",
   muted: "bg-muted text-muted-foreground",
 };

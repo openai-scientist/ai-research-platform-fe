@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 
+import { dswTone } from "./studio-tone";
 import { decideHandoff } from "./workspace-adapter";
 
 /** Approve or reject a handoff to the next module. The decision is kept in the adapter until the API has approvals. */
@@ -49,7 +50,7 @@ export function HandoffApprovalDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{detail}</DialogDescription>
         </DialogHeader>
-        <p className="text-muted-foreground text-sm">
+        <p className={`rounded-lg border p-3 text-sm ${dswTone.attention}`}>
           Approving makes the published version available to the Question module. Rejecting keeps it in this workspace.
         </p>
         <Textarea

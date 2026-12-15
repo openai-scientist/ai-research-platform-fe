@@ -63,7 +63,7 @@ export function PhaseChipPopover({
             ))}
           </span>
           <span className="font-mono text-muted-foreground">
-            {doneCount}/{totalCount}
+            {doneCount}/{totalCount} done
           </span>
           <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
         </Button>

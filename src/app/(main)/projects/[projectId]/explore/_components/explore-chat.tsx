@@ -35,6 +35,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { ExploreReportProgressItem, ExploreStep } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope, PaperCitation, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
+import { ChatCopyButton, ChatProgressToggle, UserQuestionBubble } from "../../_components/chat-primitives";
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import { planChart } from "./ask-chart-spec";
@@ -94,25 +95,6 @@ export interface ExploreStoppedTurn {
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 const MINI_TABLE_ROWS = 3;
 const MINI_TABLE_COLS = 4;
-
-/** User question bubble aligned to the right without chat avatars. */
-function UserQuestionBubble({ question, parentNumber }: { question: string; parentNumber?: string | null }) {
-  return (
-    <div className="flex justify-end">
-      <div className="flex max-w-[85%] flex-col items-end gap-1">
-        {parentNumber && (
-          <span className="inline-flex items-center gap-1 px-1 text-[11px] text-muted-foreground">
-            <CornerDownRight className="size-3" aria-hidden="true" />
-            <span>Follow-up to {parentNumber}</span>
-          </span>
-        )}
-        <div className="wrap-break-word rounded-2xl rounded-br-md bg-muted px-4 py-3 text-foreground text-sm leading-relaxed">
-          {question}
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /**
  * Compact `"Worked 0:22"` / step line above an answer:
@@ -200,9 +182,8 @@ function StepWorkSummary({
           </button>
         )}
         {hasProgress && (
-          <button
-            type="button"
-            aria-expanded={progressOpen}
+          <ChatProgressToggle
+            expanded={progressOpen}
             onClick={() => setProgressOpen((prev) => !prev)}
             className={cn(
               "inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground text-xs transition-colors hover:bg-muted/60 hover:text-foreground",
@@ -217,7 +198,7 @@ function StepWorkSummary({
               className={cn("size-3 shrink-0 transition-transform", progressOpen && "rotate-90")}
               aria-hidden="true"
             />
-          </button>
+          </ChatProgressToggle>
         )}
         {timeTag}
       </div>
@@ -395,38 +376,12 @@ function AnswerActions({
   onOpen: () => void;
   onReaskWithPapers?: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1500);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
-  const handleCopy = () => {
-    const parts = [item.title, item.takeaway].filter((value): value is string => Boolean(value?.trim()));
-    const text = parts.join("\n\n") || item.step.question;
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text).then(() => setCopied(true));
-    }
-  };
+  const parts = [item.title, item.takeaway].filter((value): value is string => Boolean(value?.trim()));
+  const copyText = parts.join("\n\n") || item.step.question;
 
   return (
     <div className="flex flex-wrap items-center gap-1 pt-0.5">
-      <Button
-        type="button"
-        variant="ghost"
-        size="xs"
-        onClick={handleCopy}
-        className="h-7 gap-1 px-2 text-foreground/75 text-xs hover:bg-secondary hover:text-foreground dark:text-muted-foreground dark:hover:bg-muted/60 dark:hover:text-foreground"
-      >
-        {copied ? (
-          <Check data-icon="inline-start" className="text-emerald-600 dark:text-emerald-400" />
-        ) : (
-          <Copy data-icon="inline-start" />
-        )}
-        <span>{copied ? "Copied" : "Copy"}</span>
-      </Button>
+      <ChatCopyButton text={copyText} />
 
       {canAsk && (
         <Button

@@ -47,6 +47,22 @@ export interface TurnStartedItem {
   turn_id: string;
 }
 
+export interface TutorScreenPayload {
+  stage: string;
+  stage_label?: string;
+  step?: string | null;
+  tab?: string | null;
+  in_view?: string[];
+  shown?: string[];
+  waiting?: string[];
+  editable?: boolean;
+}
+
+export interface TutorAskResponse {
+  turn_id: string;
+  session_id: string;
+}
+
 export interface MessageQueuedItem {
   turn_id: string;
   queued: boolean;
@@ -359,6 +375,22 @@ export const dswAgentChat = {
     );
     return response.data;
   },
+
+  /**
+   * Ask the workspace's independent read-only Tutor (`POST .../workspaces/{wid}/ask`).
+   * Runs in its own `role="tutor"` session beside the working Data agent — never steers or blocks the Run.
+   */
+  askTutor: async (
+    projectId: string,
+    workspaceId: string,
+    body: { text: string; screen?: TutorScreenPayload | null },
+  ): Promise<ApiResult<TutorAskResponse>> => {
+    const response = await apiService.post<ApiResult<TutorAskResponse>>(
+      `${workspacePath(projectId, workspaceId)}/ask`,
+      body,
+    );
+    return response.data;
+  },
 };
 
 export type WorkspaceStreamStatus = "connecting" | "live" | "reconnecting" | "closed";
@@ -397,12 +429,35 @@ export function subscribeWorkspaceEvents(
   let liveTimer: ReturnType<typeof setTimeout> | undefined;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const stop = () => {
-    disposed = true;
+  const closeCurrent = () => {
     clearTimeout(liveTimer);
     clearTimeout(reconnectTimer);
     source?.close();
     source = null;
+  };
+
+  const handleVisibility = () => {
+    if (disposed) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      closeCurrent();
+    } else if (!source) {
+      connect();
+    }
+  };
+
+  const handlePageHide = () => {
+    closeCurrent();
+  };
+
+  const stop = () => {
+    disposed = true;
+    closeCurrent();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibility);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pagehide", handlePageHide);
+    }
     handlers.onStatusChange?.("closed");
   };
 
@@ -499,6 +554,15 @@ export function subscribeWorkspaceEvents(
     };
   };
 
-  connect();
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", handleVisibility);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", handlePageHide);
+  }
+
+  if (typeof document === "undefined" || document.visibilityState !== "hidden") {
+    connect();
+  }
   return stop;
 }

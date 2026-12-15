@@ -1,12 +1,14 @@
 "use client";
 
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useState } from "react";
 
-import { NewRunForm } from "./new-run-form";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+
+import { NewRunForm, RunWizardStepper } from "./new-run-form";
 import type { useWorkspaceDataset } from "./use-workspace-dataset";
 import type { WorkspaceSummary } from "./workspace-model";
 
-/** New run, from the right: input version, goal, review mode, inherited configuration and the plan. */
+/** 3-step New Run dialog aligned with CreateWorkspaceDialog & StartRunDialog. */
 export function NewRunSheet({
   projectId,
   summary,
@@ -24,27 +26,49 @@ export function NewRunSheet({
   onOpenChange: (open: boolean) => void;
   initialGoal?: string;
 }) {
+  const [step, setStep] = useState(0);
+  const [dir, setDir] = useState(1);
   const next = String(summary.runs.length + 1).padStart(3, "0");
+
+  const move = (to: number) => {
+    setDir(to > step ? 1 : -1);
+    setStep(to);
+  };
+
+  const handleOpenChange = (isOpen: boolean) => {
+    if (!isOpen) {
+      setStep(0);
+      setDir(1);
+    }
+    onOpenChange(isOpen);
+  };
+
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full gap-0 data-[side=right]:sm:max-w-xl">
-        <SheetHeader className="border-b">
-          <SheetTitle>New run</SheetTitle>
-          <SheetDescription>
-            {summary.name} / Run #{next}
-          </SheetDescription>
-        </SheetHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          <NewRunForm
-            projectId={projectId}
-            summary={summary}
-            dataset={dataset}
-            canWrite={canWrite}
-            initialGoal={initialGoal}
-            onDone={() => onOpenChange(false)}
-          />
-        </div>
-      </SheetContent>
-    </Sheet>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="flex max-h-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        <DialogHeader className="gap-1 px-5.5 pt-5">
+          <DialogTitle className="text-base">New run</DialogTitle>
+          <DialogDescription>
+            {summary.name} · Run #{next}
+          </DialogDescription>
+          <div className="mt-4">
+            <RunWizardStepper step={step} onMove={move} />
+          </div>
+        </DialogHeader>
+        <NewRunForm
+          projectId={projectId}
+          summary={summary}
+          dataset={dataset}
+          canWrite={canWrite}
+          initialGoal={initialGoal}
+          inDialog
+          step={step}
+          dir={dir}
+          onMove={move}
+          onCancel={() => handleOpenChange(false)}
+          onDone={() => handleOpenChange(false)}
+        />
+      </DialogContent>
+    </Dialog>
   );
 }

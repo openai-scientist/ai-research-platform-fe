@@ -1,15 +1,3 @@
-/**
- * MOCK. Everything in this file stands in for backend endpoints that do not exist yet. Names, types and missing
- * shares come from the real schema and dictionary; the rest is derived here, deterministically, so a column always
- * looks the same. None of it reads row values.
- *
- * Gaps: per-column distinct counts and distributions, outcome balance per split strategy, leakage checks, and
- * Steward's notes about the dataset.
- */
-import type { SealMethod } from "@/lib/api/services/fetch-data-ask";
-
-import { formatCount } from "./workspace-model";
-
 function hash(text: string) {
   let h = 2166136261;
   for (const char of text) h = Math.imul(h ^ char.charCodeAt(0), 16777619);
@@ -88,200 +76,149 @@ export const postOutcomeColumns = (columns: readonly ColumnLike[], outcome: stri
 
 // ---- Split strategies --------------------------------------------------------------------------------------------
 
+export type Strategy = "random" | "stratified" | "group" | "time";
+export interface StrategyOption {
+  strategy: Strategy;
+  label: string;
+  /** One line on what the strategy means. */
+  meaning: string;
+  /** The one check that differs for this dataset, or null. */
+  check: { state: "ok" | "risk"; text: string } | null;
+  /** Why the option cannot apply, or null. */
+  disabled: string | null;
+  /** Which column the option asks for. */
+  needs: "key" | "date" | null;
+  /** Columns the person can pick for that. */
+  columns: string[];
+}
+export interface SplitPlan {
+  options: StrategyOption[];
+  recommended: { strategy: Strategy; column: string; text: string };
+}
+
+/** The split strategies for this dataset, what differs between them, and Steward's recommendation. Placeholder checks. */
+export function planSplit(columns: readonly ColumnLike[], outcome: string, rows: number | null): SplitPlan {
+  const ids = idColumns(columns);
+  const times = timeColumns(columns);
+  const repeats = ids.length ? Math.max(1, Math.round((rows ?? 1000) * (0.1 + rand(ids[0])() * 0.2))) : 0;
+  const idName = ids[0]?.replace(/_id$/, "") ?? "unit";
+  const options: StrategyOption[] = [
+    {
+      strategy: "random",
+      label: "Random",
+      meaning: "Holds back a random share of rows.",
+      check: ids.length ? { state: "risk", text: `The same ${idName} can land on both sides.` } : null,
+      disabled: null,
+      needs: null,
+      columns: [],
+    },
+    {
+      strategy: "stratified",
+      label: "Stratified on the outcome",
+      meaning: "Random, but both sides keep the same outcome share.",
+      check: ids.length ? { state: "risk", text: `The same ${idName} can land on both sides.` } : null,
+      disabled: outcome ? null : "Choose an outcome first.",
+      needs: null,
+      columns: [],
+    },
+    {
+      strategy: "group",
+      label: "Grouped by a key",
+      meaning: "Keeps every unit on one side of the split.",
+      check: { state: "ok", text: `Every ${idName} stays on one side.` },
+      disabled: ids.length ? null : "No ID-like column found.",
+      needs: "key",
+      columns: ids.length ? ids : columns.map((c) => c.name),
+    },
+    {
+      strategy: "time",
+      label: "By time",
+      meaning: "Holds back the latest rows, as a real forecast would.",
+      check: { state: "ok", text: "Nothing from the future leaks into the working side." },
+      disabled: times.length ? null : "No date column found.",
+      needs: "date",
+      columns: times,
+    },
+  ];
+  let recommended: SplitPlan["recommended"];
+  if (ids.length) {
+    recommended = {
+      strategy: "group",
+      column: ids[0],
+      text: `Steward recommends grouping by ${ids[0]}: ${repeats.toLocaleString("en-US")} ${idName}s appear in more than one row.`,
+    };
+  } else if (times.length) {
+    recommended = {
+      strategy: "time",
+      column: times[0],
+      text: `Steward recommends splitting by ${times[0]}, so the sealed rows are the latest.`,
+    };
+  } else if (outcome) {
+    recommended = {
+      strategy: "stratified",
+      column: "",
+      text: "Steward recommends a stratified split so both sides keep the outcome share.",
+    };
+  } else {
+    recommended = {
+      strategy: "random",
+      column: "",
+      text: "Steward recommends a random split: no key or date column was found.",
+    };
+  }
+  return { options, recommended };
+}
+
+/** Outcome share on each side for a strategy (placeholder). */
+export function outcomeBalance(strategy: Strategy, outcome: string) {
+  const base = 0.08 + rand(outcome || "y")() * 0.12;
+  const drift = { random: [0, -0.006], stratified: [0, 0.0], group: [0.004, -0.012], time: [-0.006, 0.021] }[strategy];
+  return { working: base + drift[0], sealed: base + drift[1] };
+}
+
+/** Checks that matter for the chosen split: failures and what differs. Placeholder. */
+export function splitChecks(option: StrategyOption, columns: readonly ColumnLike[]): LeakageCheck[] {
+  const checks: LeakageCheck[] = [];
+  if (option.check)
+    checks.push({ label: "Same unit on both sides", state: option.check.state, detail: option.check.text });
+  if (rand(columns.map((c) => c.name).join())() > 0.6) {
+    checks.push({ label: "Duplicate rows", state: "risk", detail: "Some rows repeat and could land on both sides." });
+  }
+  return checks;
+}
+
 export interface LeakageCheck {
   label: string;
-  /** "ok" passes, "risk" needs attention. */
   state: "ok" | "risk";
   detail: string;
 }
-export interface SplitOption {
-  method: SealMethod;
+
+/** A column the person should answer a question about before it is read. */
+export interface Ambiguity {
   column: string;
-  title: string;
-  /** Share of the positive outcome on each side (placeholder), 0 to 1. */
-  working: number;
-  sealed: number;
-  /** "412 patients" or "Jan 2023 – Mar 2023". */
-  coverage: string;
-  checks: LeakageCheck[];
-  recommended: boolean;
+  question: string;
+  choices: { value: string; label: string }[];
 }
-
-/** Compares up to three split strategies for the dataset. Placeholder balance and leakage checks. */
-export function compareSplits(columns: readonly ColumnLike[], outcome: string, rows: number | null, holdout: number) {
-  const ids = idColumns(columns);
-  const times = timeColumns(columns);
-  const late = postOutcomeColumns(columns, outcome);
-  const base = 0.08 + rand(outcome || "y")() * 0.12;
-  const sealedRows = rows ? Math.round(rows * holdout) : null;
-  const dupRisk = rand((outcome || "y") + "dup")() > 0.6;
-  const leakCols: LeakageCheck = late.length
-    ? {
-        label: "Known only after the outcome",
-        state: "risk",
-        detail: `${late.join(", ")} look known only after the call. Lock them.`,
-      }
-    : {
-        label: "Known only after the outcome",
-        state: "ok",
-        detail: "No column looks like a consequence of the outcome.",
-      };
-  const dup: LeakageCheck = dupRisk
-    ? { label: "Duplicate rows", state: "risk", detail: "Some rows repeat and could land on both sides." }
-    : { label: "Duplicate rows", state: "ok", detail: "No duplicate rows found." };
-  const options: SplitOption[] = [];
-  options.push({
-    method: "random",
-    column: "",
-    title: "Random, stratified",
-    working: base,
-    sealed: base + (rand("r")() - 0.5) * 0.01,
-    coverage: sealedRows === null ? "All rows" : `${formatCount(sealedRows)} rows sealed`,
-    checks: [
-      ids.length
-        ? {
-            label: "Same ID on both sides",
-            state: "risk",
-            detail: `${ids[0]} repeats, so the same unit can sit on both sides.`,
-          }
-        : { label: "Same ID on both sides", state: "ok", detail: "No ID-like column found." },
-      dup,
-      leakCols,
-    ],
-    recommended: false,
-  });
-  if (ids.length) {
-    options.push({
-      method: "by_group",
-      column: ids[0],
-      title: `By group (${ids[0]})`,
-      working: base + 0.004,
-      sealed: base - 0.012,
-      coverage: `${formatCount(Math.round((rows ?? 1000) * 0.4 * holdout || 1))} ${ids[0].replace(/_id$/, "")} groups sealed`,
-      checks: [
-        { label: "Same ID on both sides", state: "ok", detail: `Every ${ids[0]} stays on one side.` },
-        dup,
-        leakCols,
+export function ambiguities(columns: readonly ColumnLike[]): Ambiguity[] {
+  return columns
+    .filter((c) => (c.type === "integer" || c.type === "number") && AMBIGUOUS_CODE.test(c.name))
+    .map((c) => ({
+      column: c.name,
+      question: `${c.name} contains 999. Does it mean "not applicable"?`,
+      choices: [
+        { value: "na", label: "Yes, not applicable" },
+        { value: "value", label: "No, a real value" },
       ],
-      recommended: false,
-    });
-  }
-  if (times.length) {
-    options.push({
-      method: "by_time",
-      column: times[0],
-      title: `By time (${times[0]})`,
-      working: base - 0.006,
-      sealed: base + 0.021,
-      coverage: `Latest ${Math.round(holdout * 100)}% of ${times[0]}`,
-      checks: [
-        ids.length
-          ? { label: "Same ID on both sides", state: "risk", detail: `${ids[0]} can appear before and after the cut.` }
-          : { label: "Same ID on both sides", state: "ok", detail: "No ID-like column found." },
-        dup,
-        leakCols,
-      ],
-      recommended: false,
-    });
-  }
-  const pick =
-    options.find((o) => o.method === "by_group") ?? options.find((o) => o.method === "by_time") ?? options[0];
-  pick.recommended = true;
-  return options;
+    }));
 }
 
-// ---- Steward notes -----------------------------------------------------------------------------------------------
-
-export type SetupStep = 0 | 1 | 2;
-export interface StewardNoteInput {
-  step: SetupStep;
-  columns: readonly ColumnLike[];
-  outcome: string;
-  rows: number | null;
-  sealedBy: string | null;
-  datasetName: string | null;
-}
-export interface StewardNote {
-  id: string;
-  text: string;
-  /** What "Apply" does, or null when the note is advice only. */
-  apply: { kind: "outcome" | "split" | "lock" | "stratify"; value: string; column?: string } | null;
-}
-
-/** Steward's notes for the current step. Derived from column names and types, not from the agent. */
-export function stewardNotes(input: StewardNoteInput): StewardNote[] {
-  const notes: StewardNote[] = [];
-  const { columns, outcome } = input;
-  if (input.step === 0) {
-    if (input.sealedBy) {
-      notes.push({
-        id: "inherit",
-        text: `${input.datasetName ?? "This dataset"} is already sealed by ${input.sealedBy}. You will inherit that seal, so no new holdout is made.`,
-        apply: null,
-      });
-    } else if (input.datasetName) {
-      notes.push({
-        id: "fresh",
-        text: `${input.datasetName} has no seal yet. You will decide the holdout at the Seal step.`,
-        apply: null,
-      });
-    } else {
-      notes.push({
-        id: "pick",
-        text: "Pick the dataset your goal needs. Only versions of one dataset are used by a workspace.",
-        apply: null,
-      });
-    }
-    return notes;
-  }
-  const cands = outcomeCandidates(columns);
-  if (input.step === 1) {
-    for (const c of columns
-      .filter((col) => AMBIGUOUS_CODE.test(col.name) && (col.type === "integer" || col.type === "number"))
-      .slice(0, 2)) {
-      notes.push({
-        id: `code-${c.name}`,
-        text: `${c.name} may use 999 as "not applicable". Confirm it before it is read as a number.`,
-        apply: null,
-      });
-    }
-    if (cands.length)
-      notes.push({
-        id: "outcome",
-        text: `${cands[0]} looks like the outcome. Set it at the Seal step.`,
-        apply: { kind: "outcome", value: cands[0] },
-      });
-    return notes;
-  }
-  const ids = idColumns(columns);
-  const late = postOutcomeColumns(columns, outcome);
-  if (!outcome && cands.length)
-    notes.push({
-      id: "outcome",
-      text: `${cands[0]} looks like the outcome.`,
-      apply: { kind: "outcome", value: cands[0] },
-    });
-  if (ids.length)
-    notes.push({
-      id: "group",
-      text: `${ids[0]} repeats, so split by group to keep each unit on one side.`,
-      apply: { kind: "split", value: "by_group", column: ids[0] },
-    });
-  for (const name of late.slice(0, 2))
-    notes.push({
-      id: `lock-${name}`,
-      text: `${name} looks known only after the outcome. Lock it so no run uses it as a predictor.`,
-      apply: { kind: "lock", value: `${name}: not a predictor` },
-    });
-  if (outcome) {
-    const rate = Math.round((0.08 + rand(outcome)() * 0.12) * 100);
-    notes.push({
-      id: "stratify",
-      text: `The outcome is imbalanced (${rate}% positive). Stratify the split so both sides keep that share.`,
-      apply: { kind: "stratify", value: "random" },
-    });
-  }
-  return notes;
+/** Locks Steward recommends: columns that look known only after the outcome. */
+export function recommendedLocks(columns: readonly ColumnLike[], outcome: string) {
+  return postOutcomeColumns(columns, outcome).map((name) => ({
+    column: name,
+    rule: `${name}: not a predictor`,
+    reason: `${name} looks known only after the call, so a run that predicts the outcome would cheat.`,
+  }));
 }
 
 export const QUICK_PROMPTS = [
@@ -289,3 +226,11 @@ export const QUICK_PROMPTS = [
   "Compare split strategies",
   "What will runs inherit?",
 ] as const;
+export const MOCK_CAPTION =
+  "Estimates, recommendations and checks are placeholders until the backend profiles the data.";
+
+/** One line on why a column could be the outcome (placeholder share). */
+export function outcomeHint(name: string) {
+  const share = 8 + rand(name)() * 12;
+  return `${name} · binary, ${share.toFixed(1)}% yes`;
+}

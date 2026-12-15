@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Progress } from "@/components/ui/progress";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -48,6 +48,7 @@ import { datasetNameFor } from "../../../_components/dataset-upload";
 import { describeStudioError, type StudioErrorAction, type StudioInlineError } from "./data-studio-errors";
 import { StudioErrorAlert } from "./studio-error-alert";
 import { formatColumnTypeMark } from "./studio-model";
+import { dswTone } from "./studio-tone";
 
 export type AddDataTab = "library" | "upload" | "connection";
 
@@ -59,6 +60,7 @@ export interface LoadWorkspaceSelection {
   outcome: string | null;
   rowCount: number | null;
   columnCount: number | null;
+  columnNames?: string[];
   sourceType: DatasetVersionItem["source_type"];
 }
 
@@ -76,8 +78,14 @@ function fileTag(filename: string | undefined): string {
 function versionMeta(version: DatasetVersionItem | null | undefined): string {
   if (!version) return "No versions yet";
   const parts = [`v${version.version_number}`];
-  if (typeof version.row_count === "number") parts.push(`${count.format(version.row_count)} rows`);
-  if (version.column_names.length > 0) parts.push(`${count.format(version.column_names.length)} columns`);
+  if (typeof version.row_count === "number") {
+    parts.push(`${count.format(version.row_count)} ${version.row_count === 1 ? "row" : "rows"}`);
+  }
+  if (version.column_names.length > 0) {
+    parts.push(
+      `${count.format(version.column_names.length)} ${version.column_names.length === 1 ? "column" : "columns"}`,
+    );
+  }
   return parts.join(" · ");
 }
 
@@ -100,6 +108,7 @@ export function AddDataDialog({
   open,
   onOpenChange,
   onLoad,
+  deferChecks = false,
 }: {
   project: ProjectItem;
   workspaceId: string;
@@ -109,6 +118,7 @@ export function AddDataDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onLoad: (selection: LoadWorkspaceSelection) => void;
+  deferChecks?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<AddDataTab>(initialTab);
@@ -341,10 +351,10 @@ export function AddDataDialog({
                       setUploadError(null);
                     }}
                     className={cn(
-                      "h-auto justify-start whitespace-normal flex h-8.5 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:w-full",
+                      "flex h-8.5 shrink-0 items-center justify-start gap-2 whitespace-nowrap rounded-md px-2.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:w-full",
                       active
-                        ? "bg-background font-semibold text-foreground shadow-2xs ring-1 ring-foreground/10"
-                        : "font-medium text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                        ? "bg-teal-500/12 font-medium text-teal-800 hover:bg-teal-500/15 dark:text-teal-200"
+                        : "font-normal text-muted-foreground hover:bg-muted/60 hover:text-foreground",
                     )}
                   >
                     <span className="flex-1">{item.label}</span>
@@ -383,7 +393,7 @@ export function AddDataDialog({
                           </div>
                         )}
                         {!datasetsQuery.isPending && datasets.length > 0 && (
-                          <div className="flex flex-col gap-2">
+                          <div className="divide-y border-y">
                             {datasets.map((dataset) => {
                               const missing = !dataset.latest_version || dataset.latest_version.storage === "local";
                               return (
@@ -393,9 +403,11 @@ export function AddDataDialog({
                                   key={dataset.id}
                                   type="button"
                                   onClick={() => setPickedDataset(dataset)}
-                                  className="h-auto justify-start whitespace-normal flex w-full items-center gap-3 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                                  className="flex h-auto w-full items-center justify-start gap-3 whitespace-normal rounded-none px-2 py-2.5 text-left transition-colors hover:bg-teal-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                                 >
-                                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted font-mono text-[10px] text-muted-foreground">
+                                  <span
+                                    className={`grid size-8 shrink-0 place-items-center rounded-lg border font-mono text-[10px] ${dswTone.data}`}
+                                  >
                                     {fileTag(dataset.latest_version?.original_filename)}
                                   </span>
                                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -498,7 +510,7 @@ export function AddDataDialog({
                         </p>
                         {!connectionAccess.configured && (
                           <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-dashed p-6 text-center">
-                            <Plug className="size-6 text-muted-foreground" />
+                            <Plug className={`size-6 ${dswTone.dataIcon}`} />
                             <b className="font-medium text-sm">Data connections are turned off</b>
                             <p className="max-w-xs text-muted-foreground text-xs">
                               This server is not set up to connect external data sources.
@@ -516,7 +528,7 @@ export function AddDataDialog({
                           connections.length === 0 &&
                           !showGoogle && (
                             <div className="flex flex-1 flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed p-6 text-center">
-                              <Plug className="size-6 text-muted-foreground" />
+                              <Plug className={`size-6 ${dswTone.dataIcon}`} />
                               <b className="font-medium text-sm">No data connections yet</b>
                               <p className="max-w-xs text-muted-foreground text-xs">
                                 Connect Google Sheets, BigQuery, PostgreSQL, or MySQL first, then import here.
@@ -545,7 +557,7 @@ export function AddDataDialog({
                                       setGoogleKind(pick.kind);
                                       google.startCreate(pick.kind, () => undefined);
                                     }}
-                                    className="h-auto justify-start whitespace-normal flex items-center gap-2.5 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60"
+                                    className="h-auto justify-start whitespace-normal flex items-center gap-2.5 rounded-xl border bg-card p-3 text-left transition-colors hover:border-teal-500/40 hover:bg-teal-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60"
                                   >
                                     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted [&_img]:size-5 [&_svg]:size-5">
                                       {google.pending && googleKind === pick.kind ? (
@@ -578,7 +590,7 @@ export function AddDataDialog({
                                     type="button"
                                     disabled={revoked}
                                     onClick={() => setChosenConnection(conn)}
-                                    className="h-auto justify-start whitespace-normal flex items-center gap-2.5 rounded-xl border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+                                    className="h-auto justify-start whitespace-normal flex items-center gap-2.5 rounded-xl border bg-card p-3 text-left transition-colors hover:border-teal-500/40 hover:bg-teal-500/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
                                   >
                                     <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted [&_img]:size-5 [&_svg]:size-5">
                                       <ConnectionLogo kind={conn.kind} />
@@ -618,9 +630,9 @@ export function AddDataDialog({
                       </Button>
                       <div className="flex min-w-0 flex-col">
                         <b className="truncate font-semibold text-foreground text-sm">{pickedDataset.name}</b>
-                        <span className="truncate text-muted-foreground text-xs">
+                        <span className="truncate text-muted-foreground text-xs tabular-nums">
                           {schema && selectedVersion
-                            ? `v${selectedVersion.version_number} · ${count.format(schema.rows)} rows · ${count.format(schema.column_count)} columns`
+                            ? `v${selectedVersion.version_number} · ${count.format(schema.rows)} ${schema.rows === 1 ? "row" : "rows"} · ${count.format(schema.column_count)} ${schema.column_count === 1 ? "column" : "columns"}`
                             : versionMeta(selectedVersion)}
                         </span>
                       </div>
@@ -630,7 +642,7 @@ export function AddDataDialog({
 
                     {!schemaError && (
                       <>
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <FieldGroup className="grid grid-cols-1 items-start gap-3.5 sm:grid-cols-2">
                           <Field>
                             <FieldLabel htmlFor="add-data-version">Version</FieldLabel>
                             <Select
@@ -654,9 +666,8 @@ export function AddDataDialog({
                           </Field>
 
                           <Field>
-                            <FieldLabel htmlFor="add-data-outcome">
-                              Outcome column{" "}
-                              <span className="font-normal text-muted-foreground">optional · needed only to seal</span>
+                            <FieldLabel htmlFor="add-data-outcome" className="whitespace-nowrap">
+                              Outcome column <span className="font-normal text-muted-foreground">(optional)</span>
                             </FieldLabel>
                             <Select
                               value={outcome || NO_OUTCOME}
@@ -677,32 +688,39 @@ export function AddDataDialog({
                                 </SelectGroup>
                               </SelectContent>
                             </Select>
+                            <FieldDescription className="text-[11px]">
+                              Needed only to predict and seal.
+                            </FieldDescription>
                           </Field>
-                        </div>
+                        </FieldGroup>
 
                         <div className="flex flex-col gap-1.5">
                           <p className="flex items-center justify-between text-xs">
                             <span className="font-medium text-foreground">Columns</span>
-                            <span className="text-muted-foreground">column info only, no rows</span>
+                            <span className="text-muted-foreground">Schema only, no rows</span>
                           </p>
                           {schemaLoading && (
-                            <div className="grid grid-cols-2 gap-2 rounded-xl border bg-muted/25 p-3 sm:grid-cols-3">
-                              <Skeleton className="h-4 w-full" />
+                            <div className="grid grid-cols-2 gap-2 border-y py-2.5">
                               <Skeleton className="h-4 w-full" />
                               <Skeleton className="h-4 w-full" />
                             </div>
                           )}
                           {!schemaLoading && (schema?.columns.length ?? 0) === 0 && (
-                            <div className="rounded-xl border border-dashed p-3 text-muted-foreground text-xs">
+                            <p className="border-y py-3 text-muted-foreground text-xs">
                               Column metadata will be profiled when checks run.
-                            </div>
+                            </p>
                           )}
                           {!schemaLoading && (schema?.columns.length ?? 0) > 0 && (
-                            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-xl border bg-muted/25 px-3 py-2.5 sm:grid-cols-3">
+                            <div
+                              className={cn(
+                                "grid max-h-48 gap-x-4 gap-y-1.5 overflow-y-auto border-y py-2.5",
+                                (schema?.columns.length ?? 0) === 1 ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2",
+                              )}
+                            >
                               {(schema?.columns ?? []).map((col) => (
                                 <span
                                   key={col.name}
-                                  className="flex min-w-0 items-center gap-1.5 text-xs"
+                                  className="flex min-w-0 items-center gap-2 text-xs"
                                   title={col.name}
                                 >
                                   <span className="w-6 shrink-0 font-mono text-[10px] text-muted-foreground">
@@ -722,7 +740,9 @@ export function AddDataDialog({
 
               {/* Footer */}
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t bg-muted/30 px-4.5 py-3">
-                <span className="text-muted-foreground text-xs">Checks run on their own after loading.</span>
+                <span className="text-muted-foreground text-xs">
+                  {deferChecks ? "Set your goal before checks run." : "Checks run on their own after loading."}
+                </span>
                 <div className="flex items-center gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
                     Cancel
@@ -743,6 +763,9 @@ export function AddDataDialog({
                         outcome: outcome || null,
                         rowCount: schema?.rows ?? selectedVersion.row_count ?? null,
                         columnCount: colsLength > 0 ? colsLength : null,
+                        columnNames: schema?.columns.length
+                          ? schema.columns.map((column) => column.name)
+                          : selectedVersion.column_names,
                         sourceType: selectedVersion.source_type,
                       });
                       onOpenChange(false);

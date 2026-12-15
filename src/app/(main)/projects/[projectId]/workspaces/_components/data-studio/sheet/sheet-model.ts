@@ -130,7 +130,7 @@ export function deriveSheetMode(phase: WorkflowPhaseKey, options: { checking?: b
     case "verify":
       return {
         mode: "verify",
-        eyebrowPrefix: "08 · VERIFY",
+        eyebrowPrefix: "08 · VALIDATE",
         headerBand: "verify_diff",
         columnClickAction: "inspect_column",
         showVersionToggle: true,

@@ -24,6 +24,7 @@ import {
   isAgentMode,
   type StudyRecordItem,
   subscribeWorkspaceEvents,
+  type TutorScreenPayload,
   type WorkspaceStreamStatus,
 } from "@/lib/api/services/dsw";
 import { ApiError } from "@/types/api";
@@ -81,6 +82,10 @@ type Action =
   | { type: "record"; record: StudyRecordItem }
   | { type: "delta"; delta: AgentDeltaEvent }
   | { type: "session_sync"; sessionId: string; mode: AgentMode; status?: string }
+  | { type: "tutor_sync"; sessionId: string; status?: string }
+  | { type: "tutor_starting" }
+  | { type: "tutor_started"; sessionId: string; turnId: string }
+  | { type: "tutor_failed" }
   | { type: "starting" }
   | { type: "mode_local"; mode: AgentMode }
   | { type: "reset" };
@@ -102,11 +107,52 @@ function reducer(state: TimelineState, action: Action): TimelineState {
         turnStatus,
       };
     }
+    case "tutor_sync": {
+      const turnStatus = action.status === "running" ? "working" : state.tutor.turnStatus;
+      return {
+        ...state,
+        tutor: {
+          ...state.tutor,
+          sessionId: action.sessionId,
+          turnStatus,
+        },
+      };
+    }
+    case "tutor_starting":
+      return {
+        ...state,
+        tutor: {
+          ...state.tutor,
+          turnStatus: "starting",
+          turnStartedAtMs: Date.now(),
+          liveSteps: [],
+        },
+      };
+    case "tutor_started":
+      return {
+        ...state,
+        tutor: {
+          ...state.tutor,
+          sessionId: action.sessionId,
+          activeTurnId: action.turnId,
+          turnStatus: "working",
+        },
+      };
+    case "tutor_failed":
+      return {
+        ...state,
+        tutor: {
+          ...state.tutor,
+          turnStatus: "idle",
+        },
+      };
     case "starting":
       return {
         ...state,
         turnStatus: "starting",
         activeActor: "agent",
+        turnStartedAtMs: Date.now(),
+        liveSteps: [],
       };
     case "mode_local":
       return { ...state, mode: action.mode };
@@ -125,7 +171,10 @@ export interface WorkspaceAgentController {
   error: StudioInlineError | null;
   clearError: () => void;
   startAgent: (prompt?: string) => Promise<void>;
-  sendText: (text: string) => Promise<void>;
+  sendText: (text: string, displayText?: string) => Promise<void>;
+  askTutor: (text: string, screen?: TutorScreenPayload | null) => Promise<void>;
+  tutorBusy: boolean;
+  userTextOverrides: ReadonlyMap<string, string>;
   answerAsk: (
     callId: string,
     payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
@@ -155,10 +204,13 @@ export function useWorkspaceAgent({
 }): WorkspaceAgentController {
   const queryClient = useQueryClient();
   const [timeline, dispatch] = useReducer(reducer, INITIAL_TIMELINE_STATE);
+  const overrideReservations = useRef(new Map<string, number>());
+  const [userTextOverrides, setUserTextOverrides] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [streamStatus, setStreamStatus] = useState<WorkspaceStreamStatus>("connecting");
   const [mode, setMode] = useState<AgentMode>("together");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [tutorBusy, setTutorBusy] = useState(false);
   const [submittingCallId, setSubmittingCallId] = useState<string | null>(null);
   const [error, setError] = useState<StudioInlineError | null>(null);
 
@@ -205,12 +257,18 @@ export function useWorkspaceAgent({
       .listSessions(projectId, workspaceId, controller.signal)
       .then((sessions) => {
         if (controller.signal.aborted || !sessions || sessions.length === 0) return;
+        const tutorSession = sessions.find((s) => s.role === "tutor");
+        if (tutorSession) {
+          dispatch({ type: "tutor_sync", sessionId: tutorSession.id, status: tutorSession.status });
+        }
+        const workingSessions = sessions.filter((s) => s.role !== "tutor" && s.role !== "critic");
+        if (workingSessions.length === 0) return;
         const preferred: AgentSessionItem =
-          sessions.find((s) => s.status === "waiting_approval") ??
-          sessions.find((s) => s.status === "running") ??
-          (stored ? sessions.find((s) => s.id === stored.id) : undefined) ??
-          sessions.find((s) => s.role === "assistant") ??
-          sessions[sessions.length - 1];
+          workingSessions.find((s) => s.status === "waiting_approval") ??
+          workingSessions.find((s) => s.status === "running") ??
+          (stored ? workingSessions.find((s) => s.id === stored.id) : undefined) ??
+          workingSessions.find((s) => s.role === "assistant") ??
+          workingSessions[workingSessions.length - 1];
         const nextMode: AgentMode = isAgentMode(preferred.mode) ? preferred.mode : "together";
         setSessionId(preferred.id);
         setMode(nextMode);
@@ -328,9 +386,15 @@ export function useWorkspaceAgent({
   );
 
   const sendText = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, displayText?: string) => {
       const text = rawText.trim();
       if (!text || !canWrite) return;
+      if (displayText !== undefined) {
+        const observed = timeline.items.filter((item) => item.kind === "user_message" && item.text === text).length;
+        const ordinal = Math.max(observed, overrideReservations.current.get(text) ?? 0);
+        overrideReservations.current.set(text, ordinal + 1);
+        setUserTextOverrides((current) => new Map(current).set(JSON.stringify([text, ordinal]), displayText));
+      }
       setBusyAction(true);
       setError(null);
       try {
@@ -355,7 +419,7 @@ export function useWorkspaceAgent({
         setBusyAction(false);
       }
     },
-    [canWrite, ensureSession, projectId, reportError, workspaceId],
+    [canWrite, ensureSession, projectId, reportError, workspaceId, timeline.items],
   );
 
   const resolveWaitingSession = useCallback(async (): Promise<string | null> => {
@@ -493,6 +557,43 @@ export function useWorkspaceAgent({
     }
   }, [canWrite, projectId, reportError, workspaceId]);
 
+  const askTutor = useCallback(
+    async (rawText: string, screen?: TutorScreenPayload | null) => {
+      const text = rawText.trim();
+      if (!text || !canWrite) return;
+      setTutorBusy(true);
+      setError(null);
+      dispatch({ type: "tutor_starting" });
+      try {
+        const res = await dswAgentChat.askTutor(projectId, workspaceId, {
+          text,
+          ...(screen ? { screen } : {}),
+        });
+        dispatch({
+          type: "tutor_started",
+          sessionId: res.data.session_id,
+          turnId: res.data.turn_id,
+        });
+      } catch (err) {
+        dispatch({ type: "tutor_failed" });
+        if (err instanceof ApiError && (err.status === 404 || err.code === "NOT_FOUND")) {
+          setError({
+            code: "TUTOR_UNAVAILABLE",
+            title: "Workspace tutor is not enabled on this backend",
+            message:
+              "The running backend does not expose /workspaces/{id}/ask yet. Rebuild the backend service to enable the independent Tutor chat.",
+            actions: [],
+          });
+        } else {
+          reportError(err);
+        }
+      } finally {
+        setTutorBusy(false);
+      }
+    },
+    [canWrite, projectId, reportError, workspaceId],
+  );
+
   return {
     timeline,
     streamStatus,
@@ -504,6 +605,9 @@ export function useWorkspaceAgent({
     clearError: () => setError(null),
     startAgent,
     sendText,
+    askTutor,
+    tutorBusy,
+    userTextOverrides,
     answerAsk,
     decideApproval,
     changeMode,

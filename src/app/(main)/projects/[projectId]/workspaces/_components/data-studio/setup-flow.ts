@@ -20,11 +20,11 @@ import { ApiError } from "@/types/api";
 import type { LoadWorkspaceSelection } from "./add-data-dialog";
 import { describeStudioError } from "./data-studio-errors";
 import { SEAL_METHOD_OPTIONS } from "./seal-dialog";
-import type { ColumnLike, StewardNote } from "./setup-adapter";
-import { selectionOf } from "./setup-choose-step";
+import type { ColumnLike, Strategy } from "./setup-adapter";
+import { selectionOf } from "./setup-dataset-step";
 import { deriveSealHoverPreview } from "./sheet/sheet-model";
 import type { useWorkspaceDataset } from "./use-workspace-dataset";
-import { inheritSeal, type SetupNote, saveSetupNote } from "./workspace-adapter";
+import { inheritSeal, rememberSeal, type SetupNote, saveSetupNote } from "./workspace-adapter";
 import type { WorkspaceSummary } from "./workspace-model";
 
 export interface SealedInfo {
@@ -52,55 +52,77 @@ export function useSetupFlow({
 }) {
   const workspaceId = summary.home.id;
   const queryClient = useQueryClient();
-  const [step, setStep] = useState<0 | 1 | 2>(summary.checked ? 1 : 0);
+  const [step, setStep] = useState<0 | 1 | 2 | 3 | 4>(summary.checked ? 4 : 0);
   const [choice, setChoice] = useState<DatasetItem | null>(null);
   const [picked, setPicked] = useState<LoadWorkspaceSelection | null>(null);
   const [checking, setChecking] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [checkStage, setCheckStage] = useState<"submitting" | "running" | "sealing" | "refreshing" | null>(null);
+  const [checksComplete, setChecksComplete] = useState(summary.checked);
   const [readErrors, setReadErrors] = useState<number | null>(null);
   const [purpose, setPurpose] = useState("");
   const [outcome, setOutcome] = useState("");
-  const [method, setMethod] = useState<SealMethod>("random");
+  const [intent, setIntent] = useState<"explore" | "predict">("predict");
+  const [intentChosen, setIntentChosen] = useState(true);
+  const [strategy, setStrategy] = useState<Strategy>("random");
+  const [confirmations, setConfirmations] = useState<Record<string, string>>({});
   const [holdout, setHoldout] = useState("20");
   const [splitColumn, setSplitColumn] = useState("");
   const [locks, setLocks] = useState<string[]>([]);
+  const [locksInitialized, setLocksInitialized] = useState(false);
   const [sealing, setSealing] = useState(false);
   const [sealed, setSealed] = useState<SealedInfo | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const completedCheck = useRef<string | null>(null);
+  const checkingLock = useRef(false);
 
-  const versionId = picked?.versionId ?? summary.versionId ?? choice?.latest_version?.id ?? null;
+  const versionId = picked?.versionId ?? choice?.latest_version?.id ?? summary.versionId ?? null;
   const schema = useWorkspaceSchemaQuery(
     projectId,
     workspaceId,
     picked?.versionId ?? summary.versionId,
-    summary.checked,
+    checksComplete,
   );
-  const dictionary = useDictionaryQuery(projectId, workspaceId, summary.checked);
-  const datasetName = picked?.datasetName ?? dataset.info?.datasetName ?? choice?.name ?? null;
+  const dictionary = useDictionaryQuery(projectId, workspaceId, checksComplete);
+  const datasetName = picked?.datasetName ?? choice?.name ?? dataset.info?.datasetName ?? null;
 
   const columns: ColumnLike[] = useMemo(() => {
     const missing = new Map((dictionary.data ?? []).map((c) => [c.name, c.missing]));
-    if (schema.data?.columns.length) {
+    if (checksComplete && schema.data?.columns.length) {
       return schema.data.columns.map((c) => ({
         name: c.name,
         type: c.type ?? null,
         missing: missing.get(c.name) ?? null,
       }));
     }
-    return (choice?.latest_version?.column_names ?? []).map((name) => ({ name, type: null, missing: null }));
-  }, [schema.data, dictionary.data, choice]);
-  const rows = schema.data?.rows ?? summary.rows ?? picked?.rowCount ?? choice?.latest_version?.row_count ?? null;
+    return (picked?.columnNames ?? choice?.latest_version?.column_names ?? []).map((name) => ({
+      name,
+      type: null,
+      missing: null,
+    }));
+  }, [schema.data, dictionary.data, choice, picked, checksComplete]);
+  const rows =
+    (checksComplete ? schema.data?.rows : null) ??
+    picked?.rowCount ??
+    choice?.latest_version?.row_count ??
+    summary.rows ??
+    null;
 
   const sealedElsewhere = others.find(
     (o) => o.home.id !== workspaceId && o.sealed && versionId !== null && o.versionId === versionId,
   );
   const usedBy = others.filter((o) => o.home.id !== workspaceId && versionId !== null && o.versionId === versionId);
 
+  const method: SealMethod = strategy === "group" ? "by_group" : strategy === "time" ? "by_time" : "random";
   const methodMeta = SEAL_METHOD_OPTIONS.find((item) => item.value === method) ?? SEAL_METHOD_OPTIONS[0];
-  const fraction = method === "none" ? 0 : Number(holdout) / 100;
-  const validFraction = method === "none" || (Number.isFinite(fraction) && fraction > 0 && fraction <= 0.5);
+  const fraction = Number(holdout) / 100;
+  const validFraction = Number.isFinite(fraction) && fraction > 0 && fraction <= 0.5;
   const split = deriveSealHoverPreview(rows, method, fraction);
-  const canSeal = Boolean(outcome) && validFraction && (!methodMeta.needsColumn || Boolean(splitColumn)) && !sealing;
+  const canSeal =
+    validFraction &&
+    Boolean(outcome) &&
+    (!methodMeta.needsColumn || Boolean(splitColumn)) &&
+    strategy !== "stratified" &&
+    !sealing;
 
   const refresh = async (selectedVersion: string) => {
     await Promise.all([
@@ -111,28 +133,72 @@ export function useSetupFlow({
     ]);
   };
 
+  const selectDataset = (selection: LoadWorkspaceSelection, item: DatasetItem | null = null) => {
+    if (versionId !== selection.versionId) {
+      abort.current?.abort();
+      checkingLock.current = false;
+      setChecking(false);
+      setCheckStage(null);
+      setChecksComplete(false);
+      completedCheck.current = null;
+      setReadErrors(null);
+      setOutcome(selection.outcome ?? "");
+      setIntent("predict");
+      setIntentChosen(true);
+      setConfirmations({});
+      setLocks([]);
+      setLocksInitialized(false);
+      setStrategy("random");
+      setSplitColumn("");
+    } else if (selection.outcome && selection.outcome !== outcome) {
+      setOutcome(selection.outcome);
+      setIntent("predict");
+      setLocks([]);
+      setLocksInitialized(false);
+    }
+    setChoice(item);
+    setPicked(selection);
+  };
+
   const runChecks = async (selection: LoadWorkspaceSelection) => {
+    if (checkingLock.current) return;
+    const checkKey = JSON.stringify([selection.versionId, outcome]);
+    if (completedCheck.current === checkKey && checksComplete) {
+      setStep(4);
+      return;
+    }
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
+    checkingLock.current = true;
     setPicked(selection);
+    setChecksComplete(false);
     setChecking(true);
-    setProgress(8);
-    setStep(1);
-    const tick = window.setInterval(() => setProgress((value) => Math.min(92, value + 6)), 700);
+    setCheckStage("submitting");
+    setStep(2);
     try {
-      const { data: job } = await fetchDataAsk.runChecks(projectId, workspaceId, {
-        dataset_version_id: selection.versionId,
-        outcome: selection.outcome,
-      });
+      const { data: job } = await fetchDataAsk.runChecks(
+        projectId,
+        workspaceId,
+        {
+          dataset_version_id: selection.versionId,
+          outcome: outcome || null,
+        },
+        controller.signal,
+      );
+      setCheckStage("running");
       const finished = await fetchDataAsk.waitForJob(projectId, workspaceId, job.id, controller.signal);
       if (finished.status === "failed") {
         throw new ApiError(409, jobErrorCode(finished) ?? "CHECKS_FAILED", formatJobErrorMessage(finished, "Checks"));
       }
+      rememberSeal(projectId, workspaceId, selection.versionId, finished.result);
       const result = finished.result as { read_errors?: unknown } | null | undefined;
       setReadErrors(typeof result?.read_errors === "number" ? result.read_errors : null);
+      setCheckStage("refreshing");
       await refresh(selection.versionId);
-      setProgress(100);
+      setChecksComplete(true);
+      completedCheck.current = checkKey;
+      setStep(4);
     } catch (error) {
       if (controller.signal.aborted) return;
       toast.error(
@@ -144,12 +210,22 @@ export function useSetupFlow({
           sealed: false,
         }).message,
       );
-      setStep(0);
-      setPicked(null);
+      setStep(1);
     } finally {
-      window.clearInterval(tick);
-      setChecking(false);
+      if (abort.current === controller) {
+        checkingLock.current = false;
+        setChecking(false);
+        setCheckStage(null);
+      }
     }
+  };
+
+  const cancelChecks = () => {
+    abort.current?.abort();
+    checkingLock.current = false;
+    setChecking(false);
+    setCheckStage(null);
+    setStep(0);
   };
 
   const finish = async (note: SetupNote, inheritedFrom: string | null) => {
@@ -161,20 +237,22 @@ export function useSetupFlow({
   const confirmSeal = async () => {
     if (!canSeal) return;
     setSealing(true);
+    setCheckStage("sealing");
     try {
-      await fetchDataAsk.declareOutcome(projectId, workspaceId, outcome);
+      if (outcome) await fetchDataAsk.declareOutcome(projectId, workspaceId, outcome);
       const { data: job } = await fetchDataAsk.seal(projectId, workspaceId, {
         method,
-        fraction: method === "none" ? 0 : fraction,
+        fraction,
         columns: splitColumn ? [splitColumn] : [],
       });
       const done = await fetchDataAsk.waitForJob(projectId, workspaceId, job.id, new AbortController().signal);
       if (done.status === "failed") {
         throw new ApiError(409, jobErrorCode(done) ?? "SEAL_FAILED", formatJobErrorMessage(done, "Seal"));
       }
+      rememberSeal(projectId, workspaceId, versionId, done.result);
       const note: SetupNote = {
         purpose: purpose.trim(),
-        outcome,
+        outcome: outcome || null,
         method,
         fraction,
         locks,
@@ -196,6 +274,30 @@ export function useSetupFlow({
       );
     } finally {
       setSealing(false);
+      setCheckStage(null);
+    }
+  };
+
+  /** Single-click Predict completion: runs checks if needed, then seals and unlocks Phase 3-9. */
+  const checkAndSeal = async (selection: LoadWorkspaceSelection) => {
+    if (checkingLock.current || sealing) return;
+    const sameCheckedVersion =
+      checksComplete && (summary.versionId === selection.versionId || completedCheck.current !== null);
+    if (sameCheckedVersion) {
+      if (sealedElsewhere) {
+        await confirmInherited();
+      } else {
+        await confirmSeal();
+      }
+      return;
+    }
+    await runChecks(selection);
+    if (completedCheck.current) {
+      if (sealedElsewhere) {
+        await confirmInherited();
+      } else {
+        await confirmSeal();
+      }
     }
   };
 
@@ -215,18 +317,6 @@ export function useSetupFlow({
     await finish(note, sealedElsewhere.name);
   };
 
-  /** Applies a Steward note to the form. */
-  const apply = (note: StewardNote) => {
-    const action = note.apply;
-    if (!action) return;
-    if (action.kind === "outcome") setOutcome(action.value);
-    else if (action.kind === "split") {
-      setMethod(action.value as SealMethod);
-      setSplitColumn(action.column ?? "");
-    } else if (action.kind === "stratify") setMethod("random");
-    else setLocks((current) => (current.includes(action.value) ? current : [...current, action.value]));
-  };
-
   return {
     step,
     setStep,
@@ -234,21 +324,38 @@ export function useSetupFlow({
     setChoice,
     picked,
     setPicked,
+    selectDataset,
     checking,
-    progress,
+    checkStage,
+    cancelChecks,
+    checksComplete,
+    invalidateChecks: () => {
+      completedCheck.current = null;
+      setChecksComplete(false);
+    },
+    profileLoading: checksComplete && (schema.isPending || dictionary.isPending),
     readErrors,
     purpose,
     setPurpose,
     outcome,
     setOutcome,
+    intent,
+    setIntent,
+    intentChosen,
+    setIntentChosen,
     method,
-    setMethod,
+    strategy,
+    setStrategy,
+    confirmations,
+    setConfirmations,
     holdout,
     setHoldout,
     splitColumn,
     setSplitColumn,
     locks,
     setLocks,
+    locksInitialized,
+    setLocksInitialized,
     sealing,
     sealed,
     versionId,
@@ -263,9 +370,9 @@ export function useSetupFlow({
     split,
     canSeal,
     runChecks,
+    checkAndSeal,
     confirmSeal,
     confirmInherited,
-    apply,
     selectionOf,
   };
 }

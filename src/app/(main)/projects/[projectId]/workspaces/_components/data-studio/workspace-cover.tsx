@@ -3,11 +3,13 @@ import { Database } from "lucide-react";
 
 import type { ColumnProfile } from "@/lib/api/services/fetch-data-ask";
 
+import { dswTone } from "./studio-tone";
+
 const MAX_BARS = 24;
 
 /**
  * Cover drawn from the workspace's own data profile: one bar per column, as tall as the column's share of missing
- * values. Only real values are drawn; without a profile the cover is a neutral placeholder.
+ * values. Only real values are drawn; without a profile the cover is a dataset icon.
  */
 export function WorkspaceCover({
   profile,
@@ -21,11 +23,7 @@ export function WorkspaceCover({
   const columns = (profile ?? []).filter((column) => column.missing !== null).slice(0, MAX_BARS);
   if (columns.length === 0) {
     return (
-      <div
-        aria-hidden
-        className={cn("grid place-items-center bg-muted/60 text-muted-foreground", className)}
-        data-cover="placeholder"
-      >
+      <div aria-hidden className={cn("grid place-items-center", dswTone.data, className)} data-cover="placeholder">
         <Database className={compact ? "size-4" : "size-8"} />
       </div>
     );
@@ -39,7 +37,7 @@ export function WorkspaceCover({
     <div
       role="img"
       aria-label={`Missing values by column for ${columns.length} columns`}
-      className={cn("grid place-items-center bg-muted/60 text-muted-foreground", className)}
+      className={cn("grid place-items-center", dswTone.data, className)}
       data-cover="profile"
     >
       <svg viewBox={`0 0 ${width} ${height}`} className="h-3/5 w-4/5" preserveAspectRatio="none" aria-hidden>
@@ -54,7 +52,7 @@ export function WorkspaceCover({
               width={unit}
               height={bar}
               rx={compact ? 0.5 : 1.5}
-              className={share === peak ? "fill-foreground" : "fill-current opacity-45"}
+              className={share === peak ? "fill-current" : "fill-current opacity-45"}
             />
           );
         })}

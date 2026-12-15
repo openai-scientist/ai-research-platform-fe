@@ -14,6 +14,7 @@ import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { type DatasetItem, datasetApproval } from "@/lib/api/services/fetch-datasets";
 
 import { datasetDetailHref } from "../../data-studio-errors";
+import { dswTone } from "../../studio-tone";
 import type { CatalogueCandidate, DatasetChoiceArtifact, WorkflowPhaseProps } from "../types";
 
 const numFmt = new Intl.NumberFormat("en-US");
@@ -520,7 +521,7 @@ export function ChoosePhase({
 
               return (
                 <li key={dataset.id} className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-2 p-3">
-                  <span className="grid size-7 place-items-center rounded-md bg-muted text-muted-foreground">
+                  <span className={`grid size-7 place-items-center rounded-md border ${dswTone.data}`}>
                     <Table2 className="size-3.5" aria-hidden="true" />
                   </span>
                   <div className="flex min-w-0 flex-col gap-0.5">
