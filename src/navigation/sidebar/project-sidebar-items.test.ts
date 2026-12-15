@@ -14,6 +14,7 @@ describe("project sidebar sections", () => {
     ).toEqual([
       { id: "project-experiments", title: "Research flow", url: "/projects/project/experiments" },
       { id: "project-explore", title: "Explore", url: "/projects/project/explore" },
+      { id: "project-design", title: "Design", url: "/projects/project/design" },
     ]);
 
     const items = groups.flatMap((group) => group.items);

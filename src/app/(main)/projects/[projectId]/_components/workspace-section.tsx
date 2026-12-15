@@ -14,6 +14,8 @@ import { ActivitySection } from "./activity-section";
 import { ConnectionsSection } from "./data-connections/connections-section";
 import { DatasetDetails } from "./dataset-details";
 import { DatasetsSection } from "./datasets-section";
+import { DesignDetail } from "./design/design-detail";
+import { DesignSection } from "./design/design-section";
 import { ExperimentsSection } from "./experiments-section";
 import { MemberDirectory } from "./member-directory";
 import { ProjectFilesSection } from "./project-files-section";
@@ -24,6 +26,7 @@ const screens: Record<string, ComponentType<WorkspaceProps>> = {
   activity: ActivitySection,
   connections: ConnectionsSection,
   datasets: DatasetsSection,
+  design: DesignSection,
   experiments: ExperimentsSection,
   members: MemberDirectory,
   settings: SettingsSection,
@@ -34,6 +37,7 @@ export function WorkspaceSection({
   section,
   userId,
   datasetId,
+  designId,
   membersHeader,
   connectionsHeader,
   filesHeader,
@@ -42,6 +46,7 @@ export function WorkspaceSection({
   section: string;
   userId: string;
   datasetId?: string;
+  designId?: string;
   membersHeader?: ReactNode;
   connectionsHeader?: ReactNode;
   filesHeader?: ReactNode;
@@ -80,6 +85,7 @@ export function WorkspaceSection({
   };
   if (section === "dataset-detail" && datasetId)
     return <DatasetDetails key={datasetId} {...props} datasetId={datasetId} />;
+  if (section === "design-detail" && designId) return <DesignDetail key={designId} {...props} designId={designId} />;
   if (section === "members")
     return <MemberDirectory key={`${project.id}:${userId}`} {...props} header={membersHeader} />;
   if (section === "connections") return <ConnectionsSection {...props} header={connectionsHeader} />;

@@ -28,6 +28,13 @@ export const WORKSPACE_SECTIONS: Record<
     title: "Activity",
     description: "Everything recorded in this project, newest first.",
   },
+  design: {
+    title: "Design",
+    description:
+      "Plan each experiment before it runs: what is tested, on which rows, and when you will call the result. " +
+      "The Project Manager approves each plan before Execution runs it.",
+    readOnlyDescription: "Read the project's experiment plans, their history and what each one commits to.",
+  },
   experiments: {
     title: "Research flow",
     description: "Start a research run and follow the evidence, decisions, and results at each stage.",

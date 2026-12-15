@@ -1,4 +1,15 @@
-import { Database, FileText, History, LayoutDashboard, Plug, Settings, Telescope, Users, Workflow } from "lucide-react";
+import {
+  Database,
+  FileText,
+  FlaskConical,
+  History,
+  LayoutDashboard,
+  Plug,
+  Settings,
+  Telescope,
+  Users,
+  Workflow,
+} from "lucide-react";
 
 import { ProjectRole } from "@/types/enums";
 
@@ -31,6 +42,13 @@ export function getProjectSidebarItems(projectId: string): NavGroup[] {
           title: "Explore",
           url: `${baseUrl}/explore`,
           icon: Telescope,
+          activeMatch: "prefix",
+        },
+        {
+          id: "project-design",
+          title: "Design",
+          url: `${baseUrl}/design`,
+          icon: FlaskConical,
           activeMatch: "prefix",
         },
       ],
