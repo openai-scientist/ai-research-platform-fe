@@ -5,8 +5,6 @@ import { useSyncExternalStore } from "react";
 
 import { usePathname } from "next/navigation";
 
-import { cn } from "cn";
-
 import { Separator } from "@/components/ui/separator";
 import {
   Sidebar,
@@ -107,15 +105,9 @@ export function WorkspaceShellSkeleton() {
           </SidebarMenu>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset
-        className={cn(
-          "min-w-0 overflow-x-clip peer-data-[variant=inset]:border",
-          "[html[data-content-layout=centered]_&>*]:mx-auto [html[data-content-layout=centered]_&>*]:w-full",
-          "[html[data-content-layout=centered]_&>*]:max-w-screen-2xl",
-        )}
-      >
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b">
-          <div className="flex w-full items-center justify-between gap-2 px-4 lg:px-6">
+      <SidebarInset className="min-w-0 overflow-x-clip md:peer-data-[variant=inset]:border">
+        <header className="flex h-12 w-full shrink-0 items-center gap-2 overflow-hidden rounded-t-[inherit] border-b">
+          <div className="flex w-full items-center justify-between gap-2 px-4 lg:px-6 [html[data-content-layout=centered]_&]:mx-auto [html[data-content-layout=centered]_&]:max-w-screen-2xl">
             <div className="flex min-w-0 items-center gap-1 lg:gap-2">
               <Skeleton className="-ml-1 size-7" />
               <Separator
@@ -124,7 +116,7 @@ export function WorkspaceShellSkeleton() {
               />
               <Skeleton className="h-4 w-36" />
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <Skeleton className="size-8" />
               <Skeleton className="size-8" />
               <Skeleton className="size-8" />
@@ -132,7 +124,7 @@ export function WorkspaceShellSkeleton() {
             </div>
           </div>
         </header>
-        <div className="min-h-0 min-w-0 flex-1 overflow-x-clip p-4 md:p-6">
+        <div className="min-h-0 w-full min-w-0 flex-1 overflow-x-clip p-4 md:p-6 [html[data-content-layout=centered]_&]:mx-auto [html[data-content-layout=centered]_&]:max-w-screen-2xl">
           <ProjectPageSkeleton path={path} />
         </div>
       </SidebarInset>
