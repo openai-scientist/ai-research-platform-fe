@@ -1,7 +1,8 @@
-import type { ApiResult } from "@/types/api";
+import { ApiError, type ApiResult } from "@/types/api";
 
 import apiService from "../../core";
 import { dataWorkspacePath } from "../fetch-workspaces";
+import { dswHandoff } from "./handoff";
 import type { DataJob } from "./jobs";
 
 export type StepState = "proposed" | "approved" | "rejected" | "in_fold";
@@ -35,6 +36,21 @@ export interface RevisionItem {
   outcome: string | null;
   steps: StepItem[];
   output_sha256: string | null;
+}
+
+export type OpenWorkspacePurpose = "explore" | "predict_or_test" | "describe" | "prepare_for_others";
+
+export interface OpenWorkspaceRequest {
+  version_id: string;
+  purpose: OpenWorkspacePurpose;
+  outcome?: string | null;
+}
+
+export interface OpenedWorkspaceResponse {
+  revision: RevisionItem;
+  claim_level: "exploratory" | "confirmatory";
+  seal_suggestion: Record<string, unknown> | null;
+  warnings: Array<Record<string, unknown>>;
 }
 
 export interface StepAddRequest {
@@ -127,6 +143,18 @@ export interface ParamsChangeResponse {
 const base = (projectId: string, workspaceId: string) => dataWorkspacePath(projectId, workspaceId);
 
 export const dswStepsParamsVersions = {
+  openWorkspace: async (
+    projectId: string,
+    workspaceId: string,
+    body: OpenWorkspaceRequest,
+  ): Promise<ApiResult<OpenedWorkspaceResponse>> => {
+    const response = await apiService.post<ApiResult<OpenedWorkspaceResponse>>(
+      `${base(projectId, workspaceId)}/open`,
+      body,
+    );
+    return response.data;
+  },
+
   listSteps: async (projectId: string, workspaceId: string, signal?: AbortSignal): Promise<ApiResult<StepItem[]>> => {
     const response = await apiService.get<ApiResult<StepItem[]>>(`${base(projectId, workspaceId)}/steps`, undefined, {
       signal,
@@ -250,3 +278,66 @@ export const dswStepsParamsVersions = {
     return response.data;
   },
 };
+
+export interface EnsureWorkspaceOpenedResult {
+  opened: boolean;
+  alreadyOpen: boolean;
+  openedVersionId: string | null;
+}
+
+/**
+ * Resolves an openable dataset version (`intake` or `published`, never raw `original`) from
+ * lineage and opens Revision 1 of the Workspace's `recipe` object via `POST .../data/open`.
+ * Treats `409 WORKSPACE_ALREADY_OPENED` as an idempotent success.
+ */
+export async function ensureWorkspaceOpened({
+  projectId,
+  workspaceId,
+  datasetId,
+  versionId,
+  purpose,
+  outcome,
+  signal,
+}: {
+  projectId: string;
+  workspaceId: string;
+  datasetId: string;
+  versionId: string;
+  purpose: OpenWorkspacePurpose;
+  outcome?: string | null;
+  signal?: AbortSignal;
+}): Promise<EnsureWorkspaceOpenedResult> {
+  let openableId: string | null = null;
+  try {
+    const { data: lineage } = await dswHandoff.getDatasetVersionLineage(projectId, datasetId, versionId, signal);
+    if (lineage.version.kind === "intake" || lineage.version.kind === "published") {
+      openableId = lineage.version.id;
+    } else {
+      const candidate =
+        lineage.children.find((child) => child.kind === "intake") ??
+        lineage.children.find((child) => child.kind === "published") ??
+        null;
+      openableId = candidate?.id ?? null;
+    }
+  } catch {
+    return { opened: false, alreadyOpen: false, openedVersionId: null };
+  }
+
+  if (!openableId || signal?.aborted) {
+    return { opened: false, alreadyOpen: false, openedVersionId: null };
+  }
+
+  try {
+    await dswStepsParamsVersions.openWorkspace(projectId, workspaceId, {
+      version_id: openableId,
+      purpose,
+      outcome: outcome ?? null,
+    });
+    return { opened: true, alreadyOpen: false, openedVersionId: openableId };
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "WORKSPACE_ALREADY_OPENED") {
+      return { opened: true, alreadyOpen: true, openedVersionId: openableId };
+    }
+    throw error;
+  }
+}

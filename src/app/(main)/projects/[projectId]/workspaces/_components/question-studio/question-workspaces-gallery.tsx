@@ -199,7 +199,7 @@ export function QuestionWorkspacesGallery({
       {/* Header matching DataWorkspaces gallery */}
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="font-heading text-3xl tracking-tight">Question workspaces</h1>
+          <h1 className="font-heading text-3xl tracking-tight">Hypothesis workspaces</h1>
           <p className="text-muted-foreground text-sm">
             Frame research questions, review literature evidence, and build falsifiable hypotheses from your Data Cards.
           </p>
@@ -215,7 +215,7 @@ export function QuestionWorkspacesGallery({
       {/* Filter pills + Search + Card/List view toggle */}
       {workspaces.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter question workspaces">
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter hypothesis workspaces">
             {(
               [
                 { key: "all", label: `All (${counts.all})` },
@@ -283,8 +283,8 @@ export function QuestionWorkspacesGallery({
       ) : workspaces.length === 0 ? (
         <EmptyState
           icon={<HelpCircle className="size-6" />}
-          title="No question workspaces yet"
-          text="Create a Question workspace to frame research questions and falsifiable hypotheses from your Data Cards."
+          title="No hypothesis workspaces yet"
+          text="Create a Hypothesis workspace to frame research questions and falsifiable hypotheses from your Data Cards."
           action={
             canWrite ? (
               <Button onClick={onCreate}>
@@ -296,7 +296,7 @@ export function QuestionWorkspacesGallery({
         />
       ) : visible.length === 0 ? (
         <div className="rounded-xl border border-dashed p-8 text-center text-muted-foreground text-sm">
-          No question workspaces match your current filter.
+          No hypothesis workspaces match your current filter.
         </div>
       ) : viewMode === "grid" ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

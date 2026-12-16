@@ -90,3 +90,15 @@ export function useHswHandoff(projectId: string, workspaceId: string) {
     },
   );
 }
+
+export function useHswRuns(projectId: string, workspaceId: string) {
+  return useApiQuery(
+    [...hswRootKey(projectId, workspaceId), "runs"],
+    async (signal) => (await hswApi.listRuns(projectId, workspaceId, signal)).data,
+    {
+      enabled: Boolean(projectId && workspaceId),
+      silentErrorCodes: SILENT_CODES,
+      refetchOnWindowFocus: false,
+    },
+  );
+}

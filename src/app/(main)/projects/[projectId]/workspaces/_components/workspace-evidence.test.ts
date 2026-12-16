@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { pairedValues } from "./data-studio/sheet/eda-visuals";
 import { readSealCounts, rememberSeal } from "./data-studio/workspace-adapter";
 import { HswHypothesesTab } from "./question-studio/hsw-hypotheses-tab";
-import { HswLiteratureTab } from "./question-studio/hsw-literature-tab";
+import { HswLiteratureTab, HswSynthesis } from "./question-studio/hsw-literature-tab";
 
 describe("Workspace evidence", () => {
   it("preserves a group split that differs from its target fraction", () => {
@@ -80,6 +80,25 @@ describe("Workspace evidence", () => {
     expect(html).toContain("1 unclassified");
     expect(html).toContain("2 of 2 evidence entries verified");
     expect(html).not.toContain("Keep zone");
+  });
+
+  it("shows limitations and separates outdated evidence in Synthesis", () => {
+    const html = renderToStaticMarkup(
+      createElement(HswSynthesis, {
+        evidence: {
+          entries: [
+            { id: "a", verification: "verified", limitation: "Short follow-up" },
+            { id: "b", verification: "verified", stale: true },
+          ],
+        },
+      }),
+    );
+    expect(html).toContain("1 of 2 evidence entries verified and current");
+    expect(html).toContain("Short follow-up");
+    expect(html).toContain("Outdated");
+    expect(renderToStaticMarkup(createElement(HswSynthesis, { evidence: undefined }))).toContain(
+      "No evidence to synthesize yet",
+    );
   });
 
   it("shows the recorded refutation rule without inventing a zero threshold", () => {

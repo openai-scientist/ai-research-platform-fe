@@ -26,7 +26,7 @@ import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import { requestContentName } from "@/lib/api/services/content-name-suggestion";
-import { fetchDataAsk, type SchemaPreviewData } from "@/lib/api/services/fetch-data-ask";
+import { fetchDataAsk, type SchemaPreviewData, type SealMethod } from "@/lib/api/services/fetch-data-ask";
 import { type ConnectionItem, connectionProvider, isGoogleConnection } from "@/lib/api/services/fetch-data-connections";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
@@ -62,6 +62,12 @@ export interface LoadWorkspaceSelection {
   columnCount: number | null;
   columnNames?: string[];
   sourceType: DatasetVersionItem["source_type"];
+  purpose?: string;
+  sealConfig?: {
+    method: SealMethod;
+    fraction: number;
+    splitColumn?: string | null;
+  } | null;
 }
 
 const NO_OUTCOME = "__none__";

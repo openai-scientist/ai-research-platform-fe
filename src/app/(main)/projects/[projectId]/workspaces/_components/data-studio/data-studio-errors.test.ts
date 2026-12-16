@@ -9,10 +9,11 @@ import { matchWorkspaceDatasetVersion } from "@/hooks/use-data-studio";
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 import { ApiError } from "@/types/api";
 
+import { dataSteps, StudioSteps } from "../studio-steps";
 import { describeStudioError } from "./data-studio-errors";
 import { PhaseChipPopover } from "./phase-chip-popover";
 import { StudioComposer } from "./studio-composer";
-import type { SystemJobItem } from "./timeline-reducer";
+import type { ApprovalRequestItem, SystemJobItem } from "./timeline-reducer";
 import { ChoosePhase } from "./workflow/phase-0-choose";
 import { deriveAllPhaseStatuses } from "./workflow/phase-status";
 import { WorkspaceTimeline } from "./workspace-timeline";
@@ -201,12 +202,20 @@ describe("matchWorkspaceDatasetVersion", () => {
   });
 });
 
-function renderComposer(composer: ReturnType<typeof createElement>) {
+function renderComposer(
+  composer: ReturnType<typeof createElement>,
+  currentStep?: string,
+  split = false,
+  approvals: ApprovalRequestItem[] = [],
+  gate = split,
+) {
   return renderToStaticMarkup(
     withQueryClient(WorkspaceTimeline, {
+      currentStep,
+      agentLabel: currentStep ? "Question agent" : undefined,
       projectId: "p1",
       studioPhase: "ready",
-      items: [],
+      items: approvals,
       streaming: null,
       turnStatus: "idle",
       activeActor: null,
@@ -222,11 +231,116 @@ function renderComposer(composer: ReturnType<typeof createElement>) {
       onAnswerAsk: () => undefined,
       onDecideApproval: () => undefined,
       composer,
+      askComposer: split ? createElement("div", null, "Tutor input") : undefined,
+      activeDecision: gate
+        ? {
+            id: "decision-a",
+            kicker: "Action needed",
+            question: "Confirm missing values?",
+            options: [{ id: "keep", label: "Keep", onPick: () => undefined }],
+          }
+        : null,
     }),
   );
 }
 
 describe("Data studio UI rendering", () => {
+  it("distinguishes the selected step from a pending decision in the workspace sidebar", () => {
+    const steps = dataSteps(deriveAllPhaseStatuses(undefined));
+    steps[0].status = "done";
+    steps[1].status = "needs_you";
+    const html = renderToStaticMarkup(
+      createElement(StudioSteps, { foldable: true, steps, active: "survey", onSelect: () => undefined }),
+    );
+    expect(html).toContain("steps done");
+    expect(html).toContain("Your turn");
+    expect(html).toContain("Intake, Needs you");
+    expect(html).toContain("Upload &amp; intake");
+    expect(html).toContain("Prepare data");
+    expect(html).toContain("Explore &amp; hand off");
+    expect(html).not.toContain("Explore, Not started");
+    expect(html).toContain("Survey, Not started");
+    expect(html.match(/aria-current="step"/g)).toHaveLength(1);
+  });
+
+  it("shows the current question step and assistant tabs without a data agent label", () => {
+    const html = renderComposer(createElement("div"), "Synthesis");
+    for (const label of [
+      "Synthesis",
+      "Question agent",
+      "Next for you",
+      "Steps done",
+      "Now",
+      "Activity",
+      "Ask the assistant",
+    ])
+      expect(html).toContain(label);
+    expect(html).not.toContain("Data agent");
+  });
+
+  it.each(["Survey", "Synthesis"])("links Now to the canvas without duplicating decisions for %s", (step) => {
+    const html = renderComposer(createElement("div", null, "Action input"), step, true);
+    expect(html).not.toContain("Confirm missing values?");
+    expect(html).not.toContain("Confirm selection");
+    expect(html).not.toContain("Action input");
+    expect(html).not.toContain("Tutor input");
+    expect(html).toMatch(/aria-selected="true"[^>]*>Now/);
+    expect(html).toContain("Review decision");
+  });
+
+  it.each([false, true])("routes AI approvals to Ask with a concurrent canvas gate: %s", (gate) => {
+    const approval: ApprovalRequestItem = {
+      kind: "approval_request",
+      actor: "agent",
+      id: "approval-a",
+      seq: 1,
+      createdAt: "2026-01-01",
+      callId: "call-a",
+      tool: "apply_change",
+      title: "Apply proposed change?",
+      why: null,
+      reason: "approval",
+      needsPrediction: false,
+      predictionPrompt: null,
+      preview: null,
+      doneList: [],
+      nextTitle: null,
+      state: "open",
+    };
+    const html = renderComposer(createElement("div", null, "Action input"), "Synthesis", true, [approval], gate);
+    expect(html).toContain(gate ? "Review decision" : "Review approval");
+    expect(html).not.toContain("Confirm missing values?");
+    expect(html).not.toContain("Action input");
+    expect(html.match(/id="decision-call-a"/g)).toHaveLength(1);
+    expect(html.indexOf('id="decision-call-a"')).toBeLessThan(html.indexOf("Tutor input"));
+    expect(html).toContain("Approve");
+    expect(html).toContain("Reject");
+  });
+
+  it("keeps the assistant input read-only even with a pending question", () => {
+    const html = renderComposer(
+      createElement(StudioComposer, {
+        context: "Study",
+        canWrite: true,
+        mode: "ask",
+        setMode: () => undefined,
+        canAnswer: true,
+        hasOpenDecision: true,
+        running: false,
+        reason: null,
+        error: null,
+        onErrorAction: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => undefined,
+      }),
+    );
+    expect(html).toContain("Ask · read only");
+    expect(html).toContain("Ask about this run");
+    expect(html).not.toContain("Answer question");
+    expect(html).not.toContain("Change proposal");
+    expect(html).not.toContain("Branch a new run");
+  });
+
   it("renders WorkspaceTimeline with Start the data agent CTA and link to Project Explore", () => {
     const startHtml = renderToStaticMarkup(
       withQueryClient(WorkspaceTimeline, {
@@ -419,6 +533,7 @@ describe("Data studio UI rendering", () => {
         },
         phaseItem: null,
         phaseState: nineStates[0],
+        phaseStates: nineStates,
         handoff: undefined,
         handoffLoading: false,
         datasetInfo: undefined,
@@ -458,6 +573,9 @@ describe("Data studio UI rendering", () => {
         onAskAgent: () => undefined,
       }),
     );
+    expect(chooseHtml).toContain("Step 1 of 9");
+    expect(chooseHtml).toContain("Step before and after");
+    expect(chooseHtml).toContain("Intake");
     expect(chooseHtml).toContain("What do you want to study?");
     expect(chooseHtml).toContain("credit-g");
     expect(chooseHtml).toContain("OPENML · id 31");

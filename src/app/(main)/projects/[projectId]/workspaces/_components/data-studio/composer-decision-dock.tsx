@@ -28,10 +28,10 @@ export function useComposerDocked(): boolean {
 
 const noopHoverPreview = () => undefined;
 
-function actorDisplayName(actor: AskQuestionItem["actor"] | ApprovalRequestItem["actor"]): string {
+function actorDisplayName(actor: AskQuestionItem["actor"] | ApprovalRequestItem["actor"], agentLabel: string): string {
   if (actor === "steward") return "Steward";
   if (actor === "critic") return "Skeptic";
-  return "Data agent";
+  return agentLabel;
 }
 
 /**
@@ -42,6 +42,7 @@ function actorDisplayName(actor: AskQuestionItem["actor"] | ApprovalRequestItem[
  * picking an option or typing a free-text reply below feels like a single control.
  */
 export function ComposerDecisionDock({
+  agentLabel = "Data agent",
   activeDecision,
   openAsk,
   openApproval,
@@ -49,11 +50,15 @@ export function ComposerDecisionDock({
   canWrite,
   submittingCallId,
   setupChat = false,
+  inCanvas = false,
+  selectedOptionId,
+  onSelectOption,
   onHoverPreview,
   onAnswerAsk,
   onDecideApproval,
   composer,
 }: {
+  agentLabel?: string;
   activeDecision: DockedDecisionSpec | null;
   openAsk: AskQuestionItem | null;
   openApproval: ApprovalRequestItem | null;
@@ -61,6 +66,9 @@ export function ComposerDecisionDock({
   canWrite: boolean;
   submittingCallId: string | null;
   setupChat?: boolean;
+  inCanvas?: boolean;
+  selectedOptionId?: string;
+  onSelectOption?: (value: string) => void;
   onHoverPreview?: (preview: SheetHoverPreview | null) => void;
   onAnswerAsk: (
     callId: string,
@@ -98,11 +106,16 @@ export function ComposerDecisionDock({
 
       return {
         id: openAsk.callId,
-        kicker: `${actorDisplayName(openAsk.actor)} asks you`,
+        kicker: `${actorDisplayName(openAsk.actor, agentLabel)} asks you`,
         question: openAsk.question,
         context: dedupeDecisionContext(openAsk.question, openAsk.contextSeen, openAsk.explanation),
         options: opts,
-        hint: opts.length > 0 ? `Keys 1–${Math.min(opts.length, 9)} or reply below` : "Reply below",
+        hint:
+          opts.length > 0
+            ? inCanvas
+              ? `Keys 1–${Math.min(opts.length, 9)}`
+              : `Keys 1–${Math.min(opts.length, 9)} or reply below`
+            : "Reply below",
         submitting,
         footerActions:
           allowsDelegate || allowsDefer ? (
@@ -180,7 +193,7 @@ export function ComposerDecisionDock({
 
       return {
         id: openApproval.callId,
-        kicker: `${actorDisplayName(openApproval.actor)} asks you`,
+        kicker: `${actorDisplayName(openApproval.actor, agentLabel)} asks you`,
         counter: isBudget ? "budget pause" : openApproval.tool.replaceAll("_", " "),
         question,
         context: dedupeDecisionContext(question, openApproval.why),
@@ -252,8 +265,10 @@ export function ComposerDecisionDock({
 
     return null;
   }, [
+    agentLabel,
     activeDecision,
     canWrite,
+    inCanvas,
     onAnswerAsk,
     onDecideApproval,
     openApproval,
@@ -266,16 +281,18 @@ export function ComposerDecisionDock({
 
   const reducedMotion = useReducedMotion();
   const hasDockedDecision = resolvedDecision !== null;
+  const showDecisionComposer = Boolean(composer) && (!inCanvas || (resolvedDecision?.options.length ?? 0) === 0);
 
   return (
     <ComposerDockContext.Provider value={hasDockedDecision}>
       <div
         data-composer-dock={hasDockedDecision ? "expanded" : "compact"}
         className={cn(
-          "shrink-0",
-          hasDockedDecision && "max-h-[75%] overflow-y-auto bg-background px-3 pt-1.5 pb-3",
+          inCanvas ? "mx-auto min-h-0 w-full max-w-4xl" : "max-h-[75%] shrink-0",
+          hasDockedDecision && "flex min-h-0 flex-col",
+          hasDockedDecision && !inCanvas && "bg-background px-3 pt-1.5 pb-3",
           hasDockedDecision && setupChat && "bg-transparent px-4 pb-4",
-          hasDockedDecision && process.env.NODE_ENV !== "production" && "max-md:pb-16",
+          hasDockedDecision && !inCanvas && process.env.NODE_ENV !== "production" && "max-md:pb-16",
         )}
       >
         <AnimatePresence mode="wait" initial={false}>
@@ -288,7 +305,11 @@ export function ComposerDecisionDock({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 8, scale: 0.985 }}
               transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-col overflow-hidden rounded-2xl border border-amber-500/55 bg-card shadow-sm ring-1 ring-amber-500/20 transition-[border-color,box-shadow] focus-within:border-amber-500/75 dark:border-amber-400/45 dark:ring-amber-400/20"
+              className={
+                inCanvas
+                  ? "flex min-h-0 flex-col overflow-y-auto outline-none"
+                  : "flex min-h-0 flex-col overflow-y-auto rounded-2xl border border-amber-500/55 bg-card shadow-sm ring-1 ring-amber-500/20 transition-[border-color,box-shadow] focus-within:border-amber-500/75 dark:border-amber-400/45 dark:ring-amber-400/20"
+              }
             >
               {skepticNote && (
                 <p className="border-b border-border/60 bg-orange-500/8 px-3.5 py-1.5 text-[11.5px] text-orange-900 dark:text-orange-200">
@@ -297,9 +318,16 @@ export function ComposerDecisionDock({
                 </p>
               )}
               {activeDecision && !setupChat ? (
-                <div className="flex max-h-[48dvh] min-h-0 flex-col [overflow-wrap:anywhere]">
+                <div
+                  className={cn(
+                    "flex min-h-0 flex-col [overflow-wrap:anywhere]",
+                    showDecisionComposer ? "max-h-[48dvh]" : "flex-1",
+                  )}
+                >
                   <SheetGateBody
                     key={activeDecision.id}
+                    selectedOptionId={selectedOptionId}
+                    onSelectOption={onSelectOption}
                     header={
                       <div className="flex flex-col gap-1">
                         <span className="text-xs text-muted-foreground">
@@ -318,13 +346,14 @@ export function ComposerDecisionDock({
                 </div>
               ) : (
                 <SheetDecisionPanel
+                  hideMinimize={inCanvas}
                   docked
                   decision={resolvedDecision}
                   canWrite={canWrite}
                   onHoverPreview={onHoverPreview ?? noopHoverPreview}
                 />
               )}
-              {composer && <div className="border-t border-border/75 bg-card">{composer}</div>}
+              {showDecisionComposer && <div className="shrink-0 border-t border-border/75 bg-card">{composer}</div>}
             </motion.div>
           ) : (
             <motion.div

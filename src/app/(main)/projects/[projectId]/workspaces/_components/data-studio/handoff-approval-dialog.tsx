@@ -38,7 +38,7 @@ export function HandoffApprovalDialog({
 }) {
   const [note, setNote] = useState("");
   const decide = (state: "approved" | "rejected") => {
-    decideHandoff(projectId, runId, state);
+    decideHandoff(projectId, runId, state, note);
     toast.success(state === "approved" ? "Handoff approved" : "Handoff rejected", { description: title });
     setNote("");
     onOpenChange(false);

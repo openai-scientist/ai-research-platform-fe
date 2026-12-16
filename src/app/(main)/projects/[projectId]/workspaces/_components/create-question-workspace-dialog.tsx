@@ -127,13 +127,13 @@ export function CreateQuestionWorkspaceDialog({
         invalidateHswWorkspace(queryClient, projectId, ws.id),
       ]);
 
-      toast.success("Question workspace created", { description: ws.name });
+      toast.success("Hypothesis workspace created", { description: ws.name });
       reset();
       onOpenChange(false);
       onCreated?.(ws);
       router.push(workspaceUrl(projectId, ws.id));
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : "Could not create Question workspace.");
+      toast.error(err instanceof Error && err.message ? err.message : "Could not create Hypothesis workspace.");
       setSubmitting(false);
     }
   };
@@ -149,7 +149,7 @@ export function CreateQuestionWorkspaceDialog({
                 <HelpCircle className="size-4.5" aria-hidden />
               </span>
               <div className="min-w-0 flex-1">
-                <DialogTitle className="text-base">New Question workspace</DialogTitle>
+                <DialogTitle className="text-base">New Hypothesis workspace</DialogTitle>
                 <DialogDescription className="text-xs">
                   Describe your data needs, frame your research problem, and open Run #001 ready for hypothesis
                   formulation.

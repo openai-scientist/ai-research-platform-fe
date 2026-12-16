@@ -5,26 +5,25 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { Minimize2, Plus } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 
-import { StudioNavigation } from "../studio-navigation";
+import { StudioLayout } from "../studio-layout";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
 import { DataStudio, DataStudioSkeleton } from "./data-studio";
 import { FirstRunView } from "./first-run-view";
-import { HandoffsView, SettingsView } from "./handoffs-settings-views";
+import { HandoffDetailAside, HandoffsView, SettingsView } from "./handoffs-settings-views";
 import { NewRunSheet } from "./new-run-sheet";
-import { RunHistoryView } from "./run-history-view";
-import { SetupScreen } from "./setup-screen";
+import { RunHistoryView, WorkspaceContractAside } from "./run-history-view";
 import { useDataWorkspaces } from "./use-data-workspaces";
 import { useStartRun } from "./use-start-run";
 import { useWorkspaceDataset } from "./use-workspace-dataset";
-import { VersionsView } from "./versions-view";
-import type { WorkflowPhaseKey } from "./workflow/types";
+import { type VersionAsideTab, VersionDetailAside, VersionsView } from "./versions-view";
+import type { DerivedPhaseState, WorkflowPhaseKey } from "./workflow/types";
 import { dequeueRun, useRunQueue } from "./workspace-adapter";
 import { WorkspaceExplorer, type WorkspaceView } from "./workspace-explorer";
 import { landingRun, runUrl } from "./workspace-model";
@@ -66,10 +65,10 @@ export function WorkspaceShell({
   const queued = queueAll.filter((item) => item.workspaceId === homeId);
   const { start } = useStartRun(project.id);
   const [sheet, setSheet] = useState(false);
-  const [activePhase, setActivePhase] = useState<WorkflowPhaseKey | null>(null);
-  const [phaseRequest, setPhaseRequest] = useState<{ key: WorkflowPhaseKey; nonce: number } | null>(null);
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
+  const [versionAsideTab, setVersionAsideTab] = useState<VersionAsideTab>("inspect");
+  const [selectedHandoffId, setSelectedHandoffId] = useState<string | null>(null);
   const draining = useRef(false);
-  const [holdSetup, setHoldSetup] = useState(false);
 
   const base = workspacesUrl(project.id);
   const home = workspaceUrl(project.id, homeId);
@@ -83,9 +82,16 @@ export function WorkspaceShell({
         : null
     : null;
 
-  let view: WorkspaceView | null = openRun ? "run" : asked === "run" ? null : asked;
+  let view: WorkspaceView | null = openRun
+    ? "run"
+    : asked === "run" && summary?.setupDone
+      ? "run"
+      : asked === "run"
+        ? null
+        : asked;
   if (summary && !summary.setupDone && view !== "setup" && !openRun) view = "setup";
-  if (summary?.setupDone && view === "setup" && !holdSetup) view = null;
+  if (summary?.setupDone && view === "setup") view = null;
+  if (summary?.setupDone && view === "first" && summary.runs.length > 0) view = null;
 
   // A queued run starts when no run of the workspace is active any more.
   const active = summary?.runs.some((run) => run.state === "active" || run.state === "waiting") ?? false;
@@ -105,19 +111,39 @@ export function WorkspaceShell({
     });
   }, [summary, active, next, canWrite, homeId, project.id, start]);
 
-  // Landing: no explicit view, so go to the running run, else the latest, else the first-run page.
+  // Landing: no explicit view, so go to the running run, else the latest, else Run #001 directly.
   const landing = summary && !summary.loading && view === null ? landingRun(summary.runs) : null;
   useEffect(() => {
     if (!summary || summary.loading || view !== null) return;
-    router.replace(landing ? runUrl(base, landing, homeId) : `${home}?view=first`);
+    router.replace(landing ? runUrl(base, landing, homeId) : `${home}?view=run`);
   }, [summary, view, landing, router, base, home, homeId]);
 
+  const renderSidebar = (
+    activePhase: WorkflowPhaseKey | null,
+    phaseStates?: readonly DerivedPhaseState[],
+    onSelectPhase?: (key: WorkflowPhaseKey) => void,
+  ) =>
+    summary && (
+      <WorkspaceExplorer
+        projectId={project.id}
+        summary={summary}
+        dataset={dataset.info?.datasetName ?? null}
+        view={view ?? "runs"}
+        openRun={openRun}
+        activePhase={activePhase}
+        phaseStates={phaseStates}
+        queued={queued}
+        canWrite={canWrite}
+        onNewRun={() => setSheet(true)}
+        onSelectPhase={onSelectPhase}
+      />
+    );
   let body: React.ReactNode;
   if (isPending && !summary) {
     body = <DataStudioSkeleton />;
   } else if (!summary) {
     body = (
-      <div className="flex flex-1 items-center justify-center p-6">
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-background p-6">
         <Empty className="max-w-md border bg-card">
           <EmptyHeader>
             <EmptyTitle>Workspace not found</EmptyTitle>
@@ -134,142 +160,134 @@ export function WorkspaceShell({
   } else {
     const shared = { projectId: project.id, summary, dataset };
     let content: React.ReactNode = null;
-    if (view === "run" && openRun) {
+    if (view === "run") {
+      const targetWorkspace = openRun?.run ?? summary.home;
       content = (
         <Suspense fallback={<DataStudioSkeleton />}>
           <DataStudio
-            key={openRun.run.id}
+            renderSidebar={renderSidebar}
+            key={targetWorkspace.id}
             project={project}
             userId={userId}
-            workspace={openRun.run}
+            workspace={targetWorkspace}
             homeWorkspace={summary.home}
-            runLabel={`Run ${openRun.tag}`}
-            runTitle={openRun.title}
+            runLabel={openRun ? `Run ${openRun.tag}` : "Run #001"}
+            runTitle={openRun ? openRun.title : "Initial data preparation"}
             historyHref={`${home}?view=runs`}
             galleryHref={base}
             canWrite={canWrite}
-            phaseRequest={phaseRequest}
-            onActivePhase={setActivePhase}
           />
         </Suspense>
       );
-    } else if (view === "setup" && params.get("steward") === "1") {
+    } else if (view === "setup") {
       content = (
         <Suspense fallback={<DataStudioSkeleton />}>
           <DataStudio
-            key={`${summary.home.id}:steward`}
+            renderSidebar={renderSidebar}
+            key={summary.home.id}
             project={project}
             userId={userId}
             workspace={summary.home}
             homeWorkspace={summary.home}
             runLabel="Setup"
-            runTitle="Find a dataset with Steward"
-            historyHref={`${home}?view=setup`}
+            runTitle={summary.name}
+            historyHref={`${home}?view=runs`}
             galleryHref={base}
             canWrite={canWrite}
           />
         </Suspense>
       );
     } else {
+      const newRunAction = summary.setupDone && canWrite ? () => setSheet(true) : undefined;
       if (view === "first") {
         content = <FirstRunView {...shared} canWrite={canWrite} />;
       } else if (view === "runs") {
-        content = <RunHistoryView {...shared} />;
+        content = <RunHistoryView {...shared} onNewRun={newRunAction} />;
       } else if (view === "versions") {
-        content = <VersionsView {...shared} />;
+        content = (
+          <VersionsView
+            {...shared}
+            selectedId={selectedVersionId}
+            onSelect={setSelectedVersionId}
+            asideTab={versionAsideTab}
+            onAsideTabChange={setVersionAsideTab}
+            onNewRun={newRunAction}
+          />
+        );
       } else if (view === "handoffs") {
-        content = <HandoffsView {...shared} canWrite={canWrite} approveId={params.get("approve")} />;
+        content = (
+          <HandoffsView
+            {...shared}
+            canWrite={canWrite}
+            approveId={params.get("approve")}
+            selectedId={selectedHandoffId}
+            onSelect={setSelectedHandoffId}
+            onNewRun={newRunAction}
+          />
+        );
       } else {
-        content = <SettingsView {...shared} />;
+        content = <SettingsView {...shared} canWrite={canWrite} />;
       }
+      const workspaceAside =
+        view === "versions" ? (
+          <VersionDetailAside
+            {...shared}
+            selectedId={selectedVersionId}
+            canWrite={canWrite}
+            asideTab={versionAsideTab}
+            onAsideTabChange={setVersionAsideTab}
+          />
+        ) : view === "handoffs" ? (
+          <HandoffDetailAside {...shared} selectedId={selectedHandoffId} />
+        ) : view === "runs" || view === "settings" ? (
+          <WorkspaceContractAside {...shared} />
+        ) : undefined;
       content = (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
-            <h1 className="font-medium">{TITLES[view]}</h1>
-            <span className="min-w-0 truncate text-muted-foreground text-xs">{summary.name}</span>
-            <span className="ml-auto flex items-center gap-2">
-              {summary.setupDone && view !== "first" && canWrite && (
-                <Button size="sm" onClick={() => setSheet(true)}>
-                  <Plus data-icon="inline-start" />
-                  New run
-                </Button>
-              )}
-              <Button asChild variant="outline" size="icon-sm">
-                <Link href={base} aria-label="Back to Data workspaces">
-                  <Minimize2 />
+        <StudioLayout
+          label={summary.name}
+          sidebar={renderSidebar(null)}
+          aside={workspaceAside}
+          header={
+            <>
+              <Button
+                asChild
+                variant="ghost"
+                size="xs"
+                className="h-7 shrink-0 px-1.5 text-muted-foreground text-xs hover:text-foreground"
+              >
+                <Link href={base}>
+                  <ChevronLeft data-icon="inline-start" className="size-3.5" />
+                  <span className="max-sm:sr-only">Data workspaces</span>
                 </Link>
               </Button>
-            </span>
-          </header>
-          <div className="min-h-0 flex-1 overflow-y-auto bg-muted/20 p-4 md:p-6">{content}</div>
-        </div>
+              <span aria-hidden className="text-muted-foreground/60 text-xs">
+                /
+              </span>
+              <h1 className="shrink-0 font-medium text-[13px]">{TITLES[view]}</h1>
+              <span className="min-w-0 truncate text-muted-foreground text-xs">{summary.name}</span>
+            </>
+          }
+        >
+          <div className="min-h-0 flex-1 overflow-y-auto bg-background px-5 py-6 md:px-10 md:py-7">{content}</div>
+        </StudioLayout>
       );
     }
     body = content;
   }
 
-  if (summary && !summary.loading && view === "setup" && params.get("steward") !== "1") {
-    return (
-      <TooltipProvider>
-        <section
-          aria-label={`${summary.name} workspace setup`}
-          data-workspace-studio=""
-          className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background md:flex-row"
-        >
-          <SetupScreen
-            project={project}
-            userId={userId}
-            canWrite={canWrite}
-            summary={summary}
-            summaries={summaries}
-            dataset={dataset}
-            onSealed={() => setHoldSetup(true)}
-            onFinished={() => {
-              setHoldSetup(false);
-              router.replace(`${home}?view=first`);
-            }}
-            onAskSteward={() => router.push(`${home}?view=setup&steward=1`)}
-          />
-        </section>
-      </TooltipProvider>
-    );
-  }
-
   return (
     <TooltipProvider>
-      <section
-        aria-label={summary ? `${summary.name} workspace` : "Data workspace"}
-        data-workspace-studio=""
-        className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background xl:flex-row"
-      >
-        {summary && (
-          <StudioNavigation>
-            <WorkspaceExplorer
-              projectId={project.id}
-              summary={summary}
-              dataset={dataset.info?.datasetName ?? null}
-              view={view ?? "runs"}
-              openRun={openRun}
-              activePhase={activePhase}
-              queued={queued}
-              canWrite={canWrite}
-              onNewRun={() => setSheet(true)}
-              onSelectPhase={(key) => setPhaseRequest({ key, nonce: Date.now() })}
-            />
-          </StudioNavigation>
-        )}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</div>
-        {summary?.setupDone && (
-          <NewRunSheet
-            projectId={project.id}
-            summary={summary}
-            dataset={dataset}
-            canWrite={canWrite}
-            open={sheet}
-            onOpenChange={setSheet}
-          />
-        )}
-      </section>
+      {body}
+      {summary?.setupDone && (
+        <NewRunSheet
+          projectId={project.id}
+          summary={summary}
+          dataset={dataset}
+          canWrite={canWrite}
+          open={sheet}
+          onOpenChange={setSheet}
+        />
+      )}
     </TooltipProvider>
   );
 }

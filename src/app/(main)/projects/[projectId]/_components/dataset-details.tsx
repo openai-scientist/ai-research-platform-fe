@@ -6,7 +6,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ChartColumnBig, ChevronDown, Download, History, Package, Pencil, ShieldAlert, Trash2 } from "lucide-react";
+import {
+  ChartColumnBig,
+  ChevronDown,
+  Download,
+  FlaskConical,
+  History,
+  Package,
+  Pencil,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -65,6 +76,7 @@ import { displayDatasetName } from "@/lib/display-filename";
 import { ProjectRole } from "@/types/enums";
 
 import { resolveDatasetExploreAction, resolveVersionExploreAction } from "../explore/_components/explore-url";
+import { workspacesUrl } from "../workspaces/_components/workspace-links";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connections/dataset-connection-source";
 import { useDatasetApproval } from "./dataset-approval";
@@ -345,6 +357,14 @@ export function DatasetDetails({
                 {shownIsPackage && <PackageBadge count={shownFileCount} />}
               </div>
               <div className="flex max-w-full flex-wrap items-center gap-2">
+                {resolvedLatest && (
+                  <Button asChild>
+                    <Link prefetch={false} href={workspacesUrl(project.id)}>
+                      <FlaskConical data-icon="inline-start" />
+                      Open in Data Studio
+                    </Link>
+                  </Button>
+                )}
                 {exploreAction &&
                   (exploreAction.href ? (
                     <Button asChild variant="secondary">
@@ -512,6 +532,22 @@ export function DatasetDetails({
             )}
             {dataset.description?.trim() && (
               <p className="max-w-prose whitespace-pre-wrap break-words text-sm">{dataset.description.trim()}</p>
+            )}
+            {shown && shownFlow === "file" && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/30 px-3.5 py-2.5 text-xs">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <ShieldCheck className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <span className="font-medium text-foreground">Original asset preserved</span>
+                  {shown.original_filename && (
+                    <Badge variant="outline" className="max-w-56 truncate bg-background font-mono text-[11px]">
+                      {shown.original_filename}
+                    </Badge>
+                  )}
+                  <span className="text-muted-foreground">
+                    Uploaded values are never modified here — clean and explore with full provenance in Data Studio.
+                  </span>
+                </div>
+              </div>
             )}
           </header>
           <PersonalColumnsButton

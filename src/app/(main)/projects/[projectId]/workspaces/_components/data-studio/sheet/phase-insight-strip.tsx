@@ -306,7 +306,13 @@ export function PhaseInsightStrip({
               />
               <span className="font-semibold text-foreground">Verification scorecard</span>
               <span className="font-mono text-muted-foreground tabular-nums">
-                <AnimatedNumber value={passed} duration={450} />/{verifyConditions.length} checks passing
+                {verifyConditions.length ? (
+                  <>
+                    <AnimatedNumber value={passed} duration={450} />/{verifyConditions.length} checks passing
+                  </>
+                ) : (
+                  "Check details unavailable"
+                )}
               </span>
             </div>
             {verdictClean !== undefined && (

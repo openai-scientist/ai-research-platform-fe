@@ -15,6 +15,7 @@ import {
   type TimelineState,
 } from "@/app/(main)/projects/[projectId]/workspaces/_components/data-studio/timeline-reducer";
 import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
+import { projectKeys } from "@/lib/api/query-keys";
 import {
   type AgentDeltaEvent,
   type AgentMode,
@@ -311,6 +312,10 @@ export function useWorkspaceAgent({
           dispatch({ type: "record", record });
           if (live && MUTATING_RECORD_KINDS.has(record.kind)) {
             scheduleInvalidate();
+            const toolName = typeof record.payload?.tool === "string" ? record.payload.tool : "";
+            if (record.kind === "tool.finished" && (toolName === "data_intake" || toolName === "data_publish")) {
+              void queryClient.invalidateQueries({ queryKey: projectKeys.datasetLists(projectId) });
+            }
           }
         },
         onDelta: (delta) => {
@@ -328,7 +333,7 @@ export function useWorkspaceAgent({
     );
 
     return stop;
-  }, [enabled, projectId, scheduleInvalidate, workspaceId]);
+  }, [enabled, projectId, queryClient, scheduleInvalidate, workspaceId]);
 
   const ensureSession = useCallback(async (): Promise<string> => {
     if (sessionIdRef.current) return sessionIdRef.current;

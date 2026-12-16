@@ -94,7 +94,7 @@ export function useRunItems(projectId: string, history: readonly RunRecord[], hi
         phaseText: !result.data ? "" : done ? "Completed" : number || "Choose",
         action: done ? "View" : result.data?.clean_version ? "Resume" : "Open",
         progress: result.data,
-        handedOff: phases.some((p) => p.key === "handoff" && p.state === "done"),
+        handedOff: phases.some((p) => p.key === "handoff" && (p.published === true || p.state === "done")),
         verified:
           phases.some((p) => p.key === "verify" && p.state === "done") || result.data?.verification?.clean === true,
         sealed: phases.some((p) => p.key === "intake" && p.sealed === true),

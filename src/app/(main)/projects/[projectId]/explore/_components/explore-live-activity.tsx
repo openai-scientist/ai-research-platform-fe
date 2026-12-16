@@ -258,32 +258,42 @@ const SettledBlock = memo(function SettledBlock({ source }: { source: string }) 
   );
 });
 
+const DRAFT_ANSWER_CLASS =
+  "explore-draft-answer min-w-0 text-foreground/95 text-sm leading-relaxed sm:text-[15px] [&_li]:min-w-0 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:min-w-0 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-5";
+
 /**
  * The answer `text` so far, each word fading in as it appears. With `animate` false the text
  * there when it is first shown appears at once, and only what is added later fades in.
+ * Set `fadeWords` to false for steady streaming without per-word blur transitions.
  */
 export function DraftAnswerText({
   text,
   writing,
   animate = true,
+  fadeWords = animate,
+  className,
 }: {
   text: string;
   writing: boolean;
   animate?: boolean;
+  fadeWords?: boolean;
+  className?: string;
 }) {
+  const isStatic = !writing && !animate;
   const [settled] = useState(() => (animate ? 0 : text.length));
   const [settledBlocks] = useState(() => (animate ? 0 : markdownBlocks(draftMarkdown(text)).length));
-  const shown = useSmoothText(text, !writing, settled);
-  const blocks = useMemo(() => markdownBlocks(draftMarkdown(shown)), [shown]);
+  const shown = useSmoothText(text, !writing, isStatic ? text.length : settled);
+  const blocks = useMemo(() => markdownBlocks(draftMarkdown(isStatic ? text : shown)), [isStatic, shown, text]);
   if (!blocks.length) return null;
+  const lastBlockIndex = blocks.length - 1;
   return (
     <div
-      className="explore-draft-answer min-w-0 text-foreground/95 text-sm leading-relaxed sm:text-[15px] [&_li]:min-w-0 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:min-w-0 [&_strong]:font-semibold [&_ul]:list-disc [&_ul]:pl-5"
+      className={cn(DRAFT_ANSWER_CLASS, className)}
       data-draft-answer="true"
       data-writing={writing ? "true" : undefined}
     >
       {blocks.map((block, index) =>
-        index < settledBlocks ? (
+        isStatic || !fadeWords || index < settledBlocks || index < lastBlockIndex ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: blocks only grow at the end
           <SettledBlock key={index} source={block} />
         ) : (

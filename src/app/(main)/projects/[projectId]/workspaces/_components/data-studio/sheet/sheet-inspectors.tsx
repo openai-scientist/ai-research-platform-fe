@@ -25,7 +25,6 @@ import {
   type EdaStoryResult,
   type FindingItem,
   type OutcomeViewResponse,
-  type SchemaColumn,
 } from "@/lib/api/services/dsw";
 
 import type { StudioInlineError } from "../data-studio-errors";
@@ -37,11 +36,8 @@ import { formatFindingKind } from "../workflow/phase-4-diagnose/diagnose-model";
 import { EdaChartRenderer } from "../workflow/phase-6-eda/eda-chart-renderer";
 import { FeaturesPatternsPanel } from "../workflow/phase-6-eda/features-patterns-panel";
 import { ComparePanel } from "../workflow/phase-7-verify/compare-panel";
-import { HandoffSchemaAndQuestions } from "../workflow/phase-8-handoff/handoff-schema-card";
-import { PublishReadinessCard } from "../workflow/phase-8-handoff/publish-readiness-card";
-import { PurposeViewsCard } from "../workflow/phase-8-handoff/purpose-views-card";
-import type { WorkflowPhaseKey } from "../workflow/types";
 import { describeDswError } from "../workflow/workflow-errors";
+import { PublishVersionDialogBody } from "./publish-version-dialog-body";
 
 export type ActiveSheetInspector =
   | { kind: "column_eda"; column: string }
@@ -49,6 +45,7 @@ export type ActiveSheetInspector =
   | { kind: "documents_context" }
   | { kind: "coverage_sorted" }
   | { kind: "verify_details" }
+  | { kind: "compare_versions" }
   | { kind: "handoff_publish" }
   | null;
 
@@ -62,21 +59,18 @@ export function SheetInspectorDialog({
   workspaceId,
   datasetId,
   versionId,
+  datasetName,
   canWrite,
   checked,
   progress,
   handoff,
-  handoffLoading,
   dictionary,
   context,
   findings,
   coverage,
   versions,
-  schemaColumns,
-  forbiddenColumns,
   edaStory,
   outcomeView,
-  onSelectPhase,
   onRunEda,
   edaRunning,
 }: {
@@ -86,21 +80,18 @@ export function SheetInspectorDialog({
   workspaceId: string;
   datasetId: string | null | undefined;
   versionId: string | null | undefined;
+  datasetName: string;
   canWrite: boolean;
   checked: boolean;
   progress: DataProgressResponse;
   handoff: DataHandoffDocument | undefined;
-  handoffLoading: boolean;
   dictionary: DictionaryResponse | undefined;
   context: DataContextItem | null | undefined;
   findings: readonly FindingItem[];
   coverage: CoverageCard | undefined;
   versions: readonly CleanVersionItem[];
-  schemaColumns: readonly SchemaColumn[];
-  forbiddenColumns: readonly string[];
   edaStory: EdaStoryResult | null;
   outcomeView: OutcomeViewResponse | null;
-  onSelectPhase: (phase: WorkflowPhaseKey) => void;
   onRunEda: () => void;
   edaRunning: boolean;
 }) {
@@ -156,9 +147,12 @@ export function SheetInspectorDialog({
   } else if (inspector.kind === "verify_details") {
     title = "Independent critique & version comparison";
     description = "Compare clean versions side by side and resolve any independent critique disagreements.";
+  } else if (inspector.kind === "compare_versions") {
+    title = "Compare clean versions";
+    description = "Diff cleaning steps, changed exploration cells, rationales, and approvals between any two versions.";
   } else if (inspector.kind === "handoff_publish") {
-    title = "Publish, views & export pack";
-    description = "Check publish readiness, create purpose views, and download the notebook or review pack.";
+    title = "Publish clean dataset version";
+    description = "Freeze this validated revision so downstream research stages can use it.";
   }
 
   const columnCharts: EdaItem[] =
@@ -172,7 +166,13 @@ export function SheetInspectorDialog({
 
   return (
     <Dialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent
+        className={
+          inspector.kind === "handoff_publish"
+            ? "max-h-[85vh] overflow-y-auto sm:max-w-xl"
+            : "max-h-[85vh] overflow-y-auto sm:max-w-3xl"
+        }
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -230,7 +230,7 @@ export function SheetInspectorDialog({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-foreground text-sm">{outcomeView.item.title}</span>
                   <Badge variant="outline" className="font-mono text-[10px]">
-                    hypothesis · recorded look {outcomeView.look}
+                    Exploration · recorded look {outcomeView.look}
                   </Badge>
                 </div>
                 <EdaChartRenderer spec={outcomeView.item.spec} />
@@ -411,42 +411,31 @@ export function SheetInspectorDialog({
           </div>
         )}
 
+        {inspector.kind === "compare_versions" && (
+          <ComparePanel
+            embedded
+            projectId={projectId}
+            workspaceId={workspaceId}
+            datasetId={datasetId}
+            versions={[...versions]}
+            canWrite={canWrite}
+          />
+        )}
+
         {inspector.kind === "handoff_publish" && (
-          <div className="flex flex-col gap-4">
-            <PublishReadinessCard
-              projectId={projectId}
-              workspaceId={workspaceId}
-              datasetId={datasetId}
-              versionId={versionId}
-              canWrite={canWrite}
-              checked={checked}
-              published={progress.phases?.find((p) => p.key === "handoff")?.published === true}
-              progress={progress}
-              handoff={handoff}
-              handoffLoading={handoffLoading}
-              onSelectPhase={(ph) => {
-                onClose();
-                onSelectPhase(ph);
-              }}
-            />
-            <PurposeViewsCard
-              projectId={projectId}
-              workspaceId={workspaceId}
-              datasetId={datasetId}
-              canWrite={canWrite}
-              checked={checked}
-              handoff={handoff}
-              schemaColumns={[...schemaColumns]}
-              forbiddenColumns={[...forbiddenColumns]}
-            />
-            <HandoffSchemaAndQuestions
-              projectId={projectId}
-              workspaceId={workspaceId}
-              datasetId={datasetId}
-              checked={checked}
-              handoff={handoff}
-            />
-          </div>
+          <PublishVersionDialogBody
+            projectId={projectId}
+            workspaceId={workspaceId}
+            datasetId={datasetId}
+            versionId={versionId}
+            datasetName={datasetName}
+            canWrite={canWrite}
+            checked={checked}
+            published={progress.phases?.find((p) => p.key === "handoff")?.published === true}
+            progress={progress}
+            handoff={handoff}
+            onClose={onClose}
+          />
         )}
       </DialogContent>
     </Dialog>

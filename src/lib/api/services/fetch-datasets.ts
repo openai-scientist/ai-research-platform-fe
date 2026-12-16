@@ -123,6 +123,8 @@ interface DatasetVersionFields {
   id: string;
   dataset_id: string;
   version_number: number;
+  kind?: "original" | "intake" | "published";
+  parent_version_id?: string | null;
   original_filename: string;
   name_suggestion?: { status: string; name?: string | null } | null;
   size_bytes: number;
@@ -404,7 +406,7 @@ export const fetchDatasets = {
   getVersions: async (
     projectId: string,
     datasetId: string,
-    params?: ListParams,
+    params?: ListParams & { kind?: "original" | "intake" | "published" | "all" },
     signal?: AbortSignal,
   ): Promise<DatasetVersionListResponse> => {
     const response = await apiService.get<DatasetVersionListResponse>(

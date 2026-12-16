@@ -87,13 +87,25 @@ export function dequeueRun(projectId: string, id: string) {
 export type ApprovalState = "pending" | "approved" | "rejected";
 const EMPTY_APPROVALS: Record<string, { state: ApprovalState; at: string }> = {};
 const approvalKey = (projectId: string) => `dsw-handoff-approvals:${projectId}`;
+export type HandoffApprovalRecord = { state: ApprovalState; at: string; note?: string };
 export const useHandoffApprovals = (projectId: string) =>
-  useStored<Record<string, { state: ApprovalState; at: string }>>(approvalKey(projectId), EMPTY_APPROVALS);
-export function decideHandoff(projectId: string, runId: string, state: Exclude<ApprovalState, "pending">) {
+  useStored<Record<string, HandoffApprovalRecord>>(approvalKey(projectId), EMPTY_APPROVALS);
+export function decideHandoff(
+  projectId: string,
+  runId: string,
+  state: Exclude<ApprovalState, "pending">,
+  note?: string,
+) {
+  const trimmed = note?.trim();
   write(approvalKey(projectId), {
     ...read(approvalKey(projectId), EMPTY_APPROVALS),
-    [runId]: { state, at: new Date().toISOString() },
+    [runId]: { state, at: new Date().toISOString(), ...(trimmed ? { note: trimmed } : {}) },
   });
+}
+export function resetHandoffDecision(projectId: string, runId: string) {
+  const current = { ...read(approvalKey(projectId), EMPTY_APPROVALS) };
+  delete current[runId];
+  write(approvalKey(projectId), current);
 }
 
 // ---- Run plan (MOCK) --------------------------------------------------------------------------------------------

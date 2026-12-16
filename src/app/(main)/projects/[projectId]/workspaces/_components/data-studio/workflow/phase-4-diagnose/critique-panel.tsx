@@ -1,15 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   ChevronDown,
-  ChevronRight,
+  EyeOff,
+  FastForward,
   Gavel,
   Handshake,
+  Lock,
+  Play,
   RefreshCw,
   Shield,
   ShieldAlert,
@@ -81,6 +86,89 @@ function DisagreementStatusPill({ disagreement }: { disagreement: CritiqueDisagr
   );
 }
 
+function renderInlineFormatted(text: string): ReactNode[] {
+  // Turn inline `column_name` backticks into crisp code pills and highlight standalone numbers/ratios.
+  const segments = text.split(/(`[^`]+`)/g);
+  return segments.map((seg, i) => {
+    if (seg.startsWith("`") && seg.endsWith("`") && seg.length > 2) {
+      return (
+        <code
+          key={`code-${i}-${seg}`}
+          className="mx-0.5 rounded border border-border/80 bg-muted/60 px-1.5 py-px font-mono text-[11px] text-foreground"
+        >
+          {seg.slice(1, -1)}
+        </code>
+      );
+    }
+    const parts = seg.split(/(\b\d+(?:\.\d+)?(?:\s*(?:of|\/)\s*\d+(?:\.\d+)?)?%?)/g);
+    return parts.map((part, j) =>
+      /^\d/.test(part) ? (
+        <strong key={`num-${i}-${j}-${part}`} className="font-mono font-semibold text-foreground tabular-nums">
+          {part}
+        </strong>
+      ) : (
+        part
+      ),
+    );
+  });
+}
+
+function parseComparisonSummary(raw: string): { lead: string | null; bullets: string[]; takeaway: string | null } {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  let lead: string | null = null;
+  const bullets: string[] = [];
+  const trailing: string[] = [];
+  for (const line of lines) {
+    if (/^[-*•]\s+/.test(line)) {
+      bullets.push(line.replace(/^[-*•]\s+/, "").trim());
+    } else if (bullets.length === 0 && !lead) {
+      lead = line;
+    } else {
+      trailing.push(line);
+    }
+  }
+  return {
+    lead,
+    bullets,
+    takeaway: trailing.length > 0 ? trailing.join(" ") : null,
+  };
+}
+
+function classifyBlindFinding(name: string, reason: string): { label: string; tone: string } {
+  const haystack = `${name} ${reason}`.toLowerCase();
+  if (/leak|timing|after|consequence|post-decision/.test(haystack)) {
+    return {
+      label: "Leakage risk",
+      tone: "border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200",
+    };
+  }
+  if (/duplicat/.test(haystack)) {
+    return {
+      label: "Duplicates",
+      tone: "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200",
+    };
+  }
+  if (/cluster|repeat|unit|group|depend/.test(haystack)) {
+    return {
+      label: "Clustered unit",
+      tone: "border-indigo-500/30 bg-indigo-500/10 text-indigo-800 dark:text-indigo-200",
+    };
+  }
+  if (/missing|null|mcar|mar|mnar|imput/.test(haystack)) {
+    return {
+      label: "Missing data",
+      tone: "border-sky-500/30 bg-sky-500/10 text-sky-800 dark:text-sky-200",
+    };
+  }
+  return {
+    label: "Audit note",
+    tone: "border-border bg-muted/60 text-muted-foreground",
+  };
+}
+
 function summarizeEvidence(ids: string[]): string | null {
   if (ids.length === 0) return null;
   const counts = new Map<string, number>();
@@ -104,6 +192,66 @@ function summarizeEvidence(ids: string[]): string | null {
   return `Cited ${parts.join(", ")}`;
 }
 
+function getAssistantDefenseText(disagreement: CritiqueDisagreement, assistantCited: string | null): string {
+  const raw = disagreement.reason?.trim();
+  if (raw) return raw.charAt(0).toUpperCase() + raw.slice(1);
+  if (assistantCited) return `Stands by the current treatment (${assistantCited.toLowerCase()}).`;
+  return "No counter-evidence recorded by the Data agent.";
+}
+
+function StreamedDebateText({ text, streaming, onDone }: { text: string; streaming: boolean; onDone?: () => void }) {
+  const [shownCount, setShownCount] = useState(() => (streaming ? 0 : text.length));
+  const doneRef = useRef(false);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+
+  useEffect(() => {
+    if (!streaming) {
+      setShownCount(text.length);
+      doneRef.current = true;
+      return;
+    }
+    setShownCount(0);
+    doneRef.current = false;
+    if (text.length === 0) {
+      doneRef.current = true;
+      onDoneRef.current?.();
+      return;
+    }
+    // Pace so short texts (~50 chars) take ~450ms and long paragraphs (~320 chars) take ~1.7s.
+    const stepChars = Math.max(4, Math.ceil(text.length / 48));
+    const timer = window.setInterval(() => {
+      setShownCount((current) => {
+        const next = Math.min(text.length, current + stepChars);
+        if (next >= text.length && !doneRef.current) {
+          doneRef.current = true;
+          window.clearInterval(timer);
+          window.setTimeout(() => onDoneRef.current?.(), 180);
+        }
+        return next;
+      });
+    }, 30);
+    return () => window.clearInterval(timer);
+  }, [text, streaming]);
+
+  const visible = streaming ? text.slice(0, shownCount) : text;
+  const stillTyping = streaming && shownCount < text.length;
+
+  return (
+    <>
+      {visible}
+      {stillTyping && (
+        <span
+          aria-hidden="true"
+          className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse rounded-full bg-current opacity-70"
+        />
+      )}
+    </>
+  );
+}
+
+type DebateStreamPhase = "critic" | "assistant" | "done";
+
 function DisagreementCard({
   disagreement,
   index,
@@ -112,6 +260,10 @@ function DisagreementCard({
   datasetId,
   canWrite,
   critiqueDone,
+  streamPhase,
+  onCriticStreamDone,
+  onAssistantStreamDone,
+  cardRef,
   onErrorAction,
 }: {
   disagreement: CritiqueDisagreement;
@@ -121,6 +273,10 @@ function DisagreementCard({
   datasetId?: string | null;
   canWrite: boolean;
   critiqueDone: boolean;
+  streamPhase: DebateStreamPhase;
+  onCriticStreamDone?: () => void;
+  onAssistantStreamDone?: () => void;
+  cardRef?: (el: HTMLDivElement | null) => void;
   onErrorAction: (action: { kind: string }) => void;
 }) {
   const queryClient = useQueryClient();
@@ -132,7 +288,10 @@ function DisagreementCard({
 
   const criticCited = summarizeEvidence(disagreement.critic_evidence);
   const assistantCited = summarizeEvidence(disagreement.assistant_evidence);
+  const defenseText = getAssistantDefenseText(disagreement, assistantCited);
   const canDecide = canWrite && critiqueDone && disagreement.status === "open" && !disagreement.resolved;
+  const showAssistant = streamPhase === "assistant" || streamPhase === "done";
+  const isCardStreaming = streamPhase !== "done";
 
   const handleDecide = async () => {
     if (!canDecide || submitting || !reason.trim()) return;
@@ -156,9 +315,10 @@ function DisagreementCard({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 6 }}
+      ref={cardRef}
+      initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.25, delay: Math.min(index, 6) * 0.04, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
       className="flex flex-col gap-3 py-4 text-xs"
     >
       {/* Thread title bar */}
@@ -168,22 +328,42 @@ function DisagreementCard({
             #{String(index + 1).padStart(2, "0")}
           </span>
           <span className="font-semibold text-foreground text-xs">{formatDisagreementKind(disagreement.kind)}</span>
+          {streamPhase === "critic" && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/12 px-2 py-0.5 text-[10px] font-medium text-orange-700 dark:text-orange-300">
+              <span className="size-1.5 animate-pulse rounded-full bg-orange-500" aria-hidden />
+              Critic arguing
+            </span>
+          )}
+          {streamPhase === "assistant" && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/12 px-2 py-0.5 text-[10px] font-medium text-indigo-700 dark:text-indigo-300">
+              <span className="size-1.5 animate-pulse rounded-full bg-indigo-500" aria-hidden />
+              Data agent responding
+            </span>
+          )}
         </div>
-        <DisagreementStatusPill disagreement={disagreement} />
+        {streamPhase === "done" && <DisagreementStatusPill disagreement={disagreement} />}
       </div>
 
       {/* Comment-style debate thread with agent avatars inside */}
-      <div className="flex flex-col gap-3 rounded-xl border bg-muted/15 p-3.5">
+      <div
+        className={cn(
+          "flex flex-col gap-3 rounded-xl border bg-muted/15 p-3.5 transition-all duration-300",
+          isCardStreaming &&
+            (streamPhase === "critic"
+              ? "border-orange-500/35 bg-orange-500/[0.03] ring-1 ring-orange-500/15"
+              : "border-indigo-500/35 bg-indigo-500/[0.03] ring-1 ring-indigo-500/15"),
+        )}
+      >
         {/* Turn 1: Independent Critic challenges */}
         <motion.div
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
           className="grid grid-cols-[auto_minmax(0,1fr)] gap-3"
         >
           <div className="flex flex-col items-center">
             <AgentAvatar agent="skeptic" size="md" />
-            <span className="mt-1.5 w-px flex-1 bg-border" aria-hidden />
+            {showAssistant && <span className="mt-1.5 w-px flex-1 bg-border" aria-hidden />}
           </div>
           <div className="flex min-w-0 flex-col gap-1 pb-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -194,57 +374,67 @@ function DisagreementCard({
               </span>
               {criticCited && <span className="text-[11px] text-muted-foreground">· {criticCited}</span>}
             </div>
-            <p className="max-w-3xl text-foreground/95 text-[13px] leading-relaxed">{disagreement.text}</p>
-            {disagreement.unsourced_numbers && disagreement.unsourced_numbers.length > 0 && (
-              <div className="mt-1 flex items-start gap-1.5 border-l-2 border-amber-500/70 py-0.5 pl-2.5 text-[11px] text-amber-900 dark:text-amber-200">
-                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  Numbers not backed by cited evidence:{" "}
-                  <code className="font-mono">{disagreement.unsourced_numbers.join(", ")}</code>
-                </span>
-              </div>
-            )}
+            <p className="max-w-3xl text-foreground/95 text-[13px] leading-relaxed">
+              <StreamedDebateText
+                text={disagreement.text}
+                streaming={streamPhase === "critic"}
+                onDone={onCriticStreamDone}
+              />
+            </p>
+            {streamPhase !== "critic" &&
+              disagreement.unsourced_numbers &&
+              disagreement.unsourced_numbers.length > 0 && (
+                <div className="mt-1 flex items-start gap-1.5 border-l-2 border-amber-500/70 py-0.5 pl-2.5 text-[11px] text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Numbers not backed by cited evidence:{" "}
+                    <code className="font-mono">{disagreement.unsourced_numbers.join(", ")}</code>
+                  </span>
+                </div>
+              )}
           </div>
         </motion.div>
 
         {/* Turn 2: Data agent position / verification note */}
-        <motion.div
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.24, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
-          className="grid grid-cols-[auto_minmax(0,1fr)] gap-3"
-        >
-          <div className="flex flex-col items-center">
-            <AgentAvatar agent="methodologist" size="md" />
-            {(Boolean(disagreement.resolved) || canDecide) && (
-              <span className="mt-1.5 w-px flex-1 bg-border" aria-hidden />
-            )}
-          </div>
-          <div className="flex min-w-0 flex-col gap-1 pb-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-foreground text-xs">Data agent</span>
-              <span className="inline-flex h-4.5 items-center gap-1 rounded-full bg-indigo-500/12 px-1.5 font-medium text-[10.5px] text-indigo-700 dark:text-indigo-300">
-                <Shield className="size-2.5" aria-hidden="true" />
-                Defends
-              </span>
-              {assistantCited && <span className="text-[11px] text-muted-foreground">· {assistantCited}</span>}
+        {showAssistant && (
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            className="grid grid-cols-[auto_minmax(0,1fr)] gap-3"
+          >
+            <div className="flex flex-col items-center">
+              <AgentAvatar agent="methodologist" size="md" />
+              {streamPhase === "done" && (Boolean(disagreement.resolved) || canDecide) && (
+                <span className="mt-1.5 w-px flex-1 bg-border" aria-hidden />
+              )}
             </div>
-            <p className="max-w-3xl text-muted-foreground text-xs leading-relaxed">
-              {disagreement.reason?.trim()
-                ? disagreement.reason
-                : assistantCited
-                  ? `Stands by the current treatment (${assistantCited.toLowerCase()}).`
-                  : "No counter-evidence recorded by the Data agent."}
-            </p>
-          </div>
-        </motion.div>
+            <div className="flex min-w-0 flex-col gap-1 pb-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-foreground text-xs">Data agent</span>
+                <span className="inline-flex h-4.5 items-center gap-1 rounded-full bg-indigo-500/12 px-1.5 font-medium text-[10.5px] text-indigo-700 dark:text-indigo-300">
+                  <Shield className="size-2.5" aria-hidden="true" />
+                  Defends
+                </span>
+                {assistantCited && <span className="text-[11px] text-muted-foreground">· {assistantCited}</span>}
+              </div>
+              <p className="max-w-3xl text-muted-foreground text-xs leading-relaxed">
+                <StreamedDebateText
+                  text={defenseText}
+                  streaming={streamPhase === "assistant"}
+                  onDone={onAssistantStreamDone}
+                />
+              </p>
+            </div>
+          </motion.div>
+        )}
 
         {/* Turn 3: User ruling (if already decided) */}
-        {disagreement.resolved && (
+        {streamPhase === "done" && disagreement.resolved && (
           <motion.div
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.24, delay: 0.36, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
             className="grid grid-cols-[auto_minmax(0,1fr)] gap-3"
           >
             <span className="grid size-7 shrink-0 place-items-center rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
@@ -268,7 +458,7 @@ function DisagreementCard({
         {inlineError && <StudioErrorAlert error={inlineError} onAction={onErrorAction} />}
 
         {/* Turn 3: Interactive ruling form when open */}
-        {canDecide && (
+        {streamPhase === "done" && canDecide && (
           <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 pt-1">
             <span className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
               <Gavel className="size-3.5" aria-hidden="true" />
@@ -366,10 +556,84 @@ export function CritiquePanel({
   const disagreements = detail?.critique.disagreements ?? [];
   const blindFindings = detail?.critique.findings ?? [];
 
+  // Live streaming debate playback (Critic -> Data agent, round by round, smooth auto-scroll)
+  const [debateCursor, setDebateCursor] = useState<{ index: number; speaker: "critic" | "assistant" } | null>(null);
+  const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const playedKeyRef = useRef<string | null>(null);
+  const userScrolledRef = useRef(false);
+
+  const debateKey =
+    detail && detail.state !== "not_independent" && disagreements.length > 0
+      ? `${workspaceId}:v${detail.version}:${disagreements.length}`
+      : null;
+
+  const startDebatePlayback = useCallback(() => {
+    if (disagreements.length === 0) return;
+    const reduced =
+      typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    if (reduced) {
+      setDebateCursor(null);
+      return;
+    }
+    userScrolledRef.current = false;
+    setDebateCursor({ index: 0, speaker: "critic" });
+  }, [disagreements.length]);
+
+  const skipDebatePlayback = useCallback(() => {
+    setDebateCursor(null);
+  }, []);
+
+  useEffect(() => {
+    if (!debateKey || isRunning) return;
+    if (playedKeyRef.current === debateKey) return;
+    playedKeyRef.current = debateKey;
+    startDebatePlayback();
+  }, [debateKey, isRunning, startDebatePlayback]);
+
+  // Respect user manual scrolling while letting the debate finish streaming
+  useEffect(() => {
+    if (!debateCursor) return;
+    const onUserScroll = () => {
+      userScrolledRef.current = true;
+    };
+    window.addEventListener("wheel", onUserScroll, { passive: true });
+    window.addEventListener("touchstart", onUserScroll, { passive: true });
+    return () => {
+      window.removeEventListener("wheel", onUserScroll);
+      window.removeEventListener("touchstart", onUserScroll);
+    };
+  }, [debateCursor]);
+
+  // Smoothly scroll each newly appearing round into center view
+  useEffect(() => {
+    if (!debateCursor || userScrolledRef.current) return;
+    const frame = requestAnimationFrame(() => {
+      cardRefs.current[debateCursor.index]?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [debateCursor]);
+
+  const handleCriticDone = useCallback((idx: number) => {
+    setDebateCursor((cur) =>
+      cur && cur.index === idx && cur.speaker === "critic" ? { index: idx, speaker: "assistant" } : cur,
+    );
+  }, []);
+
+  const handleAssistantDone = useCallback(
+    (idx: number) => {
+      setDebateCursor((cur) => {
+        if (!cur || cur.index !== idx || cur.speaker !== "assistant") return cur;
+        return idx + 1 < disagreements.length ? { index: idx + 1, speaker: "critic" } : null;
+      });
+    },
+    [disagreements.length],
+  );
+
   const handleStartCritique = async () => {
     if (!canWrite || starting || isRunning) return;
     setStarting(true);
     setStartError(null);
+    playedKeyRef.current = null;
     try {
       await dswFindingsCoverageCardsCritique.startCritique(projectId, workspaceId);
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
@@ -397,21 +661,50 @@ export function CritiquePanel({
           {detail?.critique.model && (
             <span className="font-mono text-[11px] text-muted-foreground">{detail.critique.model}</span>
           )}
+          {debateCursor && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 text-[10.5px] font-medium text-orange-800 dark:text-orange-200">
+              <span className="size-1.5 animate-pulse rounded-full bg-orange-500" aria-hidden />
+              <span className="font-mono tabular-nums">
+                #{String(debateCursor.index + 1).padStart(2, "0")}/{String(disagreements.length).padStart(2, "0")}
+              </span>
+              <span>{debateCursor.speaker === "critic" ? "Critic" : "Data agent"}</span>
+            </span>
+          )}
         </div>
 
-        {canWrite && !isRunning && (
-          <Button
-            type="button"
-            variant={detail ? "ghost" : "outline"}
-            size="xs"
-            disabled={starting}
-            onClick={() => void handleStartCritique()}
-            className={detail ? "text-muted-foreground hover:text-foreground" : undefined}
-          >
-            {starting ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
-            {starting ? "Starting…" : detail ? "Re-run" : "Run critique"}
-          </Button>
-        )}
+        <div className="flex items-center gap-1.5">
+          {debateCursor ? (
+            <Button type="button" variant="ghost" size="xs" onClick={skipDebatePlayback} className="gap-1 text-xs">
+              <FastForward className="size-3" aria-hidden />
+              Skip
+            </Button>
+          ) : detail && disagreements.length > 0 && !isRunning ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={startDebatePlayback}
+              className="gap-1 text-muted-foreground text-xs hover:text-foreground"
+            >
+              <Play className="size-3" aria-hidden />
+              Replay debate
+            </Button>
+          ) : null}
+
+          {canWrite && !isRunning && (
+            <Button
+              type="button"
+              variant={detail ? "ghost" : "outline"}
+              size="xs"
+              disabled={starting}
+              onClick={() => void handleStartCritique()}
+              className={detail ? "text-muted-foreground hover:text-foreground" : undefined}
+            >
+              {starting ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
+              {starting ? "Starting…" : detail ? "Re-run" : "Run critique"}
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="flex flex-col gap-4">
@@ -508,87 +801,215 @@ export function CritiquePanel({
                   </div>
                 ) : (
                   <div className="divide-y border-b">
-                    {disagreements.map((item, idx) => (
-                      <DisagreementCard
-                        key={`${item.kind}-${idx}-${item.text.slice(0, 24)}`}
-                        disagreement={item}
-                        index={idx}
-                        projectId={projectId}
-                        workspaceId={workspaceId}
-                        datasetId={datasetId}
-                        canWrite={canWrite}
-                        critiqueDone={detail.state === "done"}
-                        onErrorAction={onErrorAction}
-                      />
-                    ))}
+                    {disagreements.map((item, idx) => {
+                      if (debateCursor && idx > debateCursor.index) return null;
+                      const streamPhase: DebateStreamPhase = !debateCursor
+                        ? "done"
+                        : idx < debateCursor.index
+                          ? "done"
+                          : debateCursor.speaker;
+                      return (
+                        <DisagreementCard
+                          key={`${item.kind}-${idx}-${item.text.slice(0, 24)}`}
+                          disagreement={item}
+                          index={idx}
+                          projectId={projectId}
+                          workspaceId={workspaceId}
+                          datasetId={datasetId}
+                          canWrite={canWrite}
+                          critiqueDone={detail.state === "done"}
+                          streamPhase={streamPhase}
+                          onCriticStreamDone={() => handleCriticDone(idx)}
+                          onAssistantStreamDone={() => handleAssistantDone(idx)}
+                          cardRef={(el) => {
+                            cardRefs.current[idx] = el;
+                          }}
+                          onErrorAction={onErrorAction}
+                        />
+                      );
+                    })}
                   </div>
                 )}
               </div>
             )}
 
             {/* Collapsible critic blind-analysis notes & summary */}
-            {(blindFindings.length > 0 || detail.critique.text) && (
-              <Collapsible open={blindOpen} onOpenChange={setBlindOpen} className="rounded-lg border bg-muted/20 p-3">
-                <CollapsibleTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    type="button"
-                    className="h-auto justify-start whitespace-normal flex w-full items-center justify-between text-left font-medium text-foreground text-xs"
+            {(blindFindings.length > 0 || detail.critique.text) &&
+              (() => {
+                const parsedSummary = detail.critique.text ? parseComparisonSummary(detail.critique.text) : null;
+                return (
+                  <Collapsible
+                    open={blindOpen}
+                    onOpenChange={setBlindOpen}
+                    className="overflow-hidden rounded-xl border border-border/80 bg-card"
                   >
-                    <span>
-                      Blind analysis notes & comparison summary ({blindFindings.length} critic finding
-                      {blindFindings.length === 1 ? "" : "s"})
-                    </span>
-                    {blindOpen ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-                  </Button>
-                </CollapsibleTrigger>
+                    <CollapsibleTrigger asChild>
+                      <button
+                        type="button"
+                        className="flex w-full cursor-pointer items-center justify-between gap-3 bg-muted/25 px-4 py-3 text-left transition-colors hover:bg-muted/40"
+                      >
+                        <div className="flex min-w-0 flex-col gap-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <EyeOff className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                            <span className="font-semibold text-foreground text-xs">Independent blind audit</span>
+                            <Badge variant="outline" className="h-5 bg-background font-mono text-[10px]">
+                              {blindFindings.length} {blindFindings.length === 1 ? "finding" : "findings"}
+                            </Badge>
+                            <span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background px-2 py-px text-[10px] text-muted-foreground">
+                              <Lock className="size-2.5" aria-hidden />
+                              Locked before reading Data agent
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-muted-foreground">
+                            Issues the Critic flagged independently on the data before comparing with the Data
+                            agent&apos;s recipe.
+                          </span>
+                        </div>
+                        <ChevronDown
+                          className={cn(
+                            "size-4 shrink-0 text-muted-foreground transition-transform",
+                            blindOpen && "rotate-180",
+                          )}
+                          aria-hidden
+                        />
+                      </button>
+                    </CollapsibleTrigger>
 
-                <CollapsibleContent className="mt-3 flex flex-col gap-3 border-t pt-3 text-xs">
-                  {detail.critique.text && (
-                    <div className="flex flex-col gap-1">
-                      <span className="font-medium text-[11px] text-muted-foreground">Comparison summary</span>
-                      <p className="whitespace-pre-wrap text-foreground/90 leading-relaxed">{detail.critique.text}</p>
-                    </div>
-                  )}
+                    <CollapsibleContent className="flex flex-col gap-4 border-t border-border/70 p-4 text-xs">
+                      {/* Parsed comparison verdict (no raw dashes or literal backticks) */}
+                      {parsedSummary && (
+                        <div className="flex flex-col gap-2.5 rounded-xl border border-border/70 bg-muted/20 p-3.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-[11px] text-muted-foreground uppercase tracking-wide">
+                              Critic verdict
+                            </span>
+                            {parsedSummary.lead && (
+                              <span className="text-[11px] text-muted-foreground">{parsedSummary.lead}</span>
+                            )}
+                          </div>
 
-                  {blindFindings.length > 0 && (
-                    <div className="flex flex-col gap-2">
-                      <span className="font-medium text-[11px] text-muted-foreground">Locked blind findings</span>
-                      <ul className="flex flex-col gap-2">
-                        {blindFindings.map((note, idx) => {
-                          const name = typeof note.name === "string" ? note.name : `Finding ${idx + 1}`;
-                          const noteReason = typeof note.reason === "string" ? note.reason : "";
-                          const treatment = typeof note.treatment === "string" ? note.treatment : "";
-                          const cols = Array.isArray(note.columns)
-                            ? note.columns.filter((c): c is string => typeof c === "string")
-                            : [];
-                          return (
-                            <li key={`${name}-${idx}`} className="rounded-md border bg-background p-2.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-medium text-foreground">{name}</span>
-                                {cols.map((col) => (
-                                  <code key={col} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-                                    {col}
-                                  </code>
-                                ))}
-                              </div>
-                              {noteReason && <p className="mt-1 text-foreground/90">{noteReason}</p>}
-                              {treatment && (
-                                <p className="mt-1 text-muted-foreground">
-                                  <strong className="font-medium text-foreground">Suggested treatment:</strong>{" "}
-                                  {treatment}
-                                </p>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    </div>
-                  )}
-                </CollapsibleContent>
-              </Collapsible>
-            )}
+                          {parsedSummary.bullets.length > 0 ? (
+                            <ul className="flex flex-col gap-1.5">
+                              {parsedSummary.bullets.map((bullet, idx) => (
+                                <li
+                                  key={`verdict-${idx}-${bullet.slice(0, 20)}`}
+                                  className="flex items-start gap-2 text-foreground/90 leading-relaxed"
+                                >
+                                  <span
+                                    className="mt-1.5 size-1.5 shrink-0 rounded-full bg-orange-500/80"
+                                    aria-hidden
+                                  />
+                                  <span className="min-w-0">{renderInlineFormatted(bullet)}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            parsedSummary.lead && (
+                              <p className="text-foreground/90 leading-relaxed">
+                                {renderInlineFormatted(parsedSummary.lead)}
+                              </p>
+                            )
+                          )}
+
+                          {parsedSummary.takeaway && (
+                            <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/[0.07] px-3 py-2 text-amber-950 dark:border-amber-400/30 dark:text-amber-200">
+                              <AlertTriangle
+                                className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                                aria-hidden
+                              />
+                              <p className="leading-relaxed">{renderInlineFormatted(parsedSummary.takeaway)}</p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Structured 2-column grid of locked blind findings */}
+                      {blindFindings.length > 0 && (
+                        <div className="flex flex-col gap-2.5">
+                          <span className="font-semibold text-[11px] text-muted-foreground uppercase tracking-wide">
+                            Locked blind findings ({blindFindings.length})
+                          </span>
+                          <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                            {blindFindings.map((note, idx) => {
+                              const name = typeof note.name === "string" ? note.name : `Finding ${idx + 1}`;
+                              const rawReason = typeof note.reason === "string" ? note.reason.trim() : "";
+                              const cleanedReason = rawReason.replace(/^Measured:\s*/i, "");
+                              const treatment = typeof note.treatment === "string" ? note.treatment.trim() : "";
+                              const cols = Array.isArray(note.columns)
+                                ? note.columns.filter((c): c is string => typeof c === "string")
+                                : [];
+                              const category = classifyBlindFinding(name, rawReason);
+                              return (
+                                <li
+                                  key={`${name}-${idx}`}
+                                  className="flex flex-col justify-between overflow-hidden rounded-xl border border-border/80 bg-background"
+                                >
+                                  <div className="flex flex-col gap-2 p-3.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                      <span
+                                        className={cn(
+                                          "inline-flex items-center rounded-full border px-2 py-px font-medium text-[10px]",
+                                          category.tone,
+                                        )}
+                                      >
+                                        {category.label}
+                                      </span>
+                                      <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                                        #{String(idx + 1).padStart(2, "0")}
+                                      </span>
+                                    </div>
+
+                                    <h4 className="font-semibold text-foreground text-[13px] leading-snug">{name}</h4>
+
+                                    {cols.length > 0 && (
+                                      <div className="flex flex-wrap gap-1">
+                                        {cols.map((col) => (
+                                          <code
+                                            key={col}
+                                            className="rounded-md border border-border/75 bg-muted/50 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/85"
+                                          >
+                                            {col}
+                                          </code>
+                                        ))}
+                                      </div>
+                                    )}
+
+                                    {cleanedReason && (
+                                      <div className="mt-0.5 flex flex-col gap-0.5">
+                                        <span className="font-medium text-[10px] text-muted-foreground uppercase tracking-wide">
+                                          Observed
+                                        </span>
+                                        <p className="text-foreground/90 leading-relaxed">
+                                          {renderInlineFormatted(cleanedReason)}
+                                        </p>
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {treatment && (
+                                    <div className="flex items-start gap-2 border-t border-border/60 bg-muted/30 px-3.5 py-2.5 text-[11.5px]">
+                                      <ArrowRight
+                                        className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400"
+                                        aria-hidden
+                                      />
+                                      <div className="min-w-0">
+                                        <span className="font-semibold text-foreground">Recommended: </span>
+                                        <span className="text-muted-foreground leading-relaxed">
+                                          {renderInlineFormatted(treatment)}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  )}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      )}
+                    </CollapsibleContent>
+                  </Collapsible>
+                );
+              })()}
           </>
         )}
       </div>

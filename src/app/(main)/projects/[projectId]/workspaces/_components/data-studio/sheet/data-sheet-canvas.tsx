@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
 import {
@@ -31,11 +31,20 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 import { scrollGridToColumn } from "../../../../_components/dataset-sheet-utils";
 import { AnimatedNumber } from "../../../../_components/run-studio/animated-number";
-import { LiveAgentStrip, SoftPill } from "../../../../_components/run-studio/scenes/stage-live-ui";
+import { dataSteps, StudioStepPage } from "../../studio-steps";
 import { dswTone } from "../studio-tone";
-import type { LiveThinkingStep, TimelineItem } from "../timeline-reducer";
+import type { LiveThinkingStep, TimelineActor, TimelineItem } from "../timeline-reducer";
 import { versionLabel } from "../workflow/phase-5-treat/treat-model";
+import type { DerivedPhaseState, WorkflowPhaseKey } from "../workflow/types";
 import { ColumnReview } from "./column-review";
+import {
+  AgentSpotlightBadge,
+  deriveLiveChoreography,
+  FollowAgentBanner,
+  LiveWorkstreamBanner,
+  useChangedKeys,
+} from "./live-agent-choreography";
+import { isExploratoryLook } from "./outcome-intent";
 import { PhaseSceneView } from "./phase-scene-view";
 import { SheetInspectorDialog } from "./sheet-inspectors";
 import type { ColumnSparkline, OutcomeRelationHeaderInfo } from "./sheet-model";
@@ -43,81 +52,42 @@ import type { DataSheetWorkspaceController } from "./use-data-sheet-workspace";
 
 const numFmt = new Intl.NumberFormat("en-US");
 
-const PHASE_META: Record<
-  string,
-  { num: string; label: string; purpose: string; reads: string; writes: string[]; orb: string }
-> = {
+const PHASE_META: Record<string, { purpose: string; orb: string }> = {
   choose: {
-    num: "01/09",
-    label: "Choose",
     purpose: "Pick the project dataset version this workspace will analyze.",
-    reads: "Project library",
-    writes: ["Active dataset"],
     orb: "sources",
   },
   intake: {
-    num: "02/09",
-    label: "Intake & seal",
     purpose: "Run baseline quality checks and seal a holdout split before inspecting patterns.",
-    reads: "Raw file",
-    writes: ["Intake checks", "Sealed holdout"],
     orb: "split",
   },
   understand: {
-    num: "03/09",
-    label: "Understand",
     purpose:
       "Confirm what each column means, its unit, and which column is the outcome. Click any column header to edit.",
-    reads: "Sealed dataset",
-    writes: ["Column dictionary", "Outcome role"],
     orb: "roles",
   },
   survey: {
-    num: "04/09",
-    label: "Survey",
     purpose: "Inspect value distributions, missingness, and automated quality findings across every column.",
-    reads: "Column dictionary",
-    writes: ["Distributions", "Quality findings"],
     orb: "profile",
   },
   diagnose: {
-    num: "05/09",
-    label: "Diagnose",
     purpose: "Separate real domain signals from data errors that need cleaning.",
-    reads: "Quality findings",
-    writes: ["Classifications", "Coverage"],
     orb: "screening",
   },
   treat: {
-    num: "06/09",
-    label: "Treat",
     purpose: "Review proposed cleaning steps and preview cell diffs before creating a clean version.",
-    reads: "Classifications",
-    writes: ["Cleaning recipe", "Clean version"],
     orb: "repairs",
   },
   explore: {
-    num: "07/09",
-    label: "Explore",
     purpose: "Examine correlations, distributions, and predictors against the outcome.",
-    reads: "Clean version",
-    writes: ["EDA charts", "Correlations"],
     orb: "searching",
   },
   verify: {
-    num: "08/09",
-    label: "Validate",
     purpose: "Verify every condition holds, review recorded limitations, and resolve independent critique findings.",
-    reads: "Clean version",
-    writes: ["Scorecard", "Critique review"],
     orb: "check",
   },
   handoff: {
-    num: "09/09",
-    label: "Handoff",
     purpose: "Confirm leakage timing constraints and publish the validated dataset for downstream research.",
-    reads: "Validated dataset",
-    writes: ["Data card", "Handoff pack"],
     orb: "card",
   },
 };
@@ -137,39 +107,15 @@ function MiniSparkline({ sparkline }: { sparkline: ColumnSparkline }) {
   );
 }
 
-function OutcomeRelationBar({ relation, lookLabel }: { relation: OutcomeRelationHeaderInfo; lookLabel: string }) {
-  const barColor = relation.aboveNoise
-    ? relation.predicted
-      ? "bg-emerald-500"
-      : "bg-amber-500"
-    : "bg-muted-foreground/40";
+function OutcomeRelationLabel({ relation, lookLabel }: { relation: OutcomeRelationHeaderInfo; lookLabel: string }) {
+  let label = "Below noise";
+  if (relation.aboveNoise) label = relation.unexpected ? "Unexpected · above noise" : "Above noise";
+  if (relation.predicted) label = "Predicted · " + label;
   return (
-    <div
-      className="mt-1 flex flex-col gap-0.5"
-      title={`${lookLabel}${relation.pValueLabel ? ` · ${relation.pValueLabel}` : ""}`}
-    >
-      <div className="relative h-2 w-24 overflow-hidden rounded-full bg-muted">
-        <span
-          className={cn("block h-full rounded-full transition-all", barColor)}
-          style={{ width: `${Math.round(relation.strength * 100)}%` }}
-        />
-        {/* Permutation noise bar marker at 35% */}
-        <span aria-hidden="true" className="absolute inset-y-0 left-[35%] w-px bg-foreground/60" />
-      </div>
-      <span
-        className={cn(
-          "truncate font-mono text-[9.5px]",
-          relation.aboveNoise
-            ? relation.predicted
-              ? "text-emerald-700 dark:text-emerald-300"
-              : "text-amber-700 dark:text-amber-300"
-            : "text-muted-foreground",
-        )}
-      >
-        {relation.aboveNoise ? (relation.predicted ? "beat bar ✓" : "unexpected ↑") : "below noise"}
-        {relation.pValueLabel ? ` · ${relation.pValueLabel}` : ""}
-      </span>
-    </div>
+    <span className="mt-1 block font-mono text-[10px] text-muted-foreground" title={lookLabel}>
+      {label}
+      {relation.pValueLabel && " · " + relation.pValueLabel}
+    </span>
   );
 }
 
@@ -179,17 +125,24 @@ function OutcomeRelationBar({ relation, lookLabel }: { relation: OutcomeRelation
  * and hover-preview marks driven by the Decision Card docked in the right chat rail.
  */
 export function DataSheetCanvas({
-  onReviewDecision,
+  phaseStates,
   controller,
   source,
+  activeActor = null,
   activeLiveStep = null,
+  workingPhase = null,
+  onFollowAgent,
 }: {
-  onReviewDecision: () => void;
+  phaseStates: readonly DerivedPhaseState[];
   source?: TimelineItem;
+  activeActor?: TimelineActor | null;
   activeLiveStep?: LiveThinkingStep | null;
+  workingPhase?: WorkflowPhaseKey | null;
+  onFollowAgent?: (targetPhase?: WorkflowPhaseKey) => void;
   controller: DataSheetWorkspaceController;
 }) {
   const gridRef = useRef<HTMLDivElement>(null);
+  const tableStageRef = useRef<HTMLDivElement>(null);
   const [showRows, setShowRows] = useState(
     controller.activePhase === "understand" || controller.activePhase === "treat",
   );
@@ -207,9 +160,7 @@ export function DataSheetCanvas({
     agentWorking,
     progress,
     handoff,
-    handoffLoading,
     datasetInfo,
-    schema,
     mode,
     title,
     stats,
@@ -234,12 +185,13 @@ export function DataSheetCanvas({
     headVersion,
     sortedSteps,
     activeTreatStep,
+    treatDiff,
     setSelectedStepId,
     allFindings,
+    evaluatedFindings,
     activeProblemFindings,
     unclassifiedFindings,
     constraints,
-    forbiddenColumns,
     dictionary,
     context,
     coverage,
@@ -317,6 +269,48 @@ export function DataSheetCanvas({
 
   const hasDecision = dockedDecision !== null;
   const liveWorking = isChecking || isScanningAnim || agentWorking || verifyRunning || edaRunning;
+  const isViewingWorkingPhase = Boolean(liveWorking && (!workingPhase || workingPhase === activePhase));
+  const workingPhaseState = workingPhase ? phaseStates.find((p) => p.key === workingPhase) : null;
+  const workingPhaseLabel = workingPhaseState
+    ? `${String(workingPhaseState.phase).padStart(2, "0")} · ${workingPhaseState.key === "verify" ? "Validate" : workingPhaseState.title}`
+    : "active step";
+  const liveChoreography = useMemo(
+    () =>
+      deriveLiveChoreography({
+        activePhase: workingPhase ?? activePhase,
+        working: liveWorking,
+        activeLiveStep,
+        activeActor,
+        fallbackAction: isChecking
+          ? "Running dataset checks"
+          : edaRunning
+            ? "Computing exploratory analysis"
+            : verifyRunning
+              ? "Verifying clean dataset version"
+              : "Working on this phase",
+        columns,
+      }),
+    [
+      activeActor,
+      activeLiveStep,
+      activePhase,
+      columns,
+      edaRunning,
+      isChecking,
+      liveWorking,
+      verifyRunning,
+      workingPhase,
+    ],
+  );
+  const dictChangeEntries = useMemo(
+    () =>
+      (dictionary?.columns ?? []).map((entry) => ({
+        key: entry.column,
+        sig: `${entry.role ?? ""}:${entry.meaning ?? ""}:${entry.unit ?? ""}:${entry.confirmed_by ?? ""}`,
+      })),
+    [dictionary?.columns],
+  );
+  const recentlyUpdatedColumns = useChangedKeys(dictChangeEntries, 1800);
   const hasPhaseScene = activePhase !== "intake" && activePhase !== "choose" && checked && !isChecking;
   const reviewing = activePhase === "understand" && !showRows && checked && !isChecking;
   const showingScene = hasPhaseScene && !showRows;
@@ -365,190 +359,417 @@ export function DataSheetCanvas({
           ? (liveStepCol ?? (sweepIdx !== null ? (columns[sweepIdx] ?? null) : null))
           : null
       : null;
-  // Smoothly keep the actively scanned column in horizontal view
-  useEffect(() => {
-    if (activeScanCol && !showingScene) {
-      scrollGridToColumn(gridRef.current, activeScanCol);
-    }
-  }, [activeScanCol, showingScene]);
 
   const phaseMeta = PHASE_META[activePhase] ?? PHASE_META.understand;
-  const phaseState = hasDecision
-    ? { tone: "warn" as const, label: "Needs you", pulse: true }
-    : liveWorking
-      ? { tone: "live" as const, label: "In progress", pulse: true }
-      : activePhase === "verify" && (verifyView?.clean ?? verifyEarlier?.clean)
-        ? { tone: "ok" as const, label: "Verified", pulse: false }
-        : { tone: "ok" as const, label: "Ready", pulse: false };
-
   useEffect(() => {
     setInspectedColumn(null);
     setShowRows(activePhase === "understand" || activePhase === "treat");
   }, [activePhase]);
 
+  // ---- Treat column-by-column sweep (Red error highlight -> Green fix transition) ----
+  const treatUnfixedErrors = useMemo(
+    () => evaluatedFindings.filter((item) => item.disposition.kind === "error_unfixed"),
+    [evaluatedFindings],
+  );
+  const { treatErrorCols, treatTableWideErrors } = useMemo(() => {
+    const threshold = Math.max(8, columns.length > 0 ? columns.length - 1 : 8);
+    const colSet = new Set<string>();
+    const tableWide: typeof treatUnfixedErrors = [];
+    for (const item of treatUnfixedErrors) {
+      const cols = item.finding.columns;
+      if (cols.length === 0 || (columns.length > 0 && cols.length >= threshold)) {
+        tableWide.push(item);
+      } else {
+        for (const c of cols) colSet.add(c);
+      }
+    }
+    return {
+      treatErrorCols: columns.filter((c) => colSet.has(c)),
+      treatTableWideErrors: tableWide,
+    };
+  }, [treatUnfixedErrors, columns]);
+
+  const treatDiffCols = useMemo(() => {
+    if (!treatDiff?.hasSimulatedDiff) return [];
+    const changedSet = new Set<string>();
+    for (const row of sheetData.rows) {
+      for (const cell of row.cells) {
+        if (cell.tone === "diff_changed" || cell.tone === "added") {
+          changedSet.add(cell.column);
+        }
+      }
+    }
+    for (const col of treatDiff.affectedColumns.keys()) {
+      changedSet.add(col);
+    }
+    for (const col of activeTreatStep?.columns ?? []) {
+      changedSet.add(col);
+    }
+    return sheetData.headers.map((h) => h.name).filter((name) => changedSet.has(name));
+  }, [treatDiff, sheetData.rows, sheetData.headers, activeTreatStep]);
+
+  const treatSweepMode: "fix" | "scan" = treatDiff?.hasSimulatedDiff ? "fix" : "scan";
+  const treatAllCols = useMemo(() => sheetData.headers.map((h) => h.name), [sheetData.headers]);
+  const treatTargetSet = useMemo(
+    () => new Set(treatSweepMode === "fix" ? treatDiffCols : treatErrorCols),
+    [treatSweepMode, treatDiffCols, treatErrorCols],
+  );
+
+  const [treatSweep, setTreatSweep] = useState<{
+    mode: "fix" | "scan";
+    cols: string[];
+    colIdx: number;
+    stage: "scanning" | "red" | "green";
+    durationMs: number;
+  } | null>(null);
+  // Smoothly keep the actively scanned column in horizontal view (yield to manual Treat sweep)
+  useEffect(() => {
+    if (activeScanCol && !showingScene && !treatSweep) {
+      scrollGridToColumn(gridRef.current, activeScanCol);
+    }
+  }, [activeScanCol, showingScene, treatSweep]);
+  const [laserRect, setLaserRect] = useState<{
+    left: number;
+    width: number;
+    top: number;
+    height: number;
+  } | null>(null);
+  const [treatSweepNonce, setTreatSweepNonce] = useState(0);
+  const treatAutoSweptRef = useRef<string | null>(null);
+  const treatLastNonceRef = useRef(0);
+  const treatTimersRef = useRef<number[]>([]);
+
+  const stopTreatSweep = () => {
+    for (const id of treatTimersRef.current) window.clearTimeout(id);
+    treatTimersRef.current = [];
+    setTreatSweep(null);
+  };
+
+  const treatSweepAutoKey =
+    activePhase === "treat" && !showingScene && treatAllCols.length > 0
+      ? `${workspaceId}:${activeTreatStep?.id ?? "none"}:${treatSweepMode}:${treatAllCols.join(",")}`
+      : null;
+
+  useEffect(() => {
+    if (!treatSweepAutoKey || reducedMotion || treatAllCols.length === 0) {
+      for (const id of treatTimersRef.current) window.clearTimeout(id);
+      treatTimersRef.current = [];
+      setTreatSweep(null);
+      return;
+    }
+    const isManualReplay = treatSweepNonce !== treatLastNonceRef.current;
+    // While the live agent is actively spotlighting columns on Treat, let the agent own
+    // the table focus instead of running a competing auto-scan across unrelated columns.
+    if (!isManualReplay && isViewingWorkingPhase) {
+      for (const id of treatTimersRef.current) window.clearTimeout(id);
+      treatTimersRef.current = [];
+      setTreatSweep(null);
+      return;
+    }
+    if (!isManualReplay && treatAutoSweptRef.current === treatSweepAutoKey) {
+      return;
+    }
+    treatAutoSweptRef.current = treatSweepAutoKey;
+    treatLastNonceRef.current = treatSweepNonce;
+
+    let cancelled = false;
+    for (const id of treatTimersRef.current) window.clearTimeout(id);
+    treatTimersRef.current = [];
+    const colsSnapshot = [...treatAllCols];
+    const targetSnapshot = new Set(treatTargetSet);
+    const modeSnapshot = treatSweepMode;
+
+    const schedule = (fn: () => void, ms: number) => {
+      const id = window.setTimeout(() => {
+        if (!cancelled) fn();
+      }, ms);
+      treatTimersRef.current.push(id);
+    };
+
+    const runStep = (idx: number) => {
+      if (cancelled) return;
+      if (idx >= colsSnapshot.length) {
+        setTreatSweep(null);
+        return;
+      }
+      const col = colsSnapshot[idx];
+      const isTarget = col ? targetSnapshot.has(col) : false;
+      if (col) scrollGridToColumn(gridRef.current, col);
+
+      if (!isTarget) {
+        setTreatSweep({ mode: modeSnapshot, cols: colsSnapshot, colIdx: idx, stage: "scanning", durationMs: 1150 });
+        schedule(() => runStep(idx + 1), 1250);
+        return;
+      }
+
+      if (modeSnapshot === "fix") {
+        setTreatSweep({ mode: "fix", cols: colsSnapshot, colIdx: idx, stage: "red", durationMs: 1550 });
+        schedule(() => {
+          setTreatSweep({ mode: "fix", cols: colsSnapshot, colIdx: idx, stage: "green", durationMs: 1850 });
+          schedule(() => runStep(idx + 1), 2150);
+        }, 1750);
+      } else {
+        setTreatSweep({ mode: "scan", cols: colsSnapshot, colIdx: idx, stage: "red", durationMs: 1800 });
+        schedule(() => runStep(idx + 1), 2100);
+      }
+    };
+
+    schedule(() => runStep(0), 220);
+
+    return () => {
+      cancelled = true;
+      for (const id of treatTimersRef.current) window.clearTimeout(id);
+      treatTimersRef.current = [];
+    };
+  }, [
+    treatSweepAutoKey,
+    treatSweepNonce,
+    treatAllCols,
+    treatTargetSet,
+    treatSweepMode,
+    reducedMotion,
+    isViewingWorkingPhase,
+  ]);
+
+  // Measure the active column's exact visible bounds for the top-to-bottom laser scan overlay
+  const activeLaserCol = treatSweep ? (treatSweep.cols[treatSweep.colIdx] ?? null) : null;
+  useLayoutEffect(() => {
+    if (!activeLaserCol || !gridRef.current || !tableStageRef.current) {
+      setLaserRect(null);
+      return;
+    }
+    const scroller = gridRef.current;
+    const stage = tableStageRef.current;
+    const headerCell = stage.querySelector<HTMLElement>(`th[data-cursor="col:${CSS.escape(activeLaserCol)}"]`);
+    if (!headerCell) {
+      setLaserRect(null);
+      return;
+    }
+    const stageRect = stage.getBoundingClientRect();
+    const cellRect = headerCell.getBoundingClientRect();
+    const headerHeight = headerCell.offsetHeight;
+    const bodyTop = headerHeight + scroller.scrollTop;
+    const maxBodyHeight = Math.max(0, stage.offsetHeight - bodyTop);
+    const visibleBodyHeight = Math.min(maxBodyHeight, Math.max(120, scroller.clientHeight - headerHeight));
+
+    setLaserRect({
+      left: cellRect.left - stageRect.left,
+      width: cellRect.width,
+      top: bodyTop,
+      height: visibleBodyHeight,
+    });
+  }, [activeLaserCol]);
+
   return (
     <div className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background">
-        {/* ===== Scientific Editorial Header ===== */}
-        <header className="shrink-0 border-b px-5 pt-5 pb-4 sm:px-8">
-          <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-x-6 gap-y-3 @3xl:grid-cols-[minmax(0,1fr)_auto]">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground tabular-nums">
-                <span>{phaseMeta.num}</span>
-                <span aria-hidden="true">·</span>
-                <span>{phaseMeta.label}</span>
-                <span aria-hidden="true">·</span>
-                <span className="max-w-56 truncate text-foreground/80">{activeDatasetName}</span>
-              </div>
-              <h1 className="mt-1 font-serif font-medium text-xl text-foreground tracking-tight sm:text-[22px]">
-                {title}
-              </h1>
-              <p className="mt-1 max-w-[68ch] text-muted-foreground text-xs leading-relaxed sm:text-[13px]">
-                {phaseMeta.purpose}
-              </p>
-            </div>
-
-            {/* Right column: quiet controls + restrained tabular stats */}
-            <div className="flex min-w-0 flex-col gap-3 @3xl:items-end">
-              <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                {activePhase === "understand" && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => setInspector({ kind: "documents_context" })}
-                    className="h-6.5 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
-                  >
-                    <BookOpen data-icon="inline-start" className="size-3" />
-                    Codebook
-                  </Button>
-                )}
-                {activePhase === "explore" && showingScene && canWrite && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    disabled={edaRunning}
-                    onClick={() => void handleRunEda()}
-                    className="h-6.5 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
-                  >
-                    {edaRunning ? (
-                      <Spinner data-icon="inline-start" className="size-3" />
-                    ) : (
-                      <BarChart3 data-icon="inline-start" className="size-3" />
-                    )}
-                    {edaRunning ? "Running EDA…" : edaStory ? "Re-run EDA" : "Run EDA"}
-                  </Button>
-                )}
-                {hasPhaseScene && (
-                  <SegmentedControl<"scene" | "table">
-                    aria-label="Center workspace view"
-                    size="sm"
-                    value={showRows ? "table" : "scene"}
-                    onChange={(next) => setShowRows(next === "table")}
-                    options={
-                      activePhase === "understand"
-                        ? [
-                            { value: "table", label: "Data table" },
-                            { value: "scene", label: "Dictionary" },
-                          ]
-                        : activePhase === "treat"
-                          ? [
-                              { value: "table", label: "Data table" },
-                              { value: "scene", label: "Recipe" },
-                            ]
-                          : activePhase === "handoff"
-                            ? [
-                                { value: "scene", label: "Datasheet" },
-                                { value: "table", label: "Data table" },
-                              ]
-                            : [
-                                { value: "scene", label: "Phase view" },
-                                { value: "table", label: "Data table" },
-                              ]
-                    }
-                  />
-                )}
-                {hasDecision ? (
-                  <Button variant="outline" size="xs" onClick={onReviewDecision}>
-                    Review decision
-                  </Button>
-                ) : (
-                  <SoftPill tone={phaseState.tone} pulse={phaseState.pulse}>
-                    {phaseState.label}
-                  </SoftPill>
-                )}
-              </div>
-
-              {stats.length > 0 &&
-                !(showingScene && activePhase === "handoff") &&
-                (showingScene || (activePhase !== "intake" && activePhase !== "understand")) && (
-                  <dl className="flex flex-wrap items-baseline gap-x-5 gap-y-1 sm:justify-end">
-                    {stats.map((s) => {
-                      const numeric = /^\d[\d,]*$/.test(s.value.trim()) ? Number(s.value.replaceAll(",", "")) : null;
-                      return (
-                        <div key={s.label} className="flex flex-col sm:items-end">
-                          <dd className="font-mono font-semibold text-base text-foreground tabular-nums leading-tight">
-                            {numeric !== null ? <AnimatedNumber value={numeric} duration={550} /> : s.value}
-                          </dd>
-                          <dt className="text-[11px] text-muted-foreground">{s.label}</dt>
-                        </div>
-                      );
-                    })}
-                  </dl>
-                )}
-            </div>
-          </div>
-
-          <AnimatePresence initial={false}>
-            {liveWorking && (
-              <motion.div
-                key="live-activity-bar"
-                initial={reducedMotion ? false : { opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                className="mt-3 overflow-hidden"
-              >
-                <LiveAgentStrip
-                  actorLabel="Data agent"
-                  action={
-                    activeLiveStep?.label ??
-                    (isChecking
-                      ? "Running dataset checks"
-                      : edaRunning
-                        ? "Computing exploratory analysis"
-                        : verifyRunning
-                          ? "Verifying clean dataset version"
-                          : "Working on this phase")
-                  }
-                  detail={activeLiveStep?.detail ?? undefined}
-                  working
-                  orbStep={phaseMeta.orb}
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </header>
-
-        {affected.length > 0 && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-5 py-2 text-xs">
-            <span className="text-muted-foreground">Inspect related columns</span>
-            {affected.map((name) => (
+      <StudioStepPage
+        onSelect={(nextPhase) => {
+          const verifyClean = Boolean(
+            controller.verifyResult?.clean ??
+              controller.verifyEarlier?.clean ??
+              controller.handoff?.verification?.clean,
+          );
+          if (activePhase === "verify" && nextPhase === "handoff" && verifyClean && controller.onAdvancePhase) {
+            void controller.onAdvancePhase("handoff");
+            return;
+          }
+          onSelectPhase(nextPhase);
+        }}
+        steps={dataSteps(phaseStates)}
+        active={activePhase}
+        title={title}
+        purpose={phaseMeta.purpose}
+        detail={activeDatasetName}
+        actions={
+          <>
+            {activePhase === "understand" && (
               <Button
-                key={name}
+                type="button"
                 size="xs"
-                variant={target === name && showRows ? "secondary" : "outline"}
-                className="max-w-full"
-                onClick={() => inspectColumn(name)}
+                variant="ghost"
+                onClick={() => setInspector({ kind: "documents_context" })}
+                className="h-7 whitespace-nowrap px-2 text-muted-foreground text-xs hover:text-foreground"
               >
-                <span className="truncate">{name}</span>
+                <BookOpen data-icon="inline-start" className="size-3" />
+                Codebook
               </Button>
-            ))}
+            )}
+            {hasPhaseScene && (
+              <SegmentedControl<"scene" | "table">
+                aria-label="Center workspace view"
+                size="sm"
+                value={showRows ? "table" : "scene"}
+                onChange={(next) => setShowRows(next === "table")}
+                options={
+                  activePhase === "understand"
+                    ? [
+                        { value: "table", label: "Data table" },
+                        { value: "scene", label: "Dictionary" },
+                      ]
+                    : activePhase === "treat"
+                      ? [
+                          { value: "table", label: "Data table" },
+                          { value: "scene", label: "Recipe" },
+                        ]
+                      : activePhase === "handoff"
+                        ? [
+                            { value: "scene", label: "Datasheet" },
+                            { value: "table", label: "Data table" },
+                          ]
+                        : [
+                            { value: "scene", label: "Phase view" },
+                            { value: "table", label: "Data table" },
+                          ]
+                }
+              />
+            )}
+          </>
+        }
+      >
+        {activePhase === "treat" && activeTreatStep && controller.activePreview && (
+          <section aria-label="Proposed change impact" className="min-w-0 rounded-2xl border p-4">
+            <h3 className="mb-3 font-semibold text-sm">
+              Before and after · {activeTreatStep.label || activeTreatStep.kind}
+            </h3>
+            <p className="text-muted-foreground text-sm">
+              {controller.activePreview.part === "exploration" ? "Exploration rows" : "All rows"} ·{" "}
+              {controller.activePreview.impact.rowsBefore ?? "—"} → {controller.activePreview.impact.rowsAfter ?? "—"}{" "}
+              rows · {controller.activePreview.impact.cellsChanged} cells changed
+            </p>
+            <p className="mt-1 text-sm">
+              {controller.activePreview.impact.findingsGone.length} findings expected to resolve ·{" "}
+              {controller.activePreview.impact.findingsNew.length} new findings expected
+            </p>
+          </section>
+        )}
+        {(stats.length > 0 &&
+          activePhase !== "treat" &&
+          !(
+            showingScene &&
+            (activePhase === "handoff" ||
+              activePhase === "diagnose" ||
+              activePhase === "explore" ||
+              activePhase === "verify")
+          ) &&
+          (showingScene || (activePhase !== "intake" && activePhase !== "understand"))) ||
+        liveWorking ? (
+          <div className="flex flex-col gap-2">
+            {stats.length > 0 &&
+              activePhase !== "treat" &&
+              !(
+                showingScene &&
+                (activePhase === "handoff" ||
+                  activePhase === "diagnose" ||
+                  activePhase === "explore" ||
+                  activePhase === "verify")
+              ) &&
+              (showingScene || (activePhase !== "intake" && activePhase !== "understand")) && (
+                <dl className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+                  {stats.map((s) => {
+                    const numeric = /^\d[\d,]*$/.test(s.value.trim()) ? Number(s.value.replaceAll(",", "")) : null;
+                    return (
+                      <div
+                        key={s.label}
+                        className="flex flex-col rounded-xl border border-border/70 bg-secondary/50 px-3 py-2"
+                      >
+                        <dd className="font-mono font-semibold text-base text-foreground tabular-nums leading-tight">
+                          {numeric !== null ? <AnimatedNumber value={numeric} duration={550} /> : s.value}
+                        </dd>
+                        <dt className="text-[11px] text-muted-foreground">{s.label}</dt>
+                      </div>
+                    );
+                  })}
+                </dl>
+              )}
+
+            <AnimatePresence initial={false}>
+              {liveWorking && (
+                <motion.div
+                  key={isViewingWorkingPhase ? "live-activity-bar" : "follow-agent-bar"}
+                  initial={reducedMotion ? false : { opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                  className="overflow-hidden"
+                >
+                  {isViewingWorkingPhase ? (
+                    <LiveWorkstreamBanner
+                      choreography={liveChoreography}
+                      onSelectColumn={inspectColumn}
+                      reducedMotion={reducedMotion}
+                    />
+                  ) : (
+                    <FollowAgentBanner
+                      choreography={liveChoreography}
+                      workingPhaseLabel={workingPhaseLabel}
+                      onFollow={() => {
+                        if (onFollowAgent) onFollowAgent(workingPhase ?? undefined);
+                        else if (workingPhase) onSelectPhase(workingPhase);
+                      }}
+                      reducedMotion={reducedMotion}
+                    />
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        ) : null}
+
+        {((affected.length > 0 && activePhase !== "treat" && !(showingScene && activePhase === "explore")) ||
+          ((activePhase === "intake" || activePhase === "understand") && !showingScene && checked)) && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[11.5px]">
+            {affected.length > 0 && activePhase !== "treat" && !(showingScene && activePhase === "explore") && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-muted-foreground">Related columns</span>
+                {affected.map((name) => (
+                  <Button
+                    key={name}
+                    size="xs"
+                    variant={target === name && showRows ? "secondary" : "ghost"}
+                    className="h-6 max-w-full rounded-full border border-border bg-secondary/75 px-2.5 font-mono text-[11px] text-foreground hover:bg-secondary"
+                    onClick={() => inspectColumn(name)}
+                  >
+                    <span className="truncate">{name}</span>
+                  </Button>
+                ))}
+              </div>
+            )}
+            {(activePhase === "intake" || activePhase === "understand") && !showingScene && checked && (
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+                {[
+                  { label: `${numFmt.format(totalRows)} rows`, done: totalRows > 0 },
+                  { label: `${columns.length} cols`, done: columns.length > 0 },
+                  {
+                    label: sealed ? (exploratoryOnly ? "Explore only" : "Holdout sealed") : "Not sealed",
+                    done: sealed,
+                  },
+                  {
+                    label: `${activeProblemFindings.length} ${activeProblemFindings.length === 1 ? "finding" : "findings"}`,
+                    done: checked,
+                  },
+                  {
+                    label: `${dictionary?.columns.length ?? 0}/${columns.length} described`,
+                    done: (dictionary?.columns.length ?? 0) > 0,
+                  },
+                ].map((item) => (
+                  <span
+                    key={item.label}
+                    className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums"
+                  >
+                    {item.done ? (
+                      <Check className="size-3 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+                    ) : (
+                      <span className="size-1.5 rounded-full bg-muted-foreground/40" aria-hidden="true" />
+                    )}
+                    <span className={item.done ? "text-foreground/85" : undefined}>{item.label}</span>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         )}
         {actionNotice && (
-          <div className="mx-4 mb-2 shrink-0 sm:mx-6">
+          <div className="shrink-0">
             {actionNotice && !actionError && (
               <div
                 role="status"
@@ -564,46 +785,12 @@ export function DataSheetCanvas({
                   type="button"
                   aria-label="Dismiss notice"
                   onClick={() => setActionNotice(null)}
-                  className="h-auto justify-start whitespace-normal cursor-pointer rounded p-0.5 hover:bg-emerald-500/15"
+                  className="h-auto cursor-pointer justify-start whitespace-normal rounded p-0.5 hover:bg-emerald-500/15"
                 >
                   <X className="size-3" />
                 </Button>
               </div>
             )}
-          </div>
-        )}
-
-        {/* Compact single-line Intake & Provenance bar */}
-        {(activePhase === "intake" || activePhase === "understand") && !showingScene && checked && (
-          <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1.5 border-b bg-muted/20 px-5 py-2 text-[11.5px] sm:px-8">
-            {[
-              { label: `${numFmt.format(totalRows)} rows read`, done: totalRows > 0 },
-              { label: `${columns.length} columns profiled`, done: columns.length > 0 },
-              {
-                label: sealed ? (exploratoryOnly ? "Explore only" : "Holdout sealed") : "Not sealed",
-                done: sealed,
-              },
-              {
-                label: `${activeProblemFindings.length} ${activeProblemFindings.length === 1 ? "finding" : "findings"} screened`,
-                done: checked,
-              },
-              {
-                label: `${dictionary?.columns.length ?? 0}/${columns.length} described`,
-                done: (dictionary?.columns.length ?? 0) > 0,
-              },
-            ].map((item) => (
-              <span
-                key={item.label}
-                className="inline-flex items-center gap-1.5 font-mono text-muted-foreground tabular-nums"
-              >
-                {item.done ? (
-                  <Check className="size-3 text-teal-700 dark:text-teal-400" aria-hidden="true" />
-                ) : (
-                  <span className="size-1.5 rounded-full bg-muted-foreground/40" aria-hidden="true" />
-                )}
-                <span className={item.done ? "text-foreground/85" : undefined}>{item.label}</span>
-              </span>
-            ))}
           </div>
         )}
 
@@ -616,7 +803,7 @@ export function DataSheetCanvas({
           className={cn(
             showingScene
               ? "relative flex flex-col"
-              : "relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background",
+              : "relative flex h-[68dvh] min-h-80 flex-col overflow-hidden rounded-2xl bg-card ring-1 ring-foreground/10",
           )}
         >
           {/* Slim toolbar (only shown when viewing raw Data table or Intake/Choose) */}
@@ -662,25 +849,101 @@ export function DataSheetCanvas({
                 </Button>
               )}
 
-              {activePhase === "treat" && sortedSteps.length > 1 && (
-                <div className="inline-flex items-center gap-1">
-                  {sortedSteps.slice(0, 4).map((step, i) => (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      key={step.id}
-                      type="button"
-                      onClick={() => setSelectedStepId(step.id)}
-                      className={cn(
-                        "h-auto justify-start whitespace-normal h-6 cursor-pointer whitespace-nowrap rounded-md px-2 font-mono text-[11px] transition-colors",
-                        activeTreatStep?.id === step.id
-                          ? dswTone.selected
-                          : "bg-muted text-muted-foreground hover:text-foreground",
+              {activePhase === "treat" && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {treatSweep ? (
+                    <div className="inline-flex items-center gap-1">
+                      <span
+                        role="status"
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] transition-colors",
+                          treatSweep.stage === "green"
+                            ? "border-emerald-600/35 bg-emerald-500/12 text-emerald-800 dark:border-emerald-400/35 dark:text-emerald-300"
+                            : treatSweep.stage === "red"
+                              ? "border-rose-700/30 bg-rose-500/12 text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+                              : "border-border bg-secondary/80 text-foreground/85",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "size-1.5 animate-pulse rounded-full",
+                            treatSweep.stage === "green"
+                              ? "bg-emerald-600 dark:bg-emerald-400"
+                              : treatSweep.stage === "red"
+                                ? "bg-rose-600 dark:bg-rose-400"
+                                : "bg-sky-600 dark:bg-sky-400",
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {treatSweep.stage === "green"
+                            ? "Fixing"
+                            : treatSweep.stage === "red"
+                              ? treatSweep.mode === "fix"
+                                ? "Spotted"
+                                : "Issue"
+                              : "Scanning"}{" "}
+                          {treatSweep.colIdx + 1}/{treatSweep.cols.length} · {treatSweep.cols[treatSweep.colIdx]}
+                        </span>
+                      </span>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={stopTreatSweep}
+                        className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                      >
+                        Stop
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      {sortedSteps.length === 0 && treatUnfixedErrors.length > 0 && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-700/25 bg-rose-500/8 px-2 py-0.5 font-mono text-[10.5px] text-rose-800 dark:border-rose-400/30 dark:text-rose-300">
+                          <span className="size-1.5 rounded-full bg-rose-700/80 dark:bg-rose-400" aria-hidden="true" />
+                          {treatUnfixedErrors.length} {treatUnfixedErrors.length === 1 ? "error" : "errors"} queued
+                        </span>
                       )}
-                    >
-                      Step {i + 1}
-                    </Button>
-                  ))}
+                      {sortedSteps.length === 0 && treatTableWideErrors.length > 0 && (
+                        <span className="inline-flex items-center rounded-full border border-border bg-secondary/75 px-2 py-0.5 text-[10.5px] text-foreground/80">
+                          Table-wide: {treatTableWideErrors.map((e) => e.kindLabel).join(", ")}
+                        </span>
+                      )}
+                      {!reducedMotion && treatAllCols.length > 0 && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => setTreatSweepNonce((n) => n + 1)}
+                          className="h-6.5 whitespace-nowrap px-2 text-xs"
+                        >
+                          <Play data-icon="inline-start" className="size-3" />
+                          {treatSweepMode === "fix" ? "Replay fix" : "Scan table"}
+                        </Button>
+                      )}
+                    </>
+                  )}
+                  {sortedSteps.length > 1 && (
+                    <div className="inline-flex items-center gap-1">
+                      {sortedSteps.slice(0, 4).map((step, i) => (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          key={step.id}
+                          type="button"
+                          onClick={() => setSelectedStepId(step.id)}
+                          className={cn(
+                            "h-6 cursor-pointer whitespace-nowrap rounded-md px-2 font-mono text-[11px] transition-colors",
+                            activeTreatStep?.id === step.id
+                              ? dswTone.selected
+                              : "bg-muted text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          Step {i + 1}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -845,10 +1108,10 @@ export function DataSheetCanvas({
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-sky-500/[0.05] px-3.5 py-1.5 text-xs">
               <span className="inline-flex items-center gap-1.5 text-sky-800 dark:text-sky-300">
                 <Eye className="size-3.5" aria-hidden="true" />
-                <b className="font-medium">hypothesis · recorded look #{Math.max(1, recordedLooksCount)}</b>
+                <b className="font-medium">Exploration · recorded look #{Math.max(1, recordedLooksCount)}</b>
                 <span className="text-muted-foreground">· click any column header to open its EDA chart</span>
               </span>
-              {outcomeView && (
+              {outcomeView?.against_prediction && !isExploratoryLook(outcomeView.prediction) && (
                 <span className="font-mono text-[11px] text-muted-foreground">
                   {outcomeView.against_prediction.beat_the_bar.length} expected &amp; beat bar ·{" "}
                   {outcomeView.against_prediction.not_expected.length} unexpected
@@ -863,13 +1126,17 @@ export function DataSheetCanvas({
             className={cn(
               showingScene
                 ? "flex flex-col"
-                : "[&>[data-slot=table-container]]:overflow-visible min-h-0 flex-1 overflow-auto overscroll-contain",
+                : "[&_[data-slot=table-container]]:overflow-visible min-h-0 flex-1 overflow-auto overscroll-contain",
             )}
           >
             {reviewing ? (
-              <ColumnReview controller={controller} />
+              <ColumnReview controller={controller} liveAgent={isViewingWorkingPhase ? liveChoreography : undefined} />
             ) : showingScene ? (
-              <PhaseSceneView controller={controller} onInspectColumnInTable={inspectColumn} />
+              <PhaseSceneView
+                controller={controller}
+                liveAgent={isViewingWorkingPhase ? liveChoreography : undefined}
+                onInspectColumnInTable={inspectColumn}
+              />
             ) : previewLoading && previewRows.length === 0 ? (
               <div className="flex flex-col gap-2.5 p-4" role="status" aria-label="Loading dataset preview">
                 <Skeleton className="h-9 w-full" />
@@ -894,13 +1161,62 @@ export function DataSheetCanvas({
                 )}
               </div>
             ) : (
-              <>
+              <div ref={tableStageRef} className="relative w-max min-w-full">
+                {/* Vertical top-to-bottom Laser Scan Beam overlay synced to the active column */}
+                {treatSweep && laserRect && laserRect.height > 0 && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      left: laserRect.left,
+                      width: laserRect.width,
+                      top: laserRect.top,
+                      height: laserRect.height,
+                    }}
+                    className="pointer-events-none absolute z-[5] overflow-hidden"
+                  >
+                    <motion.div
+                      key={`${treatSweep.colIdx}-${treatSweep.stage}-${treatSweepNonce}`}
+                      initial={{ y: -48, opacity: 0.95 }}
+                      animate={{ y: laserRect.height, opacity: [0.95, 1, 1, 0] }}
+                      transition={{
+                        duration: treatSweep.durationMs / 1000,
+                        ease: "linear",
+                        times: [0, 0.08, 0.88, 1],
+                      }}
+                      className="absolute inset-x-0 top-0 h-12"
+                    >
+                      {/* Soft luminous trail behind the laser edge */}
+                      <div
+                        className={cn(
+                          "h-full w-full bg-gradient-to-b from-transparent",
+                          treatSweep.stage === "red"
+                            ? "via-rose-500/14 to-rose-500/32"
+                            : treatSweep.stage === "green"
+                              ? "via-emerald-500/14 to-emerald-500/32"
+                              : "via-sky-500/12 to-sky-500/28",
+                        )}
+                      />
+                      {/* Razor-sharp laser line at the leading edge */}
+                      <div
+                        className={cn(
+                          "h-[2px] w-full",
+                          treatSweep.stage === "red"
+                            ? "bg-rose-500 shadow-[0_0_10px_2px_rgba(225,29,72,0.55)]"
+                            : treatSweep.stage === "green"
+                              ? "bg-emerald-500 shadow-[0_0_10px_2px_rgba(16,185,129,0.55)]"
+                              : "bg-sky-500 shadow-[0_0_10px_2px_rgba(14,165,233,0.5)]",
+                        )}
+                      />
+                    </motion.div>
+                  </div>
+                )}
+
                 <Table className="w-full border-separate border-spacing-0 text-[12.5px] tabular-nums">
                   <TableHeader>
                     <TableRow>
                       <TableHead
                         scope="col"
-                        className="sticky top-0 left-0 z-20 w-11 border-b bg-muted px-2 py-2 text-right align-top font-mono font-medium text-[11px] text-muted-foreground"
+                        className="sticky top-0 left-0 z-30 w-11 border-b bg-muted px-2 py-2 text-right align-top font-mono font-medium text-[11px] text-muted-foreground"
                       >
                         #
                       </TableHead>
@@ -909,6 +1225,22 @@ export function DataSheetCanvas({
                           (s) => s.columns.includes(h.name) && s.state !== "rejected",
                         );
                         const clickable = mode.columnClickAction !== "none";
+                        const sweepPos = treatSweep ? treatSweep.cols.indexOf(h.name) : -1;
+                        const isSweepActive = treatSweep !== null && sweepPos === treatSweep.colIdx;
+                        const isSweepScanning = isSweepActive && treatSweep.stage === "scanning";
+                        const isSweepRed = isSweepActive && treatSweep.stage === "red";
+                        const isSweepGreen = isSweepActive && treatSweep.stage === "green";
+                        const isSweepDoneFix =
+                          treatSweep !== null &&
+                          treatSweep.mode === "fix" &&
+                          treatTargetSet.has(h.name) &&
+                          sweepPos >= 0 &&
+                          sweepPos < treatSweep.colIdx;
+                        const isAgentSpotlit =
+                          treatSweep === null &&
+                          isViewingWorkingPhase &&
+                          (liveChoreography.focusedColumns.includes(h.name) || h.name === activeScanCol);
+                        const isRecentlyStamped = recentlyUpdatedColumns.has(h.name);
                         return (
                           <TableHead
                             key={h.name}
@@ -940,13 +1272,22 @@ export function DataSheetCanvas({
                                 : h.name
                             }
                             className={cn(
-                              "sticky top-0 z-10 min-w-32 border-b bg-muted px-3 py-2 text-left align-top font-semibold transition-colors",
+                              "sticky top-0 z-20 min-w-32 border-b bg-muted px-3 py-2 text-left align-top font-semibold transition-colors duration-300",
                               clickable && "cursor-pointer hover:bg-teal-100 dark:hover:bg-teal-950",
                               h.name === target && "ring-2 ring-inset ring-amber-500",
                               h.highlight === "focus" &&
                                 "bg-amber-50 shadow-[inset_0_-2px_0_var(--color-amber-500)] dark:bg-amber-950",
-                              (h.highlight === "scanning" || h.name === activeScanCol) &&
-                                "bg-sky-50 shadow-[inset_0_-2px_0_var(--color-sky-500)] dark:bg-sky-950",
+                              (h.highlight === "scanning" || isAgentSpotlit || isSweepScanning) &&
+                                (liveChoreography.actor === "critic" && isAgentSpotlit
+                                  ? "bg-violet-50 shadow-[inset_0_-2px_0_var(--color-violet-500)] dark:bg-violet-950"
+                                  : "bg-sky-50 shadow-[inset_0_-2px_0_var(--color-sky-500)] dark:bg-sky-950"),
+                              isRecentlyStamped &&
+                                !isAgentSpotlit &&
+                                "bg-emerald-50 shadow-[inset_0_-2px_0_var(--color-emerald-500)] dark:bg-emerald-950",
+                              isSweepRed && "bg-rose-50 shadow-[inset_0_-2px_0_var(--color-rose-600)] dark:bg-rose-950",
+                              isSweepGreen &&
+                                "bg-emerald-50 shadow-[inset_0_-2px_0_var(--color-emerald-600)] dark:bg-emerald-950",
+                              isSweepDoneFix && "shadow-[inset_0_-2px_0_var(--color-emerald-500)]",
                               h.highlight === "added" &&
                                 "bg-emerald-50 shadow-[inset_0_-2px_0_var(--color-emerald-500)] dark:bg-emerald-950",
                               h.highlight === "removed" &&
@@ -962,6 +1303,12 @@ export function DataSheetCanvas({
                                 {h.typeTag}
                               </span>
                               <span className="truncate text-foreground">{h.name}</span>
+                              {isAgentSpotlit && <AgentSpotlightBadge actor={liveChoreography.actor} compact />}
+                              {isRecentlyStamped && !isAgentSpotlit && (
+                                <Badge variant="outline" className={cn("h-4 px-1 text-[9px]", dswTone.complete)}>
+                                  Updated
+                                </Badge>
+                              )}
                               {(h.highlight === "added" || step?.state === "proposed") && (
                                 <Badge
                                   variant="outline"
@@ -1025,17 +1372,26 @@ export function DataSheetCanvas({
 
                             {/* 07 Explore: Relation bar against permutation noise line once unlocked */}
                             {mode.headerBand === "outcome_gate" && h.outcomeRelation && (
-                              <OutcomeRelationBar
+                              <OutcomeRelationLabel
                                 relation={h.outcomeRelation}
-                                lookLabel={`hypothesis · recorded look #${Math.max(1, recordedLooksCount)}`}
+                                lookLabel={`Exploration · recorded look #${Math.max(1, recordedLooksCount)}`}
                               />
                             )}
 
                             {/* Live column scan underline sweep */}
-                            {(h.highlight === "scanning" || h.name === activeScanCol) && (
+                            {(h.highlight === "scanning" ||
+                              (treatSweep === null && h.name === activeScanCol) ||
+                              isSweepActive) && (
                               <span
                                 aria-hidden="true"
-                                className="ds-scan-bar pointer-events-none absolute inset-x-0 bottom-0 h-0.5"
+                                className={cn(
+                                  "pointer-events-none absolute inset-x-0 bottom-0 h-0.5",
+                                  isSweepRed
+                                    ? "bg-rose-600 dark:bg-rose-400"
+                                    : isSweepGreen
+                                      ? "bg-emerald-600 dark:bg-emerald-400"
+                                      : "ds-scan-bar",
+                                )}
                               />
                             )}
                           </TableHead>
@@ -1061,44 +1417,86 @@ export function DataSheetCanvas({
                           {row.rowNumber}
                         </TableCell>
                         {row.cells.map((cell) => {
-                          const isColScanning = cell.column === activeScanCol;
+                          const isColScanning = treatSweep === null && cell.column === activeScanCol;
+                          const cellSweepPos = treatSweep ? treatSweep.cols.indexOf(cell.column) : -1;
+                          const isCellSweepActive = treatSweep !== null && cellSweepPos === treatSweep.colIdx;
+                          const isCellSweepScanning = isCellSweepActive && treatSweep.stage === "scanning";
+                          const isCellSweepPending = treatSweep !== null && cellSweepPos > treatSweep.colIdx;
+                          const isFixRedPhase =
+                            treatSweep?.mode === "fix" &&
+                            cell.tone === "diff_changed" &&
+                            (isCellSweepPending ||
+                              (isCellSweepActive && (treatSweep.stage === "scanning" || treatSweep.stage === "red")));
+                          const isFixGreenFlash =
+                            treatSweep?.mode === "fix" &&
+                            cell.tone === "diff_changed" &&
+                            isCellSweepActive &&
+                            treatSweep.stage === "green";
+                          const isScanRedCol = isCellSweepActive && treatSweep.stage === "red";
+                          const isScanDirtyCell =
+                            isScanRedCol &&
+                            (cell.tone === "odd" || cell.tone === "empty" || cell.tone === "focus_empty");
+                          const staggerDelay =
+                            isColScanning || isCellSweepActive
+                              ? {
+                                  transitionDelay: `${Math.round(
+                                    (Math.min(row.rowIndex, 16) / 16) * ((treatSweep?.durationMs ?? 550) * 0.78),
+                                  )}ms`,
+                                }
+                              : undefined;
+
                           return (
                             <TableCell
                               key={cell.column}
                               title={cell.title}
-                              style={
-                                isColScanning ? { transitionDelay: `${Math.min(row.rowIndex, 16) * 28}ms` } : undefined
-                              }
+                              style={staggerDelay}
                               className={cn(
-                                "max-w-52 truncate whitespace-nowrap border-b px-3 py-1.5 transition-colors duration-300",
+                                "max-w-52 truncate whitespace-nowrap border-b px-3 py-1.5 transition-colors",
+                                isCellSweepActive ? "duration-500" : "duration-300",
                                 cell.displayValue === "[REDACTED]" && "font-mono text-muted-foreground italic",
                                 cell.column === target && "bg-muted/50",
-                                isColScanning && "border-x border-slate-500/20 bg-slate-500/[0.06] text-foreground",
+                                (isColScanning || isCellSweepScanning) &&
+                                  "border-x border-sky-500/20 bg-sky-500/[0.05] text-foreground",
+                                isScanRedCol && "border-x border-rose-500/20 bg-rose-500/[0.05]",
+                                isCellSweepActive &&
+                                  treatSweep?.stage === "green" &&
+                                  "border-x border-emerald-500/20 bg-emerald-500/[0.04]",
                                 cell.numeric ? "text-right font-mono" : "text-left",
                                 cell.tone === "empty" && "bg-rose-500/8 text-rose-700 dark:text-rose-300",
                                 cell.tone === "focus_empty" &&
                                   "bg-rose-500/15 font-medium text-rose-900 dark:text-rose-200",
                                 cell.tone === "odd" &&
                                   "underline decoration-amber-600/60 decoration-dotted underline-offset-2",
+                                isScanDirtyCell &&
+                                  "bg-rose-500/20 font-medium text-rose-900 no-underline ring-1 ring-inset ring-rose-500/35 dark:bg-rose-500/25 dark:text-rose-200",
                                 cell.tone === "focus" && "bg-muted/35 text-foreground",
                                 cell.tone === "scanning" && "bg-slate-500/8 text-foreground",
                                 cell.tone === "locked" && "text-muted-foreground/70",
-                                cell.tone === "diff_changed" && "bg-teal-500/10 text-foreground",
+                                cell.tone === "diff_changed" &&
+                                  (isFixRedPhase
+                                    ? "bg-rose-500/20 text-rose-900 ring-1 ring-inset ring-rose-500/35 dark:bg-rose-500/25 dark:text-rose-200"
+                                    : isFixGreenFlash
+                                      ? "bg-emerald-500/22 text-emerald-950 ring-1 ring-inset ring-emerald-500/40 dark:bg-emerald-500/25 dark:text-emerald-100"
+                                      : "bg-emerald-500/12 text-foreground"),
                                 cell.tone === "added" && "bg-teal-500/10 font-mono text-teal-800 dark:text-teal-300",
                                 cell.tone === "forbidden" && "ds-stripes-forbidden text-muted-foreground",
                                 cell.outlined && "shadow-[inset_0_0_0_1.5px_var(--color-slate-600)]",
                               )}
                             >
                               {cell.tone === "diff_changed" && cell.oldValue !== undefined ? (
-                                <span className="inline-flex items-center gap-1.5">
-                                  <del className="text-muted-foreground">{cell.oldValue}</del>
-                                  <span aria-hidden="true" className="text-muted-foreground">
-                                    →
+                                isFixRedPhase ? (
+                                  <del className="font-medium decoration-rose-600/70">{cell.oldValue}</del>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <del className="text-rose-700/75 dark:text-rose-300/75">{cell.oldValue}</del>
+                                    <span aria-hidden="true" className="text-muted-foreground">
+                                      →
+                                    </span>
+                                    <span className="font-medium text-emerald-700 dark:text-emerald-300">
+                                      {cell.displayValue}
+                                    </span>
                                   </span>
-                                  <span className="font-medium text-emerald-700 dark:text-emerald-300">
-                                    {cell.displayValue}
-                                  </span>
-                                </span>
+                                )
                               ) : (
                                 cell.displayValue
                               )}
@@ -1111,42 +1509,38 @@ export function DataSheetCanvas({
                 </Table>
 
                 {previewRows.length === 0 && (
-                  <p className="px-4 py-6 text-center text-muted-foreground text-xs">
+                  <p className="sticky left-0 w-fit max-w-full px-4 py-6 text-muted-foreground text-xs">
                     Preview rows are unavailable for this version; column metadata is shown in the headers above.
                   </p>
                 )}
-              </>
+              </div>
             )}
           </div>
         </motion.div>
-
-        {/* Secondary Inspector Dialog (per-column EDA chart, codebook/context, coverage, critique/compare, publish) */}
-        <SheetInspectorDialog
-          inspector={inspector}
-          onClose={() => setInspector(null)}
-          projectId={projectId}
-          workspaceId={workspaceId}
-          datasetId={datasetInfo?.datasetId}
-          versionId={datasetInfo?.versionId}
-          canWrite={canWrite}
-          checked={checked}
-          progress={progress}
-          handoff={handoff}
-          handoffLoading={handoffLoading}
-          dictionary={dictionary}
-          context={context}
-          findings={allFindings}
-          coverage={coverage}
-          versions={versionsList}
-          schemaColumns={schema?.columns ?? []}
-          forbiddenColumns={forbiddenColumns}
-          edaStory={edaStory}
-          outcomeView={outcomeView}
-          onSelectPhase={onSelectPhase}
-          onRunEda={() => void handleRunEda()}
-          edaRunning={edaRunning}
-        />
-      </div>
+      </StudioStepPage>
+      {/* Secondary Inspector Dialog (per-column EDA chart, codebook/context, coverage, critique/compare, publish) */}
+      <SheetInspectorDialog
+        inspector={inspector}
+        onClose={() => setInspector(null)}
+        projectId={projectId}
+        workspaceId={workspaceId}
+        datasetId={datasetInfo?.datasetId}
+        versionId={datasetInfo?.versionId}
+        datasetName={activeDatasetName}
+        canWrite={canWrite}
+        checked={checked}
+        progress={progress}
+        handoff={handoff}
+        dictionary={dictionary}
+        context={context}
+        findings={allFindings}
+        coverage={coverage}
+        versions={versionsList}
+        edaStory={edaStory}
+        outcomeView={outcomeView}
+        onRunEda={() => void handleRunEda()}
+        edaRunning={edaRunning}
+      />
     </div>
   );
 }

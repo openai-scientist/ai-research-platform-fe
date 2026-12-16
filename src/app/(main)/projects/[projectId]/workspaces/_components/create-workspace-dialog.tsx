@@ -32,6 +32,7 @@ import { dataHandoffKey, dataProgressKey } from "@/hooks/use-data-studio";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
 import { useCreateWorkspaceMutation, workspacesKey } from "@/hooks/use-workspaces-query";
+import { dswAgentChat, ensureWorkspaceOpened } from "@/lib/api/services/dsw";
 import { fetchDataAsk, formatJobErrorMessage, jobErrorCode, type SealMethod } from "@/lib/api/services/fetch-data-ask";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { ApiError } from "@/types/api";
@@ -229,11 +230,22 @@ export function CreateWorkspaceDialog({
 
       setStage("checking");
       const signal = new AbortController().signal;
+      const opened = await ensureWorkspaceOpened({
+        projectId,
+        workspaceId: createdWorkspace.id,
+        datasetId: selectedDataset.id,
+        versionId: selectedVersion.id,
+        purpose: intent === "predict" ? "predict_or_test" : "explore",
+        outcome: intent === "predict" ? outcome : null,
+        signal,
+      }).catch(() => ({ opened: false, alreadyOpen: false, openedVersionId: null }));
+      const targetVersionId = opened.openedVersionId ?? selectedVersion.id;
+
       const { data: checkJob } = await fetchDataAsk.runChecks(
         projectId,
         createdWorkspace.id,
         {
-          dataset_version_id: selectedVersion.id,
+          dataset_version_id: targetVersionId,
           outcome: intent === "predict" ? outcome : null,
         },
         signal,
@@ -243,7 +255,7 @@ export function CreateWorkspaceDialog({
         throw new ApiError(409, jobErrorCode(checked) ?? "CHECKS_FAILED", formatJobErrorMessage(checked, "Checks"));
       }
 
-      rememberSeal(projectId, createdWorkspace.id, selectedVersion.id, checked.result);
+      rememberSeal(projectId, createdWorkspace.id, targetVersionId, checked.result);
       if (intent === "predict") {
         setStage("sealing");
         await fetchDataAsk.declareOutcome(projectId, createdWorkspace.id, outcome);
@@ -256,7 +268,7 @@ export function CreateWorkspaceDialog({
         if (sealed.status === "failed") {
           throw new ApiError(409, jobErrorCode(sealed) ?? "SEAL_FAILED", formatJobErrorMessage(sealed, "Seal"));
         }
-        rememberSeal(projectId, createdWorkspace.id, selectedVersion.id, sealed.result);
+        rememberSeal(projectId, createdWorkspace.id, targetVersionId, sealed.result);
         saveSetupNote(projectId, createdWorkspace.id, {
           purpose: purpose.trim(),
           outcome,
@@ -266,6 +278,18 @@ export function CreateWorkspaceDialog({
           splitColumn: splitColumn || null,
           lockedAt: new Date().toISOString(),
         });
+        const initialPrompt = purpose.trim()
+          ? `Work through the data stage. Goal: ${purpose.trim()}`
+          : "Work through the data stage";
+        try {
+          const { data: session } = await dswAgentChat.openSession(projectId, createdWorkspace.id, {
+            mode: "together",
+            role: "assistant",
+          });
+          await dswAgentChat.sendTurn(projectId, createdWorkspace.id, session.id, initialPrompt);
+        } catch {
+          // Non-fatal: the user can still start the agent from the run screen.
+        }
       }
 
       await Promise.all([
@@ -280,7 +304,7 @@ export function CreateWorkspaceDialog({
       });
       const destination =
         intent === "predict"
-          ? `${workspaceUrl(projectId, createdWorkspace.id)}?view=first`
+          ? `${workspaceUrl(projectId, createdWorkspace.id)}?view=run`
           : workspaceUrl(projectId, createdWorkspace.id);
       resetForm();
       onOpenChange(false);

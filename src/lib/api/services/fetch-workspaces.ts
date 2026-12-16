@@ -14,7 +14,7 @@ export const WORKSPACE_KIND_INFO: Record<WorkspaceKind, { label: string; stage: 
     description: "Check a dataset version, keep confirmation rows aside and explore it with questions.",
   },
   question: {
-    label: "Question",
+    label: "Hypothesis",
     stage: "Hypothesis",
     description: "Turn what you saw in the data into a hypothesis the study can test.",
   },

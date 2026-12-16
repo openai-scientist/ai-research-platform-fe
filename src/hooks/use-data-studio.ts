@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useRef } from "react";
+
 import { useQueries } from "@tanstack/react-query";
 
 import { shouldRetryApiQuery, useApiQuery } from "@/hooks/use-api";
@@ -146,6 +148,8 @@ export function useDataHandoffQuery(projectId: string, workspaceId: string, enab
 export interface WorkspaceDatasetInfo {
   datasetId: string | null;
   versionId: string | null;
+  /** Original raw version ID for `/datasets/{id}/versions/{vid}/preview` when `versionId` is an `intake` version. */
+  previewVersionId?: string | null;
   datasetName: string | null;
   versionNumber: number | null;
   filename: string | null;
@@ -160,19 +164,27 @@ export function matchWorkspaceDatasetVersion(
   datasets: readonly Pick<DatasetItem, "id" | "name" | "latest_version">[],
   olderVersions: ReadonlyMap<
     string,
-    readonly Pick<DatasetVersionItem, "id" | "version_number" | "original_filename" | "source_type">[]
+    readonly Pick<
+      DatasetVersionItem,
+      "id" | "version_number" | "original_filename" | "source_type" | "kind" | "parent_version_id"
+    >[]
   >,
   platformVersionId: string | null,
-): Pick<WorkspaceDatasetInfo, "datasetId" | "datasetName" | "versionNumber" | "filename" | "sourceType"> | null {
+): Pick<
+  WorkspaceDatasetInfo,
+  "datasetId" | "previewVersionId" | "datasetName" | "versionNumber" | "filename" | "sourceType"
+> | null {
   if (!platformVersionId) return null;
   for (const dataset of datasets) {
     if (dataset.latest_version?.id === platformVersionId) {
+      const latest = dataset.latest_version;
       return {
         datasetId: dataset.id,
+        previewVersionId: latest.kind === "intake" && latest.parent_version_id ? latest.parent_version_id : latest.id,
         datasetName: dataset.name,
-        versionNumber: dataset.latest_version.version_number,
-        filename: dataset.latest_version.original_filename,
-        sourceType: dataset.latest_version.source_type ?? null,
+        versionNumber: latest.version_number,
+        filename: latest.original_filename,
+        sourceType: latest.source_type ?? null,
       };
     }
   }
@@ -180,8 +192,16 @@ export function matchWorkspaceDatasetVersion(
     const versions = olderVersions.get(dataset.id);
     const hit = versions?.find((version) => version.id === platformVersionId);
     if (hit) {
+      const previewId =
+        hit.kind === "intake"
+          ? (hit.parent_version_id ??
+            versions?.find((v) => v.kind === "original" && v.version_number === hit.version_number)?.id ??
+            dataset.latest_version?.id ??
+            hit.id)
+          : hit.id;
       return {
         datasetId: dataset.id,
+        previewVersionId: previewId,
         datasetName: dataset.name,
         versionNumber: hit.version_number,
         filename: hit.original_filename,
@@ -192,30 +212,78 @@ export function matchWorkspaceDatasetVersion(
   return null;
 }
 
+function extractCatalogueTag(source: string | null | undefined): string | null {
+  if (!source) return null;
+  const match = /(uci|openml):\d+/i.exec(source);
+  return match ? match[0].toLowerCase() : null;
+}
+
+function matchDatasetBySchema(
+  datasets: readonly DatasetItem[],
+  schemaColumns: readonly string[] | undefined,
+  rows: number | null,
+): DatasetItem | null {
+  if (!schemaColumns || schemaColumns.length === 0) return null;
+  const candidates = datasets.filter((dataset) => {
+    const v = dataset.latest_version;
+    if (!v || v.column_names.length !== schemaColumns.length) return false;
+    if (rows !== null && v.row_count !== null && v.row_count !== rows) return false;
+    return v.column_names.every((col, index) => col === schemaColumns[index]);
+  });
+  return candidates[0] ?? null;
+}
+
 /** Resolves the human-readable dataset name and version number for a checked data workspace. */
 export function useWorkspaceDatasetInfo(
   projectId: string,
   handoff: DataHandoffSummary | undefined,
   enabled: boolean,
+  schemaFallback?: { rows?: number | null; columns?: readonly { name: string }[] } | null,
 ): { data: WorkspaceDatasetInfo | undefined; isPending: boolean } {
   const versionId = handoff?.platformVersionId ?? null;
+  const catalogueTag = !versionId ? extractCatalogueTag(handoff?.source) : null;
+  const schemaColumns = schemaFallback?.columns?.map((c) => c.name);
+  const resolvedRows = handoff?.rows ?? schemaFallback?.rows ?? null;
+  const resolvedCols = handoff?.columns ?? schemaColumns?.length ?? null;
+  const lookupKey = versionId ?? catalogueTag ?? (schemaColumns?.length ? `schema:${schemaColumns.join(",")}` : null);
   const datasetsQuery = useDatasetsQuery(
     projectId,
     { limit: 100 },
-    { enabled: enabled && Boolean(projectId && versionId), silentErrorCodes: ["FORBIDDEN", "NOT_FOUND"] },
+    { enabled: enabled && Boolean(projectId && lookupKey), silentErrorCodes: ["FORBIDDEN", "NOT_FOUND"] },
   );
   const datasets = datasetsQuery.data?.data ?? [];
   const inLatest = Boolean(versionId && datasets.some((dataset) => dataset.latest_version?.id === versionId));
+  const fallbackDataset = !versionId
+    ? ((catalogueTag
+        ? (datasets.find((dataset) => dataset.name.toLowerCase().includes(`(${catalogueTag})`)) ??
+          datasets.find((dataset) => dataset.name.toLowerCase().includes(catalogueTag)))
+        : null) ?? matchDatasetBySchema(datasets, schemaColumns, resolvedRows))
+    : null;
+  const refetchedKeyRef = useRef<string | null>(null);
+  const { isSuccess: datasetsLoaded, isFetching: datasetsFetching, refetch: refetchDatasets } = datasetsQuery;
+
+  // When a tool like data_intake creates a new dataset version, the cached project dataset list
+  // may not include it yet; trigger one refresh per unseen lookupKey so datasetId & preview rows resolve.
+  useEffect(() => {
+    if (!enabled || !lookupKey || !datasetsLoaded || inLatest || fallbackDataset || datasetsFetching) return;
+    if (refetchedKeyRef.current === lookupKey) return;
+    refetchedKeyRef.current = lookupKey;
+    void refetchDatasets();
+  }, [datasetsFetching, datasetsLoaded, enabled, fallbackDataset, inLatest, lookupKey, refetchDatasets]);
 
   const olderQuery = useApiQuery(
-    ["projects", "detail", projectId, "dataset-version-lookup", versionId],
+    ["projects", "detail", projectId, "dataset-version-lookup", versionId, "all"],
     async (signal) => {
-      const entries = await Promise.all(
+      const settled = await Promise.allSettled(
         datasets.map(async (dataset) => {
-          const response = await fetchDatasets.getVersions(projectId, dataset.id, { limit: 100 }, signal);
+          const response = await fetchDatasets.getVersions(projectId, dataset.id, { limit: 100, kind: "all" }, signal);
           return [dataset.id, response.data] as const;
         }),
       );
+      const entries: (readonly [string, DatasetVersionItem[]])[] = [];
+      for (const result of settled) {
+        if (result.status === "fulfilled") entries.push(result.value);
+      }
       return new Map(entries);
     },
     {
@@ -225,20 +293,23 @@ export function useWorkspaceDatasetInfo(
     },
   );
 
-  if (!handoff) return { data: undefined, isPending: false };
+  if (!handoff && !fallbackDataset) return { data: undefined, isPending: false };
   const matched = matchWorkspaceDatasetVersion(datasets, olderQuery.data ?? new Map(), versionId);
+  const resolvedVersionId = versionId ?? fallbackDataset?.latest_version?.id ?? null;
   return {
     data: {
-      datasetId: matched?.datasetId ?? null,
-      versionId,
-      datasetName: matched?.datasetName ?? null,
-      versionNumber: matched?.versionNumber ?? null,
-      filename: matched?.filename ?? null,
-      sourceType: matched?.sourceType ?? null,
-      rows: handoff.rows,
-      columns: handoff.columns,
-      positiveClass: handoff.positiveClass,
+      datasetId: matched?.datasetId ?? fallbackDataset?.id ?? null,
+      versionId: resolvedVersionId,
+      previewVersionId: matched?.previewVersionId ?? resolvedVersionId,
+      datasetName: matched?.datasetName ?? fallbackDataset?.name ?? null,
+      versionNumber: matched?.versionNumber ?? fallbackDataset?.latest_version?.version_number ?? null,
+      filename: matched?.filename ?? fallbackDataset?.latest_version?.original_filename ?? null,
+      sourceType: matched?.sourceType ?? fallbackDataset?.latest_version?.source_type ?? null,
+      rows: resolvedRows,
+      columns: resolvedCols,
+      positiveClass: handoff?.positiveClass ?? null,
     },
-    isPending: Boolean(versionId) && (datasetsQuery.isPending || (!inLatest && olderQuery.isFetching)),
+    isPending:
+      Boolean(lookupKey) && (datasetsQuery.isPending || (Boolean(versionId) && !inLatest && olderQuery.isFetching)),
   };
 }

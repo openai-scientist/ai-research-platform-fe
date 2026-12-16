@@ -1109,18 +1109,21 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       const turnId = asString(p.turn_id);
       const rawText = asString(p.text);
       const mode = isAgentMode(p.mode) ? p.mode : next.mode;
+      const turnActor = actorFromRole(asString(p.role));
       next = {
         ...next,
         mode,
         turnStatus: "working",
         activeTurnId: turnId ?? next.activeTurnId,
-        activeActor: actorFromRole(asString(p.role)),
+        activeActor: turnActor,
         hasAgentActivity: true,
         streaming: null,
         turnStartedAtMs: parseTimestampMs(record.created_at),
         liveSteps: [],
       };
-      if (rawText) {
+      // Critic turns are platform-triggered blind audits / answer checks with raw JSON payloads,
+      // never user-authored chat messages.
+      if (rawText && turnActor !== "critic") {
         pushItem({
           id: record.id,
           seq: record.seq,
@@ -1273,9 +1276,14 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     case "tool.finished": {
       const tool = asString(p.tool) ?? "";
       const callId = asString(p.call_id);
+      const summaryText = asString(p.summary) ?? "";
+      const noSandbox = /\(no sandbox\)|sandbox_unavailable/i.test(summaryText);
       const rawStatus = asString(p.status) ?? "ran";
-      const status: ToolCardItem["status"] =
-        rawStatus === "refused" || rawStatus === "withheld" || rawStatus === "failed" ? rawStatus : "ran";
+      const status: ToolCardItem["status"] = noSandbox
+        ? "failed"
+        : rawStatus === "refused" || rawStatus === "withheld" || rawStatus === "failed"
+          ? rawStatus
+          : "ran";
       const durationMs = asNumber(p.duration_ms) ?? undefined;
       const duration = formatDurationMs(p.duration_ms);
       const refPhase = record.refs.map((r) => phaseFromObjectKind(r.kind ?? null)).find((ph) => ph !== undefined);
@@ -1303,8 +1311,9 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       if (idx >= 0) {
         const existing = next.items[idx] as ToolCardItem;
         const artifactPhase = existing.artifactPhase ?? refPhase ?? next.currentPhase ?? undefined;
-        const statusTail =
-          status === "ran"
+        const statusTail = noSandbox
+          ? "Sandbox unavailable"
+          : status === "ran"
             ? duration
             : status === "refused"
               ? "Refused"
@@ -1334,8 +1343,8 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
             callId: updatedItem.callId,
             kind: "tool",
             label: updatedItem.title,
-            detail: baseSub || null,
-            status: status === "refused" || status === "withheld" ? "error" : "done",
+            detail: noSandbox ? "Sandbox unavailable — code did not run" : baseSub || null,
+            status: status === "refused" || status === "withheld" || status === "failed" ? "error" : "done",
             durationMs: durationMs ?? existing.durationMs,
             at: record.created_at,
             phase: artifactPhase,
@@ -1368,7 +1377,9 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         callId: callId ?? record.id,
         tool,
         title: desc.title,
-        subtitle: duration || (status === "ran" ? "Completed" : status),
+        subtitle: noSandbox
+          ? "Sandbox unavailable — code did not run"
+          : duration || (status === "ran" ? "Completed" : status),
         durationMs,
         status,
         clickable,
@@ -1383,8 +1394,8 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           callId: item.callId,
           kind: "tool",
           label: item.title,
-          detail: desc.subtitle || null,
-          status: status === "refused" || status === "withheld" ? "error" : "done",
+          detail: noSandbox ? "Sandbox unavailable — code did not run" : desc.subtitle || null,
+          status: status === "refused" || status === "withheld" || status === "failed" ? "error" : "done",
           durationMs,
           at: record.created_at,
           phase: artifactPhase,

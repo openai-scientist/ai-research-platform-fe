@@ -35,10 +35,15 @@ import {
   type DataProgressResponse,
   dswHandoff,
   type HandedConstraint,
-  type ReadinessLevel,
 } from "@/lib/api/services/dsw";
 
 import type { StudioInlineError } from "../../data-studio-errors";
+import {
+  currentHandoffForVersion,
+  deriveReadinessView,
+  formatLimitationRecord,
+  type ReadinessStatus,
+} from "../../readiness-model";
 import { StudioErrorAlert } from "../../studio-error-alert";
 import type { WorkflowPhaseKey } from "../types";
 import { describeHandoffError, formatConstraintValue, partitionConstraints } from "./handoff-helpers";
@@ -54,15 +59,35 @@ const SILENT_CODES = [
   "WORKSPACE_NOT_OPENED",
 ] as const;
 
-function readinessTone(level: ReadinessLevel): string {
-  switch (level) {
+function readinessTone(status: ReadinessStatus): string {
+  switch (status) {
     case "confirmation":
       return "border-emerald-600/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300";
     case "analysis":
       return "border-sky-600/30 bg-sky-500/15 text-sky-800 dark:text-sky-300";
-    default:
+    case "exploration":
+    case "preparing":
       return "border-amber-600/35 bg-amber-500/15 text-amber-900 dark:text-amber-200";
+    case "not_assessed":
+      return "text-muted-foreground";
   }
+}
+
+function verificationStatusText(clean: boolean | undefined): string {
+  if (clean === true) return "Verified clean";
+  if (clean === false) return "Not clean";
+  return "Not verified";
+}
+
+function tierStatusText(reached: boolean, assessed: boolean): string {
+  if (reached) return "Reached";
+  return assessed ? "Not reached" : "Not assessed";
+}
+
+function verificationTone(clean: boolean | null): string {
+  if (clean === true) return "border-emerald-600/30 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300";
+  if (clean === false) return "border-amber-600/35 bg-amber-500/15 text-amber-900 dark:text-amber-200";
+  return "text-muted-foreground";
 }
 
 function ConstraintItemRow({ constraint }: { constraint: HandedConstraint }) {
@@ -106,7 +131,7 @@ export function PublishReadinessCard({
   checked,
   published,
   progress,
-  handoff,
+  handoff: snapshot,
   handoffLoading,
   onSelectPhase,
 }: {
@@ -157,10 +182,25 @@ export function PublishReadinessCard({
     },
   );
 
-  const readiness = handoff?.readiness ?? progress.readiness;
-  const verification = handoff?.verification ?? progress.verification;
-  const constraints = handoff?.constraints ?? progress.constraints;
+  const handoff = currentHandoffForVersion(snapshot, progress.clean_version);
+  const readiness = progress.readiness ?? handoff?.readiness;
+  const verification = progress.verification ?? handoff?.verification;
+  const constraints = progress.constraints ?? handoff?.constraints;
   const { binding, informational } = useMemo(() => partitionConstraints(constraints), [constraints]);
+  const readinessView = useMemo(() => deriveReadinessView(readiness), [readiness]);
+  const verificationLimitations = useMemo(
+    () =>
+      (verification?.limitations ?? [])
+        .map((lim) => formatLimitationRecord(lim))
+        .filter((item): item is NonNullable<typeof item> => item !== null),
+    [verification?.limitations],
+  );
+  const critiqueLimitations = useMemo(
+    () => (progress.critique_limitations ?? []).map((item) => item.trim()).filter(Boolean),
+    [progress.critique_limitations],
+  );
+  const readinessLimitationCount = readinessView.scoped.length + critiqueLimitations.length;
+  const verificationStatusLabel = verificationStatusText(verification?.clean);
 
   const handleCopyRecipeHash = (hash: string) => {
     if (typeof navigator === "undefined" || !navigator.clipboard) return;
@@ -191,143 +231,197 @@ export function PublishReadinessCard({
 
   return (
     <div className="@container flex flex-col gap-4">
-      {/* Row 1: Readiness Levels & Publish / Export State */}
+      {/* Row 1: Research Readiness & Verification (separate cards) + Publish / Export State */}
       <div className="grid min-w-0 items-start gap-4 @2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-        {/* Readiness checklist */}
-        <Card>
-          <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-col gap-1">
-              <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
-                <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
-                <span>Readiness & verification</span>
-                {readiness && (
-                  <Badge variant="outline" className={`capitalize ${readinessTone(readiness.level)}`}>
-                    Level: {readiness.level}
+        <div className="flex min-w-0 flex-col gap-4">
+          {/* Research readiness card */}
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-col gap-1">
+                <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+                  <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
+                  <span>Research readiness</span>
+                  <Badge variant="outline" className={readinessTone(readinessView.status)}>
+                    {readinessView.label}
                   </Badge>
-                )}
-              </CardTitle>
-              <CardDescription>
-                Machine-checked readiness ladder (exploration → analysis → confirmation). The highest level where every
-                condition holds determines what claims downstream stages may make.
-              </CardDescription>
-            </div>
-          </CardHeader>
-
-          <CardContent className="flex flex-col gap-4">
-            {handoffLoading && !readiness && (
-              <div className="flex flex-col gap-2" role="status" aria-label="Loading readiness">
-                <Skeleton className="h-24 w-full rounded-lg" />
-                <Skeleton className="h-24 w-full rounded-lg" />
+                  {readinessView.status !== "not_assessed" && (
+                    <Badge variant="secondary" className="font-mono text-[11px]">
+                      {readinessLimitationCount} {readinessLimitationCount === 1 ? "limitation" : "limitations"}
+                    </Badge>
+                  )}
+                </CardTitle>
+                <CardDescription>
+                  Code-checked readiness ladder (Preparing → Exploration → Analysis → Confirmation). The highest tier
+                  where all evidenced conditions hold determines what downstream claims are supported.
+                </CardDescription>
               </div>
-            )}
+            </CardHeader>
 
-            {!handoffLoading && !readiness && (
-              <Empty className="border">
-                <EmptyHeader>
-                  <EmptyTitle>Readiness unavailable</EmptyTitle>
-                  <EmptyDescription>Load and check a dataset version in Phase 1 to compute readiness.</EmptyDescription>
-                </EmptyHeader>
-              </Empty>
-            )}
+            <CardContent className="flex flex-col gap-4">
+              {handoffLoading && readinessView.status === "not_assessed" && (
+                <div className="flex flex-col gap-2" role="status" aria-label="Loading readiness">
+                  <Skeleton className="h-24 w-full rounded-lg" />
+                  <Skeleton className="h-24 w-full rounded-lg" />
+                </div>
+              )}
 
-            {readiness && (
-              <>
-                <div className="flex flex-col gap-3">
-                  {readiness.levels.map((lvl) => (
-                    <div key={lvl.level} className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-foreground text-xs capitalize">{lvl.level}</span>
-                        <Badge
-                          variant="outline"
-                          className={
-                            lvl.reached
-                              ? "border-emerald-600/30 bg-emerald-500/12 text-[10px] text-emerald-800 dark:text-emerald-300"
-                              : "text-[10px] text-muted-foreground"
-                          }
-                        >
-                          {lvl.reached ? "Reached" : "Not reached"}
-                        </Badge>
+              {!handoffLoading && readinessView.status === "not_assessed" && (
+                <Empty className="border">
+                  <EmptyHeader>
+                    <EmptyTitle>Not assessed</EmptyTitle>
+                    <EmptyDescription>
+                      Research readiness has not been assessed yet. Load and check a dataset version to evaluate the
+                      readiness conditions.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
+
+              {readinessView.status !== "not_assessed" && (
+                <>
+                  {readinessView.primaryReason && (
+                    <p className="rounded-lg border bg-muted/20 px-3 py-2 text-muted-foreground text-xs leading-relaxed">
+                      <span className="font-medium text-foreground">Reason: </span>
+                      {readinessView.primaryReason}
+                    </p>
+                  )}
+
+                  <div className="flex flex-col gap-3">
+                    {readinessView.levels.map((lvl) => (
+                      <div key={lvl.level} className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-foreground text-xs">{lvl.label}</span>
+                          <Badge
+                            variant="outline"
+                            className={
+                              lvl.reached
+                                ? "border-emerald-600/30 bg-emerald-500/12 text-[10px] text-emerald-800 dark:text-emerald-300"
+                                : "text-[10px] text-muted-foreground"
+                            }
+                          >
+                            {tierStatusText(lvl.reached, lvl.assessed)}
+                          </Badge>
+                        </div>
+                        {lvl.conditions.length === 0 ? (
+                          <p className="text-muted-foreground text-xs">No conditions evaluated for this tier yet.</p>
+                        ) : (
+                          <ul className="flex flex-col gap-1.5 text-xs">
+                            {lvl.conditions.map((cond) => (
+                              <li key={cond.name} className="flex items-start gap-2">
+                                {cond.holds ? (
+                                  <CheckCircle2
+                                    className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Circle
+                                    className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <div className="flex min-w-0 flex-col">
+                                  <span className="font-mono text-[11px] text-foreground">{cond.name}</span>
+                                  <span className="text-muted-foreground leading-snug">{cond.why}</span>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
-                      <ul className="flex flex-col gap-1.5 text-xs">
-                        {lvl.conditions.map((cond) => (
-                          <li key={cond.name} className="flex items-start gap-2">
-                            {cond.holds ? (
-                              <CheckCircle2
-                                className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <Circle
-                                className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
-                                aria-hidden="true"
-                              />
-                            )}
-                            <div className="flex min-w-0 flex-col">
-                              <span className="font-mono text-[11px] text-foreground">{cond.name}</span>
-                              <span className="text-muted-foreground leading-snug">{cond.why}</span>
-                            </div>
+                    ))}
+                  </div>
+
+                  {/* Scoped column / view readiness limitations */}
+                  {readinessView.scoped.length > 0 && (
+                    <Alert className="border-amber-500/35 bg-amber-500/10">
+                      <AlertTriangle className="text-amber-700 dark:text-amber-300" />
+                      <AlertTitle className="text-amber-950 dark:text-amber-100">
+                        Scoped readiness limitations ({readinessView.scoped.length})
+                      </AlertTitle>
+                      <AlertDescription className="flex flex-col gap-1.5 text-amber-900/90 text-xs dark:text-amber-200/90">
+                        {readinessView.scoped.map((item) => (
+                          <div key={`${item.limitation}:${item.columns.join(",")}`} className="flex flex-col gap-0.5">
+                            <span>
+                              Columns <code className="font-mono">{item.columns.join(", ")}</code> held at{" "}
+                              <strong className="capitalize">{item.level}</strong>
+                              {item.views.length > 0
+                                ? ` (affects ${item.views.length} view${item.views.length === 1 ? "" : "s"})`
+                                : ""}
+                              : {item.why}
+                            </span>
+                          </div>
+                        ))}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+
+                  {/* Critique limitations attached to readiness */}
+                  {critiqueLimitations.length > 0 && (
+                    <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/15 p-3 text-xs">
+                      <span className="font-medium text-foreground">
+                        Critique limitations ({critiqueLimitations.length})
+                      </span>
+                      <ul className="flex flex-col gap-1 text-muted-foreground">
+                        {critiqueLimitations.map((text) => (
+                          <li key={text} className="leading-snug">
+                            {text}
                           </li>
                         ))}
                       </ul>
                     </div>
-                  ))}
-                </div>
-
-                {/* Scoped column / view readiness limitations */}
-                {readiness.scoped.length > 0 && (
-                  <Alert className="border-amber-500/35 bg-amber-500/10">
-                    <AlertTriangle className="text-amber-700 dark:text-amber-300" />
-                    <AlertTitle className="text-amber-950 dark:text-amber-100">
-                      Scoped readiness limitations ({readiness.scoped.length})
-                    </AlertTitle>
-                    <AlertDescription className="flex flex-col gap-1.5 text-amber-900/90 text-xs dark:text-amber-200/90">
-                      {readiness.scoped.map((item) => (
-                        <div key={item.limitation} className="flex flex-col gap-0.5">
-                          <span>
-                            Columns <code className="font-mono">{item.columns.join(", ")}</code> held at{" "}
-                            <strong className="capitalize">{item.level}</strong>
-                            {item.views.length > 0
-                              ? ` (affects ${item.views.length} view${item.views.length === 1 ? "" : "s"})`
-                              : ""}
-                            : {item.why}
-                          </span>
-                        </div>
-                      ))}
-                    </AlertDescription>
-                  </Alert>
-                )}
-
-                {/* Verification & label strip */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background p-3 text-xs">
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="font-medium text-foreground">
-                      Verification:{" "}
-                      {verification ? (
-                        verification.clean ? (
-                          <span className="text-emerald-700 dark:text-emerald-300">Clean</span>
-                        ) : (
-                          <span className="text-amber-700 dark:text-amber-300">Not clean</span>
-                        )
-                      ) : (
-                        <span className="text-muted-foreground">Not verified yet</span>
-                      )}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {progress.label ??
-                        verification?.label ??
-                        "Run Phase 7 verification to certify the 5 clean-data conditions."}
-                    </span>
-                  </div>
-                  {!verification?.clean && (
-                    <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase("verify")}>
-                      Go to Verify
-                    </Button>
                   )}
+                </>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Independent Verification card */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+                <CheckCircle2 className="size-4 text-muted-foreground" aria-hidden="true" />
+                <span>Verification</span>
+                <Badge variant="outline" className={verificationTone(verification ? verification.clean : null)}>
+                  {verificationStatusLabel}
+                </Badge>
+              </CardTitle>
+              <CardDescription>
+                Checks clean-revision rebuild and cleaning integrity separately from research readiness.
+              </CardDescription>
+            </CardHeader>
+
+            <CardContent className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p className="min-w-0 flex-1 text-muted-foreground leading-relaxed">
+                  {verification?.label.trim() ||
+                    progress.label?.trim() ||
+                    "Run Phase 7 verification to certify the 5 clean-data conditions."}
+                </p>
+                {!verification?.clean && (
+                  <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase("verify")}>
+                    Go to Verify
+                  </Button>
+                )}
+              </div>
+
+              {verificationLimitations.length > 0 && (
+                <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/15 p-3 text-xs">
+                  <span className="font-medium text-foreground">
+                    Verification limitations ({verificationLimitations.length})
+                  </span>
+                  <ul className="flex flex-col gap-1 text-muted-foreground">
+                    {verificationLimitations.map((lim) => (
+                      <li key={lim.id} className="leading-snug">
+                        {lim.code && <code className="mr-1.5 font-mono text-[11px] text-foreground">{lim.code}</code>}
+                        {lim.text}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-              </>
-            )}
-          </CardContent>
-        </Card>
+              )}
+            </CardContent>
+          </Card>
+        </div>
 
         {/* Publish state, preview & reproducible exports */}
         <Card>

@@ -52,7 +52,7 @@ export function inboxOf(
           workspaceName: summary.name,
           runId: run.run.id,
           runTag: run.tag,
-          title: `Approve the handoff of Run ${run.tag} to Question`,
+          title: `Approve the handoff of Run ${run.tag} to Hypothesis`,
           detail: `Run ${run.tag} · Handoff`,
           href: `${base}/${summary.home.id}?view=handoffs&approve=${run.run.id}`,
           state: approvals[run.run.id]?.state ?? "pending",

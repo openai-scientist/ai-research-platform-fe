@@ -306,7 +306,7 @@ export function SetupWizard({
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-8 sm:px-8">
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-5">
+          <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="flex flex-col gap-1">
                 <h1 className="font-semibold text-xl tracking-tight">Choose your data</h1>
@@ -617,7 +617,7 @@ export function SetupWizard({
 
       {/* Main calm progressive content */}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-8 sm:px-8">
-        <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
           {/* Plain-English Question */}
           <div className="flex flex-col gap-1">
             <h1 className="font-semibold text-xl tracking-tight">

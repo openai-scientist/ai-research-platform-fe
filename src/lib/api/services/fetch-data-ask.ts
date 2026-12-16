@@ -88,6 +88,7 @@ export interface DataWorkspaceState {
 
 export interface DataHandoffSummary {
   platformVersionId: string | null;
+  source?: string | null;
   rows: number | null;
   columns: number | null;
   positiveClass: string | null;
@@ -312,7 +313,7 @@ const countOrNull = (value: unknown): number | null =>
 /** Reads `/data/handoff` for the platform dataset version id and table dimensions. */
 export function parseHandoffSummary(raw: unknown): DataHandoffSummary {
   if (!raw || typeof raw !== "object") {
-    return { platformVersionId: null, rows: null, columns: null, positiveClass: null };
+    return { platformVersionId: null, source: null, rows: null, columns: null, positiveClass: null };
   }
   const doc = raw as Record<string, unknown>;
   const dv =
@@ -335,6 +336,7 @@ export function parseHandoffSummary(raw: unknown): DataHandoffSummary {
   }
   return {
     platformVersionId,
+    source: source ?? null,
     rows: countOrNull(cv?.rows) ?? countOrNull(dv?.rows),
     columns: countOrNull(cv?.columns) ?? countOrNull(dv?.columns),
     positiveClass,

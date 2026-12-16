@@ -49,8 +49,10 @@ export interface QuestionPhasesResponse {
   phases: QuestionPhaseItem[];
   current: QuestionPhaseKey;
   summaries: Array<{
+    id?: string;
     phase: string;
-    summary: string;
+    summary?: string;
+    text?: string;
     by?: string;
     at?: string;
     open?: string[];
@@ -78,7 +80,8 @@ export interface ResearchQuestionItem {
 
 export interface HypothesisItem {
   id: string;
-  question_id: string;
+  question_id?: string;
+  question?: string;
   form: string;
   statement: string;
   refuted_if?: string | null;
@@ -88,8 +91,18 @@ export interface HypothesisItem {
   columns?: Record<string, string[]>;
   grounds?: string[];
   limits?: string[];
-  prediction?: Record<string, unknown> | null;
-  sesoi?: Record<string, unknown> | null;
+  prediction?: Record<string, unknown> | string | null;
+  sesoi?: { value?: number; metric?: string; source?: string; [key: string]: unknown } | null;
+  test?: {
+    quantity?: string;
+    unit?: string;
+    rows?: string;
+    supports?: string;
+    refutes?: string;
+    undecided?: string;
+    decision?: string;
+    direction?: string;
+  } | null;
 }
 
 export interface QuestionProgressResponse {
@@ -136,6 +149,7 @@ export interface QuestionLiteratureResponse {
     queries?: string[];
     reason?: string;
     kind?: string;
+    review?: string;
     stopping_rule?: string;
   } | null;
   searches?: Array<Record<string, unknown>>;
@@ -159,28 +173,127 @@ export interface QuestionLiteratureResponse {
   scope?: Record<string, unknown> | null;
 }
 
+export interface EvidenceSourceObject {
+  kind?: string;
+  title?: string;
+  doi?: string | null;
+  [key: string]: unknown;
+}
+
 export interface QuestionEvidenceResponse {
   entries?: Array<{
     id?: string;
     type?: string;
     title?: string;
+    claim?: string;
     text?: string;
-    source?: string;
-    method?: string;
+    source?: string | EvidenceSourceObject | null;
+    method?: string | null;
     verification?: string;
-    limitation?: string;
+    limitation?: string | null;
     stale?: boolean;
   }>;
   counts?: Record<string, number>;
-  limitations?: Array<Record<string, unknown>>;
+  limitations?: Array<string | Record<string, unknown>>;
+}
+
+export interface WorkspaceRunRecord {
+  id: string;
+  workspace_id: string;
+  number: number;
+  title: string;
+  purpose?: string | null;
+  trigger?: string;
+  status: "running" | "completed" | "failed" | "stopped" | "abandoned" | string;
+  started_at?: string | null;
+  started_by?: string | null;
+  finished_at?: string | null;
+  finished_by?: string | null;
+  reason?: string | null;
+  outputs?: {
+    products?: Array<Record<string, unknown>>;
+    [key: string]: unknown;
+  } | null;
+  metrics?: Record<string, unknown> | null;
+  seq?: { from: number; to: number | null };
 }
 
 export interface QuestionHandoffResponse {
   question?: ResearchQuestionItem | null;
   hypotheses?: HypothesisItem[];
-  limitations?: Array<Record<string, unknown>>;
-  readiness?: string;
+  limitations?: Array<string | Record<string, unknown>>;
+  readiness?: string | Record<string, unknown>;
+  ready_for_design?: boolean;
+  not_ready?: string[];
   handed?: boolean;
+  intake?: {
+    problem?: string;
+    scope?: string;
+    documents?: string[];
+    papers?: string[];
+  } | null;
+  purpose?: {
+    use?: string;
+    users?: string;
+    if_a?: string;
+    if_b?: string;
+    same_action?: boolean;
+  } | null;
+  ethics?: {
+    items?: Array<{
+      key?: string;
+      question?: string;
+      system?: string;
+      answered?: boolean;
+      known?: boolean;
+      answer?: string;
+      choice?: string;
+      reason?: string;
+    }>;
+    review?: { decision?: string; answer?: string; known?: boolean } | null;
+    warnings?: string[];
+  } | null;
+  evidence?: {
+    gaps?: Array<{
+      id?: string;
+      kind?: string;
+      text?: string;
+      scope?: string;
+      cards?: string[];
+      justification?: {
+        known?: string;
+        open_problem?: string;
+        contribution?: string;
+      } | null;
+    }>;
+    matrix?: {
+      comparisons?: Array<{
+        id?: string;
+        focus?: string;
+        relationship?: string;
+        differences?: string;
+        limits?: string;
+        next_step?: string;
+      }>;
+    };
+  } | null;
+  critique?: {
+    state?: string;
+    model?: string;
+    objections?: Array<{
+      subject?: string;
+      check?: string;
+      text?: string;
+      clear_when?: string;
+      severity?: string;
+      blocking?: boolean;
+      answer?: {
+        outcome?: string;
+        why?: string;
+        by?: string;
+      } | null;
+    }>;
+  } | null;
   [key: string]: unknown;
 }
 
@@ -368,6 +481,51 @@ export const hswApi = {
     const res = await apiService.post<ApiResult<Record<string, unknown>>>(
       `${workspacePath(projectId, workspaceId)}/ask`,
       { text },
+    );
+    return res.data;
+  },
+
+  listRuns: async (
+    projectId: string,
+    workspaceId: string,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<WorkspaceRunRecord[]>> => {
+    const res = await apiService.get<ApiResult<WorkspaceRunRecord[]>>(
+      `${workspacePath(projectId, workspaceId)}/runs`,
+      undefined,
+      { signal },
+    );
+    return res.data;
+  },
+
+  startRun: async (
+    projectId: string,
+    workspaceId: string,
+    body: {
+      title: string;
+      purpose?: string | null;
+      mode?: "guided" | "together" | "auto";
+    },
+  ): Promise<ApiResult<WorkspaceRunRecord>> => {
+    const res = await apiService.post<ApiResult<WorkspaceRunRecord>>(
+      `${workspacePath(projectId, workspaceId)}/runs`,
+      body,
+    );
+    return res.data;
+  },
+
+  finishRun: async (
+    projectId: string,
+    workspaceId: string,
+    runId: string,
+    body: {
+      status: "completed" | "stopped" | "abandoned" | "failed";
+      reason?: string | null;
+    },
+  ): Promise<ApiResult<WorkspaceRunRecord>> => {
+    const res = await apiService.post<ApiResult<WorkspaceRunRecord>>(
+      `${workspacePath(projectId, workspaceId)}/runs/${encodeURIComponent(runId)}/finish`,
+      body,
     );
     return res.data;
   },

@@ -244,7 +244,7 @@ export const dswProgressPhase = {
     body: PhaseChangeRequest,
   ): Promise<ApiResult<PhaseChangeResponse>> => {
     const response = await apiService.post<ApiResult<PhaseChangeResponse>>(
-      `${base(projectId, workspaceId)}/phase`,
+      `${workspacePath(projectId, workspaceId)}/phases`,
       body,
     );
     return response.data;

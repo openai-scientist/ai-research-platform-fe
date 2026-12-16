@@ -16,6 +16,15 @@ export const dswTone = {
 } as const;
 
 export function columnRoleTone(role: string | null | undefined) {
-  if (!role || role === "other") return "bg-muted text-muted-foreground";
-  return role === "outcome" ? dswTone.analysis : dswTone.data;
+  if (!role || role === "other" || role === "unassigned") {
+    return "border-dashed border-border bg-muted/45 text-muted-foreground";
+  }
+  if (role === "outcome") return dswTone.analysis;
+  if (role === "unit" || role === "identifier") {
+    return "border-indigo-500/25 bg-indigo-500/10 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200";
+  }
+  if (role === "time") {
+    return "border-cyan-500/25 bg-cyan-500/10 text-cyan-800 dark:bg-cyan-500/15 dark:text-cyan-200";
+  }
+  return dswTone.data;
 }
