@@ -458,15 +458,9 @@ export function DataSheetCanvas({
       return;
     }
     const isManualReplay = treatSweepNonce !== treatLastNonceRef.current;
-    // While the live agent is actively spotlighting columns on Treat, let the agent own
-    // the table focus instead of running a competing auto-scan across unrelated columns.
-    if (!isManualReplay && isViewingWorkingPhase) {
-      for (const id of treatTimersRef.current) window.clearTimeout(id);
-      treatTimersRef.current = [];
-      setTreatSweep(null);
-      return;
-    }
-    if (!isManualReplay && treatAutoSweptRef.current === treatSweepAutoKey) {
+    // Only sweep the table when the user explicitly clicks "Replay fix" / "Scan table".
+    // Never auto-hijack horizontal scroll when reopening or refreshing (F5) a workspace.
+    if (!isManualReplay) {
       return;
     }
     treatAutoSweptRef.current = treatSweepAutoKey;
@@ -521,15 +515,7 @@ export function DataSheetCanvas({
       for (const id of treatTimersRef.current) window.clearTimeout(id);
       treatTimersRef.current = [];
     };
-  }, [
-    treatSweepAutoKey,
-    treatSweepNonce,
-    treatAllCols,
-    treatTargetSet,
-    treatSweepMode,
-    reducedMotion,
-    isViewingWorkingPhase,
-  ]);
+  }, [treatSweepAutoKey, treatSweepNonce, treatAllCols, treatTargetSet, treatSweepMode, reducedMotion]);
 
   // Measure the active column's exact visible bounds for the top-to-bottom laser scan overlay
   const activeLaserCol = treatSweep ? (treatSweep.cols[treatSweep.colIdx] ?? null) : null;

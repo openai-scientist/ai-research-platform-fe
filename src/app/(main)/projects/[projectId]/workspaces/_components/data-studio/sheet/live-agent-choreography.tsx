@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
 import { ArrowRight, Check } from "lucide-react";
 import { motion } from "motion/react";
+import { type OrbState, ThinkingOrb } from "thinking-orbs";
 
 import type { LiveThinkingStep, TimelineActor } from "../timeline-reducer";
 import type { WorkflowPhaseKey } from "../workflow/types";
@@ -20,8 +21,8 @@ export interface LivePipelineStage {
 export interface LiveAgentChoreography {
   working: boolean;
   actor: LiveActorKind;
-  actorCode: "DA" | "CR";
-  actorName: "Data agent" | "Critic";
+  actorCode: string;
+  actorName: string;
   action: string;
   detail: string | null;
   stages: readonly LivePipelineStage[];
@@ -203,7 +204,8 @@ export function useChangedKeys(entries: readonly { key: string; sig: string }[],
     const next = new Map<string, string>(parsed);
     const prev = prevRef.current;
     prevRef.current = next;
-    if (prev === null) return;
+    // Skip both initial mount and cold-load hydration (empty -> initial API payload) so F5 never flashes existing items.
+    if (prev === null || prev.size === 0) return;
 
     const fresh: string[] = [];
     for (const [key, sig] of next.entries()) {
@@ -247,10 +249,12 @@ export function useChangedKeys(entries: readonly { key: string; sig: string }[],
 
 export function AgentSpotlightBadge({
   actor,
+  code,
   compact = false,
   className,
 }: {
   actor: LiveActorKind;
+  code?: string;
   compact?: boolean;
   className?: string;
 }) {
@@ -265,14 +269,48 @@ export function AgentSpotlightBadge({
       )}
     >
       <span className="size-1.5 animate-pulse rounded-full bg-white/90" aria-hidden="true" />
-      {isCritic ? "CR" : "DA"}
+      {code ?? (isCritic ? "CR" : "DA")}
     </span>
   );
 }
 
+function resolveOrbState(choreography: LiveAgentChoreography): OrbState {
+  const combined =
+    `${choreography.activeStageId ?? ""} ${choreography.action} ${choreography.detail ?? ""}`.toLowerCase();
+  if (/search|citation|read|scan|audit|survey|literature|profile|inspect/.test(combined)) return "searching";
+  if (/synth|gap|matrix|map|bind|link|weave|column|role/.test(combined)) return "weaving";
+  if (/write|draft|claim|propose|handoff|brief|purpose|question|frame/.test(combined)) return "composing";
+  if (/critic|score|objection|code|pilot|verify|clean|treat|solve|falsif/.test(combined)) return "solving";
+  return "working";
+}
+
 /**
- * Live Agent Workstream Strip rendered at the top of DSW phase screens while the agent or Critic works.
- * Pairs a pulsing ripple avatar with the active step's mini-pipeline and clickable focused-column chips.
+ * Clean 3D ThinkingOrb avatar whose motion follows what the agent or Critic is currently doing.
+ */
+function AgentWorkOrb({
+  choreography,
+  size = 32,
+  reducedMotion = false,
+}: {
+  choreography: LiveAgentChoreography;
+  size?: 20 | 32;
+  reducedMotion?: boolean;
+}) {
+  const orbState = resolveOrbState(choreography);
+  return (
+    <ThinkingOrb
+      state={orbState}
+      size={size}
+      paused={reducedMotion}
+      aria-label={`${choreography.actorName} is working`}
+      className="shrink-0"
+    />
+  );
+}
+
+/**
+ * Live Agent Workstream Strip rendered at the top of DSW & HSW phase screens while the agent or Critic works.
+ * Sticky while scrolling, with a 3D ThinkingOrb avatar, mini-pipeline, and clickable focused-column chips.
  */
 export function LiveWorkstreamBanner({
   choreography,
@@ -290,60 +328,22 @@ export function LiveWorkstreamBanner({
       role="status"
       aria-live="polite"
       className={cn(
-        "relative flex flex-col gap-2.5 overflow-hidden rounded-xl border px-3.5 py-2.5 transition-colors",
-        isCritic
-          ? "border-violet-500/30 bg-violet-500/[0.06] dark:border-violet-400/30 dark:bg-violet-400/[0.08]"
-          : "border-sky-500/30 bg-sky-500/[0.06] dark:border-sky-400/30 dark:bg-sky-400/[0.08]",
+        "sticky top-2.5 z-30 flex flex-col gap-2.5 overflow-hidden rounded-xl border bg-background/92 px-3.5 py-2.5 shadow-sm backdrop-blur-md transition-colors",
+        isCritic ? "border-violet-500/30 dark:border-violet-400/30" : "border-sky-500/30 dark:border-sky-400/30",
       )}
     >
-      {!reducedMotion && (
-        <motion.span
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-x-0 top-0 h-[2px] w-1/3 bg-gradient-to-r from-transparent to-transparent",
-            isCritic ? "via-violet-500/75" : "via-sky-500/75",
-          )}
-          animate={{ x: ["-100%", "360%"] }}
-          transition={{ duration: 2.2, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
-        />
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+      {/* Subtle actor tint layered over opaque frosted glass so scrolled content stays legible */}
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-0 rounded-xl",
+          isCritic ? "bg-violet-500/[0.06] dark:bg-violet-400/[0.08]" : "bg-sky-500/[0.06] dark:bg-sky-400/[0.08]",
+        )}
+      />
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          {/* Double pulsing ripple avatar */}
-          <span className="relative grid size-7 shrink-0 place-items-center" aria-hidden="true">
-            {!reducedMotion && (
-              <>
-                <motion.span
-                  className={cn(
-                    "pointer-events-none absolute inset-0 rounded-full ring-2",
-                    isCritic ? "ring-violet-500/60" : "ring-sky-500/60",
-                  )}
-                  initial={{ scale: 1, opacity: 0.7 }}
-                  animate={{ scale: 1.55, opacity: 0 }}
-                  transition={{ duration: 1.4, repeat: Number.POSITIVE_INFINITY, ease: "easeOut" }}
-                />
-                <motion.span
-                  className={cn(
-                    "pointer-events-none absolute inset-0 rounded-full ring-2",
-                    isCritic ? "ring-violet-500/40" : "ring-sky-500/40",
-                  )}
-                  initial={{ scale: 1, opacity: 0.5 }}
-                  animate={{ scale: 1.55, opacity: 0 }}
-                  transition={{ duration: 1.4, delay: 0.7, repeat: Number.POSITIVE_INFINITY, ease: "easeOut" }}
-                />
-              </>
-            )}
-            <span
-              className={cn(
-                "relative z-10 grid size-7 place-items-center rounded-full font-semibold text-[10px] ring-1 ring-inset",
-                isCritic
-                  ? "bg-violet-500/15 text-violet-800 ring-violet-500/35 dark:text-violet-200"
-                  : "bg-sky-500/15 text-sky-800 ring-sky-500/35 dark:text-sky-200",
-              )}
-            >
-              {choreography.actorCode}
-            </span>
-          </span>
+          {/* Clean 3D ThinkingOrb avatar matching the active task */}
+          <AgentWorkOrb choreography={choreography} size={32} reducedMotion={reducedMotion} />
 
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -511,24 +511,19 @@ export function FollowAgentBanner({
       role="status"
       aria-live="polite"
       className={cn(
-        "flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2 text-xs transition-colors",
-        isCritic
-          ? "border-violet-500/30 bg-violet-500/[0.06] dark:border-violet-400/30 dark:bg-violet-400/[0.08]"
-          : "border-sky-500/30 bg-sky-500/[0.06] dark:border-sky-400/30 dark:bg-sky-400/[0.08]",
+        "sticky top-2.5 z-30 flex flex-wrap items-center justify-between gap-2.5 overflow-hidden rounded-xl border bg-background/92 px-3.5 py-2 text-xs shadow-sm backdrop-blur-md transition-colors",
+        isCritic ? "border-violet-500/25 dark:border-violet-400/25" : "border-sky-500/25 dark:border-sky-400/25",
       )}
     >
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span className="relative flex size-2 shrink-0" aria-hidden="true">
-          {!reducedMotion && (
-            <span
-              className={cn(
-                "absolute inline-flex size-full animate-ping rounded-full opacity-75",
-                isCritic ? "bg-violet-500" : "bg-sky-500",
-              )}
-            />
-          )}
-          <span className={cn("relative inline-flex size-2 rounded-full", isCritic ? "bg-violet-600" : "bg-sky-600")} />
-        </span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-0 rounded-xl",
+          isCritic ? "bg-violet-500/[0.06] dark:bg-violet-400/[0.08]" : "bg-sky-500/[0.06] dark:bg-sky-400/[0.08]",
+        )}
+      />
+      <div className="relative z-10 flex min-w-0 items-center gap-2.5">
+        <AgentWorkOrb choreography={choreography} size={20} reducedMotion={reducedMotion} />
         <span className="truncate text-foreground">
           <strong
             className={cn(
@@ -547,7 +542,7 @@ export function FollowAgentBanner({
         type="button"
         onClick={onFollow}
         className={cn(
-          "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 font-medium text-white text-xs shadow-2xs transition-opacity hover:opacity-90",
+          "relative z-10 inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 font-medium text-white text-xs shadow-2xs transition-opacity hover:opacity-90",
           isCritic ? "bg-violet-600 dark:bg-violet-500" : "bg-sky-600 dark:bg-sky-500",
         )}
       >

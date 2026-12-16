@@ -47,6 +47,7 @@ import {
 import { EdaChartRenderer } from "../workflow/phase-6-eda/eda-chart-renderer";
 import { FeaturesPatternsPanel } from "../workflow/phase-6-eda/features-patterns-panel";
 import { DataCardDocument } from "./data-card-document";
+import { DswEdaBlueprint } from "./dsw-live-blueprints";
 import {
   CategoricalCountChart,
   CorrelationHeatmap,
@@ -76,12 +77,18 @@ import type { DataSheetWorkspaceController } from "./use-data-sheet-workspace";
 const completedReveals = new Set<string>();
 const intFmt = new Intl.NumberFormat("en-US");
 
-function useProgressiveReveal(key: string, totalStages: number, reducedMotion: boolean, stepMs = 480): number {
-  const alreadyDone = reducedMotion || completedReveals.has(key);
+function useProgressiveReveal(
+  key: string,
+  totalStages: number,
+  reducedMotion: boolean,
+  stepMs = 480,
+  live = false,
+): number {
+  const alreadyDone = reducedMotion || !live || completedReveals.has(key);
   const [stage, setStage] = useState(alreadyDone ? totalStages : 1);
 
   useEffect(() => {
-    if (reducedMotion || completedReveals.has(key)) {
+    if (reducedMotion || !live || completedReveals.has(key)) {
       setStage(totalStages);
       return;
     }
@@ -96,7 +103,7 @@ function useProgressiveReveal(key: string, totalStages: number, reducedMotion: b
       }
     }, stepMs);
     return () => window.clearInterval(timer);
-  }, [key, totalStages, reducedMotion, stepMs]);
+  }, [key, totalStages, reducedMotion, stepMs, live]);
 
   return stage;
 }
@@ -215,7 +222,7 @@ function SurveyScene({
     reducedMotion,
     onSelectPhase,
   } = controller;
-  const revealStage = useProgressiveReveal(`${workspaceId}:survey`, 3, reducedMotion, 420);
+  const revealStage = useProgressiveReveal(`${workspaceId}:survey`, 3, reducedMotion, 420, Boolean(liveAgent?.working));
 
   const totalCols = Math.max(1, sheetData.headers.length);
   const evaluatedFindings = controller.evaluatedFindings;
@@ -2729,23 +2736,24 @@ function ExploreScene({
     setTourStep(null);
   }, []);
 
-  // Auto-trigger guided walkthrough when Run EDA finishes or when EDA results first arrive from the agent
+  // Auto-trigger guided walkthrough ONLY when Run EDA finishes live in this session or while the agent
+  // is actively running Explore — never on F5 / reopening an already-completed EDA page.
   useEffect(() => {
     const hasStory = Boolean(edaStory);
     const justFinishedRun = prevEdaRunningRef.current && !edaRunning && hasStory;
-    const justArrived = !prevHasStoryRef.current && hasStory;
+    const arrivedWhileWorking = !prevHasStoryRef.current && hasStory && Boolean(liveAgent?.working);
     prevHasStoryRef.current = hasStory;
     prevEdaRunningRef.current = edaRunning;
 
     if (
-      (justFinishedRun || justArrived || (pendingTourRef.current && !edaRunning && hasStory)) &&
+      (justFinishedRun || arrivedWhileWorking || (pendingTourRef.current && !edaRunning && hasStory)) &&
       !controller.reducedMotion
     ) {
       pendingTourRef.current = false;
       userScrolledRef.current = false;
       setTourStep(0);
     }
-  }, [edaStory, edaRunning, controller.reducedMotion]);
+  }, [edaStory, edaRunning, controller.reducedMotion, liveAgent?.working]);
 
   // Pause auto-scroll if the user manually scrolls with wheel/touch, while continuing reveal
   useEffect(() => {
@@ -2946,18 +2954,21 @@ function ExploreScene({
         </div>
 
         {!edaStory ? (
-          <p className="flex items-center gap-2 text-muted-foreground text-xs">
-            {edaRunning ? (
-              <Spinner className="size-3.5 shrink-0" />
-            ) : (
+          edaRunning ? (
+            <DswEdaBlueprint
+              columnCount={chartColumns.length}
+              declaredOutcome={declaredOutcome}
+              reducedMotion={controller.reducedMotion}
+            />
+          ) : (
+            <p className="flex items-center gap-2 text-muted-foreground text-xs">
               <BarChart3 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            )}
-            <span>
-              {edaRunning
-                ? "Computing exploratory distributions and outcome relations on the exploration split…"
-                : "Run EDA above to compute full exploration-split distributions, feature patterns, and outcome relations without peeking at your sealed holdout."}
-            </span>
-          </p>
+              <span>
+                Run EDA above to compute full exploration-split distributions, feature patterns, and outcome relations
+                without peeking at your sealed holdout.
+              </span>
+            </p>
+          )
         ) : (
           <>
             {outcomeView && isRevealed("outcome") && (
@@ -3208,7 +3219,13 @@ function ValidateScene({
 
   const [showAllLimitations, setShowAllLimitations] = useState(false);
   const [selected, setSelected] = useState<VerifyInspectorTarget | null>(null);
-  const revealStage = useProgressiveReveal(`${workspaceId}:verify`, 2, controller.reducedMotion, 480);
+  const revealStage = useProgressiveReveal(
+    `${workspaceId}:verify`,
+    2,
+    controller.reducedMotion,
+    480,
+    Boolean(liveAgent?.working),
+  );
 
   const critiqueQuery = useApiQuery(
     dswCritiqueKey(projectId, workspaceId),

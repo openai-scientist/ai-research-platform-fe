@@ -17,7 +17,7 @@ import {
   SheetGateBody,
 } from "./sheet/sheet-decision-panel";
 import { dedupeDecisionContext, type SheetHoverPreview } from "./sheet/sheet-model";
-import type { ApprovalRequestItem, AskQuestionItem } from "./timeline-reducer";
+import { type ApprovalRequestItem, type AskQuestionItem, stripInternalIdsFromCopy } from "./timeline-reducer";
 
 const ComposerDockContext = createContext(false);
 
@@ -96,10 +96,13 @@ export function ComposerDecisionDock({
       const submitting = submittingCallId === openAsk.callId;
       const allowsDelegate = openAsk.responses.includes("delegate");
       const allowsDefer = openAsk.responses.includes("defer");
+      const cleanAskQuestion = stripInternalIdsFromCopy(openAsk.question) || openAsk.question;
+      const cleanContextSeen = openAsk.contextSeen ? stripInternalIdsFromCopy(openAsk.contextSeen) : null;
+      const cleanExplanation = openAsk.explanation ? stripInternalIdsFromCopy(openAsk.explanation) : null;
       const opts: DockedDecisionOption[] = openAsk.options.map((opt, idx) => ({
         id: `ask-opt-${idx}`,
-        label: opt.label,
-        consequence: opt.consequence,
+        label: stripInternalIdsFromCopy(opt.label) || opt.label,
+        consequence: opt.consequence ? stripInternalIdsFromCopy(opt.consequence) : undefined,
         recommended: opt.recommended,
         onPick: () => onAnswerAsk(openAsk.callId, { response: "choose", answer: opt.label }),
       }));
@@ -107,8 +110,8 @@ export function ComposerDecisionDock({
       return {
         id: openAsk.callId,
         kicker: `${actorDisplayName(openAsk.actor, agentLabel)} asks you`,
-        question: openAsk.question,
-        context: dedupeDecisionContext(openAsk.question, openAsk.contextSeen, openAsk.explanation),
+        question: cleanAskQuestion,
+        context: dedupeDecisionContext(cleanAskQuestion, cleanContextSeen, cleanExplanation),
         options: opts,
         hint:
           opts.length > 0
@@ -152,7 +155,9 @@ export function ComposerDecisionDock({
       const submitting = submittingCallId === openApproval.callId;
       const isBudget = openApproval.reason === "budget";
       const approveDisabled = openApproval.needsPrediction && !prediction.trim();
-      const question = isBudget ? "Turn paused: project budget reached" : openApproval.title;
+      const rawQuestion = isBudget ? "Turn paused: project budget reached" : openApproval.title;
+      const question = stripInternalIdsFromCopy(rawQuestion) || rawQuestion;
+      const cleanWhy = openApproval.why ? stripInternalIdsFromCopy(openApproval.why) : null;
 
       const opts: DockedDecisionOption[] = [
         {
@@ -194,9 +199,9 @@ export function ComposerDecisionDock({
       return {
         id: openApproval.callId,
         kicker: `${actorDisplayName(openApproval.actor, agentLabel)} asks you`,
-        counter: isBudget ? "budget pause" : openApproval.tool.replaceAll("_", " "),
+        counter: isBudget ? "Budget pause" : "Approval needed",
         question,
-        context: dedupeDecisionContext(question, openApproval.why),
+        context: dedupeDecisionContext(question, cleanWhy),
         metrics: openApproval.preview?.metrics ?? [],
         options: opts,
         submitting,

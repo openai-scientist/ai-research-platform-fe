@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
@@ -13,6 +13,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { invalidateHswWorkspace } from "@/hooks/use-hsw-workflow";
 import {
   hswApi,
+  type QuestionCanvasResponse,
   type QuestionEvidenceResponse,
   type QuestionHandoffResponse,
   type QuestionPhaseKey,
@@ -20,6 +21,20 @@ import {
   type QuestionProgressResponse,
 } from "@/lib/api/services/hsw";
 
+import {
+  AgentSpotlightBadge,
+  type LiveAgentChoreography,
+  useChangedKeys,
+} from "../data-studio/sheet/live-agent-choreography";
+import { stripInternalIdsFromCopy } from "../data-studio/timeline-reducer";
+import {
+  type HswLiveFeedData,
+  LiveResultTicker,
+  LiveScanBeam,
+  LiveWorkingCanvas,
+  TourReplayPill,
+  useProgressiveCount,
+} from "./hsw-live-effects";
 import { ReadinessRingSvg } from "./hsw-visuals";
 
 const CRITIQUE_GATE_COPY: Record<string, { title: string; detail: string }> = {
@@ -49,21 +64,178 @@ const CRITIQUE_GATE_COPY: Record<string, { title: string; detail: string }> = {
   },
 };
 
+const COLUMN_AND_METRIC_RE =
+  /(\b10\.\d{4,9}\/[^\s),;]+|\b[a-z]+_[a-z0-9_]+\b|(?:>=|<=|>|<|≥|≤)?\s*[+-]?\d+(?:\.\d+)?(?:th|st|nd|rd)?(?:[- ]percentile|%|(?:\s*(?:pts|pp|rows?|Brier(?:\s+points?)?|AUC|ROC-AUC)))?|\bPoint\s+\d+\b)/gi;
+
+function sanitizeReviewCopy(raw: string): string {
+  return stripInternalIdsFromCopy(raw)
+    .replace(/\b(?:run|challengecheck|decision|job|step|card|check)-[a-f0-9]{6,}\b/gi, "the prior run")
+    .replace(/\bthe prior run\s+the prior run\b/gi, "the prior run")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function renderColumnHighlights(text: string): ReactNode {
-  const parts = text.split(/(\b[a-z]+_[a-z0-9_]+\b)/gi);
+  const parts = text.split(COLUMN_AND_METRIC_RE);
   if (parts.length <= 1) return text;
-  return parts.map((part, idx) =>
-    /^[a-z]+_[a-z0-9_]+$/i.test(part) ? (
-      <code
-        key={`${idx}-${part}`}
-        className="rounded bg-muted px-1 py-px font-mono text-[0.88em] font-medium text-foreground/90"
-      >
-        {part}
-      </code>
-    ) : (
-      <span key={`${idx}-${part}`}>{part}</span>
-    ),
-  );
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if (/^10\.\d{4,9}\//.test(part)) {
+      const cleanDoi = part.replace(/[.;,)]+$/, "");
+      const trailing = part.slice(cleanDoi.length);
+      return (
+        <span key={`${idx}-${part}`}>
+          <a
+            href={`https://doi.org/${cleanDoi.split("/").map(encodeURIComponent).join("/")}`}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded bg-muted/70 px-1 py-px font-mono text-[0.86em] text-teal-800 underline-offset-2 hover:underline dark:text-teal-300"
+          >
+            {cleanDoi}
+          </a>
+          {trailing}
+        </span>
+      );
+    }
+    if (/^[a-z]+_[a-z0-9_]+$/i.test(part)) {
+      return (
+        <code
+          key={`${idx}-${part}`}
+          className="rounded bg-muted/70 px-1 py-px font-mono text-[0.88em] text-foreground/90"
+        >
+          {part}
+        </code>
+      );
+    }
+    if (/^Point\s+\d+$/i.test(part)) {
+      return (
+        <span key={`${idx}-${part}`} className="font-mono text-[0.88em] font-semibold text-foreground">
+          {part}
+        </span>
+      );
+    }
+    if (/\d/.test(part) && (/[.%+-]/.test(part) || /percentile|pts|pp|row|brier|auc/i.test(part))) {
+      return (
+        <span
+          key={`${idx}-${part}`}
+          className="rounded bg-muted/70 px-1 py-px font-mono text-[0.88em] font-medium text-foreground tabular-nums"
+        >
+          {part}
+        </span>
+      );
+    }
+    return <span key={`${idx}-${part}`}>{part}</span>;
+  });
+}
+
+const LIMITATION_PHRASE_RE =
+  /(\b(?:remains unresolved|not appraised or confirmed|not appraised|not confirmed|not resolved|cannot be answered(?: on the data(?: yet)?)?|cannot be disclosed|withheld[^.,;]*|retained the objection|unverified|stale|leakage)\b|\b(?:needs|requires|must)\s+[^.,;]{4,80})/gi;
+
+/**
+ * Restrained editorial highlighting for carried limitations:
+ * soft rose tint on unresolved/blocker phrases, subtle underline on follow-up actions,
+ * and neutral mono for columns, points, and numeric thresholds.
+ */
+export function renderLimitationHighlights(text: string): ReactNode {
+  const segments = text.split(LIMITATION_PHRASE_RE);
+  if (segments.length <= 1) return renderColumnHighlights(text);
+
+  return segments.map((seg, idx) => {
+    if (!seg) return null;
+    if (/^(?:needs|requires|must)\s+/i.test(seg)) {
+      return (
+        <span
+          key={`act-${idx}-${seg.slice(0, 12)}`}
+          className="font-medium text-foreground underline decoration-muted-foreground/45 decoration-dotted underline-offset-[3px]"
+        >
+          {renderColumnHighlights(seg)}
+        </span>
+      );
+    }
+    if (
+      /^(?:remains unresolved|not appraised|not confirmed|not resolved|cannot be answered|cannot be disclosed|withheld|retained the objection|unverified|stale|leakage)/i.test(
+        seg,
+      )
+    ) {
+      return (
+        <mark
+          key={`risk-${idx}-${seg.slice(0, 12)}`}
+          className="rounded bg-rose-500/[0.09] px-1 py-px font-medium text-rose-900 not-italic dark:text-rose-200"
+        >
+          {renderColumnHighlights(seg)}
+        </mark>
+      );
+    }
+    return <span key={`txt-${idx}`}>{renderColumnHighlights(seg)}</span>;
+  });
+}
+
+export interface ParsedLimitation {
+  stage: string | null;
+  kind: "fail" | "open" | "note";
+  headline: string;
+  requirement: string | null;
+  source: string;
+}
+
+const KNOWN_STAGES = new Set(["context", "question", "literature", "synthesis", "hypothesis", "critique", "handoff"]);
+
+function capitalizeFirst(value: string): string {
+  const s = value.trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+/**
+ * Parses verbose backend carried-limitation strings like:
+ * `Synthesis: put the evidence together: <rule> (fail: <reason>)`
+ * into a crisp scannable headline + stage pill + muted requirement line, with all internal IDs stripped.
+ */
+export function parseCarriedLimitation(rawText: string, source: string, detail?: string): ParsedLimitation {
+  const cleaned = stripInternalIdsFromCopy(rawText).replace(/\.\s*\)/g, ")");
+  const cleanDetail = detail ? stripInternalIdsFromCopy(detail) : null;
+
+  let body = cleaned;
+  let stage: string | null = null;
+  const stagePrefix = body.match(/^([A-Za-z]+)\s*:\s*([\s\S]+)$/);
+  if (stagePrefix && KNOWN_STAGES.has((stagePrefix[1] ?? "").toLowerCase())) {
+    stage = capitalizeFirst(stagePrefix[1] ?? "");
+    body = (stagePrefix[2] ?? "").trim();
+  }
+
+  // Extract trailing `(fail: ...)` or `(left open: ...)` reason if present.
+  const openIdx = body.search(/\(\s*(fail|left\s+open)\s*:/i);
+  if (openIdx >= 0) {
+    const before = body.slice(0, openIdx).trim();
+    let tail = body.slice(openIdx).trim();
+    if (tail.startsWith("(") && tail.endsWith(")")) {
+      tail = tail.slice(1, -1).trim();
+    }
+    const kindMatch = tail.match(/^(fail|left\s+open)\s*:\s*([\s\S]+)$/i);
+    const kind: "fail" | "open" = kindMatch && /^fail/i.test(kindMatch[1] ?? "") ? "fail" : "open";
+    const reason = capitalizeFirst((kindMatch?.[2] ?? tail).replace(/\.$/, ""));
+    // Drop redundant phase tagline like `put the evidence together: ` from requirement rule.
+    const ruleParts = before.split(/:\s+/);
+    const requirement =
+      ruleParts.length > 1 && (ruleParts[0]?.length ?? 0) < 42
+        ? capitalizeFirst(ruleParts.slice(1).join(": "))
+        : capitalizeFirst(before);
+
+    return {
+      stage,
+      kind,
+      headline: reason || capitalizeFirst(before),
+      requirement: cleanDetail ?? (requirement || null),
+      source,
+    };
+  }
+
+  return {
+    stage,
+    kind: "note",
+    headline: capitalizeFirst(body),
+    requirement: cleanDetail,
+    source,
+  };
 }
 
 function formatGateInfo(key: string, description?: string | null): { title: string; detail: string } {
@@ -86,6 +258,7 @@ function formatGateInfo(key: string, description?: string | null): { title: stri
 export function HswHandoffTab({
   phase,
   evidence,
+  canvas,
   onNavigate,
   projectId,
   workspaceId,
@@ -93,9 +266,13 @@ export function HswHandoffTab({
   phases,
   progress,
   handoff,
+  choreography = null,
+  liveFeed = null,
+  reducedMotion = false,
 }: {
   phase: "critique" | "handoff";
   evidence: QuestionEvidenceResponse | undefined;
+  canvas?: QuestionCanvasResponse | undefined;
   onNavigate: (phase: QuestionPhaseKey) => void;
   projectId: string;
   workspaceId: string;
@@ -103,6 +280,9 @@ export function HswHandoffTab({
   phases: QuestionPhasesResponse | undefined;
   progress: QuestionProgressResponse | undefined;
   handoff: QuestionHandoffResponse | undefined;
+  choreography?: LiveAgentChoreography | null;
+  liveFeed?: HswLiveFeedData | null;
+  reducedMotion?: boolean;
 }) {
   const queryClient = useQueryClient();
 
@@ -110,6 +290,7 @@ export function HswHandoffTab({
   const [selectedPhase, setSelectedPhase] = useState<string | null>(phaseList[0]?.key ?? "context");
   const [expanded, setExpanded] = useState(false);
   const [runningCritique, setRunningCritique] = useState(false);
+  const [threadFilter, setThreadFilter] = useState<"all" | "open" | "resolved">("all");
 
   const questions = progress?.questions ?? [];
   const primaryQuestion = questions.find((q) => Boolean(q.chosen || q.chosen_by));
@@ -144,6 +325,8 @@ export function HswHandoffTab({
   const handed = Boolean(handoff?.handed);
   const unseenRows = progress?.data?.held_out?.rows ?? null;
 
+  const activeCritique = handoff?.critique ?? canvas?.critique ?? null;
+
   // Collect carried limitations cleanly: explicit limitations + critique objections resolved as "limitation"
   const carriedLimits = useMemo(() => {
     const out: Array<{ text: string; detail?: string; source: string }> = [];
@@ -157,7 +340,7 @@ export function HswHandoffTab({
       const source = isStr ? "study" : String(rec?.from ?? rec?.phase ?? rec?.kind ?? "study");
       out.push({ text, source });
     }
-    for (const obj of handoff?.critique?.objections ?? []) {
+    for (const obj of activeCritique?.objections ?? []) {
       if (obj.answer?.outcome?.toLowerCase() !== "limitation") continue;
       const text = (obj.text ?? "").trim();
       if (!text || seen.has(text.toLowerCase())) continue;
@@ -169,7 +352,55 @@ export function HswHandoffTab({
       });
     }
     return out;
-  }, [limitations, handoff?.critique?.objections]);
+  }, [limitations, activeCritique?.objections]);
+
+  const critiqueObjections = activeCritique?.objections ?? [];
+  const changedObjectionKeys = useChangedKeys(
+    useMemo(
+      () =>
+        critiqueObjections.map((obj, idx) => ({
+          key: `${obj.subject ?? "obj"}-${idx}`,
+          sig: `${obj.text ?? ""}|${obj.answer?.outcome ?? ""}|${obj.answer?.why ?? ""}`,
+        })),
+      [critiqueObjections],
+    ),
+  );
+  const changedCheckKeys = useChangedKeys(
+    useMemo(
+      () =>
+        allExits.map((c) => ({
+          key: `${c.phaseKey}:${c.key}`,
+          sig: `${c.met}|${c.guidance ?? ""}`,
+        })),
+      [allExits],
+    ),
+  );
+
+  const isCritiqueLive = Boolean(choreography?.working) || runningCritique;
+  const critiqueTotal = critiqueObjections.length;
+  const critiqueReveal = useProgressiveCount(`${workspaceId}:critique:obj`, critiqueTotal, {
+    stepMs: 380,
+    reducedMotion,
+    live: isCritiqueLive,
+  });
+  const liveStage = choreography?.working ? choreography.activeStageId : null;
+  const latestObjectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (phase !== "critique" || critiqueReveal.visibleCount <= 0) return;
+    if (!isCritiqueLive && !critiqueReveal.revealing && changedObjectionKeys.size === 0) return;
+    latestObjectionRef.current?.scrollIntoView({
+      behavior: reducedMotion ? "auto" : "smooth",
+      block: "nearest",
+    });
+  }, [
+    phase,
+    critiqueReveal.visibleCount,
+    critiqueReveal.revealing,
+    isCritiqueLive,
+    changedObjectionKeys,
+    reducedMotion,
+  ]);
 
   const handleRunCritique = async () => {
     if (!canWrite || runningCritique) return;
@@ -187,7 +418,7 @@ export function HswHandoffTab({
 
   if (phase === "critique") {
     const checks = allExits.filter((e) => e.phaseKey === "critique");
-    const critiqueObj = handoff?.critique;
+    const critiqueObj = activeCritique;
     const objections = critiqueObj?.objections ?? [];
     const resolvedCount = objections.filter((o) => Boolean(o.answer?.outcome)).length;
     const fixedCount = objections.filter((o) => o.answer?.outcome?.toLowerCase() === "fixed").length;
@@ -278,108 +509,224 @@ export function HswHandoffTab({
           )}
         </header>
 
-        {/* 2. Clean 2-Column PR Review + Pre-flight Gates */}
-        <div className="grid grid-cols-1 items-start gap-6 @2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.85fr)]">
-          {/* Left: Peer Review Threads */}
+        {/* 2. Balanced 2-Column PR Review (Left: Collapsible Threads, Right: Sticky Pre-flight Gates) */}
+        <div className="grid grid-cols-1 items-start gap-6 @2xl:grid-cols-[minmax(0,1.35fr)_minmax(0,0.75fr)]">
+          {/* Left: PR-Style Review Threads List (Open expanded, Fixed collapsible) */}
           <section aria-label="Review threads" className="flex min-w-0 flex-col gap-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <h3 className="font-heading text-sm font-semibold text-foreground">Review threads</h3>
-              <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                {resolvedCount}/{objections.length} resolved
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h3 className="font-heading text-sm font-semibold text-foreground">Review threads</h3>
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {resolvedCount}/{objections.length} resolved
+                </span>
+
+                {objections.length > 0 && (
+                  <div className="inline-flex items-center gap-1 rounded-lg bg-muted/60 p-0.5 font-mono text-[11px]">
+                    {(
+                      [
+                        { id: "all", label: "All", count: objections.length },
+                        { id: "open", label: "Open", count: objections.length - resolvedCount },
+                        { id: "resolved", label: "Resolved", count: resolvedCount },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setThreadFilter(tab.id)}
+                        className={cn(
+                          "cursor-pointer rounded-md px-2 py-0.5 transition-colors",
+                          threadFilter === tab.id
+                            ? "bg-background font-medium text-foreground shadow-2xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {tab.label} <span className="tabular-nums opacity-75">{tab.count}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <TourReplayPill
+                revealing={critiqueReveal.revealing}
+                total={objections.length}
+                visibleCount={critiqueReveal.visibleCount}
+                onReplay={critiqueReveal.replay}
+                onSkip={critiqueReveal.skip}
+                label="Replay critique"
+              />
             </div>
 
             {objections.length > 0 ? (
               <div className="flex flex-col gap-3">
-                {objections.map((obj, idx) => {
-                  const outcome = obj.answer?.outcome?.toLowerCase() ?? "";
-                  const resolved = Boolean(outcome);
-                  const isHigh = obj.severity === "high" || obj.blocking;
-                  const outcomeLabel =
-                    outcome === "fixed"
-                      ? "Fixed"
-                      : outcome === "limitation"
-                        ? "Limitation"
-                        : resolved
-                          ? obj.answer?.outcome
-                          : "Open";
+                {isCritiqueLive && choreography && (
+                  <LiveResultTicker choreography={choreography} liveFeed={liveFeed} reducedMotion={reducedMotion} />
+                )}
 
-                  return (
-                    <div
-                      key={`${obj.subject ?? "obj"}-${idx}`}
-                      className="overflow-hidden rounded-xl border border-border/80 bg-card"
-                    >
-                      {/* Objection row */}
-                      <div className="flex items-start gap-3 px-4 py-3.5">
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "mt-0.5 grid size-5 shrink-0 place-items-center rounded-full font-mono text-[11px] font-bold",
-                            isHigh
-                              ? "bg-rose-500/12 text-rose-700 dark:text-rose-300"
-                              : "bg-amber-500/14 text-amber-700 dark:text-amber-300",
-                          )}
-                        >
-                          {isHigh ? "!" : "•"}
-                        </span>
+                {objections
+                  .slice(0, Math.max(1, critiqueReveal.visibleCount))
+                  .map((obj, idx) => ({ obj, idx }))
+                  .filter(({ obj }) => {
+                    const isResolved = Boolean(obj.answer?.outcome);
+                    if (threadFilter === "open") return !isResolved;
+                    if (threadFilter === "resolved") return isResolved;
+                    return true;
+                  })
+                  .map(({ obj, idx }) => {
+                    const objKey = `${obj.subject ?? "obj"}-${idx}`;
+                    const outcome = obj.answer?.outcome?.toLowerCase() ?? "";
+                    const resolved = Boolean(outcome);
+                    const isHigh = obj.severity === "high" || obj.blocking;
+                    const isFresh = changedObjectionKeys.has(objKey);
+                    const isStreamingTip =
+                      idx === Math.min(objections.length, Math.max(1, critiqueReveal.visibleCount)) - 1;
+                    const isSpotlitObj = isFresh || ((isCritiqueLive || critiqueReveal.revealing) && isStreamingTip);
 
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                    const cleanText = obj.text ? sanitizeReviewCopy(obj.text) : "";
+                    const cleanWhy = obj.answer?.why ? sanitizeReviewCopy(obj.answer.why) : "";
+                    const outcomeLabel =
+                      outcome === "fixed"
+                        ? "Fixed"
+                        : outcome === "limitation"
+                          ? "Limitation"
+                          : resolved
+                            ? obj.answer?.outcome
+                            : "Open";
+
+                    return (
+                      <motion.div
+                        ref={isStreamingTip || isFresh ? latestObjectionRef : undefined}
+                        key={objKey}
+                        initial={reducedMotion ? false : { opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: reducedMotion ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
+                        className={cn(
+                          "relative overflow-hidden rounded-xl border border-border/80 bg-card transition-all",
+                          isSpotlitObj && "border-violet-500/50 bg-violet-500/[0.04] ring-1 ring-violet-500/35",
+                        )}
+                      >
+                        {isSpotlitObj && (isCritiqueLive || critiqueReveal.revealing) && (
+                          <LiveScanBeam actor="critic" reducedMotion={reducedMotion} />
+                        )}
+
+                        {/* Objection row */}
+                        <div className="flex items-start gap-3 px-4 py-3.5">
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "mt-0.5 grid size-5 shrink-0 place-items-center rounded-full font-mono text-[11px] font-bold",
+                              isHigh
+                                ? "bg-rose-500/12 text-rose-700 dark:text-rose-300"
+                                : "bg-amber-500/14 text-amber-700 dark:text-amber-300",
+                            )}
+                          >
+                            {isHigh ? "!" : "•"}
+                          </span>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                                {isSpotlitObj && (isCritiqueLive || critiqueReveal.revealing) && (
+                                  <AgentSpotlightBadge actor="critic" code="CR" compact />
+                                )}
+                                <span
+                                  className={cn(
+                                    "font-semibold capitalize",
+                                    isHigh ? "text-rose-700 dark:text-rose-300" : "text-amber-700 dark:text-amber-300",
+                                  )}
+                                >
+                                  {obj.severity ?? "Review"}
+                                  {obj.blocking ? " · Blocking" : ""}
+                                </span>
+                                {obj.check && (
+                                  <>
+                                    <span aria-hidden>·</span>
+                                    <span className="capitalize">{obj.check.replaceAll("_", " ")}</span>
+                                  </>
+                                )}
+                              </div>
+
                               <span
                                 className={cn(
-                                  "font-semibold capitalize",
-                                  isHigh ? "text-rose-700 dark:text-rose-300" : "text-amber-700 dark:text-amber-300",
+                                  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap",
+                                  outcome === "fixed"
+                                    ? "bg-teal-500/12 text-teal-800 dark:text-teal-300"
+                                    : outcome === "limitation"
+                                      ? "bg-muted text-muted-foreground"
+                                      : resolved
+                                        ? "bg-teal-500/12 text-teal-800 dark:text-teal-300"
+                                        : "bg-amber-500/14 text-amber-800 dark:text-amber-300",
                                 )}
                               >
-                                {obj.severity ?? "Review"}
-                                {obj.blocking ? " · Blocking" : ""}
+                                {outcome === "fixed" && <Check className="size-3" aria-hidden />}
+                                {outcomeLabel}
                               </span>
-                              {obj.check && (
-                                <>
-                                  <span aria-hidden>·</span>
-                                  <span className="capitalize">{obj.check.replaceAll("_", " ")}</span>
-                                </>
-                              )}
                             </div>
 
-                            <span
-                              className={cn(
-                                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-medium whitespace-nowrap",
-                                outcome === "fixed"
-                                  ? "bg-teal-500/12 text-teal-800 dark:text-teal-300"
-                                  : outcome === "limitation"
-                                    ? "bg-muted text-muted-foreground"
-                                    : resolved
-                                      ? "bg-teal-500/12 text-teal-800 dark:text-teal-300"
-                                      : "bg-amber-500/14 text-amber-800 dark:text-amber-300",
-                              )}
-                            >
-                              {outcome === "fixed" && <Check className="size-3" aria-hidden />}
-                              {outcomeLabel}
-                            </span>
+                            {cleanText && (
+                              <p className="mt-1.5 text-[13.5px] font-medium text-foreground leading-snug">
+                                {renderColumnHighlights(cleanText)}
+                              </p>
+                            )}
                           </div>
-
-                          {obj.text && (
-                            <p className="mt-1.5 text-[13.5px] font-medium text-foreground leading-snug">
-                              {renderColumnHighlights(obj.text)}
-                            </p>
-                          )}
                         </div>
-                      </div>
 
-                      {/* Resolution row */}
-                      {obj.answer?.why && (
-                        <div className="border-t border-border/60 bg-muted/25 py-3 pr-4 pl-12 text-[13px] text-muted-foreground leading-relaxed">
-                          <span className="mr-1 font-medium text-foreground">
-                            {outcome === "limitation" ? "Logged:" : "Resolved:"}
-                          </span>
-                          <span>{renderColumnHighlights(obj.answer.why)}</span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                        {/* Resolution row */}
+                        {cleanWhy && (
+                          <div className="border-t border-border/60 bg-muted/25 py-3 pr-4 pl-12 text-[13px] text-muted-foreground leading-relaxed">
+                            <span className="mr-1 font-medium text-foreground">
+                              {outcome === "limitation" ? "Logged:" : "Resolved:"}
+                            </span>
+                            <span>{renderColumnHighlights(cleanWhy)}</span>
+                          </div>
+                        )}
+                      </motion.div>
+                    );
+                  })}
+              </div>
+            ) : isCritiqueLive && choreography ? (
+              <LiveWorkingCanvas
+                title="Running independent critique"
+                scene="critic_lens"
+                choreography={choreography}
+                liveFeed={liveFeed}
+                reducedMotion={reducedMotion}
+                slots={[
+                  {
+                    id: "audit",
+                    label: "Data & leakage audit",
+                    hint: "Checking holdout separation, predictors & claim ceiling",
+                    stages: ["audit"],
+                  },
+                  {
+                    id: "objections",
+                    label: "Review objections",
+                    hint: "Logging blocking flaws & advisory concerns",
+                    stages: ["objections"],
+                  },
+                  {
+                    id: "resolve",
+                    label: "Repairs & limitations",
+                    hint: "Fixing objections or carrying transparent caveats",
+                    stages: ["resolve"],
+                  },
+                  {
+                    id: "verdict",
+                    label: "Pre-flight gates",
+                    hint: "Evaluating exit readiness for Experiment Design",
+                    stages: ["verdict"],
+                    value: checks.length > 0 ? `${metChecks.length}/${checks.length} gates passed` : null,
+                  },
+                ]}
+              />
+            ) : isCritiqueLive ? (
+              <div className="relative overflow-hidden rounded-xl border border-violet-500/35 bg-violet-500/[0.04] px-4 py-6 text-center text-xs">
+                <LiveScanBeam actor="critic" reducedMotion={reducedMotion} />
+                <p className="font-medium text-violet-900 dark:text-violet-200">Running independent critique…</p>
+                <p className="mt-1 text-muted-foreground">
+                  Review threads and objections will stream in here as the independent reviewer checks the hypothesis
+                  set.
+                </p>
               </div>
             ) : (
               <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 px-4 py-6 text-center text-sm text-muted-foreground">
@@ -388,8 +735,8 @@ export function HswHandoffTab({
             )}
           </section>
 
-          {/* Right: Flat Pre-flight Gates (Pending first, single clean container) */}
-          <section aria-label="Pre-flight gates" className="flex min-w-0 flex-col gap-3">
+          {/* Right: Sticky Pre-flight Gates */}
+          <aside aria-label="Pre-flight gates" className="flex min-w-0 flex-col gap-3 @2xl:sticky @2xl:top-20">
             <div className="flex items-baseline justify-between gap-2">
               <h3 className="font-heading text-sm font-semibold text-foreground">Pre-flight gates</h3>
               <span className="font-mono text-xs text-muted-foreground tabular-nums">
@@ -401,9 +748,20 @@ export function HswHandoffTab({
               <ul className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/80 bg-card">
                 {orderedChecks.map((check) => {
                   const info = formatGateInfo(check.key, check.description);
+                  const isFreshCheck = changedCheckKeys.has(`${check.phaseKey}:${check.key}`);
+                  const isGateSpotlit = isFreshCheck || (!check.met && isCritiqueLive && liveStage === "verdict");
                   if (!check.met) {
                     return (
-                      <li key={check.key} className="flex items-start gap-2.5 bg-amber-500/[0.06] px-3.5 py-3">
+                      <li
+                        key={check.key}
+                        className={cn(
+                          "relative flex items-start gap-2.5 overflow-hidden bg-amber-500/[0.06] px-3.5 py-3 transition-colors",
+                          isGateSpotlit && "bg-violet-500/[0.08]",
+                        )}
+                      >
+                        {isGateSpotlit && isCritiqueLive && (
+                          <LiveScanBeam actor="critic" reducedMotion={reducedMotion} />
+                        )}
                         <span
                           aria-hidden
                           className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full bg-amber-500/20 font-mono text-[10px] font-bold text-amber-800 dark:text-amber-300"
@@ -412,8 +770,11 @@ export function HswHandoffTab({
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[13px] font-semibold text-amber-950 dark:text-amber-200">
-                              {info.title}
+                            <span className="flex items-center gap-1.5 text-[13px] font-semibold text-amber-950 dark:text-amber-200">
+                              <span>{info.title}</span>
+                              {isGateSpotlit && isCritiqueLive && (
+                                <AgentSpotlightBadge actor="critic" code="CR" compact />
+                              )}
                             </span>
                             <span className="shrink-0 font-mono text-[11px] font-medium text-amber-700 dark:text-amber-300">
                               Pending
@@ -427,7 +788,13 @@ export function HswHandoffTab({
                     );
                   }
                   return (
-                    <li key={check.key} className="flex items-center gap-2.5 px-3.5 py-2.5 text-[13px]">
+                    <li
+                      key={check.key}
+                      className={cn(
+                        "relative flex items-center gap-2.5 overflow-hidden px-3.5 py-2.5 text-[13px] transition-colors",
+                        isFreshCheck && "bg-emerald-500/[0.08]",
+                      )}
+                    >
                       <span
                         aria-hidden
                         className="grid size-4 shrink-0 place-items-center rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300"
@@ -458,20 +825,20 @@ export function HswHandoffTab({
                     );
                     return (
                       <li key={String(item.id ?? message ?? i)}>
-                        {message ?? "Review this blocker with the Hypothesis agent."}
+                        {message ? sanitizeReviewCopy(message) : "Review this blocker with the Hypothesis agent."}
                       </li>
                     );
                   })}
                 </ul>
               </div>
             )}
-          </section>
+          </aside>
         </div>
       </article>
     );
   }
   const verifiedEntriesCount = entries.filter((e) => e.verification === "verified" && !e.stale).length;
-  const ethicsItems = handoff?.ethics?.items ?? [];
+  const ethicsItems = handoff?.ethics?.items ?? canvas?.ethics?.items ?? [];
   const ethicsReviewedCount = ethicsItems.filter((i) => i.answered || Boolean(i.answer) || Boolean(i.choice)).length;
   const openPhases = phaseList
     .map((p) => ({ phase: p, open: p.exit.filter((e) => !e.met) }))
@@ -480,8 +847,17 @@ export function HswHandoffTab({
 
   return (
     <article className="@container flex w-full min-w-0 flex-col gap-6">
+      {choreography?.working && (
+        <LiveResultTicker choreography={choreography} liveFeed={liveFeed} reducedMotion={reducedMotion} />
+      )}
       {/* 1. Executive Brief Masthead + Clean Continuous Readiness Ring */}
-      <header className="flex flex-col gap-5 rounded-2xl border border-border/80 bg-card p-5 @xl:flex-row @xl:items-center @xl:gap-6">
+      <header
+        className={cn(
+          "relative flex flex-col gap-5 overflow-hidden rounded-2xl border border-border/80 bg-card p-5 transition-all @xl:flex-row @xl:items-center @xl:gap-6",
+          choreography?.working && "border-sky-500/50 bg-sky-500/[0.03] ring-1 ring-sky-500/30",
+        )}
+      >
+        {choreography?.working && <LiveScanBeam actor={choreography.actor} reducedMotion={reducedMotion} />}
         <ReadinessRingSvg
           phases={phaseList}
           onSelectPhase={(key) => {
@@ -496,6 +872,9 @@ export function HswHandoffTab({
         <div className="flex min-w-0 flex-1 flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
+              {choreography?.working && (
+                <AgentSpotlightBadge actor={choreography.actor} code={choreography.actorCode} compact />
+              )}
               <span className="font-mono text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
                 Experiment Design Brief
               </span>
@@ -611,7 +990,7 @@ export function HswHandoffTab({
             )}
           </section>
 
-          {/* 2B. Limitations carried forward (only shown when non-empty to keep brief uncluttered) */}
+          {/* 2B. Limitations carried forward (clean editorial list with restrained inline highlights) */}
           {carriedLimits.length > 0 && (
             <section aria-label="Limitations carried to Experiment Design" className="flex flex-col gap-2.5">
               <div className="flex items-baseline justify-between gap-2">
@@ -621,18 +1000,50 @@ export function HswHandoffTab({
                 <span className="font-mono text-xs text-muted-foreground tabular-nums">{carriedLimits.length}</span>
               </div>
 
-              <ul className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/80 bg-card">
-                {carriedLimits.map((item, idx) => (
-                  <li key={`${item.source}-${idx}`} className="flex flex-col gap-1 px-4 py-3 text-[13px]">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="font-medium text-foreground leading-snug">{item.text}</p>
-                      <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground capitalize whitespace-nowrap">
-                        {item.source}
-                      </span>
-                    </div>
-                    {item.detail && <p className="text-xs text-muted-foreground leading-relaxed">{item.detail}</p>}
-                  </li>
-                ))}
+              <ul className="divide-y divide-border/60 rounded-xl border border-border/80 bg-card">
+                {carriedLimits.map((item, idx) => {
+                  const parsed = parseCarriedLimitation(item.text, item.source, item.detail);
+                  const isFail = parsed.kind === "fail";
+                  return (
+                    <li key={`${item.source}-${idx}`} className="flex flex-col gap-1.5 px-4 py-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          {parsed.stage && <span className="font-semibold text-foreground">{parsed.stage}</span>}
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1.5 font-mono text-[11px]",
+                              isFail
+                                ? "text-rose-700/90 dark:text-rose-300/90"
+                                : "text-amber-700/90 dark:text-amber-300/90",
+                            )}
+                          >
+                            <span
+                              aria-hidden
+                              className={cn("size-1.5 rounded-full", isFail ? "bg-rose-500/80" : "bg-amber-500/80")}
+                            />
+                            {isFail ? "Unmet gate" : parsed.kind === "open" ? "Left open" : "Caveat"}
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground capitalize whitespace-nowrap">
+                          {parsed.source}
+                        </span>
+                      </div>
+
+                      <p className="text-[13px] text-foreground/95 leading-relaxed">
+                        {renderLimitationHighlights(parsed.headline)}
+                      </p>
+
+                      {parsed.requirement && (
+                        <p className="pt-0.5 text-[11.5px] text-muted-foreground leading-relaxed">
+                          <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground/80">
+                            Gate rule ·{" "}
+                          </span>
+                          {parsed.requirement}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
@@ -736,8 +1147,18 @@ export function HswHandoffTab({
                     </button>
                   </dd>
                 </div>
-                <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                  <dt className="text-muted-foreground">Exit requirements</dt>
+                <div
+                  className={cn(
+                    "flex items-center justify-between gap-3 px-4 py-2.5 transition-colors",
+                    liveStage === "exits" && "bg-sky-500/[0.06]",
+                  )}
+                >
+                  <dt className="flex items-center gap-1.5 text-muted-foreground">
+                    <span>Exit requirements</span>
+                    {liveStage === "exits" && choreography?.working && (
+                      <AgentSpotlightBadge actor={choreography.actor} code={choreography.actorCode} compact />
+                    )}
+                  </dt>
                   <dd className="flex items-center gap-2 font-mono text-xs tabular-nums">
                     <span className="font-medium text-foreground">
                       {metExits}/{allExits.length} met

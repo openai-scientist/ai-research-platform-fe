@@ -40,8 +40,8 @@ import {
 } from "@/lib/api/services/dsw";
 
 import { AgentAvatar } from "../../../../../_components/run-studio/run-bits";
-import { LiveAgentStrip } from "../../../../../_components/run-studio/scenes/stage-live-ui";
 import type { StudioInlineError } from "../../data-studio-errors";
+import { DswCritiqueBlueprint } from "../../sheet/dsw-live-blueprints";
 import { StudioErrorAlert } from "../../studio-error-alert";
 import { dswTone } from "../../studio-tone";
 import { describeDiagnoseError, formatDisagreementKind, summarizeCritique } from "./diagnose-model";
@@ -560,6 +560,7 @@ export function CritiquePanel({
   const [debateCursor, setDebateCursor] = useState<{ index: number; speaker: "critic" | "assistant" } | null>(null);
   const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const playedKeyRef = useRef<string | null>(null);
+  const wasRunningRef = useRef(isRunning);
   const userScrolledRef = useRef(false);
 
   const debateKey =
@@ -583,11 +584,21 @@ export function CritiquePanel({
     setDebateCursor(null);
   }, []);
 
+  // Only auto-play the streaming debate when a live critique run just finished in this session
+  // (never replay/auto-scroll on F5 or when reopening an already-completed critique).
   useEffect(() => {
-    if (!debateKey || isRunning) return;
-    if (playedKeyRef.current === debateKey) return;
-    playedKeyRef.current = debateKey;
-    startDebatePlayback();
+    if (isRunning) {
+      wasRunningRef.current = true;
+      return;
+    }
+    if (!debateKey) return;
+    if (wasRunningRef.current && playedKeyRef.current !== debateKey) {
+      wasRunningRef.current = false;
+      playedKeyRef.current = debateKey;
+      startDebatePlayback();
+    } else {
+      playedKeyRef.current = debateKey;
+    }
   }, [debateKey, isRunning, startDebatePlayback]);
 
   // Respect user manual scrolling while letting the debate finish streaming
@@ -723,16 +734,7 @@ export function CritiquePanel({
           />
         )}
 
-        {!isLoading && !isError && isRunning && (
-          <LiveAgentStrip
-            agent="skeptic"
-            actorLabel="Independent critic"
-            action="Reviewing dataset blind and replaying cited runs"
-            detail="Runs in the background — disagreements appear here automatically when finished."
-            working
-            orbStep="review"
-          />
-        )}
+        {!isLoading && !isError && isRunning && <DswCritiqueBlueprint />}
 
         {!isLoading && !isError && summary.state === "none" && (
           <p className="text-muted-foreground text-xs leading-relaxed">

@@ -398,11 +398,16 @@ export type WorkspaceStreamStatus = "connecting" | "live" | "reconnecting" | "cl
 export interface WorkspaceEventHandlers {
   onRecord: (record: StudyRecordItem, live: boolean) => void;
   onDelta: (delta: AgentDeltaEvent) => void;
+  onCaughtUp?: () => void;
   onStatusChange?: (status: WorkspaceStreamStatus) => void;
   onSessionEnded?: (code: string) => void;
 }
 
 const RECONNECT_DELAYS_SECONDS = [1, 2, 5, 10, 30] as const;
+/** Fallback quiet windows when talking to a server that has not emitted `event: caught-up`. */
+const EMPTY_REPLAY_TIMEOUT_MS = 1800;
+const REPLAY_QUIET_MS = 600;
+const HISTORICAL_AGE_MS = 15_000;
 
 /**
  * Subscribes to `GET /api/v1/projects/{projectId}/workspaces/{workspaceId}/events` using
@@ -426,8 +431,28 @@ export function subscribeWorkspaceEvents(
   let attempt = 0;
   let openedOnce = false;
   let liveReady = false;
+  let hasCaughtUp = false;
+  let receivedAnyLive = false;
   let liveTimer: ReturnType<typeof setTimeout> | undefined;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const markCaughtUp = () => {
+    clearTimeout(liveTimer);
+    liveTimer = undefined;
+    const wasReady = liveReady;
+    liveReady = true;
+    hasCaughtUp = true;
+    if (!wasReady) {
+      handlers.onCaughtUp?.();
+    }
+  };
+
+  const scheduleCaughtUpFallback = (delayMs: number) => {
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(() => {
+      if (!disposed) markCaughtUp();
+    }, delayMs);
+  };
 
   const closeCurrent = () => {
     clearTimeout(liveTimer);
@@ -487,20 +512,23 @@ export function subscribeWorkspaceEvents(
     current.onopen = () => {
       if (disposed || source !== current) return;
       attempt = 0;
-      const wasOpened = openedOnce;
       openedOnce = true;
       handlers.onStatusChange?.("live");
-      // Initial replay arrives immediately in one burst after open; once quiet for 250ms,
-      // subsequent records are treated as live mutations that should refresh canvas queries.
-      if (wasOpened) {
-        liveReady = true;
+      // Only treat reconnects as immediately live when we have already caught up past seq > 0.
+      // Otherwise wait for the server's `caught-up` boundary (or fallback quiet timer) so large
+      // multi-page historical replays never bleed into live mode.
+      if (hasCaughtUp && lastSeq > 0) {
+        markCaughtUp();
       } else {
-        clearTimeout(liveTimer);
-        liveTimer = setTimeout(() => {
-          liveReady = true;
-        }, 250);
+        liveReady = false;
+        scheduleCaughtUpFallback(EMPTY_REPLAY_TIMEOUT_MS);
       }
     };
+
+    current.addEventListener("caught-up", () => {
+      if (disposed || source !== current) return;
+      markCaughtUp();
+    });
 
     current.addEventListener("record", (event) => {
       if (disposed || source !== current) return;
@@ -512,11 +540,19 @@ export function subscribeWorkspaceEvents(
       }
       if (!parsed || parsed.seq <= lastSeq) return;
       lastSeq = parsed.seq;
+
+      // Guard against slow initial DB queries on older backends without `caught-up`:
+      // if a clearly historical record arrives before any real live event, keep it in replay mode.
+      const recordTs = Date.parse(parsed.createdAt);
+      const isHistoricalTimestamp = Number.isFinite(recordTs) && Date.now() - recordTs > HISTORICAL_AGE_MS;
+      if (liveReady && !receivedAnyLive && isHistoricalTimestamp) {
+        liveReady = false;
+      }
+
       if (!liveReady) {
-        clearTimeout(liveTimer);
-        liveTimer = setTimeout(() => {
-          liveReady = true;
-        }, 250);
+        scheduleCaughtUpFallback(REPLAY_QUIET_MS);
+      } else {
+        receivedAnyLive = true;
       }
       handlers.onRecord(parsed, liveReady);
     });
@@ -530,7 +566,8 @@ export function subscribeWorkspaceEvents(
         parsed = null;
       }
       if (!parsed) return;
-      liveReady = true;
+      receivedAnyLive = true;
+      markCaughtUp();
       handlers.onDelta(parsed);
     });
 

@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
@@ -45,6 +45,7 @@ import { whyUnavailable } from "./data-studio/setup-dataset-step";
 import { deriveSealHoverPreview } from "./data-studio/sheet/sheet-model";
 import { rememberSeal, saveSetupNote } from "./data-studio/workspace-adapter";
 import { formatCount } from "./data-studio/workspace-model";
+import { DialogPopoverContent } from "./dialog-popover-content";
 import { workspaceUrl } from "./workspace-links";
 
 type SetupIntent = "predict" | "explore";
@@ -112,6 +113,7 @@ export function CreateWorkspaceDialog({
   const [stage, setStage] = useState<SubmitStage>(null);
   const [datasetOpen, setDatasetOpen] = useState(false);
   const [outcomeOpen, setOutcomeOpen] = useState(false);
+  const [dialogContainer, setDialogContainer] = useState<HTMLDivElement | null>(null);
 
   const datasetsQuery = useDatasetsQuery(projectId, { limit: 100 }, { enabled: open && isData });
   const datasets = datasetsQuery.data?.data ?? [];
@@ -402,7 +404,10 @@ export function CreateWorkspaceDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="flex max-h-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+      <DialogContent
+        ref={setDialogContainer}
+        className="flex max-h-[calc(100%-2rem)] flex-col gap-0 overflow-visible p-0 sm:max-w-2xl"
+      >
         <DialogHeader className="gap-1 px-5.5 pt-5">
           <DialogTitle className="text-base">
             <Database className="mr-2 inline size-4" aria-hidden />
@@ -490,7 +495,7 @@ export function CreateWorkspaceDialog({
 
                   <Field>
                     <FieldLabel htmlFor="new-workspace-dataset">Dataset</FieldLabel>
-                    <Popover modal open={datasetOpen} onOpenChange={setDatasetOpen}>
+                    <Popover open={datasetOpen} onOpenChange={setDatasetOpen}>
                       <PopoverTrigger asChild>
                         <Button
                           id="new-workspace-dataset"
@@ -511,14 +516,14 @@ export function CreateWorkspaceDialog({
                           <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" aria-hidden />
                         </Button>
                       </PopoverTrigger>
-                      <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
+                      <DialogPopoverContent container={dialogContainer}>
                         <Command>
-                          <CommandInput placeholder="Search project datasets…" />
-                          <CommandList className="max-h-60">
+                          <CommandInput autoFocus placeholder="Search project datasets…" />
+                          <CommandList className="max-h-60 overflow-y-auto overscroll-contain">
                             <CommandEmpty>No matching dataset found.</CommandEmpty>
                             <CommandGroup>
                               <CommandItem
-                                value="Create empty workspace"
+                                value="Skip for now Create empty workspace"
                                 onSelect={() => {
                                   handleDatasetChange(NO_DATASET);
                                   setDatasetOpen(false);
@@ -544,7 +549,7 @@ export function CreateWorkspaceDialog({
                                 return (
                                   <CommandItem
                                     key={item.id}
-                                    value={item.name}
+                                    value={`${item.name} ${item.id}`}
                                     disabled={Boolean(reason)}
                                     data-checked={datasetId === item.id}
                                     onSelect={() => {
@@ -565,7 +570,7 @@ export function CreateWorkspaceDialog({
                             </CommandGroup>
                           </CommandList>
                         </Command>
-                      </PopoverContent>
+                      </DialogPopoverContent>
                     </Popover>
                     <FieldDescription>
                       Pick a dataset from this project library, or skip to upload a new file inside the workspace.
@@ -647,7 +652,7 @@ export function CreateWorkspaceDialog({
                   {intent === "predict" && (
                     <Field>
                       <FieldLabel htmlFor="new-workspace-outcome">Target column (outcome)</FieldLabel>
-                      <Popover modal open={outcomeOpen} onOpenChange={setOutcomeOpen}>
+                      <Popover open={outcomeOpen} onOpenChange={setOutcomeOpen}>
                         <PopoverTrigger asChild>
                           <Button
                             id="new-workspace-outcome"
@@ -664,10 +669,10 @@ export function CreateWorkspaceDialog({
                             <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" aria-hidden />
                           </Button>
                         </PopoverTrigger>
-                        <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
+                        <DialogPopoverContent container={dialogContainer}>
                           <Command>
-                            <CommandInput placeholder="Search columns…" />
-                            <CommandList className="max-h-56">
+                            <CommandInput autoFocus placeholder="Search columns…" />
+                            <CommandList className="max-h-56 overflow-y-auto overscroll-contain">
                               <CommandEmpty>No matching column found.</CommandEmpty>
                               <CommandGroup>
                                 {columnNames.map((col) => (
@@ -686,7 +691,7 @@ export function CreateWorkspaceDialog({
                               </CommandGroup>
                             </CommandList>
                           </Command>
-                        </PopoverContent>
+                        </DialogPopoverContent>
                       </Popover>
                       {targetSuggestions.length > 0 && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

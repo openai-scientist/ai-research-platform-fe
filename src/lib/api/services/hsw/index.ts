@@ -1,6 +1,7 @@
 import type { ApiResult } from "@/types/api";
 
 import apiService from "../../core";
+import { projectPath } from "../../request";
 import { workspacePath } from "../fetch-workspaces";
 
 export const questionWorkspacePath = (projectId: string, workspaceId: string) =>
@@ -140,6 +141,17 @@ export interface QuestionCanvasResponse {
     documents?: string[];
     papers?: string[];
   } | null;
+  research_intake?: {
+    problem?: string;
+    scope?: string;
+    documents?: string[];
+    papers?: string[];
+  } | null;
+  purpose?: QuestionHandoffResponse["purpose"];
+  ethics?: QuestionHandoffResponse["ethics"];
+  gaps?: NonNullable<QuestionHandoffResponse["evidence"]>["gaps"];
+  evidence_matrix?: NonNullable<QuestionHandoffResponse["evidence"]>["matrix"];
+  critique?: QuestionHandoffResponse["critique"];
 }
 
 export interface QuestionLiteratureResponse {
@@ -530,3 +542,247 @@ export const hswApi = {
     return res.data;
   },
 };
+
+export interface WorkspaceLinkRecord {
+  id: string;
+  version: number;
+  status: string;
+  status_text?: string;
+  source?: {
+    workspace_id?: string;
+    workspace_name?: string;
+    kind?: string;
+    run_id?: string;
+    run_number?: number;
+  };
+  target?: {
+    workspace_id?: string;
+    workspace_name?: string;
+    kind?: string;
+  };
+  items?: Array<{
+    object_id: string;
+    version: number;
+    kind?: string;
+  }>;
+  [key: string]: unknown;
+}
+
+export const workspaceLinksApi = {
+  listLinks: async (projectId: string, signal?: AbortSignal): Promise<ApiResult<WorkspaceLinkRecord[]>> => {
+    const res = await apiService.get<ApiResult<WorkspaceLinkRecord[]>>(`${projectPath(projectId)}/links`, undefined, {
+      signal,
+    });
+    return res.data;
+  },
+
+  requestLink: async (
+    projectId: string,
+    body: {
+      source_workspace_id: string;
+      target_workspace_id: string;
+      run_id: string;
+      items?: Array<{ object_id: string; version: number }>;
+      message: string;
+      question_intake?: {
+        mode: "dsw" | "literature_only";
+        objective?: string | null;
+        documents?: Array<{ file_id: string; sha256?: string | null }>;
+        public_sources?: "selected_only" | "search_allowed" | "propose_first";
+      } | null;
+    },
+  ): Promise<ApiResult<WorkspaceLinkRecord>> => {
+    const res = await apiService.post<ApiResult<WorkspaceLinkRecord>>(`${projectPath(projectId)}/links`, body);
+    return res.data;
+  },
+
+  decideLink: async (
+    projectId: string,
+    linkId: string,
+    body: {
+      version: number;
+      decision: "approve" | "request_changes" | "reject";
+      reason?: string | null;
+      comments?: string | null;
+      approved?: Array<{ object_id: string; version: number }>;
+      conditions?: string[];
+    },
+  ): Promise<ApiResult<WorkspaceLinkRecord>> => {
+    const res = await apiService.post<ApiResult<WorkspaceLinkRecord>>(
+      `${projectPath(projectId)}/links/${encodeURIComponent(linkId)}/decision`,
+      body,
+    );
+    return res.data;
+  },
+
+  respondLink: async (
+    projectId: string,
+    linkId: string,
+    body: {
+      accept: boolean;
+      note?: string | null;
+    },
+  ): Promise<ApiResult<WorkspaceLinkRecord>> => {
+    const res = await apiService.post<ApiResult<WorkspaceLinkRecord>>(
+      `${projectPath(projectId)}/links/${encodeURIComponent(linkId)}/response`,
+      body,
+    );
+    return res.data;
+  },
+};
+
+export interface LinkAndPinResult {
+  pinned: boolean;
+  pendingApproval: boolean;
+  reason?: string;
+}
+
+/**
+ * Links and pins a published Data workspace's `data.handoff` into a Hypothesis workspace
+ * using the platform's official Link lifecycle (`request -> approve -> accept`).
+ * If the source Data workspace published inside an open run, completes that run first.
+ * If the target Hypothesis workspace has an idle open run, closes it so the pinned run can start.
+ */
+export async function linkAndPinDataWorkspace({
+  projectId,
+  sourceWorkspaceId,
+  targetWorkspaceId,
+  objective,
+}: {
+  projectId: string;
+  sourceWorkspaceId: string;
+  targetWorkspaceId: string;
+  objective?: string | null;
+}): Promise<LinkAndPinResult> {
+  const sourceRuns = (await hswApi.listRuns(projectId, sourceWorkspaceId)).data ?? [];
+
+  const completedRuns = sourceRuns.filter((r) => r.status === "completed");
+  const openSourceRun = sourceRuns.find((r) => r.status === "running") ?? null;
+
+  // Prefer completed runs that already list products, newest first.
+  const orderedCompleted = [...completedRuns].sort((a, b) => {
+    const aHas = (a.outputs?.products?.length ?? 0) > 0 ? 1 : 0;
+    const bHas = (b.outputs?.products?.length ?? 0) > 0 ? 1 : 0;
+    return bHas - aHas || b.number - a.number;
+  });
+
+  const candidateRunIds = orderedCompleted.map((r) => r.id);
+
+  // If no completed run exists yet (e.g. Data Card was published while Run #001 stayed open),
+  // complete the open Data run so its committed `data.handoff` becomes linkable.
+  if (candidateRunIds.length === 0 && openSourceRun) {
+    await hswApi.finishRun(projectId, sourceWorkspaceId, openSourceRun.id, { status: "completed" });
+    candidateRunIds.push(openSourceRun.id);
+  }
+
+  if (candidateRunIds.length === 0) {
+    return {
+      pinned: false,
+      pendingApproval: false,
+      reason: "Publish a clean version in the Data workspace before pinning its Data Card.",
+    };
+  }
+
+  const message = objective?.trim() || "Link published Data Card for hypothesis formulation.";
+  const questionIntake = {
+    mode: "dsw" as const,
+    objective: objective?.trim() || null,
+    documents: [],
+    public_sources: "propose_first" as const,
+  };
+
+  let link: WorkspaceLinkRecord | null = null;
+  let lastError: unknown = null;
+
+  const tryRequest = async (runId: string): Promise<WorkspaceLinkRecord | null> => {
+    try {
+      return (
+        await workspaceLinksApi.requestLink(projectId, {
+          source_workspace_id: sourceWorkspaceId,
+          target_workspace_id: targetWorkspaceId,
+          run_id: runId,
+          items: [],
+          message,
+          question_intake: questionIntake,
+        })
+      ).data;
+    } catch (err) {
+      const code = typeof err === "object" && err !== null && "code" in err ? String(err.code) : "";
+      if (code === "LINK_OPEN") {
+        const existing = (await workspaceLinksApi.listLinks(projectId)).data ?? [];
+        const match = existing.find(
+          (item) =>
+            item.source?.run_id === runId &&
+            item.target?.workspace_id === targetWorkspaceId &&
+            (item.status === "submitted" || item.status === "approved"),
+        );
+        if (match) return match;
+      }
+      lastError = err;
+      return null;
+    }
+  };
+
+  for (const runId of candidateRunIds) {
+    link = await tryRequest(runId);
+    if (link) break;
+  }
+
+  // Fallback: if earlier completed runs had no handoff, try completing the currently open Data run.
+  if (!link && openSourceRun && !candidateRunIds.includes(openSourceRun.id)) {
+    try {
+      await hswApi.finishRun(projectId, sourceWorkspaceId, openSourceRun.id, { status: "completed" });
+      link = await tryRequest(openSourceRun.id);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (!link) {
+    return {
+      pinned: false,
+      pendingApproval: false,
+      reason:
+        lastError instanceof Error && lastError.message
+          ? lastError.message
+          : "No published Data Card found in the selected Data workspace.",
+    };
+  }
+
+  if (link.status === "submitted") {
+    try {
+      link = (
+        await workspaceLinksApi.decideLink(projectId, link.id, {
+          version: link.version,
+          decision: "approve",
+          approved: [],
+        })
+      ).data;
+    } catch (err) {
+      const status = typeof err === "object" && err !== null && "status" in err ? Number(err.status) : 0;
+      if (status === 403) {
+        return {
+          pinned: false,
+          pendingApproval: true,
+          reason: "Link requested — waiting for a Project Manager to approve it.",
+        };
+      }
+      throw err;
+    }
+  }
+
+  if (link.status === "approved") {
+    // Accepting a link starts the next Run in the target Hypothesis workspace, which requires no open run.
+    const targetRuns = (await hswApi.listRuns(projectId, targetWorkspaceId)).data ?? [];
+    const openTargetRun = targetRuns.find((r) => r.status === "running");
+    if (openTargetRun) {
+      await hswApi.finishRun(projectId, targetWorkspaceId, openTargetRun.id, {
+        status: "stopped",
+        reason: "Pinning published Data Card for next run.",
+      });
+    }
+    await workspaceLinksApi.respondLink(projectId, link.id, { accept: true });
+  }
+
+  return { pinned: true, pendingApproval: false };
+}

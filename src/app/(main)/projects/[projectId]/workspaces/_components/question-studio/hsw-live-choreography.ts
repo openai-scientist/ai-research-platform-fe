@@ -1,0 +1,196 @@
+import type { QuestionPhaseKey } from "@/lib/api/services/hsw";
+
+import type {
+  LiveActorKind,
+  LiveAgentChoreography,
+  LivePipelineStage,
+} from "../data-studio/sheet/live-agent-choreography";
+import type { LiveThinkingStep, TimelineActor } from "../data-studio/timeline-reducer";
+
+interface StageBlueprint {
+  id: string;
+  label: string;
+  match: RegExp;
+}
+
+const HSW_PHASE_PIPELINES: Record<QuestionPhaseKey, readonly StageBlueprint[]> = {
+  context: [
+    {
+      id: "data_card",
+      label: "Read Data Card",
+      match: /context\s*index|read_input|data\s*card|pin|contract|schema|role|holdout|dataset|handoff/i,
+    },
+    { id: "problem", label: "Frame problem", match: /intake|problem|scope|charter/i },
+    { id: "purpose", label: "Decision stakes", match: /purpose|decision|stakes|if_a|if_b|fork/i },
+    { id: "ethics", label: "Ethics & privacy", match: /ethic|privacy|warning|consent|bias|fair|sensitive/i },
+  ],
+  question: [
+    { id: "draft", label: "Draft questions", match: /draft|propos|question|candidat|formulat/i },
+    { id: "threats", label: "Map threats", match: /threat|rival|confound|leak|ceiling|claim/i },
+    { id: "compare", label: "Compare options", match: /compar|evaluat|rank|score|fit/i },
+    { id: "choose", label: "Select primary", match: /choos|select|primary|lock|confirm/i },
+  ],
+  literature: [
+    { id: "protocol", label: "Set protocol", match: /protocol|criteri|query|plan|review/i },
+    { id: "search", label: "Search sources", match: /search|arxiv|semantic|openalex|pubmed|fetch|retriev|paper/i },
+    { id: "screen", label: "Screen papers", match: /screen|includ|exclud|triage|abstract|full[- ]text/i },
+    { id: "verify", label: "Verify quotes", match: /verif|quote|extract|evidence|card/i },
+  ],
+  synthesis: [
+    { id: "collect", label: "Gather evidence", match: /evidence|source|entry|study|data/i },
+    { id: "matrix", label: "Build matrix", match: /matrix|coverage|dimension|cross|compar/i },
+    { id: "gaps", label: "Identify gaps", match: /gap|missing|open|unexplored|tension|contradict/i },
+    { id: "theory", label: "Link theory", match: /theor|concept|mechanism|synthes|link/i },
+  ],
+  hypothesis: [
+    { id: "claim", label: "Draft claims", match: /hypothes|claim|statement|propos|write/i },
+    { id: "variables", label: "Map columns", match: /column|variable|predictor|outcome|feature|data/i },
+    { id: "falsify", label: "Falsification bar", match: /falsif|refut|threshold|test|bar|metric|auc|effect|sesoi/i },
+    { id: "rivals", label: "Rival explanations", match: /rival|alternat|null|control|robust/i },
+  ],
+  critique: [
+    { id: "audit", label: "Run audit", match: /critique|audit|check|evaluat|feasib/i },
+    { id: "objections", label: "Raise objections", match: /objection|challenge|skeptic|weak|risk|flaw/i },
+    { id: "resolve", label: "Answer & fix", match: /answer|resolv|fix|revis|address|limitation/i },
+    { id: "verdict", label: "Readiness verdict", match: /readi|exit|verdict|pass|sign/i },
+  ],
+  handoff: [
+    { id: "exits", label: "Verify exits", match: /exit|gate|check|blocker|readi/i },
+    { id: "limits", label: "Carry limitations", match: /limitation|constraint|warning|carry/i },
+    { id: "brief", label: "Assemble brief", match: /brief|handoff|package|design|summary/i },
+    { id: "deliver", label: "Finalize handoff", match: /hand\s*off|publish|deliver|complete|done/i },
+  ],
+};
+
+const OBJECT_LABELS: Record<string, string> = {
+  purpose: "decision purpose & stakes",
+  intake: "research problem & scope",
+  question: "research question",
+  hypothesis: "hypothesis specification",
+  gap: "research gap",
+  card: "verified source card",
+  critique: "independent critique",
+  decision: "recorded decision",
+  handoff: "handoff package",
+  data_handoff: "pinned Data Card",
+  ethics: "ethics checklist",
+  protocol: "review protocol",
+  search: "literature search",
+  screening: "screening decision",
+};
+
+/**
+ * Turns raw backend tool/object labels like `Read object purpose-4638bd654bbea9c9`
+ * into clear, human-readable research actions.
+ */
+export function humanizeHswAction(raw: string): string {
+  const trimmed = raw
+    .trim()
+    .replace(/^Done:\s*/i, "")
+    .replace(/\s*\(\d+(?:\.\d+)?\s*(?:ms|s)\)\.?$/i, "")
+    .trim();
+  if (!trimmed) return "";
+
+  const readInput = trimmed.match(/^read\s+object\s+input:[a-f0-9-]+(?:@\d+)?$/i);
+  if (readInput) return "Reading pinned Data Card";
+
+  const readObj = trimmed.match(/^read\s+object\s+([a-z_]+)(?:[:-][a-f0-9-]+(?:@\d+)?)?$/i);
+  if (readObj) {
+    const kind = (readObj[1] ?? "").toLowerCase();
+    const friendly = OBJECT_LABELS[kind] ?? kind.replaceAll("_", " ");
+    return `Reading ${friendly}`;
+  }
+
+  const readRecPage = trimmed.match(/^read\s+record:(\d+)\s+from\s+page\s+(\d+)$/i);
+  if (readRecPage) {
+    return `Reading Page ${readRecPage[2]} · Record #${readRecPage[1]}`;
+  }
+
+  // Strip opaque UUIDs or hex suffixes on any embedded object IDs (e.g. `input:2a8172aa-...` or `question-9f2a1c4b8e`).
+  return trimmed
+    .replace(/\b([a-z_]+):[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?:@\d+)?\b/gi, (_, prefix: string) => {
+      const kind = prefix.toLowerCase();
+      return kind === "input" ? "pinned Data Card" : (OBJECT_LABELS[kind] ?? kind.replaceAll("_", " "));
+    })
+    .replace(/\b([a-z_]+)-[a-f0-9]{8,}\b/gi, (_, prefix: string) => {
+      const kind = prefix.toLowerCase();
+      return OBJECT_LABELS[kind] ?? kind.replaceAll("_", " ");
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractFocusedColumns(haystack: string, columns: readonly string[]): string[] {
+  if (!haystack || columns.length === 0) return [];
+  const lower = haystack.toLowerCase();
+  const hits: string[] = [];
+  const ordered = [...columns].sort((a, b) => b.length - a.length);
+  for (const col of ordered) {
+    if (col.length < 2) continue;
+    const escaped = col.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(^|[^a-z0-9_])${escaped}([^a-z0-9_]|$)`, "i").test(lower)) {
+      hits.push(col);
+      if (hits.length >= 3) break;
+    }
+  }
+  return hits;
+}
+
+export function deriveHswLiveChoreography({
+  activePhase,
+  working,
+  activeLiveStep,
+  activeActor,
+  fallbackAction,
+  columns = [],
+}: {
+  activePhase: QuestionPhaseKey;
+  working: boolean;
+  activeLiveStep: LiveThinkingStep | null | undefined;
+  activeActor?: TimelineActor | null;
+  fallbackAction: string;
+  columns?: readonly string[];
+}): LiveAgentChoreography {
+  const rawAction = activeLiveStep?.label?.trim() || fallbackAction;
+  const rawDetail = activeLiveStep?.detail?.trim() || null;
+  const action = humanizeHswAction(rawAction) || fallbackAction;
+  const detail = rawDetail ? humanizeHswAction(rawDetail) : null;
+  const combined = `${rawAction} ${rawDetail ?? ""}`.trim();
+
+  const isCritic =
+    activeActor === "critic" ||
+    (activePhase === "critique" &&
+      /\b(critic|skeptic|critique|objection|audit|challenge|independent review)\b/i.test(combined)) ||
+    /\b(critic|skeptic|independent critique|conclude the check of an answer)\b/i.test(combined);
+  const actor: LiveActorKind = isCritic ? "critic" : "agent";
+
+  const blueprint = HSW_PHASE_PIPELINES[activePhase] ?? HSW_PHASE_PIPELINES.context;
+  let activeIndex = working ? 0 : -1;
+  if (working) {
+    for (let i = blueprint.length - 1; i >= 0; i -= 1) {
+      if (blueprint[i].match.test(combined)) {
+        activeIndex = i;
+        break;
+      }
+    }
+  }
+
+  const stages: LivePipelineStage[] = blueprint.map((step, index) => ({
+    id: step.id,
+    label: step.label,
+    state: !working ? "pending" : index < activeIndex ? "done" : index === activeIndex ? "active" : "pending",
+  }));
+
+  return {
+    working,
+    actor,
+    actorCode: isCritic ? "CR" : "HA",
+    actorName: isCritic ? "Critic" : "Hypothesis agent",
+    action,
+    detail,
+    stages,
+    activeStageId: activeIndex >= 0 ? (blueprint[activeIndex]?.id ?? null) : null,
+    focusedColumns: working ? extractFocusedColumns(combined, columns) : [],
+    focusedIssueHint: null,
+  };
+}

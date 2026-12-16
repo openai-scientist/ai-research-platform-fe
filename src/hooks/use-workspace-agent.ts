@@ -81,6 +81,7 @@ const MUTATING_RECORD_KINDS = new Set([
 
 type Action =
   | { type: "record"; record: StudyRecordItem }
+  | { type: "records"; records: StudyRecordItem[] }
   | { type: "delta"; delta: AgentDeltaEvent }
   | { type: "session_sync"; sessionId: string; mode: AgentMode; status?: string }
   | { type: "tutor_sync"; sessionId: string; status?: string }
@@ -95,6 +96,13 @@ function reducer(state: TimelineState, action: Action): TimelineState {
   switch (action.type) {
     case "record":
       return reduceStudyRecord(state, action.record);
+    case "records": {
+      let next = state;
+      for (const record of action.records) {
+        next = reduceStudyRecord(next, record);
+      }
+      return next;
+    }
     case "delta":
       return reduceAgentDelta(state, action.delta);
     case "session_sync": {
@@ -165,6 +173,8 @@ function reducer(state: TimelineState, action: Action): TimelineState {
 export interface WorkspaceAgentController {
   timeline: TimelineState;
   streamStatus: WorkspaceStreamStatus;
+  /** True while the initial historical SSE backlog is still buffering into one atomic state pass. */
+  isReplaying: boolean;
   sessionId: string | null;
   mode: AgentMode;
   busyAction: boolean;
@@ -208,6 +218,7 @@ export function useWorkspaceAgent({
   const overrideReservations = useRef(new Map<string, number>());
   const [userTextOverrides, setUserTextOverrides] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [streamStatus, setStreamStatus] = useState<WorkspaceStreamStatus>("connecting");
+  const [isReplaying, setIsReplaying] = useState(true);
   const [mode, setMode] = useState<AgentMode>("together");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
@@ -300,8 +311,25 @@ export function useWorkspaceAgent({
   }, [mode, sessionId, timeline.mode, timeline.sessionId, workspaceId]);
 
   // Subscribe to SSE Study Record stream.
+  // Buffer ALL historical replay frames (`live === false`) until the stream signals `onCaughtUp`
+  // (server `event: caught-up` or fallback quiet window), then commit them in ONE atomic reducer pass
+  // so F5 / reopening a workspace with hundreds of records lands directly on the final state without
+  // replaying Steps 1..N or flashing intermediate "working" banners.
   useEffect(() => {
-    if (!enabled || !projectId || !workspaceId) return;
+    if (!enabled || !projectId || !workspaceId) {
+      setIsReplaying(false);
+      return;
+    }
+
+    setIsReplaying(true);
+    let replayQueue: StudyRecordItem[] = [];
+
+    const flushReplay = () => {
+      if (replayQueue.length === 0) return;
+      const batch = replayQueue;
+      replayQueue = [];
+      dispatch({ type: "records", records: batch });
+    };
 
     const stop = subscribeWorkspaceEvents(
       projectId,
@@ -309,8 +337,14 @@ export function useWorkspaceAgent({
       { after: 0 },
       {
         onRecord: (record, live) => {
+          if (!live) {
+            replayQueue.push(record);
+            return;
+          }
+          flushReplay();
+          setIsReplaying(false);
           dispatch({ type: "record", record });
-          if (live && MUTATING_RECORD_KINDS.has(record.kind)) {
+          if (MUTATING_RECORD_KINDS.has(record.kind)) {
             scheduleInvalidate();
             const toolName = typeof record.payload?.tool === "string" ? record.payload.tool : "";
             if (record.kind === "tool.finished" && (toolName === "data_intake" || toolName === "data_publish")) {
@@ -318,7 +352,13 @@ export function useWorkspaceAgent({
             }
           }
         },
+        onCaughtUp: () => {
+          flushReplay();
+          setIsReplaying(false);
+        },
         onDelta: (delta) => {
+          flushReplay();
+          setIsReplaying(false);
           dispatch({ type: "delta", delta });
         },
         onStatusChange: (status) => {
@@ -332,7 +372,10 @@ export function useWorkspaceAgent({
       },
     );
 
-    return stop;
+    return () => {
+      replayQueue = [];
+      stop();
+    };
   }, [enabled, projectId, queryClient, scheduleInvalidate, workspaceId]);
 
   const ensureSession = useCallback(async (): Promise<string> => {
@@ -602,6 +645,7 @@ export function useWorkspaceAgent({
   return {
     timeline,
     streamStatus,
+    isReplaying,
     sessionId: sessionId ?? timeline.sessionId,
     mode,
     busyAction,

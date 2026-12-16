@@ -17,13 +17,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { SealMethod } from "@/lib/api/services/fetch-data-ask";
 
 import { useDatasetVersionPreview } from "../../../../../_components/dataset-sheet-utils";
+import { DialogPopoverContent } from "../../../dialog-popover-content";
 import type { LoadWorkspaceSelection } from "../../add-data-dialog";
 import { SEAL_METHOD_OPTIONS } from "../../seal-dialog";
 import { deriveSealHoverPreview } from "../../sheet/sheet-model";
@@ -77,6 +78,7 @@ export function ConfigureDatasetDialog({
   const [method, setMethod] = useState<SealMethod>("random");
   const [splitColumn, setSplitColumn] = useState("");
   const [outcomeOpen, setOutcomeOpen] = useState(false);
+  const [dialogContainer, setDialogContainer] = useState<HTMLDivElement | null>(null);
 
   const selectionVersionId = selection?.versionId ?? "";
   useEffect(() => {
@@ -133,7 +135,10 @@ export function ConfigureDatasetDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent className="flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+      <DialogContent
+        ref={setDialogContainer}
+        className="flex max-h-[88dvh] flex-col gap-0 overflow-visible p-0 sm:max-w-xl"
+      >
         <DialogHeader className="shrink-0 border-b px-6 pt-5 pb-4">
           <DialogTitle>Configure dataset setup</DialogTitle>
           <DialogDescription>
@@ -229,7 +234,7 @@ export function ConfigureDatasetDialog({
               {intent === "predict" && (
                 <Field>
                   <FieldLabel htmlFor="choose-config-outcome">Target column (outcome)</FieldLabel>
-                  <Popover modal open={outcomeOpen} onOpenChange={setOutcomeOpen}>
+                  <Popover open={outcomeOpen} onOpenChange={setOutcomeOpen}>
                     <PopoverTrigger asChild>
                       <Button
                         id="choose-config-outcome"
@@ -246,10 +251,10 @@ export function ConfigureDatasetDialog({
                         <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" aria-hidden />
                       </Button>
                     </PopoverTrigger>
-                    <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
+                    <DialogPopoverContent container={dialogContainer}>
                       <Command>
-                        <CommandInput placeholder="Search columns…" />
-                        <CommandList className="max-h-56">
+                        <CommandInput autoFocus placeholder="Search columns…" />
+                        <CommandList className="max-h-56 overflow-y-auto overscroll-contain">
                           <CommandEmpty>No matching column found.</CommandEmpty>
                           <CommandGroup>
                             {columnNames.map((col) => (
@@ -268,7 +273,7 @@ export function ConfigureDatasetDialog({
                           </CommandGroup>
                         </CommandList>
                       </Command>
-                    </PopoverContent>
+                    </DialogPopoverContent>
                   </Popover>
                   {targetSuggestions.length > 0 && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

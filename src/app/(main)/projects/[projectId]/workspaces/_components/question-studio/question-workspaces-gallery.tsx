@@ -6,7 +6,7 @@ import Link from "next/link";
 
 import { useQueries } from "@tanstack/react-query";
 import { cn } from "cn";
-import { ArrowRight, HelpCircle, LayoutGrid, List, Lock, Plus, Search } from "lucide-react";
+import { ArrowRight, CheckCircle2, HelpCircle, LayoutGrid, List, Lock, Plus, Search } from "lucide-react";
 
 import { EmptyState } from "@/components/affectui/empty-state-clean";
 import { SegmentedControl } from "@/components/affectui/segmented-control-clean";
@@ -43,20 +43,63 @@ interface EnrichedQuestionWorkspace {
   pinned: boolean;
 }
 
-function MiniSevenStepProgress({ currentStep, doneCount }: { currentStep: number; doneCount: number }) {
+function MiniSevenStepProgress({
+  currentStep,
+  doneCount,
+  completed,
+  blocked,
+  phases,
+}: {
+  currentStep: number;
+  doneCount: number;
+  completed: boolean;
+  blocked: boolean;
+  phases?: QuestionPhasesResponse["phases"];
+}) {
+  if (phases && phases.length > 0) {
+    return (
+      <div
+        role="img"
+        className="flex items-center gap-1"
+        aria-label={completed ? `All ${phases.length} steps complete` : `Step ${currentStep} of ${phases.length}`}
+      >
+        {phases.map((p) => (
+          <span
+            key={p.key}
+            title={`${p.name}: ${p.state}`}
+            className={cn(
+              "h-1.5 flex-1 rounded-full transition-colors",
+              completed || p.state === "done"
+                ? "bg-emerald-500/80"
+                : p.current
+                  ? blocked
+                    ? "bg-amber-500"
+                    : "bg-sky-500"
+                  : "bg-muted",
+            )}
+          />
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div role="img" className="flex items-center gap-1" aria-label={`Step ${currentStep} of 7`}>
+    <div
+      role="img"
+      className="flex items-center gap-1"
+      aria-label={completed ? "All 7 steps complete" : `Step ${currentStep} of 7`}
+    >
       {Array.from({ length: 7 }, (_, idx) => {
         const step = idx + 1;
-        const done = step <= doneCount;
-        const current = step === currentStep;
+        const done = completed || step <= doneCount;
+        const current = !completed && step === currentStep;
         return (
           <span
             // biome-ignore lint/suspicious/noArrayIndexKey: fixed 7-step bar
             key={idx}
             className={cn(
               "h-1.5 flex-1 rounded-full transition-colors",
-              done ? "bg-emerald-500/80" : current ? "bg-sky-500" : "bg-muted",
+              done ? "bg-emerald-500/80" : current ? (blocked ? "bg-amber-500" : "bg-sky-500") : "bg-muted",
             )}
           />
         );
@@ -345,12 +388,28 @@ export function QuestionWorkspacesGallery({
                   {/* 7-step progress bar */}
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-muted-foreground">{item.stepLabel}</span>
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1",
+                          item.status === "handed"
+                            ? "font-medium text-emerald-700 dark:text-emerald-400"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {item.status === "handed" && <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />}
+                        {item.status === "handed" ? "Handed off · All steps done" : item.stepLabel}
+                      </span>
                       <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                        Step {item.stepNum} of 7
+                        {item.status === "handed" ? "7 / 7 done" : `Step ${item.stepNum} of 7`}
                       </span>
                     </div>
-                    <MiniSevenStepProgress currentStep={item.stepNum} doneCount={item.donePhases} />
+                    <MiniSevenStepProgress
+                      currentStep={item.stepNum}
+                      doneCount={item.donePhases}
+                      completed={item.status === "handed"}
+                      blocked={Boolean(item.progress?.open_blockers?.length)}
+                      phases={item.phases?.phases}
+                    />
                   </div>
                 </div>
 
@@ -393,10 +452,26 @@ export function QuestionWorkspacesGallery({
                     </Link>
                   </td>
                   <td className="max-w-md truncate px-4 py-3 text-muted-foreground">{item.primaryQuestion ?? "—"}</td>
-                  <td className="px-4 py-3 font-mono text-[11px] text-muted-foreground tabular-nums">
-                    {item.stepLabel} (Step {item.stepNum} of 7) · {item.questionsCount}{" "}
-                    {item.questionsCount === 1 ? "question" : "questions"} · {item.hypothesesCount}{" "}
-                    {item.hypothesesCount === 1 ? "hypothesis" : "hypotheses"}
+                  <td className="min-w-44 px-4 py-3">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-muted-foreground tabular-nums">
+                        <span className="truncate font-sans text-foreground/90">
+                          {item.status === "handed" ? "Handed off" : item.stepLabel}
+                        </span>
+                        <span className="shrink-0">{item.status === "handed" ? "7/7" : `${item.stepNum}/7`}</span>
+                      </div>
+                      <MiniSevenStepProgress
+                        currentStep={item.stepNum}
+                        doneCount={item.donePhases}
+                        completed={item.status === "handed"}
+                        blocked={Boolean(item.progress?.open_blockers?.length)}
+                        phases={item.phases?.phases}
+                      />
+                      <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                        {item.questionsCount} {item.questionsCount === 1 ? "question" : "questions"} ·{" "}
+                        {item.hypothesesCount} {item.hypothesesCount === 1 ? "hypothesis" : "hypotheses"}
+                      </span>
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     <QuestionStatusBadge status={item.status} />

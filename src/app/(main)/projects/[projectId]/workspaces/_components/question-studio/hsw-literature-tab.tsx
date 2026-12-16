@@ -1,13 +1,29 @@
 "use client";
 
-import { useState } from "react";
+import { type Ref, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
 import { CheckCircle2, ExternalLink, FileText, Filter, Search, XCircle } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import type { QuestionEvidenceResponse, QuestionLiteratureResponse } from "@/lib/api/services/hsw";
+
+import {
+  AgentSpotlightBadge,
+  type LiveAgentChoreography,
+  useChangedKeys,
+} from "../data-studio/sheet/live-agent-choreography";
+import { RevisionBadge, type RevisionPhase, StreamingRevisedText } from "./hsw-hypotheses-tab";
+import {
+  type HswLiveFeedData,
+  LiveResultTicker,
+  LiveScanBeam,
+  LiveWorkingCanvas,
+  TourReplayPill,
+  useProgressiveCount,
+} from "./hsw-live-effects";
 
 interface ScreeningHistoryRow {
   paper_id?: string;
@@ -20,10 +36,30 @@ interface ScreeningHistoryRow {
 type CorpusFilter = "all" | "included" | "excluded" | "verified";
 type LiteratureLens = "corpus" | "protocol";
 
+function decodeHtmlEntities(input: string): string {
+  let out = input;
+  for (let pass = 0; pass < 4; pass += 1) {
+    const next = out
+      .replaceAll("&amp;", "&")
+      .replaceAll("&apos;", "'")
+      .replaceAll("&#x27;", "'")
+      .replaceAll("&#39;", "'")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&nbsp;", " ")
+      .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+      .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)));
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
 export function cleanExtractedQuote(rawQuote: string, title?: string): string {
-  let text = rawQuote.trim();
+  let text = decodeHtmlEntities(rawQuote).trim();
   if (title) {
-    const cleanTitle = title.trim();
+    const cleanTitle = decodeHtmlEntities(title).trim();
     if (cleanTitle && text.toLowerCase().startsWith(`${cleanTitle.toLowerCase()}:`)) {
       text = text.slice(cleanTitle.length + 1).trim();
     }
@@ -63,19 +99,346 @@ function readSearchRow(
   return { id, query, source, hits };
 }
 
+interface EnrichedReportRow {
+  id?: string;
+  title?: string;
+  authors?: string[];
+  year?: number | null;
+  venue?: string;
+  doi?: string;
+  included?: boolean | null;
+  round?: string;
+  stance?: string;
+  quote?: string;
+  reason?: string;
+  verified: boolean;
+  evidence?: { source?: { url?: string } };
+}
+
+function LiteratureReportRow({
+  report: r,
+  rowKey,
+  isSpotlit,
+  choreography,
+  liveStreaming,
+  replayTick,
+  skipTick,
+  reducedMotion,
+  latestRef,
+}: {
+  report: EnrichedReportRow;
+  rowKey: string;
+  isSpotlit: boolean;
+  choreography: LiveAgentChoreography | null;
+  liveStreaming: boolean;
+  replayTick: number;
+  skipTick: number;
+  reducedMotion: boolean;
+  latestRef?: Ref<HTMLLIElement>;
+}) {
+  const [titlePhase, setTitlePhase] = useState<RevisionPhase>("idle");
+  const [quotePhase, setQuotePhase] = useState<RevisionPhase>("idle");
+  const [reasonPhase, setReasonPhase] = useState<RevisionPhase>("idle");
+  const [statusFlash, setStatusFlash] = useState<"none" | "excluded" | "verified" | "included">("none");
+
+  const statusSig = `${r.included}|${r.round ?? ""}|${r.verified}|${r.stance ?? ""}`;
+  const prevStatusSigRef = useRef(statusSig);
+
+  useEffect(() => {
+    if (prevStatusSigRef.current === statusSig) return;
+    const prev = prevStatusSigRef.current;
+    prevStatusSigRef.current = statusSig;
+    if (reducedMotion || !prev) return;
+
+    if (r.included === false) setStatusFlash("excluded");
+    else if (r.verified) setStatusFlash("verified");
+    else if (r.included === true) setStatusFlash("included");
+
+    const t = window.setTimeout(() => setStatusFlash("none"), 1800);
+    return () => window.clearTimeout(t);
+  }, [r.included, r.verified, reducedMotion, statusSig]);
+
+  const activeRevPhase: RevisionPhase =
+    titlePhase === "flagging" || quotePhase === "flagging" || reasonPhase === "flagging"
+      ? "flagging"
+      : titlePhase === "replacing" || quotePhase === "replacing" || reasonPhase === "replacing"
+        ? "replacing"
+        : titlePhase === "settled" || quotePhase === "settled" || reasonPhase === "settled"
+          ? "settled"
+          : "idle";
+
+  const isFlagging = activeRevPhase === "flagging" || statusFlash === "excluded";
+  const isReplacing = activeRevPhase === "replacing";
+  const isSettled = activeRevPhase === "settled" || statusFlash === "verified" || statusFlash === "included";
+
+  const cleanDoi = r.doi?.trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "") ?? "";
+  const evidenceUrl =
+    typeof r.evidence?.source?.url === "string" && /^https?:\/\//i.test(r.evidence.source.url.trim())
+      ? r.evidence.source.url.trim()
+      : null;
+  const paperHref =
+    evidenceUrl ?? (cleanDoi ? `https://doi.org/${cleanDoi.split("/").map(encodeURIComponent).join("/")}` : null);
+  const titleText = decodeHtmlEntities(r.title?.trim() ? r.title : "Untitled study");
+  const reasonText = r.reason ? decodeHtmlEntities(r.reason) : "";
+
+  return (
+    <motion.li
+      ref={latestRef}
+      layout={reducedMotion ? undefined : "position"}
+      initial={reducedMotion ? false : { opacity: 0, y: 12, scale: 0.99 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={
+        reducedMotion
+          ? undefined
+          : {
+              opacity: 0,
+              x: -18,
+              scale: 0.98,
+              transition: { duration: 0.24, ease: [0.4, 0, 1, 1] },
+            }
+      }
+      transition={{ duration: reducedMotion ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
+      className={cn(
+        "relative grid grid-cols-1 gap-3 overflow-hidden rounded-xl px-3 py-5 text-sm transition-colors duration-300 first:pt-4 @md:grid-cols-[4rem_minmax(0,1fr)] @md:gap-5",
+        isFlagging
+          ? "bg-rose-500/[0.06] ring-1 ring-rose-500/35"
+          : isReplacing
+            ? "bg-teal-500/[0.05] ring-1 ring-teal-600/35"
+            : isSettled
+              ? "bg-teal-500/[0.035] ring-1 ring-teal-600/20"
+              : isSpotlit && "bg-muted/35 ring-1 ring-border",
+      )}
+    >
+      {isSpotlit && liveStreaming && (
+        <LiveScanBeam actor={choreography?.actor ?? "agent"} reducedMotion={reducedMotion} />
+      )}
+
+      {/* Year column */}
+      <div className="flex items-center gap-2 @md:flex-col @md:items-center @md:pt-0.5">
+        <span className="inline-flex rounded-md bg-muted px-2.5 py-1 font-mono text-xs font-semibold text-foreground tabular-nums">
+          {r.year ?? "—"}
+        </span>
+        {isSpotlit && liveStreaming && (
+          <AgentSpotlightBadge actor={choreography?.actor ?? "agent"} code={choreography?.actorCode ?? "HA"} compact />
+        )}
+      </div>
+
+      {/* Report body */}
+      <div className="flex min-w-0 flex-col gap-2.5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h3 className="font-heading text-base font-semibold text-foreground leading-snug">
+              {paperHref ? (
+                <a
+                  href={paperHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="group/title inline-flex items-baseline gap-1.5 text-foreground decoration-teal-700/50 underline-offset-4 transition-colors hover:text-teal-800 hover:underline dark:decoration-teal-400/50 dark:hover:text-teal-300"
+                >
+                  <span>
+                    <StreamingRevisedText
+                      streamKey={`lit:${rowKey}:title`}
+                      text={titleText}
+                      highlight={false}
+                      delayMs={0}
+                      live={liveStreaming}
+                      replayTick={replayTick}
+                      skipTick={skipTick}
+                      reducedMotion={reducedMotion}
+                      onPhaseChange={setTitlePhase}
+                    />
+                  </span>
+                  <ExternalLink
+                    className="inline size-3.5 shrink-0 translate-y-[1px] text-muted-foreground transition-colors group-hover/title:text-teal-700 dark:group-hover/title:text-teal-300"
+                    aria-hidden
+                  />
+                </a>
+              ) : (
+                <StreamingRevisedText
+                  streamKey={`lit:${rowKey}:title`}
+                  text={titleText}
+                  highlight={false}
+                  delayMs={0}
+                  live={liveStreaming}
+                  replayTick={replayTick}
+                  skipTick={skipTick}
+                  reducedMotion={reducedMotion}
+                  onPhaseChange={setTitlePhase}
+                />
+              )}
+            </h3>
+
+            {(Boolean(r.authors?.length) || Boolean(r.venue) || Boolean(paperHref)) && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 font-mono text-xs text-muted-foreground">
+                {r.authors && r.authors.length > 0 && (
+                  <span>
+                    {r.authors.slice(0, 3).join(", ")}
+                    {r.authors.length > 3 ? " et al." : ""}
+                  </span>
+                )}
+                {r.venue && <span>· {r.venue}</span>}
+                {paperHref && (
+                  <a
+                    href={paperHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={cleanDoi ? `Open DOI ${cleanDoi}` : "Open source paper"}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-teal-700/30 bg-teal-500/[0.07] px-2 py-0.5 font-mono text-[11px] font-medium text-teal-800 transition-colors hover:border-teal-700/55 hover:bg-teal-500/[0.13] dark:border-teal-400/30 dark:text-teal-300 dark:hover:border-teal-400/55"
+                  >
+                    <span>{cleanDoi ? `DOI · ${cleanDoi}` : "Open paper"}</span>
+                    <ExternalLink className="size-3 shrink-0" aria-hidden />
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 font-mono text-[11px]">
+            <RevisionBadge phase={activeRevPhase} />
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={statusSig}
+                initial={reducedMotion ? false : { opacity: 0, scale: 0.92 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={reducedMotion ? undefined : { opacity: 0, scale: 0.92 }}
+                transition={{ duration: 0.16 }}
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {r.included === true ? (
+                  <span className="rounded-full border border-teal-600/25 bg-teal-500/12 px-2.5 py-0.5 font-medium text-teal-800 whitespace-nowrap dark:border-teal-400/25 dark:text-teal-300">
+                    Included{r.round ? ` · ${r.round.replaceAll("_", " ")}` : ""}
+                  </span>
+                ) : r.included === false ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-rose-600/25 bg-rose-500/10 px-2.5 py-0.5 font-medium text-rose-800 whitespace-nowrap dark:border-rose-400/25 dark:text-rose-300">
+                    <XCircle className="size-3" aria-hidden />
+                    Excluded{r.round ? ` · ${r.round.replaceAll("_", " ")}` : ""}
+                  </span>
+                ) : (
+                  <span className="rounded-full border border-amber-600/25 bg-amber-500/12 px-2.5 py-0.5 font-medium text-amber-800 whitespace-nowrap dark:border-amber-400/25 dark:text-amber-300">
+                    Pending
+                  </span>
+                )}
+                {r.stance && (
+                  <span className="rounded-full border border-indigo-600/25 bg-indigo-500/10 px-2.5 py-0.5 font-medium text-indigo-800 capitalize whitespace-nowrap dark:border-indigo-400/25 dark:text-indigo-300">
+                    {r.stance}
+                  </span>
+                )}
+                {r.verified ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-600/25 bg-emerald-500/12 px-2.5 py-0.5 font-medium text-emerald-800 whitespace-nowrap dark:border-emerald-400/25 dark:text-emerald-300">
+                    <CheckCircle2 className="size-3" aria-hidden />
+                    Verified
+                  </span>
+                ) : r.included !== false ? (
+                  <span className="rounded-full border border-slate-500/25 bg-slate-500/10 px-2.5 py-0.5 font-medium text-slate-700 whitespace-nowrap dark:border-slate-400/25 dark:text-slate-300">
+                    Unchecked
+                  </span>
+                ) : null}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </div>
+
+        <AnimatePresence initial={false}>
+          {r.quote && (
+            <motion.blockquote
+              key={`quote-${rowKey}`}
+              initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reducedMotion ? undefined : { opacity: 0, height: 0, marginTop: 0 }}
+              transition={{ duration: 0.22 }}
+              className="rounded-r-lg border-l-2 border-teal-600/50 bg-teal-500/[0.04] px-3.5 py-2.5 text-[14.5px] text-foreground/90 leading-relaxed dark:border-teal-400/50 dark:bg-teal-400/[0.05]"
+            >
+              “
+              <StreamingRevisedText
+                streamKey={`lit:${rowKey}:quote`}
+                text={r.quote}
+                tone="support"
+                delayMs={220}
+                live={liveStreaming}
+                replayTick={replayTick}
+                skipTick={skipTick}
+                reducedMotion={reducedMotion}
+                onPhaseChange={setQuotePhase}
+              />
+              ”
+            </motion.blockquote>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence initial={false}>
+          {reasonText &&
+            (r.included === false && !r.quote ? (
+              <motion.p
+                key={`excl-${rowKey}`}
+                initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? undefined : { opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                className="rounded-r-lg border-l-2 border-rose-500/50 bg-rose-500/[0.04] px-3.5 py-2.5 text-sm text-rose-900 leading-relaxed dark:border-rose-400/50 dark:text-rose-200"
+              >
+                <StreamingRevisedText
+                  streamKey={`lit:${rowKey}:reason`}
+                  text={reasonText}
+                  tone="refute"
+                  highlight={false}
+                  delayMs={240}
+                  live={liveStreaming}
+                  replayTick={replayTick}
+                  skipTick={skipTick}
+                  reducedMotion={reducedMotion}
+                  onPhaseChange={setReasonPhase}
+                />
+              </motion.p>
+            ) : (
+              <motion.p
+                key={`note-${rowKey}`}
+                initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? undefined : { opacity: 0 }}
+                transition={{ duration: 0.2 }}
+                className="text-[13.5px] text-muted-foreground leading-relaxed"
+              >
+                <span className="font-medium text-foreground/85">Screening note:</span>{" "}
+                <StreamingRevisedText
+                  streamKey={`lit:${rowKey}:reason`}
+                  text={reasonText}
+                  highlight={false}
+                  delayMs={420}
+                  live={liveStreaming}
+                  replayTick={replayTick}
+                  skipTick={skipTick}
+                  reducedMotion={reducedMotion}
+                  onPhaseChange={setReasonPhase}
+                />
+              </motion.p>
+            ))}
+        </AnimatePresence>
+      </div>
+    </motion.li>
+  );
+}
+
 export function HswLiteratureTab({
   onStart,
   running,
   literature,
   evidence,
+  choreography = null,
+  liveFeed = null,
+  reducedMotion = false,
 }: {
   onStart?: () => void;
   running: boolean;
   literature: QuestionLiteratureResponse | undefined;
   evidence: QuestionEvidenceResponse | undefined;
+  choreography?: LiveAgentChoreography | null;
+  liveFeed?: HswLiveFeedData | null;
+  reducedMotion?: boolean;
 }) {
   const [lens, setLens] = useState<LiteratureLens>("corpus");
   const [corpusFilter, setCorpusFilter] = useState<CorpusFilter>("all");
+  const [replayTick, setReplayTick] = useState(0);
+  const [skipTick, setSkipTick] = useState(0);
 
   const reports = literature?.reports ?? [];
   const searches = literature?.searches ?? [];
@@ -132,6 +495,7 @@ export function HswLiteratureTab({
   const excluded = typeof flow.excluded === "number" ? flow.excluded : excludedCount;
   const pending = Math.max(0, enrichedReports.length - includedCount - excludedCount);
   const verifiedLit = enrichedReports.filter((report) => report.verified).length;
+  const litEntriesCount = entries.filter((entry) => entry.type === "literature").length;
   const totalVerified = entries.filter((entry) => entry.verification === "verified" && !entry.stale).length;
   const otherEntriesCount = Math.max(0, entries.length - verifiedLit);
 
@@ -153,10 +517,43 @@ export function HswLiteratureTab({
   const hasProtocolOrSearches = Boolean(protocol) || parsedSearches.length > 0;
   const reviewLabel = protocol?.kind ?? protocol?.review;
 
-  const selectStage = (nextFilter: CorpusFilter) => {
+  const selectStage = useCallback((nextFilter: CorpusFilter) => {
     setCorpusFilter(nextFilter);
     setLens("corpus");
-  };
+  }, []);
+
+  const liveStage = choreography?.working ? choreography.activeStageId : null;
+  const reportReveal = useProgressiveCount(`hsw:lit:${corpusFilter}`, visibleReports.length, {
+    stepMs: 360,
+    reducedMotion,
+    live: Boolean(choreography?.working),
+  });
+  const displayedReports = visibleReports.slice(0, reportReveal.visibleCount);
+
+  const changedReportKeys = useChangedKeys(
+    useMemo(
+      () =>
+        enrichedReports.map((r, idx) => ({
+          key: r.id ?? `rep-${idx}`,
+          sig: `${r.included}|${r.verified}|${r.quote ?? ""}|${r.reason ?? ""}`,
+        })),
+      [enrichedReports],
+    ),
+  );
+  const latestChangedReportRef = useRef<HTMLLIElement | null>(null);
+  useEffect(() => {
+    if (reportReveal.visibleCount <= 0) return;
+    if (!choreography?.working && !reportReveal.revealing && changedReportKeys.size === 0) return;
+    latestChangedReportRef.current?.scrollIntoView({
+      behavior: reducedMotion ? "auto" : "smooth",
+      block: "nearest",
+    });
+  }, [choreography?.working, changedReportKeys, reportReveal.visibleCount, reportReveal.revealing, reducedMotion]);
+
+  const prismaActive0 = liveStage === "search" || liveStage === "protocol";
+  const prismaActive1 = liveStage === "screen";
+  const prismaActive2 = false;
+  const prismaActive3 = liveStage === "verify";
 
   return (
     <article className="@container flex w-full min-w-0 flex-col gap-5">
@@ -165,7 +562,7 @@ export function HswLiteratureTab({
         <span className="font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
           PRISMA screening flow · Click a stage to filter
         </span>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground tabular-nums">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground tabular-nums">
           {reviewLabel && <span className="font-medium text-foreground capitalize">{reviewLabel} review</span>}
           {reviewLabel && <span aria-hidden>·</span>}
           <span>{searches.length} searches</span>
@@ -173,6 +570,20 @@ export function HswLiteratureTab({
           <span>
             {verifiedLit} lit + {otherEntriesCount} data entries
           </span>
+          <TourReplayPill
+            revealing={reportReveal.revealing}
+            total={visibleReports.length}
+            visibleCount={reportReveal.visibleCount}
+            onReplay={() => {
+              reportReveal.replay();
+              setReplayTick((t) => t + 1);
+            }}
+            onSkip={() => {
+              reportReveal.skip();
+              setSkipTick((t) => t + 1);
+            }}
+            label="Replay screening"
+          />
         </div>
       </div>
 
@@ -184,15 +595,23 @@ export function HswLiteratureTab({
             onClick={() => selectStage("all")}
             aria-pressed={lens === "corpus" && corpusFilter === "all"}
             className={cn(
-              "flex cursor-pointer flex-col gap-1 rounded-xl border bg-card px-4 py-3.5 text-left transition-all",
+              "relative flex cursor-pointer flex-col gap-1 overflow-hidden rounded-xl border bg-card px-4 py-3.5 text-left transition-all",
               lens === "corpus" && corpusFilter === "all"
                 ? "border-foreground/40 ring-1 ring-foreground/15"
                 : "border-border/80 hover:border-foreground/30",
+              choreography?.working && prismaActive0 && "border-sky-500/55 bg-sky-500/[0.05] ring-1 ring-sky-500/35",
             )}
           >
+            {choreography?.working && prismaActive0 && (
+              <LiveScanBeam actor={choreography.actor} reducedMotion={reducedMotion} />
+            )}
             <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
               <span>01 Identified</span>
-              <span className="tabular-nums">100%</span>
+              {choreography?.working && prismaActive0 ? (
+                <AgentSpotlightBadge actor={choreography.actor} code={choreography.actorCode} compact />
+              ) : (
+                <span className="tabular-nums">100%</span>
+              )}
             </div>
             <div className="font-mono text-2xl font-semibold text-foreground tabular-nums leading-tight">
               {identified}
@@ -210,15 +629,23 @@ export function HswLiteratureTab({
             onClick={() => selectStage("included")}
             aria-pressed={lens === "corpus" && corpusFilter === "included"}
             className={cn(
-              "flex cursor-pointer flex-col gap-1 rounded-xl border px-4 py-3.5 text-left transition-all",
+              "relative flex cursor-pointer flex-col gap-1 overflow-hidden rounded-xl border px-4 py-3.5 text-left transition-all",
               lens === "corpus" && corpusFilter === "included"
                 ? "border-teal-600/60 bg-teal-500/[0.07] ring-1 ring-teal-600/20 dark:border-teal-400/60"
                 : "border-border/80 bg-card hover:border-teal-600/40 dark:hover:border-teal-400/40",
+              choreography?.working && prismaActive1 && "border-sky-500/55 bg-sky-500/[0.05] ring-1 ring-sky-500/35",
             )}
           >
+            {choreography?.working && prismaActive1 && (
+              <LiveScanBeam actor={choreography.actor} reducedMotion={reducedMotion} />
+            )}
             <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
               <span>02 Included</span>
-              <span className="tabular-nums">{includedPct}%</span>
+              {choreography?.working && prismaActive1 ? (
+                <AgentSpotlightBadge actor={choreography.actor} code={choreography.actorCode} compact />
+              ) : (
+                <span className="tabular-nums">{includedPct}%</span>
+              )}
             </div>
             <div className="font-mono text-2xl font-semibold text-teal-800 tabular-nums leading-tight dark:text-teal-300">
               {included}
@@ -237,15 +664,23 @@ export function HswLiteratureTab({
             onClick={() => selectStage("excluded")}
             aria-pressed={lens === "corpus" && corpusFilter === "excluded"}
             className={cn(
-              "flex cursor-pointer flex-col gap-1 rounded-xl border px-4 py-3.5 text-left transition-all",
+              "relative flex cursor-pointer flex-col gap-1 overflow-hidden rounded-xl border px-4 py-3.5 text-left transition-all",
               lens === "corpus" && corpusFilter === "excluded"
                 ? "border-rose-600/60 bg-rose-500/[0.06] ring-1 ring-rose-600/20 dark:border-rose-400/60"
                 : "border-border/80 bg-card hover:border-rose-600/40 dark:hover:border-rose-400/40",
+              choreography?.working && prismaActive2 && "border-sky-500/55 bg-sky-500/[0.05] ring-1 ring-sky-500/35",
             )}
           >
+            {choreography?.working && prismaActive2 && (
+              <LiveScanBeam actor={choreography.actor} reducedMotion={reducedMotion} />
+            )}
             <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
               <span>03 Excluded</span>
-              <span className="tabular-nums">{excludedPct}%</span>
+              {choreography?.working && prismaActive2 ? (
+                <AgentSpotlightBadge actor={choreography.actor} code={choreography.actorCode} compact />
+              ) : (
+                <span className="tabular-nums">{excludedPct}%</span>
+              )}
             </div>
             <div className="font-mono text-2xl font-semibold text-rose-800 tabular-nums leading-tight dark:text-rose-300">
               {excluded}
@@ -266,17 +701,25 @@ export function HswLiteratureTab({
             onClick={() => selectStage("verified")}
             aria-pressed={lens === "corpus" && corpusFilter === "verified"}
             className={cn(
-              "flex cursor-pointer flex-col gap-1 rounded-xl border px-4 py-3.5 text-left transition-all",
+              "relative flex cursor-pointer flex-col gap-1 overflow-hidden rounded-xl border px-4 py-3.5 text-left transition-all",
               lens === "corpus" && corpusFilter === "verified"
                 ? "border-emerald-600/60 bg-emerald-500/[0.07] ring-1 ring-emerald-600/20 dark:border-emerald-400/60"
                 : "border-border/80 bg-card hover:border-emerald-600/40 dark:hover:border-emerald-400/40",
+              choreography?.working && prismaActive3 && "border-sky-500/55 bg-sky-500/[0.05] ring-1 ring-sky-500/35",
             )}
           >
+            {choreography?.working && prismaActive3 && (
+              <LiveScanBeam actor={choreography.actor} reducedMotion={reducedMotion} />
+            )}
             <div className="flex items-center justify-between font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
               <span>04 Verified</span>
-              <span className="tabular-nums">
-                {verifiedLit}/{included || enrichedReports.length} lit
-              </span>
+              {choreography?.working && prismaActive3 ? (
+                <AgentSpotlightBadge actor={choreography.actor} code={choreography.actorCode} compact />
+              ) : (
+                <span className="tabular-nums">
+                  {verifiedLit}/{included || enrichedReports.length} lit
+                </span>
+              )}
             </div>
             <div className="font-mono text-2xl font-semibold text-emerald-800 tabular-nums leading-tight dark:text-emerald-300">
               {verifiedLit}
@@ -376,16 +819,64 @@ export function HswLiteratureTab({
       {/* 4A. Lens: Screened corpus */}
       {lens === "corpus" && (
         <section className="flex flex-col gap-3">
-          {enrichedReports.length === 0 && entries.length > 0 ? (
-            <p className="text-muted-foreground text-sm">Review the extracted evidence in Synthesis.</p>
-          ) : enrichedReports.length === 0 ? (
-            <Empty>
-              <EmptyTitle>{running ? "Hypothesis agent is working" : "No studies recorded yet"}</EmptyTitle>
-              <EmptyDescription>
-                Search for prior work, screen studies and extract evidence for your question.
-              </EmptyDescription>
-              {onStart && !running && <Button onClick={onStart}>Start literature review</Button>}
-            </Empty>
+          {enrichedReports.length === 0 ? (
+            choreography?.working ? (
+              <LiveWorkingCanvas
+                title="Searching academic literature"
+                scene="literature_scanner"
+                choreography={choreography}
+                liveFeed={liveFeed}
+                reducedMotion={reducedMotion}
+                slots={[
+                  {
+                    id: "protocol",
+                    label: "Review protocol",
+                    hint: "Inclusion & exclusion criteria and search plan",
+                    stages: ["protocol"],
+                    value: reviewLabel
+                      ? `${reviewLabel} · ${protocolQueries.length} planned quer${protocolQueries.length === 1 ? "y" : "ies"}`
+                      : protocol
+                        ? "Protocol recorded"
+                        : null,
+                  },
+                  {
+                    id: "search",
+                    label: "Database searches",
+                    hint: protocolQueries[0]
+                      ? `Querying "${protocolQueries[0]}"`
+                      : "Querying academic databases for prior studies",
+                    stages: ["search"],
+                    value: searches.length > 0 ? `${searches.length} search run(s) · ${identified} identified` : null,
+                  },
+                  {
+                    id: "screen",
+                    label: "PRISMA screening",
+                    hint: "Triaging abstracts & full text against criteria",
+                    stages: ["screen"],
+                    value: included + excluded > 0 ? `${included} included · ${excluded} excluded` : null,
+                  },
+                  {
+                    id: "verify",
+                    label: "Verified quotes",
+                    hint: "Extracting & verifying source evidence cards",
+                    stages: ["verify"],
+                    value: verifiedLit > 0 ? `${verifiedLit} verified source quote(s)` : null,
+                  },
+                ]}
+              />
+            ) : litEntriesCount > 0 ? (
+              <p className="text-muted-foreground text-sm">Review the extracted literature evidence in Synthesis.</p>
+            ) : (
+              <Empty>
+                <EmptyTitle>
+                  {running ? "Hypothesis agent is searching literature" : "No studies recorded yet"}
+                </EmptyTitle>
+                <EmptyDescription>
+                  Search for prior work, screen studies and extract evidence for your question.
+                </EmptyDescription>
+                {onStart && !running && <Button onClick={onStart}>Start literature review</Button>}
+              </Empty>
+            )
           ) : visibleReports.length === 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border/80 bg-muted/20 px-4 py-5 text-xs text-muted-foreground">
               <span>No screened reports match this stage filter.</span>
@@ -394,100 +885,36 @@ export function HswLiteratureTab({
               </Button>
             </div>
           ) : (
-            <ol className="divide-y divide-border/60">
-              {visibleReports.map((r, idx) => (
-                <li
-                  key={r.id ?? `rep-${idx}`}
-                  className="grid grid-cols-1 gap-3 py-5 text-sm first:pt-2 @md:grid-cols-[4rem_minmax(0,1fr)] @md:gap-5"
-                >
-                  {/* Year column */}
-                  <div className="flex items-center gap-2 @md:flex-col @md:items-center @md:pt-0.5">
-                    <span className="inline-flex rounded-md bg-muted px-2.5 py-1 font-mono text-xs font-semibold text-foreground tabular-nums">
-                      {r.year ?? "—"}
-                    </span>
-                  </div>
-
-                  {/* Report body */}
-                  <div className="flex min-w-0 flex-col gap-2.5">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <h3 className="font-heading text-base font-semibold text-foreground leading-snug">
-                          {r.title || "Untitled study"}
-                        </h3>
-                        {(r.authors?.length || r.venue || r.doi) && (
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground">
-                            {r.authors && r.authors.length > 0 && (
-                              <span>
-                                {r.authors.slice(0, 3).join(", ")}
-                                {r.authors.length > 3 ? " et al." : ""}
-                              </span>
-                            )}
-                            {r.venue && <span>· {r.venue}</span>}
-                            {r.doi && (
-                              <>
-                                {(r.authors?.length || r.venue) && <span aria-hidden>·</span>}
-                                <a
-                                  href={`https://doi.org/${encodeURIComponent(r.doi)}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                                >
-                                  <span>doi:{r.doi}</span>
-                                  <ExternalLink className="size-3" aria-hidden />
-                                </a>
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex shrink-0 flex-wrap items-center gap-2 font-mono text-xs">
-                        {r.included === true ? (
-                          <span className="rounded-full bg-teal-500/12 px-2.5 py-0.5 text-teal-800 whitespace-nowrap dark:text-teal-300">
-                            Included{r.round ? ` · ${r.round.replaceAll("_", " ")}` : ""}
-                          </span>
-                        ) : r.included === false ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/10 px-2.5 py-0.5 text-rose-800 whitespace-nowrap dark:text-rose-300">
-                            <XCircle className="size-3.5" aria-hidden />
-                            Excluded{r.round ? ` · ${r.round.replaceAll("_", " ")}` : ""}
-                          </span>
-                        ) : (
-                          <span className="rounded-full bg-muted px-2.5 py-0.5 text-muted-foreground whitespace-nowrap">
-                            Pending
-                          </span>
-                        )}
-                        {r.stance && <span className="text-muted-foreground capitalize">{r.stance}</span>}
-                        {r.verified ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-emerald-800 whitespace-nowrap dark:text-emerald-300">
-                            <CheckCircle2 className="size-3.5" aria-hidden />
-                            Verified
-                          </span>
-                        ) : r.included !== false ? (
-                          <span className="text-muted-foreground">Unchecked</span>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    {r.quote && (
-                      <blockquote className="rounded-r-lg border-l-2 border-teal-600/50 bg-teal-500/[0.04] px-3.5 py-2.5 text-[14.5px] text-foreground/90 leading-relaxed dark:border-teal-400/50 dark:bg-teal-400/[0.05]">
-                        “{r.quote}”
-                      </blockquote>
-                    )}
-
-                    {r.reason &&
-                      (r.included === false && !r.quote ? (
-                        <p className="rounded-r-lg border-l-2 border-rose-500/50 bg-rose-500/[0.04] px-3.5 py-2.5 text-sm text-rose-900 leading-relaxed dark:border-rose-400/50 dark:text-rose-200">
-                          {r.reason}
-                        </p>
-                      ) : (
-                        <p className="text-[13.5px] text-muted-foreground leading-relaxed">
-                          <span className="font-medium text-foreground/85">Screening note:</span> {r.reason}
-                        </p>
-                      ))}
-                  </div>
-                </li>
-              ))}
-            </ol>
+            <>
+              {choreography?.working && (
+                <LiveResultTicker choreography={choreography} liveFeed={liveFeed} reducedMotion={reducedMotion} />
+              )}
+              <ol className="divide-y divide-border/60">
+                <AnimatePresence mode="popLayout" initial={false}>
+                  {displayedReports.map((r, idx) => {
+                    const rowKey = r.id ?? `rep-${idx}`;
+                    const isFresh = changedReportKeys.has(rowKey);
+                    const isRevealingTip = reportReveal.revealing && idx === displayedReports.length - 1;
+                    const isSpotlit = isFresh || isRevealingTip;
+                    const liveStreaming = Boolean(choreography?.working) || reportReveal.revealing;
+                    return (
+                      <LiteratureReportRow
+                        key={rowKey}
+                        report={r}
+                        rowKey={rowKey}
+                        isSpotlit={isSpotlit}
+                        choreography={choreography}
+                        liveStreaming={liveStreaming}
+                        replayTick={replayTick}
+                        skipTick={skipTick}
+                        reducedMotion={reducedMotion}
+                        latestRef={isSpotlit ? latestChangedReportRef : undefined}
+                      />
+                    );
+                  })}
+                </AnimatePresence>
+              </ol>
+            </>
           )}
         </section>
       )}

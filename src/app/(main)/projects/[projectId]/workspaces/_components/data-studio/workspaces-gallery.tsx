@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import Link from "next/link";
 
+import { useQueries } from "@tanstack/react-query";
 import { cn } from "cn";
-import { ArrowRight, Database, Layers, LayoutGrid, List, Lock, Plus, Search } from "lucide-react";
+import { ArrowRight, CheckCircle2, Database, Layers, LayoutGrid, List, Lock, Plus, Search } from "lucide-react";
 
 import { EmptyState } from "@/components/affectui/empty-state-clean";
 import { SegmentedControl } from "@/components/affectui/segmented-control-clean";
@@ -14,10 +15,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
-import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
+import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
 import { dswTone } from "./studio-tone";
+import type { DerivedPhaseState } from "./workflow/types";
 import {
   filterCounts,
   formatCount,
@@ -52,31 +54,66 @@ function resolveWorkspaceMeta(
   canWrite: boolean,
 ) {
   const urgent = mostUrgent([summary]);
+  const latestRun = urgent?.run ?? summary.runs[0] ?? null;
   const linked = summary.checked || Boolean(summary.versionId);
   const metrics = [
     summary.rows !== null && `${formatCount(summary.rows)} rows`,
     summary.columns !== null && `${formatCount(summary.columns)} cols`,
   ].filter(Boolean);
 
+  const states = latestRun?.states ?? [];
+  const totalSteps = states.length || 9;
+  const doneCount = states.filter((s) => s.status === "done").length;
+  const isCompleted = Boolean(
+    latestRun && (latestRun.state === "done" || latestRun.handedOff || (states.length > 0 && doneCount === totalSteps)),
+  );
+
   let action = summary.runs.length ? "Open latest run" : "Start first run";
+  if (isCompleted) action = "View handoff";
   if (!summary.setupDone) action = summary.checked ? "Review setup" : linked ? "Continue setup" : "Choose dataset";
   if (urgent) action = urgent.waiting ? "Review decision" : "View progress";
   if (!canWrite) action = "View workspace";
 
-  const position = urgent && runPosition(urgent.run);
-  const stepLabel = position?.label ?? (summary.setupDone ? "Ready" : linked ? "Setup" : "Not configured");
+  const position = urgent ? runPosition(urgent.run) : latestRun && !isCompleted ? runPosition(latestRun) : null;
+  const stepLabel = isCompleted
+    ? latestRun?.handedOff
+      ? "Published · All steps done"
+      : "Completed"
+    : (position?.label ?? (summary.setupDone ? "Ready" : linked ? "Setup" : "Not configured"));
   const stepKey = stepLabel.toLowerCase().split(" ")[0] ?? "";
-  const stepNum = PHASE_STEP_INDEX[stepKey] ?? (summary.setupDone ? 3 : linked ? 2 : 1);
+  const stepNum = isCompleted
+    ? totalSteps
+    : (PHASE_STEP_INDEX[stepKey] ??
+      (doneCount > 0 ? Math.min(totalSteps, doneCount + 1) : summary.setupDone ? 3 : linked ? 2 : 1));
+  const stepCounterLabel = isCompleted ? `${totalSteps} / ${totalSteps} done` : `Step ${stepNum} of ${totalSteps}`;
 
   const subtitle = urgent
     ? [`Run ${urgent.run.tag}`, stepLabel].filter(Boolean).join(" · ")
     : (summary.description ?? stepLabel);
 
   const runsLabel = `${summary.runs.length} ${summary.runs.length === 1 ? "run" : "runs"}`;
-  const href = urgent ? activeRunHref(projectId, urgent) : workspaceUrl(projectId, summary.home.id);
+  const href = urgent
+    ? activeRunHref(projectId, urgent)
+    : isCompleted
+      ? `${workspaceUrl(projectId, summary.home.id)}?view=handoffs`
+      : workspaceUrl(projectId, summary.home.id);
   const datasetName = dataset?.name ?? (linked ? "Workspace dataset" : "No dataset selected");
 
-  return { urgent, linked, metrics, action, stepLabel, stepNum, subtitle, runsLabel, href, datasetName };
+  return {
+    urgent,
+    linked,
+    metrics,
+    action,
+    stepLabel,
+    stepNum,
+    stepCounterLabel,
+    isCompleted,
+    states,
+    subtitle,
+    runsLabel,
+    href,
+    datasetName,
+  };
 }
 
 function activeRunHref(projectId: string, { summary, run, waiting }: NonNullable<ReturnType<typeof mostUrgent>>) {
@@ -84,13 +121,54 @@ function activeRunHref(projectId: string, { summary, run, waiting }: NonNullable
   return waiting ? url + (run.legacy ? "&" : "?") + "decision=1" : url;
 }
 
-function MiniStepProgress({ currentStep, waiting }: { currentStep: number; waiting: boolean }) {
+function MiniStepProgress({
+  currentStep,
+  waiting,
+  completed,
+  states,
+}: {
+  currentStep: number;
+  waiting: boolean;
+  completed: boolean;
+  states: readonly DerivedPhaseState[];
+}) {
+  if (states.length > 0) {
+    return (
+      <div
+        role="img"
+        className="flex items-center gap-1"
+        aria-label={completed ? `All ${states.length} steps complete` : `Step ${currentStep} of ${states.length}`}
+      >
+        {states.map((step) => (
+          <span
+            key={step.key}
+            title={`${step.title}: ${step.status}`}
+            className={cn(
+              "h-1.5 flex-1 rounded-full transition-colors",
+              completed || step.status === "done"
+                ? "bg-emerald-500/80"
+                : step.needsYou
+                  ? "bg-amber-500"
+                  : step.status === "in_progress"
+                    ? "bg-sky-500"
+                    : "bg-muted",
+            )}
+          />
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div role="img" className="flex items-center gap-1" aria-label={`Step ${currentStep} of 9`}>
+    <div
+      role="img"
+      className="flex items-center gap-1"
+      aria-label={completed ? "All 9 steps complete" : `Step ${currentStep} of 9`}
+    >
       {Array.from({ length: 9 }, (_, idx) => {
         const step = idx + 1;
-        const done = step < currentStep;
-        const current = step === currentStep;
+        const done = completed || step < currentStep;
+        const current = !completed && step === currentStep;
         return (
           <span
             // biome-ignore lint/suspicious/noArrayIndexKey: fixed 9-step bar
@@ -121,8 +199,21 @@ function WorkspaceCard({
     return <Skeleton className="h-48 w-full rounded-xl" />;
   }
 
-  const { urgent, linked, metrics, action, stepLabel, stepNum, subtitle, runsLabel, href, datasetName } =
-    resolveWorkspaceMeta(projectId, summary, dataset, canWrite);
+  const {
+    urgent,
+    linked,
+    metrics,
+    action,
+    stepLabel,
+    stepNum,
+    stepCounterLabel,
+    isCompleted,
+    states,
+    subtitle,
+    runsLabel,
+    href,
+    datasetName,
+  } = resolveWorkspaceMeta(projectId, summary, dataset, canWrite);
 
   return (
     <Link
@@ -158,10 +249,16 @@ function WorkspaceCard({
               <p className="truncate font-medium text-foreground text-xs" title={datasetName}>
                 {datasetName}
               </p>
-              {dataset?.latest_version && (
+              {summary.versionChip ? (
                 <span className="shrink-0 rounded bg-background px-1.5 py-px font-mono text-[10px] text-muted-foreground ring-1 ring-border">
-                  v{dataset.latest_version.version_number}
+                  {summary.versionChip}
                 </span>
+              ) : (
+                dataset?.latest_version && (
+                  <span className="shrink-0 rounded bg-background px-1.5 py-px font-mono text-[10px] text-muted-foreground ring-1 ring-border">
+                    v{dataset.latest_version.version_number}
+                  </span>
+                )
               )}
             </div>
             {linked && (
@@ -180,10 +277,23 @@ function WorkspaceCard({
         {/* 9-step visual progress */}
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>{stepLabel}</span>
-            <span className="font-mono tabular-nums">Step {stepNum} of 9</span>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1",
+                isCompleted && "font-medium text-emerald-700 dark:text-emerald-400",
+              )}
+            >
+              {isCompleted && <CheckCircle2 className="size-3 shrink-0" aria-hidden />}
+              {stepLabel}
+            </span>
+            <span className="font-mono tabular-nums">{stepCounterLabel}</span>
           </div>
-          <MiniStepProgress currentStep={stepNum} waiting={Boolean(urgent?.waiting)} />
+          <MiniStepProgress
+            currentStep={stepNum}
+            waiting={Boolean(urgent?.waiting)}
+            completed={isCompleted}
+            states={states}
+          />
         </div>
       </div>
 
@@ -322,7 +432,36 @@ export function WorkspacesGalleryView({
       silentErrorCodes: ["FORBIDDEN", "NOT_FOUND"],
     },
   );
-  const byVersion = new Map((datasets.data?.data ?? []).map((item) => [item.latest_version?.id, item] as const));
+  const datasetList = datasets.data?.data ?? [];
+  const unmatchedVersionIds = useMemo(() => {
+    const latestIds = new Set(datasetList.map((item) => item.latest_version?.id).filter(Boolean));
+    return summaries.filter((s) => s.versionId && !latestIds.has(s.versionId)).length;
+  }, [datasetList, summaries]);
+
+  // Workspaces opened via /data/open pin an `intake` or `published` version id that differs from `latest_version.id`.
+  const allVersionsQueries = useQueries({
+    queries: datasetList.map((dataset) => ({
+      queryKey: ["projects", projectId, "datasets", dataset.id, "versions", "all"],
+      queryFn: async ({ signal }: { signal: AbortSignal }) =>
+        (await fetchDatasets.getVersions(projectId, dataset.id, { limit: 100, kind: "all" }, signal)).data,
+      enabled: unmatchedVersionIds > 0,
+      staleTime: 60000,
+      retry: false,
+    })),
+  });
+
+  const byVersion = useMemo(() => {
+    const map = new Map<string, DatasetItem>();
+    for (let i = 0; i < datasetList.length; i += 1) {
+      const item = datasetList[i];
+      if (!item) continue;
+      if (item.latest_version?.id) map.set(item.latest_version.id, item);
+      for (const version of allVersionsQueries[i]?.data ?? []) {
+        map.set(version.id, item);
+      }
+    }
+    return map;
+  }, [allVersionsQueries, datasetList]);
   const counts = filterCounts(summaries);
   const needle = search.trim().toLowerCase();
   const shown = summaries.filter((item) => {

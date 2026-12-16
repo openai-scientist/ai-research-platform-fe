@@ -1,9 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, BookOpen, Check, CheckCircle2, ChevronRight, Database } from "lucide-react";
+import { ArrowRight, BookOpen, Check, CheckCircle2, ChevronDown, Database } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
@@ -11,13 +11,27 @@ import { Empty, EmptyDescription, EmptyTitle } from "@/components/ui/empty";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type {
   HypothesisItem,
+  QuestionCanvasResponse,
   QuestionEvidenceResponse,
   QuestionHandoffResponse,
   QuestionLiteratureResponse,
   QuestionProgressResponse,
 } from "@/lib/api/services/hsw";
 
+import {
+  AgentSpotlightBadge,
+  type LiveAgentChoreography,
+  useChangedKeys,
+} from "../data-studio/sheet/live-agent-choreography";
 import { cleanExtractedQuote, formatEvidenceSource } from "./hsw-literature-tab";
+import {
+  type HswLiveFeedData,
+  LiveResultTicker,
+  LiveScanBeam,
+  LiveWorkingCanvas,
+  TourReplayPill,
+  useProgressiveCount,
+} from "./hsw-live-effects";
 
 type CoverageState = "yes" | "part" | "miss" | "baseline" | "tests";
 
@@ -564,33 +578,107 @@ function CoverageGlyph({ state, dimLabel }: { state: CoverageState; dimLabel: st
 
 export function HswSynthesis({
   evidence,
+  canvas,
   handoff,
   literature,
   progress,
   onOpenHypotheses,
+  choreography = null,
+  liveFeed = null,
+  reducedMotion = false,
 }: {
   evidence: QuestionEvidenceResponse | undefined;
+  canvas?: QuestionCanvasResponse | undefined;
   handoff?: QuestionHandoffResponse | undefined;
   literature?: QuestionLiteratureResponse | undefined;
   progress?: QuestionProgressResponse | undefined;
   onOpenHypotheses?: () => void;
+  choreography?: LiveAgentChoreography | null;
+  liveFeed?: HswLiveFeedData | null;
+  reducedMotion?: boolean;
 }) {
   const entries = evidence?.entries ?? [];
-  const gaps = handoff?.evidence?.gaps ?? [];
-  const comparisons = handoff?.evidence?.matrix?.comparisons ?? [];
+  const gaps = handoff?.evidence?.gaps ?? canvas?.gaps ?? [];
+  const comparisons = handoff?.evidence?.matrix?.comparisons ?? canvas?.evidence_matrix?.comparisons ?? [];
   const reports = literature?.reports ?? [];
   const hypotheses: HypothesisItem[] = progress?.hypotheses ?? handoff?.hypotheses ?? [];
 
   const { dimensions, rows } = buildCoverageMatrix(entries, gaps, comparisons, reports);
-  const defaultRowId = rows[0]?.id ?? null;
-  const [selectedRowId, setSelectedRowId] = useState<string | null>(defaultRowId);
+  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
+
+  const liveStage = choreography?.working ? choreography.activeStageId : null;
+  const rowReveal = useProgressiveCount("hsw:synthesis:rows", rows.length, {
+    stepMs: 360,
+    reducedMotion,
+    live: Boolean(choreography?.working),
+  });
+  const displayedRows = rows.slice(0, rowReveal.visibleCount);
+  const latestMatrixRowRef = useRef<HTMLButtonElement | null>(null);
+
+  const changedSynthesisKeys = useChangedKeys(
+    useMemo(
+      () => [
+        { key: "verdict", sig: `${gaps.length}|${gaps[0]?.text ?? ""}|${comparisons[0]?.differences ?? ""}` },
+        { key: "matrix", sig: `${rows.length}|${dimensions.map((d) => d.key).join(",")}` },
+        ...hypotheses.map((h) => ({ key: `hyp:${h.id}`, sig: `${h.statement}|${h.refuted_if ?? ""}` })),
+      ],
+      [gaps, comparisons, rows.length, dimensions, hypotheses],
+    ),
+  );
+
+  useEffect(() => {
+    if (rowReveal.visibleCount <= 0) return;
+    if (!choreography?.working && !rowReveal.revealing) return;
+    latestMatrixRowRef.current?.scrollIntoView({
+      behavior: reducedMotion ? "auto" : "smooth",
+      block: "nearest",
+    });
+  }, [choreography?.working, rowReveal.visibleCount, rowReveal.revealing, reducedMotion]);
 
   if (!entries.length && !gaps.length) {
     return (
-      <Empty>
-        <EmptyTitle>No evidence to synthesize yet</EmptyTitle>
-        <EmptyDescription>Start a review in Literature to extract sources and identify gaps.</EmptyDescription>
-      </Empty>
+      <div className="@container flex w-full min-w-0 flex-col gap-5">
+        {choreography?.working ? (
+          <LiveWorkingCanvas
+            title="Synthesizing evidence & research gaps"
+            scene="synthesis_matrix"
+            choreography={choreography}
+            liveFeed={liveFeed}
+            reducedMotion={reducedMotion}
+            slots={[
+              {
+                id: "collect",
+                label: "Verified evidence",
+                hint: "Gathering verified literature & data findings",
+                stages: ["collect"],
+              },
+              {
+                id: "matrix",
+                label: "Coverage matrix",
+                hint: "Cross-comparing studies across shared dimensions",
+                stages: ["matrix"],
+              },
+              {
+                id: "gaps",
+                label: "Research gaps",
+                hint: "Naming what prior work leaves unanswered",
+                stages: ["gaps"],
+              },
+              {
+                id: "theory",
+                label: "Theory bridge",
+                hint: "Connecting verified gaps to testable claims",
+                stages: ["theory"],
+              },
+            ]}
+          />
+        ) : (
+          <Empty>
+            <EmptyTitle>No evidence to synthesize yet</EmptyTitle>
+            <EmptyDescription>Start a review in Literature to extract sources and identify gaps.</EmptyDescription>
+          </Empty>
+        )}
+      </div>
     );
   }
 
@@ -601,7 +689,6 @@ export function HswSynthesis({
   const primaryCmp = comparisons[0];
   const relLabel = primaryCmp?.relationship ? primaryCmp.relationship.replaceAll("_", " ") : null;
   const gapKindLabel = primaryGap?.kind ? `${primaryGap.kind} gap` : "Research gap";
-  const selectedRow = rows.find((r) => r.id === selectedRowId) ?? rows[0] ?? null;
 
   // Map each source row id to the hypothesis tags (H1, H2, ...) it grounds
   const supportedHypTagsByRow = new Map<string, string[]>();
@@ -621,21 +708,37 @@ export function HswSynthesis({
       hypotheses.map((_, idx) => `H${idx + 1}`),
     );
   }
-  const selectedSupportedHyps = selectedRow ? (supportedHypTagsByRow.get(selectedRow.id) ?? []) : [];
 
   return (
     <TooltipProvider delayDuration={180}>
       <article className="@container flex w-full min-w-0 flex-col gap-7">
+        {choreography?.working && (
+          <LiveResultTicker choreography={choreography} liveFeed={liveFeed} reducedMotion={reducedMotion} />
+        )}
         {/* ================================================================
             SECTION 1 · EXECUTIVE VERDICT ("Why prior work isn't enough")
            ================================================================ */}
         {(primaryGap || primaryCmp) && (
-          <section
+          <motion.section
+            initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: reducedMotion ? 0 : 0.3, ease: [0.16, 1, 0.3, 1] }}
             aria-label="Synthesis verdict"
-            className="flex flex-col gap-5 rounded-2xl border border-border/80 bg-card p-6 shadow-2xs"
+            className={cn(
+              "relative flex flex-col gap-5 overflow-hidden rounded-2xl border border-border/80 bg-card p-6 shadow-2xs transition-all",
+              (liveStage === "gaps" || liveStage === "theory" || changedSynthesisKeys.has("verdict")) &&
+                "border-sky-500/50 bg-sky-500/[0.04] ring-1 ring-sky-500/35",
+            )}
           >
+            {choreography?.working && (liveStage === "gaps" || liveStage === "theory") && (
+              <LiveScanBeam actor={choreography.actor} reducedMotion={reducedMotion} />
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
+                {choreography?.working &&
+                  (liveStage === "gaps" || liveStage === "theory" || changedSynthesisKeys.has("verdict")) && (
+                    <AgentSpotlightBadge actor={choreography.actor} code={choreography.actorCode} compact />
+                  )}
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/12 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-800 capitalize dark:text-amber-300">
                   <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
                   {gapKindLabel}
@@ -693,7 +796,7 @@ export function HswSynthesis({
                 )}
               </div>
             )}
-          </section>
+          </motion.section>
         )}
 
         {/* ================================================================
@@ -875,10 +978,24 @@ export function HswSynthesis({
                   </span>
                   Closes gap
                 </span>
+                <TourReplayPill
+                  revealing={rowReveal.revealing}
+                  total={rows.length}
+                  visibleCount={rowReveal.visibleCount}
+                  onReplay={rowReveal.replay}
+                  onSkip={rowReveal.skip}
+                  label="Replay audit"
+                />
               </div>
             </div>
 
-            <div className="overflow-x-auto rounded-2xl border border-border/80 bg-card shadow-2xs">
+            <div
+              className={cn(
+                "overflow-x-auto rounded-2xl border border-border/80 bg-card shadow-2xs transition-all",
+                (liveStage === "collect" || liveStage === "matrix" || changedSynthesisKeys.has("matrix")) &&
+                  "border-sky-500/50 ring-1 ring-sky-500/35",
+              )}
+            >
               <div className="min-w-[640px]">
                 {/* Header */}
                 <div
@@ -915,157 +1032,186 @@ export function HswSynthesis({
                   ))}
                 </div>
 
-                {/* Rows */}
+                {/* Rows (each row expands inline right beneath itself on click) */}
                 <div className="divide-y divide-border/60">
-                  {rows.map((row) => {
-                    const selected = selectedRow?.id === row.id;
+                  {displayedRows.map((row, rIdx) => {
+                    const expanded = expandedRowId === row.id;
                     const isTarget = row.kind === "target";
+                    const rowSupportedHyps = supportedHypTagsByRow.get(row.id) ?? [];
+                    const isRevealingTip = rowReveal.revealing && rIdx === displayedRows.length - 1;
+                    const isSpotlitRow =
+                      isRevealingTip || (changedSynthesisKeys.has("matrix") && rIdx === displayedRows.length - 1);
                     return (
-                      <button
-                        key={row.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => setSelectedRowId(row.id)}
-                        style={{
-                          gridTemplateColumns: `minmax(14.5rem, 1.55fr) repeat(${dimensions.length}, minmax(6.5rem, 1fr))`,
-                        }}
-                        className={cn(
-                          "grid w-full cursor-pointer items-center text-left transition-colors",
-                          isTarget
-                            ? "border-t border-border bg-muted/30 hover:bg-muted/50"
-                            : selected
-                              ? "bg-muted/45"
-                              : "bg-card hover:bg-muted/25",
-                          selected && isTarget && "bg-muted/55",
-                        )}
-                      >
-                        <div
+                      <div key={row.id} className={cn(isTarget && "border-t border-border")}>
+                        <motion.button
+                          ref={isSpotlitRow ? latestMatrixRowRef : undefined}
+                          type="button"
+                          initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: reducedMotion ? 0 : 0.25, ease: [0.16, 1, 0.3, 1] }}
+                          aria-expanded={expanded}
+                          onClick={() => setExpandedRowId((cur) => (cur === row.id ? null : row.id))}
+                          style={{
+                            gridTemplateColumns: `minmax(14.5rem, 1.55fr) repeat(${dimensions.length}, minmax(6.5rem, 1fr))`,
+                          }}
                           className={cn(
-                            "flex min-w-0 items-center justify-between gap-2 py-3.5 pr-3 pl-5",
-                            selected
-                              ? isTarget
-                                ? "border-l-2 border-l-teal-600 pl-[18px] dark:border-l-teal-400"
-                                : "border-l-2 border-l-foreground pl-[18px]"
-                              : isTarget
-                                ? "border-l-2 border-l-teal-600/45 pl-[18px] dark:border-l-teal-400/45"
-                                : "",
+                            "group relative grid w-full cursor-pointer items-center overflow-hidden text-left transition-colors",
+                            isTarget
+                              ? "bg-muted/30 hover:bg-muted/50"
+                              : expanded
+                                ? "bg-muted/40"
+                                : "bg-card hover:bg-muted/25",
+                            expanded && isTarget && "bg-muted/55",
+                            isSpotlitRow && "bg-sky-500/[0.06]",
                           )}
                         >
-                          <div className="min-w-0">
-                            <div className="truncate font-heading text-sm font-semibold text-foreground">
-                              {row.citation}
-                            </div>
-                            <p className="mt-0.5 truncate text-xs text-muted-foreground">{row.subtitle}</p>
-                          </div>
-                          <ChevronRight
-                            aria-hidden
+                          {isSpotlitRow && (Boolean(choreography?.working) || rowReveal.revealing) && (
+                            <LiveScanBeam actor={choreography?.actor ?? "agent"} reducedMotion={reducedMotion} />
+                          )}
+                          <div
                             className={cn(
-                              "size-3.5 shrink-0 transition-all",
-                              selected ? "translate-x-0 text-foreground opacity-100" : "-translate-x-1 opacity-0",
+                              "flex min-w-0 items-center justify-between gap-2 py-2.5 pr-3 pl-5",
+                              isSpotlitRow
+                                ? "border-l-2 border-l-sky-500 pl-[18px]"
+                                : expanded
+                                  ? isTarget
+                                    ? "border-l-2 border-l-teal-600 pl-[18px] dark:border-l-teal-400"
+                                    : "border-l-2 border-l-foreground pl-[18px]"
+                                  : isTarget
+                                    ? "border-l-2 border-l-teal-600/45 pl-[18px] dark:border-l-teal-400/45"
+                                    : "",
                             )}
-                          />
-                        </div>
-
-                        {row.cells.map((state, cIdx) => {
-                          const dim = dimensions[cIdx];
-                          return (
-                            <div
-                              key={dim?.key ?? cIdx}
-                              className={cn(
-                                "flex h-full items-center justify-center px-2 py-3.5",
-                                dim?.isGap && "bg-amber-500/[0.035]",
-                              )}
-                            >
-                              <CoverageGlyph state={state} dimLabel={dim?.label ?? "Dimension"} />
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate font-heading text-sm font-semibold text-foreground">
+                                  {row.citation}
+                                </span>
+                                {isSpotlitRow && (Boolean(choreography?.working) || rowReveal.revealing) && (
+                                  <AgentSpotlightBadge
+                                    actor={choreography?.actor ?? "agent"}
+                                    code={choreography?.actorCode ?? "HA"}
+                                    compact
+                                  />
+                                )}
+                              </div>
+                              <p className="mt-0.5 truncate text-xs text-muted-foreground">{row.subtitle}</p>
                             </div>
-                          );
-                        })}
-                      </button>
+                            <ChevronDown
+                              aria-hidden
+                              className={cn(
+                                "size-3.5 shrink-0 text-muted-foreground/55 transition-transform duration-150 group-hover:text-foreground",
+                                expanded && "rotate-180 text-foreground",
+                              )}
+                            />
+                          </div>
+
+                          {row.cells.map((state, cIdx) => {
+                            const dim = dimensions[cIdx];
+                            return (
+                              <div
+                                key={dim?.key ?? cIdx}
+                                className={cn(
+                                  "flex h-full items-center justify-center px-2 py-2.5",
+                                  dim?.isGap && "bg-amber-500/[0.035]",
+                                )}
+                              >
+                                <CoverageGlyph state={state} dimLabel={dim?.label ?? "Dimension"} />
+                              </div>
+                            );
+                          })}
+                        </motion.button>
+
+                        <AnimatePresence initial={false}>
+                          {expanded && (
+                            <motion.div
+                              key={`${row.id}-detail`}
+                              initial={reducedMotion ? false : { height: 0, opacity: 0 }}
+                              animate={{ height: "auto", opacity: 1 }}
+                              exit={reducedMotion ? undefined : { height: 0, opacity: 0 }}
+                              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                              className="overflow-hidden border-t border-border/60 bg-muted/20"
+                            >
+                              <div
+                                className={cn(
+                                  "flex flex-col gap-2.5 py-3.5 pr-5 pl-5",
+                                  isTarget
+                                    ? "border-l-2 border-l-teal-600/60 pl-[18px] dark:border-l-teal-400/60"
+                                    : "border-l-2 border-l-foreground/70 pl-[18px]",
+                                )}
+                              >
+                                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-foreground">
+                                      {row.kind === "literature" ? row.subtitle : row.citation}
+                                    </div>
+                                    {row.meta && (
+                                      <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                                        {row.meta}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {rowSupportedHyps.length > 0 && (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-teal-500/12 px-2 py-0.5 font-mono text-[10.5px] font-medium text-teal-800 whitespace-nowrap dark:text-teal-300">
+                                        Supports {rowSupportedHyps.join(", ")}
+                                      </span>
+                                    )}
+                                    <span className="rounded-full bg-background px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground ring-1 ring-border/80 whitespace-nowrap">
+                                      {row.tag}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <p className="text-[13px] text-foreground/90 leading-relaxed">{row.summary}</p>
+
+                                {row.subItems && row.subItems.length > 0 && (
+                                  <ul className="mt-0.5 grid gap-2 @xl:grid-cols-2">
+                                    {row.subItems.map((sub, i) => (
+                                      <li
+                                        key={`${sub.title}-${i}`}
+                                        className="rounded-lg border border-border/70 bg-card px-3 py-2 text-xs"
+                                      >
+                                        <div className="font-medium text-foreground">{sub.title}</div>
+                                        {sub.body !== sub.title && (
+                                          <p className="mt-0.5 text-xs text-muted-foreground leading-relaxed">
+                                            {sub.body}
+                                          </p>
+                                        )}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+
+                                {(row.method || row.limitation) && (
+                                  <div className="flex flex-col gap-1 border-t border-border/50 pt-2 text-xs text-muted-foreground leading-relaxed">
+                                    {row.method && (
+                                      <p>
+                                        <span className="font-medium text-foreground/85">
+                                          {row.kind === "target" ? "Next step:" : "Method:"}
+                                        </span>{" "}
+                                        {row.method}
+                                      </p>
+                                    )}
+                                    {row.limitation && (
+                                      <p>
+                                        <span className="font-medium text-foreground/85">
+                                          {row.kind === "target" ? "Scope limits:" : "Limitation:"}
+                                        </span>{" "}
+                                        {row.limitation}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
                     );
                   })}
                 </div>
               </div>
-
-              {/* Integrated Footer Inspector */}
-              {selectedRow && (
-                <div className="border-t border-border/80 bg-muted/20 px-5 py-4">
-                  <AnimatePresence mode="wait">
-                    <motion.div
-                      key={selectedRow.id}
-                      initial={{ opacity: 0, y: 3 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.14 }}
-                      className="flex flex-col gap-2.5"
-                    >
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <div className="min-w-0">
-                          <h3 className="font-heading text-[15px] font-semibold text-foreground">
-                            {selectedRow.citation}
-                            {selectedRow.kind === "literature" && (
-                              <span className="ml-2 font-sans text-xs font-normal text-muted-foreground">
-                                {selectedRow.subtitle}
-                              </span>
-                            )}
-                          </h3>
-                          {selectedRow.meta && (
-                            <div className="mt-0.5 font-mono text-xs text-muted-foreground">{selectedRow.meta}</div>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {selectedSupportedHyps.length > 0 && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-teal-500/12 px-2.5 py-0.5 font-mono text-[11px] font-medium text-teal-800 whitespace-nowrap dark:text-teal-300">
-                              Supports {selectedSupportedHyps.join(", ")}
-                            </span>
-                          )}
-                          <span className="rounded-full bg-background px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground ring-1 ring-border/80 whitespace-nowrap">
-                            {selectedRow.tag}
-                          </span>
-                        </div>
-                      </div>
-
-                      <p className="text-sm text-foreground/90 leading-relaxed">{selectedRow.summary}</p>
-
-                      {selectedRow.subItems && selectedRow.subItems.length > 0 && (
-                        <ul className="mt-1 grid gap-2 @xl:grid-cols-2">
-                          {selectedRow.subItems.map((sub, i) => (
-                            <li
-                              key={`${sub.title}-${i}`}
-                              className="rounded-lg border border-border/70 bg-card px-3.5 py-2.5 text-sm"
-                            >
-                              <div className="font-medium text-foreground">{sub.title}</div>
-                              {sub.body !== sub.title && (
-                                <p className="mt-0.5 text-[13px] text-muted-foreground leading-relaxed">{sub.body}</p>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-
-                      {(selectedRow.method || selectedRow.limitation) && (
-                        <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5 text-[13.5px] text-muted-foreground leading-relaxed">
-                          {selectedRow.method && (
-                            <p>
-                              <span className="font-medium text-foreground/85">
-                                {selectedRow.kind === "target" ? "Next step:" : "Method:"}
-                              </span>{" "}
-                              {selectedRow.method}
-                            </p>
-                          )}
-                          {selectedRow.limitation && (
-                            <p>
-                              <span className="font-medium text-foreground/85">
-                                {selectedRow.kind === "target" ? "Scope limits:" : "Limitation:"}
-                              </span>{" "}
-                              {selectedRow.limitation}
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </motion.div>
-                  </AnimatePresence>
-                </div>
-              )}
             </div>
           </section>
         )}

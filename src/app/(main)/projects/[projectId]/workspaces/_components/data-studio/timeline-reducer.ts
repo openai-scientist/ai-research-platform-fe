@@ -75,6 +75,7 @@ export interface ToolCardItem extends TimelineItemBase {
   title: string;
   subtitle: string;
   why?: string | null;
+  summary?: string | null;
   durationMs?: number;
   status: "running" | "ran" | "refused" | "withheld" | "failed";
   clickable: boolean;
@@ -161,6 +162,7 @@ export interface LiveThinkingStep {
   kind: "reasoning" | "plan" | "skill" | "tool" | "job" | "phase" | "artifact";
   label: string;
   detail?: string | null;
+  summary?: string | null;
   status: "running" | "done" | "error";
   durationMs?: number;
   at: string;
@@ -627,7 +629,46 @@ const PREVIEW_LABELS: Record<string, string> = {
   steps: "Steps",
   pending: "Pending steps",
   clean_versions: "Clean versions",
+  reason: "Reason",
+  summary: "Summary",
 };
+
+const HIDDEN_PREVIEW_KEYS = new Set(["from", "to", "direction", "open", "basis", "hash", "digest", "checksum", "id"]);
+
+function isHiddenPreviewKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  if (HIDDEN_PREVIEW_KEYS.has(lower)) return true;
+  return (
+    lower.endsWith("_id") ||
+    lower.endsWith("_ids") ||
+    lower.endsWith("_sha256") ||
+    lower.endsWith("_hash") ||
+    lower.endsWith("_digest")
+  );
+}
+
+function isOpaqueIdValue(value: string): boolean {
+  const trimmed = value.trim();
+  if (/^[a-f0-9]{16,}$/i.test(trimmed)) return true;
+  if (/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(?:@\d+)?$/i.test(trimmed)) return true;
+  if (/^[a-z_]+[-:][a-f0-9]{8,}(?:-[a-f0-9]{4,}){0,4}(?:@\d+)?$/i.test(trimmed)) return true;
+  return false;
+}
+
+/** Strips opaque backend object IDs / hashes like `(decision-b98dc8d4403d3ee4)` from user-facing copy. */
+export function stripInternalIdsFromCopy(text: string): string {
+  return text
+    .replace(
+      /\s*\(\s*(?:[a-z_]+[-:][a-f0-9]{8,}(?:-[a-f0-9]{4,}){0,4}(?:@\d+)?|[a-f0-9]{24,})(?:\s*,\s*(?:[a-z_]+[-:][a-f0-9]{8,}(?:-[a-f0-9]{4,}){0,4}(?:@\d+)?|[a-f0-9]{24,}))*\s*\)/gi,
+      "",
+    )
+    .replace(/\b[a-z_]+:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?:@\d+)?\b/gi, "")
+    .replace(/\b[a-z_]+-[a-f0-9]{10,}\b/gi, "")
+    .replace(/\b[a-f0-9]{32,}\b/gi, "")
+    .replace(/\s+([.,;:])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
 
 /** Normalises backend `approval.requested.preview` payloads (cleaning impact or phase transition). */
 export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
@@ -638,15 +679,20 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
   const toPhase = asString(obj.to) ?? undefined;
   const direction = obj.direction === "back" ? "back" : obj.direction === "forward" ? "forward" : undefined;
   const openExits = Array.isArray(obj.open)
-    ? obj.open.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    ? obj.open
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((item) => stripInternalIdsFromCopy(item))
+        .filter((item) => item.length > 0)
     : undefined;
 
   const metrics: ApprovalPreviewMetric[] = [];
   for (const [key, value] of Object.entries(obj)) {
-    if (key === "from" || key === "to" || key === "direction" || key === "open") continue;
+    if (isHiddenPreviewKey(key)) continue;
     const cell = readMetricCell(value);
     if (cell === null) continue;
-    const label = PREVIEW_LABELS[key] ?? key.replaceAll("_", " ");
+    if (typeof cell === "string" && isOpaqueIdValue(cell)) continue;
+    const rawLabel = PREVIEW_LABELS[key] ?? key.replaceAll("_", " ");
+    const label = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
     const formatted =
       key === "learns"
         ? Number(cell) > 0
@@ -654,7 +700,8 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
           : "No (row-local)"
         : typeof cell === "number"
           ? new Intl.NumberFormat("en-US").format(cell)
-          : cell;
+          : stripInternalIdsFromCopy(cell);
+    if (!formatted) continue;
     metrics.push({ label, value: formatted });
   }
 
@@ -1327,6 +1374,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           ...existing,
           status,
           subtitle,
+          summary: (summaryText || existing.summary) ?? null,
           durationMs: durationMs ?? existing.durationMs,
           artifactPhase,
           clickable: status === "ran" && artifactPhase !== undefined,
@@ -1344,6 +1392,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
             kind: "tool",
             label: updatedItem.title,
             detail: noSandbox ? "Sandbox unavailable — code did not run" : baseSub || null,
+            summary: summaryText || null,
             status: status === "refused" || status === "withheld" || status === "failed" ? "error" : "done",
             durationMs: durationMs ?? existing.durationMs,
             at: record.created_at,
@@ -1380,6 +1429,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         subtitle: noSandbox
           ? "Sandbox unavailable — code did not run"
           : duration || (status === "ran" ? "Completed" : status),
+        summary: summaryText || null,
         durationMs,
         status,
         clickable,
@@ -1395,6 +1445,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           kind: "tool",
           label: item.title,
           detail: noSandbox ? "Sandbox unavailable — code did not run" : desc.subtitle || null,
+          summary: summaryText || null,
           status: status === "refused" || status === "withheld" || status === "failed" ? "error" : "done",
           durationMs,
           at: record.created_at,
