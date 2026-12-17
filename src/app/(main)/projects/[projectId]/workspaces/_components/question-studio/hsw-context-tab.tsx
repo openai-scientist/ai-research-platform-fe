@@ -36,6 +36,7 @@ import {
   type LiveAgentChoreography,
   useChangedKeys,
 } from "../data-studio/sheet/live-agent-choreography";
+import { summarizeQuestionRefs } from "../data-studio/timeline-reducer";
 import { workspaceUrl } from "../workspace-links";
 import { IntakeDialog, ProposeQuestionDialog } from "./hsw-dialogs";
 import {
@@ -1067,10 +1068,10 @@ export function HswContextTab({
                       stages: ["threats"],
                     },
                     {
-                      id: "primary",
-                      label: "Primary selection",
-                      hint: "Compare options and lock the working question",
-                      stages: ["choose"],
+                      id: "grounds",
+                      label: "Grounds & refs",
+                      hint: "Attach data leads, analyses, or papers; primary is chosen after synthesis",
+                      stages: ["grounds", "draft"],
                     },
                   ]}
                 />
@@ -1088,8 +1089,9 @@ export function HswContextTab({
                 <ol className="divide-y divide-border/60 border-y border-border/60">
                   {visibleQuestions.map((q, idx) => {
                     const isPrimary = Boolean(q.chosen || q.chosen_by);
-                    const ceiling = CLAIM_CEILING_BY_FAMILY[q.family] ?? "Exploratory";
+                    const ceiling = q.ceiling ?? CLAIM_CEILING_BY_FAMILY[q.family] ?? "Exploratory";
                     const targetEntries = Object.entries(q.targets ?? {}).filter(([, cols]) => cols.length > 0);
+                    const refLabels = summarizeQuestionRefs(q.refs);
                     const threats = q.threats ?? [];
                     const rivals = q.rivals ?? [];
                     const isFresh = changedQuestionKeys.has(q.id);
@@ -1156,6 +1158,19 @@ export function HswContextTab({
                                 ))}
                               </div>
                             )}
+                            {refLabels.length > 0 && (
+                              <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+                                <span className="text-muted-foreground">Grounded in:</span>
+                                {refLabels.map((label) => (
+                                  <span
+                                    key={label}
+                                    className="rounded-md border border-border/75 bg-muted/45 px-1.5 py-0.5 text-foreground/80"
+                                  >
+                                    {label}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </div>
 
                           <div className="shrink-0">
@@ -1176,7 +1191,7 @@ export function HswContextTab({
                                 {choosingId === q.id ? "Choosing…" : "Choose primary"}
                               </Button>
                             ) : (
-                              <span className="font-mono text-[11px] text-muted-foreground">Candidate</span>
+                              <span className="font-mono text-[11px] text-muted-foreground">Open</span>
                             )}
                           </div>
                         </div>

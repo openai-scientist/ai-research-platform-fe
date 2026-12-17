@@ -25,10 +25,14 @@ const HSW_PHASE_PIPELINES: Record<QuestionPhaseKey, readonly StageBlueprint[]> =
     { id: "ethics", label: "Ethics & privacy", match: /ethic|privacy|warning|consent|bias|fair|sensitive/i },
   ],
   question: [
-    { id: "draft", label: "Draft questions", match: /draft|propos|question|candidat|formulat/i },
-    { id: "threats", label: "Map threats", match: /threat|rival|confound|leak|ceiling|claim/i },
-    { id: "compare", label: "Compare options", match: /compar|evaluat|rank|score|fit/i },
-    { id: "choose", label: "Select primary", match: /choos|select|primary|lock|confirm/i },
+    {
+      id: "leads",
+      label: "Read data leads",
+      match: /read_input|data_handoff|lead|analyse_data|exploration|pattern|finding|column/i,
+    },
+    { id: "draft", label: "Open directions", match: /draft|propos|question|candidat|formulat|withdraw|take\s*back/i },
+    { id: "grounds", label: "Ground with refs", match: /ref|ground|source|document|evidence|replaces|revise/i },
+    { id: "threats", label: "Map threats", match: /threat|rival|confound|leak|ceiling|claim|done_when/i },
   ],
   literature: [
     { id: "protocol", label: "Set protocol", match: /protocol|criteri|query|plan|review/i },
@@ -37,10 +41,14 @@ const HSW_PHASE_PIPELINES: Record<QuestionPhaseKey, readonly StageBlueprint[]> =
     { id: "verify", label: "Verify quotes", match: /verif|quote|extract|evidence|card/i },
   ],
   synthesis: [
-    { id: "collect", label: "Gather evidence", match: /evidence|source|entry|study|data/i },
-    { id: "matrix", label: "Build matrix", match: /matrix|coverage|dimension|cross|compar/i },
-    { id: "gaps", label: "Identify gaps", match: /gap|missing|open|unexplored|tension|contradict/i },
-    { id: "theory", label: "Link theory", match: /theor|concept|mechanism|synthes|link/i },
+    { id: "collect", label: "Gather evidence", match: /evidence|source|entry|study|data|matrix|compar/i },
+    { id: "gaps", label: "Identify gaps", match: /gap|missing|open|unexplored|tension|contradict|theor|mechanism/i },
+    {
+      id: "challenge",
+      label: "Challenge questions",
+      match: /challenge|score|review|withdraw|take\s*back|revis|propos/i,
+    },
+    { id: "choose", label: "Choose primary", match: /choos|select|primary|main\s*question|lock|confirm/i },
   ],
   hypothesis: [
     { id: "claim", label: "Draft claims", match: /hypothes|claim|statement|propos|write/i },
@@ -70,6 +78,7 @@ const OBJECT_LABELS: Record<string, string> = {
   gap: "research gap",
   card: "verified source card",
   critique: "independent critique",
+  challenge: "independent challenge",
   decision: "recorded decision",
   handoff: "handoff package",
   data_handoff: "pinned Data Card",

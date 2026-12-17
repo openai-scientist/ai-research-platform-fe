@@ -26,7 +26,7 @@ import {
   type LiveAgentChoreography,
   useChangedKeys,
 } from "../data-studio/sheet/live-agent-choreography";
-import { stripInternalIdsFromCopy } from "../data-studio/timeline-reducer";
+import { stripInternalIdsFromCopy, summarizeQuestionRefs } from "../data-studio/timeline-reducer";
 import {
   type HswLiveFeedData,
   LiveResultTicker,
@@ -840,6 +840,7 @@ export function HswHandoffTab({
   const verifiedEntriesCount = entries.filter((e) => e.verification === "verified" && !e.stale).length;
   const ethicsItems = handoff?.ethics?.items ?? canvas?.ethics?.items ?? [];
   const ethicsReviewedCount = ethicsItems.filter((i) => i.answered || Boolean(i.answer) || Boolean(i.choice)).length;
+  const otherConsideredQuestions = (handoff?.considered ?? []).filter((item) => item.kind === "question" && !item.kept);
   const openPhases = phaseList
     .map((p) => ({ phase: p, open: p.exit.filter((e) => !e.met) }))
     .filter((item) => item.open.length > 0);
@@ -886,6 +887,11 @@ export function HswHandoffTab({
               >
                 {handed ? "Handed to Design" : "Draft package"}
               </span>
+              {handoff?.schema_version && (
+                <span className="rounded-full border border-border/80 bg-muted/40 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                  v{handoff.schema_version}
+                </span>
+              )}
             </div>
             <Button variant="outline" size="sm" onClick={() => onNavigate("critique")} className="whitespace-nowrap">
               Open critique
@@ -989,6 +995,54 @@ export function HswHandoffTab({
               </p>
             )}
           </section>
+
+          {/* 2A-2. Other directions considered (Handoff schema 1.1.0: considered[] with refs & why_not) */}
+          {otherConsideredQuestions.length > 0 && (
+            <section aria-label="Other directions considered" className="flex flex-col gap-2.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="font-heading text-sm font-semibold text-foreground">Other directions considered</h3>
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {otherConsideredQuestions.length}
+                </span>
+              </div>
+
+              <ul className="divide-y divide-border/60 rounded-xl border border-border/80 bg-card">
+                {otherConsideredQuestions.map((item) => {
+                  const refLabels = summarizeQuestionRefs(item.refs);
+                  const cleanWhyNot = item.why_not ? sanitizeReviewCopy(item.why_not) : "";
+                  return (
+                    <li key={item.id} className="flex flex-col gap-1.5 px-4 py-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] text-muted-foreground">Not chosen / withdrawn</span>
+                        {item.family && (
+                          <span className="font-mono text-[11px] text-muted-foreground capitalize">{item.family}</span>
+                        )}
+                      </div>
+                      <p className="text-[13px] font-medium text-foreground/95 leading-snug">{item.text}</p>
+                      {cleanWhyNot && (
+                        <p className="text-xs text-muted-foreground leading-relaxed">
+                          <span className="font-medium text-foreground/75">Why not chosen:</span> {cleanWhyNot}
+                        </p>
+                      )}
+                      {refLabels.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10.5px]">
+                          <span className="text-muted-foreground">Grounded in:</span>
+                          {refLabels.map((label) => (
+                            <span
+                              key={label}
+                              className="rounded border border-border/75 bg-muted/45 px-1.5 py-px text-foreground/80"
+                            >
+                              {label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
 
           {/* 2B. Limitations carried forward (clean editorial list with restrained inline highlights) */}
           {carriedLimits.length > 0 && (

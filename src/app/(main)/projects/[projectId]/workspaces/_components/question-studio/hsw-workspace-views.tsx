@@ -54,6 +54,7 @@ import {
 import { ApiError } from "@/types/api";
 
 import { SettingsGroup, SettingsHeading, SettingsRow } from "../../../_components/settings-panel";
+import { stripInternalIdsFromCopy, summarizeQuestionRefs } from "../data-studio/timeline-reducer";
 import { decideHandoff, resetHandoffDecision, useHandoffApprovals } from "../data-studio/workspace-adapter";
 import { StudioAside, useStudioPanel } from "../studio-layout";
 import type { StudioStep } from "../studio-steps";
@@ -966,6 +967,7 @@ export function HswHandoffDetailAside({
 
   const rolesEntries = Object.entries(pinnedData?.roles ?? {});
   const visibleLimitations = showAllLimitations ? carriedLimits : carriedLimits.slice(0, 4);
+  const otherConsideredQuestions = (handoff?.considered ?? []).filter((item) => item.kind === "question" && !item.kept);
 
   return (
     <StudioAside>
@@ -989,6 +991,11 @@ export function HswHandoffDetailAside({
                 >
                   {selectedEntry.published ? "Published" : "Draft brief"}
                 </Badge>
+                {handoff?.schema_version && (
+                  <span className="rounded-md border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                    v{handoff.schema_version}
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-foreground/85">
                   <ShieldCheck className="size-3" aria-hidden />
                   {pinnedData?.readiness ?? "Exploratory"}
@@ -1172,6 +1179,58 @@ export function HswHandoffDetailAside({
                 </li>
               ))}
             </ol>
+          </section>
+        )}
+
+        {/* 4B. Other Directions Considered (Handoff schema 1.1.0) */}
+        {otherConsideredQuestions.length > 0 && (
+          <section
+            aria-label="Other directions considered"
+            className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
+                Other directions considered
+              </span>
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                {otherConsideredQuestions.length}
+              </span>
+            </div>
+            <ul className="divide-y divide-border/60">
+              {otherConsideredQuestions.map((item) => {
+                const refLabels = summarizeQuestionRefs(item.refs);
+                const cleanWhyNot = item.why_not ? stripInternalIdsFromCopy(item.why_not) : "";
+                return (
+                  <li key={item.id} className="flex flex-col gap-1 py-2.5 first:pt-0.5 last:pb-0">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="font-medium text-foreground/90 leading-snug">{item.text}</p>
+                      {item.family && (
+                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground capitalize">
+                          {item.family}
+                        </span>
+                      )}
+                    </div>
+                    {cleanWhyNot && (
+                      <p className="text-[11px] text-muted-foreground leading-relaxed">
+                        <span className="font-medium text-foreground/75">Why not chosen:</span> {cleanWhyNot}
+                      </p>
+                    )}
+                    {refLabels.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5 font-mono text-[10px]">
+                        {refLabels.map((label) => (
+                          <span
+                            key={label}
+                            className="rounded border border-border/70 bg-muted/40 px-1.5 py-px text-muted-foreground"
+                          >
+                            {label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           </section>
         )}
 

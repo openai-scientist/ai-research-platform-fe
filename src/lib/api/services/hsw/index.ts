@@ -72,6 +72,9 @@ export interface ResearchQuestionItem {
   population?: string;
   targets?: Record<string, string[]>;
   done_when?: string;
+  refs?: string[];
+  ceiling?: string;
+  ceiling_reasons?: string[];
   chosen?: boolean;
   chosen_by?: string | null;
   chosen_reason?: string;
@@ -230,9 +233,30 @@ export interface WorkspaceRunRecord {
   seq?: { from: number; to: number | null };
 }
 
+export interface QuestionConsideredItem {
+  id: string;
+  kind: "question" | "hypothesis" | string;
+  text: string;
+  kept: boolean;
+  family?: string | null;
+  form?: string | null;
+  refs?: string[];
+  why_not?: string;
+}
+
+export interface QuestionRequestBackItem {
+  asked: string;
+  reason: string;
+  by?: string;
+}
+
 export interface QuestionHandoffResponse {
+  schema_version?: string;
+  outcome?: "handed" | "stopped" | string;
   question?: ResearchQuestionItem | null;
   hypotheses?: HypothesisItem[];
+  considered?: QuestionConsideredItem[];
+  requests_back?: QuestionRequestBackItem[];
   limitations?: Array<string | Record<string, unknown>>;
   readiness?: string | Record<string, unknown>;
   ready_for_design?: boolean;

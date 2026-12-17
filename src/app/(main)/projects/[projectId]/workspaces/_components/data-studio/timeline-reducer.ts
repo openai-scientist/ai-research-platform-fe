@@ -36,12 +36,56 @@ export interface ApprovalPreviewMetric {
   value: string;
 }
 
+export interface QuestionChoiceChallengeScore {
+  data: number;
+  literature: number;
+  testable: number;
+  purpose: number;
+  novelty: number;
+  why: string;
+}
+
+export interface QuestionChoiceChallengePoint {
+  text: string;
+  change?: string;
+}
+
+export interface QuestionChoiceChallenge {
+  score: QuestionChoiceChallengeScore | null;
+  points: QuestionChoiceChallengePoint[];
+}
+
+export interface QuestionChoiceAlternative {
+  id: string;
+  text: string;
+  refs: string[];
+  papersCount: number;
+  whyNot: string;
+  challenge: QuestionChoiceChallenge | null;
+}
+
+export interface QuestionChoicePreview {
+  proposed: {
+    id: string;
+    text: string;
+    family?: string;
+    ceiling?: string;
+    refs: string[];
+    papersCount: number;
+    challenge: QuestionChoiceChallenge | null;
+  };
+  alternatives: QuestionChoiceAlternative[];
+  untakenPapersCount: number;
+  reason?: string;
+}
+
 export interface ApprovalPreviewInfo {
   metrics: ApprovalPreviewMetric[];
   fromPhase?: string;
   toPhase?: string;
   direction?: "forward" | "back";
   openExits?: string[];
+  questionChoice?: QuestionChoicePreview;
 }
 
 export interface TimelineItemBase {
@@ -670,7 +714,180 @@ export function stripInternalIdsFromCopy(text: string): string {
     .trim();
 }
 
-/** Normalises backend `approval.requested.preview` payloads (cleaning impact or phase transition). */
+/** Groups opaque backend refs (`sourcecard-...`, `pattern-...`, `column:x`) into clean human labels. */
+export function summarizeQuestionRefs(refs: readonly string[] | null | undefined): string[] {
+  if (!refs || refs.length === 0) return [];
+  const direct: string[] = [];
+  const counts = new Map<string, { singular: string; plural: string; count: number }>();
+
+  const bump = (key: string, singular: string, plural: string) => {
+    const existing = counts.get(key);
+    if (existing) existing.count += 1;
+    else counts.set(key, { singular, plural, count: 1 });
+  };
+
+  for (const raw of refs) {
+    const item = raw.trim();
+    if (!item) continue;
+    const lower = item.toLowerCase();
+
+    if (lower.startsWith("column:")) {
+      const col = item.slice("column:".length).trim();
+      if (col) direct.push(`column: ${col}`);
+      continue;
+    }
+    if (lower.startsWith("doc:") || lower.startsWith("document:")) {
+      const name = item.slice(item.indexOf(":") + 1).trim();
+      if (name && !isOpaqueIdValue(name)) direct.push(`doc: ${name}`);
+      else bump("doc", "Project document", "Project documents");
+      continue;
+    }
+    if (lower.startsWith("sourcecard") || lower.startsWith("card-") || lower.startsWith("card:")) {
+      bump("paper", "Study card", "Study cards");
+      continue;
+    }
+    if (lower.startsWith("evidencefinding") || lower.startsWith("ef-") || lower.startsWith("litfinding")) {
+      bump("lit_finding", "Literature finding", "Literature findings");
+      continue;
+    }
+    if (lower.startsWith("pattern")) {
+      bump("pattern", "Data pattern", "Data patterns");
+      continue;
+    }
+    if (lower.startsWith("finding")) {
+      bump("finding", "Data finding", "Data findings");
+      continue;
+    }
+    if (
+      lower.startsWith("run-") ||
+      lower.startsWith("run:") ||
+      lower.startsWith("analysis") ||
+      lower.startsWith("pilot")
+    ) {
+      bump("analysis", "Exploration analysis", "Exploration analyses");
+      continue;
+    }
+    if (lower.startsWith("input:") || lower.startsWith("handoff") || lower.startsWith("data_handoff")) {
+      bump("handoff", "Data handoff", "Data handoffs");
+      continue;
+    }
+    if (
+      lower.startsWith("lead") ||
+      lower.startsWith("subgroup") ||
+      lower.startsWith("rule") ||
+      lower.startsWith("candidate")
+    ) {
+      bump("lead", "Data lead", "Data leads");
+      continue;
+    }
+    if (lower.startsWith("gap-") || lower.startsWith("gap:")) {
+      bump("gap", "Research gap", "Research gaps");
+      continue;
+    }
+    if (isOpaqueIdValue(item)) {
+      bump("record", "Workspace record", "Workspace records");
+      continue;
+    }
+    direct.push(item);
+  }
+
+  const summarized: string[] = [];
+  for (const entry of counts.values()) {
+    summarized.push(entry.count === 1 ? entry.singular : `${entry.count} ${entry.plural.toLowerCase()}`);
+  }
+  return Array.from(new Set([...direct, ...summarized]));
+}
+
+function readStringArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
+function parseQuestionChoiceChallenge(raw: unknown): QuestionChoiceChallenge | null {
+  const obj = asRecord(raw);
+  if (!obj) return null;
+
+  const scoreObj = asRecord(obj.score);
+  let score: QuestionChoiceChallengeScore | null = null;
+  if (scoreObj) {
+    const data = typeof scoreObj.data === "number" ? scoreObj.data : null;
+    const literature = typeof scoreObj.literature === "number" ? scoreObj.literature : null;
+    const testable = typeof scoreObj.testable === "number" ? scoreObj.testable : null;
+    const purpose = typeof scoreObj.purpose === "number" ? scoreObj.purpose : null;
+    const novelty = typeof scoreObj.novelty === "number" ? scoreObj.novelty : null;
+    if (data !== null && literature !== null && testable !== null && purpose !== null && novelty !== null) {
+      score = {
+        data,
+        literature,
+        testable,
+        purpose,
+        novelty,
+        why: stripInternalIdsFromCopy(asString(scoreObj.why) ?? ""),
+      };
+    }
+  }
+
+  const points: QuestionChoiceChallengePoint[] = [];
+  if (Array.isArray(obj.points)) {
+    for (const entry of obj.points) {
+      const pointObj = asRecord(entry);
+      if (!pointObj) continue;
+      const text = stripInternalIdsFromCopy(asString(pointObj.text) ?? "");
+      if (!text) continue;
+      const change = stripInternalIdsFromCopy(asString(pointObj.change) ?? "");
+      points.push(change ? { text, change } : { text });
+    }
+  }
+
+  if (!score && points.length === 0) return null;
+  return { score, points };
+}
+
+function parseQuestionChoicePreview(obj: Record<string, unknown>): QuestionChoicePreview | null {
+  const proposedObj = asRecord(obj.proposed);
+  if (!proposedObj) return null;
+  const proposedText = stripInternalIdsFromCopy(asString(proposedObj.text) ?? "");
+  if (!proposedText) return null;
+  if (!Array.isArray(obj.alternatives)) return null;
+
+  const alternatives: QuestionChoiceAlternative[] = [];
+  for (const entry of obj.alternatives) {
+    const alt = asRecord(entry);
+    if (!alt) continue;
+    const text = stripInternalIdsFromCopy(asString(alt.text) ?? "");
+    if (!text) continue;
+    alternatives.push({
+      id: asString(alt.id) ?? text,
+      text,
+      refs: readStringArray(alt.refs),
+      papersCount: Array.isArray(alt.papers) ? alt.papers.length : 0,
+      whyNot: stripInternalIdsFromCopy(asString(alt.why_not) ?? ""),
+      challenge: parseQuestionChoiceChallenge(alt.challenge),
+    });
+  }
+
+  const untakenPapersCount = Array.isArray(obj.papers_no_question_takes_in)
+    ? obj.papers_no_question_takes_in.length
+    : 0;
+  const reason = stripInternalIdsFromCopy(asString(obj.reason) ?? "") || undefined;
+
+  return {
+    proposed: {
+      id: asString(proposedObj.id) ?? proposedText,
+      text: proposedText,
+      family: asString(proposedObj.family) ?? undefined,
+      ceiling: asString(proposedObj.ceiling) ?? undefined,
+      refs: readStringArray(proposedObj.refs),
+      papersCount: Array.isArray(proposedObj.papers) ? proposedObj.papers.length : 0,
+      challenge: parseQuestionChoiceChallenge(proposedObj.challenge),
+    },
+    alternatives,
+    untakenPapersCount,
+    reason,
+  };
+}
+
+/** Normalises backend `approval.requested.preview` payloads (cleaning impact, phase transition, or question choice). */
 export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
   const obj = asRecord(raw);
   if (!obj) return null;
@@ -684,10 +901,12 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
         .map((item) => stripInternalIdsFromCopy(item))
         .filter((item) => item.length > 0)
     : undefined;
+  const questionChoice = parseQuestionChoicePreview(obj) ?? undefined;
 
   const metrics: ApprovalPreviewMetric[] = [];
   for (const [key, value] of Object.entries(obj)) {
     if (isHiddenPreviewKey(key)) continue;
+    if (questionChoice && key === "reason") continue;
     const cell = readMetricCell(value);
     if (cell === null) continue;
     if (typeof cell === "string" && isOpaqueIdValue(cell)) continue;
@@ -705,11 +924,11 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
     metrics.push({ label, value: formatted });
   }
 
-  if (metrics.length === 0 && !fromPhase && !toPhase && (!openExits || openExits.length === 0)) {
+  if (metrics.length === 0 && !fromPhase && !toPhase && (!openExits || openExits.length === 0) && !questionChoice) {
     return null;
   }
 
-  return { metrics, fromPhase, toPhase, direction, openExits };
+  return { metrics, fromPhase, toPhase, direction, openExits, questionChoice };
 }
 
 function isAskResearcherRequest(payload: Record<string, unknown>): boolean {

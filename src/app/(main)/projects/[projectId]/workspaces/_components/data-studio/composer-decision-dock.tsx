@@ -17,7 +17,14 @@ import {
   SheetGateBody,
 } from "./sheet/sheet-decision-panel";
 import { dedupeDecisionContext, type SheetHoverPreview } from "./sheet/sheet-model";
-import { type ApprovalRequestItem, type AskQuestionItem, stripInternalIdsFromCopy } from "./timeline-reducer";
+import {
+  type ApprovalRequestItem,
+  type AskQuestionItem,
+  type QuestionChoiceChallenge,
+  type QuestionChoicePreview,
+  stripInternalIdsFromCopy,
+  summarizeQuestionRefs,
+} from "./timeline-reducer";
 
 const ComposerDockContext = createContext(false);
 
@@ -32,6 +39,157 @@ function actorDisplayName(actor: AskQuestionItem["actor"] | ApprovalRequestItem[
   if (actor === "steward") return "Steward";
   if (actor === "critic") return "Skeptic";
   return agentLabel;
+}
+
+function formatChallengeScoreBadges(challenge: QuestionChoiceChallenge | null): string[] {
+  const s = challenge?.score;
+  if (!s) return [];
+  return [
+    `Data ${s.data}/10`,
+    `Lit ${s.literature}/10`,
+    `Test ${s.testable}/10`,
+    `Purpose ${s.purpose}/10`,
+    `Novelty ${s.novelty}/10`,
+  ];
+}
+
+function QuestionChoicePreviewBlock({ choice }: { choice: QuestionChoicePreview }) {
+  const proposedRefs = summarizeQuestionRefs(choice.proposed.refs);
+  const proposedScores = formatChallengeScoreBadges(choice.proposed.challenge);
+  const proposedPoints = choice.proposed.challenge?.points ?? [];
+
+  return (
+    <div className="flex flex-col gap-2.5 text-xs">
+      <div className="flex flex-col gap-1.5 rounded-lg border border-border/80 bg-background/80 p-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <span className="font-mono text-[10px] font-semibold text-foreground/80 uppercase tracking-wider">
+            Proposed primary question
+          </span>
+          <div className="flex flex-wrap items-center gap-1 font-mono text-[10px] text-muted-foreground">
+            {choice.proposed.family && <span className="capitalize">{choice.proposed.family}</span>}
+            {choice.proposed.ceiling && (
+              <>
+                <span aria-hidden>·</span>
+                <span className="capitalize">{choice.proposed.ceiling}</span>
+              </>
+            )}
+            {choice.proposed.papersCount > 0 && (
+              <>
+                <span aria-hidden>·</span>
+                <span>
+                  {choice.proposed.papersCount} {choice.proposed.papersCount === 1 ? "study" : "studies"}
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <p className="font-medium text-foreground leading-snug">{choice.proposed.text}</p>
+
+        {proposedRefs.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+            <span className="font-mono text-[10px] text-muted-foreground">Grounded in:</span>
+            {proposedRefs.map((ref) => (
+              <span
+                key={ref}
+                className="rounded border border-border/70 bg-muted/40 px-1.5 py-px font-mono text-[10px] text-muted-foreground"
+              >
+                {ref}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {proposedScores.length > 0 && (
+          <div className="flex flex-col gap-1 border-border/60 border-t pt-1.5">
+            <div className="flex flex-wrap gap-1">
+              {proposedScores.map((badge) => (
+                <span
+                  key={badge}
+                  className="rounded bg-secondary/80 px-1.5 py-px font-mono text-[10px] text-foreground/85 tabular-nums"
+                >
+                  {badge}
+                </span>
+              ))}
+            </div>
+            {choice.proposed.challenge?.score?.why && (
+              <p className="text-[11px] text-muted-foreground leading-relaxed">{choice.proposed.challenge.score.why}</p>
+            )}
+          </div>
+        )}
+
+        {proposedPoints.length > 0 && (
+          <ul className="flex flex-col gap-1 border-border/60 border-t pt-1.5 text-[11px] text-muted-foreground">
+            {proposedPoints.slice(0, 3).map((pt) => (
+              <li key={pt.text} className="leading-snug">
+                <span className="font-medium text-foreground/80">Challenge note:</span> {pt.text}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {choice.alternatives.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+              Other open questions ({choice.alternatives.length})
+            </span>
+          </div>
+          <ul className="divide-y divide-border/60 rounded-lg border border-border/70 bg-muted/20">
+            {choice.alternatives.map((alt) => {
+              const altRefs = summarizeQuestionRefs(alt.refs);
+              const altScores = formatChallengeScoreBadges(alt.challenge);
+              return (
+                <li key={alt.id} className="flex flex-col gap-1 px-2.5 py-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+                    <p className="font-medium text-foreground/90 leading-snug">{alt.text}</p>
+                    {alt.papersCount > 0 && (
+                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+                        {alt.papersCount} {alt.papersCount === 1 ? "study" : "studies"}
+                      </span>
+                    )}
+                  </div>
+                  {alt.whyNot && (
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      <span className="font-medium text-foreground/75">Why not main:</span> {alt.whyNot}
+                    </p>
+                  )}
+                  {(altRefs.length > 0 || altScores.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      {altRefs.map((ref) => (
+                        <span
+                          key={ref}
+                          className="rounded border border-border/60 bg-background/80 px-1.5 py-px font-mono text-[10px] text-muted-foreground"
+                        >
+                          {ref}
+                        </span>
+                      ))}
+                      {altScores.map((badge) => (
+                        <span
+                          key={badge}
+                          className="rounded bg-secondary/70 px-1.5 py-px font-mono text-[10px] text-muted-foreground tabular-nums"
+                        >
+                          {badge}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {choice.untakenPapersCount > 0 && (
+        <p className="font-mono text-[10.5px] text-muted-foreground">
+          {choice.untakenPapersCount} kept {choice.untakenPapersCount === 1 ? "study is" : "studies are"} not yet
+          covered by any open question.
+        </p>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -193,15 +351,17 @@ export function ComposerDecisionDock({
       ];
 
       const hasPhasePreview = Boolean(openApproval.preview?.fromPhase && openApproval.preview?.toPhase);
+      const questionChoice = openApproval.preview?.questionChoice;
       const hasBudgetInfo = isBudget && (openApproval.doneList.length > 0 || openApproval.nextTitle);
-      const hasExtra = openApproval.needsPrediction || rejecting || hasPhasePreview || hasBudgetInfo;
+      const hasExtra =
+        openApproval.needsPrediction || rejecting || hasPhasePreview || Boolean(questionChoice) || hasBudgetInfo;
 
       return {
         id: openApproval.callId,
         kicker: `${actorDisplayName(openApproval.actor, agentLabel)} asks you`,
         counter: isBudget ? "Budget pause" : "Approval needed",
         question,
-        context: dedupeDecisionContext(question, cleanWhy),
+        context: dedupeDecisionContext(question, cleanWhy ?? questionChoice?.reason ?? null),
         metrics: openApproval.preview?.metrics ?? [],
         options: opts,
         submitting,
@@ -218,6 +378,7 @@ export function ComposerDecisionDock({
                 </Badge>
               </div>
             )}
+            {questionChoice && <QuestionChoicePreviewBlock choice={questionChoice} />}
             {hasBudgetInfo && (
               <div className="flex flex-col gap-0.5 rounded-lg bg-muted/40 p-2 text-xs">
                 {openApproval.doneList.length > 0 && (
