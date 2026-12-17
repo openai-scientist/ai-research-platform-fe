@@ -1101,8 +1101,7 @@ export function DataStudio({
         })}
         header={
           <RunBar
-            view={view}
-            onViewChange={setView}
+            variant="dsw"
             runLabel={runLabel}
             title={runTitle}
             status={runStatus[status.kind]}

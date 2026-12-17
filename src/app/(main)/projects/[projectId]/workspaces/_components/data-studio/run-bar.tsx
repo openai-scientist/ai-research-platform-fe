@@ -10,7 +10,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { AgentMode } from "@/lib/api/services/dsw";
 
 import { StatusPill } from "../../../_components/run-studio/run-bits";
-import type { View } from "./run-editor";
 import type { RunDisplay } from "./workspace-model";
 
 const HSW_REVIEW_MODE_OPTIONS: readonly { value: AgentMode; label: string }[] = [
@@ -39,8 +38,7 @@ const DSW_MODE_OPTIONS: readonly { value: AgentMode; label: string; description:
 
 /** The bar over a run: back to workspaces gallery, title, status pill, and Review mode. */
 export function RunBar({
-  view,
-  onViewChange,
+  variant = "hsw",
   runLabel,
   title,
   status,
@@ -50,8 +48,7 @@ export function RunBar({
   onAgentModeChange,
   canWrite = false,
 }: {
-  view?: View;
-  onViewChange?: (view: View) => void;
+  variant?: "dsw" | "hsw";
   runLabel: string;
   title: string;
   status: RunDisplay;
@@ -62,7 +59,7 @@ export function RunBar({
   onAgentModeChange?: (mode: AgentMode) => void;
   canWrite?: boolean;
 }) {
-  const isDsw = view !== undefined;
+  const isDsw = variant === "dsw";
   const activeDswMode = agentMode
     ? (DSW_MODE_OPTIONS.find((opt) => opt.value === agentMode) ?? DSW_MODE_OPTIONS[0])
     : null;
@@ -87,25 +84,6 @@ export function RunBar({
         {runLabel} · {title}
       </h1>
 
-      {view && onViewChange && (
-        <Select
-          value={view}
-          onValueChange={(value) => {
-            if (value === "grid" || value === "report" || value === "card") onViewChange(value);
-          }}
-        >
-          <SelectTrigger size="sm" aria-label="Workspace view" className="h-7 w-auto text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent align="end">
-            <SelectGroup>
-              <SelectItem value="grid">Workflow</SelectItem>
-              <SelectItem value="report">Report</SelectItem>
-              <SelectItem value="card">Data Card</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      )}
       <div className="flex flex-wrap items-center gap-2">
         <StatusPill status={status} className="shrink-0" />
 
