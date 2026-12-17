@@ -1331,11 +1331,13 @@ export function useDataSheetWorkspace({
       }
     }
 
-    // 4. Phase 03 Understand: Outcome / Role confirmation on clicked header (or next step when done)
+    // 4. Phase 03 Understand: Outcome / Role confirmation on clicked header (or next step when genuinely ready)
     if (activePhase === "understand" && !selectedUnderstandCol && !agentWorking && !isViewingPastPhase) {
+      const understandPhase = progress.phases?.find((phase) => phase.key === "understand");
+      const describedCount = dictionaryQuery.data?.columns.length ?? 0;
       const understandReady =
-        Boolean(declaredOutcome) ||
-        progress.phases?.some((phase) => phase.key === "understand" && phase.state === "done");
+        (understandPhase?.ready === true || understandPhase?.state === "done") &&
+        (columns.length === 0 || describedCount > 0);
       if (understandReady) {
         return {
           id: "understand-done-next",

@@ -672,7 +672,7 @@ export function DataStudio({
     sheetActive: !progress.isPending && showSheetView,
     activePhase: activePhaseKey,
     isChecking,
-    agentWorking: turnRunning,
+    agentWorking: turnRunning || agent.busyAction,
     progress: dswProgress.data ?? EMPTY_PROGRESS_FALLBACK,
     onRequestDefinitions:
       !composerReason && canWrite && !openAsk && !turnRunning && !agent.busyAction
