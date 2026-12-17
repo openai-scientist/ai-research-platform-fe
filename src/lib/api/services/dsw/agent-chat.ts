@@ -273,17 +273,20 @@ export function buildApprovalDecision(input: ApprovalDecisionSpec): ApprovalDeci
 const sessionsPath = (projectId: string, workspaceId: string) => `${workspacePath(projectId, workspaceId)}/sessions`;
 const sessionPath = (projectId: string, workspaceId: string, sessionId: string) =>
   `${sessionsPath(projectId, workspaceId)}/${encodeURIComponent(sessionId)}`;
+const scoped = (path: string, runId?: string | null) =>
+  runId ? `${path}?${new URLSearchParams({ run_id: runId })}` : path;
 
 export const dswAgentChat = {
   openSession: async (
     projectId: string,
     workspaceId: string,
     body: { mode?: AgentMode; role?: AgentRole } = {},
+    runId?: string | null,
   ): Promise<ApiResult<AgentSessionItem>> => {
-    const response = await apiService.post<ApiResult<AgentSessionItem>>(sessionsPath(projectId, workspaceId), {
-      mode: body.mode ?? "together",
-      role: body.role ?? "assistant",
-    });
+    const response = await apiService.post<ApiResult<AgentSessionItem>>(
+      scoped(sessionsPath(projectId, workspaceId), runId),
+      { mode: body.mode ?? "together", role: body.role ?? "assistant" },
+    );
     return response.data;
   },
 
@@ -295,10 +298,11 @@ export const dswAgentChat = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<AgentSessionItem[] | null> => {
     try {
       const response = await apiService.get<ApiResult<AgentSessionItem[]>>(
-        sessionsPath(projectId, workspaceId),
+        scoped(sessionsPath(projectId, workspaceId), runId),
         undefined,
         { signal },
       );
@@ -316,9 +320,10 @@ export const dswAgentChat = {
     workspaceId: string,
     sessionId: string,
     text: string,
+    runId?: string | null,
   ): Promise<ApiResult<TurnStartedItem>> => {
     const response = await apiService.post<ApiResult<TurnStartedItem>>(
-      `${sessionPath(projectId, workspaceId, sessionId)}/turns`,
+      scoped(`${sessionPath(projectId, workspaceId, sessionId)}/turns`, runId),
       { text },
     );
     return response.data;
@@ -329,9 +334,10 @@ export const dswAgentChat = {
     workspaceId: string,
     sessionId: string,
     text: string,
+    runId?: string | null,
   ): Promise<ApiResult<MessageQueuedItem>> => {
     const response = await apiService.post<ApiResult<MessageQueuedItem>>(
-      `${sessionPath(projectId, workspaceId, sessionId)}/messages`,
+      scoped(`${sessionPath(projectId, workspaceId, sessionId)}/messages`, runId),
       { text },
     );
     return response.data;
@@ -342,9 +348,10 @@ export const dswAgentChat = {
     workspaceId: string,
     sessionId: string,
     decisions: readonly ApprovalDecisionInput[],
+    runId?: string | null,
   ): Promise<ApiResult<TurnStartedItem>> => {
     const response = await apiService.post<ApiResult<TurnStartedItem>>(
-      `${sessionPath(projectId, workspaceId, sessionId)}/approvals`,
+      scoped(`${sessionPath(projectId, workspaceId, sessionId)}/approvals`, runId),
       { decisions },
     );
     return response.data;
@@ -356,9 +363,10 @@ export const dswAgentChat = {
     sessionId: string,
     mode: AgentMode,
     reason?: string,
+    runId?: string | null,
   ): Promise<ApiResult<AgentSessionItem>> => {
     const response = await apiService.post<ApiResult<AgentSessionItem>>(
-      `${sessionPath(projectId, workspaceId, sessionId)}/mode`,
+      scoped(`${sessionPath(projectId, workspaceId, sessionId)}/mode`, runId),
       { mode, ...(reason?.trim() ? { reason: reason.trim() } : {}) },
     );
     return response.data;
@@ -368,9 +376,10 @@ export const dswAgentChat = {
     projectId: string,
     workspaceId: string,
     sessionId: string,
+    runId?: string | null,
   ): Promise<ApiResult<AgentSessionItem>> => {
     const response = await apiService.post<ApiResult<AgentSessionItem>>(
-      `${sessionPath(projectId, workspaceId, sessionId)}/cancel`,
+      scoped(`${sessionPath(projectId, workspaceId, sessionId)}/cancel`, runId),
       {},
     );
     return response.data;
@@ -384,9 +393,10 @@ export const dswAgentChat = {
     projectId: string,
     workspaceId: string,
     body: { text: string; screen?: TutorScreenPayload | null },
+    runId?: string | null,
   ): Promise<ApiResult<TutorAskResponse>> => {
     const response = await apiService.post<ApiResult<TutorAskResponse>>(
-      `${workspacePath(projectId, workspaceId)}/ask`,
+      scoped(`${workspacePath(projectId, workspaceId)}/ask`, runId),
       body,
     );
     return response.data;

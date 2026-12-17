@@ -69,6 +69,7 @@ export function dataSteps(states: readonly DerivedPhaseState[]): StudioStep<Work
       note: dataOutputs[key],
       stage: dataStages[key],
       status: resolvedStatus,
+      disabled: key === "choose",
     };
   });
 }
@@ -236,7 +237,7 @@ export function StudioSteps<K extends string>({
                     aria-current={on ? "step" : undefined}
                     onClick={() => onSelect(step.key)}
                     className={cn(
-                      "relative grid w-full items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55",
+                      "relative grid w-full items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
                       compact
                         ? "grid-cols-[26px_minmax(0,1fr)] gap-2 rounded-lg px-2 py-1.5"
                         : "grid-cols-[32px_minmax(0,1fr)] gap-2.5 rounded-xl px-2 py-1.5",
@@ -353,9 +354,9 @@ export function StudioStepPage<K extends string>({
   const [transition, setTransition] = useState({ index, direction: 1 });
   if (transition.index !== index) setTransition({ index, direction: index > transition.index ? 1 : -1 });
   const still = useReducedMotion();
-  const step = steps[index],
-    before = steps[index - 1],
-    after = steps[index + 1];
+  const step = steps[index];
+  const before = steps[index - 1]?.disabled ? undefined : steps[index - 1];
+  const after = steps[index + 1]?.disabled ? undefined : steps[index + 1];
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-background">
       <AnimatePresence mode="wait" initial={false} custom={transition.direction}>

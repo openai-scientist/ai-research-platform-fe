@@ -19,7 +19,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useApiQuery } from "@/hooks/use-api";
-import { dswRootKey } from "@/hooks/use-dsw-workflow";
+import { dswRootKey, useDswWorkingRevisionQuery } from "@/hooks/use-dsw-workflow";
 import { dswHandoff } from "@/lib/api/services/dsw";
 
 import { currentHandoffForVersion, deriveReadinessView } from "../readiness-model";
@@ -273,32 +273,20 @@ export function DataCardDocument({
 
   const published = progress.phases?.find((p) => p.key === "handoff")?.published === true;
 
-  const lineageQuery = useApiQuery(
-    [...dswRootKey(projectId, workspaceId), "lineage", datasetInfo?.datasetId ?? "", datasetInfo?.versionId ?? ""],
-    async (signal) =>
-      (
-        await dswHandoff.getDatasetVersionLineage(
-          projectId,
-          datasetInfo?.datasetId ?? "",
-          datasetInfo?.versionId ?? "",
-          signal,
-        )
-      ).data,
-    {
-      enabled: Boolean(checked && projectId && datasetInfo?.datasetId && datasetInfo?.versionId),
-      silentErrorCodes: SILENT_CODES,
-      refetchOnWindowFocus: false,
-    },
-  );
-
-  const revisionNumber = useMemo(() => {
-    const match = (lineageQuery.data?.workspaces ?? []).find((w) => w.workspace_id === workspaceId);
-    return match?.revision ?? null;
-  }, [lineageQuery.data?.workspaces, workspaceId]);
+  const workingRevision = useDswWorkingRevisionQuery({
+    projectId,
+    workspaceId,
+    datasetId: datasetInfo?.datasetId,
+    versionId: datasetInfo?.versionId,
+    enabled: Boolean(checked && projectId),
+  });
+  const revisionNumber = workingRevision.revisionNumber;
+  const activeRunId = workingRevision.runId;
 
   const previewQuery = useApiQuery(
-    [...dswRootKey(projectId, workspaceId), "publish-preview", revisionNumber ?? 0],
-    async (signal) => (await dswHandoff.getPublishPreview(projectId, workspaceId, revisionNumber ?? 1, signal)).data,
+    [...dswRootKey(projectId, workspaceId), "publish-preview", activeRunId ?? "default", revisionNumber ?? 0],
+    async (signal) =>
+      (await dswHandoff.getPublishPreview(projectId, workspaceId, revisionNumber ?? 1, signal, activeRunId)).data,
     {
       enabled: Boolean(checked && revisionNumber !== null),
       silentErrorCodes: SILENT_CODES,
@@ -667,14 +655,17 @@ export function DataCardDocument({
           {revisionNumber !== null ? (
             <>
               <Button asChild size="xs" variant="outline" className="h-7 whitespace-nowrap">
-                <a href={dswHandoff.notebookDownloadUrl(projectId, workspaceId, revisionNumber)} download>
+                <a href={dswHandoff.notebookDownloadUrl(projectId, workspaceId, revisionNumber, activeRunId)} download>
                   <FileCode2 data-icon="inline-start" />
                   Notebook
                   <Download data-icon="inline-end" />
                 </a>
               </Button>
               <Button asChild size="xs" variant="outline" className="h-7 whitespace-nowrap">
-                <a href={dswHandoff.reviewPackDownloadUrl(projectId, workspaceId, revisionNumber)} download>
+                <a
+                  href={dswHandoff.reviewPackDownloadUrl(projectId, workspaceId, revisionNumber, activeRunId)}
+                  download
+                >
                   <FileArchive data-icon="inline-start" />
                   Review pack
                   <Download data-icon="inline-end" />
@@ -694,7 +685,7 @@ export function DataCardDocument({
             </>
           ) : (
             checked &&
-            !lineageQuery.isPending && (
+            !workingRevision.isPending && (
               <Button
                 type="button"
                 size="xs"
@@ -702,7 +693,7 @@ export function DataCardDocument({
                 className="h-7 whitespace-nowrap"
                 onClick={() => onSelectPhase("treat")}
               >
-                {lineageQuery.isFetching ? "Checking revisions…" : "Review cleaning steps"}
+                {workingRevision.isFetching ? "Checking revisions…" : "Review cleaning steps"}
                 <ArrowRight data-icon="inline-end" />
               </Button>
             )
@@ -726,7 +717,7 @@ export function DataCardDocument({
             {verificationStatusLabel}
           </span>
           <span className="text-muted-foreground">{verificationDetail}</span>
-          {canWrite && checked && revisionNumber === null && !lineageQuery.isPending && (
+          {canWrite && checked && revisionNumber === null && !workingRevision.isPending && (
             <span className="rounded border border-border bg-card px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
               Publishing requires a clean revision
             </span>

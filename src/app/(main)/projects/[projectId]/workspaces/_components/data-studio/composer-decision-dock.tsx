@@ -478,8 +478,8 @@ export function ComposerDecisionDock({
               }
             >
               {skepticNote && (
-                <p className="border-b border-border/60 bg-orange-500/8 px-3.5 py-1.5 text-[11.5px] text-orange-900 dark:text-orange-200">
-                  <strong className="font-semibold">Skeptic · </strong>
+                <p className="border-b border-border/60 bg-muted/30 px-4 py-1.5 text-[11.5px] text-muted-foreground">
+                  <strong className="font-semibold text-foreground">Skeptic · </strong>
                   {skepticNote}
                 </p>
               )}

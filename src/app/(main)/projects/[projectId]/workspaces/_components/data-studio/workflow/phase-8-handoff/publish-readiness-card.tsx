@@ -27,13 +27,15 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useApiQuery } from "@/hooks/use-api";
-import { dswRootKey, invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
+import { dswRootKey, invalidateDswWorkspace, useDswWorkingRevisionQuery } from "@/hooks/use-dsw-workflow";
 import {
   type DataHandoffDocument,
   type DataProgressResponse,
   dswHandoff,
   type HandedConstraint,
 } from "@/lib/api/services/dsw";
+import { stageRuns } from "@/lib/api/services/stage-runs";
 
 import type { StudioInlineError } from "../../data-studio-errors";
 import {
@@ -145,6 +147,7 @@ export function PublishReadinessCard({
   handoffLoading: boolean;
   onSelectPhase: (phase: WorkflowPhaseKey) => void;
 }) {
+  const getDataRunId = useDataRunScope();
   const queryClient = useQueryClient();
 
   const [restatement, setRestatement] = useState("");
@@ -152,26 +155,21 @@ export function PublishReadinessCard({
   const [publishError, setPublishError] = useState<StudioInlineError | null>(null);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
 
-  // Discover latest Working Revision number for this workspace from dataset version lineage (if opened via /data/open)
-  const lineageQuery = useApiQuery(
-    [...dswRootKey(projectId, workspaceId), "lineage", datasetId ?? "", versionId ?? ""],
-    async (signal) =>
-      (await dswHandoff.getDatasetVersionLineage(projectId, datasetId ?? "", versionId ?? "", signal)).data,
-    {
-      enabled: Boolean(checked && projectId && datasetId && versionId),
-      silentErrorCodes: SILENT_CODES,
-      refetchOnWindowFocus: false,
-    },
-  );
-
-  const revisionNumber = useMemo(() => {
-    const match = (lineageQuery.data?.workspaces ?? []).find((w) => w.workspace_id === workspaceId);
-    return match?.revision ?? null;
-  }, [lineageQuery.data?.workspaces, workspaceId]);
+  // Discover latest Working Revision number for this workspace run
+  const workingRevision = useDswWorkingRevisionQuery({
+    projectId,
+    workspaceId,
+    datasetId,
+    versionId,
+    enabled: Boolean(checked && projectId),
+  });
+  const revisionNumber = workingRevision.revisionNumber;
+  const activeRunId = workingRevision.runId;
 
   const previewQuery = useApiQuery(
-    [...dswRootKey(projectId, workspaceId), "publish-preview", revisionNumber ?? 0],
-    async (signal) => (await dswHandoff.getPublishPreview(projectId, workspaceId, revisionNumber ?? 1, signal)).data,
+    [...dswRootKey(projectId, workspaceId), "publish-preview", activeRunId ?? "default", revisionNumber ?? 0],
+    async (signal) =>
+      (await dswHandoff.getPublishPreview(projectId, workspaceId, revisionNumber ?? 1, signal, activeRunId)).data,
     {
       enabled: Boolean(checked && revisionNumber !== null),
       silentErrorCodes: SILENT_CODES,
@@ -205,13 +203,34 @@ export function PublishReadinessCard({
     setPublishError(null);
     setPublishNotice(null);
     try {
-      const res = await dswHandoff.publishRevision(projectId, workspaceId, revisionNumber, {
-        restatement: restatement.trim() || null,
-      });
+      const runId = getDataRunId(projectId, workspaceId);
+      const trimmedNote = restatement.trim() || null;
+      const res = await dswHandoff.publishRevision(
+        projectId,
+        workspaceId,
+        revisionNumber,
+        { restatement: trimmedNote },
+        runId,
+      );
+      if (runId) {
+        try {
+          await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
+            handoff: true,
+            revision: revisionNumber,
+            restatement: trimmedNote,
+          });
+        } catch {
+          // Keep the published dataset version even if the run is already finished or a turn is still winding down.
+        }
+      }
       setPublishNotice(`Published dataset version v${res.data.version_number} from revision ${revisionNumber}.`);
       setRestatement("");
-      await invalidateDswWorkspace(queryClient, projectId, workspaceId);
+      await Promise.all([
+        invalidateDswWorkspace(queryClient, projectId, workspaceId),
+        queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] }),
+      ]);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       setPublishError(describeHandoffError(err, { area: "publish", projectId, datasetId }));
     } finally {
       setPublishing(false);
@@ -563,14 +582,20 @@ export function PublishReadinessCard({
 
                 <div className="flex flex-wrap items-center gap-2">
                   <Button asChild size="xs" variant="outline">
-                    <a href={dswHandoff.notebookDownloadUrl(projectId, workspaceId, revisionNumber)} download>
+                    <a
+                      href={dswHandoff.notebookDownloadUrl(projectId, workspaceId, revisionNumber, activeRunId)}
+                      download
+                    >
                       <FileCode2 data-icon="inline-start" />
                       Notebook (.ipynb)
                       <Download data-icon="inline-end" />
                     </a>
                   </Button>
                   <Button asChild size="xs" variant="outline">
-                    <a href={dswHandoff.reviewPackDownloadUrl(projectId, workspaceId, revisionNumber)} download>
+                    <a
+                      href={dswHandoff.reviewPackDownloadUrl(projectId, workspaceId, revisionNumber, activeRunId)}
+                      download
+                    >
                       <FileArchive data-icon="inline-start" />
                       Review pack (.zip)
                       <Download data-icon="inline-end" />
@@ -580,7 +605,7 @@ export function PublishReadinessCard({
               </>
             )}
 
-            {checked && revisionNumber === null && !lineageQuery.isPending && (
+            {checked && revisionNumber === null && !workingRevision.isPending && (
               <div className="flex flex-col gap-2 rounded-lg border border-dashed bg-muted/20 p-3 text-xs">
                 <p className="text-muted-foreground leading-relaxed">
                   No Working Revision is linked to this workspace yet. Open a Working Revision with a study purpose in

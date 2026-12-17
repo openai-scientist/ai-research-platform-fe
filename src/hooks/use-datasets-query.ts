@@ -49,10 +49,15 @@ export function useInfiniteDatasets(
 export function useInfiniteDatasetVersions(
   projectId: string,
   datasetId: string,
-  options?: InfiniteQueryOptions<DatasetVersionItem>,
+  options?: InfiniteQueryOptions<DatasetVersionItem> & { kind?: "original" | "intake" | "published" | "all" },
 ) {
-  const query = useInfinityScroll<DatasetVersionItem, ListParams>({
-    ...options,
+  const { kind, ...rest } = options ?? {};
+  const query = useInfinityScroll<
+    DatasetVersionItem,
+    ListParams & { kind?: "original" | "intake" | "published" | "all" }
+  >({
+    ...rest,
+    filters: kind ? { kind } : undefined,
     queryKey: projectKeys.datasetVersions(projectId, datasetId),
     fetchPage: (params, signal) => fetchDatasets.getVersions(projectId, datasetId, params, signal),
     enabled: Boolean(projectId && datasetId) && (options?.enabled ?? true),

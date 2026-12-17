@@ -10,7 +10,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { invalidateHswWorkspace } from "@/hooks/use-hsw-workflow";
+import { invalidateHswWorkspace, useHswMutationScope } from "@/hooks/use-hsw-workflow";
 import {
   hswApi,
   type QuestionCanvasResponse,
@@ -285,6 +285,7 @@ export function HswHandoffTab({
   reducedMotion?: boolean;
 }) {
   const queryClient = useQueryClient();
+  const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
 
   const phaseList = phases?.phases ?? [];
   const [selectedPhase, setSelectedPhase] = useState<string | null>(phaseList[0]?.key ?? "context");
@@ -406,11 +407,11 @@ export function HswHandoffTab({
     if (!canWrite || runningCritique) return;
     setRunningCritique(true);
     try {
-      await hswApi.runCritique(projectId, workspaceId);
+      await hswApi.runCritique(projectId, workspaceId, runId);
       toast.success("Independent critique completed.");
       await invalidateHswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : "Could not run independent critique.");
+      reportError(err, "Could not run independent critique.");
     } finally {
       setRunningCritique(false);
     }

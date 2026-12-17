@@ -18,6 +18,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
 import {
   fetchDataAsk,
@@ -106,6 +107,7 @@ export function SealDialog({
   onOpenChange: (open: boolean) => void;
   onChooseData: () => void;
 }) {
+  const getDataRunId = useDataRunScope();
   const queryClient = useQueryClient();
   const [selectedOutcome, setSelectedOutcome] = useState(currentOutcome ?? "");
   const [method, setMethod] = useState<SealMethod>("random");
@@ -146,14 +148,24 @@ export function SealDialog({
 
     try {
       if (!currentOutcome) {
-        await fetchDataAsk.declareOutcome(projectId, workspaceId, effectiveOutcome);
+        await fetchDataAsk.declareOutcome(
+          projectId,
+          workspaceId,
+          effectiveOutcome,
+          getDataRunId(projectId, workspaceId),
+        );
       }
 
-      const { data: job } = await fetchDataAsk.seal(projectId, workspaceId, {
-        method,
-        fraction: method === "none" ? 0 : parsedFraction,
-        columns: splitColumn ? [splitColumn] : [],
-      });
+      const { data: job } = await fetchDataAsk.seal(
+        projectId,
+        workspaceId,
+        {
+          method,
+          fraction: method === "none" ? 0 : parsedFraction,
+          columns: splitColumn ? [splitColumn] : [],
+        },
+        getDataRunId(projectId, workspaceId),
+      );
       const finished = await fetchDataAsk.waitForJob(projectId, workspaceId, job.id, controller.signal);
       if (finished.status === "failed") {
         throw new ApiError(409, jobErrorCode(finished) ?? "SEAL_FAILED", formatJobErrorMessage(finished, "Seal"));
@@ -164,6 +176,7 @@ export function SealDialog({
       toast.success(method === "none" ? "Recorded exploratory-only decision." : "Confirmation rows sealed.");
       onOpenChange(false);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       if (controller.signal.aborted) return;
       setError(
         describeStudioError(err, {

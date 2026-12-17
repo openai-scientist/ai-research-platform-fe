@@ -1,0 +1,1092 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
+import {
+  ArrowRight,
+  Calendar,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Database,
+  GitBranch,
+  GitMerge,
+  Layers,
+  LayoutGrid,
+  List,
+  Play,
+  Plus,
+  Search,
+  Send,
+  Settings,
+  Sparkles,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { dswRootKey } from "@/hooks/use-dsw-workflow";
+import { hswRootKey } from "@/hooks/use-hsw-workflow";
+import { type DataProgressResponse, dswProgressPhase } from "@/lib/api/services/dsw";
+import type { ProjectItem } from "@/lib/api/services/fetch-project";
+import {
+  defaultStageWorkspace,
+  type ProjectWorkspace,
+  WORKSPACE_KIND_INFO,
+  type WorkspaceKind,
+} from "@/lib/api/services/fetch-workspaces";
+import { type HswPhasesResponse, hswApi, type WorkspaceRunRecord } from "@/lib/api/services/hsw";
+import { type RunDataset, type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
+
+import { deriveAllPhaseStatuses } from "./data-studio/workflow/phase-status";
+import { StageManagement } from "./stage-management";
+import { StartRunDialog } from "./start-run-dialog";
+import { useCanWrite } from "./use-can-write";
+import { workspaceUrl } from "./workspace-links";
+
+const numFmt = new Intl.NumberFormat("en-US");
+const PAGE_SIZE = 9;
+const RUNS_VIEW_STORAGE_KEY = "openai-scientist.stage-runs.view.v2";
+type RunViewMode = "list" | "card";
+const SILENT_PROGRESS_CODES = ["NO_PHASES", "WORKSPACE_NOT_OPENED", "NOT_FOUND", "FORBIDDEN", "DATA_REFUSED"] as const;
+
+function formatRunNumber(number: number): string {
+  return `#${String(number).padStart(3, "0")}`;
+}
+
+function dateLabel(value: string | null | undefined): string {
+  if (!value) return "Date unavailable";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "Date unavailable"
+    : date.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+}
+
+function statusMeta(status: string): { label: string; badgeClass: string; dotClass: string; pulse?: boolean } {
+  if (status === "running") {
+    return {
+      label: "Active",
+      badgeClass: "border-sky-500/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/30 dark:text-sky-300",
+      dotClass: "bg-sky-500",
+      pulse: true,
+    };
+  }
+  if (status === "completed") {
+    return {
+      label: "Completed",
+      badgeClass:
+        "border-emerald-600/30 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/30 dark:text-emerald-300",
+      dotClass: "bg-emerald-500",
+    };
+  }
+  if (status === "stopped") {
+    return {
+      label: "Stopped",
+      badgeClass: "border-amber-500/35 bg-amber-500/10 text-amber-900 dark:border-amber-400/35 dark:text-amber-200",
+      dotClass: "bg-amber-500",
+    };
+  }
+  return {
+    label: status.replaceAll("_", " "),
+    badgeClass: "border-border bg-muted/60 text-muted-foreground",
+    dotClass: "bg-muted-foreground/60",
+  };
+}
+
+type RunFilter = "all" | "active" | "completed" | "ended";
+
+interface RunProgressSegment {
+  key: string;
+  label: string;
+  tone: "done" | "active" | "attention" | "idle";
+}
+
+interface RunProgressInfo {
+  label: string;
+  counter: string;
+  completed: boolean;
+  segments: RunProgressSegment[];
+}
+
+function deriveRunProgress(
+  run: StageRun,
+  dswProgress?: DataProgressResponse,
+  hswPhases?: HswPhasesResponse,
+): RunProgressInfo {
+  const kind = run.workspace.kind;
+  const isCompleted = run.status === "completed";
+  const isRunning = run.status === "running";
+
+  if (kind === "data") {
+    if (isCompleted) {
+      return {
+        label: "All 9 steps complete",
+        counter: "9/9",
+        completed: true,
+        segments: Array.from({ length: 9 }, (_, idx) => ({
+          key: `dsw-done-${idx + 1}`,
+          label: `Step ${idx + 1}`,
+          tone: "done" as const,
+        })),
+      };
+    }
+    if (isRunning && dswProgress && dswProgress.phases.length > 0) {
+      const states = deriveAllPhaseStatuses(dswProgress);
+      const doneCount = states.filter((s) => s.status === "done").length;
+      const current = states.find((s) => s.isCurrent) ?? states.find((s) => s.status !== "done") ?? states[0];
+      const allDone = doneCount >= states.length;
+      return {
+        label: allDone ? "All 9 steps complete" : `Step ${current?.phase ?? 1} · ${current?.title ?? "Choose"}`,
+        counter: `${doneCount}/${states.length}`,
+        completed: allDone,
+        segments: states.map((s) => ({
+          key: s.key,
+          label: `${s.title}: ${s.status.replaceAll("_", " ")}`,
+          tone:
+            allDone || s.status === "done"
+              ? "done"
+              : s.needsYou
+                ? "attention"
+                : s.status === "in_progress" || s.isCurrent
+                  ? "active"
+                  : "idle",
+        })),
+      };
+    }
+    return {
+      label: isRunning ? "Step 1 · Choose" : run.status === "stopped" ? "Stopped" : "Ended",
+      counter: isRunning ? "0/9" : "—/9",
+      completed: false,
+      segments: Array.from({ length: 9 }, (_, idx) => ({
+        key: `dsw-${idx + 1}`,
+        label: `Step ${idx + 1}`,
+        tone: isRunning && idx === 0 ? "active" : "idle",
+      })),
+    };
+  }
+
+  if (kind === "question") {
+    if (isCompleted) {
+      return {
+        label: "All 7 steps complete",
+        counter: "7/7",
+        completed: true,
+        segments: Array.from({ length: 7 }, (_, idx) => ({
+          key: `hsw-done-${idx + 1}`,
+          label: `Step ${idx + 1}`,
+          tone: "done" as const,
+        })),
+      };
+    }
+    if (isRunning && hswPhases && hswPhases.phases.length > 0) {
+      const list = hswPhases.phases;
+      const doneCount = list.filter((p) => p.state === "done").length;
+      const current = list.find((p) => p.current) ?? list.find((p) => p.state !== "done") ?? list[0];
+      const allDone = doneCount >= list.length;
+      const currentTitle = current ? (current.name.split(":")[0] ?? current.key) : "Context";
+      return {
+        label: allDone ? `All ${list.length} steps complete` : `Step ${(current?.phase ?? 0) + 1} · ${currentTitle}`,
+        counter: `${doneCount}/${list.length}`,
+        completed: allDone,
+        segments: list.map((p) => ({
+          key: p.key,
+          label: `${p.name}: ${p.state.replaceAll("_", " ")}`,
+          tone: allDone || p.state === "done" ? "done" : p.current || p.state === "in_progress" ? "active" : "idle",
+        })),
+      };
+    }
+    return {
+      label: isRunning ? "Step 1 · Context" : run.status === "stopped" ? "Stopped" : "Ended",
+      counter: isRunning ? "0/7" : "—/7",
+      completed: false,
+      segments: Array.from({ length: 7 }, (_, idx) => ({
+        key: `hsw-${idx + 1}`,
+        label: `Step ${idx + 1}`,
+        tone: isRunning && idx === 0 ? "active" : "idle",
+      })),
+    };
+  }
+
+  return {
+    label: isCompleted ? "Run completed" : isRunning ? "In progress" : run.status.replaceAll("_", " "),
+    counter: isCompleted ? "Done" : isRunning ? "Active" : "Ended",
+    completed: isCompleted,
+    segments: Array.from({ length: 4 }, (_, idx) => ({
+      key: `stage-${idx + 1}`,
+      label: `Stage step ${idx + 1}`,
+      tone: isCompleted ? "done" : isRunning && idx === 0 ? "active" : "idle",
+    })),
+  };
+}
+
+function MiniRunProgress({ info, loading = false }: { info: RunProgressInfo; loading?: boolean }) {
+  if (loading) {
+    return (
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <Skeleton className="h-3 w-24" />
+          <Skeleton className="h-3 w-8" />
+        </div>
+        <div className="flex items-center gap-1">
+          {info.segments.map((seg) => (
+            <Skeleton key={seg.key} className="h-1.5 flex-1 rounded-full" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <span
+          className={cn(
+            "inline-flex min-w-0 items-center gap-1 truncate",
+            info.completed && "font-medium text-emerald-700 dark:text-emerald-400",
+          )}
+        >
+          {info.completed && <CheckCircle2 className="size-3 shrink-0" aria-hidden />}
+          <span className="truncate">{info.label}</span>
+        </span>
+        <span className="shrink-0 font-mono tabular-nums">{info.counter}</span>
+      </div>
+      <div role="img" aria-label={`${info.label} (${info.counter})`} className="flex items-center gap-1">
+        {info.segments.map((seg) => (
+          <span
+            key={seg.key}
+            title={seg.label}
+            className={cn(
+              "h-1.5 flex-1 rounded-full transition-colors",
+              seg.tone === "done"
+                ? "bg-emerald-500/80"
+                : seg.tone === "attention"
+                  ? "bg-amber-500"
+                  : seg.tone === "active"
+                    ? "bg-sky-500"
+                    : "bg-muted",
+            )}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function RunCard({
+  projectId,
+  run,
+  progressInfo,
+  progressLoading,
+}: {
+  projectId: string;
+  run: StageRun;
+  progressInfo: RunProgressInfo;
+  progressLoading?: boolean;
+}) {
+  const current = run.status === "running";
+  const hasStudio = run.workspace.kind === "data" || run.workspace.kind === "question";
+  const status = statusMeta(run.status);
+  const datasets: RunDataset[] = run.datasets ?? [];
+  const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
+  const secondaryInputs = datasets.filter((item) => item !== primaryInput);
+  const href = `${workspaceUrl(projectId, run.workspace_id)}?runId=${encodeURIComponent(run.id)}`;
+  const displayTitle = run.title || `Run ${formatRunNumber(run.number)}`;
+
+  return (
+    <article
+      className={cn(
+        "flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border bg-card p-3.5 transition-colors hover:border-foreground/20",
+        current && "border-sky-500/35 ring-1 ring-sky-500/15",
+      )}
+    >
+      <div className="flex flex-col gap-2.5">
+        {/* Top row: run number + date + status pill */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
+              <span>{formatRunNumber(run.number)}</span>
+              <span aria-hidden>·</span>
+              <span className="inline-flex items-center gap-1">
+                <Calendar className="size-2.5" aria-hidden />
+                {dateLabel(run.started_at)}
+              </span>
+            </div>
+            <h2
+              className="mt-0.5 line-clamp-1 break-words font-semibold text-foreground text-[13px] leading-snug"
+              title={displayTitle}
+            >
+              {hasStudio ? (
+                <Link
+                  href={href}
+                  className="hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {displayTitle}
+                </Link>
+              ) : (
+                displayTitle
+              )}
+            </h2>
+          </div>
+          <Badge variant="outline" className={cn("h-5 shrink-0 gap-1.5 px-1.5 text-[10px]", status.badgeClass)}>
+            <span className="relative flex size-1.5" aria-hidden>
+              {status.pulse && (
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-sky-500 opacity-75" />
+              )}
+              <span className={cn("relative inline-flex size-1.5 rounded-full", status.dotClass)} />
+            </span>
+            {status.label}
+          </Badge>
+        </div>
+
+        {/* Compact dataset / purpose line */}
+        {primaryInput ? (
+          <div className="flex flex-col gap-1.5 rounded-lg bg-muted/35 px-2.5 py-2">
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Database aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                <span className="truncate font-medium text-foreground text-xs">
+                  {primaryInput.dataset_name ?? "Dataset"}
+                </span>
+                <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">v{primaryInput.number}</span>
+              </span>
+              {primaryInput.rows != null && (
+                <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                  {numFmt.format(primaryInput.rows)} rows
+                </span>
+              )}
+            </div>
+
+            {secondaryInputs.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 border-border/50 border-t pt-1.5">
+                {secondaryInputs.slice(0, 2).map((extra) => (
+                  <span
+                    key={`${extra.version_id}:${extra.role}`}
+                    className="inline-flex max-w-full items-center gap-1 rounded border border-border/70 bg-background px-1.5 py-px text-[10px] text-muted-foreground"
+                  >
+                    {extra.role === "lookup" ? (
+                      <GitMerge className="size-2.5 shrink-0 text-violet-600 dark:text-violet-400" aria-hidden />
+                    ) : (
+                      <Layers className="size-2.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden />
+                    )}
+                    <span className="truncate">
+                      {extra.role === "lookup" ? "Lookup" : "Stack"}: {extra.dataset_name ?? `v${extra.number}`}
+                    </span>
+                  </span>
+                ))}
+                {secondaryInputs.length > 2 && (
+                  <span className="font-mono text-[10px] text-muted-foreground">+{secondaryInputs.length - 2}</span>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="line-clamp-1 text-muted-foreground text-xs">
+            {run.purpose?.trim() ? run.purpose : "No input dataset recorded"}
+          </p>
+        )}
+
+        {/* Step progress strip */}
+        <MiniRunProgress info={progressInfo} loading={progressLoading} />
+      </div>
+
+      {/* Compact footer */}
+      <div className="flex items-center justify-end gap-2 border-border/60 border-t pt-2.5">
+        {hasStudio ? (
+          <Button asChild variant={current ? "default" : "outline"} size="xs" className="h-6.5">
+            <Link href={href}>
+              Open studio
+              <ArrowRight data-icon="inline-end" className="size-3" />
+            </Link>
+          </Button>
+        ) : (
+          <Button asChild variant="outline" size="xs" className="h-6.5">
+            <Link href={href}>
+              View activity
+              <ArrowRight data-icon="inline-end" className="size-3" />
+            </Link>
+          </Button>
+        )}
+      </div>
+    </article>
+  );
+}
+
+function RunListRow({
+  projectId,
+  run,
+  progressInfo,
+  progressLoading,
+}: {
+  projectId: string;
+  run: StageRun;
+  progressInfo: RunProgressInfo;
+  progressLoading?: boolean;
+}) {
+  const current = run.status === "running";
+  const hasStudio = run.workspace.kind === "data" || run.workspace.kind === "question";
+  const status = statusMeta(run.status);
+  const datasets: RunDataset[] = run.datasets ?? [];
+  const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
+  const secondaryInputs = datasets.filter((item) => item !== primaryInput);
+  const href = `${workspaceUrl(projectId, run.workspace_id)}?runId=${encodeURIComponent(run.id)}`;
+  const displayTitle = run.title || `Run ${formatRunNumber(run.number)}`;
+
+  return (
+    <article
+      className={cn(
+        "grid grid-cols-1 items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/25 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1.05fr)_12.5rem_6.25rem_auto] lg:gap-4",
+        current && "border-l-2 border-l-sky-500/80 pl-[14px]",
+      )}
+    >
+      {/* Column 1: Run number, title & date */}
+      <div className="min-w-0">
+        <div className="flex items-center gap-2">
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{formatRunNumber(run.number)}</span>
+          <h2 className="min-w-0 truncate font-semibold text-foreground text-[13px] leading-snug" title={displayTitle}>
+            {hasStudio ? (
+              <Link
+                href={href}
+                className="hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {displayTitle}
+              </Link>
+            ) : (
+              displayTitle
+            )}
+          </h2>
+        </div>
+        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
+          <Calendar className="size-2.5 shrink-0" aria-hidden />
+          <span>{dateLabel(run.started_at)}</span>
+          {!primaryInput && run.purpose?.trim() && (
+            <>
+              <span aria-hidden>·</span>
+              <span className="truncate font-sans text-[11px]">{run.purpose}</span>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Column 2: Input dataset */}
+      <div className="min-w-0">
+        {primaryInput ? (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Database aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+              <span className="truncate font-medium text-foreground">{primaryInput.dataset_name ?? "Dataset"}</span>
+              <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">v{primaryInput.number}</span>
+            </span>
+            {primaryInput.rows != null && (
+              <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                {numFmt.format(primaryInput.rows)} rows
+              </span>
+            )}
+            {secondaryInputs.length > 0 && (
+              <span className="shrink-0 rounded border border-border/70 bg-muted/40 px-1.5 py-px font-mono text-[10px] text-muted-foreground">
+                +{secondaryInputs.length} {secondaryInputs.length === 1 ? "join" : "joins"}
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className="text-muted-foreground text-xs">No input dataset</span>
+        )}
+      </div>
+
+      {/* Column 3: Step progress */}
+      <div className="min-w-0">
+        <MiniRunProgress info={progressInfo} loading={progressLoading} />
+      </div>
+
+      {/* Column 4: Status badge */}
+      <div className="flex items-center lg:justify-start">
+        <Badge variant="outline" className={cn("h-5 shrink-0 gap-1.5 px-1.5 text-[10px]", status.badgeClass)}>
+          <span className="relative flex size-1.5" aria-hidden>
+            {status.pulse && (
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-sky-500 opacity-75" />
+            )}
+            <span className={cn("relative inline-flex size-1.5 rounded-full", status.dotClass)} />
+          </span>
+          {status.label}
+        </Badge>
+      </div>
+
+      {/* Column 5: Actions */}
+      <div className="flex items-center justify-end gap-1.5">
+        {hasStudio ? (
+          <Button asChild variant={current ? "default" : "outline"} size="xs" className="h-6.5 whitespace-nowrap">
+            <Link href={href}>
+              Open studio
+              <ArrowRight data-icon="inline-end" className="size-3" />
+            </Link>
+          </Button>
+        ) : (
+          <Button asChild variant="outline" size="xs" className="h-6.5 whitespace-nowrap">
+            <Link href={href}>
+              View activity
+              <ArrowRight data-icon="inline-end" className="size-3" />
+            </Link>
+          </Button>
+        )}
+      </div>
+    </article>
+  );
+}
+
+export function StageHub({
+  project,
+  userId,
+  kind,
+  workspaces,
+}: {
+  project: ProjectItem;
+  userId: string;
+  kind: WorkspaceKind;
+  workspaces: ProjectWorkspace[];
+}) {
+  const router = useRouter();
+  const params = useSearchParams();
+  const queryClient = useQueryClient();
+  const canWrite = useCanWrite(project);
+  const workspace = defaultStageWorkspace(workspaces, kind);
+  const history = useQuery({
+    queryKey: ["stage-history", project.id],
+    queryFn: ({ signal }) => stageRuns.history(project.id, signal),
+  });
+  const [creating, setCreating] = useState(false);
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<RunFilter>("all");
+  const [page, setPage] = useState(1);
+  const [viewMode, setViewMode] = useState<RunViewMode>("list");
+  const autoCompletedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(RUNS_VIEW_STORAGE_KEY);
+      if (saved === "card" || saved === "list") setViewMode(saved);
+    } catch {
+      // Ignore storage access errors.
+    }
+  }, []);
+
+  const changeViewMode = (next: RunViewMode) => {
+    setViewMode(next);
+    try {
+      window.localStorage.setItem(RUNS_VIEW_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage access errors.
+    }
+  };
+
+  useEffect(() => {
+    if (history.error) {
+      toast.error(history.error instanceof Error ? history.error.message : "Could not load runs.");
+    }
+  }, [history.error]);
+
+  const runs = (history.data?.data ?? []).filter((run) => run.workspace.kind === kind);
+  const owners = workspaces.filter((item) => item.kind === kind);
+  const activeRuns = runs.filter((run) => run.status === "running");
+  const term = search.trim().toLocaleLowerCase();
+  const matches = (value: string) => !term || value.toLocaleLowerCase().includes(term);
+
+  const visible = runs.filter((run) => {
+    const match =
+      filter === "all" ||
+      (filter === "active"
+        ? run.status === "running"
+        : filter === "completed"
+          ? run.status === "completed"
+          : !["running", "completed"].includes(run.status));
+    return (
+      match &&
+      matches(
+        [run.title, run.purpose, run.workspace.name, ...(run.datasets ?? []).map((dataset) => dataset.dataset_name)]
+          .filter(Boolean)
+          .join(" "),
+      )
+    );
+  });
+
+  const totalPages = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * PAGE_SIZE;
+  const pageRuns = visible.slice(pageStart, pageStart + PAGE_SIZE);
+
+  // Fetch live step progress per active run visible on the current page (max 9), explicitly scoped by run_id.
+  const activePageRuns = pageRuns.filter((r) => r.status === "running");
+  const dswProgressQueries = useQueries({
+    queries:
+      kind === "data"
+        ? activePageRuns.map((r) => ({
+            queryKey: [...dswRootKey(project.id, r.workspace_id), "progress", r.id],
+            queryFn: async ({ signal }: { signal: AbortSignal }) =>
+              (await dswProgressPhase.getProgress(project.id, r.workspace_id, signal, r.id)).data,
+            staleTime: 30_000,
+            retry: false,
+            meta: { silentErrorCodes: SILENT_PROGRESS_CODES },
+          }))
+        : [],
+  });
+  const hswPhaseQueries = useQueries({
+    queries:
+      kind === "question"
+        ? activePageRuns.map((r) => ({
+            queryKey: [...hswRootKey(project.id, r.workspace_id), "phases", r.id],
+            queryFn: async ({ signal }: { signal: AbortSignal }) =>
+              (await hswApi.getPhases(project.id, r.workspace_id, signal, r.id)).data,
+            staleTime: 30_000,
+            retry: false,
+            meta: { silentErrorCodes: SILENT_PROGRESS_CODES },
+          }))
+        : [],
+  });
+
+  const dswProgressByRun = new Map<string, { data?: DataProgressResponse; loading: boolean }>();
+  if (kind === "data") {
+    activePageRuns.forEach((r, idx) => {
+      const q = dswProgressQueries[idx];
+      dswProgressByRun.set(r.id, { data: q?.data, loading: Boolean(q?.isPending && !q?.data) });
+    });
+  }
+  const hswPhasesByRun = new Map<string, { data?: HswPhasesResponse; loading: boolean }>();
+  if (kind === "question") {
+    activePageRuns.forEach((r, idx) => {
+      const q = hswPhaseQueries[idx];
+      hswPhasesByRun.set(r.id, { data: q?.data, loading: Boolean(q?.isPending && !q?.data) });
+    });
+  }
+
+  // Automatically finalize any active run whose workflow steps have all reached 100% done (e.g. 9/9 Data or 7/7 Question).
+  const completableRunIds = canWrite
+    ? activePageRuns
+        .filter((run) => {
+          const dswData = kind === "data" ? dswProgressByRun.get(run.id)?.data : undefined;
+          const hswData = kind === "question" ? hswPhasesByRun.get(run.id)?.data : undefined;
+          const info = deriveRunProgress(run, dswData, hswData);
+          return info.completed;
+        })
+        .map((run) => `${run.workspace_id}:${run.id}`)
+    : [];
+  const completableKey = completableRunIds.join(",");
+
+  useEffect(() => {
+    if (!canWrite || !completableKey) return;
+    const targets = completableKey.split(",").filter((entry) => entry && !autoCompletedRef.current.has(entry));
+    if (targets.length === 0) return;
+
+    let cancelled = false;
+    void (async () => {
+      let anyFinished = false;
+      for (const entry of targets) {
+        autoCompletedRef.current.add(entry);
+        const [workspaceId, runId] = entry.split(":");
+        if (!workspaceId || !runId) continue;
+        try {
+          await stageRuns.finish(
+            project.id,
+            workspaceId,
+            runId,
+            "completed",
+            undefined,
+            kind === "question" ? { handoff: true } : undefined,
+          );
+          anyFinished = true;
+        } catch {
+          // Leave status untouched if the backend still holds an active turn or requires a final review gate.
+        }
+      }
+      if (!cancelled && anyFinished) {
+        await queryClient.invalidateQueries({ queryKey: ["stage-history", project.id] });
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canWrite, completableKey, kind, project.id, queryClient]);
+
+  const info = WORKSPACE_KIND_INFO[kind];
+  const requestedTab = params.get("tab");
+  const initialTab =
+    requestedTab === "settings" ||
+    (requestedTab === "versions" && kind === "data") ||
+    (requestedTab === "handoffs" && (kind === "data" || kind === "question"))
+      ? requestedTab
+      : "runs";
+  const initialOwnerId = owners.find((item) => item.id === params.get("owner"))?.id;
+  const [activeTab, setActiveTab] = useState(initialTab);
+
+  const filters: { value: RunFilter; label: string; count: number }[] = [
+    { value: "all", label: "All", count: runs.length },
+    { value: "active", label: "Active", count: runs.filter((run) => run.status === "running").length },
+    { value: "completed", label: "Completed", count: runs.filter((run) => run.status === "completed").length },
+    {
+      value: "ended",
+      label: "Ended",
+      count: runs.filter((run) => !["running", "completed"].includes(run.status)).length,
+    },
+  ];
+
+  const handleStarted = (run: WorkspaceRunRecord) => {
+    router.push(`${workspaceUrl(project.id, run.workspace_id)}?runId=${encodeURIComponent(run.id)}`);
+  };
+
+  return (
+    <div className="flex flex-col gap-5">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">
+            {kind === "data" ? "Dataset workspace" : info.label}
+          </h1>
+          <p className="max-w-2xl text-muted-foreground text-sm">{info.description}</p>
+        </div>
+        {canWrite && workspace && (
+          <Button
+            disabled={history.isPending || history.isError}
+            onClick={() => setCreating(true)}
+            className="whitespace-nowrap"
+          >
+            <Plus data-icon="inline-start" />
+            New run
+          </Button>
+        )}
+      </header>
+
+      {!workspace && (
+        <Empty className="border bg-card">
+          <EmptyHeader>
+            <EmptyTitle>Stage unavailable</EmptyTitle>
+            <EmptyDescription>The stage workspace has not been provisioned yet.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="min-w-0 gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-border/80 border-b pb-2">
+          <TabsList variant="line" className="h-8 justify-start gap-1 rounded-none bg-transparent p-0">
+            <TabsTrigger
+              value="runs"
+              className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0"
+            >
+              <Play className="size-3.5" aria-hidden />
+              <span>Runs</span>
+              {activeRuns.length > 0 && (
+                <span role="img" className="relative flex size-1.5" aria-label="Active run">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-sky-500 opacity-75" />
+                  <span className="relative inline-flex size-1.5 rounded-full bg-sky-500" />
+                </span>
+              )}
+              {runs.length > 0 && (
+                <span className="rounded-full bg-muted px-1.5 py-px font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                  {runs.length}
+                </span>
+              )}
+            </TabsTrigger>
+
+            {kind === "data" && (
+              <TabsTrigger
+                value="versions"
+                className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0"
+              >
+                <GitBranch className="size-3.5" aria-hidden />
+                <span>Versions</span>
+              </TabsTrigger>
+            )}
+
+            {(kind === "data" || kind === "question") && (
+              <TabsTrigger
+                value="handoffs"
+                className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0"
+              >
+                <Send className="size-3.5" aria-hidden />
+                <span>Handoffs</span>
+                {runs.some((run) => run.status === "completed") && (
+                  <span
+                    role="img"
+                    className="size-1.5 rounded-full bg-emerald-500"
+                    aria-label="Completed runs available"
+                  />
+                )}
+              </TabsTrigger>
+            )}
+
+            <TabsTrigger
+              value="settings"
+              className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0"
+            >
+              <Settings className="size-3.5" aria-hidden />
+              <span>Settings</span>
+            </TabsTrigger>
+          </TabsList>
+
+          {activeTab === "runs" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <ToggleGroup
+                type="single"
+                value={filter}
+                onValueChange={(value) => {
+                  if (value) {
+                    setFilter(value as RunFilter);
+                    setPage(1);
+                  }
+                }}
+                aria-label="Filter runs"
+                className="flex-wrap"
+                variant="outline"
+                size="sm"
+              >
+                {filters.map((item) => (
+                  <ToggleGroupItem key={item.value} value={item.value} className="h-7 whitespace-nowrap px-2 text-xs">
+                    {item.label} ({item.count})
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+              <div className="relative w-full sm:w-52">
+                <Search
+                  aria-hidden
+                  className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground"
+                />
+                <Input
+                  aria-label="Search runs"
+                  placeholder="Search runs or datasets…"
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setPage(1);
+                  }}
+                  className="h-7.5 pl-8 text-xs"
+                />
+              </div>
+              <fieldset
+                aria-label="Runs view mode"
+                className="inline-flex h-7.5 shrink-0 items-center rounded-lg border border-border/80 bg-muted/60 p-0.5"
+              >
+                <button
+                  type="button"
+                  aria-label="List view"
+                  aria-pressed={viewMode === "list"}
+                  title="List view"
+                  onClick={() => changeViewMode("list")}
+                  className={cn(
+                    "inline-flex h-full w-7.5 cursor-pointer items-center justify-center rounded-md transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    viewMode === "list"
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <List className="size-3.5" aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Card view"
+                  aria-pressed={viewMode === "card"}
+                  title="Card view"
+                  onClick={() => changeViewMode("card")}
+                  className={cn(
+                    "inline-flex h-full w-7.5 cursor-pointer items-center justify-center rounded-md transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    viewMode === "card"
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <LayoutGrid className="size-3.5" aria-hidden />
+                </button>
+              </fieldset>
+            </div>
+          )}
+        </div>
+
+        <TabsContent value="runs" className="flex flex-col gap-4">
+          {history.isPending ? (
+            viewMode === "list" ? (
+              <div
+                className="flex flex-col overflow-hidden rounded-xl border bg-card divide-y divide-border/70"
+                role="status"
+                aria-label="Loading runs"
+              >
+                {[1, 2, 3, 4, 5, 6].map((item) => (
+                  <div key={item} className="px-4 py-3">
+                    <Skeleton className="h-8 w-full rounded-md" />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" role="status" aria-label="Loading runs">
+                {[1, 2, 3, 4, 5, 6].map((item) => (
+                  <Skeleton key={item} className="h-36 w-full rounded-xl" />
+                ))}
+              </div>
+            )
+          ) : history.isError ? null : visible.length === 0 ? (
+            <Empty className="border bg-card py-10">
+              <EmptyHeader>
+                <Sparkles className="size-7 text-muted-foreground" aria-hidden />
+                <EmptyTitle>
+                  {term || filter !== "all" ? "No matching runs" : `No ${info.label.toLowerCase()} runs yet`}
+                </EmptyTitle>
+                <EmptyDescription>
+                  {term || filter !== "all"
+                    ? "Try adjusting your search query or status filter."
+                    : "Start a run to pick inputs and begin working with the stage agent."}
+                </EmptyDescription>
+              </EmptyHeader>
+              {!term && filter === "all" && canWrite && workspace && (
+                <Button size="sm" onClick={() => setCreating(true)}>
+                  <Plus data-icon="inline-start" />
+                  Start first run
+                </Button>
+              )}
+            </Empty>
+          ) : (
+            <div className="flex flex-col gap-4">
+              {viewMode === "list" ? (
+                <div className="overflow-hidden rounded-xl border border-border/80 bg-card divide-y divide-border/70">
+                  <div className="hidden bg-muted/25 px-4 py-2 font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider lg:grid lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1.05fr)_12.5rem_6.25rem_auto] lg:gap-4">
+                    <span>Run</span>
+                    <span>Input</span>
+                    <span>Progress</span>
+                    <span>Status</span>
+                    <span className="text-right">Action</span>
+                  </div>
+                  {pageRuns.map((run) => {
+                    const dswEntry = kind === "data" ? dswProgressByRun.get(run.id) : undefined;
+                    const hswEntry = kind === "question" ? hswPhasesByRun.get(run.id) : undefined;
+                    const progressInfo = deriveRunProgress(run, dswEntry?.data, hswEntry?.data);
+                    const progressLoading =
+                      run.status === "running" && (Boolean(dswEntry?.loading) || Boolean(hswEntry?.loading));
+                    return (
+                      <RunListRow
+                        key={`${run.workspace_id}:${run.id}`}
+                        projectId={project.id}
+                        run={run}
+                        progressInfo={progressInfo}
+                        progressLoading={progressLoading}
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {pageRuns.map((run) => {
+                    const dswEntry = kind === "data" ? dswProgressByRun.get(run.id) : undefined;
+                    const hswEntry = kind === "question" ? hswPhasesByRun.get(run.id) : undefined;
+                    const progressInfo = deriveRunProgress(run, dswEntry?.data, hswEntry?.data);
+                    const progressLoading =
+                      run.status === "running" && (Boolean(dswEntry?.loading) || Boolean(hswEntry?.loading));
+                    return (
+                      <RunCard
+                        key={`${run.workspace_id}:${run.id}`}
+                        projectId={project.id}
+                        run={run}
+                        progressInfo={progressInfo}
+                        progressLoading={progressLoading}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+
+              {totalPages > 1 && (
+                <nav
+                  aria-label="Runs pagination"
+                  className="flex flex-wrap items-center justify-between gap-3 border-border/60 border-t pt-3 text-muted-foreground text-xs"
+                >
+                  <span className="font-mono tabular-nums">
+                    Showing {pageStart + 1}–{Math.min(pageStart + PAGE_SIZE, visible.length)} of {visible.length} runs
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={safePage <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    >
+                      <ChevronLeft data-icon="inline-start" className="size-3.5" />
+                      Previous
+                    </Button>
+                    <span className="px-2 font-mono text-[11px] tabular-nums">
+                      Page {safePage} / {totalPages}
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      disabled={safePage >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    >
+                      Next
+                      <ChevronRight data-icon="inline-end" className="size-3.5" />
+                    </Button>
+                  </div>
+                </nav>
+              )}
+            </div>
+          )}
+        </TabsContent>
+
+        {kind === "data" && (
+          <TabsContent value="versions">
+            <StageManagement
+              key={initialOwnerId}
+              project={project}
+              kind={kind}
+              workspaces={owners}
+              tab="versions"
+              canWrite={canWrite}
+              initialOwnerId={initialOwnerId}
+            />
+          </TabsContent>
+        )}
+
+        {(kind === "data" || kind === "question") && (
+          <TabsContent value="handoffs">
+            <StageManagement
+              key={initialOwnerId}
+              project={project}
+              kind={kind}
+              workspaces={owners}
+              tab="handoffs"
+              canWrite={canWrite}
+              initialOwnerId={initialOwnerId}
+            />
+          </TabsContent>
+        )}
+
+        <TabsContent value="settings">
+          <StageManagement
+            key={initialOwnerId}
+            project={project}
+            kind={kind}
+            workspaces={owners}
+            tab="settings"
+            canWrite={canWrite}
+            initialOwnerId={initialOwnerId}
+          />
+        </TabsContent>
+      </Tabs>
+
+      {workspace && creating && (
+        <StartRunDialog
+          project={project}
+          userId={userId}
+          canWrite={canWrite}
+          workspace={workspace}
+          open={creating}
+          onOpenChange={setCreating}
+          onStarted={handleStarted}
+        />
+      )}
+    </div>
+  );
+}

@@ -5,6 +5,7 @@ import { dataWorkspacePath, workspacePath } from "../fetch-workspaces";
 import type { CoverageCard, CritiqueState } from "./findings-coverage-cards-critique";
 import type { HandedConstraint, HandedVerification, Readiness } from "./handoff";
 import type { DataJob } from "./jobs";
+import { withRunScope } from "./run-scope";
 import type { RevisionItem } from "./steps-params-versions";
 
 export type PhaseKey =
@@ -215,9 +216,10 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<DataProgressResponse>> => {
     const response = await apiService.get<ApiResult<DataProgressResponse>>(
-      `${base(projectId, workspaceId)}/progress`,
+      withRunScope(`${base(projectId, workspaceId)}/progress`, runId),
       undefined,
       { signal },
     );
@@ -227,7 +229,7 @@ export const dswProgressPhase = {
     let phases: ProgressPhaseItem[] = [];
     try {
       const phaseResponse = await apiService.get<ApiResult<{ phases?: ProgressPhaseItem[] }>>(
-        `${workspacePath(projectId, workspaceId)}/phases`,
+        withRunScope(`${workspacePath(projectId, workspaceId)}/phases`, runId),
         undefined,
         { signal },
       );
@@ -242,9 +244,10 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     body: PhaseChangeRequest,
+    runId?: string | null,
   ): Promise<ApiResult<PhaseChangeResponse>> => {
     const response = await apiService.post<ApiResult<PhaseChangeResponse>>(
-      `${workspacePath(projectId, workspaceId)}/phases`,
+      withRunScope(`${workspacePath(projectId, workspaceId)}/phases`, runId),
       body,
     );
     return response.data;
@@ -268,9 +271,10 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     body: ChecksRequest,
+    runId?: string | null,
   ): Promise<ApiResult<DataJob<ChecksJobResult>>> => {
     const response = await apiService.post<ApiResult<DataJob<ChecksJobResult>>>(
-      `${base(projectId, workspaceId)}/checks`,
+      withRunScope(`${base(projectId, workspaceId)}/checks`, runId),
       body,
     );
     return response.data;
@@ -280,9 +284,10 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     outcome: string,
+    runId?: string | null,
   ): Promise<ApiResult<DeclareOutcomeResponse>> => {
     const response = await apiService.post<ApiResult<DeclareOutcomeResponse>>(
-      `${base(projectId, workspaceId)}/outcome`,
+      withRunScope(`${base(projectId, workspaceId)}/outcome`, runId),
       { outcome },
     );
     return response.data;
@@ -292,9 +297,10 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     body: SealRequest,
+    runId?: string | null,
   ): Promise<ApiResult<DataJob<ChecksJobResult>>> => {
     const response = await apiService.post<ApiResult<DataJob<ChecksJobResult>>>(
-      `${base(projectId, workspaceId)}/seal`,
+      withRunScope(`${base(projectId, workspaceId)}/seal`, runId),
       body,
     );
     return response.data;
@@ -304,9 +310,10 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     body: OpenWorkspaceRequest,
+    runId?: string | null,
   ): Promise<ApiResult<OpenedWorkspaceResponse>> => {
     const response = await apiService.post<ApiResult<OpenedWorkspaceResponse>>(
-      `${base(projectId, workspaceId)}/open`,
+      withRunScope(`${base(projectId, workspaceId)}/open`, runId),
       body,
     );
     return response.data;

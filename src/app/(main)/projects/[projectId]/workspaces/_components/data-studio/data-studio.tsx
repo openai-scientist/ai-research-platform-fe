@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import {
   dataHandoffKey,
   dataProgressKey,
@@ -29,6 +30,7 @@ import { type AgentMode, dswAgentChat, dswProgressPhase, ensureWorkspaceOpened }
 import { type DataJob, fetchDataAsk, formatJobErrorMessage, jobErrorCode } from "@/lib/api/services/fetch-data-ask";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
+import { stageRuns } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
 import { exploreUrl } from "../../../explore/_components/explore-url";
@@ -314,6 +316,7 @@ export function DataStudio({
   galleryHref: string;
   canWrite: boolean;
 }) {
+  const getDataRunId = useDataRunScope();
   const projectId = project.id;
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
@@ -368,7 +371,8 @@ export function DataStudio({
   }, []);
 
   // Selection & auto-follow state
-  const urlPhase = parseWorkflowPhase(searchParams.get("phase"));
+  const rawUrlPhase = parseWorkflowPhase(searchParams.get("phase"));
+  const urlPhase = rawUrlPhase === "choose" ? null : rawUrlPhase;
   const [following, setFollowing] = useState<boolean>(() => urlPhase === null);
   const [manualSelection, setManualSelection] = useState<CanvasSelection | null>(() =>
     urlPhase ? { kind: "phase", phase: urlPhase } : null,
@@ -510,21 +514,56 @@ export function DataStudio({
   // Find active open ask_question / approval_request from the timeline so decisions dock on the sheet
   const { openAsk, openApproval, openApprovals } = useOpenDecisions(agent.timeline.items);
 
+  // Automatically finalize the Data run once all 9 steps reach done (covers both UI publish and agent-driven publish).
+  const autoCompletedDswRunRef = useRef<Set<string>>(new Set());
+  const dswActiveRunId = getDataRunId(projectId, workspace.id);
+  const dswCompletedReady =
+    canWrite &&
+    Boolean(dswActiveRunId) &&
+    allPhasesDone &&
+    !turnRunning &&
+    !hasPendingApproval &&
+    !openAsk &&
+    !openApproval &&
+    !agent.isReplaying;
+  useEffect(() => {
+    if (!dswCompletedReady || !dswActiveRunId) return;
+    if (autoCompletedDswRunRef.current.has(dswActiveRunId)) return;
+    autoCompletedDswRunRef.current.add(dswActiveRunId);
+    let cancelled = false;
+    void (async () => {
+      try {
+        await stageRuns.finish(projectId, workspace.id, dswActiveRunId, "completed");
+        if (!cancelled) {
+          await queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] });
+        }
+      } catch {
+        // Ignore if run is already completed or backend still holds an active turn.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dswActiveRunId, dswCompletedReady, projectId, queryClient, workspace.id]);
+
+  const nonChoosePhase = (key: WorkflowPhaseKey | null | undefined): WorkflowPhaseKey | null =>
+    key && key !== "choose" ? key : null;
+
   const authoritativePhase: WorkflowPhaseKey | null =
-    (agent.timeline.phaseEnteredKey &&
+    (nonChoosePhase(agent.timeline.phaseEnteredKey) &&
     resolvedPhaseStates.find((s) => s.key === agent.timeline.phaseEnteredKey)?.status !== "done"
       ? agent.timeline.phaseEnteredKey
       : null) ??
-    (headerPhaseSummary.currentPhase &&
+    (nonChoosePhase(headerPhaseSummary.currentPhase) &&
     resolvedPhaseStates.find((s) => s.key === headerPhaseSummary.currentPhase)?.status !== "done"
       ? headerPhaseSummary.currentPhase
       : null) ??
-    resolvedPhaseStates.find((s) => s.status !== "done")?.key ??
-    headerPhaseSummary.currentPhase ??
-    null;
+    resolvedPhaseStates.find((s) => s.key !== "choose" && s.status !== "done")?.key ??
+    nonChoosePhase(headerPhaseSummary.currentPhase) ??
+    "intake";
 
   const liveWorkingPhase: WorkflowPhaseKey | null = isChecking
-    ? "choose"
+    ? "intake"
     : turnRunning && !openAsk && !openApproval
       ? authoritativePhase
       : null;
@@ -609,8 +648,9 @@ export function DataStudio({
 
   const handleSelectPhase = useCallback(
     (phaseKey: WorkflowPhaseKey, sourceId?: string) => {
+      if (phaseKey === "choose") return;
       setView(sourceId ? viewOf(phaseKey) : "grid");
-      if (!sourceId && phaseKey !== "choose" && phaseKey === followTargetSelection.phase) {
+      if (!sourceId && phaseKey === followTargetSelection.phase) {
         setFollowing(true);
         setManualSelection(null);
         setDetachedAtSeq(null);
@@ -673,7 +713,12 @@ export function DataStudio({
                   ? "Exploration completed; moving to Verify."
                   : `Completed previous phase and moving to ${PHASE_META_BY_KEY[nextKey].title}.`;
             try {
-              await dswProgressPhase.changePhase(projectId, workspace.id, { to: nextKey, summary });
+              await dswProgressPhase.changePhase(
+                projectId,
+                workspace.id,
+                { to: nextKey, summary },
+                getDataRunId(projectId, workspace.id),
+              );
               movedOnServer = true;
             } catch {
               // If the backend phase plan refuses an intermediate skip (e.g. an open minimum from an earlier
@@ -702,6 +747,7 @@ export function DataStudio({
       projectId,
       queryClient,
       workspace.id,
+      getDataRunId,
     ],
   );
   const handleAnswerAsk = useCallback(
@@ -745,12 +791,16 @@ export function DataStudio({
     studioPhase === "empty"
       ? "choose"
       : studioPhase === "checking"
-        ? (manualSelection?.phase ?? "choose")
-        : (viewingPhaseKey ?? headerPhaseSummary.currentPhase);
+        ? manualSelection?.phase && manualSelection.phase !== "choose"
+          ? manualSelection.phase
+          : "intake"
+        : viewingPhaseKey && viewingPhaseKey !== "choose"
+          ? viewingPhaseKey
+          : headerPhaseSummary.currentPhase !== "choose"
+            ? headerPhaseSummary.currentPhase
+            : "intake";
 
-  const showChooseView =
-    studioPhase === "empty" ||
-    (!broken && activePhaseKey === "choose" && (studioPhase === "ready" || studioPhase === "checking"));
+  const showChooseView = studioPhase === "empty";
   const showSheetView =
     !broken && activePhaseKey !== "choose" && (studioPhase === "checking" || studioPhase === "ready");
 
@@ -800,7 +850,7 @@ export function DataStudio({
     setCheckingSelection(selection);
     setCheckingJob(null);
     setChecksError(null);
-    handleSelectPhase("choose");
+    handleSelectPhase("intake");
 
     try {
       const opened = await ensureWorkspaceOpened({
@@ -811,14 +861,24 @@ export function DataStudio({
         purpose: selection.sealConfig || selection.outcome ? "predict_or_test" : "explore",
         outcome: selection.outcome,
         signal: controller.signal,
-      }).catch(() => ({ opened: false, alreadyOpen: false, openedVersionId: null }));
+        runId: getDataRunId(projectId, workspace.id),
+      }).catch((error: unknown) => {
+        if (error instanceof ApiError && error.code === "RUN_MISMATCH") throw error;
+        return { opened: false, alreadyOpen: false, openedVersionId: null };
+      });
       if (controller.signal.aborted) return;
       const targetVersionId = opened.openedVersionId ?? selection.versionId;
 
-      const { data: createdJob } = await fetchDataAsk.runChecks(projectId, workspace.id, {
-        dataset_version_id: targetVersionId,
-        outcome: selection.outcome,
-      });
+      const { data: createdJob } = await fetchDataAsk.runChecks(
+        projectId,
+        workspace.id,
+        {
+          dataset_version_id: targetVersionId,
+          outcome: selection.outcome,
+        },
+        undefined,
+        getDataRunId(projectId, workspace.id),
+      );
       if (controller.signal.aborted) return;
       setCheckingJob(createdJob);
 
@@ -840,13 +900,23 @@ export function DataStudio({
       rememberSeal(projectId, workspace.id, targetVersionId, finished.result);
 
       if (selection.sealConfig && selection.outcome) {
-        await fetchDataAsk.declareOutcome(projectId, workspace.id, selection.outcome);
+        await fetchDataAsk.declareOutcome(
+          projectId,
+          workspace.id,
+          selection.outcome,
+          getDataRunId(projectId, workspace.id),
+        );
         if (controller.signal.aborted) return;
-        const { data: sealJob } = await fetchDataAsk.seal(projectId, workspace.id, {
-          method: selection.sealConfig.method,
-          fraction: selection.sealConfig.fraction,
-          columns: selection.sealConfig.splitColumn ? [selection.sealConfig.splitColumn] : [],
-        });
+        const { data: sealJob } = await fetchDataAsk.seal(
+          projectId,
+          workspace.id,
+          {
+            method: selection.sealConfig.method,
+            fraction: selection.sealConfig.fraction,
+            columns: selection.sealConfig.splitColumn ? [selection.sealConfig.splitColumn] : [],
+          },
+          getDataRunId(projectId, workspace.id),
+        );
         if (controller.signal.aborted) return;
         setCheckingJob(sealJob);
         const sealedResult = await fetchDataAsk.waitForJob(
@@ -905,6 +975,7 @@ export function DataStudio({
             : `${selection.datasetName} loaded. Confirm when you are ready for Step 2.`,
       });
     } catch (error) {
+      if (isDataRunMismatch(error)) return;
       if (controller.signal.aborted) return;
       setCheckingSelection(null);
       setCheckingJob(null);
@@ -949,7 +1020,6 @@ export function DataStudio({
     ? datasetInfo.data.datasetName + " · v" + (datasetInfo.data.versionNumber ?? "—")
     : undefined;
   const [nowMode, setMode] = useNowComposerMode(openAsk?.callId);
-  const [chatMode, setChatMode] = useState<"ask" | "guide">(() => (canWrite ? "guide" : "ask"));
   if (progress.isPending) {
     return <DataStudioSkeleton />;
   }
@@ -1003,11 +1073,10 @@ export function DataStudio({
           </div>
         )}
         <StudioComposer
-          allowAsk={isChatTab}
-          allowBranch={!isAsk && !isChatTab}
+          allowBranch={false}
           context={composerContext}
           mode={composerMode}
-          setMode={isChatTab ? (next) => setChatMode(next === "guide" ? "guide" : "ask") : setMode}
+          setMode={isChatTab ? () => undefined : setMode}
           canWrite={canWrite}
           running={isAsk ? tutorRunning : turnRunning || agent.busyAction || branching}
           canQueueWhileRunning={!isAsk && turnRunning && !branching}
@@ -1197,7 +1266,7 @@ export function DataStudio({
             status={runStatus[status.kind]}
             historyHref={historyHref}
             galleryHref={galleryHref}
-            backLabel="Data workspaces"
+            backLabel="Dataset workspace"
             agentMode={agent.mode}
             onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
             canWrite={canWrite}
@@ -1237,7 +1306,7 @@ export function DataStudio({
             onAnswerAsk={(callId, payload) => void agent.answerAsk(callId, payload)}
             onDecideApproval={(input) => void agent.decideApproval(input)}
             composer={openApproval && !openAsk ? null : renderComposer(nowMode)}
-            askComposer={renderComposer(chatMode, { chatTab: true })}
+            askComposer={renderComposer("ask", { chatTab: true })}
             context={{
               version: version ?? null,
               sealed,

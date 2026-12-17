@@ -4,6 +4,7 @@ import apiService from "../../core";
 import { dataWorkspacePath } from "../fetch-workspaces";
 import { dswHandoff } from "./handoff";
 import type { DataJob } from "./jobs";
+import { withRunScope } from "./run-scope";
 
 export type StepState = "proposed" | "approved" | "rejected" | "in_fold";
 export type StepClass = "format" | "value" | "rows" | "outcome";
@@ -147,9 +148,10 @@ export const dswStepsParamsVersions = {
     projectId: string,
     workspaceId: string,
     body: OpenWorkspaceRequest,
+    runId?: string | null,
   ): Promise<ApiResult<OpenedWorkspaceResponse>> => {
     const response = await apiService.post<ApiResult<OpenedWorkspaceResponse>>(
-      `${base(projectId, workspaceId)}/open`,
+      withRunScope(`${base(projectId, workspaceId)}/open`, runId),
       body,
     );
     return response.data;
@@ -166,9 +168,10 @@ export const dswStepsParamsVersions = {
     projectId: string,
     workspaceId: string,
     stepId: string,
+    runId?: string | null,
   ): Promise<ApiResult<DataJob<StepPreviewResult>>> => {
     const response = await apiService.post<ApiResult<DataJob<StepPreviewResult>>>(
-      `${base(projectId, workspaceId)}/steps/${encodeURIComponent(stepId)}/preview`,
+      withRunScope(`${base(projectId, workspaceId)}/steps/${encodeURIComponent(stepId)}/preview`, runId),
     );
     return response.data;
   },
@@ -178,9 +181,10 @@ export const dswStepsParamsVersions = {
     workspaceId: string,
     revisionNumber: number,
     body: StepAddRequest,
+    runId?: string | null,
   ): Promise<ApiResult<RevisionItem>> => {
     const response = await apiService.post<ApiResult<RevisionItem>>(
-      `${base(projectId, workspaceId)}/revisions/${revisionNumber}/steps`,
+      withRunScope(`${base(projectId, workspaceId)}/revisions/${revisionNumber}/steps`, runId),
       body,
     );
     return response.data;
@@ -191,9 +195,13 @@ export const dswStepsParamsVersions = {
     workspaceId: string,
     revisionNumber: number,
     stepId: string,
+    runId?: string | null,
   ): Promise<ApiResult<RevisionItem>> => {
     const response = await apiService.delete<ApiResult<RevisionItem>>(
-      `${base(projectId, workspaceId)}/revisions/${revisionNumber}/steps/${encodeURIComponent(stepId)}`,
+      withRunScope(
+        `${base(projectId, workspaceId)}/revisions/${revisionNumber}/steps/${encodeURIComponent(stepId)}`,
+        runId,
+      ),
     );
     return response.data;
   },
@@ -204,9 +212,13 @@ export const dswStepsParamsVersions = {
     revisionNumber: number,
     stepId: string,
     body: StepUndoRequest,
+    runId?: string | null,
   ): Promise<ApiResult<StepUndoResponse>> => {
     const response = await apiService.post<ApiResult<StepUndoResponse>>(
-      `${base(projectId, workspaceId)}/revisions/${revisionNumber}/steps/${encodeURIComponent(stepId)}/undo`,
+      withRunScope(
+        `${base(projectId, workspaceId)}/revisions/${revisionNumber}/steps/${encodeURIComponent(stepId)}/undo`,
+        runId,
+      ),
       body,
     );
     return response.data;
@@ -218,9 +230,13 @@ export const dswStepsParamsVersions = {
     revisionNumber: number,
     stepId: string,
     body: StepApprovalRequest = {},
+    runId?: string | null,
   ): Promise<ApiResult<RevisionItem>> => {
     const response = await apiService.post<ApiResult<RevisionItem>>(
-      `${base(projectId, workspaceId)}/revisions/${revisionNumber}/steps/${encodeURIComponent(stepId)}/approve`,
+      withRunScope(
+        `${base(projectId, workspaceId)}/revisions/${revisionNumber}/steps/${encodeURIComponent(stepId)}/approve`,
+        runId,
+      ),
       body,
     );
     return response.data;
@@ -232,9 +248,13 @@ export const dswStepsParamsVersions = {
     revisionNumber: number,
     stepId: string,
     body: StepRejectionRequest,
+    runId?: string | null,
   ): Promise<ApiResult<RevisionItem>> => {
     const response = await apiService.post<ApiResult<RevisionItem>>(
-      `${base(projectId, workspaceId)}/revisions/${revisionNumber}/steps/${encodeURIComponent(stepId)}/reject`,
+      withRunScope(
+        `${base(projectId, workspaceId)}/revisions/${revisionNumber}/steps/${encodeURIComponent(stepId)}/reject`,
+        runId,
+      ),
       body,
     );
     return response.data;
@@ -244,9 +264,10 @@ export const dswStepsParamsVersions = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<CleanVersionItem[]>> => {
     const response = await apiService.get<ApiResult<CleanVersionItem[]>>(
-      `${base(projectId, workspaceId)}/versions`,
+      withRunScope(`${base(projectId, workspaceId)}/versions`, runId),
       undefined,
       { signal },
     );
@@ -257,9 +278,10 @@ export const dswStepsParamsVersions = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<ParamsResponse>> => {
     const response = await apiService.get<ApiResult<ParamsResponse>>(
-      `${base(projectId, workspaceId)}/params`,
+      withRunScope(`${base(projectId, workspaceId)}/params`, runId),
       undefined,
       { signal },
     );
@@ -270,9 +292,10 @@ export const dswStepsParamsVersions = {
     projectId: string,
     workspaceId: string,
     body: ParamsChangeRequest,
+    runId?: string | null,
   ): Promise<ApiResult<ParamsChangeResponse>> => {
     const response = await apiService.post<ApiResult<ParamsChangeResponse>>(
-      `${base(projectId, workspaceId)}/params`,
+      withRunScope(`${base(projectId, workspaceId)}/params`, runId),
       body,
     );
     return response.data;
@@ -298,6 +321,7 @@ export async function ensureWorkspaceOpened({
   purpose,
   outcome,
   signal,
+  runId,
 }: {
   projectId: string;
   workspaceId: string;
@@ -306,6 +330,7 @@ export async function ensureWorkspaceOpened({
   purpose: OpenWorkspacePurpose;
   outcome?: string | null;
   signal?: AbortSignal;
+  runId?: string | null;
 }): Promise<EnsureWorkspaceOpenedResult> {
   let openableId: string | null = null;
   try {
@@ -328,11 +353,12 @@ export async function ensureWorkspaceOpened({
   }
 
   try {
-    await dswStepsParamsVersions.openWorkspace(projectId, workspaceId, {
-      version_id: openableId,
-      purpose,
-      outcome: outcome ?? null,
-    });
+    await dswStepsParamsVersions.openWorkspace(
+      projectId,
+      workspaceId,
+      { version_id: openableId, purpose, outcome: outcome ?? null },
+      runId,
+    );
     return { opened: true, alreadyOpen: false, openedVersionId: openableId };
   } catch (error) {
     if (error instanceof ApiError && error.code === "WORKSPACE_ALREADY_OPENED") {

@@ -2,6 +2,7 @@ import type { ApiResult } from "@/types/api";
 
 import apiService from "../../core";
 import { dataWorkspacePath } from "../fetch-workspaces";
+import { withRunScope } from "./run-scope";
 
 export interface SkillEntryItem {
   name: string;
@@ -43,9 +44,10 @@ export const dswSkills = {
     projectId: string,
     workspaceId: string,
     name: string,
+    runId?: string | null,
   ): Promise<ApiResult<SkillUpgradeResponse>> => {
     const response = await apiService.post<ApiResult<SkillUpgradeResponse>>(
-      `${base(projectId, workspaceId)}/skills/${encodeURIComponent(name)}/upgrade`,
+      withRunScope(`${base(projectId, workspaceId)}/skills/${encodeURIComponent(name)}/upgrade`, runId),
     );
     return response.data;
   },

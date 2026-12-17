@@ -39,6 +39,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { invalidateHswWorkspace } from "@/hooks/use-hsw-workflow";
+import { useWorkspaceConfigQuery } from "@/hooks/use-workspace-configuration";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import {
   hswApi,
@@ -57,6 +58,7 @@ import { stripInternalIdsFromCopy, summarizeQuestionRefs } from "../data-studio/
 import { decideHandoff, resetHandoffDecision, useHandoffApprovals } from "../data-studio/workspace-adapter";
 import { StudioAside, useStudioPanel } from "../studio-layout";
 import type { StudioStep } from "../studio-steps";
+import { WorkspaceConfigSettings } from "../workspace-config-settings";
 import { workspaceUrl } from "../workspace-links";
 import { parseCarriedLimitation, renderLimitationHighlights } from "./hsw-handoff-tab";
 
@@ -162,6 +164,7 @@ export function HswContractAside({
   stepCount: number;
   onSelectPhase: (phase: QuestionPhaseKey) => void;
 }) {
+  const inStudio = Boolean(useStudioPanel());
   const pinnedData = progress?.data;
   const primaryQuestion = (progress?.questions ?? []).find((q) => Boolean(q.chosen || q.chosen_by));
   const hypothesesCount = (progress?.hypotheses ?? []).length;
@@ -173,7 +176,10 @@ export function HswContractAside({
   return (
     <aside
       aria-label="Hypothesis workspace summary"
-      className="hidden min-h-0 w-[21rem] shrink-0 flex-col overflow-y-auto border-l bg-background xl:flex"
+      className={cn(
+        "min-h-0 flex-col overflow-y-auto",
+        inStudio ? "hidden w-[21rem] shrink-0 border-l bg-background xl:flex" : "flex w-full bg-card",
+      )}
     >
       {/* 1. Workspace & Linked Data Contract */}
       <div className="flex flex-col gap-3 border-b border-border/70 px-4 py-4">
@@ -645,7 +651,7 @@ export function HswHandoffsView({
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+    <div className={cn("flex w-full min-w-0 flex-col gap-5", panel && "mx-auto max-w-5xl")}>
       {/* Editorial header (mirrors DSW HandoffsView) */}
       <section aria-label="Handoffs overview" className="flex flex-col gap-1.5 border-b border-border/70 pb-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -893,6 +899,7 @@ export function HswHandoffDetailAside({
   selectedId: string | null;
   onSelectPhase: (phase: QuestionPhaseKey) => void;
 }) {
+  const inStudio = Boolean(useStudioPanel());
   const [checksOpen, setChecksOpen] = useState(false);
   const [showAllLimitations, setShowAllLimitations] = useState(false);
 
@@ -970,7 +977,12 @@ export function HswHandoffDetailAside({
 
   return (
     <StudioAside>
-      <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-y-auto bg-sidebar p-4 xl:w-[34rem] 2xl:w-[38rem]">
+      <div
+        className={cn(
+          "flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4",
+          inStudio ? "bg-sidebar xl:w-[34rem] 2xl:w-[38rem]" : "bg-card",
+        )}
+      >
         {/* 1. Compact Passport Header (mirrors DSW HandoffDetailAside) */}
         <header className="flex flex-col gap-2.5 border-t-[3px] border-t-foreground/85 border-b border-b-border/80 py-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1358,119 +1370,207 @@ export function HswSettingsView({
   handoff?: QuestionHandoffResponse | undefined;
   canWrite: boolean;
 }) {
-  const [tab, setTab] = useState<"general" | "danger">("general");
+  const inStudio = Boolean(useStudioPanel());
+  const [tab, setTab] = useState<"general" | "research" | "agent" | "danger">("general");
+  const configQuery = useWorkspaceConfigQuery(projectId, workspace.id, true);
   const pinnedData = progress?.data;
   const intake = canvas?.intake ?? handoff?.intake ?? null;
   const primaryQuestion = (progress?.questions ?? []).find((q) => Boolean(q.chosen || q.chosen_by));
   const heldOutRows = pinnedData?.held_out?.rows ?? null;
 
+  const researchOverrides = (configQuery.data?.settings ?? []).filter(
+    (s) => s.set_here && (s.key.startsWith("question.") || s.key.startsWith("literature.")),
+  ).length;
+  const agentOverrides = (configQuery.data?.settings ?? []).filter(
+    (s) => s.set_here && (s.key.startsWith("agent.") || s.key.startsWith("critic.")),
+  ).length;
+
+  const navItems: readonly {
+    id: "general" | "research" | "agent" | "danger";
+    label: string;
+    group: "workspace" | "danger";
+    count?: number;
+  }[] = [
+    { id: "general", label: "General", group: "workspace" },
+    {
+      id: "research",
+      label: "Research & literature",
+      group: "workspace",
+      count: researchOverrides > 0 ? researchOverrides : undefined,
+    },
+    {
+      id: "agent",
+      label: "Agent & reviewer",
+      group: "workspace",
+      count: agentOverrides > 0 ? agentOverrides : undefined,
+    },
+    { id: "danger", label: "Danger zone", group: "danger" },
+  ];
+
+  const activeTitle = navItems.find((item) => item.id === tab)?.label ?? "Settings";
+  const readOnlyBadge = !canWrite ? (
+    <Badge variant="outline" className="gap-1 text-muted-foreground text-xs">
+      <Lock className="size-3" aria-hidden />
+      Read-only
+    </Badge>
+  ) : undefined;
+
+  const renderNavItem = (item: (typeof navItems)[number]) => {
+    const active = tab === item.id;
+    const danger = item.group === "danger";
+    return (
+      <button
+        key={item.id}
+        type="button"
+        aria-current={active ? "page" : undefined}
+        onClick={() => setTab(item.id)}
+        className={cn(
+          "flex h-8 w-full shrink-0 cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md px-2.5 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+          active && "bg-sidebar-accent font-medium",
+          !active && "hover:bg-sidebar-accent/60",
+          danger && "text-destructive",
+          !danger && active && "text-sidebar-accent-foreground",
+          !danger && !active && "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <span className="truncate">{item.label}</span>
+        {item.count !== undefined && (
+          <span className="shrink-0 rounded bg-secondary px-1.5 py-px font-mono text-[10px] text-muted-foreground tabular-nums">
+            {item.count}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   return (
-    <div className="@container/settings mx-auto flex w-full max-w-5xl flex-col gap-5 pb-8">
-      <div className="flex flex-col gap-3">
-        <SettingsHeading
-          title="Settings"
-          action={
-            !canWrite ? (
-              <Badge variant="outline" className="gap-1 text-muted-foreground text-xs">
-                <Lock className="size-3" aria-hidden />
-                Read-only
-              </Badge>
-            ) : undefined
-          }
-        />
+    <div
+      className={cn(
+        "grid w-full gap-6 pb-8 lg:grid-cols-[12.5rem_minmax(0,1fr)] lg:gap-10",
+        inStudio && "mx-auto max-w-5xl",
+      )}
+    >
+      <nav aria-label="Hypothesis workspace settings" className="min-w-0">
+        <ul className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1 [scrollbar-width:none] lg:hidden">
+          {navItems.map((item) => (
+            <li key={item.id} className="shrink-0">
+              {renderNavItem(item)}
+            </li>
+          ))}
+        </ul>
 
-        <div role="tablist" aria-label="Hypothesis workspace settings" className="flex items-center gap-1 border-b">
-          {(
-            [
-              { id: "general", label: "General" },
-              { id: "danger", label: "Danger zone" },
-            ] as const
-          ).map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTab(item.id)}
-                className={cn(
-                  "relative -mb-px inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap border-0 border-b-2 px-3 py-2 font-medium text-xs outline-none transition-colors focus-visible:rounded-t-sm focus-visible:ring-2 focus-visible:ring-ring/40 sm:text-[13px]",
-                  active
-                    ? "border-b-foreground text-foreground"
-                    : "border-b-transparent text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+        <div className="sticky top-6 hidden flex-col gap-5 lg:flex">
+          <div className="flex flex-col gap-0.5">
+            <p className="px-2.5 pb-1 font-semibold text-foreground text-xs uppercase tracking-wide">Workspace</p>
+            <ul className="flex flex-col gap-0.5">
+              {navItems
+                .filter((item) => item.group === "workspace")
+                .map((item) => (
+                  <li key={item.id}>{renderNavItem(item)}</li>
+                ))}
+            </ul>
+          </div>
+
+          <div className="flex flex-col gap-0.5 border-t pt-5">
+            <ul className="flex flex-col gap-0.5">
+              {navItems
+                .filter((item) => item.group === "danger")
+                .map((item) => (
+                  <li key={item.id}>{renderNavItem(item)}</li>
+                ))}
+            </ul>
+          </div>
         </div>
-      </div>
+      </nav>
 
-      {tab === "general" && (
-        <SettingsGroup>
-          <SettingsRow label="Workspace" hint="Display name for this workspace.">
-            <div className="flex flex-wrap items-center gap-2 sm:pt-0.5">
-              <span className="font-medium text-sm">{workspace.name}</span>
-            </div>
-          </SettingsRow>
-          <SettingsRow label="Linked Data Card" hint="Source data contract and holdout protection.">
-            <div className="flex flex-wrap items-center gap-2 sm:pt-1">
-              {pinnedData?.workspace_id ? (
-                <Link
-                  href={workspaceUrl(projectId, pinnedData.workspace_id)}
-                  className="inline-flex items-center gap-1.5 font-medium text-sm text-teal-800 hover:underline dark:text-teal-300"
-                >
-                  <Database className="size-3.5" aria-hidden />
-                  Open linked Data workspace
-                </Link>
-              ) : (
-                <span className="text-muted-foreground text-sm">Not pinned</span>
-              )}
-              {pinnedData?.readiness && (
-                <Badge variant="secondary" className="h-5 font-mono text-[11px]">
-                  {pinnedData.readiness}
-                </Badge>
-              )}
-              {heldOutRows !== null && heldOutRows > 0 && (
-                <span className="font-mono text-muted-foreground text-xs tabular-nums">
-                  {heldOutRows.toLocaleString("en-US")} rows sealed
-                </span>
-              )}
-            </div>
-          </SettingsRow>
-          <SettingsRow label="Problem & scope" hint="Initial intake recorded for this research line.">
-            <div className="flex flex-col gap-1 sm:pt-1">
-              <p className="text-foreground/85 text-sm leading-relaxed">
-                {intake?.problem ? stripInternalIdsFromCopy(intake.problem) : "Not recorded"}
+      <div
+        key={tab}
+        className="@container/settings fade-in-0 flex min-w-0 animate-in flex-col gap-5 duration-200 motion-reduce:animate-none"
+      >
+        <SettingsHeading title={activeTitle} action={readOnlyBadge} />
+
+        {tab === "general" && (
+          <SettingsGroup>
+            <SettingsRow label="Workspace" hint="Display name for this workspace.">
+              <div className="flex flex-wrap items-center gap-2 sm:pt-0.5">
+                <span className="font-medium text-sm">{workspace.name}</span>
+              </div>
+            </SettingsRow>
+            <SettingsRow label="Linked Data Card" hint="Source data contract and holdout protection.">
+              <div className="flex flex-wrap items-center gap-2 sm:pt-1">
+                {pinnedData?.workspace_id ? (
+                  <Link
+                    href={workspaceUrl(projectId, pinnedData.workspace_id)}
+                    className="inline-flex items-center gap-1.5 font-medium text-sm text-teal-800 hover:underline dark:text-teal-300"
+                  >
+                    <Database className="size-3.5" aria-hidden />
+                    Open linked Data workspace
+                  </Link>
+                ) : (
+                  <span className="text-muted-foreground text-sm">Not pinned</span>
+                )}
+                {pinnedData?.readiness && (
+                  <Badge variant="secondary" className="h-5 font-mono text-[11px]">
+                    {pinnedData.readiness}
+                  </Badge>
+                )}
+                {heldOutRows !== null && heldOutRows > 0 && (
+                  <span className="font-mono text-muted-foreground text-xs tabular-nums">
+                    {heldOutRows.toLocaleString("en-US")} rows sealed
+                  </span>
+                )}
+              </div>
+            </SettingsRow>
+            <SettingsRow label="Problem & scope" hint="Initial intake recorded for this research line.">
+              <div className="flex flex-col gap-1 sm:pt-1">
+                <p className="text-foreground/85 text-sm leading-relaxed">
+                  {intake?.problem ? stripInternalIdsFromCopy(intake.problem) : "Not recorded"}
+                </p>
+                {intake?.scope && (
+                  <p className="text-muted-foreground text-xs">{stripInternalIdsFromCopy(intake.scope)}</p>
+                )}
+              </div>
+            </SettingsRow>
+            <SettingsRow label="Primary question" hint="Selected research question carried into hypotheses & handoff.">
+              <p className="text-muted-foreground text-sm leading-relaxed sm:pt-1">
+                {primaryQuestion?.text ? stripInternalIdsFromCopy(primaryQuestion.text) : "Not chosen yet"}
               </p>
-              {intake?.scope && (
-                <p className="text-muted-foreground text-xs">{stripInternalIdsFromCopy(intake.scope)}</p>
-              )}
-            </div>
-          </SettingsRow>
-          <SettingsRow label="Primary question" hint="Selected research question carried into hypotheses & handoff.">
-            <p className="text-muted-foreground text-sm leading-relaxed sm:pt-1">
-              {primaryQuestion?.text ? stripInternalIdsFromCopy(primaryQuestion.text) : "Not chosen yet"}
-            </p>
-          </SettingsRow>
-        </SettingsGroup>
-      )}
+            </SettingsRow>
+          </SettingsGroup>
+        )}
 
-      {tab === "danger" && (
-        <SettingsGroup className="border-destructive/30">
-          <SettingsRow
-            inline
-            label="Archive workspace"
-            hint="Runs and hypothesis records stay readable, while no new runs can start. Archiving is not available yet."
-          >
-            <Button type="button" variant="outline" size="sm" disabled>
-              Archive
-            </Button>
-          </SettingsRow>
-        </SettingsGroup>
-      )}
+        {tab === "research" && (
+          <WorkspaceConfigSettings
+            projectId={projectId}
+            workspaceId={workspace.id}
+            section="research"
+            canWrite={canWrite}
+          />
+        )}
+
+        {tab === "agent" && (
+          <WorkspaceConfigSettings
+            projectId={projectId}
+            workspaceId={workspace.id}
+            section="agent"
+            canWrite={canWrite}
+          />
+        )}
+
+        {tab === "danger" && (
+          <SettingsGroup className="border-destructive/30">
+            <SettingsRow
+              inline
+              label="Archive workspace"
+              hint="Runs and hypothesis records stay readable, while no new runs can start. Archiving is not available yet."
+            >
+              <Button type="button" variant="outline" size="sm" disabled>
+                Archive
+              </Button>
+            </SettingsRow>
+          </SettingsGroup>
+        )}
+      </div>
     </div>
   );
 }

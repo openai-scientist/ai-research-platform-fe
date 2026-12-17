@@ -961,41 +961,8 @@ export function WorkspaceTimeline({
   const chatStartedAtMs = usingTutorChat ? (tutor?.turnStartedAtMs ?? Date.now()) : effectiveStartedAtMs;
 
   const visibleItems = useMemo(() => {
-    const conversationalFromMain = (): TimelineItem[] => {
-      return items.filter((item) => {
-        if ((item.kind === "ask_question" || item.kind === "approval_request") && item.state === "open") {
-          return false;
-        }
-        if (item.kind === "tool_card" && suppressedLiveToolIds.has(item.id)) {
-          return false;
-        }
-        if (item.kind === "user_message") {
-          return !isInternalWorkflowPrompt(item.text);
-        }
-        if (item.kind === "tool_card") return item.actor !== "critic";
-        if (item.kind === "ask_question" && item.state === "answered") return true;
-        if (item.kind === "approval_request" && item.state !== "open") return true;
-        if (item.kind === "agent_message") return item.actor !== "critic";
-        return false;
-      });
-    };
-
     if (usingTutorChat) {
-      const tutorItems = tutor?.items ?? [];
-      const mainChat = conversationalFromMain();
-      if (mainChat.length === 0) return tutorItems;
-      const seenIds = new Set<string>();
-      const merged: TimelineItem[] = [];
-      for (const item of [...tutorItems, ...mainChat]) {
-        if (seenIds.has(item.id)) continue;
-        seenIds.add(item.id);
-        merged.push(item);
-      }
-      return merged.sort((a, b) => {
-        const ta = Date.parse(a.createdAt) || 0;
-        const tb = Date.parse(b.createdAt) || 0;
-        return ta !== tb ? ta - tb : a.seq - b.seq;
-      });
+      return (tutor?.items ?? []).filter((item) => item.kind === "user_message" || item.kind === "agent_message");
     }
     return items.filter((item) => {
       // Open ask_question / approval_request items expand from the composer dock rather than floating mid-stream.
@@ -1085,8 +1052,8 @@ export function WorkspaceTimeline({
     lastEntryId,
     chatStreaming?.text.length,
     chatLiveSteps.length,
-    streaming?.text.length,
-    effectiveLiveSteps.length,
+    usingTutorChat ? 0 : streaming?.text.length,
+    usingTutorChat ? 0 : effectiveLiveSteps.length,
   ].join(":");
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: auto-scroll smoothly whenever timeline grows or streams
@@ -1135,8 +1102,7 @@ export function WorkspaceTimeline({
     groupedEntries.length > 0 ||
     chatStreaming !== null ||
     chatIsWorking ||
-    isWorking ||
-    (!usingTutorChat && allPhasesDone);
+    (!usingTutorChat && (isWorking || allPhasesDone));
 
   const entries = useMemo(() => activityRows(items), [items]);
   const canStart = !isWorking && studioPhase === "ready" && !allPhasesDone && !hasAgentActivity;
@@ -1574,7 +1540,7 @@ export function WorkspaceTimeline({
                     </div>
                   )}
 
-                {usingTutorChat && groupedEntries.length === 0 && !chatIsWorking && !chatStreaming && !isWorking && (
+                {usingTutorChat && groupedEntries.length === 0 && !chatIsWorking && !chatStreaming && (
                   <div className="flex flex-col gap-1.5 px-1 py-4 text-xs text-muted-foreground">
                     <p className="font-medium text-foreground">Workspace tutor</p>
                     <p className="leading-relaxed">
@@ -1853,31 +1819,8 @@ export function WorkspaceTimeline({
                     </ThreadPrimitive.Messages>
 
                     {/* Live thinking + smooth streaming reply inside Ask the assistant */}
-                    {(chatIsWorking ||
-                      chatStreaming !== null ||
-                      (usingTutorChat && (isWorking || (streaming?.text.length ?? 0) > 0))) && (
+                    {(chatIsWorking || chatStreaming !== null) && (
                       <div className="flex min-w-0 flex-col gap-3">
-                        {usingTutorChat && isWorking && (
-                          <AgentLiveActivity
-                            startedAtMs={effectiveStartedAtMs}
-                            steps={effectiveLiveSteps}
-                            writing={Boolean(streaming?.text)}
-                            stopping={busyAgentAction}
-                            defaultCollapsed
-                            onSelectPhaseCard={onSelectPhaseCard}
-                          />
-                        )}
-                        {usingTutorChat && streaming && streaming.text.length > 0 && (
-                          <div className="min-w-0">
-                            <DraftAnswerText
-                              text={stripInternalIds(streaming.text)}
-                              writing
-                              animate
-                              fadeWords={false}
-                              className={RAIL_ANSWER_TEXT_CLASS}
-                            />
-                          </div>
-                        )}
                         {chatIsWorking && (
                           <AgentLiveActivity
                             startedAtMs={chatStartedAtMs}
@@ -2083,8 +2026,8 @@ export function WorkspaceTimeline({
                             transition={{ type: "spring", stiffness: 340, damping: 28, mass: 0.8 }}
                             className="absolute inset-x-2 bottom-2 z-50 mx-auto flex max-h-[calc(100%-1rem)] w-[calc(100%-1rem)] max-w-4xl origin-bottom flex-col overflow-hidden rounded-2xl border-2 border-amber-500/60 bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-2xl ring-1 ring-amber-500/20 outline-none sm:inset-x-4 sm:bottom-4 sm:max-h-[calc(100%-2rem)] sm:w-[calc(100%-2rem)] dark:border-amber-400/50 dark:ring-amber-400/20"
                           >
-                            <div className="flex shrink-0 items-center justify-between border-amber-500/25 border-b bg-amber-500/12 px-4 py-2 dark:border-amber-400/25 dark:bg-amber-400/14">
-                              <DialogTitle className="flex items-center gap-2 font-semibold text-amber-950 text-sm dark:text-amber-100">
+                            <div className="flex shrink-0 items-center justify-between border-b bg-card px-4 py-2">
+                              <DialogTitle className="flex items-center gap-2 font-semibold text-foreground text-sm">
                                 <span className="relative flex size-2 shrink-0" aria-hidden="true">
                                   <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-500 opacity-75 motion-reduce:hidden" />
                                   <span className="relative inline-flex size-2 rounded-full bg-amber-500" />
@@ -2095,7 +2038,7 @@ export function WorkspaceTimeline({
                                 <Button
                                   size="sm"
                                   variant="ghost"
-                                  className="text-amber-950 hover:bg-amber-500/15 hover:text-amber-950 dark:text-amber-100 dark:hover:bg-amber-400/15 dark:hover:text-amber-50"
+                                  className="text-muted-foreground hover:text-foreground"
                                 >
                                   <ChevronDown data-icon="inline-start" /> Hide to review workspace
                                 </Button>

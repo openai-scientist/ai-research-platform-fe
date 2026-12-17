@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useApiQuery } from "@/hooks/use-api";
+import { useWorkspaceRunId } from "@/hooks/use-data-run-scope";
 import { dswFeaturesKey, dswPatternsKey } from "@/hooks/use-dsw-workflow";
 import { dswEdaFeaturesPatternsOutcome, type FeatureItem, type PatternItem } from "@/lib/api/services/dsw";
 
@@ -46,9 +47,10 @@ export function FeaturesPatternsPanel({
   datasetId: string | null | undefined;
   checked: boolean;
 }) {
+  const runId = useWorkspaceRunId(projectId, workspaceId);
   const featuresQuery = useApiQuery(
-    dswFeaturesKey(projectId, workspaceId),
-    async (signal) => (await dswEdaFeaturesPatternsOutcome.listFeatures(projectId, workspaceId, signal)).data,
+    [...dswFeaturesKey(projectId, workspaceId), runId ?? "default"],
+    async (signal) => (await dswEdaFeaturesPatternsOutcome.listFeatures(projectId, workspaceId, signal, runId)).data,
     {
       enabled: checked && Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_CODES,
@@ -57,8 +59,8 @@ export function FeaturesPatternsPanel({
   );
 
   const patternsQuery = useApiQuery(
-    dswPatternsKey(projectId, workspaceId),
-    async (signal) => (await dswEdaFeaturesPatternsOutcome.listPatterns(projectId, workspaceId, signal)).data,
+    [...dswPatternsKey(projectId, workspaceId), runId ?? "default"],
+    async (signal) => (await dswEdaFeaturesPatternsOutcome.listPatterns(projectId, workspaceId, signal, runId)).data,
     {
       enabled: checked && Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_CODES,

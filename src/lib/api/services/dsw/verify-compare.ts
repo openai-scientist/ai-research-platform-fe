@@ -3,6 +3,7 @@ import type { ApiResult } from "@/types/api";
 import apiService from "../../core";
 import { dataWorkspacePath } from "../fetch-workspaces";
 import type { DataJob } from "./jobs";
+import { withRunScope } from "./run-scope";
 
 export interface VerifyRequest {
   version?: string | null;
@@ -61,9 +62,10 @@ export const dswVerifyCompare = {
     projectId: string,
     workspaceId: string,
     body: VerifyRequest = {},
+    runId?: string | null,
   ): Promise<ApiResult<DataJob<VerificationResult>>> => {
     const response = await apiService.post<ApiResult<DataJob<VerificationResult>>>(
-      `${base(projectId, workspaceId)}/verify`,
+      withRunScope(`${base(projectId, workspaceId)}/verify`, runId),
       body,
     );
     return response.data;
@@ -73,9 +75,10 @@ export const dswVerifyCompare = {
     projectId: string,
     workspaceId: string,
     body: CompareVersionsRequest,
+    runId?: string | null,
   ): Promise<ApiResult<DataJob<CompareVersionsResult>>> => {
     const response = await apiService.post<ApiResult<DataJob<CompareVersionsResult>>>(
-      `${base(projectId, workspaceId)}/compare`,
+      withRunScope(`${base(projectId, workspaceId)}/compare`, runId),
       body,
     );
     return response.data;

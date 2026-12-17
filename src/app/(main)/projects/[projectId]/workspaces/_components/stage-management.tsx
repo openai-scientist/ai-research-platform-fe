@@ -1,0 +1,360 @@
+"use client";
+
+import { useState } from "react";
+
+import { useQuery } from "@tanstack/react-query";
+import { cn } from "cn";
+import { Layers, ShieldCheck } from "lucide-react";
+import { toast } from "sonner";
+
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { WorkspaceRunScopeProvider } from "@/hooks/use-data-run-scope";
+import {
+  useHswCanvas,
+  useHswEvidence,
+  useHswHandoff,
+  useHswPhases,
+  useHswProgress,
+  useHswRuns,
+} from "@/hooks/use-hsw-workflow";
+import type { ProjectItem } from "@/lib/api/services/fetch-project";
+import {
+  defaultStageWorkspace,
+  type ProjectWorkspace,
+  WORKSPACE_KIND_INFO,
+  type WorkspaceKind,
+} from "@/lib/api/services/fetch-workspaces";
+import { stageRuns } from "@/lib/api/services/stage-runs";
+
+import { HandoffDetailAside, HandoffsView, SettingsView } from "./data-studio/handoffs-settings-views";
+import { useDataWorkspaces } from "./data-studio/use-data-workspaces";
+import { useWorkspaceDataset } from "./data-studio/use-workspace-dataset";
+import { type VersionAsideTab, VersionDetailAside, VersionsView } from "./data-studio/versions-view";
+import type { WorkspaceSummary } from "./data-studio/workspace-model";
+import { HswHandoffDetailAside, HswHandoffsView, HswSettingsView } from "./question-studio/hsw-workspace-views";
+
+type ManagementTab = "versions" | "handoffs" | "settings";
+
+function ManagementSkeleton() {
+  return (
+    <div
+      className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_27rem] 2xl:grid-cols-[minmax(0,1fr)_30rem]"
+      role="status"
+      aria-label="Loading stage management"
+    >
+      <div className="flex flex-col gap-3">
+        <Skeleton className="h-12 w-full rounded-xl" />
+        <Skeleton className="h-56 w-full rounded-xl" />
+      </div>
+      <Skeleton className="h-72 w-full rounded-xl" />
+    </div>
+  );
+}
+
+function DataOwner({
+  projectId,
+  summary,
+  tab,
+  canWrite,
+}: {
+  projectId: string;
+  summary: WorkspaceSummary;
+  tab: ManagementTab;
+  canWrite: boolean;
+}) {
+  const dataset = useWorkspaceDataset(projectId, summary);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [asideTab, setAsideTab] = useState<VersionAsideTab>("inspect");
+  const shared = { projectId, summary, dataset };
+
+  if (tab === "settings") return <SettingsView {...shared} canWrite={canWrite} />;
+  if (tab === "versions") {
+    return (
+      <div
+        className={cn(
+          "grid items-start gap-6",
+          asideTab === "compare"
+            ? "xl:grid-cols-[minmax(0,1fr)_34rem] 2xl:grid-cols-[minmax(0,1fr)_38rem]"
+            : "xl:grid-cols-[minmax(0,1fr)_27rem] 2xl:grid-cols-[minmax(0,1fr)_30rem]",
+        )}
+      >
+        <VersionsView
+          {...shared}
+          selectedId={selected}
+          onSelect={setSelected}
+          asideTab={asideTab}
+          onAsideTabChange={setAsideTab}
+        />
+        <div className="min-w-0 overflow-hidden rounded-xl border border-border/80 bg-card">
+          <VersionDetailAside
+            {...shared}
+            selectedId={selected}
+            canWrite={canWrite}
+            asideTab={asideTab}
+            onAsideTabChange={setAsideTab}
+          />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_29rem] 2xl:grid-cols-[minmax(0,1fr)_33rem]">
+      <HandoffsView {...shared} canWrite={canWrite} approveId={null} selectedId={selected} onSelect={setSelected} />
+      <div className="min-w-0 overflow-hidden rounded-xl border border-border/80 bg-card">
+        <HandoffDetailAside {...shared} selectedId={selected} />
+      </div>
+    </div>
+  );
+}
+
+function DataManagement({
+  projectId,
+  workspace,
+  tab,
+  canWrite,
+  runId,
+}: {
+  projectId: string;
+  workspace: ProjectWorkspace;
+  tab: ManagementTab;
+  canWrite: boolean;
+  runId: string | null;
+}) {
+  const { summaries, isPending } = useDataWorkspaces(projectId, workspace.id, runId);
+  const summary = summaries.find((item) => item.home.id === workspace.id);
+  if (!summary && isPending) return <ManagementSkeleton />;
+  if (!summary) {
+    return <ManagementEmpty title="Workspace unavailable" description="This workspace could not be found." />;
+  }
+  return (
+    <DataOwner
+      key={`${workspace.id}:${runId ?? "default"}:${tab}`}
+      projectId={projectId}
+      summary={summary}
+      tab={tab}
+      canWrite={canWrite}
+    />
+  );
+}
+
+function QuestionOwner({
+  projectId,
+  workspace,
+  tab,
+  canWrite,
+  runId,
+}: {
+  projectId: string;
+  workspace: ProjectWorkspace;
+  tab: ManagementTab;
+  canWrite: boolean;
+  runId: string | null;
+}) {
+  const progress = useHswProgress(projectId, workspace.id, runId);
+  const canvas = useHswCanvas(projectId, workspace.id, runId);
+  const handoff = useHswHandoff(projectId, workspace.id, runId);
+  const runs = useHswRuns(projectId, workspace.id);
+  const phases = useHswPhases(projectId, workspace.id, runId);
+  const evidence = useHswEvidence(projectId, workspace.id, runId);
+  const [selected, setSelected] = useState<string | null>(null);
+
+  if (tab === "settings") {
+    return (
+      <HswSettingsView
+        projectId={projectId}
+        workspace={workspace}
+        progress={progress.data}
+        canvas={canvas.data}
+        handoff={handoff.data}
+        canWrite={canWrite}
+      />
+    );
+  }
+  if (tab === "versions") {
+    return (
+      <ManagementEmpty title="No versions available" description="Version history is not available for this stage." />
+    );
+  }
+  const records = runs.data ?? [];
+  const openRun =
+    (runId ? records.find((run) => run.id === runId) : null) ?? records.find((run) => run.status === "running") ?? null;
+  const phaseList = phases.data?.phases ?? [];
+  return (
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_29rem] 2xl:grid-cols-[minmax(0,1fr)_33rem]">
+      <HswHandoffsView
+        projectId={projectId}
+        workspace={workspace}
+        runs={records}
+        handoff={handoff.data}
+        progress={progress.data}
+        openRun={openRun}
+        canWrite={canWrite}
+        selectedId={selected}
+        onSelect={setSelected}
+        onOpenHandoffStep={() => toast.info("Open a run from the Runs tab to continue its handoff.")}
+      />
+      <div className="min-w-0 overflow-hidden rounded-xl border border-border/80 bg-card">
+        <HswHandoffDetailAside
+          projectId={projectId}
+          workspace={workspace}
+          runs={records}
+          progress={progress.data}
+          phases={phases.data}
+          canvas={canvas.data}
+          evidence={evidence.data}
+          handoff={handoff.data}
+          doneCount={phaseList.filter((phase) => phase.state === "done").length}
+          stepCount={phaseList.length}
+          selectedId={selected}
+          onSelectPhase={() => toast.info("Open a run from the Runs tab to continue its handoff.")}
+        />
+      </div>
+    </div>
+  );
+}
+
+function ManagementEmpty({ title, description }: { title: string; description: string }) {
+  return (
+    <Empty className="border bg-card py-10">
+      <EmptyHeader>
+        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyDescription>{description}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  );
+}
+
+export function StageManagement({
+  project,
+  workspaces,
+  kind,
+  tab,
+  canWrite,
+  initialOwnerId,
+}: {
+  project: ProjectItem;
+  workspaces: ProjectWorkspace[];
+  kind: WorkspaceKind;
+  tab: ManagementTab;
+  canWrite: boolean;
+  initialOwnerId?: string;
+}) {
+  const owners = workspaces.filter(
+    (workspace) =>
+      workspace.kind === kind &&
+      !workspace.archived_at &&
+      (workspace.id === initialOwnerId || (!workspace.stage_workspace_id && !/^\[dsw-run:/i.test(workspace.name))),
+  );
+  const defaultOwner = defaultStageWorkspace(owners, kind);
+  const owner = owners.find((item) => item.id === initialOwnerId) ?? defaultOwner;
+  const history = useQuery({
+    queryKey: ["stage-history", project.id],
+    queryFn: ({ signal }) => stageRuns.history(project.id, signal),
+    enabled: Boolean(owner && (kind === "data" || kind === "question")),
+  });
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+
+  if (!owner) {
+    return (
+      <ManagementEmpty title="Stage unavailable" description="The stage workspace has not been provisioned yet." />
+    );
+  }
+
+  const stageInfo = WORKSPACE_KIND_INFO[kind];
+  const activeRuns = (history.data?.data ?? []).filter(
+    (run) => run.workspace_id === owner.id && run.status === "running",
+  );
+  const needsRunChoice = (kind === "data" || kind === "question") && activeRuns.length > 1;
+  const validSelectedRunId = selectedRunId && activeRuns.some((run) => run.id === selectedRunId) ? selectedRunId : null;
+  const effectiveRunId = needsRunChoice ? validSelectedRunId : (activeRuns[0]?.id ?? null);
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      {needsRunChoice && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/25 px-3.5 py-2.5 text-xs">
+          <span className="text-muted-foreground">
+            {activeRuns.length} runs are active in this workspace. Select a run to inspect its {tab}.
+          </span>
+          <Select value={validSelectedRunId ?? ""} onValueChange={setSelectedRunId}>
+            <SelectTrigger aria-label="Select active run" className="h-8 w-full bg-background text-xs sm:w-72">
+              <SelectValue placeholder="Select an active run…" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {activeRuns.map((run) => (
+                  <SelectItem key={run.id} value={run.id}>
+                    #{String(run.number).padStart(3, "0")} · {run.title}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+
+      {history.isPending && (kind === "data" || kind === "question") ? (
+        <ManagementSkeleton />
+      ) : needsRunChoice && !validSelectedRunId ? (
+        <ManagementEmpty
+          title="Select an active run"
+          description="Multiple runs are active in this workspace. Choose an active run above to load this view."
+        />
+      ) : kind === "data" ? (
+        <WorkspaceRunScopeProvider projectId={project.id} workspaceId={owner.id} runId={effectiveRunId}>
+          <DataManagement
+            projectId={project.id}
+            workspace={owner}
+            tab={tab}
+            canWrite={canWrite}
+            runId={effectiveRunId}
+          />
+        </WorkspaceRunScopeProvider>
+      ) : kind === "question" ? (
+        <WorkspaceRunScopeProvider projectId={project.id} workspaceId={owner.id} runId={effectiveRunId}>
+          <QuestionOwner
+            key={`${owner.id}:${effectiveRunId ?? "default"}:${tab}`}
+            projectId={project.id}
+            workspace={owner}
+            tab={tab}
+            canWrite={canWrite}
+            runId={effectiveRunId}
+          />
+        </WorkspaceRunScopeProvider>
+      ) : tab === "settings" ? (
+        <Card className="max-w-2xl">
+          <CardHeader>
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Layers className="size-4 text-muted-foreground" aria-hidden />
+                Stage settings
+              </CardTitle>
+              <Badge variant="outline" className="gap-1 text-xs">
+                <ShieldCheck className="size-3" aria-hidden />
+                {canWrite ? "Contributor access" : "Read-only"}
+              </Badge>
+            </div>
+            <CardDescription>{stageInfo.description}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <dl className="grid grid-cols-1 gap-3 border-border/60 border-t pt-4 text-sm sm:grid-cols-2">
+              <div>
+                <dt className="font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider">Workspace</dt>
+                <dd className="mt-0.5 font-medium text-foreground">{owner.name}</dd>
+              </div>
+              <div>
+                <dt className="font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider">Stage</dt>
+                <dd className="mt-0.5 font-medium text-foreground">{stageInfo.label}</dd>
+              </div>
+            </dl>
+          </CardContent>
+        </Card>
+      ) : (
+        <ManagementEmpty title={`No ${tab} available`} description="This stage does not provide this view yet." />
+      )}
+    </div>
+  );
+}

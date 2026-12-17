@@ -554,8 +554,8 @@ export function SheetDecisionPanel({
       className={cn(
         "flex min-w-0 flex-col [overflow-wrap:anywhere]",
         docked
-          ? "min-h-0 bg-amber-500/[0.06] dark:bg-amber-400/[0.08]"
-          : "ds-land max-h-[55dvh] gap-2.5 overflow-y-auto overscroll-contain rounded-xl bg-amber-500/[0.06] p-3 shadow-sm ring-1 ring-amber-500/55 dark:bg-amber-400/[0.08] dark:ring-amber-400/50",
+          ? "min-h-0 bg-card"
+          : "ds-land max-h-[55dvh] gap-2.5 overflow-y-auto overscroll-contain rounded-xl bg-card p-3 shadow-sm ring-1 ring-amber-500/55 dark:ring-amber-400/50",
       )}
     >
       {docked && minimized ? (
@@ -858,7 +858,7 @@ export function SheetGateBody({
 
   return (
     <>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain bg-amber-500/[0.04] px-3.5 pt-3.5 pb-3.5 [overflow-wrap:anywhere] [&>*]:shrink-0 sm:gap-3.5 sm:px-5 sm:pt-4.5 sm:pb-4 dark:bg-amber-400/[0.06]">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain bg-card px-3.5 pt-3.5 pb-3.5 [overflow-wrap:anywhere] [&>*]:shrink-0 sm:gap-3.5 sm:px-5 sm:pt-4.5 sm:pb-4">
         {header}
 
         <DecisionReviewSections decision={decision} distinctContext={distinctContext} showContextCallout />
@@ -927,7 +927,7 @@ export function SheetGateBody({
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2.5 border-amber-500/20 border-t bg-amber-500/[0.06] px-3.5 py-3 sm:gap-3 sm:px-5 sm:py-3.5 dark:border-amber-400/20 dark:bg-amber-400/[0.08]">
+      <div className="flex flex-wrap items-center gap-2.5 border-t bg-card px-3.5 py-3 sm:gap-3 sm:px-5 sm:py-3.5">
         {!canWrite && (
           <span className="min-w-0 flex-1 text-muted-foreground text-xs">
             Read-only access: a project writer needs to confirm this decision.

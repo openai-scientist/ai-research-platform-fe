@@ -31,6 +31,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
 import {
   type CritiqueDecisionChoice,
@@ -279,6 +280,7 @@ function DisagreementCard({
   cardRef?: (el: HTMLDivElement | null) => void;
   onErrorAction: (action: { kind: string }) => void;
 }) {
+  const getDataRunId = useDataRunScope();
   const queryClient = useQueryClient();
   const [choice, setChoice] = useState<CritiqueDecisionChoice>("assistant");
   const [reason, setReason] = useState("");
@@ -299,14 +301,21 @@ function DisagreementCard({
     setInlineError(null);
     setNotice(null);
     try {
-      await dswFindingsCoverageCardsCritique.decideDisagreement(projectId, workspaceId, index, {
-        choice,
-        reason: reason.trim(),
-      });
+      await dswFindingsCoverageCardsCritique.decideDisagreement(
+        projectId,
+        workspaceId,
+        index,
+        {
+          choice,
+          reason: reason.trim(),
+        },
+        getDataRunId(projectId, workspaceId),
+      );
       setNotice(`Decision recorded: ${choice}.`);
       setReason("");
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (error) {
+      if (isDataRunMismatch(error)) return;
       setInlineError(describeDiagnoseError(error, { area: "decision", projectId, datasetId }));
     } finally {
       setSubmitting(false);
@@ -545,6 +554,7 @@ export function CritiquePanel({
   canWrite: boolean;
   onErrorAction: (action: { kind: string }) => void;
 }) {
+  const getDataRunId = useDataRunScope();
   const queryClient = useQueryClient();
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<StudioInlineError | null>(null);
@@ -646,9 +656,14 @@ export function CritiquePanel({
     setStartError(null);
     playedKeyRef.current = null;
     try {
-      await dswFindingsCoverageCardsCritique.startCritique(projectId, workspaceId);
+      await dswFindingsCoverageCardsCritique.startCritique(
+        projectId,
+        workspaceId,
+        getDataRunId(projectId, workspaceId),
+      );
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       setStartError(describeDiagnoseError(err, { area: "critique", projectId, datasetId }));
     } finally {
       setStarting(false);

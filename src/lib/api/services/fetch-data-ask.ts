@@ -2,6 +2,7 @@ import type { ApiResult } from "@/types/api";
 
 import apiService from "../core";
 import { dswProgressPhase } from "./dsw/progress-phase";
+import { withRunScope } from "./dsw/run-scope";
 import { dataWorkspacePath } from "./fetch-workspaces";
 
 /** Data Formulator's chart spec: which mark to draw and which column feeds each channel. */
@@ -188,9 +189,10 @@ export const fetchDataAsk = {
     projectId: string,
     workspaceId: string,
     outcome: string,
+    runId?: string | null,
   ): Promise<ApiResult<DeclareOutcomeData>> => {
     const response = await apiService.post<ApiResult<DeclareOutcomeData>>(
-      `${dataPath(projectId, workspaceId)}/outcome`,
+      withRunScope(`${dataPath(projectId, workspaceId)}/outcome`, runId),
       { outcome },
     );
     return response.data;
@@ -200,9 +202,10 @@ export const fetchDataAsk = {
     workspaceId: string,
     body: ChecksRequest,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<DataJob>> => {
     const response = await apiService.post<ApiResult<DataJob>>(
-      `${dataPath(projectId, workspaceId)}/checks`,
+      withRunScope(`${dataPath(projectId, workspaceId)}/checks`, runId),
       {
         dataset_version_id: body.dataset_version_id,
         outcome: body.outcome,
@@ -211,10 +214,19 @@ export const fetchDataAsk = {
     );
     return response.data;
   },
-  seal: async (projectId: string, workspaceId: string, body: SealRequest): Promise<ApiResult<DataJob>> => {
-    const response = await apiService.post<ApiResult<DataJob>>(`${dataPath(projectId, workspaceId)}/seal`, body, {
-      timeout: 120_000,
-    });
+  seal: async (
+    projectId: string,
+    workspaceId: string,
+    body: SealRequest,
+    runId?: string | null,
+  ): Promise<ApiResult<DataJob>> => {
+    const response = await apiService.post<ApiResult<DataJob>>(
+      withRunScope(`${dataPath(projectId, workspaceId)}/seal`, runId),
+      body,
+      {
+        timeout: 120_000,
+      },
+    );
     return response.data;
   },
   getJob: async (
@@ -234,8 +246,9 @@ export const fetchDataAsk = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<DataProgress>> => {
-    const result = await dswProgressPhase.getProgress(projectId, workspaceId, signal);
+    const result = await dswProgressPhase.getProgress(projectId, workspaceId, signal, runId);
     return { ...result, data: { ...result.data } };
   },
   /** Polls a job every 1.5 s until `finished` or `failed`; calls `onUpdate` on each poll. */
@@ -267,9 +280,10 @@ export const fetchDataAsk = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const response = await apiService.get<ApiResult<Record<string, unknown>>>(
-      `${dataPath(projectId, workspaceId)}/dictionary`,
+      withRunScope(`${dataPath(projectId, workspaceId)}/dictionary`, runId),
       undefined,
       { signal },
     );
@@ -279,9 +293,10 @@ export const fetchDataAsk = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const response = await apiService.get<ApiResult<Record<string, unknown>>>(
-      `${dataPath(projectId, workspaceId)}/handoff`,
+      withRunScope(`${dataPath(projectId, workspaceId)}/handoff`, runId),
       undefined,
       { signal },
     );

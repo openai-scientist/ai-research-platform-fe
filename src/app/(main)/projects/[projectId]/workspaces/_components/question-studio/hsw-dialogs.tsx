@@ -22,7 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { invalidateHswWorkspace } from "@/hooks/use-hsw-workflow";
+import { invalidateHswWorkspace, useHswMutationScope } from "@/hooks/use-hsw-workflow";
 import { hswApi, type ResearchQuestionItem } from "@/lib/api/services/hsw";
 
 /* ============================================================================
@@ -44,6 +44,7 @@ export function IntakeDialog({
   initialScope?: string;
 }) {
   const queryClient = useQueryClient();
+  const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const [problem, setProblem] = useState(initialProblem);
   const [scope, setScope] = useState(initialScope);
   const [decisionUse, setDecisionUse] = useState("");
@@ -62,23 +63,33 @@ export function IntakeDialog({
     if (saving || !problem.trim()) return;
     setSaving(true);
     try {
-      await hswApi.saveIntake(projectId, workspaceId, {
-        problem: problem.trim(),
-        scope: scope.trim(),
-      });
+      await hswApi.saveIntake(
+        projectId,
+        workspaceId,
+        {
+          problem: problem.trim(),
+          scope: scope.trim(),
+        },
+        runId,
+      );
       if (decisionUse.trim() && ifA.trim() && ifB.trim()) {
-        await hswApi.savePurpose(projectId, workspaceId, {
-          use: decisionUse.trim(),
-          if_a: ifA.trim(),
-          if_b: ifB.trim(),
-          same_action: false,
-        });
+        await hswApi.savePurpose(
+          projectId,
+          workspaceId,
+          {
+            use: decisionUse.trim(),
+            if_a: ifA.trim(),
+            if_b: ifB.trim(),
+            same_action: false,
+          },
+          runId,
+        );
       }
       toast.success("Research intake & problem framing saved.");
       onOpenChange(false);
       await invalidateHswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : "Could not save research intake.");
+      reportError(err, "Could not save research intake.");
     } finally {
       setSaving(false);
     }
@@ -237,6 +248,7 @@ export function ProposeQuestionDialog({
   workspaceId: string;
 }) {
   const queryClient = useQueryClient();
+  const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const [family, setFamily] = useState<string>("explore");
   const [roleInputs, setRoleInputs] = useState<Record<string, string>>({});
   const [text, setText] = useState("");
@@ -260,16 +272,21 @@ export function ProposeQuestionDialog({
     }
     setSubmitting(true);
     try {
-      await hswApi.proposeQuestion(projectId, workspaceId, {
-        text: text.trim(),
-        kind: family,
-        family,
-        why_it_matters: whyItMatters.trim(),
-        unit: unit.trim(),
-        population: population.trim(),
-        targets,
-        done_when: doneWhen.trim(),
-      });
+      await hswApi.proposeQuestion(
+        projectId,
+        workspaceId,
+        {
+          text: text.trim(),
+          kind: family,
+          family,
+          why_it_matters: whyItMatters.trim(),
+          unit: unit.trim(),
+          population: population.trim(),
+          targets,
+          done_when: doneWhen.trim(),
+        },
+        runId,
+      );
       toast.success("Research question recorded.");
       setText("");
       setRoleInputs({});
@@ -280,7 +297,7 @@ export function ProposeQuestionDialog({
       onOpenChange(false);
       await invalidateHswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : "Could not record research question.");
+      reportError(err, "Could not record research question.");
     } finally {
       setSubmitting(false);
     }
@@ -456,6 +473,7 @@ export function WriteHypothesisDialog({
   questions: ResearchQuestionItem[];
 }) {
   const queryClient = useQueryClient();
+  const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const primaryQuestion = questions.find((q) => q.chosen) ?? questions[0];
 
   const [questionId, setQuestionId] = useState(primaryQuestion?.id ?? "");
@@ -476,13 +494,18 @@ export function WriteHypothesisDialog({
     if (submitting || !statement.trim() || !targetQ) return;
     setSubmitting(true);
     try {
-      await hswApi.writeHypothesis(projectId, workspaceId, {
-        question_id: targetQ,
-        form,
-        statement: statement.trim(),
-        refuted_if: refutedIf.trim() || null,
-        rival,
-      });
+      await hswApi.writeHypothesis(
+        projectId,
+        workspaceId,
+        {
+          question_id: targetQ,
+          form,
+          statement: statement.trim(),
+          refuted_if: refutedIf.trim() || null,
+          rival,
+        },
+        runId,
+      );
       toast.success("Hypothesis recorded.");
       setStatement("");
       setRefutedIf("");
@@ -490,7 +513,7 @@ export function WriteHypothesisDialog({
       onOpenChange(false);
       await invalidateHswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : "Could not record hypothesis.");
+      reportError(err, "Could not record hypothesis.");
     } finally {
       setSubmitting(false);
     }

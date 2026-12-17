@@ -143,6 +143,7 @@ export function VersionDetailAside({
   const node: LineageNode | null = nodes.find((n) => n.id === selectedId) ?? defaultSelected;
   const roleMap = resolveColumnRoles(summary);
 
+  const inStudio = Boolean(useStudioPanel());
   const active = summary.runs.find((run) => run.state === "active" || run.state === "waiting");
   const compareWorkspaceId = active?.id ?? summary.home.id;
   const cleanVersionsQuery = useTreatVersionsQuery(projectId, compareWorkspaceId, Boolean(summary.versionId));
@@ -159,8 +160,10 @@ export function VersionDetailAside({
     <StudioAside>
       <div
         className={cn(
-          "flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-sidebar transition-[width] duration-200",
-          effectiveTab === "compare" ? "xl:w-[32rem] 2xl:w-[36rem]" : "xl:w-[22rem]",
+          "flex min-h-0 w-full flex-1 flex-col overflow-y-auto transition-[width] duration-200",
+          inStudio
+            ? cn("bg-sidebar", effectiveTab === "compare" ? "xl:w-[32rem] 2xl:w-[36rem]" : "xl:w-[22rem]")
+            : "bg-card",
         )}
       >
         {/* Top Inspector | Compare Mode Switch */}
@@ -444,17 +447,14 @@ export function VersionsView({
 
   if (dataset.pending && nodes.length === 0) {
     return (
-      <div
-        role="status"
-        className="mx-auto flex w-full max-w-5xl items-center gap-2 py-8 text-muted-foreground text-sm"
-      >
+      <div role="status" className="flex w-full items-center gap-2 py-8 text-muted-foreground text-sm">
         <Spinner /> Reading versions…
       </div>
     );
   }
   if (nodes.length === 0) {
     return (
-      <div className="mx-auto w-full max-w-3xl rounded-xl border bg-card p-6">
+      <div className="w-full rounded-xl border bg-card p-6">
         <EmptyState
           icon={<GitBranch className={`size-5 ${dswTone.dataIcon}`} />}
           title="No versions yet"
@@ -465,7 +465,7 @@ export function VersionsView({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+    <div className="flex w-full min-w-0 flex-col gap-5">
       {/* Editorial header (matching Run history) */}
       <section aria-label="Versions overview" className="flex flex-col gap-2 border-b border-border/70 pb-5">
         <div className="flex flex-wrap items-start justify-between gap-3">

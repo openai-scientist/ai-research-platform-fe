@@ -333,14 +333,18 @@ export interface QuestionHandoffResponse {
   [key: string]: unknown;
 }
 
+const withRunId = (path: string, runId?: string | null) =>
+  runId ? `${path}?${new URLSearchParams({ run_id: runId })}` : path;
+
 export const hswApi = {
   getPhases: async (
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<QuestionPhasesResponse>> => {
     const res = await apiService.get<ApiResult<QuestionPhasesResponse>>(
-      `${workspacePath(projectId, workspaceId)}/phases`,
+      withRunId(`${workspacePath(projectId, workspaceId)}/phases`, runId),
       undefined,
       { signal },
     );
@@ -351,9 +355,10 @@ export const hswApi = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<QuestionProgressResponse>> => {
     const res = await apiService.get<ApiResult<QuestionProgressResponse>>(
-      `${questionWorkspacePath(projectId, workspaceId)}/progress`,
+      withRunId(`${questionWorkspacePath(projectId, workspaceId)}/progress`, runId),
       undefined,
       { signal },
     );
@@ -364,9 +369,10 @@ export const hswApi = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<QuestionCanvasResponse>> => {
     const res = await apiService.get<ApiResult<QuestionCanvasResponse>>(
-      `${questionWorkspacePath(projectId, workspaceId)}/canvas`,
+      withRunId(`${questionWorkspacePath(projectId, workspaceId)}/canvas`, runId),
       undefined,
       { signal },
     );
@@ -377,9 +383,10 @@ export const hswApi = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<QuestionLiteratureResponse>> => {
     const res = await apiService.get<ApiResult<QuestionLiteratureResponse>>(
-      `${questionWorkspacePath(projectId, workspaceId)}/literature`,
+      withRunId(`${questionWorkspacePath(projectId, workspaceId)}/literature`, runId),
       undefined,
       { signal },
     );
@@ -390,9 +397,10 @@ export const hswApi = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<QuestionEvidenceResponse>> => {
     const res = await apiService.get<ApiResult<QuestionEvidenceResponse>>(
-      `${questionWorkspacePath(projectId, workspaceId)}/evidence`,
+      withRunId(`${questionWorkspacePath(projectId, workspaceId)}/evidence`, runId),
       undefined,
       { signal },
     );
@@ -403,9 +411,10 @@ export const hswApi = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<QuestionHandoffResponse>> => {
     const res = await apiService.get<ApiResult<QuestionHandoffResponse>>(
-      `${questionWorkspacePath(projectId, workspaceId)}/handoff`,
+      withRunId(`${questionWorkspacePath(projectId, workspaceId)}/handoff`, runId),
       undefined,
       { signal },
     );
@@ -416,9 +425,10 @@ export const hswApi = {
     projectId: string,
     workspaceId: string,
     body: { problem: string; scope?: string; documents?: string[]; papers?: string[] },
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const res = await apiService.post<ApiResult<Record<string, unknown>>>(
-      `${questionWorkspacePath(projectId, workspaceId)}/intake`,
+      withRunId(`${questionWorkspacePath(projectId, workspaceId)}/intake`, runId),
       body,
     );
     return res.data;
@@ -428,9 +438,10 @@ export const hswApi = {
     projectId: string,
     workspaceId: string,
     body: { use: string; users?: string; if_a: string; if_b: string; same_action?: boolean },
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const res = await apiService.post<ApiResult<Record<string, unknown>>>(
-      `${questionWorkspacePath(projectId, workspaceId)}/purpose`,
+      withRunId(`${questionWorkspacePath(projectId, workspaceId)}/purpose`, runId),
       body,
     );
     return res.data;
@@ -449,9 +460,10 @@ export const hswApi = {
       targets?: Record<string, string[]>;
       done_when?: string;
     },
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const res = await apiService.post<ApiResult<Record<string, unknown>>>(
-      `${questionWorkspacePath(projectId, workspaceId)}/questions`,
+      withRunId(`${questionWorkspacePath(projectId, workspaceId)}/questions`, runId),
       body,
     );
     return res.data;
@@ -462,9 +474,13 @@ export const hswApi = {
     workspaceId: string,
     questionId: string,
     reason: string,
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const res = await apiService.post<ApiResult<Record<string, unknown>>>(
-      `${questionWorkspacePath(projectId, workspaceId)}/questions/${encodeURIComponent(questionId)}/choose`,
+      withRunId(
+        `${questionWorkspacePath(projectId, workspaceId)}/questions/${encodeURIComponent(questionId)}/choose`,
+        runId,
+      ),
       { reason },
     );
     return res.data;
@@ -481,17 +497,22 @@ export const hswApi = {
       rival?: boolean;
       rival_prediction?: string;
     },
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const res = await apiService.post<ApiResult<Record<string, unknown>>>(
-      `${questionWorkspacePath(projectId, workspaceId)}/hypotheses`,
+      withRunId(`${questionWorkspacePath(projectId, workspaceId)}/hypotheses`, runId),
       body,
     );
     return res.data;
   },
 
-  runCritique: async (projectId: string, workspaceId: string): Promise<ApiResult<Record<string, unknown>>> => {
+  runCritique: async (
+    projectId: string,
+    workspaceId: string,
+    runId?: string | null,
+  ): Promise<ApiResult<Record<string, unknown>>> => {
     const res = await apiService.post<ApiResult<Record<string, unknown>>>(
-      `${questionWorkspacePath(projectId, workspaceId)}/critique`,
+      withRunId(`${questionWorkspacePath(projectId, workspaceId)}/critique`, runId),
       {},
     );
     return res.data;
@@ -501,9 +522,10 @@ export const hswApi = {
     projectId: string,
     workspaceId: string,
     text: string,
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const res = await apiService.post<ApiResult<Record<string, unknown>>>(
-      `${workspacePath(projectId, workspaceId)}/turns`,
+      withRunId(`${workspacePath(projectId, workspaceId)}/turns`, runId),
       { text },
     );
     return res.data;
@@ -513,9 +535,10 @@ export const hswApi = {
     projectId: string,
     workspaceId: string,
     text: string,
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const res = await apiService.post<ApiResult<Record<string, unknown>>>(
-      `${workspacePath(projectId, workspaceId)}/ask`,
+      withRunId(`${workspacePath(projectId, workspaceId)}/ask`, runId),
       { text },
     );
     return res.data;
@@ -796,15 +819,7 @@ export async function linkAndPinDataWorkspace({
   }
 
   if (link.status === "approved") {
-    // Accepting a link starts the next Run in the target Hypothesis workspace, which requires no open run.
-    const targetRuns = (await hswApi.listRuns(projectId, targetWorkspaceId)).data ?? [];
-    const openTargetRun = targetRuns.find((r) => r.status === "running");
-    if (openTargetRun) {
-      await hswApi.finishRun(projectId, targetWorkspaceId, openTargetRun.id, {
-        status: "stopped",
-        reason: "Pinning published Data Card for next run.",
-      });
-    }
+    // Accepting a link only pins its approved inputs; it never starts or stops any Run.
     await workspaceLinksApi.respondLink(projectId, link.id, { accept: true });
   }
 

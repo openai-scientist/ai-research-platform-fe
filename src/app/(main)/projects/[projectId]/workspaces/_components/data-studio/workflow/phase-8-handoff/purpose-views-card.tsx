@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
 import {
   type DataHandoffDocument,
@@ -54,6 +55,7 @@ export function PurposeViewsCard({
   schemaColumns: readonly SchemaColumn[];
   forbiddenColumns: readonly string[];
 }) {
+  const getDataRunId = useDataRunScope();
   const queryClient = useQueryClient();
 
   const views = handoff?.views ?? [];
@@ -130,7 +132,12 @@ export function PurposeViewsCard({
     setValidationErrors([]);
     setSubmitting(true);
     try {
-      const res = await dswHandoff.createPurposeView(projectId, workspaceId, validated.payload);
+      const res = await dswHandoff.createPurposeView(
+        projectId,
+        workspaceId,
+        validated.payload,
+        getDataRunId(projectId, workspaceId),
+      );
       const createdName = typeof res.data.name === "string" ? res.data.name : validated.payload.name;
       const createdRows = typeof res.data.rows === "number" ? res.data.rows : null;
       setSubmitNotice(
@@ -146,6 +153,7 @@ export function PurposeViewsCard({
       setFormOpen(false);
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       setSubmitError(describeHandoffError(err, { area: "view", projectId, datasetId }));
     } finally {
       setSubmitting(false);

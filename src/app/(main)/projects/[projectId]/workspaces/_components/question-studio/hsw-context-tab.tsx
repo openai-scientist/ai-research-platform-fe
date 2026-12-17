@@ -22,7 +22,7 @@ import { motion } from "motion/react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { invalidateHswWorkspace } from "@/hooks/use-hsw-workflow";
+import { invalidateHswWorkspace, useHswMutationScope } from "@/hooks/use-hsw-workflow";
 import {
   hswApi,
   type QuestionCanvasResponse,
@@ -128,6 +128,7 @@ export function HswContextTab({
   reducedMotion?: boolean;
 }) {
   const queryClient = useQueryClient();
+  const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
 
   const questions: ResearchQuestionItem[] = progress?.questions ?? [];
   const hypothesesCount = progress?.hypotheses?.length ?? 0;
@@ -285,11 +286,12 @@ export function HswContextTab({
         workspaceId,
         q.id,
         "Selected as primary research question for downstream hypothesis and design stages.",
+        runId,
       );
       toast.success("Primary research question selected.");
       await invalidateHswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : "Could not choose research question.");
+      reportError(err, "Could not choose research question.");
     } finally {
       setChoosingId(null);
     }

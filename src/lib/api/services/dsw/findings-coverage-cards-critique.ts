@@ -3,6 +3,7 @@ import type { ApiResult } from "@/types/api";
 import apiService from "../../core";
 import { dataWorkspacePath } from "../fetch-workspaces";
 import type { DocumentExtractItem } from "./dictionary-context-documents";
+import { withRunScope } from "./run-scope";
 
 export type FindingStatus = "error" | "signal" | "unknown";
 export type FindingSource = "library" | "agent" | "rejected";
@@ -185,9 +186,10 @@ export const dswFindingsCoverageCardsCritique = {
     workspaceId: string,
     source?: FindingSource,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<FindingItem[]>> => {
     const response = await apiService.get<ApiResult<FindingItem[]>>(
-      `${base(projectId, workspaceId)}/findings`,
+      withRunScope(`${base(projectId, workspaceId)}/findings`, runId),
       source ? { source } : undefined,
       { signal },
     );
@@ -199,9 +201,10 @@ export const dswFindingsCoverageCardsCritique = {
     workspaceId: string,
     findingId: string,
     body: ClassificationRequest,
+    runId?: string | null,
   ): Promise<ApiResult<FindingItem>> => {
     const response = await apiService.post<ApiResult<FindingItem>>(
-      `${base(projectId, workspaceId)}/findings/${encodeURIComponent(findingId)}/classification`,
+      withRunScope(`${base(projectId, workspaceId)}/findings/${encodeURIComponent(findingId)}/classification`, runId),
       body,
     );
     return response.data;
@@ -212,9 +215,10 @@ export const dswFindingsCoverageCardsCritique = {
     workspaceId: string,
     findingId: string,
     body: RestorationRequest = {},
+    runId?: string | null,
   ): Promise<ApiResult<FindingItem>> => {
     const response = await apiService.post<ApiResult<FindingItem>>(
-      `${base(projectId, workspaceId)}/findings/${encodeURIComponent(findingId)}/restore`,
+      withRunScope(`${base(projectId, workspaceId)}/findings/${encodeURIComponent(findingId)}/restore`, runId),
       body,
     );
     return response.data;
@@ -271,8 +275,14 @@ export const dswFindingsCoverageCardsCritique = {
     return response.data;
   },
 
-  startCritique: async (projectId: string, workspaceId: string): Promise<ApiResult<{ state: "running" }>> => {
-    const response = await apiService.post<ApiResult<{ state: "running" }>>(`${base(projectId, workspaceId)}/critique`);
+  startCritique: async (
+    projectId: string,
+    workspaceId: string,
+    runId?: string | null,
+  ): Promise<ApiResult<{ state: "running" }>> => {
+    const response = await apiService.post<ApiResult<{ state: "running" }>>(
+      withRunScope(`${base(projectId, workspaceId)}/critique`, runId),
+    );
     return response.data;
   },
 
@@ -281,9 +291,10 @@ export const dswFindingsCoverageCardsCritique = {
     workspaceId: string,
     index: number,
     body: CritiqueDecisionRequest,
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const response = await apiService.post<ApiResult<Record<string, unknown>>>(
-      `${base(projectId, workspaceId)}/critique/disagreements/${index}/decision`,
+      withRunScope(`${base(projectId, workspaceId)}/critique/disagreements/${index}/decision`, runId),
       body,
     );
     return response.data;

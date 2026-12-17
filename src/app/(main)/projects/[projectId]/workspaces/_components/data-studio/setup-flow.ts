@@ -5,6 +5,7 @@ import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import {
   dataHandoffKey,
   dataProgressKey,
@@ -50,6 +51,7 @@ export function useSetupFlow({
   dataset: ReturnType<typeof useWorkspaceDataset>;
   onSealed: () => void;
 }) {
+  const getDataRunId = useDataRunScope();
   const workspaceId = summary.home.id;
   const queryClient = useQueryClient();
   const [step, setStep] = useState<0 | 1 | 2 | 3 | 4>(summary.checked ? 4 : 0);
@@ -185,6 +187,7 @@ export function useSetupFlow({
           outcome: outcome || null,
         },
         controller.signal,
+        getDataRunId(projectId, workspaceId),
       );
       setCheckStage("running");
       const finished = await fetchDataAsk.waitForJob(projectId, workspaceId, job.id, controller.signal);
@@ -200,6 +203,7 @@ export function useSetupFlow({
       completedCheck.current = checkKey;
       setStep(4);
     } catch (error) {
+      if (isDataRunMismatch(error)) return;
       if (controller.signal.aborted) return;
       toast.error(
         describeStudioError(error, {
@@ -239,12 +243,18 @@ export function useSetupFlow({
     setSealing(true);
     setCheckStage("sealing");
     try {
-      if (outcome) await fetchDataAsk.declareOutcome(projectId, workspaceId, outcome);
-      const { data: job } = await fetchDataAsk.seal(projectId, workspaceId, {
-        method,
-        fraction,
-        columns: splitColumn ? [splitColumn] : [],
-      });
+      if (outcome)
+        await fetchDataAsk.declareOutcome(projectId, workspaceId, outcome, getDataRunId(projectId, workspaceId));
+      const { data: job } = await fetchDataAsk.seal(
+        projectId,
+        workspaceId,
+        {
+          method,
+          fraction,
+          columns: splitColumn ? [splitColumn] : [],
+        },
+        getDataRunId(projectId, workspaceId),
+      );
       const done = await fetchDataAsk.waitForJob(projectId, workspaceId, job.id, new AbortController().signal);
       if (done.status === "failed") {
         throw new ApiError(409, jobErrorCode(done) ?? "SEAL_FAILED", formatJobErrorMessage(done, "Seal"));
@@ -263,6 +273,7 @@ export function useSetupFlow({
       toast.success("Workspace sealed", { description: summary.name });
       await finish(note, null);
     } catch (error) {
+      if (isDataRunMismatch(error)) return;
       toast.error(
         describeStudioError(error, {
           phase: "seal",

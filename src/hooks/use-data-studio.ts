@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { useQueries } from "@tanstack/react-query";
 
 import { shouldRetryApiQuery, useApiQuery } from "@/hooks/use-api";
+import { useWorkspaceRunId } from "@/hooks/use-data-run-scope";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { workspacesKey } from "@/hooks/use-workspaces-query";
 import {
@@ -74,10 +75,12 @@ export function buildWorkspaceProgressPollOptions(projectId: string, workspaceId
 }
 
 /** Where a data workspace stands: whether checks ran, and whether it is sealed. */
-export function useDataProgressQuery(projectId: string, workspaceId: string) {
+export function useDataProgressQuery(projectId: string, workspaceId: string, explicitRunId?: string | null) {
+  const studioRunId = useWorkspaceRunId(projectId, workspaceId);
+  const runId = explicitRunId ?? studioRunId;
   return useApiQuery(
-    dataProgressKey(projectId, workspaceId),
-    async (signal) => workspaceState((await fetchDataAsk.getProgress(projectId, workspaceId, signal)).data),
+    [...dataProgressKey(projectId, workspaceId), runId ?? "default"],
+    async (signal) => workspaceState((await fetchDataAsk.getProgress(projectId, workspaceId, signal, runId)).data),
     {
       enabled: Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_WORKSPACE_CODES,
@@ -111,10 +114,17 @@ export function useWorkspacesFileMissing(
 }
 
 /** The column profile; read only once checks ran, as before there is no table. */
-export function useDictionaryQuery(projectId: string, workspaceId: string, enabled: boolean) {
+export function useDictionaryQuery(
+  projectId: string,
+  workspaceId: string,
+  enabled: boolean,
+  explicitRunId?: string | null,
+) {
+  const studioRunId = useWorkspaceRunId(projectId, workspaceId);
+  const runId = explicitRunId ?? studioRunId;
   return useApiQuery(
-    dictionaryKey(projectId, workspaceId),
-    async (signal) => parseDictionary((await fetchDataAsk.getDictionary(projectId, workspaceId, signal)).data),
+    [...dictionaryKey(projectId, workspaceId), runId ?? "default"],
+    async (signal) => parseDictionary((await fetchDataAsk.getDictionary(projectId, workspaceId, signal, runId)).data),
     { enabled: enabled && Boolean(projectId && workspaceId), silentErrorCodes: SILENT_WORKSPACE_CODES },
   );
 }
@@ -137,10 +147,17 @@ export function useWorkspaceSchemaQuery(
 }
 
 /** The source version and table dimensions of a checked workspace. */
-export function useDataHandoffQuery(projectId: string, workspaceId: string, enabled: boolean) {
+export function useDataHandoffQuery(
+  projectId: string,
+  workspaceId: string,
+  enabled: boolean,
+  explicitRunId?: string | null,
+) {
+  const studioRunId = useWorkspaceRunId(projectId, workspaceId);
+  const runId = explicitRunId ?? studioRunId;
   return useApiQuery(
-    dataHandoffKey(projectId, workspaceId),
-    async (signal) => parseHandoffSummary((await fetchDataAsk.getHandoff(projectId, workspaceId, signal)).data),
+    [...dataHandoffKey(projectId, workspaceId), runId ?? "default"],
+    async (signal) => parseHandoffSummary((await fetchDataAsk.getHandoff(projectId, workspaceId, signal, runId)).data),
     { enabled: enabled && Boolean(projectId && workspaceId), silentErrorCodes: SILENT_WORKSPACE_CODES },
   );
 }

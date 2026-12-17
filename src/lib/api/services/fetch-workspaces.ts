@@ -36,6 +36,20 @@ export interface ProjectWorkspace {
   kind: string;
   name: string;
   last_seq: number;
+  created_at?: string;
+  archived_at?: string | null;
+  stage_workspace_id?: string | null;
+}
+
+/** Backend lists older workspaces first; use the id to break timestamp ties when available. */
+export function defaultStageWorkspace(items: readonly ProjectWorkspace[], kind: WorkspaceKind) {
+  return items
+    .filter(
+      (item) => item.kind === kind && !item.archived_at && !item.stage_workspace_id && !/^\[dsw-run:/i.test(item.name),
+    )
+    .sort((a, b) =>
+      a.created_at && b.created_at ? a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id) : 0,
+    )[0];
 }
 
 export const isWorkspaceKind = (value: string): value is WorkspaceKind =>

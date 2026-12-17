@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import type { DataConstraint } from "@/lib/api/services/dsw";
 
 import { StatusPill } from "../../../_components/run-studio/run-bits";
-import { StudioAside } from "../studio-layout";
+import { StudioAside, useStudioPanel } from "../studio-layout";
 import { workspacesUrl } from "../workspace-links";
 import type { RunItem } from "./dossier-model";
 import { deriveReadinessView } from "./readiness-model";
@@ -234,6 +234,7 @@ export function WorkspaceContractAside({
   summary: WorkspaceSummary;
   dataset: ReturnType<typeof useWorkspaceDataset>;
 }) {
+  const inStudio = Boolean(useStudioPanel());
   const note = useSetupNotes(projectId)[summary.home.id];
   const latestWithProgress = summary.runs.find(
     (r) => r.progress?.constraints?.length || r.progress?.readiness || r.progress?.outcome,
@@ -249,7 +250,12 @@ export function WorkspaceContractAside({
 
   return (
     <StudioAside>
-      <div className="flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-sidebar xl:w-[21rem]">
+      <div
+        className={cn(
+          "flex min-h-0 w-full flex-1 flex-col overflow-y-auto",
+          inStudio ? "bg-sidebar xl:w-[21rem]" : "bg-card",
+        )}
+      >
         {/* 1. Dataset Contract Header */}
         <div className="flex flex-col gap-3 border-b border-border/70 px-4 py-4">
           <div className="flex items-center justify-between gap-2">

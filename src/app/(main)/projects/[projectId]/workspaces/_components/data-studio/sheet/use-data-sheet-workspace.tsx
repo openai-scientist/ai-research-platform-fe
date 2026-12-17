@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useApiQuery } from "@/hooks/use-api";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { dataHandoffKey, dataProgressKey, type WorkspaceDatasetInfo } from "@/hooks/use-data-studio";
 import { useDswJob } from "@/hooks/use-dsw-job";
 import {
@@ -24,6 +25,7 @@ import {
   useDswContextQuery,
   useDswDictionaryQuery,
   useDswFindingsQuery,
+  useDswWorkingRevisionQuery,
 } from "@/hooks/use-dsw-workflow";
 import {
   type ChecksJobResult,
@@ -48,6 +50,7 @@ import {
 } from "@/lib/api/services/dsw";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
+import { stageRuns } from "@/lib/api/services/stage-runs";
 
 import { MAX_PREVIEW_ROWS, useDatasetVersionPreview } from "../../../../_components/dataset-sheet-utils";
 import type { AddDataTab } from "../add-data-dialog";
@@ -179,6 +182,7 @@ export function useDataSheetWorkspace({
   onOpenAddData,
   onOpenSeal,
 }: UseDataSheetWorkspaceOptions) {
+  const getDataRunId = useDataRunScope();
   const projectId = project.id;
   const workspaceId = workspace.id;
   const queryClient = useQueryClient();
@@ -223,8 +227,9 @@ export function useDataSheetWorkspace({
     workspaceId,
     sheetActive && checked && ["intake", "survey", "diagnose", "treat", "verify", "handoff"].includes(activePhase),
   );
+  const activeRunId = getDataRunId(projectId, workspaceId);
   const cardsQuery = useApiQuery(
-    dswCardsKey(projectId, workspaceId),
+    [...dswCardsKey(projectId, workspaceId), activeRunId ?? "default"],
     async (signal) => (await dswFindingsCoverageCardsCritique.getCards(projectId, workspaceId, signal)).data,
     {
       enabled: sheetActive && checked && (activePhase === "survey" || activePhase === "diagnose"),
@@ -233,7 +238,7 @@ export function useDataSheetWorkspace({
     },
   );
   const coverageQuery = useApiQuery(
-    dswCoverageKey(projectId, workspaceId),
+    [...dswCoverageKey(projectId, workspaceId), activeRunId ?? "default"],
     async (signal) => (await dswFindingsCoverageCardsCritique.getCoverage(projectId, workspaceId, signal)).data,
     {
       enabled: sheetActive && checked && (activePhase === "survey" || activePhase === "diagnose"),
@@ -252,7 +257,7 @@ export function useDataSheetWorkspace({
     sheetActive && checked && ["survey", "diagnose", "treat", "verify", "handoff"].includes(activePhase),
   );
   const timingQuery = useApiQuery(
-    dswTimingQuestionsKey(projectId, workspaceId),
+    [...dswTimingQuestionsKey(projectId, workspaceId), activeRunId ?? "default"],
     async (signal) => (await dswHandoff.getTimingQuestions(projectId, workspaceId, signal)).data,
     {
       enabled: sheetActive && checked && activePhase === "handoff",
@@ -260,35 +265,31 @@ export function useDataSheetWorkspace({
       refetchOnWindowFocus: false,
     },
   );
-  // Shares exact cache key with DataCardDocument so Step 9 Gate can download Notebook / Review pack with zero extra requests.
-  const handoffLineageQuery = useApiQuery(
-    [...dswRootKey(projectId, workspaceId), "lineage", datasetInfo?.datasetId ?? "", datasetInfo?.versionId ?? ""],
+  const savedEdaQuery = useApiQuery(
+    [...dswRootKey(projectId, workspaceId), "eda", activeRunId ?? "default"],
     async (signal) =>
-      (
-        await dswHandoff.getDatasetVersionLineage(
-          projectId,
-          datasetInfo?.datasetId ?? "",
-          datasetInfo?.versionId ?? "",
-          signal,
-        )
-      ).data,
+      (await dswEdaFeaturesPatternsOutcome.getLatestEda(projectId, workspaceId, signal, activeRunId)).data,
     {
-      enabled: Boolean(
-        sheetActive && checked && activePhase === "handoff" && datasetInfo?.datasetId && datasetInfo?.versionId,
-      ),
+      enabled: sheetActive && checked && activePhase === "explore",
       silentErrorCodes: [...SILENT_CODES, "NOT_FOUND", "WORKSPACE_NOT_OPENED"],
       refetchOnWindowFocus: false,
     },
   );
-  const handoffRevisionNumber = useMemo(() => {
-    const match = (handoffLineageQuery.data?.workspaces ?? []).find((w) => w.workspace_id === workspaceId);
-    return match?.revision ?? null;
-  }, [handoffLineageQuery.data?.workspaces, workspaceId]);
+  const handoffRevision = useDswWorkingRevisionQuery({
+    projectId,
+    workspaceId,
+    datasetId: datasetInfo?.datasetId,
+    versionId: datasetInfo?.versionId,
+    enabled: Boolean(sheetActive && checked && activePhase === "handoff"),
+    explicitRunId: activeRunId,
+  });
+  const handoffRevisionNumber = handoffRevision.revisionNumber;
 
   const handoffPublishPreviewQuery = useApiQuery(
-    [...dswRootKey(projectId, workspaceId), "publish-preview", handoffRevisionNumber ?? 0],
+    [...dswRootKey(projectId, workspaceId), "publish-preview", activeRunId ?? "default", handoffRevisionNumber ?? 0],
     async (signal) =>
-      (await dswHandoff.getPublishPreview(projectId, workspaceId, handoffRevisionNumber ?? 1, signal)).data,
+      (await dswHandoff.getPublishPreview(projectId, workspaceId, handoffRevisionNumber ?? 1, signal, activeRunId))
+        .data,
     {
       enabled: Boolean(sheetActive && checked && activePhase === "handoff" && handoffRevisionNumber !== null),
       silentErrorCodes: [...SILENT_CODES, "NOT_FOUND", "FORBIDDEN", "WORKSPACE_NOT_OPENED"],
@@ -308,9 +309,26 @@ export function useDataSheetWorkspace({
     if ((handoffPublishPreviewQuery.data?.integrity_errors ?? []).length > 0) return;
     setPublishingVersion(true);
     try {
-      const res = await dswHandoff.publishRevision(projectId, workspaceId, handoffRevisionNumber, {
-        restatement: handoffPublishNote.trim() || null,
-      });
+      const runId = getDataRunId(projectId, workspaceId);
+      const restatement = handoffPublishNote.trim() || null;
+      const res = await dswHandoff.publishRevision(
+        projectId,
+        workspaceId,
+        handoffRevisionNumber,
+        { restatement },
+        runId,
+      );
+      if (runId) {
+        try {
+          await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
+            handoff: true,
+            revision: handoffRevisionNumber,
+            restatement,
+          });
+        } catch {
+          // Keep the published dataset version even if the run is already finished or a turn is still winding down.
+        }
+      }
       toast.success(`Published dataset version v${res.data.version_number}`, {
         description: `Frozen from working revision #${handoffRevisionNumber}.`,
       });
@@ -320,8 +338,10 @@ export function useDataSheetWorkspace({
         invalidateDswWorkspace(queryClient, projectId, workspaceId),
         queryClient.invalidateQueries({ queryKey: dataProgressKey(projectId, workspaceId) }),
         queryClient.invalidateQueries({ queryKey: dataHandoffKey(projectId, workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] }),
       ]);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       const message =
         err instanceof Error && err.message ? err.message : "Could not publish dataset version. Please try again.";
       toast.error(message);
@@ -337,6 +357,7 @@ export function useDataSheetWorkspace({
     publishingVersion,
     queryClient,
     workspaceId,
+    getDataRunId,
   ]);
 
   // Reduced motion check
@@ -453,9 +474,10 @@ export function useDataSheetWorkspace({
 
   // Explore state (Phase 07)
   const edaJob = useDswJob<EdaStoryResult>(projectId, workspaceId, { label: "EDA" });
-  const [edaStory, setEdaStory] = useState<EdaStoryResult | null>(() =>
+  const [localEdaStory, setEdaStory] = useState<EdaStoryResult | null>(() =>
     readCachedEdaStory(workspaceId, progress.clean_version),
   );
+  const edaStory = localEdaStory ?? savedEdaQuery.data?.result ?? null;
   const [outcomeView, setOutcomeView] = useState<OutcomeViewResponse | null>(() =>
     readCachedOutcomeView(workspaceId, progress.clean_version),
   );
@@ -727,14 +749,20 @@ export function useDataSheetWorkspace({
       setActionNotice(null);
       try {
         if (!declaredOutcome) {
-          await dswProgressPhase.declareOutcome(projectId, workspaceId, targetOutcome);
+          await dswProgressPhase.declareOutcome(
+            projectId,
+            workspaceId,
+            targetOutcome,
+            getDataRunId(projectId, workspaceId),
+          );
         }
         const result = await sealJob.start(() =>
-          dswProgressPhase.seal(projectId, workspaceId, {
-            method,
-            fraction: method === "none" ? 0 : fraction,
-            columns: splitColumns,
-          }),
+          dswProgressPhase.seal(
+            projectId,
+            workspaceId,
+            { method, fraction: method === "none" ? 0 : fraction, columns: splitColumns },
+            getDataRunId(projectId, workspaceId),
+          ),
         );
         rememberSeal(projectId, workspaceId, datasetInfo?.versionId, result);
         setActionNotice(
@@ -742,6 +770,7 @@ export function useDataSheetWorkspace({
         );
         await invalidateDswWorkspace(queryClient, projectId, workspaceId);
       } catch (err) {
+        if (isDataRunMismatch(err)) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
         setActionError(describeDswError(err, { area: "seal", projectId, datasetId: datasetInfo?.datasetId }));
         // Outcome declaration can succeed independently of the seal job.
@@ -763,6 +792,7 @@ export function useDataSheetWorkspace({
       sealOutcomePick,
       sealingBusy,
       workspaceId,
+      getDataRunId,
     ],
   );
 
@@ -773,17 +803,18 @@ export function useDataSheetWorkspace({
       setActionError(null);
       setActionNotice(null);
       try {
-        await dswProgressPhase.declareOutcome(projectId, workspaceId, column);
+        await dswProgressPhase.declareOutcome(projectId, workspaceId, column, getDataRunId(projectId, workspaceId));
         setActionNotice(`Outcome column declared: ${column}.`);
         setSelectedUnderstandCol(null);
         await invalidateDswWorkspace(queryClient, projectId, workspaceId);
       } catch (err) {
+        if (isDataRunMismatch(err)) return;
         setActionError(describeDswError(err, { area: "outcome", projectId, datasetId: datasetInfo?.datasetId }));
       } finally {
         setUnderstandBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId],
+    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId, getDataRunId],
   );
 
   const handleConfirmRole = useCallback(
@@ -793,17 +824,24 @@ export function useDataSheetWorkspace({
       setActionError(null);
       setActionNotice(null);
       try {
-        const res = await dswDictionaryContextDocuments.confirmColumnRole(projectId, workspaceId, column, role);
+        const res = await dswDictionaryContextDocuments.confirmColumnRole(
+          projectId,
+          workspaceId,
+          column,
+          role,
+          getDataRunId(projectId, workspaceId),
+        );
         setActionNotice(`Confirmed ${column} as ${res.data.role}.`);
         setSelectedUnderstandCol(null);
         await invalidateDswWorkspace(queryClient, projectId, workspaceId);
       } catch (err) {
+        if (isDataRunMismatch(err)) return;
         setActionError(describeDswError(err, { area: "dictionary", projectId, datasetId: datasetInfo?.datasetId }));
       } finally {
         setUnderstandBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId],
+    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId, getDataRunId],
   );
 
   const handleClassifyFinding = useCallback(
@@ -813,10 +851,16 @@ export function useDataSheetWorkspace({
       setActionError(null);
       setActionNotice(null);
       try {
-        await dswFindingsCoverageCardsCritique.classifyFinding(projectId, workspaceId, findingId, {
-          status,
-          reason,
-        });
+        await dswFindingsCoverageCardsCritique.classifyFinding(
+          projectId,
+          workspaceId,
+          findingId,
+          {
+            status,
+            reason,
+          },
+          getDataRunId(projectId, workspaceId),
+        );
         if (column) {
           setLocalDiagnoseAnswers((prev) => {
             const next = new Map(prev);
@@ -832,12 +876,13 @@ export function useDataSheetWorkspace({
         );
         await invalidateDswWorkspace(queryClient, projectId, workspaceId);
       } catch (err) {
+        if (isDataRunMismatch(err)) return;
         setActionError(describeDswError(err, { area: "checks", projectId, datasetId: datasetInfo?.datasetId }));
       } finally {
         setDiagnoseBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, diagnoseBusy, projectId, queryClient, workspaceId],
+    [canWrite, datasetInfo?.datasetId, diagnoseBusy, projectId, queryClient, workspaceId, getDataRunId],
   );
 
   const handlePreviewStep = useCallback(
@@ -846,16 +891,17 @@ export function useDataSheetWorkspace({
       setActionError(null);
       try {
         const result = await previewStepJob.start(() =>
-          dswStepsParamsVersions.previewStep(projectId, workspaceId, stepId),
+          dswStepsParamsVersions.previewStep(projectId, workspaceId, stepId, getDataRunId(projectId, workspaceId)),
         );
         if (latestScope.current !== analysisScope || result.step !== stepId) return;
         setStepPreviews((prev) => ({ ...prev, [stepId]: parsePreview(result) }));
       } catch (err) {
+        if (isDataRunMismatch(err)) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
         setActionError(describeTreatError(err, { area: "preview", projectId, datasetId: datasetInfo?.datasetId }));
       }
     },
-    [analysisScope, canWrite, datasetInfo?.datasetId, previewStepJob, projectId, workspaceId],
+    [analysisScope, canWrite, datasetInfo?.datasetId, previewStepJob, projectId, workspaceId, getDataRunId],
   );
 
   const handleDecideStep = useCallback(
@@ -929,12 +975,15 @@ export function useDataSheetWorkspace({
     if (!canWrite || !checked || edaJob.isRunning) return;
     setActionError(null);
     try {
-      const result = await edaJob.start(() => dswEdaFeaturesPatternsOutcome.runEda(projectId, workspaceId));
+      const result = await edaJob.start(() =>
+        dswEdaFeaturesPatternsOutcome.runEda(projectId, workspaceId, getDataRunId(projectId, workspaceId)),
+      );
       if (latestScope.current !== analysisScope) return;
       setEdaStory(result);
       writeCachedEdaStory(workspaceId, progress.clean_version, result);
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       if (err instanceof DOMException && err.name === "AbortError") return;
       setActionError(describeEdaError(err, { area: "eda", projectId, datasetId: datasetInfo?.datasetId }));
     }
@@ -948,6 +997,7 @@ export function useDataSheetWorkspace({
     projectId,
     queryClient,
     workspaceId,
+    getDataRunId,
   ]);
 
   const handleOpenOutcomeGate = useCallback(async () => {
@@ -956,13 +1006,19 @@ export function useDataSheetWorkspace({
     setOpeningOutcome(true);
     setActionError(null);
     try {
-      const res = await dswEdaFeaturesPatternsOutcome.showOutcome(projectId, workspaceId, request);
+      const res = await dswEdaFeaturesPatternsOutcome.showOutcome(
+        projectId,
+        workspaceId,
+        request,
+        getDataRunId(projectId, workspaceId),
+      );
       if (latestScope.current !== analysisScope) return;
       setOutcomeView(res.data);
       writeCachedOutcomeView(workspaceId, progress.clean_version, res.data);
       setActionNotice(`Outcome unlocked · recorded look ${res.data.look}.`);
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       setActionError(describeEdaError(err, { area: "outcome", projectId, datasetId: datasetInfo?.datasetId }));
     } finally {
       setOpeningOutcome(false);
@@ -979,20 +1035,24 @@ export function useDataSheetWorkspace({
     projectId,
     queryClient,
     workspaceId,
+    getDataRunId,
   ]);
 
   const handleRunVerify = useCallback(async () => {
     if (!canWrite || verifyJob.isRunning) return;
     setActionError(null);
     try {
-      const done = await verifyJob.start(() => dswVerifyCompare.verify(projectId, workspaceId, {}));
+      const done = await verifyJob.start(() =>
+        dswVerifyCompare.verify(projectId, workspaceId, {}, getDataRunId(projectId, workspaceId)),
+      );
       setVerifyResult(done);
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       if (err instanceof DOMException && err.name === "AbortError") return;
       setActionError(describeTreatError(err, { area: "verify", projectId, datasetId: datasetInfo?.datasetId }));
     }
-  }, [canWrite, datasetInfo?.datasetId, projectId, queryClient, verifyJob, workspaceId]);
+  }, [canWrite, datasetInfo?.datasetId, projectId, queryClient, verifyJob, workspaceId, getDataRunId]);
 
   // ---- Build Right-Rail Decision Card (priority: open agent decision -> phase-native decision) ----
   const dockedDecision = useMemo<DockedDecisionSpec | null>(() => {
@@ -2115,7 +2175,7 @@ export function useDataSheetWorkspace({
         if (handoffPublishMode) {
           const integrityBlocked = (handoffPublishPreviewQuery.data?.integrity_errors ?? []).length > 0;
           const previewBusy =
-            handoffLineageQuery.isPending || (handoffRevisionNumber !== null && handoffPublishPreviewQuery.isPending);
+            handoffRevision.isPending || (handoffRevisionNumber !== null && handoffPublishPreviewQuery.isPending);
           const canConfirmPublish = canWrite && handoffRevisionNumber !== null && !previewBusy && !integrityBlocked;
           const datasetLabel = datasetInfo?.filename ?? datasetInfo?.datasetName ?? "Workspace table";
           return {
@@ -2198,7 +2258,7 @@ export function useDataSheetWorkspace({
               onPick: () => {
                 if (handoffRevisionNumber === null) return;
                 window.open(
-                  dswHandoff.notebookDownloadUrl(projectId, workspaceId, handoffRevisionNumber),
+                  dswHandoff.notebookDownloadUrl(projectId, workspaceId, handoffRevisionNumber, activeRunId),
                   "_blank",
                   "noopener,noreferrer",
                 );
@@ -2214,7 +2274,7 @@ export function useDataSheetWorkspace({
               onPick: () => {
                 if (handoffRevisionNumber === null) return;
                 window.open(
-                  dswHandoff.reviewPackDownloadUrl(projectId, workspaceId, handoffRevisionNumber),
+                  dswHandoff.reviewPackDownloadUrl(projectId, workspaceId, handoffRevisionNumber, activeRunId),
                   "_blank",
                   "noopener,noreferrer",
                 );
@@ -2296,13 +2356,14 @@ export function useDataSheetWorkspace({
     unclassifiedFindings,
     understandBusy,
     handoff,
-    handoffLineageQuery.isPending,
+    handoffRevision.isPending,
     handoffPublishMode,
     handoffPublishNote,
     handoffPublishPreviewQuery.data?.integrity_errors,
     handoffPublishPreviewQuery.isPending,
     handoffRevisionNumber,
     handlePublishFromGate,
+    activeRunId,
     datasetInfo?.datasetId,
     datasetInfo?.datasetName,
     datasetInfo?.filename,

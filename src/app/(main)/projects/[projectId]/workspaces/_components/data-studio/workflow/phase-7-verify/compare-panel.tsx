@@ -11,6 +11,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { useDswJob } from "@/hooks/use-dsw-job";
 import { type CleanVersionItem, type CompareVersionsResult, dswVerifyCompare } from "@/lib/api/services/dsw";
 
@@ -340,6 +341,7 @@ export function ComparePanel({
   /** When true (e.g. inside right sidebar or Dialog), omits the outer card chrome & duplicate header. */
   embedded?: boolean;
 }) {
+  const getDataRunId = useDataRunScope();
   const {
     start: startJob,
     cancel: cancelJob,
@@ -380,7 +382,12 @@ export function ComparePanel({
       setError(null);
       try {
         const result = await startJob(() =>
-          dswVerifyCompare.compareVersions(projectId, workspaceId, { a: verA, b: verB }),
+          dswVerifyCompare.compareVersions(
+            projectId,
+            workspaceId,
+            { a: verA, b: verB },
+            getDataRunId(projectId, workspaceId),
+          ),
         );
         const computed = { view: viewCompare(result), aName: labelOf(verA), bName: labelOf(verB) };
         cacheRef.current.set(pairKey, computed);
@@ -388,12 +395,13 @@ export function ComparePanel({
           setView(computed);
         }
       } catch (e) {
+        if (isDataRunMismatch(e)) return;
         if (requestIdRef.current !== reqId) return;
         if (e instanceof DOMException && e.name === "AbortError") return;
         setError(describeTreatError(e, { area: "compare", projectId, datasetId }));
       }
     },
-    [canWrite, datasetId, labelOf, projectId, startJob, workspaceId],
+    [canWrite, datasetId, labelOf, projectId, startJob, workspaceId, getDataRunId],
   );
 
   // Auto-run comparison immediately when opened or when the chosen version pair changes

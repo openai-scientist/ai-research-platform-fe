@@ -1,4 +1,5 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from "axios";
+import { toast } from "sonner";
 
 import { PUBLIC_AUTH_PATHS, SESSION_INVALID_CODES } from "@/lib/auth/auth-config";
 import { ApiError, type ApiFailure, type ApiResult, type RequestParams } from "@/types/api";
@@ -98,6 +99,41 @@ function extractResponseErrorFields(
   };
 }
 
+const WORKSPACE_WIDE_SEGMENTS = new Set(["runs", "inputs", "skills", "exposures", "events", "configuration"]);
+
+/**
+ * When viewing a live studio run (`/projects/{pid}/workspaces/{wid}?runId={rid}`),
+ * automatically attaches `run_id` to workspace-scoped API calls targeting that same
+ * workspace unless the caller already specified `run_id` or hits a workspace-wide route.
+ */
+function injectStudioRunScope(config: AxiosRequestConfig): void {
+  if (typeof window === "undefined") return;
+  const pathMatch = /^\/projects\/([^/]+)\/workspaces\/([^/]+)$/.exec(window.location.pathname);
+  if (!pathMatch) return;
+  const runId = new URLSearchParams(window.location.search).get("runId");
+  if (!runId) return;
+
+  const [, activeProjectId, activeWorkspaceId] = pathMatch;
+  const rawUrl = config.url ?? "";
+  const [pathnameOnly, queryPart] = rawUrl.split("?");
+  const prefix = `/projects/${activeProjectId}/workspaces/${activeWorkspaceId}/`;
+  if (!pathnameOnly.startsWith(prefix)) return;
+
+  const rest = pathnameOnly.slice(prefix.length).split("/").filter(Boolean);
+  if (rest.length === 0 || WORKSPACE_WIDE_SEGMENTS.has(rest[0])) return;
+  const method = (config.method ?? "get").toUpperCase();
+  if (method === "GET" && rest.length === 2 && rest[0] === "data" && rest[1] === "schema") return;
+
+  const existingQuery = queryPart ? new URLSearchParams(queryPart) : null;
+  const existingParams =
+    config.params && typeof config.params === "object" && !Array.isArray(config.params)
+      ? (config.params as Record<string, unknown>)
+      : null;
+  if (existingQuery?.has("run_id") || (existingParams && existingParams.run_id !== undefined)) return;
+
+  config.params = { ...(existingParams ?? {}), run_id: runId };
+}
+
 export class ApiService {
   private readonly baseURL: string;
   private readonly client: AxiosInstance;
@@ -134,13 +170,14 @@ export class ApiService {
       if (typeof FormData !== "undefined" && config.data instanceof FormData) {
         config.headers.delete("Content-Type");
       }
+      injectStudioRunScope(config);
       return config;
     });
     this.client.interceptors.response.use(
       (response) => {
         if (response.data?.success === false) {
           const error = this.responseError(response);
-          this.handleApiError(error, response.config.url);
+          this.handleApiError(error, response.config.url, response.config.params);
           throw error;
         }
         return response;
@@ -164,13 +201,45 @@ export class ApiService {
               isMultipartUpload,
               uploadBytes: isMultipartUpload ? measureFormDataFileBytes(error.config?.data) : 0,
             });
-        this.handleApiError(apiError, error.config?.url);
+        this.handleApiError(apiError, error.config?.url, error.config?.params, error.config?.method);
         return Promise.reject(apiError);
       },
     );
   }
 
-  private handleApiError(error: ApiError, path?: string): void {
+  private handleApiError(error: ApiError, path?: string, params?: unknown, method?: string): void {
+    const normalizedMethod = (method ?? "get").toUpperCase();
+    const isWriteRequest = normalizedMethod !== "GET" && normalizedMethod !== "HEAD";
+    const hasRunParam =
+      Boolean(path?.includes("run_id=")) ||
+      (Boolean(params) &&
+        typeof params === "object" &&
+        !Array.isArray(params) &&
+        Boolean((params as Record<string, unknown>).run_id));
+    if (
+      error.code === "RUN_MISMATCH" &&
+      hasRunParam &&
+      path?.includes("/workspaces/") &&
+      typeof window !== "undefined"
+    ) {
+      toast.error(error.message || "The selected run is no longer active.", {
+        id: "workspace-run-mismatch",
+        description: "Select an active run from the stage before trying again.",
+      });
+      window.dispatchEvent(new Event("data-run-mismatch"));
+    }
+    if (
+      error.code === "RUN_ID_REQUIRED" &&
+      isWriteRequest &&
+      path?.includes("/workspaces/") &&
+      typeof window !== "undefined"
+    ) {
+      toast.error(error.message || "Select an active run to continue.", {
+        id: "workspace-run-required",
+        description: "Multiple runs are active in this workspace. Choose one run explicitly.",
+      });
+      window.dispatchEvent(new Event("workspace-run-required"));
+    }
     if (error.code === "RATE_LIMITED" && error.retryAfter !== null) {
       if (PUBLIC_AUTH_PATHS.includes(path ?? "")) {
         this.authRetryAt = Date.now() + error.retryAfter * 1000;

@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { useApiQuery } from "@/hooks/use-api";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { dswCritiqueKey, invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
 import {
   type CleanVersionItem,
@@ -95,6 +96,7 @@ export function SheetInspectorDialog({
   onRunEda: () => void;
   edaRunning: boolean;
 }) {
+  const getDataRunId = useDataRunScope();
   const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -117,10 +119,17 @@ export function SheetInspectorDialog({
     setUploadError(null);
     setUploadNotice(null);
     try {
-      const res = await dswDictionaryContextDocuments.uploadDocument(projectId, workspaceId, file);
+      const res = await dswDictionaryContextDocuments.uploadDocument(
+        projectId,
+        workspaceId,
+        file,
+        undefined,
+        getDataRunId(projectId, workspaceId),
+      );
       setUploadNotice(`Attached "${res.data.name}" (${numFmt.format(res.data.characters)} characters indexed).`);
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       setUploadError(describeDswError(err, { area: "documents", projectId, datasetId }));
     } finally {
       setUploading(false);

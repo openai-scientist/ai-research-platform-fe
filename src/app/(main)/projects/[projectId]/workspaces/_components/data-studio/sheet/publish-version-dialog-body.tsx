@@ -24,9 +24,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useApiQuery } from "@/hooks/use-api";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { dataHandoffKey, dataProgressKey } from "@/hooks/use-data-studio";
-import { dswRootKey, invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
+import { dswRootKey, invalidateDswWorkspace, useDswWorkingRevisionQuery } from "@/hooks/use-dsw-workflow";
 import { type DataHandoffDocument, type DataProgressResponse, dswHandoff } from "@/lib/api/services/dsw";
+import { stageRuns } from "@/lib/api/services/stage-runs";
 
 import { currentHandoffForVersion, deriveReadinessView, type ReadinessStatus } from "../readiness-model";
 
@@ -143,6 +145,7 @@ export function PublishVersionDialogBody({
   onNoteChange?: (value: string) => void;
   submitting?: boolean;
 }) {
+  const getDataRunId = useDataRunScope();
   const queryClient = useQueryClient();
   const [internalNote, setInternalNote] = useState("");
   const [publishing, setPublishing] = useState(false);
@@ -153,25 +156,20 @@ export function PublishVersionDialogBody({
   const setRestatement = onNoteChange ?? setInternalNote;
   const isBusy = publishing || submitting;
 
-  const lineageQuery = useApiQuery(
-    [...dswRootKey(projectId, workspaceId), "lineage", datasetId ?? "", versionId ?? ""],
-    async (signal) =>
-      (await dswHandoff.getDatasetVersionLineage(projectId, datasetId ?? "", versionId ?? "", signal)).data,
-    {
-      enabled: Boolean(checked && projectId && datasetId && versionId),
-      silentErrorCodes: SILENT_CODES,
-      refetchOnWindowFocus: false,
-    },
-  );
-
-  const revisionNumber = useMemo(() => {
-    const match = (lineageQuery.data?.workspaces ?? []).find((w) => w.workspace_id === workspaceId);
-    return match?.revision ?? null;
-  }, [lineageQuery.data?.workspaces, workspaceId]);
+  const workingRevision = useDswWorkingRevisionQuery({
+    projectId,
+    workspaceId,
+    datasetId,
+    versionId,
+    enabled: Boolean(checked && projectId),
+  });
+  const revisionNumber = workingRevision.revisionNumber;
+  const activeRunId = workingRevision.runId;
 
   const previewQuery = useApiQuery(
-    [...dswRootKey(projectId, workspaceId), "publish-preview", revisionNumber ?? 0],
-    async (signal) => (await dswHandoff.getPublishPreview(projectId, workspaceId, revisionNumber ?? 1, signal)).data,
+    [...dswRootKey(projectId, workspaceId), "publish-preview", activeRunId ?? "default", revisionNumber ?? 0],
+    async (signal) =>
+      (await dswHandoff.getPublishPreview(projectId, workspaceId, revisionNumber ?? 1, signal, activeRunId)).data,
     {
       enabled: Boolean(checked && revisionNumber !== null),
       silentErrorCodes: SILENT_CODES,
@@ -210,7 +208,7 @@ export function PublishVersionDialogBody({
   const stepsCount = handoff?.clean_version?.steps ?? null;
   const outcomeName = handoff?.outcome ?? null;
 
-  const loadingPreview = lineageQuery.isPending || (revisionNumber !== null && previewQuery.isPending);
+  const loadingPreview = workingRevision.isPending || (revisionNumber !== null && previewQuery.isPending);
   const canPublishNow =
     canWrite && !publishing && revisionNumber !== null && !loadingPreview && integrityErrors.length === 0;
 
@@ -218,9 +216,26 @@ export function PublishVersionDialogBody({
     if (!canPublishNow || revisionNumber === null) return;
     setPublishing(true);
     try {
-      const res = await dswHandoff.publishRevision(projectId, workspaceId, revisionNumber, {
-        restatement: restatement.trim() || null,
-      });
+      const runId = getDataRunId(projectId, workspaceId);
+      const trimmedNote = restatement.trim() || null;
+      const res = await dswHandoff.publishRevision(
+        projectId,
+        workspaceId,
+        revisionNumber,
+        { restatement: trimmedNote },
+        runId,
+      );
+      if (runId) {
+        try {
+          await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
+            handoff: true,
+            revision: revisionNumber,
+            restatement: trimmedNote,
+          });
+        } catch {
+          // Keep the published dataset version even if the run is already finished or a turn is still winding down.
+        }
+      }
       toast.success(`Published dataset version v${res.data.version_number}`, {
         description: `Frozen from working revision #${revisionNumber}.`,
       });
@@ -228,9 +243,11 @@ export function PublishVersionDialogBody({
         invalidateDswWorkspace(queryClient, projectId, workspaceId),
         queryClient.invalidateQueries({ queryKey: dataProgressKey(projectId, workspaceId) }),
         queryClient.invalidateQueries({ queryKey: dataHandoffKey(projectId, workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] }),
       ]);
       onClose?.();
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       const message =
         err instanceof Error && err.message ? err.message : "Could not publish dataset version. Please try again.";
       toast.error(message);
@@ -426,14 +443,20 @@ export function PublishVersionDialogBody({
             {revisionNumber !== null && (
               <>
                 <Button asChild size="xs" variant="ghost" className="text-muted-foreground hover:text-foreground">
-                  <a href={dswHandoff.notebookDownloadUrl(projectId, workspaceId, revisionNumber)} download>
+                  <a
+                    href={dswHandoff.notebookDownloadUrl(projectId, workspaceId, revisionNumber, activeRunId)}
+                    download
+                  >
                     <FileCode2 data-icon="inline-start" />
                     Notebook
                     <Download data-icon="inline-end" />
                   </a>
                 </Button>
                 <Button asChild size="xs" variant="ghost" className="text-muted-foreground hover:text-foreground">
-                  <a href={dswHandoff.reviewPackDownloadUrl(projectId, workspaceId, revisionNumber)} download>
+                  <a
+                    href={dswHandoff.reviewPackDownloadUrl(projectId, workspaceId, revisionNumber, activeRunId)}
+                    download
+                  >
                     <FileArchive data-icon="inline-start" />
                     Review pack
                     <Download data-icon="inline-end" />

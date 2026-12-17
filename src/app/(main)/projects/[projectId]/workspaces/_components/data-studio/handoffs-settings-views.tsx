@@ -32,6 +32,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useApiQuery } from "@/hooks/use-api";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { useWorkspaceSchemaQuery } from "@/hooks/use-data-studio";
 import {
   dswRootKey,
@@ -39,12 +40,15 @@ import {
   useDswDictionaryQuery,
   useDswHandoffQuery,
   useDswParamsQuery,
+  useDswWorkingRevisionQuery,
 } from "@/hooks/use-dsw-workflow";
+import { useWorkspaceConfigQuery } from "@/hooks/use-workspace-configuration";
 import { dswHandoff, dswStepsParamsVersions, type ParamsIntegrityBound } from "@/lib/api/services/dsw";
 import { ApiError } from "@/types/api";
 
 import { SettingsGroup, SettingsHeading, SettingsRow, useUnsavedWarning } from "../../../_components/settings-panel";
 import { StudioAside, useStudioPanel } from "../studio-layout";
+import { WorkspaceConfigSettings } from "../workspace-config-settings";
 import { workspacesUrl } from "../workspace-links";
 import { currentHandoffForVersion, deriveReadinessView } from "./readiness-model";
 import { setupFor } from "./run-adapter";
@@ -112,7 +116,7 @@ export function HandoffsView({
     selectedId && handed.some((run) => run.run.id === selectedId) ? selectedId : (handed[0]?.run.id ?? null);
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+    <div className="flex w-full min-w-0 flex-col gap-5">
       {/* Editorial header (consistent with Run history & Versions) */}
       <section aria-label="Handoffs overview" className="flex flex-col gap-1.5 border-b border-border/70 pb-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -428,6 +432,7 @@ export function HandoffDetailAside({
   dataset: ReturnType<typeof useWorkspaceDataset>;
   selectedId: string | null;
 }) {
+  const inStudio = Boolean(useStudioPanel());
   const base = workspacesUrl(projectId);
   const handed = summary.runs.filter((run) => run.handedOff);
   const selectedRun = handed.find((r) => r.run.id === selectedId) ?? handed[0] ?? null;
@@ -445,32 +450,20 @@ export function HandoffDetailAside({
     dataset.info?.versionId ?? null,
     Boolean(selectedRun && dataset.info?.versionId),
   );
-  const lineageQuery = useApiQuery(
-    [...dswRootKey(projectId, runWorkspaceId), "lineage", dataset.info?.datasetId ?? "", dataset.info?.versionId ?? ""],
-    async (signal) =>
-      (
-        await dswHandoff.getDatasetVersionLineage(
-          projectId,
-          dataset.info?.datasetId ?? "",
-          dataset.info?.versionId ?? "",
-          signal,
-        )
-      ).data,
-    {
-      enabled: Boolean(selectedRun && dataset.info?.datasetId && dataset.info?.versionId),
-      silentErrorCodes: HANDOFF_SILENT_CODES,
-      refetchOnWindowFocus: false,
-    },
-  );
-
-  const revisionNumber = useMemo(() => {
-    const match = (lineageQuery.data?.workspaces ?? []).find((w) => w.workspace_id === runWorkspaceId);
-    return match?.revision ?? null;
-  }, [lineageQuery.data?.workspaces, runWorkspaceId]);
+  const workingRevision = useDswWorkingRevisionQuery({
+    projectId,
+    workspaceId: runWorkspaceId,
+    datasetId: dataset.info?.datasetId,
+    versionId: dataset.info?.versionId,
+    enabled: Boolean(selectedRun),
+  });
+  const revisionNumber = workingRevision.revisionNumber;
+  const activeRunId = workingRevision.runId;
 
   const previewQuery = useApiQuery(
-    [...dswRootKey(projectId, runWorkspaceId), "publish-preview", revisionNumber ?? 0],
-    async (signal) => (await dswHandoff.getPublishPreview(projectId, runWorkspaceId, revisionNumber ?? 1, signal)).data,
+    [...dswRootKey(projectId, runWorkspaceId), "publish-preview", activeRunId ?? "default", revisionNumber ?? 0],
+    async (signal) =>
+      (await dswHandoff.getPublishPreview(projectId, runWorkspaceId, revisionNumber ?? 1, signal, activeRunId)).data,
     {
       enabled: Boolean(selectedRun && revisionNumber !== null),
       silentErrorCodes: HANDOFF_SILENT_CODES,
@@ -606,7 +599,12 @@ export function HandoffDetailAside({
 
   return (
     <StudioAside>
-      <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-y-auto bg-sidebar p-4 xl:w-[34rem] 2xl:w-[38rem]">
+      <div
+        className={cn(
+          "flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4",
+          inStudio ? "bg-sidebar xl:w-[34rem] 2xl:w-[38rem]" : "bg-card",
+        )}
+      >
         {/* 1. Compact Passport Header (mirrors Step 9) */}
         <header className="flex flex-col gap-2.5 border-t-[3px] border-t-foreground/85 border-b border-b-border/80 py-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -647,14 +645,20 @@ export function HandoffDetailAside({
             {revisionNumber !== null && (
               <div className="flex shrink-0 items-center gap-1.5">
                 <Button asChild size="xs" variant="outline" className="h-7 bg-background whitespace-nowrap">
-                  <a href={dswHandoff.notebookDownloadUrl(projectId, runWorkspaceId, revisionNumber)} download>
+                  <a
+                    href={dswHandoff.notebookDownloadUrl(projectId, runWorkspaceId, revisionNumber, activeRunId)}
+                    download
+                  >
                     <FileCode2 data-icon="inline-start" />
                     Notebook
                     <Download data-icon="inline-end" />
                   </a>
                 </Button>
                 <Button asChild size="xs" variant="outline" className="h-7 bg-background whitespace-nowrap">
-                  <a href={dswHandoff.reviewPackDownloadUrl(projectId, runWorkspaceId, revisionNumber)} download>
+                  <a
+                    href={dswHandoff.reviewPackDownloadUrl(projectId, runWorkspaceId, revisionNumber, activeRunId)}
+                    download
+                  >
                     <FileArchive data-icon="inline-start" />
                     Review pack
                     <Download data-icon="inline-end" />
@@ -1262,9 +1266,9 @@ function ScaledRuleInput({
   );
 }
 
-type SettingsTab = "general" | "thresholds" | "danger";
+type SettingsTab = "general" | "thresholds" | "agent" | "danger";
 
-/** Workspace Settings matching Project Settings with 1-screen sub-tabs (General | Quality rules | Danger zone). */
+/** Workspace Settings matching Project Settings with 1-screen sub-tabs (General | Quality rules | Agent & reviewer | Danger zone). */
 export function SettingsView({
   projectId,
   summary,
@@ -1276,6 +1280,7 @@ export function SettingsView({
   dataset: ReturnType<typeof useWorkspaceDataset>;
   canWrite?: boolean;
 }) {
+  const getDataRunId = useDataRunScope();
   const queryClient = useQueryClient();
   const note = useSetupNotes(projectId)[summary.home.id];
   const setup = setupFor(summary.runs);
@@ -1286,6 +1291,10 @@ export function SettingsView({
   const paramsWorkspaceId = summary.runs[0]?.run.id ?? summary.home.id;
 
   const paramsQuery = useDswParamsQuery(projectId, paramsWorkspaceId, summary.checked);
+  const configQuery = useWorkspaceConfigQuery(projectId, summary.home.id, true);
+  const agentOverrides = (configQuery.data?.settings ?? []).filter(
+    (s) => s.set_here && (s.key.startsWith("agent.") || s.key.startsWith("critic.")),
+  ).length;
   const serverParams = paramsQuery.data?.params ?? {};
   const paramEntries = Object.entries(serverParams);
   const integrity = paramsQuery.data?.integrity ?? {};
@@ -1463,11 +1472,16 @@ export function SettingsView({
     let totalStale = 0;
     try {
       for (const item of updates) {
-        const res = await dswStepsParamsVersions.changeParam(projectId, paramsWorkspaceId, {
-          field: item.field,
-          value: item.value,
-          reason: trimmedReason,
-        });
+        const res = await dswStepsParamsVersions.changeParam(
+          projectId,
+          paramsWorkspaceId,
+          {
+            field: item.field,
+            value: item.value,
+            reason: trimmedReason,
+          },
+          getDataRunId(projectId, paramsWorkspaceId),
+        );
         totalStale += res.data.stale;
       }
       toast.success("Settings saved", {
@@ -1480,654 +1494,727 @@ export function SettingsView({
       setReason("");
       await invalidateDswWorkspace(queryClient, projectId, paramsWorkspaceId);
     } catch (error) {
+      if (isDataRunMismatch(error)) return;
       toast.error(error instanceof ApiError && error.message ? error.message : "Could not save threshold settings.");
     } finally {
       setSaving(false);
     }
   };
 
-  return (
-    <div className="@container/settings mx-auto flex w-full max-w-5xl flex-col gap-5 pb-8">
-      <div className="flex flex-col gap-3">
-        <SettingsHeading
-          title="Settings"
-          action={
-            !canWrite ? (
-              <Badge variant="outline" className="gap-1 text-muted-foreground text-xs">
-                <Lock className="size-3" aria-hidden />
-                Read-only
-              </Badge>
-            ) : undefined
-          }
-        />
+  const navItems: readonly {
+    id: SettingsTab;
+    label: string;
+    group: "workspace" | "danger";
+    count?: number;
+    dirty?: boolean;
+  }[] = [
+    { id: "general", label: "General", group: "workspace" },
+    {
+      id: "thresholds",
+      label: "Quality rules",
+      group: "workspace",
+      count: changes.length > 0 ? changes.length : undefined,
+      dirty: isDirty,
+    },
+    {
+      id: "agent",
+      label: "Agent & reviewer",
+      group: "workspace",
+      count: agentOverrides > 0 ? agentOverrides : undefined,
+    },
+    { id: "danger", label: "Danger zone", group: "danger" },
+  ];
 
-        {/* Horizontal sub-tabs (Project Settings style — keeps each tab cleanly 1-screen) */}
-        <div role="tablist" aria-label="Workspace settings sections" className="flex items-center gap-1 border-b">
-          {(
-            [
-              { id: "general", label: "General" },
-              { id: "thresholds", label: "Quality rules", count: changes.length > 0 ? changes.length : undefined },
-              { id: "danger", label: "Danger zone" },
-            ] as const
-          ).map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTab(item.id)}
-                className={cn(
-                  "relative -mb-px inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap border-0 border-b-2 px-3 py-2 font-medium text-xs outline-none transition-colors focus-visible:rounded-t-sm focus-visible:ring-2 focus-visible:ring-ring/40 sm:text-[13px]",
-                  active
-                    ? "border-b-foreground text-foreground"
-                    : "border-b-transparent text-muted-foreground hover:text-foreground",
+  const activeTitle = navItems.find((item) => item.id === tab)?.label ?? "Settings";
+  const readOnlyBadge = !canWrite ? (
+    <Badge variant="outline" className="gap-1 text-muted-foreground text-xs">
+      <Lock className="size-3" aria-hidden />
+      Read-only
+    </Badge>
+  ) : undefined;
+
+  const renderNavItem = (item: (typeof navItems)[number]) => {
+    const active = tab === item.id;
+    const danger = item.group === "danger";
+    return (
+      <button
+        key={item.id}
+        type="button"
+        aria-current={active ? "page" : undefined}
+        onClick={() => setTab(item.id)}
+        className={cn(
+          "flex h-8 w-full shrink-0 cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md px-2.5 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+          active && "bg-sidebar-accent font-medium",
+          !active && "hover:bg-sidebar-accent/60",
+          danger && "text-destructive",
+          !danger && active && "text-sidebar-accent-foreground",
+          !danger && !active && "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <span className="truncate">{item.label}</span>
+        {(item.count !== undefined || item.dirty) && (
+          <span className="flex shrink-0 items-center gap-1.5">
+            {item.count !== undefined && (
+              <span className="rounded bg-secondary px-1.5 py-px font-mono text-[10px] text-muted-foreground tabular-nums">
+                {item.count}
+              </span>
+            )}
+            {item.dirty && (
+              <>
+                <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
+                <span className="sr-only">Unsaved changes</span>
+              </>
+            )}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <div className="grid w-full gap-6 pb-8 lg:grid-cols-[12.5rem_minmax(0,1fr)] lg:gap-10">
+      <nav aria-label="Workspace settings" className="min-w-0">
+        <ul className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1 [scrollbar-width:none] lg:hidden">
+          {navItems.map((item) => (
+            <li key={item.id} className="shrink-0">
+              {renderNavItem(item)}
+            </li>
+          ))}
+        </ul>
+
+        <div className="sticky top-6 hidden flex-col gap-5 lg:flex">
+          <div className="flex flex-col gap-0.5">
+            <p className="px-2.5 pb-1 font-semibold text-foreground text-xs uppercase tracking-wide">Workspace</p>
+            <ul className="flex flex-col gap-0.5">
+              {navItems
+                .filter((item) => item.group === "workspace")
+                .map((item) => (
+                  <li key={item.id}>{renderNavItem(item)}</li>
+                ))}
+            </ul>
+          </div>
+
+          <div className="flex flex-col gap-0.5 border-t pt-5">
+            <ul className="flex flex-col gap-0.5">
+              {navItems
+                .filter((item) => item.group === "danger")
+                .map((item) => (
+                  <li key={item.id}>{renderNavItem(item)}</li>
+                ))}
+            </ul>
+          </div>
+        </div>
+      </nav>
+
+      <div
+        key={tab}
+        className="@container/settings fade-in-0 flex min-w-0 animate-in flex-col gap-5 duration-200 motion-reduce:animate-none"
+      >
+        <SettingsHeading title={activeTitle} action={readOnlyBadge} />
+
+        {/* TAB 1: General (1-screen, zero scroll) */}
+        {tab === "general" && (
+          <SettingsGroup>
+            <SettingsRow label="Workspace" hint="Display name for this workspace.">
+              <div className="flex flex-wrap items-center gap-2 sm:pt-0.5">
+                <span className="font-medium text-sm">{summary.name}</span>
+              </div>
+            </SettingsRow>
+            <SettingsRow label="Dataset" hint="Source table locked for every run in this workspace.">
+              <div className="flex flex-wrap items-center gap-2 sm:pt-1">
+                <span className="font-medium text-sm">{datasetName ?? "—"}</span>
+                {summary.versionChip && (
+                  <Badge variant="secondary" className="h-5 font-mono text-[11px]">
+                    {summary.versionChip}
+                  </Badge>
                 )}
-              >
-                <span>{item.label}</span>
-                {"count" in item && item.count !== undefined && (
-                  <span className="rounded bg-secondary px-1.5 py-px font-mono text-[10px] text-muted-foreground tabular-nums">
-                    {item.count}
+                {summary.rows !== null && summary.columns !== null && (
+                  <span className="font-mono text-muted-foreground text-xs tabular-nums">
+                    {formatCount(summary.rows)} × {summary.columns}
                   </span>
                 )}
-                {item.id === "thresholds" && isDirty && (
-                  <>
-                    <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
-                    <span className="sr-only">Unsaved changes</span>
-                  </>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* TAB 1: General (1-screen, zero scroll) */}
-      {tab === "general" && (
-        <SettingsGroup>
-          <SettingsRow label="Workspace" hint="Display name for this workspace.">
-            <div className="flex flex-wrap items-center gap-2 sm:pt-0.5">
-              <span className="font-medium text-sm">{summary.name}</span>
-            </div>
-          </SettingsRow>
-          <SettingsRow label="Dataset" hint="Source table locked for every run in this workspace.">
-            <div className="flex flex-wrap items-center gap-2 sm:pt-1">
-              <span className="font-medium text-sm">{datasetName ?? "—"}</span>
-              {summary.versionChip && (
-                <Badge variant="secondary" className="h-5 font-mono text-[11px]">
-                  {summary.versionChip}
-                </Badge>
-              )}
-              {summary.rows !== null && summary.columns !== null && (
-                <span className="font-mono text-muted-foreground text-xs tabular-nums">
-                  {formatCount(summary.rows)} × {summary.columns}
-                </span>
-              )}
-            </div>
-          </SettingsRow>
-          <SettingsRow label="Research objective" hint="Guides automated checks and cleaning proposals.">
-            <div className="flex flex-col items-start gap-1 sm:pt-1">
-              <p
-                className={cn(
-                  "text-muted-foreground text-sm leading-relaxed",
-                  !purposeExpanded && isLongPurpose && "line-clamp-2",
-                )}
-              >
-                {purposeText || "Not recorded"}
-              </p>
-              {isLongPurpose && (
-                <button
-                  type="button"
-                  onClick={() => setPurposeExpanded((v) => !v)}
-                  className="cursor-pointer font-medium text-teal-800 text-xs hover:underline dark:text-teal-300"
+              </div>
+            </SettingsRow>
+            <SettingsRow label="Research objective" hint="Guides automated checks and cleaning proposals.">
+              <div className="flex flex-col items-start gap-1 sm:pt-1">
+                <p
+                  className={cn(
+                    "text-muted-foreground text-sm leading-relaxed",
+                    !purposeExpanded && isLongPurpose && "line-clamp-2",
+                  )}
                 >
-                  {purposeExpanded ? "Show less" : "Read full objective"}
-                </button>
-              )}
-            </div>
-          </SettingsRow>
-          <SettingsRow label="Outcome & seal" hint="Declared target and protected confirmation split.">
-            <div className="flex flex-wrap items-center gap-2 sm:pt-1">
-              {targetOutcome && (
+                  {purposeText || "Not recorded"}
+                </p>
+                {isLongPurpose && (
+                  <button
+                    type="button"
+                    onClick={() => setPurposeExpanded((v) => !v)}
+                    className="cursor-pointer font-medium text-teal-800 text-xs hover:underline dark:text-teal-300"
+                  >
+                    {purposeExpanded ? "Show less" : "Read full objective"}
+                  </button>
+                )}
+              </div>
+            </SettingsRow>
+            <SettingsRow label="Outcome & seal" hint="Declared target and protected confirmation split.">
+              <div className="flex flex-wrap items-center gap-2 sm:pt-1">
+                {targetOutcome && (
+                  <Badge
+                    variant="outline"
+                    className="border-teal-700/30 bg-teal-500/10 font-mono text-teal-800 text-xs dark:border-teal-400/35 dark:text-teal-300"
+                  >
+                    target: {targetOutcome}
+                  </Badge>
+                )}
                 <Badge
                   variant="outline"
-                  className="border-teal-700/30 bg-teal-500/10 font-mono text-teal-800 text-xs dark:border-teal-400/35 dark:text-teal-300"
+                  className={cn(
+                    "gap-1 text-xs",
+                    summary.sealed
+                      ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                      : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
+                  )}
                 >
-                  target: {targetOutcome}
+                  <Lock className="size-3" aria-hidden />
+                  {summary.inheritedFrom
+                    ? `Inherited from ${summary.inheritedFrom}`
+                    : summary.sealed
+                      ? split?.method
+                        ? `Sealed (${split.method})`
+                        : (note?.method ?? "Sealed")
+                      : "Not sealed"}
                 </Badge>
-              )}
-              <Badge
-                variant="outline"
-                className={cn(
-                  "gap-1 text-xs",
-                  summary.sealed
-                    ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                    : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
+                {split && (
+                  <span className="font-mono text-muted-foreground text-xs tabular-nums">
+                    {formatCount(split.confirmation)} rows protected ({100 - split.explorePct}%)
+                  </span>
                 )}
-              >
-                <Lock className="size-3" aria-hidden />
-                {summary.inheritedFrom
-                  ? `Inherited from ${summary.inheritedFrom}`
-                  : summary.sealed
-                    ? split?.method
-                      ? `Sealed (${split.method})`
-                      : (note?.method ?? "Sealed")
-                    : "Not sealed"}
-              </Badge>
-              {split && (
-                <span className="font-mono text-muted-foreground text-xs tabular-nums">
-                  {formatCount(split.confirmation)} rows protected ({100 - split.explorePct}%)
-                </span>
-              )}
-            </div>
-          </SettingsRow>
-        </SettingsGroup>
-      )}
+              </div>
+            </SettingsRow>
+          </SettingsGroup>
+        )}
 
-      {/* TAB 2: Quality rules (Presets + Plain-English Key Rules + Collapsible Advanced Master-Detail) */}
-      {tab === "thresholds" && (
-        <form id="dsw-params-form" onSubmit={(e) => void handleSaveAll(e)} noValidate className="flex flex-col gap-5">
-          <fieldset disabled={!canWrite || saving} className="flex min-w-0 flex-col gap-5">
-            {paramsQuery.isPending ? (
-              <div className="flex flex-col gap-4">
-                <div className="grid gap-3 md:grid-cols-3">
-                  <Skeleton className="h-28 w-full rounded-xl" />
-                  <Skeleton className="h-28 w-full rounded-xl" />
-                  <Skeleton className="h-28 w-full rounded-xl" />
+        {/* TAB 2: Quality rules (Presets + Plain-English Key Rules + Collapsible Advanced Master-Detail) */}
+        {tab === "thresholds" && (
+          <form id="dsw-params-form" onSubmit={(e) => void handleSaveAll(e)} noValidate className="flex flex-col gap-5">
+            <fieldset disabled={!canWrite || saving} className="flex min-w-0 flex-col gap-5">
+              {paramsQuery.isPending ? (
+                <div className="flex flex-col gap-4">
+                  <div className="grid gap-3 md:grid-cols-3">
+                    <Skeleton className="h-28 w-full rounded-xl" />
+                    <Skeleton className="h-28 w-full rounded-xl" />
+                    <Skeleton className="h-28 w-full rounded-xl" />
+                  </div>
+                  <Skeleton className="h-64 w-full rounded-xl" />
                 </div>
-                <Skeleton className="h-64 w-full rounded-xl" />
-              </div>
-            ) : paramEntries.length === 0 ? (
-              <div className="rounded-xl border border-dashed bg-muted/20 px-5 py-8 text-center text-muted-foreground text-sm">
-                Quality rules appear once initial checks have run on this dataset.
-              </div>
-            ) : (
-              <>
-                {/* Tier 1: Strictness Presets */}
-                <section aria-label="Check sensitivity profile" className="flex flex-col gap-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="font-semibold text-foreground text-sm">Check sensitivity</h3>
-                      <p className="text-muted-foreground text-xs">
-                        Choose how strictly automated checks flag issues during Survey &amp; Diagnose. Most studies keep
-                        Standard.
-                      </p>
-                    </div>
-                    {activePresetId === null && (
-                      <Badge
-                        variant="outline"
-                        className="border-amber-600/30 bg-amber-500/10 font-medium text-[11px] text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
-                      >
-                        Custom rules
-                      </Badge>
-                    )}
-                  </div>
-
-                  <div className="grid gap-2.5 md:grid-cols-3">
-                    {QUALITY_PRESETS.map((preset) => {
-                      const selected = activePresetId === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          aria-pressed={selected}
-                          disabled={!canWrite || saving}
-                          onClick={() => applyPreset(preset)}
-                          className={cn(
-                            "flex cursor-pointer flex-col gap-2 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-70",
-                            selected
-                              ? "border-teal-700/50 bg-teal-500/[0.06] ring-1 ring-teal-700/20 dark:border-teal-400/50 dark:bg-teal-400/[0.08]"
-                              : "border-border bg-card hover:border-foreground/25 hover:bg-muted/20",
-                          )}
+              ) : paramEntries.length === 0 ? (
+                <div className="rounded-xl border border-dashed bg-muted/20 px-5 py-8 text-center text-muted-foreground text-sm">
+                  Quality rules appear once initial checks have run on this dataset.
+                </div>
+              ) : (
+                <>
+                  {/* Tier 1: Strictness Presets */}
+                  <section aria-label="Check sensitivity profile" className="flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-semibold text-foreground text-sm">Check sensitivity</h3>
+                        <p className="text-muted-foreground text-xs">
+                          Choose how strictly automated checks flag issues during Survey &amp; Diagnose. Most studies
+                          keep Standard.
+                        </p>
+                      </div>
+                      {activePresetId === null && (
+                        <Badge
+                          variant="outline"
+                          className="border-amber-600/30 bg-amber-500/10 font-medium text-[11px] text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-foreground text-sm">{preset.name}</span>
-                            <span
-                              className={cn(
-                                "rounded-full px-2 py-0.5 font-medium text-[10.5px]",
-                                selected
-                                  ? "bg-teal-700/15 text-teal-800 dark:bg-teal-400/20 dark:text-teal-200"
-                                  : "bg-secondary text-muted-foreground",
-                              )}
-                            >
-                              {selected ? "Active" : preset.badge}
-                            </span>
-                          </div>
-                          <p className="text-muted-foreground text-xs leading-relaxed">{preset.description}</p>
-                          <div className="mt-auto flex flex-wrap gap-x-3 gap-y-1 border-t border-dashed border-border/70 pt-2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                            {preset.summary.map((line) => (
-                              <span key={line}>{line}</span>
-                            ))}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                {/* Tier 2: Plain-English Key Rules */}
-                {activeKeyRules.length > 0 && (
-                  <section aria-label="Core quality rules" className="flex flex-col gap-2.5">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h3 className="font-semibold text-foreground text-sm">Core rules</h3>
-                      <span className="text-muted-foreground text-xs">
-                        Fine-tune individual cutoffs · Changes require a brief audit reason.
-                      </span>
+                          Custom rules
+                        </Badge>
+                      )}
                     </div>
-                    <div className="divide-y overflow-hidden rounded-xl border bg-card">
-                      {activeKeyRules.map((rule) => {
-                        const original = serverParams[rule.field];
-                        const rawValue = rule.field in drafts ? String(drafts[rule.field]) : formatParamValue(original);
-                        const displayVal = formatScaledValue(rawValue, rule.scale) || "—";
-                        const copy = rule.describe(displayVal);
-                        const bound = formatBoundPill(integrity[rule.field]);
-                        const modified = isFieldModified(rule.field, original);
-                        const inputId = `dsw-key-${rule.field}`;
 
+                    <div className="grid gap-2.5 md:grid-cols-3">
+                      {QUALITY_PRESETS.map((preset) => {
+                        const selected = activePresetId === preset.id;
                         return (
-                          <div
-                            key={rule.field}
+                          <button
+                            key={preset.id}
+                            type="button"
+                            aria-pressed={selected}
+                            disabled={!canWrite || saving}
+                            onClick={() => applyPreset(preset)}
                             className={cn(
-                              "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors sm:flex-nowrap",
-                              modified && "bg-amber-500/[0.05]",
+                              "flex cursor-pointer flex-col gap-2 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-70",
+                              selected
+                                ? "border-teal-700/50 bg-teal-500/[0.06] ring-1 ring-teal-700/20 dark:border-teal-400/50 dark:bg-teal-400/[0.08]"
+                                : "border-border bg-card hover:border-foreground/25 hover:bg-muted/20",
                             )}
                           >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <label htmlFor={inputId} className="font-medium text-foreground text-[13px]">
-                                  {rule.label}
-                                </label>
-                                {bound && (
-                                  <span
-                                    title={bound.title}
-                                    className="inline-flex items-center gap-1 rounded border border-indigo-700/25 bg-indigo-500/10 px-1.5 py-px font-mono text-[10.5px] text-indigo-800 tabular-nums dark:border-indigo-400/30 dark:text-indigo-300"
-                                  >
-                                    <Lock className="size-2.5" aria-hidden />
-                                    {bound.label}
-                                  </span>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-foreground text-sm">{preset.name}</span>
+                              <span
+                                className={cn(
+                                  "rounded-full px-2 py-0.5 font-medium text-[10.5px]",
+                                  selected
+                                    ? "bg-teal-700/15 text-teal-800 dark:bg-teal-400/20 dark:text-teal-200"
+                                    : "bg-secondary text-muted-foreground",
                                 )}
-                                {modified && (
-                                  <span className="inline-flex items-center gap-1 font-medium text-[10.5px] text-amber-700 dark:text-amber-300">
-                                    <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
-                                    Edited
-                                  </span>
-                                )}
-                              </div>
-                              <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">
-                                {copy.before}
-                                <span className="font-medium text-foreground">{copy.highlight}</span>
-                                {copy.after}
-                              </p>
+                              >
+                                {selected ? "Active" : preset.badge}
+                              </span>
                             </div>
-
-                            <div className="flex shrink-0 items-center gap-2">
-                              <ScaledRuleInput
-                                id={inputId}
-                                rawValue={rawValue}
-                                scale={rule.scale}
-                                disabled={!canWrite || saving}
-                                modified={modified}
-                                onChangeRaw={(nextRaw) => setDraft(rule.field, nextRaw)}
-                              />
-                              <span className="w-10 font-mono text-muted-foreground text-xs">{rule.unit}</span>
+                            <p className="text-muted-foreground text-xs leading-relaxed">{preset.description}</p>
+                            <div className="mt-auto flex flex-wrap gap-x-3 gap-y-1 border-t border-dashed border-border/70 pt-2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                              {preset.summary.map((line) => (
+                                <span key={line}>{line}</span>
+                              ))}
                             </div>
-                          </div>
+                          </button>
                         );
                       })}
                     </div>
                   </section>
-                )}
 
-                {/* Tier 3: Collapsible Advanced Engine Parameters (151) */}
-                <section aria-label="Advanced engine parameters" className="overflow-hidden rounded-xl border bg-card">
-                  <button
-                    type="button"
-                    aria-expanded={advancedOpen}
-                    onClick={() => setAdvancedOpen((v) => !v)}
-                    className="flex w-full cursor-pointer items-center justify-between gap-4 bg-muted/20 px-4 py-3 text-left transition-colors hover:bg-muted/35"
+                  {/* Tier 2: Plain-English Key Rules */}
+                  {activeKeyRules.length > 0 && (
+                    <section aria-label="Core quality rules" className="flex flex-col gap-2.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <h3 className="font-semibold text-foreground text-sm">Core rules</h3>
+                        <span className="text-muted-foreground text-xs">
+                          Fine-tune individual cutoffs · Changes require a brief audit reason.
+                        </span>
+                      </div>
+                      <div className="divide-y overflow-hidden rounded-xl border bg-card">
+                        {activeKeyRules.map((rule) => {
+                          const original = serverParams[rule.field];
+                          const rawValue =
+                            rule.field in drafts ? String(drafts[rule.field]) : formatParamValue(original);
+                          const displayVal = formatScaledValue(rawValue, rule.scale) || "—";
+                          const copy = rule.describe(displayVal);
+                          const bound = formatBoundPill(integrity[rule.field]);
+                          const modified = isFieldModified(rule.field, original);
+                          const inputId = `dsw-key-${rule.field}`;
+
+                          return (
+                            <div
+                              key={rule.field}
+                              className={cn(
+                                "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors sm:flex-nowrap",
+                                modified && "bg-amber-500/[0.05]",
+                              )}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <label htmlFor={inputId} className="font-medium text-foreground text-[13px]">
+                                    {rule.label}
+                                  </label>
+                                  {bound && (
+                                    <span
+                                      title={bound.title}
+                                      className="inline-flex items-center gap-1 rounded border border-indigo-700/25 bg-indigo-500/10 px-1.5 py-px font-mono text-[10.5px] text-indigo-800 tabular-nums dark:border-indigo-400/30 dark:text-indigo-300"
+                                    >
+                                      <Lock className="size-2.5" aria-hidden />
+                                      {bound.label}
+                                    </span>
+                                  )}
+                                  {modified && (
+                                    <span className="inline-flex items-center gap-1 font-medium text-[10.5px] text-amber-700 dark:text-amber-300">
+                                      <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
+                                      Edited
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">
+                                  {copy.before}
+                                  <span className="font-medium text-foreground">{copy.highlight}</span>
+                                  {copy.after}
+                                </p>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-2">
+                                <ScaledRuleInput
+                                  id={inputId}
+                                  rawValue={rawValue}
+                                  scale={rule.scale}
+                                  disabled={!canWrite || saving}
+                                  modified={modified}
+                                  onChangeRaw={(nextRaw) => setDraft(rule.field, nextRaw)}
+                                />
+                                <span className="w-10 font-mono text-muted-foreground text-xs">{rule.unit}</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Tier 3: Collapsible Advanced Engine Parameters (151) */}
+                  <section
+                    aria-label="Advanced engine parameters"
+                    className="overflow-hidden rounded-xl border bg-card"
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-foreground text-sm">
-                          Advanced engine parameters ({paramEntries.length})
-                        </span>
-                        {boundedEntries.length > 0 && (
-                          <span className="rounded bg-indigo-500/10 px-1.5 py-px font-mono text-[10.5px] text-indigo-800 dark:text-indigo-300">
-                            {boundedEntries.length} locked
+                    <button
+                      type="button"
+                      aria-expanded={advancedOpen}
+                      onClick={() => setAdvancedOpen((v) => !v)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-4 bg-muted/20 px-4 py-3 text-left transition-colors hover:bg-muted/35"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-foreground text-sm">
+                            Advanced engine parameters ({paramEntries.length})
                           </span>
-                        )}
-                        {advancedDirtyCount > 0 && (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-px font-medium text-[10.5px] text-amber-800 dark:text-amber-300">
-                            {advancedDirtyCount} edited
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-muted-foreground text-xs">
-                        Internal statistical thresholds for methodologists &amp; audit reproduction.
-                      </p>
-                    </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-background px-2.5 py-1 font-medium text-foreground text-xs">
-                      {advancedOpen ? "Hide" : "Customize"}
-                      <ChevronDown
-                        className={cn("size-3.5 transition-transform", advancedOpen && "rotate-180")}
-                        aria-hidden
-                      />
-                    </span>
-                  </button>
-
-                  {advancedOpen && (
-                    <div className="flex flex-col border-t">
-                      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b bg-muted/10 px-4 py-2.5">
-                        <div className="relative min-w-52 flex-1 sm:max-w-sm">
-                          <Search
-                            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-                            aria-hidden
-                          />
-                          <Input
-                            type="search"
-                            value={filter}
-                            onChange={(e) => setFilter(e.target.value)}
-                            placeholder={`Search all ${paramEntries.length} parameters…`}
-                            aria-label="Search advanced engine parameters"
-                            className="h-8 bg-background pl-8 text-xs"
-                          />
+                          {boundedEntries.length > 0 && (
+                            <span className="rounded bg-indigo-500/10 px-1.5 py-px font-mono text-[10.5px] text-indigo-800 dark:text-indigo-300">
+                              {boundedEntries.length} locked
+                            </span>
+                          )}
+                          {advancedDirtyCount > 0 && (
+                            <span className="rounded bg-amber-500/15 px-1.5 py-px font-medium text-[10.5px] text-amber-800 dark:text-amber-300">
+                              {advancedDirtyCount} edited
+                            </span>
+                          )}
                         </div>
-                        <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                          {boundedEntries.length} integrity-bounded · {paramEntries.length} total
-                        </span>
+                        <p className="text-muted-foreground text-xs">
+                          Internal statistical thresholds for methodologists &amp; audit reproduction.
+                        </p>
                       </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md border bg-background px-2.5 py-1 font-medium text-foreground text-xs">
+                        {advancedOpen ? "Hide" : "Customize"}
+                        <ChevronDown
+                          className={cn("size-3.5 transition-transform", advancedOpen && "rotate-180")}
+                          aria-hidden
+                        />
+                      </span>
+                    </button>
 
-                      <div className="grid md:grid-cols-[13.5rem_minmax(0,1fr)]">
-                        {/* Left category rail (horizontal strip on small screens, vertical rail on md+) */}
-                        <nav
-                          aria-label="Threshold categories"
-                          className="flex flex-row gap-1 overflow-x-auto border-b bg-muted/25 p-2 md:flex-col md:overflow-x-visible md:border-r md:border-b-0"
-                        >
-                          {nonEmptyCategories.map((cat) => {
-                            const count = groupedParams.get(cat.key)?.length ?? 0;
-                            const active = !needle && effectiveCategory === cat.key;
-                            const dirty = categoryHasDirty(cat.key);
-                            return (
+                    {advancedOpen && (
+                      <div className="flex flex-col border-t">
+                        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b bg-muted/10 px-4 py-2.5">
+                          <div className="relative min-w-52 flex-1 sm:max-w-sm">
+                            <Search
+                              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+                              aria-hidden
+                            />
+                            <Input
+                              type="search"
+                              value={filter}
+                              onChange={(e) => setFilter(e.target.value)}
+                              placeholder={`Search all ${paramEntries.length} parameters…`}
+                              aria-label="Search advanced engine parameters"
+                              className="h-8 bg-background pl-8 text-xs"
+                            />
+                          </div>
+                          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                            {boundedEntries.length} integrity-bounded · {paramEntries.length} total
+                          </span>
+                        </div>
+
+                        <div className="grid md:grid-cols-[13.5rem_minmax(0,1fr)]">
+                          {/* Left category rail (horizontal strip on small screens, vertical rail on md+) */}
+                          <nav
+                            aria-label="Threshold categories"
+                            className="flex flex-row gap-1 overflow-x-auto border-b bg-muted/25 p-2 md:flex-col md:overflow-x-visible md:border-r md:border-b-0"
+                          >
+                            {nonEmptyCategories.map((cat) => {
+                              const count = groupedParams.get(cat.key)?.length ?? 0;
+                              const active = !needle && effectiveCategory === cat.key;
+                              const dirty = categoryHasDirty(cat.key);
+                              return (
+                                <button
+                                  key={cat.key}
+                                  type="button"
+                                  aria-current={active ? "true" : undefined}
+                                  onClick={() => {
+                                    setSelectedCategory(cat.key);
+                                    if (filter) setFilter("");
+                                  }}
+                                  className={cn(
+                                    "flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
+                                    active
+                                      ? "border-border/80 bg-background font-medium text-foreground shadow-2xs"
+                                      : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                                  )}
+                                >
+                                  <span className="flex items-center gap-1.5 whitespace-nowrap">
+                                    <span>{cat.label}</span>
+                                    {dirty && <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />}
+                                  </span>
+                                  <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                                    {count}
+                                  </span>
+                                </button>
+                              );
+                            })}
+
+                            <div className="hidden border-t border-border/70 md:my-1.5 md:block" aria-hidden />
+
+                            {boundedEntries.length > 0 && (
                               <button
-                                key={cat.key}
                                 type="button"
-                                aria-current={active ? "true" : undefined}
+                                aria-current={!needle && effectiveCategory === "bounded" ? "true" : undefined}
                                 onClick={() => {
-                                  setSelectedCategory(cat.key);
+                                  setSelectedCategory("bounded");
                                   if (filter) setFilter("");
                                 }}
                                 className={cn(
                                   "flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
-                                  active
+                                  !needle && effectiveCategory === "bounded"
                                     ? "border-border/80 bg-background font-medium text-foreground shadow-2xs"
                                     : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
                                 )}
                               >
                                 <span className="flex items-center gap-1.5 whitespace-nowrap">
-                                  <span>{cat.label}</span>
-                                  {dirty && <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />}
+                                  <span>Bounded only</span>
+                                  {categoryHasDirty("bounded") && (
+                                    <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
+                                  )}
                                 </span>
                                 <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                                  {count}
+                                  {boundedEntries.length}
                                 </span>
                               </button>
-                            );
-                          })}
+                            )}
 
-                          <div className="hidden border-t border-border/70 md:my-1.5 md:block" aria-hidden />
-
-                          {boundedEntries.length > 0 && (
                             <button
                               type="button"
-                              aria-current={!needle && effectiveCategory === "bounded" ? "true" : undefined}
+                              aria-current={!needle && effectiveCategory === "all" ? "true" : undefined}
                               onClick={() => {
-                                setSelectedCategory("bounded");
+                                setSelectedCategory("all");
                                 if (filter) setFilter("");
                               }}
                               className={cn(
                                 "flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
-                                !needle && effectiveCategory === "bounded"
+                                !needle && effectiveCategory === "all"
                                   ? "border-border/80 bg-background font-medium text-foreground shadow-2xs"
                                   : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
                               )}
                             >
                               <span className="flex items-center gap-1.5 whitespace-nowrap">
-                                <span>Bounded only</span>
-                                {categoryHasDirty("bounded") && (
-                                  <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
-                                )}
+                                <span>All parameters</span>
+                                {isDirty && <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />}
                               </span>
                               <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                                {boundedEntries.length}
+                                {paramEntries.length}
                               </span>
                             </button>
-                          )}
+                          </nav>
 
-                          <button
-                            type="button"
-                            aria-current={!needle && effectiveCategory === "all" ? "true" : undefined}
-                            onClick={() => {
-                              setSelectedCategory("all");
-                              if (filter) setFilter("");
-                            }}
-                            className={cn(
-                              "flex shrink-0 cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors",
-                              !needle && effectiveCategory === "all"
-                                ? "border-border/80 bg-background font-medium text-foreground shadow-2xs"
-                                : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground",
-                            )}
-                          >
-                            <span className="flex items-center gap-1.5 whitespace-nowrap">
-                              <span>All parameters</span>
-                              {isDirty && <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />}
-                            </span>
-                            <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                              {paramEntries.length}
-                            </span>
-                          </button>
-                        </nav>
-
-                        {/* Right detail pane with flat hairline table */}
-                        <div className="flex min-w-0 flex-col">
-                          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b bg-muted/10 px-4 py-3">
-                            <div className="min-w-0">
-                              <h4 className="font-semibold text-foreground text-sm">{paneTitle}</h4>
-                              {paneDescription && <p className="text-muted-foreground text-xs">{paneDescription}</p>}
+                          {/* Right detail pane with flat hairline table */}
+                          <div className="flex min-w-0 flex-col">
+                            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b bg-muted/10 px-4 py-3">
+                              <div className="min-w-0">
+                                <h4 className="font-semibold text-foreground text-sm">{paneTitle}</h4>
+                                {paneDescription && <p className="text-muted-foreground text-xs">{paneDescription}</p>}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {needle && (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="xs"
+                                    className="h-6 px-2 text-xs"
+                                    onClick={() => setFilter("")}
+                                  >
+                                    Clear
+                                  </Button>
+                                )}
+                                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                                  {visibleEntries.length} {visibleEntries.length === 1 ? "threshold" : "thresholds"}
+                                </span>
+                              </div>
                             </div>
-                            <div className="flex items-center gap-2">
-                              {needle && (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="xs"
-                                  className="h-6 px-2 text-xs"
-                                  onClick={() => setFilter("")}
-                                >
-                                  Clear
-                                </Button>
-                              )}
-                              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                                {visibleEntries.length} {visibleEntries.length === 1 ? "threshold" : "thresholds"}
-                              </span>
-                            </div>
-                          </div>
 
-                          {visibleEntries.length === 0 ? (
-                            <div className="px-5 py-10 text-center text-muted-foreground text-xs">
-                              No thresholds match “{filter}”.
-                            </div>
-                          ) : (
-                            <div className="max-h-[30rem] overflow-auto">
-                              <table className="w-full border-collapse text-left">
-                                <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur-xs">
-                                  <tr className="border-b font-medium text-[10.5px] text-muted-foreground uppercase tracking-wider">
-                                    <th scope="col" className="px-4 py-2 font-medium">
-                                      Threshold
-                                    </th>
-                                    <th scope="col" className="w-24 whitespace-nowrap px-3 py-2 font-medium">
-                                      Bound
-                                    </th>
-                                    <th scope="col" className="w-28 whitespace-nowrap px-4 py-2 text-right font-medium">
-                                      Value
-                                    </th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-border/70">
-                                  {visibleEntries.map(([field, original]) => {
-                                    const bound = formatBoundPill(integrity[field]);
-                                    const inputId = `dsw-param-${field}`;
-                                    const modified = isFieldModified(field, original);
-
-                                    return (
-                                      <tr
-                                        key={field}
-                                        className={cn(
-                                          "transition-colors hover:bg-muted/25",
-                                          modified && "bg-amber-500/[0.06] hover:bg-amber-500/[0.08]",
-                                        )}
+                            {visibleEntries.length === 0 ? (
+                              <div className="px-5 py-10 text-center text-muted-foreground text-xs">
+                                No thresholds match “{filter}”.
+                              </div>
+                            ) : (
+                              <div className="max-h-[30rem] overflow-auto">
+                                <table className="w-full border-collapse text-left">
+                                  <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur-xs">
+                                    <tr className="border-b font-medium text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                                      <th scope="col" className="px-4 py-2 font-medium">
+                                        Threshold
+                                      </th>
+                                      <th scope="col" className="w-24 whitespace-nowrap px-3 py-2 font-medium">
+                                        Bound
+                                      </th>
+                                      <th
+                                        scope="col"
+                                        className="w-28 whitespace-nowrap px-4 py-2 text-right font-medium"
                                       >
-                                        <td className="px-4 py-2.5 align-middle">
-                                          <label
-                                            htmlFor={inputId}
-                                            className="flex items-center gap-1.5 font-medium text-foreground text-[13px] leading-snug"
-                                          >
-                                            <span className="truncate">{humanizeParamKey(field)}</span>
-                                            {modified && (
-                                              <>
-                                                <span
-                                                  className="size-1.5 shrink-0 rounded-full bg-amber-500"
-                                                  aria-hidden
-                                                />
-                                                <span className="sr-only">Modified</span>
-                                              </>
-                                            )}
-                                          </label>
-                                          <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                                            {field}
-                                          </span>
-                                        </td>
-                                        <td className="whitespace-nowrap px-3 py-2.5 align-middle">
-                                          {bound ? (
-                                            <span
-                                              title={bound.title}
-                                              className="inline-flex items-center rounded border border-indigo-700/25 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[11px] text-indigo-800 tabular-nums dark:border-indigo-400/30 dark:text-indigo-300"
+                                        Value
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-border/70">
+                                    {visibleEntries.map(([field, original]) => {
+                                      const bound = formatBoundPill(integrity[field]);
+                                      const inputId = `dsw-param-${field}`;
+                                      const modified = isFieldModified(field, original);
+
+                                      return (
+                                        <tr
+                                          key={field}
+                                          className={cn(
+                                            "transition-colors hover:bg-muted/25",
+                                            modified && "bg-amber-500/[0.06] hover:bg-amber-500/[0.08]",
+                                          )}
+                                        >
+                                          <td className="px-4 py-2.5 align-middle">
+                                            <label
+                                              htmlFor={inputId}
+                                              className="flex items-center gap-1.5 font-medium text-foreground text-[13px] leading-snug"
                                             >
-                                              {bound.label}
-                                            </span>
-                                          ) : (
-                                            <span className="font-mono text-muted-foreground/50 text-xs">—</span>
-                                          )}
-                                        </td>
-                                        <td className="whitespace-nowrap px-4 py-2.5 text-right align-middle">
-                                          {typeof original === "boolean" ? (
-                                            <div className="inline-flex items-center justify-end">
-                                              <Switch
-                                                id={inputId}
-                                                checked={field in drafts ? Boolean(drafts[field]) : original}
-                                                disabled={!canWrite || saving}
-                                                onCheckedChange={(v) => setDraft(field, v)}
-                                              />
-                                            </div>
-                                          ) : (
-                                            <Input
-                                              id={inputId}
-                                              type={typeof original === "number" ? "number" : "text"}
-                                              step={typeof original === "number" ? "any" : undefined}
-                                              value={
-                                                field in drafts ? String(drafts[field]) : formatParamValue(original)
-                                              }
-                                              disabled={!canWrite || saving}
-                                              onChange={(e) => setDraft(field, e.target.value)}
-                                              className={cn(
-                                                "ml-auto h-7 w-24 text-right font-mono text-xs tabular-nums",
-                                                modified && "border-amber-500/60 focus-visible:border-amber-500",
+                                              <span className="truncate">{humanizeParamKey(field)}</span>
+                                              {modified && (
+                                                <>
+                                                  <span
+                                                    className="size-1.5 shrink-0 rounded-full bg-amber-500"
+                                                    aria-hidden
+                                                  />
+                                                  <span className="sr-only">Modified</span>
+                                                </>
                                               )}
-                                            />
-                                          )}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
+                                            </label>
+                                            <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                                              {field}
+                                            </span>
+                                          </td>
+                                          <td className="whitespace-nowrap px-3 py-2.5 align-middle">
+                                            {bound ? (
+                                              <span
+                                                title={bound.title}
+                                                className="inline-flex items-center rounded border border-indigo-700/25 bg-indigo-500/10 px-1.5 py-0.5 font-mono text-[11px] text-indigo-800 tabular-nums dark:border-indigo-400/30 dark:text-indigo-300"
+                                              >
+                                                {bound.label}
+                                              </span>
+                                            ) : (
+                                              <span className="font-mono text-muted-foreground/50 text-xs">—</span>
+                                            )}
+                                          </td>
+                                          <td className="whitespace-nowrap px-4 py-2.5 text-right align-middle">
+                                            {typeof original === "boolean" ? (
+                                              <div className="inline-flex items-center justify-end">
+                                                <Switch
+                                                  id={inputId}
+                                                  checked={field in drafts ? Boolean(drafts[field]) : original}
+                                                  disabled={!canWrite || saving}
+                                                  onCheckedChange={(v) => setDraft(field, v)}
+                                                />
+                                              </div>
+                                            ) : (
+                                              <Input
+                                                id={inputId}
+                                                type={typeof original === "number" ? "number" : "text"}
+                                                step={typeof original === "number" ? "any" : undefined}
+                                                value={
+                                                  field in drafts ? String(drafts[field]) : formatParamValue(original)
+                                                }
+                                                disabled={!canWrite || saving}
+                                                onChange={(e) => setDraft(field, e.target.value)}
+                                                className={cn(
+                                                  "ml-auto h-7 w-24 text-right font-mono text-xs tabular-nums",
+                                                  modified && "border-amber-500/60 focus-visible:border-amber-500",
+                                                )}
+                                              />
+                                            )}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
+                    )}
+                  </section>
+                </>
+              )}
+            </fieldset>
+
+            {changes.length > 0 && (
+              <SettingsGroup title={`Change history (${changes.length})`}>
+                {changes.map((item) => (
+                  <SettingsRow
+                    key={item.id}
+                    label={`#${item.number} · ${humanizeParamKey(item.field)}`}
+                    hint={`By ${item.by}`}
+                  >
+                    <div className="flex flex-col gap-1 sm:pt-1">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
+                        <span className="rounded bg-secondary px-1.5 py-px text-muted-foreground line-through">
+                          {formatParamValue(item.old)}
+                        </span>
+                        <span className="text-muted-foreground">→</span>
+                        <span className="rounded border border-teal-700/25 bg-teal-500/10 px-1.5 py-px text-teal-800 dark:text-teal-300">
+                          {formatParamValue(item.new)}
+                        </span>
+                      </div>
+                      <p className="text-muted-foreground text-xs">“{item.reason}”</p>
                     </div>
-                  )}
-                </section>
-              </>
+                  </SettingsRow>
+                ))}
+              </SettingsGroup>
             )}
-          </fieldset>
 
-          {changes.length > 0 && (
-            <SettingsGroup title={`Change history (${changes.length})`}>
-              {changes.map((item) => (
-                <SettingsRow
-                  key={item.id}
-                  label={`#${item.number} · ${humanizeParamKey(item.field)}`}
-                  hint={`By ${item.by}`}
-                >
-                  <div className="flex flex-col gap-1 sm:pt-1">
-                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs">
-                      <span className="rounded bg-secondary px-1.5 py-px text-muted-foreground line-through">
-                        {formatParamValue(item.old)}
-                      </span>
-                      <span className="text-muted-foreground">→</span>
-                      <span className="rounded border border-teal-700/25 bg-teal-500/10 px-1.5 py-px text-teal-800 dark:text-teal-300">
-                        {formatParamValue(item.new)}
-                      </span>
-                    </div>
-                    <p className="text-muted-foreground text-xs">“{item.reason}”</p>
-                  </div>
-                </SettingsRow>
-              ))}
-            </SettingsGroup>
-          )}
-
-          {/* Sticky bottom SaveBar */}
-          {isDirty && (
-            <div className="fade-in-0 slide-in-from-bottom-2 sticky bottom-4 z-10 flex animate-in flex-wrap items-center gap-3 rounded-xl border bg-popover p-2.5 shadow-lg duration-200 motion-reduce:animate-none sm:pl-4">
-              <p className="shrink-0 font-medium text-sm">
-                {dirtyFields.length} unsaved {dirtyFields.length === 1 ? "change" : "changes"}
-              </p>
-              <Input
-                aria-label="Reason for threshold change"
-                value={reason}
-                disabled={saving}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Reason for change (required)…"
-                className="h-8 min-w-48 flex-1 bg-background text-xs"
-              />
-              <div className="ml-auto flex items-center gap-1.5">
-                <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={handleDiscard}>
-                  Discard
-                </Button>
-                <Button type="submit" size="sm" disabled={saving || !reason.trim()}>
-                  {saving ? "Saving…" : "Save changes"}
-                </Button>
+            {/* Sticky bottom SaveBar */}
+            {isDirty && (
+              <div className="fade-in-0 slide-in-from-bottom-2 sticky bottom-4 z-10 flex animate-in flex-wrap items-center gap-3 rounded-xl border bg-popover p-2.5 shadow-lg duration-200 motion-reduce:animate-none sm:pl-4">
+                <p className="shrink-0 font-medium text-sm">
+                  {dirtyFields.length} unsaved {dirtyFields.length === 1 ? "change" : "changes"}
+                </p>
+                <Input
+                  aria-label="Reason for threshold change"
+                  value={reason}
+                  disabled={saving}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="Reason for change (required)…"
+                  className="h-8 min-w-48 flex-1 bg-background text-xs"
+                />
+                <div className="ml-auto flex items-center gap-1.5">
+                  <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={handleDiscard}>
+                    Discard
+                  </Button>
+                  <Button type="submit" size="sm" disabled={saving || !reason.trim()}>
+                    {saving ? "Saving…" : "Save changes"}
+                  </Button>
+                </div>
               </div>
-            </div>
-          )}
-        </form>
-      )}
+            )}
+          </form>
+        )}
 
-      {/* TAB 3: Danger zone */}
-      {tab === "danger" && (
-        <SettingsGroup className="border-destructive/30">
-          <SettingsRow
-            inline
-            label="Archive workspace"
-            hint="Runs and dataset versions stay readable, while no new runs can start. Archiving is not available yet."
-          >
-            <Button type="button" variant="outline" size="sm" disabled>
-              Archive
-            </Button>
-          </SettingsRow>
-        </SettingsGroup>
-      )}
+        {/* TAB 3: Agent & reviewer */}
+        {tab === "agent" && (
+          <WorkspaceConfigSettings
+            projectId={projectId}
+            workspaceId={summary.home.id}
+            section="agent"
+            canWrite={canWrite}
+          />
+        )}
+
+        {/* TAB 4: Danger zone */}
+        {tab === "danger" && (
+          <SettingsGroup className="border-destructive/30">
+            <SettingsRow
+              inline
+              label="Archive workspace"
+              hint="Runs and dataset versions stay readable, while no new runs can start. Archiving is not available yet."
+            >
+              <Button type="button" variant="outline" size="sm" disabled>
+                Archive
+              </Button>
+            </SettingsRow>
+          </SettingsGroup>
+        )}
+      </div>
     </div>
   );
 }
