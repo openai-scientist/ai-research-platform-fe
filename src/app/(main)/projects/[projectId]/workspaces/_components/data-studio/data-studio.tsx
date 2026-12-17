@@ -162,25 +162,115 @@ export function DataStudioSkeleton() {
   return (
     <div
       role="status"
-      className="fixed inset-0 z-50 flex min-h-0 flex-col bg-background"
-      aria-label="Loading data studio"
+      className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background"
+      aria-label="Loading workspace studio"
     >
-      <div className="flex h-12 shrink-0 items-center gap-3 border-b px-3">
-        <Skeleton className="h-7 w-24" />
-        <Skeleton className="h-7 w-40 rounded-lg" />
-        <Skeleton className="h-6 w-24 rounded-full" />
-        <Skeleton className="ml-auto h-7 w-24 rounded-lg" />
+      {/* Top bar matching StudioLayout */}
+      <div className="flex min-h-11 shrink-0 items-center gap-2 border-b px-3.5">
+        <Skeleton className="h-6 w-28 rounded-md" />
+        <Skeleton className="h-6 w-44 rounded-md" />
+        <div className="ml-auto flex items-center gap-2">
+          <Skeleton className="h-6 w-24 rounded-full" />
+          <Skeleton className="h-6 w-24 rounded-md" />
+          <Skeleton className="size-7 rounded-md" />
+          <Skeleton className="size-7 rounded-md" />
+        </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div className="flex flex-1 flex-col gap-4 bg-muted/25 p-6">
-          <Skeleton className="h-14 w-full max-w-2xl" />
-          <Skeleton className="h-56 w-full rounded-xl" />
+
+      {/* 3-column shell matching StudioLayout: Left sidebar | Center canvas | Right agent rail */}
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] lg:grid-cols-[15.5rem_minmax(0,1fr)] xl:grid-cols-[15.5rem_minmax(0,1fr)_23rem]">
+        {/* Left sidebar */}
+        <aside className="flex min-h-0 flex-col border-r bg-sidebar max-lg:hidden">
+          <div className="flex flex-col gap-2 border-b border-border/70 px-3 py-3">
+            <div className="flex items-center gap-2">
+              <Skeleton className="size-7 shrink-0 rounded-md" />
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <Skeleton className="h-3.5 w-24" />
+                <Skeleton className="h-3 w-28" />
+              </div>
+            </div>
+            <Skeleton className="h-8 w-full rounded-lg" />
+            <Skeleton className="h-7 w-full rounded-lg" />
+          </div>
+
+          <div className="flex flex-1 flex-col gap-3 px-3 py-4">
+            <div className="flex items-baseline justify-between">
+              <Skeleton className="h-6 w-14" />
+              <Skeleton className="h-3 w-16" />
+            </div>
+            <div className="flex flex-col gap-2.5 pt-1">
+              {[1, 2, 3, 4, 5, 6].map((item) => (
+                <div key={item} className="flex items-center gap-2.5 px-1">
+                  <Skeleton className="size-6 shrink-0 rounded-full" />
+                  <div className="flex flex-1 flex-col gap-1">
+                    <Skeleton className="h-3.5 w-24" />
+                    <Skeleton className="h-2.5 w-32" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 border-t border-border/70 px-3 py-3">
+            <Skeleton className="h-3 w-20" />
+            <Skeleton className="h-6 w-28 rounded-md" />
+            <Skeleton className="h-6 w-24 rounded-md" />
+            <Skeleton className="h-6 w-24 rounded-md" />
+          </div>
+        </aside>
+
+        {/* Center canvas */}
+        <div className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-background">
+          <div className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col gap-4 px-4 pt-4 pb-8 md:px-6">
+            {/* Step header */}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                <Skeleton className="h-9 w-10 shrink-0 rounded-md" />
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <Skeleton className="h-3 w-36" />
+                  <Skeleton className="h-6 w-72 max-w-full" />
+                  <Skeleton className="h-3.5 w-96 max-w-full" />
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Skeleton className="h-7 w-24 rounded-full" />
+                <Skeleton className="h-7 w-32 rounded-lg" />
+              </div>
+            </div>
+
+            {/* Step rail */}
+            <Skeleton className="h-1.5 w-full rounded-full" />
+
+            {/* KPI row */}
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {[1, 2, 3, 4].map((card) => (
+                <Skeleton key={card} className="h-16 w-full rounded-xl" />
+              ))}
+            </div>
+
+            {/* Main workspace surface */}
+            <Skeleton className="min-h-72 w-full flex-1 rounded-2xl" />
+          </div>
         </div>
-        <div className="flex w-full flex-col gap-3 border-t p-3.5 lg:w-[25rem] lg:border-t-0 lg:border-l">
-          <Skeleton className="h-8 w-full rounded-lg" />
-          <Skeleton className="h-24 w-full flex-1 rounded-lg" />
-          <Skeleton className="h-24 w-full rounded-xl" />
-        </div>
+
+        {/* Right agent rail */}
+        <aside className="flex min-h-0 flex-col border-l bg-sidebar max-xl:hidden">
+          <div className="flex items-center gap-4 border-b px-3.5 py-2.5">
+            <Skeleton className="h-4 w-10" />
+            <Skeleton className="h-4 w-16" />
+            <Skeleton className="h-4 w-24" />
+          </div>
+          <div className="flex flex-1 flex-col gap-3.5 p-3">
+            <Skeleton className="h-16 w-full rounded-xl" />
+            <div className="grid grid-cols-3 gap-2">
+              {[1, 2, 3].map((tile) => (
+                <Skeleton key={tile} className="h-16 w-full rounded-xl" />
+              ))}
+            </div>
+            <Skeleton className="h-44 w-full rounded-xl" />
+            <Skeleton className="mt-auto h-20 w-full rounded-xl" />
+          </div>
+        </aside>
       </div>
     </div>
   );

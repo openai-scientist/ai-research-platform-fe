@@ -6,11 +6,11 @@ import { Hammer } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useWorkspacesQuery } from "@/hooks/use-workspaces-query";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { isWorkspaceKind, WORKSPACE_KIND_INFO } from "@/lib/api/services/fetch-workspaces";
 
+import { DataStudioSkeleton } from "./data-studio/data-studio";
 import { WorkspaceShell } from "./data-studio/workspace-shell";
 import { QuestionStudio } from "./question-studio/question-studio";
 import { useCanWrite } from "./use-can-write";
@@ -33,7 +33,7 @@ export function WorkspaceStudio({
 
   // Run records are Data workspaces too; the shell resolves them to their workspace.
   if (query.isPending) {
-    return <Skeleton className="m-4 h-64 rounded-xl" />;
+    return <DataStudioSkeleton />;
   }
   if (!workspace || kind === "data") {
     return <WorkspaceShell project={project} userId={userId} canWrite={canWrite} workspaceId={workspaceId} />;
