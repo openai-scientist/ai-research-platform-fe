@@ -19,7 +19,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import { toast } from "sonner";
 
 import { SegmentedControl } from "@/components/affectui/segmented-control-clean";
@@ -649,7 +649,25 @@ export function DataSheetCanvas({
             </p>
           </section>
         )}
-        {(stats.length > 0 &&
+        {liveWorking &&
+          (isViewingWorkingPhase ? (
+            <LiveWorkstreamBanner
+              choreography={liveChoreography}
+              onSelectColumn={inspectColumn}
+              reducedMotion={reducedMotion}
+            />
+          ) : (
+            <FollowAgentBanner
+              choreography={liveChoreography}
+              workingPhaseLabel={workingPhaseLabel}
+              onFollow={() => {
+                if (onFollowAgent) onFollowAgent(workingPhase ?? undefined);
+                else if (workingPhase) onSelectPhase(workingPhase);
+              }}
+              reducedMotion={reducedMotion}
+            />
+          ))}
+        {stats.length > 0 &&
           activePhase !== "treat" &&
           !(
             showingScene &&
@@ -658,69 +676,24 @@ export function DataSheetCanvas({
               activePhase === "explore" ||
               activePhase === "verify")
           ) &&
-          (showingScene || (activePhase !== "intake" && activePhase !== "understand"))) ||
-        liveWorking ? (
-          <div className="flex flex-col gap-2">
-            {stats.length > 0 &&
-              activePhase !== "treat" &&
-              !(
-                showingScene &&
-                (activePhase === "handoff" ||
-                  activePhase === "diagnose" ||
-                  activePhase === "explore" ||
-                  activePhase === "verify")
-              ) &&
-              (showingScene || (activePhase !== "intake" && activePhase !== "understand")) && (
-                <dl className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
-                  {stats.map((s) => {
-                    const numeric = /^\d[\d,]*$/.test(s.value.trim()) ? Number(s.value.replaceAll(",", "")) : null;
-                    return (
-                      <div
-                        key={s.label}
-                        className="flex flex-col rounded-xl border border-border/70 bg-secondary/50 px-3 py-2"
-                      >
-                        <dd className="font-mono font-semibold text-base text-foreground tabular-nums leading-tight">
-                          {numeric !== null ? <AnimatedNumber value={numeric} duration={550} /> : s.value}
-                        </dd>
-                        <dt className="text-[11px] text-muted-foreground">{s.label}</dt>
-                      </div>
-                    );
-                  })}
-                </dl>
-              )}
-
-            <AnimatePresence initial={false}>
-              {liveWorking && (
-                <motion.div
-                  key={isViewingWorkingPhase ? "live-activity-bar" : "follow-agent-bar"}
-                  initial={reducedMotion ? false : { opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  className="overflow-hidden"
-                >
-                  {isViewingWorkingPhase ? (
-                    <LiveWorkstreamBanner
-                      choreography={liveChoreography}
-                      onSelectColumn={inspectColumn}
-                      reducedMotion={reducedMotion}
-                    />
-                  ) : (
-                    <FollowAgentBanner
-                      choreography={liveChoreography}
-                      workingPhaseLabel={workingPhaseLabel}
-                      onFollow={() => {
-                        if (onFollowAgent) onFollowAgent(workingPhase ?? undefined);
-                        else if (workingPhase) onSelectPhase(workingPhase);
-                      }}
-                      reducedMotion={reducedMotion}
-                    />
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        ) : null}
+          (showingScene || (activePhase !== "intake" && activePhase !== "understand")) && (
+            <dl className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
+              {stats.map((s) => {
+                const numeric = /^\d[\d,]*$/.test(s.value.trim()) ? Number(s.value.replaceAll(",", "")) : null;
+                return (
+                  <div
+                    key={s.label}
+                    className="flex flex-col rounded-xl border border-border/70 bg-secondary/50 px-3 py-2"
+                  >
+                    <dd className="font-mono font-semibold text-base text-foreground tabular-nums leading-tight">
+                      {numeric !== null ? <AnimatedNumber value={numeric} duration={550} /> : s.value}
+                    </dd>
+                    <dt className="text-[11px] text-muted-foreground">{s.label}</dt>
+                  </div>
+                );
+              })}
+            </dl>
+          )}
 
         {((affected.length > 0 && activePhase !== "treat" && !(showingScene && activePhase === "explore")) ||
           ((activePhase === "intake" || activePhase === "understand") && !showingScene && checked)) && (
