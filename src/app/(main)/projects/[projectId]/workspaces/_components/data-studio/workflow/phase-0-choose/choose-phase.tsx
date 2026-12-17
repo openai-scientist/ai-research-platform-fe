@@ -36,7 +36,7 @@ import { DatasetPreview } from "../../setup-dataset-preview";
 import { deriveLiveChoreography, FollowAgentBanner, LiveWorkstreamBanner } from "../../sheet/live-agent-choreography";
 import { dswTone } from "../../studio-tone";
 import type { LiveThinkingStep, TimelineActor } from "../../timeline-reducer";
-import { WORKFLOW_PHASES } from "../phase-definitions";
+import { WORKFLOW_PHASES } from "../phase-status";
 import type {
   CatalogueCandidate,
   DatasetChoiceArtifact,
@@ -222,7 +222,7 @@ export function ChoosePhase({
   );
   const shouldShowFollowBanner = liveWorking && checked && Boolean(workingPhase) && workingPhase !== "choose";
   const workingPhaseLabel = workingPhase
-    ? (WORKFLOW_PHASES.find((phase) => phase.key === workingPhase)?.shortLabel ?? workingPhase)
+    ? (WORKFLOW_PHASES.find((phase) => phase.key === workingPhase)?.shortTitle ?? workingPhase)
     : "Intake";
   const searches = chooseArtifacts?.searches ?? [];
   const choices = chooseArtifacts?.choices ?? [];
