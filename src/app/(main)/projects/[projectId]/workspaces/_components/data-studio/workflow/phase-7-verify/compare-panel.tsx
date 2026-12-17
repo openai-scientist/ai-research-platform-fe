@@ -134,7 +134,9 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
   const impact = view.impact;
   const rowsDelta =
     impact.rowsBefore !== null && impact.rowsAfter !== null ? impact.rowsAfter - impact.rowsBefore : null;
-  const colsChanged = impact.columnsAdded.length + impact.columnsDropped.length;
+  const columnsAdded = impact.columnsAdded;
+  const columnsRemoved = impact.columnsRemoved;
+  const colsChanged = columnsAdded.length + columnsRemoved.length;
 
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
@@ -178,8 +180,8 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
             {colsChanged === 0
               ? "same schema"
               : [
-                  impact.columnsAdded.length > 0 ? `+${impact.columnsAdded.length} added` : null,
-                  impact.columnsDropped.length > 0 ? `-${impact.columnsDropped.length} dropped` : null,
+                  columnsAdded.length > 0 ? `+${columnsAdded.length} added` : null,
+                  columnsRemoved.length > 0 ? `-${columnsRemoved.length} dropped` : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -187,9 +189,9 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
         </div>
       </div>
 
-      {(impact.columnsAdded.length > 0 || impact.columnsDropped.length > 0) && (
+      {(columnsAdded.length > 0 || columnsRemoved.length > 0) && (
         <div className="flex flex-wrap gap-1.5">
-          {impact.columnsAdded.map((col) => (
+          {columnsAdded.map((col) => (
             <Badge
               key={`add:${col}`}
               variant="outline"
@@ -198,7 +200,7 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
               + {col}
             </Badge>
           ))}
-          {impact.columnsDropped.map((col) => (
+          {columnsRemoved.map((col) => (
             <Badge
               key={`drop:${col}`}
               variant="outline"

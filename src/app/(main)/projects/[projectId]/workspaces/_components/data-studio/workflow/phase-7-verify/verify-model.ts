@@ -275,8 +275,8 @@ export function viewCompare(result: CompareVersionsResult): CompareView {
   if (Array.isArray(rawText)) text = strings(rawText);
   else if (typeof rawText === "string" && rawText) text = [rawText];
   return {
-    onlyInA: list(result.steps.a).map(describeStep),
-    onlyInB: list(result.steps.b).map(describeStep),
+    onlyInA: list(result.steps?.a).map(describeStep),
+    onlyInB: list(result.steps?.b).map(describeStep),
     impact: parseImpact((result.impact ?? {}) as Record<string, unknown>),
     why,
     who,

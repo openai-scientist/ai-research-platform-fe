@@ -253,7 +253,7 @@ export function parseImpact(raw: Record<string, unknown>): ImpactSummary {
     cellsToMissing: asNumber(raw.cells_to_missing) ?? 0,
     cellsByColumn: byColumn,
     columnsAdded: strings(raw.columns_added),
-    columnsRemoved: strings(raw.columns_removed),
+    columnsRemoved: strings(raw.columns_removed ?? raw.columns_dropped),
     outcomeTouched: raw.outcome_touched === true,
     distributions,
     findingsGone: parseFindingRefs(findings.gone),
