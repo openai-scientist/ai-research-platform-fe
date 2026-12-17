@@ -3502,10 +3502,7 @@ function ValidateScene({
               variant="outline"
               disabled={controller.advancingPhase}
               onClick={() => {
-                const verifyClean = Boolean(
-                  verifyResult?.clean ?? verifyEarlier?.clean ?? handoff?.verification?.clean,
-                );
-                if (verifyClean && controller.onAdvancePhase) {
+                if (controller.verifyReady && controller.onAdvancePhase) {
                   void controller.onAdvancePhase("handoff");
                 } else {
                   onSelectPhase("handoff");

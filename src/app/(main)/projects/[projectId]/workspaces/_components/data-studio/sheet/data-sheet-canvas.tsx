@@ -568,12 +568,12 @@ export function DataSheetCanvas({
     <div className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       <StudioStepPage
         onSelect={(nextPhase) => {
-          const verifyClean = Boolean(
-            controller.verifyResult?.clean ??
-              controller.verifyEarlier?.clean ??
-              controller.handoff?.verification?.clean,
-          );
-          if (activePhase === "verify" && nextPhase === "handoff" && verifyClean && controller.onAdvancePhase) {
+          if (
+            activePhase === "verify" &&
+            nextPhase === "handoff" &&
+            controller.verifyReady &&
+            controller.onAdvancePhase
+          ) {
             void controller.onAdvancePhase("handoff");
             return;
           }

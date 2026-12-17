@@ -538,6 +538,21 @@ export function useDataSheetWorkspace({
   const versionsList = useMemo(() => versionsQuery.data ?? [], [versionsQuery.data]);
   const currentId = currentVersionId(versionsList, progress.clean_version);
   const headVersion = versionsList.find((v) => v.id === currentId);
+  const verifyPhaseItem = progress.phases?.find((p) => p.key === "verify");
+  const verifyExitMet = verifyPhaseItem?.exit?.some((e) => e.key === "verified" && e.met) === true;
+  const verifyFindingsCond = verifyResult?.conditions.find((c) => c.name === "findings");
+  const verifyUnfixedErrorsCount = Array.isArray(verifyFindingsCond?.errors_unfixed)
+    ? verifyFindingsCond.errors_unfixed.length
+    : 0;
+  const verifyIntegrityHolds = Boolean(
+    verifyResult &&
+      verifyResult.conditions.some((c) => c.name === "rebuild" && c.holds) &&
+      verifyResult.conditions.some((c) => c.name === "steps" && c.holds) &&
+      verifyUnfixedErrorsCount === 0,
+  );
+  const verifyClean = Boolean(verifyResult?.clean ?? verifyEarlier?.clean ?? handoff?.verification?.clean);
+  const verifyReady = verifyClean || verifyExitMet || verifyIntegrityHolds || verifyPhaseItem?.state === "done";
+
   const evaluatedFindings = useMemo(
     () =>
       evaluateFindings({
@@ -1984,7 +1999,6 @@ export function useDataSheetWorkspace({
       }
 
       if (activePhase === "verify" && phaseState !== "done" && !verifyClosed) {
-        const clean = Boolean(verifyResult?.clean ?? verifyEarlier?.clean ?? handoff?.verification?.clean);
         const canCompareVersions = versionsList.length >= 2;
         const inlineCompare = canCompareVersions ? (
           <VerifyGateCompareCard
@@ -1996,15 +2010,25 @@ export function useDataSheetWorkspace({
           />
         ) : undefined;
         return {
-          id: clean ? "verify-done-next" : "verify-run-next",
-          kicker: clean ? "Data agent · 8 · Verify passed" : "Data agent · 8 · Verify",
-          question: clean ? "Validation passed — continue to 9 · Handoff?" : "Verify the clean dataset version?",
-          context: clean
-            ? "All 4 code gates passed. Continue to close Step 8 · Verify and open the Handoff publish & export gate, or compare versions below first."
+          id: verifyReady ? "verify-done-next" : "verify-run-next",
+          kicker: verifyReady
+            ? verifyClean
+              ? "Data agent · 8 · Verify passed"
+              : "Data agent · 8 · Integrity verified"
+            : "Data agent · 8 · Verify",
+          question: verifyReady
+            ? verifyClean
+              ? "Validation passed — continue to 9 · Handoff?"
+              : "Integrity verified — continue to 9 · Handoff?"
+            : "Verify the clean dataset version?",
+          context: verifyReady
+            ? verifyClean
+              ? "All 4 code gates passed. Continue to close Step 8 · Verify and open the Handoff publish & export gate, or compare versions below first."
+              : "The clean version rebuilds and every step holds. Remaining limitations carry forward to Handoff automatically."
             : "Rebuild the clean version from scratch and run independent verification checks.",
           submitting: verifyJob.isRunning || advancingPhase,
           extraControls: inlineCompare,
-          options: clean
+          options: verifyReady
             ? [
                 {
                   id: "verify-to-handoff",
@@ -2033,6 +2057,12 @@ export function useDataSheetWorkspace({
                       },
                     ]
                   : []),
+                {
+                  id: "verify-rerun-now",
+                  label: "Re-run validation",
+                  consequence: "Rebuild the clean version and run verification checks again",
+                  onPick: () => void handleRunVerify(),
+                },
               ]
             : [
                 {
@@ -2050,16 +2080,16 @@ export function useDataSheetWorkspace({
         const handoffPhase = progress.phases?.find((p) => p.key === "handoff");
         const published = handoffPhase?.published === true;
         if (published) return null;
-        const verifyClean = Boolean(verifyResult?.clean ?? verifyEarlier?.clean ?? handoff?.verification?.clean);
         const isVerifyClosed = verifyClosed === true || verifyPhaseState === "done";
         if (!isVerifyClosed) {
-          if (!verifyClean) return null;
+          if (!verifyReady) return null;
           return {
             id: "handoff-close-verify",
             kicker: "Data agent · 8 · Verify → 9 · Handoff",
             question: "Close Step 8 · Verify to open Handoff?",
-            context:
-              "Validation passed. Closing Step 8 marks Verify done and unlocks the dedicated Handoff publish & export gate.",
+            context: verifyClean
+              ? "Validation passed. Closing Step 8 marks Verify done and unlocks the dedicated Handoff publish & export gate."
+              : "Integrity verified (rebuilds and every step holds). Closing Step 8 carries remaining limitations into Handoff.",
             submitting: advancingPhase,
             options: [
               {
@@ -2236,7 +2266,9 @@ export function useDataSheetWorkspace({
     onGuideAgent,
     onOpenSeal,
     onSelectPhase,
+    verifyClean,
     verifyClosed,
+    verifyReady,
     openApproval,
     openAsk,
     openingOutcome,
@@ -2543,6 +2575,8 @@ export function useDataSheetWorkspace({
     onSelectPhase,
     onAdvancePhase,
     advancingPhase,
+    verifyClean,
+    verifyReady,
     verifyClosed,
     onOpenAddData,
     onOpenSeal,
