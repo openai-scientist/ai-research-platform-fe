@@ -350,7 +350,7 @@ export function ComparePanel({
   const [view, setView] = useState<{ view: CompareView; aName: string; bName: string } | null>(null);
   const [error, setError] = useState<StudioInlineError | null>(null);
   const cacheRef = useRef<Map<string, { view: CompareView; aName: string; bName: string }>>(new Map());
-  const inFlightKeyRef = useRef<string | null>(null);
+  const requestIdRef = useRef(0);
 
   const sorted = useMemo(() => [...versions].sort((x, y) => x.number - y.number), [versions]);
   const sortedRef = useRef(sorted);
@@ -374,9 +374,9 @@ export function ComparePanel({
           setError(null);
           return;
         }
-        if (inFlightKeyRef.current === pairKey) return;
       }
-      inFlightKeyRef.current = pairKey;
+      const reqId = requestIdRef.current + 1;
+      requestIdRef.current = reqId;
       setError(null);
       try {
         const result = await startJob(() =>
@@ -384,16 +384,13 @@ export function ComparePanel({
         );
         const computed = { view: viewCompare(result), aName: labelOf(verA), bName: labelOf(verB) };
         cacheRef.current.set(pairKey, computed);
-        if (inFlightKeyRef.current === pairKey) {
+        if (requestIdRef.current === reqId) {
           setView(computed);
         }
       } catch (e) {
+        if (requestIdRef.current !== reqId) return;
         if (e instanceof DOMException && e.name === "AbortError") return;
         setError(describeTreatError(e, { area: "compare", projectId, datasetId }));
-      } finally {
-        if (inFlightKeyRef.current === pairKey) {
-          inFlightKeyRef.current = null;
-        }
       }
     },
     [canWrite, datasetId, labelOf, projectId, startJob, workspaceId],
@@ -404,7 +401,7 @@ export function ComparePanel({
     if (!canWrite || !selectedA || !selectedB || selectedA === selectedB) return;
     void runCompare(selectedA, selectedB, false);
     return () => {
-      inFlightKeyRef.current = null;
+      requestIdRef.current += 1;
       cancelJob();
     };
   }, [canWrite, cancelJob, runCompare, selectedA, selectedB]);
