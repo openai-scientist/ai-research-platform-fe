@@ -8,12 +8,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   ArrowRight,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
-  Copy,
   Download,
   ExternalLink,
   FileArchive,
@@ -434,7 +432,6 @@ export function HandoffDetailAside({
   const handed = summary.runs.filter((run) => run.handedOff);
   const selectedRun = handed.find((r) => r.run.id === selectedId) ?? handed[0] ?? null;
 
-  const [copiedHash, setCopiedHash] = useState(false);
   const [checksOpen, setChecksOpen] = useState(false);
   const [selectedColName, setSelectedColName] = useState<string | null>(null);
   const [showAllLimitations, setShowAllLimitations] = useState(false);
@@ -594,7 +591,6 @@ export function HandoffDetailAside({
   const packageHref = `${runUrl(base, selectedRun, summary.home.id)}${selectedRun.legacy ? "&" : "?"}phase=handoff`;
   const datasetName = dataset.info?.filename ?? dataset.info?.datasetName ?? summary.name;
   const cleanNum = handoffDoc?.clean_version?.number ?? null;
-  const recipeHash = handoffDoc?.clean_version?.recipe_sha256 ?? null;
   const verification = selectedRun.progress?.verification ?? handoffDoc?.verification;
   const verificationDetail =
     verification?.label?.trim() || selectedRun.progress?.label?.trim() || "Verified clean dataset revision.";
@@ -607,15 +603,6 @@ export function HandoffDetailAside({
     null;
   const visibleLimitations = showAllLimitations ? combinedLimitations : combinedLimitations.slice(0, 4);
   const candidateQuestions = handoffDoc?.candidate_questions ?? [];
-
-  const handleCopyHash = () => {
-    if (!recipeHash || typeof navigator === "undefined" || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(recipeHash).then(() => {
-      setCopiedHash(true);
-      toast.success("Recipe hash copied to clipboard.");
-      window.setTimeout(() => setCopiedHash(false), 1600);
-    });
-  };
 
   return (
     <StudioAside>
@@ -652,24 +639,6 @@ export function HandoffDetailAside({
                     <span>
                       outcome <strong className="font-medium text-foreground">{outcomeName}</strong>
                     </span>
-                  </>
-                )}
-                {recipeHash && (
-                  <>
-                    <span aria-hidden>·</span>
-                    <button
-                      type="button"
-                      onClick={handleCopyHash}
-                      title={`Copy SHA-256: ${recipeHash}`}
-                      className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground"
-                    >
-                      <span>sha256:{recipeHash.slice(0, 8)}</span>
-                      {copiedHash ? (
-                        <Check className="size-3 text-teal-700 dark:text-teal-400" aria-hidden />
-                      ) : (
-                        <Copy className="size-3" aria-hidden />
-                      )}
-                    </button>
                   </>
                 )}
               </div>
@@ -1036,34 +1005,6 @@ function formatBoundPill(bound: ParamsIntegrityBound | undefined): { label: stri
   return bound.side === "min"
     ? { label: `≥ ${bound.limit}`, title: `Minimum allowed: ${bound.limit}` }
     : { label: `≤ ${bound.limit}`, title: `Maximum allowed: ${bound.limit}` };
-}
-
-function CopyIdValue({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="flex min-w-0 items-center gap-1 sm:pt-0.5">
-      <code className="min-w-0 truncate font-mono text-muted-foreground text-sm">{value}</code>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="shrink-0 text-muted-foreground"
-        aria-label={copied ? "Workspace ID copied" : "Copy workspace ID"}
-        onClick={() =>
-          navigator.clipboard.writeText(value).then(
-            () => {
-              setCopied(true);
-              toast.success("Workspace ID copied.");
-              window.setTimeout(() => setCopied(false), 1500);
-            },
-            () => toast.error("Could not copy to the clipboard."),
-          )
-        }
-      >
-        {copied ? <Check className="text-emerald-600" /> : <Copy />}
-      </Button>
-    </div>
-  );
 }
 
 type ParamCategory = "missing" | "sparse" | "zeros" | "text" | "outliers" | "models" | "temporal" | "statistical";
@@ -1605,10 +1546,9 @@ export function SettingsView({
       {/* TAB 1: General (1-screen, zero scroll) */}
       {tab === "general" && (
         <SettingsGroup>
-          <SettingsRow label="Workspace" hint="Name & identifier for API and audit logs.">
-            <div className="flex flex-wrap items-center justify-between gap-2 sm:pt-0.5">
+          <SettingsRow label="Workspace" hint="Display name for this workspace.">
+            <div className="flex flex-wrap items-center gap-2 sm:pt-0.5">
               <span className="font-medium text-sm">{summary.name}</span>
-              <CopyIdValue value={summary.home.id} />
             </div>
           </SettingsRow>
           <SettingsRow label="Dataset" hint="Source table locked for every run in this workspace.">

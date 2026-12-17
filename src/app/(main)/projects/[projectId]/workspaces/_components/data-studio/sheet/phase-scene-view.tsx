@@ -38,7 +38,6 @@ import {
   countSteps,
   currentVersionId,
   STEP_CLASS_LABELS,
-  shortHash,
   stepKindLabel,
   stepStateMeta,
   summarizeLocality,
@@ -2642,7 +2641,6 @@ function TreatScene({
                 <span className="text-muted-foreground">
                   {intFmt.format(node.version.rows)}×{node.version.columns}
                 </span>
-                <span className="text-muted-foreground">{shortHash(node.version.recipe_sha256, 7)}</span>
                 {node.isCurrent && <span className="text-[10px] font-sans font-medium">current</span>}
                 {node.stale && <span className="text-[10px] font-sans font-medium">stale</span>}
               </span>

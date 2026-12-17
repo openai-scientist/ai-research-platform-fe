@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { cn } from "cn";
-import { Archive, Check, Copy } from "lucide-react";
+import { Archive } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -71,35 +71,6 @@ const GROUPS: { label: string; tabs: { id: string; label: string }[] }[] = [
 ];
 const TABS = GROUPS.flatMap((group) => group.tabs);
 type Tab = string;
-
-function CopyValue({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <div className="flex min-w-0 items-center gap-1 sm:pt-0.5">
-      <code className="min-w-0 truncate font-mono text-muted-foreground text-sm">{value}</code>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="shrink-0 text-muted-foreground"
-        aria-label={copied ? `${label} copied` : `Copy ${label.toLowerCase()}`}
-        onClick={() =>
-          navigator.clipboard.writeText(value).then(
-            () => setCopied(true),
-            () => toast.error("Couldn't copy to the clipboard."),
-          )
-        }
-      >
-        {copied ? <Check className="text-emerald-600" /> : <Copy />}
-      </Button>
-    </div>
-  );
-}
 
 const sameTags = (a: string[], b: string[]) => a.length === b.length && a.every((tag, index) => tag === b[index]);
 
@@ -237,9 +208,6 @@ function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boo
       </SettingsGroup>
       <SettingsGroup title="About">
         <StatusRow project={project} />
-        <SettingsRow label="Project ID">
-          <CopyValue value={project.id} label="Project ID" />
-        </SettingsRow>
         <SettingsRow label="Created">
           <p className="text-muted-foreground text-sm sm:pt-1.5">
             {new Date(project.created_at).toLocaleDateString("en-US", {

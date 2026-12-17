@@ -5,10 +5,8 @@ import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
   Circle,
-  Copy,
   Download,
   FileArchive,
   FileCode2,
@@ -149,7 +147,6 @@ export function PublishReadinessCard({
 }) {
   const queryClient = useQueryClient();
 
-  const [copiedHash, setCopiedHash] = useState(false);
   const [restatement, setRestatement] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<StudioInlineError | null>(null);
@@ -201,14 +198,6 @@ export function PublishReadinessCard({
   );
   const readinessLimitationCount = readinessView.scoped.length + critiqueLimitations.length;
   const verificationStatusLabel = verificationStatusText(verification?.clean);
-
-  const handleCopyRecipeHash = (hash: string) => {
-    if (typeof navigator === "undefined" || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(hash).then(() => {
-      setCopiedHash(true);
-      window.setTimeout(() => setCopiedHash(false), 1500);
-    });
-  };
 
   const handlePublish = async () => {
     if (!canWrite || revisionNumber === null || publishing) return;
@@ -458,25 +447,6 @@ export function PublishReadinessCard({
                     {numFmt.format(handoff.clean_version.rows)} rows · {numFmt.format(handoff.clean_version.columns)}{" "}
                     cols · {numFmt.format(handoff.clean_version.steps)} steps
                   </span>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                  <span className="truncate font-mono" title={handoff.clean_version.tier2_sha256}>
-                    tier2: {handoff.clean_version.tier2_sha256.slice(0, 12)}…
-                    {handoff.clean_version.tier2_sha256.slice(-6)}
-                  </span>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => handleCopyRecipeHash(handoff.clean_version.recipe_sha256)}
-                  >
-                    {copiedHash ? (
-                      <Check data-icon="inline-start" className="text-emerald-600" />
-                    ) : (
-                      <Copy data-icon="inline-start" />
-                    )}
-                    {copiedHash ? "Copied recipe hash" : "Copy recipe hash"}
-                  </Button>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                   <span>Schema v{handoff.schema_version}</span>

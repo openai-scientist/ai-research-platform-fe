@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Ban, Check, Copy, Filter, Layers, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Ban, Filter, Layers, Plus, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,39 +34,6 @@ import {
 } from "./handoff-helpers";
 
 const numFmt = new Intl.NumberFormat("en-US");
-
-function CopyHashChip({ hash }: { hash: string }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    if (typeof navigator === "undefined" || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(hash).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    });
-  };
-
-  return (
-    <Badge
-      variant="secondary"
-      className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground"
-    >
-      <span title={hash}>
-        tier3:{hash.slice(0, 10)}…{hash.slice(-4)}
-      </span>
-      <Button
-        variant="ghost"
-        size="sm"
-        type="button"
-        onClick={handleCopy}
-        aria-label="Copy tier 3 SHA-256"
-        className="h-auto justify-start whitespace-normal text-muted-foreground hover:text-foreground"
-      >
-        {copied ? <Check className="size-3 text-emerald-600" /> : <Copy className="size-3" />}
-      </Button>
-    </Badge>
-  );
-}
 
 export function PurposeViewsCard({
   projectId,
@@ -518,7 +485,6 @@ export function PurposeViewsCard({
                           </Badge>
                         )}
                       </div>
-                      <CopyHashChip hash={view.tier3_sha256} />
                     </div>
 
                     <p className="font-medium text-foreground">{view.purpose}</p>

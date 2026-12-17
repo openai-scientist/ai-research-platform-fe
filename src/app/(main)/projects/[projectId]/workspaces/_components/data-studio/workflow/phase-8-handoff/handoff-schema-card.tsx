@@ -77,8 +77,8 @@ export function HandoffSchemaAndQuestions({
             </Badge>
           </CardTitle>
           <CardDescription>
-            Open research questions raised by exploration patterns, carrying full provenance (source pattern, run ID,
-            multiplicity counts, and post-look label) to the Question & Hypothesis stage.
+            Open research questions raised by exploration patterns, carrying full provenance (multiplicity counts and
+            post-look label) to the Question & Hypothesis stage.
           </CardDescription>
         </CardHeader>
 
@@ -113,8 +113,6 @@ export function HandoffSchemaAndQuestions({
                     <Badge variant="secondary" className="text-[10px]">
                       {q.claim}
                     </Badge>
-                    <span className="font-mono">Source: {q.source}</span>
-                    <span className="font-mono">· Run: {q.run}</span>
                     <span>
                       · {q.runs} run{q.runs === 1 ? "" : "s"}, {q.looks} look{q.looks === 1 ? "" : "s"}
                     </span>
@@ -177,18 +175,13 @@ export function HandoffSchemaAndQuestions({
 
           {schemaQuery.data && (
             <>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                {schemaSummary.title && (
+              {schemaSummary.title && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   <Badge variant="secondary" className={dswTone.data}>
                     {schemaSummary.title}
                   </Badge>
-                )}
-                {schemaSummary.id && (
-                  <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-                    {schemaSummary.id}
-                  </code>
-                )}
-              </div>
+                </div>
+              )}
 
               {schemaSummary.properties.length > 0 && (
                 <div className="max-h-64 overflow-auto rounded-lg border">

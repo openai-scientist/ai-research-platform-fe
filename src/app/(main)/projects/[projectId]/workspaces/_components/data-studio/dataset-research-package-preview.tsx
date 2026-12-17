@@ -48,7 +48,7 @@ import type { DataSheetWorkspaceController } from "./sheet/use-data-sheet-worksp
 import { summarizeBindingConstraints } from "./steward-context";
 import { dswTone } from "./studio-tone";
 import type { TimelineItem } from "./timeline-reducer";
-import { STEP_CLASS_LABELS, shortHash, stepKindLabel } from "./workflow/phase-5-treat/treat-model";
+import { STEP_CLASS_LABELS, stepKindLabel } from "./workflow/phase-5-treat/treat-model";
 import { formatConstraintValue } from "./workflow/phase-8-handoff/handoff-helpers";
 
 const numFmt = new Intl.NumberFormat("en-US");
@@ -756,10 +756,8 @@ export function DatasetResearchPackageContent({
                         Claim: {opp.claim}
                       </Badge>
                     )}
-                    <span className="font-mono">Source: {opp.source.trim() ? opp.source : "—"}</span>
-                    {opp.run && <span className="font-mono">· Run: {opp.run}</span>}
                     <span className="font-mono tabular-nums">
-                      · {numFmt.format(opp.looks)} {opp.looks === 1 ? "look" : "looks"}
+                      {numFmt.format(opp.looks)} {opp.looks === 1 ? "look" : "looks"}
                     </span>
                     <span className="font-mono tabular-nums">
                       · {numFmt.format(opp.runs)} {opp.runs === 1 ? "run" : "runs"}
@@ -1041,7 +1039,7 @@ export function DatasetResearchPackageContent({
                       <span className="text-muted-foreground"> — {view.purpose}</span>
                     </div>
                     <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                      {numFmt.format(view.rows)} rows · {view.columns.length} cols · {shortHash(view.tier3_sha256, 8)}
+                      {numFmt.format(view.rows)} rows · {view.columns.length} cols
                     </span>
                   </li>
                 ))}
@@ -1057,7 +1055,7 @@ export function DatasetResearchPackageContent({
               <Collapsible open={provenanceOpen} onOpenChange={setProvenanceOpen} className="group">
                 <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1 font-medium text-foreground text-xs hover:underline">
                   <ChevronRight className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
-                  <span>Recorded provenance &amp; hashes ({model.provenanceFields.length})</span>
+                  <span>Recorded provenance ({model.provenanceFields.length})</span>
                 </CollapsibleTrigger>
                 <CollapsibleContent>
                   <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-2 rounded-lg border bg-muted/20 p-3 text-xs sm:grid-cols-2">

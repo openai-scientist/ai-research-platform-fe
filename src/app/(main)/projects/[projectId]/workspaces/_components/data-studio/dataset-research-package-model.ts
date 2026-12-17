@@ -12,7 +12,7 @@ import { deriveReadinessView } from "./readiness-model";
 import { isExploratoryLook } from "./sheet/outcome-intent";
 import type { DataSheetWorkspaceController } from "./sheet/use-data-sheet-workspace";
 import type { TimelineItem } from "./timeline-reducer";
-import { shortHash, versionLabel } from "./workflow/phase-5-treat/treat-model";
+import { versionLabel } from "./workflow/phase-5-treat/treat-model";
 import { englishVerdict, viewLimitations } from "./workflow/phase-7-verify/verify-model";
 import { partitionConstraints } from "./workflow/phase-8-handoff/handoff-helpers";
 
@@ -299,57 +299,21 @@ function buildProvenanceFields(
     if (handoff.dataset_version.source) {
       fields.push({ label: "Dataset source", value: handoff.dataset_version.source });
     }
-    if (handoff.dataset_version.raw_sha256) {
-      fields.push({
-        label: "Original SHA-256",
-        value: shortHash(handoff.dataset_version.raw_sha256, 12),
-        mono: true,
-        fullValue: handoff.dataset_version.raw_sha256,
-      });
-    }
-    if (handoff.dataset_version.tier1_sha256) {
-      fields.push({
-        label: "Tier 1 SHA-256",
-        value: shortHash(handoff.dataset_version.tier1_sha256, 12),
-        mono: true,
-        fullValue: handoff.dataset_version.tier1_sha256,
-      });
-    }
-    if (handoff.clean_version.tier2_sha256) {
-      fields.push({
-        label: "Clean Tier 2 SHA-256",
-        value: shortHash(handoff.clean_version.tier2_sha256, 12),
-        mono: true,
-        fullValue: handoff.clean_version.tier2_sha256,
-      });
-    }
-    if (handoff.clean_version.recipe_sha256) {
-      fields.push({
-        label: "Recipe SHA-256",
-        value: shortHash(handoff.clean_version.recipe_sha256, 12),
-        mono: true,
-        fullValue: handoff.clean_version.recipe_sha256,
-      });
+    const hasChecksums = Boolean(
+      handoff.dataset_version.raw_sha256 ||
+        handoff.dataset_version.tier1_sha256 ||
+        handoff.clean_version.tier2_sha256 ||
+        handoff.clean_version.recipe_sha256,
+    );
+    if (hasChecksums) {
+      fields.push({ label: "Integrity checksums", value: "Recorded for original, clean data, and recipe" });
     }
   } else if (sheet.headVersion) {
     if (sheet.headVersion.suite_version) {
       fields.push({ label: "Check suite (session)", value: sheet.headVersion.suite_version, mono: true });
     }
-    if (sheet.headVersion.recipe_sha256) {
-      fields.push({
-        label: "Recipe SHA-256 (session)",
-        value: shortHash(sheet.headVersion.recipe_sha256, 12),
-        mono: true,
-        fullValue: sheet.headVersion.recipe_sha256,
-      });
-    }
-    if (sheet.headVersion.tier2_sha256) {
-      fields.push({
-        label: "Clean Tier 2 SHA-256 (session)",
-        value: shortHash(sheet.headVersion.tier2_sha256, 12),
-        mono: true,
-        fullValue: sheet.headVersion.tier2_sha256,
-      });
+    if (sheet.headVersion.recipe_sha256 || sheet.headVersion.tier2_sha256) {
+      fields.push({ label: "Integrity checksums", value: "Recorded for current working revision" });
     }
   }
   return fields;
@@ -357,7 +321,7 @@ function buildProvenanceFields(
 
 function resolveSessionCleanVersionLabel(sheet: DataSheetWorkspaceController): string | null {
   if (sheet.headVersion) return versionLabel(sheet.headVersion);
-  if (sheet.progress.clean_version) return shortHash(sheet.progress.clean_version, 12);
+  if (sheet.progress.clean_version) return "Working clean revision";
   return null;
 }
 

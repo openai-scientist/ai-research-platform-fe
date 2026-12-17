@@ -14,6 +14,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 
 import { dswTone } from "../studio-tone";
+import { summarizeQuestionRefs } from "../timeline-reducer";
 import { ImpactView } from "../workflow/phase-5-treat/impact-view";
 import {
   findingRefKey,
@@ -199,6 +200,7 @@ function DecisionEvidenceBlock({ evidence }: { evidence: readonly DecisionEviden
       <ul className="flex flex-col gap-1.5">
         {evidence.map((item) => {
           const typeLabel = formatEvidenceType(item.evidenceType);
+          const sourceLabel = item.source ? (summarizeQuestionRefs([item.source])[0] ?? null) : null;
           return (
             <li
               key={item.id ?? `${item.source ?? "ev"}:${item.label ?? ""}:${item.summary}`}
@@ -210,8 +212,8 @@ function DecisionEvidenceBlock({ evidence }: { evidence: readonly DecisionEviden
                     {typeLabel}
                   </Badge>
                 )}
-                {item.source && (
-                  <span className="break-all font-mono text-[10.5px] text-muted-foreground">{item.source}</span>
+                {sourceLabel && (
+                  <span className="break-all font-mono text-[10.5px] text-muted-foreground">{sourceLabel}</span>
                 )}
                 {item.label && <span className="font-medium text-foreground">{item.label}</span>}
               </div>

@@ -13,7 +13,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  Copy,
   Database,
   ExternalLink,
   Flag,
@@ -1340,34 +1339,6 @@ export function HswHandoffDetailAside({
   );
 }
 
-function CopyWorkspaceId({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="flex min-w-0 items-center gap-1 sm:pt-0.5">
-      <code className="min-w-0 truncate font-mono text-muted-foreground text-sm">{value}</code>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="shrink-0 text-muted-foreground"
-        aria-label={copied ? "Workspace ID copied" : "Copy workspace ID"}
-        onClick={() =>
-          navigator.clipboard.writeText(value).then(
-            () => {
-              setCopied(true);
-              toast.success("Workspace ID copied.");
-              window.setTimeout(() => setCopied(false), 1500);
-            },
-            () => toast.error("Could not copy to the clipboard."),
-          )
-        }
-      >
-        {copied ? <Check className="text-emerald-600" /> : <Copy />}
-      </Button>
-    </div>
-  );
-}
-
 /** Settings view for HSW matching DSW SettingsView (Project Settings primitives, max-w-5xl). */
 export function HswSettingsView({
   projectId,
@@ -1436,10 +1407,9 @@ export function HswSettingsView({
 
       {tab === "general" && (
         <SettingsGroup>
-          <SettingsRow label="Workspace" hint="Name & identifier for API and audit logs.">
-            <div className="flex flex-wrap items-center justify-between gap-2 sm:pt-0.5">
+          <SettingsRow label="Workspace" hint="Display name for this workspace.">
+            <div className="flex flex-wrap items-center gap-2 sm:pt-0.5">
               <span className="font-medium text-sm">{workspace.name}</span>
-              <CopyWorkspaceId value={workspace.id} />
             </div>
           </SettingsRow>
           <SettingsRow label="Linked Data Card" hint="Source data contract and holdout protection.">

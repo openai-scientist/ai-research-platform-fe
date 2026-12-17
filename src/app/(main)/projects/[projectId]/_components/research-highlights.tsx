@@ -108,7 +108,7 @@ export function RecentExperimentsCard({
             key={experiment.id}
             title={experiment.title}
             href={experiment.href}
-            meta={`${experiment.id.length > 12 ? `Run ${experiment.id.slice(0, 8)}` : experiment.id} · ${experiment.updatedAt}`}
+            meta={experiment.method ? `${experiment.method} · ${experiment.updatedAt}` : experiment.updatedAt}
             badge={<StateBadge label={experiment.state} />}
           />
         ))}

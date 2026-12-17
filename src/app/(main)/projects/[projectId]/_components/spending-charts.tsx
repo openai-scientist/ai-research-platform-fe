@@ -118,7 +118,7 @@ export function RunTokens({ projectId, usage }: { projectId: string; usage: Spen
       day: new Intl.DateTimeFormat("en-US", { timeZone: usage.timezone, month: "short", day: "numeric" }).format(
         new Date(run.created_at),
       ),
-      title: runTitle(run) ?? `Run ${run.id.slice(0, 8)}`,
+      title: runTitle(run) ?? run.label ?? `Run #${index + 1}`,
       status: run.status.replaceAll("_", " "),
       tokens: run.tokens_used ?? 0,
       fill: STATUS_FILL[run.status] ?? "var(--color-slate-400)",

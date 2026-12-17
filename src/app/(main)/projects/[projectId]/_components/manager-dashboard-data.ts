@@ -41,7 +41,7 @@ function attentionItems(projectId: string, runs: RunItem[]): ProjectDashboard["w
   const items: ProjectDashboard["warnings"] = [];
   runs.forEach((run, index) => {
     const href = researchRunUrl(projectId, run.id);
-    const source = `Run ${run.id.slice(0, 8)}`;
+    const source = run.label ?? `Run #${runs.length - index}`;
     const detail = run.failure_message ?? runTitle(run) ?? "";
     if (run.status === RunStatus.Paused) {
       items.push({ title: "Run paused", source, detail, severity: "Warning", section: "experiments", href });
@@ -107,7 +107,7 @@ export function toManagerDashboard(project: ProjectItem, data: ManagerResearchDa
     },
     runPhase: "Intake",
     run: {
-      id: latest ? `Run ${latest.id.slice(0, 8)}` : "No runs yet",
+      id: latest ? (latest.label ?? `Run #${runs.length}`) : "No runs yet",
       startedAt: latest?.started_at ?? latest?.created_at ?? "",
       status: latest?.status ?? null,
       stage: latest?.current_stage?.stage_key ? humanize(latest.current_stage.stage_key) : null,
@@ -142,10 +142,9 @@ export function toManagerDashboard(project: ProjectItem, data: ManagerResearchDa
         burn: [],
       },
     },
-    recentExperiments: runs.slice(0, 3).map((run) => ({
+    recentExperiments: runs.slice(0, 3).map((run, index) => ({
       id: run.id,
-      // The question the run answers; the short id only when it has none.
-      title: runTitle(run) ?? `Run ${run.id.slice(0, 8)}`,
+      title: runTitle(run) ?? run.label ?? `Research run #${runs.length - index}`,
       method: "",
       state: run.status.replaceAll("_", " "),
       updatedAt: new Date(run.updated_at).toLocaleDateString("en-US"),

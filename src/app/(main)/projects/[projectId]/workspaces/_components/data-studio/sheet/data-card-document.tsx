@@ -6,10 +6,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   ArrowRight,
-  Check,
   ChevronDown,
   ChevronRight,
-  Copy,
   Download,
   FileArchive,
   FileCode2,
@@ -274,7 +272,6 @@ export function DataCardDocument({
 
   const queryClient = useQueryClient();
 
-  const [copiedHash, setCopiedHash] = useState(false);
   const [checksOpen, setChecksOpen] = useState(false);
   const [publishFormOpen, setPublishFormOpen] = useState(false);
   const [restatement, setRestatement] = useState("");
@@ -621,17 +618,6 @@ export function DataCardDocument({
       ? `Clean ${versionLabel(controller.headVersion)}`
       : "Working copy";
 
-  const recipeHash = handoff?.clean_version?.recipe_sha256 ?? null;
-
-  const handleCopyHash = () => {
-    if (!recipeHash || typeof navigator === "undefined" || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(recipeHash).then(() => {
-      setCopiedHash(true);
-      toast.success("Recipe hash copied to clipboard.");
-      window.setTimeout(() => setCopiedHash(false), 1600);
-    });
-  };
-
   const handlePublish = async () => {
     if (!canWrite || revisionNumber === null || publishBlocked) return;
     setPublishing(true);
@@ -704,24 +690,6 @@ export function DataCardDocument({
             )}
             <span aria-hidden>·</span>
             <span>{verificationStatusLabel}</span>
-            {recipeHash && (
-              <>
-                <span aria-hidden>·</span>
-                <button
-                  type="button"
-                  onClick={handleCopyHash}
-                  title={`Copy full recipe SHA-256: ${recipeHash}`}
-                  className="inline-flex cursor-pointer items-center gap-1 transition-colors hover:text-foreground"
-                >
-                  <span>sha256:{recipeHash.slice(0, 8)}</span>
-                  {copiedHash ? (
-                    <Check className="size-3 text-teal-700 dark:text-teal-400" aria-hidden />
-                  ) : (
-                    <Copy className="size-3" aria-hidden />
-                  )}
-                </button>
-              </>
-            )}
           </div>
         </div>
 

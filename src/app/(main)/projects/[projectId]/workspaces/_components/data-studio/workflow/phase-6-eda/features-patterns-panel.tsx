@@ -224,8 +224,8 @@ export function FeaturesPatternsPanel({
               <EmptyHeader>
                 <EmptyTitle>No patterns recorded yet</EmptyTitle>
                 <EmptyDescription>
-                  Patterns discovered during exploration runs are tracked here alongside their run IDs, look counts, and
-                  generated candidate questions.
+                  Patterns discovered during exploration runs are tracked here alongside their exploration history, look
+                  counts, and generated candidate questions.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -245,7 +245,6 @@ export function FeaturesPatternsPanel({
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                     <span>Columns: {pattern.columns.join(", ") || "—"}</span>
                     <span>· Size: {pattern.size.toLocaleString()} rows</span>
-                    <span className="font-mono">· Run: {pattern.run}</span>
                     <span>
                       · Attempts: {pattern.attempts.runs} runs, {pattern.attempts.looks} looks
                     </span>

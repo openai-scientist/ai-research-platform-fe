@@ -1,7 +1,5 @@
 "use client";
 
-import { useState } from "react";
-
 import Link from "next/link";
 
 import { cn } from "cn";
@@ -9,19 +7,16 @@ import {
   ArrowRight,
   Check,
   Clock,
-  Copy,
   FileSpreadsheet,
   Flag,
   GitBranch,
   GitCompareArrows,
   HardDrive,
-  Hash,
   Layers,
   Lock,
   Plus,
   ShieldCheck,
 } from "lucide-react";
-import { toast } from "sonner";
 
 import { EmptyState } from "@/components/affectui/empty-state-clean";
 import { Badge } from "@/components/ui/badge";
@@ -142,7 +137,6 @@ export function VersionDetailAside({
   asideTab?: VersionAsideTab;
   onAsideTabChange?: (tab: VersionAsideTab) => void;
 }) {
-  const [copiedSha, setCopiedSha] = useState(false);
   const nodes = buildLineage(summary, dataset.versions, dataset.usage);
   const defaultSelected =
     nodes.find((node) => node.latest && node.kind !== "pending") ?? nodes.find((n) => n.kind !== "pending") ?? null;
@@ -160,17 +154,6 @@ export function VersionDetailAside({
   const split = deriveHoldoutSplit(summary.rows, counts, summary.runs);
   const holdoutPct = split ? 100 - split.explorePct : null;
   const meta = node ? nodeStageMeta(node.kind) : null;
-
-  const copySha = async (sha: string) => {
-    try {
-      await navigator.clipboard.writeText(sha);
-      setCopiedSha(true);
-      toast.success("SHA-256 hash copied.");
-      window.setTimeout(() => setCopiedSha(false), 1800);
-    } catch {
-      toast.error("Could not copy hash.");
-    }
-  };
 
   return (
     <StudioAside>
@@ -315,31 +298,6 @@ export function VersionDetailAside({
                     <dt className="shrink-0 text-muted-foreground">Used by</dt>
                     <dd className="text-right font-mono text-foreground/90">
                       {node.usedBy.length ? node.usedBy.join(", ") : "No run yet"}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 py-2.5">
-                    <dt className="inline-flex shrink-0 items-center gap-1.5 text-muted-foreground">
-                      <Hash className="size-3.5 shrink-0" aria-hidden />
-                      SHA-256
-                    </dt>
-                    <dd className="flex items-center gap-1.5">
-                      <span className="font-mono text-[11px] text-muted-foreground" title={node.sha ?? undefined}>
-                        {node.sha ? `${node.sha.slice(0, 12)}…` : "Not available"}
-                      </span>
-                      {node.sha && (
-                        <button
-                          type="button"
-                          onClick={() => void copySha(node.sha as string)}
-                          aria-label="Copy SHA-256 hash"
-                          className="cursor-pointer rounded p-0.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-                        >
-                          {copiedSha ? (
-                            <Check className="size-3 text-teal-700 dark:text-teal-400" />
-                          ) : (
-                            <Copy className="size-3" />
-                          )}
-                        </button>
-                      )}
                     </dd>
                   </div>
                 </dl>

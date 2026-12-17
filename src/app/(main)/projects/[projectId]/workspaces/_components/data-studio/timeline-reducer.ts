@@ -638,7 +638,10 @@ export function describeToolCall(
   } else if (tool === "data_propose_params" && asString(args?.field)) {
     subtitle = `${asString(args?.field)} = ${String(args?.value ?? "")}`;
   } else if (tool === "data_approve_step" || tool === "data_preview_step" || tool === "data_reject_step") {
-    subtitle = asString(args?.step_id) ? `Step ${asString(args?.step_id)}` : "";
+    const rawStep = asString(args?.step_id);
+    const reason = asString(args?.reason);
+    subtitle =
+      rawStep && !isOpaqueIdValue(rawStep) ? `Step ${rawStep}` : reason ? stripInternalIdsFromCopy(reason) : "";
   } else if (tool.includes("shell") || fallbackTitle === "Chạy code trong sandbox") {
     title = "Sandbox analysis";
   }

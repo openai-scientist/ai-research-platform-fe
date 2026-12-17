@@ -91,7 +91,10 @@ export function viewCondition(condition: VerificationCondition): ConditionView {
     }
     for (const failing of list(condition.failing) as Array<Record<string, unknown>>) {
       const reason = (str(failing.reason) ?? "refused").replaceAll("_", " ");
-      problems.push(`Step ${str(failing.step) ?? "?"}: ${reason}.`);
+      const rawStep = str(failing.step);
+      const stepLabel =
+        rawStep && !/^[a-z_]+[-:][a-f0-9]{8,}|^[a-f0-9-]{16,}$/i.test(rawStep) ? `Step ${rawStep}` : "Treatment step";
+      problems.push(`${stepLabel}: ${reason}.`);
     }
   } else if (condition.name === "rebuild") {
     if (str(condition.error)) {
@@ -99,8 +102,11 @@ export function viewCondition(condition: VerificationCondition): ConditionView {
     }
     const recorded = str(condition.recorded_sha256);
     const rebuilt = str(condition.rebuilt_sha256);
-    if (recorded) facts.push({ label: "Recorded hash", value: recorded.slice(0, 16), mono: true });
-    if (rebuilt) facts.push({ label: "Rebuilt hash", value: rebuilt.slice(0, 16), mono: true });
+    if (recorded && rebuilt) {
+      facts.push({ label: "Output checksum matches record", value: recorded === rebuilt ? "Yes" : "Mismatch" });
+    } else if (recorded || rebuilt) {
+      facts.push({ label: "Output checksum", value: "Recorded" });
+    }
     if (typeof condition.recipe_matches === "boolean") {
       facts.push({ label: "Recipe matches record", value: condition.recipe_matches ? "Yes" : "No" });
     }

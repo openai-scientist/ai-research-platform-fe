@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { ArrowRight, ChevronRight, CircleCheck, CircleX, Flag, Lock, PenLine, Play } from "lucide-react";
+import { ArrowRight, ChevronRight, CircleCheck, CircleX, Flag, Lock, Play } from "lucide-react";
 import { motion } from "motion/react";
 
 import { ManagementStatusBadge } from "@/components/management-status-badge";
@@ -428,10 +428,10 @@ function PastRunRow({ run }: { run: RunItem }) {
   const title = runTitle(run);
   return (
     <>
-      <span className="font-mono font-semibold text-xs">{run.label ?? run.id.slice(0, 8)}</span>
+      <span className="font-mono font-semibold text-xs">{run.label ?? "Run"}</span>
       <ManagementStatusBadge status={run.status} />
       <span className="min-w-0 max-md:col-span-3 max-md:row-start-2">
-        <b className="block truncate font-medium">{title ?? `Run ${run.id.slice(0, 8)}`}</b>
+        <b className="block truncate font-medium">{title ?? run.label ?? "Untitled run"}</b>
         <span className="text-muted-foreground text-xs">
           {/* Pipeline runs count tokens, not dollars. */}
           {run.pipeline_key

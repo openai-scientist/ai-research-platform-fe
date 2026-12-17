@@ -22,6 +22,7 @@ import { Separator } from "@/components/ui/separator";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 import { dswTone } from "../../studio-tone";
+import { summarizeQuestionRefs } from "../../timeline-reducer";
 import {
   type DistributionChangeSummary,
   type DistributionHighlight,
@@ -44,7 +45,6 @@ import {
   formatNumber,
   type ImpactSummary,
   impactIsEmpty,
-  shortHash,
   summarizeLocality,
   type Tone,
 } from "./treat-model";
@@ -316,6 +316,7 @@ function EvidenceAndProvenanceBlock({
           <ul className="flex flex-col gap-1.5">
             {evidence.map((item) => {
               const typeLabel = formatEvidenceType(item.evidenceType);
+              const sourceLabel = item.source ? (summarizeQuestionRefs([item.source])[0] ?? null) : null;
               return (
                 <li
                   key={item.id ?? `${item.source ?? "ev"}:${item.label ?? ""}:${item.summary}`}
@@ -327,8 +328,8 @@ function EvidenceAndProvenanceBlock({
                         {typeLabel}
                       </Badge>
                     )}
-                    {item.source && (
-                      <span className="break-all font-mono text-[11px] text-muted-foreground">{item.source}</span>
+                    {sourceLabel && (
+                      <span className="break-all font-mono text-[11px] text-muted-foreground">{sourceLabel}</span>
                     )}
                     {item.label && <span className="font-medium text-foreground">{item.label}</span>}
                   </div>
@@ -363,15 +364,12 @@ function EvidenceAndProvenanceBlock({
               {provenance.limitation}
             </p>
           )}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-muted-foreground">
-            {provenance.actor && <span>actor: {provenance.actor}</span>}
-            {provenance.recipeVersion && <span>recipe: {provenance.recipeVersion}</span>}
-            {(provenance.beforeHash ?? provenance.afterHash) && (
-              <span>
-                hash: {shortHash(provenance.beforeHash)} → {shortHash(provenance.afterHash)}
-              </span>
-            )}
-          </div>
+          {(Boolean(provenance.actor) || Boolean(provenance.recipeVersion)) && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-muted-foreground">
+              {provenance.actor && <span>actor: {provenance.actor}</span>}
+              {provenance.recipeVersion && <span>recipe: {provenance.recipeVersion}</span>}
+            </div>
+          )}
         </div>
       )}
     </div>
