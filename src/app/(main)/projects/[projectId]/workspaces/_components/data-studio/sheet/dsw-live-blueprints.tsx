@@ -1,29 +1,11 @@
 "use client";
 
-import { cn } from "cn";
-import { Check, FileSearch, Lock } from "lucide-react";
-import { motion } from "motion/react";
+import { useEffect, useState } from "react";
 
-/**
- * GPU-composited vertical scanner sweep (`transform: translateY` only, zero layout reflow).
- */
-function BlueprintVerticalScan({ duration = 3.0 }: { duration?: number }) {
-  return (
-    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-      <motion.div
-        className="absolute inset-0 flex items-center will-change-transform"
-        initial={{ y: "-38%" }}
-        animate={{ y: ["-38%", "38%", "-38%"] }}
-        transition={{ duration, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
-      >
-        <div className="relative flex w-full items-center">
-          <div className="h-7 w-full bg-gradient-to-b from-transparent via-foreground/[0.07] to-transparent" />
-          <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-foreground/55" />
-        </div>
-      </motion.div>
-    </div>
-  );
-}
+import { cn } from "cn";
+import { AlertCircle, ArrowLeftRight, Check, EyeOff, Lock, Scale } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { ThinkingOrb } from "thinking-orbs";
 
 /**
  * GPU-composited horizontal scanner sweep (`transform: translateX` only).
@@ -242,48 +224,143 @@ export function DswEdaBlueprint({
   );
 }
 
+const CRITIQUE_BEATS = [
+  {
+    num: "01",
+    label: "Blind audit",
+    headline: "Critic inspects raw data behind the blind wall",
+    bridgeLabel: "BLIND WALL",
+    bridgeSub: "No peeking",
+  },
+  {
+    num: "02",
+    label: "Replay runs",
+    headline: "Wall opens — replaying cited transforms & numbers",
+    bridgeLabel: "REPLAYING",
+    bridgeSub: "Cross-checking",
+  },
+  {
+    num: "03",
+    label: "Guardrails",
+    headline: "Cross-examining holdout timing & leakage boundaries",
+    bridgeLabel: "CROSS-CHECK",
+    bridgeSub: "Weighing proof",
+  },
+  {
+    num: "04",
+    label: "Debate threads",
+    headline: "Surfacing reproducible disagreements for your ruling",
+    bridgeLabel: "DEBATE",
+    bridgeSub: "Ready to stream",
+  },
+] as const;
+
+type ArenaRowState = "shielded" | "queued" | "active" | "aligned" | "challenge";
+
+function ArenaRowBadge({ state, reducedMotion }: { state: ArenaRowState; reducedMotion: boolean }) {
+  if (state === "shielded") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[9.5px] text-muted-foreground/75">
+        <Lock className="size-2.5" aria-hidden />
+        <span>Sealed</span>
+      </span>
+    );
+  }
+  if (state === "aligned") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-teal-500/25 bg-teal-500/10 px-1.5 py-px font-mono text-[9.5px] font-medium text-teal-800 dark:text-teal-300">
+        <Check className="size-2.5 stroke-[2.5]" aria-hidden />
+        <span>Aligned</span>
+      </span>
+    );
+  }
+  if (state === "challenge") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/10 px-1.5 py-px font-mono text-[9.5px] font-medium text-amber-800 dark:text-amber-300">
+        <AlertCircle className="size-2.5" aria-hidden />
+        <span>Challenge</span>
+      </span>
+    );
+  }
+  if (state === "active") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[9.5px] font-medium text-foreground/80">
+        <span className="relative flex size-1.5" aria-hidden>
+          {!reducedMotion && (
+            <span className="absolute inline-flex size-full animate-ping rounded-full bg-foreground/50 opacity-75" />
+          )}
+          <span className="relative inline-flex size-1.5 rounded-full bg-foreground/80" />
+        </span>
+        <span>Checking</span>
+      </span>
+    );
+  }
+  return <span className="shrink-0 font-mono text-[9.5px] text-muted-foreground/65">Queued</span>;
+}
+
+const DATA_AGENT_STATES: readonly [ArenaRowState, ArenaRowState, ArenaRowState][] = [
+  ["shielded", "shielded", "shielded"],
+  ["active", "queued", "queued"],
+  ["aligned", "active", "queued"],
+  ["aligned", "aligned", "challenge"],
+];
+
+const CRITIC_STATES: readonly [ArenaRowState, ArenaRowState, ArenaRowState][] = [
+  ["active", "queued", "queued"],
+  ["aligned", "active", "queued"],
+  ["aligned", "aligned", "active"],
+  ["aligned", "aligned", "challenge"],
+];
+
+const DATA_AGENT_STATUS_LABELS = ["Shielded", "Citing runs", "Defending", "Defending"] as const;
+const CRITIC_STATUS_LABELS = ["Blind scan", "Replaying", "Probing", "Filing debate"] as const;
+const DATA_ORB_STATES = ["idle", "composing", "working", "working"] as const;
+const CRITIC_ORB_STATES = ["searching", "solving", "solving", "weaving"] as const;
+
 /**
- * Scientific monochrome blueprint shown in DSW Critique while the independent Critic
- * runs its blind pass and replays cited recipes before debate threads arrive.
+ * Blind-wall Split Arena blueprint shown in DSW Critique while the independent Critic
+ * runs its blind pass and cross-examines Data agent's cited runs before debate threads arrive.
  */
 export function DswCritiqueBlueprint({ reducedMotion = false }: { reducedMotion?: boolean }) {
-  const checks = [
-    {
-      num: "01",
-      label: "Blind dataset audit",
-      hint: "Inspecting data independently before reading Data agent",
-      done: false,
-      active: true,
-    },
-    {
-      num: "02",
-      label: "Replay cited runs",
-      hint: "Re-executing recorded transforms & verifying numbers",
-      done: false,
-      active: false,
-    },
-    {
-      num: "03",
-      label: "Leakage & guardrails",
-      hint: "Checking holdout boundary, timing & outcome isolation",
-      done: false,
-      active: false,
-    },
-    {
-      num: "04",
-      label: "Debate threads",
-      hint: "Surfacing reproducible disagreements for your decision",
-      done: false,
-      active: false,
-    },
+  const [beat, setBeat] = useState(reducedMotion ? 1 : 0);
+
+  useEffect(() => {
+    if (reducedMotion) return;
+    const timer = window.setInterval(() => {
+      setBeat((prev) => (prev + 1) % CRITIQUE_BEATS.length);
+    }, 3200);
+    return () => window.clearInterval(timer);
+  }, [reducedMotion]);
+
+  const currentBeat = CRITIQUE_BEATS[beat] ?? CRITIQUE_BEATS[0];
+  const isBlindWallClosed = beat === 0;
+  const dataStates = DATA_AGENT_STATES[beat] ?? DATA_AGENT_STATES[0];
+  const criticStates = CRITIC_STATES[beat] ?? CRITIC_STATES[0];
+
+  const dataAgentRows: { label: string; detail: string; state: ArenaRowState }[] = [
+    { label: "Cleaning recipe", detail: "Recorded transforms & counts", state: dataStates[0] },
+    { label: "Holdout & timing", detail: "Seal split & outcome boundary", state: dataStates[1] },
+    { label: "Diagnosed findings", detail: "Signal vs error calls", state: dataStates[2] },
   ];
+
+  const criticRows: { label: string; detail: string; state: ArenaRowState }[] = [
+    { label: "Blind dataset pass", detail: "Raw table scan without notes", state: criticStates[0] },
+    { label: "Transform replay", detail: "Re-executing cited code runs", state: criticStates[1] },
+    { label: "Leakage & counter-check", detail: "Probing edge cases & drift", state: criticStates[2] },
+  ];
+
+  const dataOrbState = DATA_ORB_STATES[beat] ?? "working";
+  const criticOrbState = CRITIC_ORB_STATES[beat] ?? "solving";
+  const dataStatusLabel = DATA_AGENT_STATUS_LABELS[beat] ?? "Defending";
+  const criticStatusLabel = CRITIC_STATUS_LABELS[beat] ?? "Replaying";
 
   return (
     <div
       role="status"
       aria-live="polite"
-      className="@container relative flex flex-col gap-4 overflow-hidden rounded-xl border border-border bg-card p-5"
+      className="@container relative flex flex-col gap-4 overflow-hidden rounded-xl border border-border bg-card p-4 sm:p-5"
     >
+      {/* Top header strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="relative flex size-1.5 shrink-0" aria-hidden>
@@ -295,106 +372,256 @@ export function DswCritiqueBlueprint({ reducedMotion = false }: { reducedMotion?
           <span className="truncate font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-widest">
             Independent blind critique
           </span>
+          <span className="hidden text-muted-foreground/50 sm:inline">·</span>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.span
+              key={currentBeat.num}
+              initial={reducedMotion ? false : { opacity: 0, y: 3 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -3 }}
+              transition={{ duration: 0.2 }}
+              className="hidden truncate text-xs font-medium text-foreground sm:inline"
+            >
+              {currentBeat.headline}
+            </motion.span>
+          </AnimatePresence>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2 py-0.5 font-mono text-[10px] font-medium text-foreground/80">
-          <span>CR</span>
-          <span className="text-muted-foreground">·</span>
-          <span className="text-muted-foreground">Critic</span>
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+          Separate model · Reproducible check
         </span>
       </div>
 
-      <div className="grid items-start gap-5 @md:grid-cols-[9.5rem_minmax(0,1fr)]">
-        {/* Left: Archival A4 Audit Sheet with GPU vertical scan */}
-        <div className="relative mx-auto w-[9.5rem] shrink-0 select-none @md:mx-0">
-          <div
-            aria-hidden
-            className="absolute inset-0 translate-x-1 translate-y-1 rounded-lg border border-border/50 bg-muted/45"
-          />
-          <div className="relative aspect-[210/250] w-full overflow-hidden rounded-lg border border-border bg-background p-3 shadow-2xs">
-            <svg aria-hidden viewBox="0 0 18 18" className="pointer-events-none absolute top-0 right-0 size-4.5">
-              <polygon points="0,0 18,0 18,18" className="fill-card" />
-              <polygon points="0,0 18,18 0,18" className="fill-muted/85" />
-              <polyline points="0,0 0,18 18,18" fill="none" className="stroke-border" strokeWidth="1.2" />
-            </svg>
-
-            <div className="flex items-center gap-1.5 pr-4">
-              <FileSearch className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="rounded-xs border border-border/80 bg-muted/70 px-1.5 py-px font-mono text-[8px] font-medium text-foreground/80 uppercase tracking-widest">
-                BLIND AUDIT
-              </span>
+      {/* Center Split Arena: Data agent | Blind Wall / Cross-Check Bridge | Critic */}
+      <div className="grid grid-cols-1 items-stretch gap-3 @xl:grid-cols-[minmax(0,1fr)_8.75rem_minmax(0,1fr)]">
+        {/* Left Wing: Data agent (Primary record) */}
+        <div
+          className={cn(
+            "relative flex min-w-0 flex-col gap-2.5 rounded-xl border p-3.5 transition-colors duration-300",
+            isBlindWallClosed
+              ? "border-dashed border-border/80 bg-muted/20"
+              : "border-sky-500/25 bg-background shadow-2xs",
+          )}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <ThinkingOrb
+                state={dataOrbState}
+                size={24}
+                paused={Boolean(reducedMotion) || isBlindWallClosed}
+                aria-label="Data agent"
+                className="shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="truncate font-semibold text-foreground text-xs leading-tight">Data agent</p>
+                <p className="truncate font-mono text-[10px] text-muted-foreground">Primary record</p>
+              </div>
             </div>
-
-            <div className="mt-3 flex flex-col gap-2" aria-hidden>
-              {[
-                { ok: true, id: "c1" },
-                { ok: true, id: "c2" },
-                { ok: false, id: "c3" },
-                { ok: true, id: "c4" },
-                { ok: true, id: "c5" },
-              ].map((row) => (
-                <div key={row.id} className="flex items-center gap-1.5">
-                  <div className={cn("h-[5px] flex-1 rounded-xs", row.ok ? "bg-foreground/15" : "bg-amber-600/35")} />
-                  <span
-                    className={cn(
-                      "grid size-3.5 shrink-0 place-items-center rounded-full border text-[8px] font-semibold",
-                      row.ok
-                        ? "border-border bg-muted/60 text-teal-800 dark:text-teal-300"
-                        : "border-amber-600/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-                    )}
-                  >
-                    {row.ok ? <Check className="size-2 stroke-[3]" /> : "!"}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {!reducedMotion && <BlueprintVerticalScan duration={2.9} />}
-          </div>
-        </div>
-
-        {/* Right: Independent Critique Checkpoints */}
-        <div className="flex min-w-0 flex-col gap-2.5">
-          <div className="flex flex-col gap-0.5">
-            <span className="font-mono text-[10px] font-medium text-muted-foreground uppercase tracking-widest">
-              Separate model · Independent verification
+            <span
+              className={cn(
+                "shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9.5px] font-medium",
+                isBlindWallClosed
+                  ? "border-border bg-muted/60 text-muted-foreground"
+                  : "border-sky-500/30 bg-sky-500/8 text-sky-800 dark:text-sky-300",
+              )}
+            >
+              {dataStatusLabel}
             </span>
-            <p className="font-heading text-sm font-semibold text-foreground tracking-tight">
-              Reviewing dataset blind &amp; replaying cited runs
-            </p>
-            <p className="text-xs text-muted-foreground">
-              Runs in the background — verified disagreements stream into the debate panel automatically.
-            </p>
           </div>
 
-          <div className="grid gap-2 @lg:grid-cols-2">
-            {checks.map((item) => (
-              <div
-                key={item.num}
+          <ul className="flex flex-col gap-1.5">
+            {dataAgentRows.map((row) => (
+              <li
+                key={row.label}
                 className={cn(
-                  "flex min-w-0 items-start gap-2 rounded-lg border px-2.5 py-2 text-xs",
-                  item.active ? "border-foreground/30 bg-muted/35" : "border-dashed border-border/75 bg-muted/15",
+                  "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors duration-300",
+                  row.state === "active"
+                    ? "border-sky-500/30 bg-sky-500/[0.05]"
+                    : row.state === "challenge"
+                      ? "border-amber-500/30 bg-amber-500/[0.05]"
+                      : "border-border/60 bg-muted/20",
+                  row.state === "shielded" && "opacity-65",
                 )}
               >
-                <span
-                  className={cn(
-                    "mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border font-mono text-[9px] font-semibold",
-                    item.active
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border bg-background text-muted-foreground",
-                  )}
-                >
-                  {item.num}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="font-mono text-[9.5px] font-medium text-muted-foreground uppercase tracking-wider">
-                    {item.label}
-                  </div>
-                  <p className="truncate text-[11.5px] text-foreground/85">{item.hint}</p>
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-[11.5px] text-foreground">{row.label}</div>
+                  <div className="truncate text-[10.5px] text-muted-foreground">{row.detail}</div>
                 </div>
-              </div>
+                <ArenaRowBadge state={row.state} reducedMotion={reducedMotion} />
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
+
+        {/* Center Axis: Blind Wall (sealed) -> Open Cross-Examination Bridge */}
+        <div className="relative flex flex-row items-center justify-center gap-2 py-1 @xl:flex-col @xl:py-0">
+          {/* Vertical Blind Wall / Divider track on desktop */}
+          <div
+            aria-hidden
+            className={cn(
+              "hidden @xl:block absolute inset-y-1 left-1/2 -translate-x-1/2 transition-all duration-500",
+              isBlindWallClosed
+                ? "w-0.5 border-l-2 border-dashed border-amber-600/45 dark:border-amber-400/45"
+                : "w-px bg-border/80",
+            )}
+          />
+
+          {/* Horizontal exchange tracks (only active once the Blind Wall opens) */}
+          {!isBlindWallClosed && (
+            <div
+              aria-hidden
+              className="pointer-events-none hidden @xl:flex absolute inset-x-0 top-1/2 -translate-y-1/2 flex-col gap-7"
+            >
+              {/* Left -> Right claim pulse */}
+              <div className="relative h-px w-full overflow-hidden bg-border/70">
+                {!reducedMotion && (
+                  <motion.span
+                    className="absolute inset-y-0 w-7 rounded-full bg-gradient-to-r from-transparent via-sky-600/75 to-transparent dark:via-sky-400/75"
+                    animate={{ x: ["-100%", "460%"] }}
+                    transition={{ duration: 1.8, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
+                  />
+                )}
+              </div>
+              {/* Right -> Left counter-check pulse */}
+              <div className="relative h-px w-full overflow-hidden bg-border/70">
+                {!reducedMotion && (
+                  <motion.span
+                    className="absolute inset-y-0 w-7 rounded-full bg-gradient-to-r from-transparent via-violet-600/75 to-transparent dark:via-violet-400/75"
+                    animate={{ x: ["460%", "-100%"] }}
+                    transition={{ duration: 1.8, delay: 0.7, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Central status emblem */}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={isBlindWallClosed ? "wall" : `bridge-${beat}`}
+              initial={reducedMotion ? false : { scale: 0.94, opacity: 0.6 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={reducedMotion ? { opacity: 0 } : { scale: 0.94, opacity: 0.6 }}
+              transition={{ duration: 0.25 }}
+              className={cn(
+                "relative z-10 flex flex-col items-center gap-1 rounded-xl border bg-card px-3 py-2 text-center shadow-2xs",
+                isBlindWallClosed
+                  ? "border-amber-500/40 bg-amber-500/[0.06]"
+                  : beat === 3
+                    ? "border-violet-500/35 bg-card"
+                    : "border-border bg-card",
+              )}
+            >
+              <span
+                className={cn(
+                  "grid size-6 place-items-center rounded-full border",
+                  isBlindWallClosed
+                    ? "border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300"
+                    : "border-border bg-muted/60 text-foreground",
+                )}
+              >
+                {isBlindWallClosed ? (
+                  <EyeOff className="size-3" aria-hidden />
+                ) : beat === 1 ? (
+                  <ArrowLeftRight className="size-3" aria-hidden />
+                ) : (
+                  <Scale className="size-3" aria-hidden />
+                )}
+              </span>
+              <span className="font-mono text-[9.5px] font-semibold text-foreground uppercase tracking-wider">
+                {currentBeat.bridgeLabel}
+              </span>
+              <span className="font-mono text-[9px] text-muted-foreground">{currentBeat.bridgeSub}</span>
+            </motion.div>
+          </AnimatePresence>
+
+          {/* Mini verdict tally chips when open */}
+          {!isBlindWallClosed && (
+            <div className="relative z-10 flex items-center gap-1">
+              <span className="inline-flex items-center gap-0.5 rounded-full border border-teal-500/25 bg-card px-1.5 py-px font-mono text-[9px] text-teal-800 dark:text-teal-300">
+                <Check className="size-2.5" aria-hidden />
+                {beat >= 2 ? "2" : "1"}
+              </span>
+              {beat >= 3 && (
+                <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-500/35 bg-card px-1.5 py-px font-mono text-[9px] text-amber-800 dark:text-amber-300">
+                  <AlertCircle className="size-2.5" aria-hidden />1
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Right Wing: Critic (Independent model) */}
+        <div className="relative flex min-w-0 flex-col gap-2.5 rounded-xl border border-violet-500/30 bg-background p-3.5 shadow-2xs transition-colors duration-300">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <ThinkingOrb
+                state={criticOrbState}
+                size={24}
+                paused={reducedMotion}
+                aria-label="Critic"
+                className="shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="truncate font-semibold text-foreground text-xs leading-tight">Critic</p>
+                <p className="truncate font-mono text-[10px] text-muted-foreground">Independent model</p>
+              </div>
+            </div>
+            <span className="shrink-0 rounded-full border border-violet-500/30 bg-violet-500/8 px-2 py-0.5 font-mono text-[9.5px] font-medium text-violet-800 dark:text-violet-300">
+              {criticStatusLabel}
+            </span>
+          </div>
+
+          <ul className="flex flex-col gap-1.5">
+            {criticRows.map((row) => (
+              <li
+                key={row.label}
+                className={cn(
+                  "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors duration-300",
+                  row.state === "active"
+                    ? "border-violet-500/30 bg-violet-500/[0.06]"
+                    : row.state === "challenge"
+                      ? "border-amber-500/30 bg-amber-500/[0.05]"
+                      : "border-border/60 bg-muted/20",
+                )}
+              >
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-[11.5px] text-foreground">{row.label}</div>
+                  <div className="truncate text-[10.5px] text-muted-foreground">{row.detail}</div>
+                </div>
+                <ArenaRowBadge state={row.state} reducedMotion={reducedMotion} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+
+      {/* Bottom 4-step live cadence bar + footnote */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/60 pt-2.5">
+        <ol aria-label="Critique sequence" className="flex flex-wrap items-center gap-1.5">
+          {CRITIQUE_BEATS.map((step, idx) => {
+            const isActive = idx === beat;
+            const isDone = idx < beat;
+            return (
+              <li
+                key={step.num}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] transition-colors",
+                  isActive
+                    ? "border-foreground/40 bg-foreground text-background font-medium"
+                    : isDone
+                      ? "border-teal-500/30 bg-teal-500/8 text-teal-800 dark:text-teal-300"
+                      : "border-border/75 bg-muted/30 text-muted-foreground",
+                )}
+              >
+                {isDone ? <Check className="size-2.5 stroke-[2.5]" aria-hidden /> : <span>{step.num}</span>}
+                <span>{step.label}</span>
+              </li>
+            );
+          })}
+        </ol>
+        <p className="text-[11px] text-muted-foreground">
+          Runs in background — verified disagreements stream into the debate panel automatically.
+        </p>
       </div>
     </div>
   );
