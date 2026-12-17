@@ -51,7 +51,7 @@ import { HswSynthesis } from "./hsw-synthesis-tab";
 import {
   formatRunTag,
   HswContractAside,
-  HswHandoffDetailAside,
+  HswHandoffDetailDialog,
   HswHandoffsView,
   HswRunHistoryView,
   HswSettingsView,
@@ -628,22 +628,7 @@ export function QuestionStudio({
                 cta: "Start the Hypothesis agent",
               }}
             />
-          ) : view === "handoffs" ? (
-            <HswHandoffDetailAside
-              projectId={project.id}
-              workspace={workspace}
-              runs={runs}
-              progress={progressQuery.data}
-              phases={phasesQuery.data}
-              canvas={canvasQuery.data}
-              evidence={evidenceQuery.data}
-              handoff={handoffQuery.data}
-              doneCount={doneCount}
-              stepCount={steps.length}
-              selectedId={selectedHandoffId}
-              onSelectPhase={handleSelectPhase}
-            />
-          ) : (
+          ) : view === "handoffs" ? null : (
             <HswContractAside
               projectId={project.id}
               workspace={workspace}
@@ -680,19 +665,40 @@ export function QuestionStudio({
               />
             )}
             {view === "handoffs" && (
-              <HswHandoffsView
-                projectId={project.id}
-                workspace={workspace}
-                runs={runs}
-                handoff={handoffQuery.data}
-                progress={progressQuery.data}
-                openRun={openRun}
-                canWrite={canWrite}
-                selectedId={selectedHandoffId}
-                onSelect={setSelectedHandoffId}
-                onOpenHandoffStep={() => handleSelectPhase("handoff")}
-                onNewRun={canWrite ? () => setNewRunOpen(true) : undefined}
-              />
+              <>
+                <HswHandoffsView
+                  projectId={project.id}
+                  workspace={workspace}
+                  runs={runs}
+                  handoff={handoffQuery.data}
+                  progress={progressQuery.data}
+                  openRun={openRun}
+                  canWrite={canWrite}
+                  selectedId={selectedHandoffId}
+                  onSelect={setSelectedHandoffId}
+                  onOpenHandoffStep={() => handleSelectPhase("handoff")}
+                  onNewRun={canWrite ? () => setNewRunOpen(true) : undefined}
+                />
+                <HswHandoffDetailDialog
+                  open={selectedHandoffId !== null}
+                  onOpenChange={(open) => {
+                    if (!open) setSelectedHandoffId(null);
+                  }}
+                  projectId={project.id}
+                  workspace={workspace}
+                  runs={runs}
+                  progress={progressQuery.data}
+                  phases={phasesQuery.data}
+                  canvas={canvasQuery.data}
+                  evidence={evidenceQuery.data}
+                  handoff={handoffQuery.data}
+                  doneCount={doneCount}
+                  stepCount={steps.length}
+                  selectedId={selectedHandoffId}
+                  canWrite={canWrite}
+                  onSelectPhase={handleSelectPhase}
+                />
+              </>
             )}
             {view === "settings" && (
               <HswSettingsView

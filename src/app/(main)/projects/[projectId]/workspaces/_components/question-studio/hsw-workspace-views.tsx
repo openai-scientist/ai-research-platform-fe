@@ -37,8 +37,16 @@ import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { invalidateHswWorkspace } from "@/hooks/use-hsw-workflow";
+import {
+  invalidateHswWorkspace,
+  useHswCanvas,
+  useHswEvidence,
+  useHswHandoff,
+  useHswPhases,
+  useHswProgress,
+} from "@/hooks/use-hsw-workflow";
 import { useWorkspaceConfigQuery } from "@/hooks/use-workspace-configuration";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import {
@@ -51,12 +59,13 @@ import {
   type QuestionProgressResponse,
   type WorkspaceRunRecord,
 } from "@/lib/api/services/hsw";
+import type { StageRun } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
 import { SettingsGroup, SettingsHeading, SettingsRow } from "../../../_components/settings-panel";
 import { stripInternalIdsFromCopy, summarizeQuestionRefs } from "../data-studio/timeline-reducer";
 import { decideHandoff, resetHandoffDecision, useHandoffApprovals } from "../data-studio/workspace-adapter";
-import { StudioAside, useStudioPanel } from "../studio-layout";
+import { useStudioPanel } from "../studio-layout";
 import type { StudioStep } from "../studio-steps";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
 import { workspaceUrl } from "../workspace-links";
@@ -566,53 +575,116 @@ export function HswRunHistoryView({
 
 interface HswHandoffEntry {
   id: string;
+  workspaceId: string;
+  runId: string | null;
   runTag: string;
   label: string;
   published: boolean;
   readyForDesign: boolean;
-  hypothesesCount: number;
+  hypothesesCount: number | null;
   questionText: string | null;
+  datasetLabel: string | null;
+}
+
+function hasQuestionHandoffProduct(run: StageRun): boolean {
+  const products = (run.outputs as { products?: unknown } | null | undefined)?.products;
+  if (!Array.isArray(products)) return false;
+  return products.some((item) => {
+    if (!item || typeof item !== "object") return false;
+    const kind = String((item as Record<string, unknown>).kind ?? "").toLowerCase();
+    return (
+      kind.includes("handoff") || kind.includes("question") || kind.includes("brief") || kind.includes("hypothesis")
+    );
+  });
 }
 
 function buildHswHandoffEntries({
   workspaceId,
   runs,
+  stageRunsList,
   handoff,
   progress,
   openRun,
 }: {
   workspaceId: string;
   runs: readonly WorkspaceRunRecord[];
+  stageRunsList?: readonly StageRun[];
   handoff: QuestionHandoffResponse | undefined;
   progress: QuestionProgressResponse | undefined;
   openRun: WorkspaceRunRecord | null;
 }): HswHandoffEntry[] {
-  const handed = Boolean(handoff?.handed);
+  const out: HswHandoffEntry[] = [];
+  const seen = new Set<string>();
   const question = handoff?.question ?? (progress?.questions ?? []).find((q) => Boolean(q.chosen || q.chosen_by));
   const hypotheses = handoff?.hypotheses ?? progress?.hypotheses ?? [];
-  const hasBrief = Boolean(question && hypotheses.length > 0);
-  if (!handed && !hasBrief) return [];
 
-  const targetRun = openRun ?? runs[0] ?? null;
-  const runId = targetRun?.id ?? `${workspaceId}:brief`;
-  return [
-    {
+  for (const run of stageRunsList ?? []) {
+    if (run.status !== "completed" && !hasQuestionHandoffProduct(run)) continue;
+    if (seen.has(run.id)) continue;
+    seen.add(run.id);
+    const primaryDataset = (run.datasets ?? []).find((d) => d.role === "primary") ?? run.datasets?.[0] ?? null;
+    const datasetLabel = primaryDataset?.dataset_name
+      ? `${primaryDataset.dataset_name}${primaryDataset.number != null ? ` v${primaryDataset.number}` : ""}`
+      : null;
+    out.push({
+      id: run.id,
+      workspaceId: run.workspace_id,
+      runId: run.id,
+      runTag: formatRunTag(run.number),
+      label: run.title || "Experiment Design brief",
+      published: true,
+      readyForDesign: true,
+      hypothesesCount: run.workspace_id === workspaceId && openRun?.id === run.id ? hypotheses.length : null,
+      questionText: run.purpose?.trim() || (run.workspace_id === workspaceId ? (question?.text ?? null) : null),
+      datasetLabel,
+    });
+  }
+
+  for (const run of runs) {
+    if (run.status !== "completed" || seen.has(run.id)) continue;
+    seen.add(run.id);
+    out.push({
+      id: run.id,
+      workspaceId,
+      runId: run.id,
+      runTag: formatRunTag(run.number),
+      label: run.title || "Experiment Design brief",
+      published: true,
+      readyForDesign: true,
+      hypothesesCount: openRun?.id === run.id ? hypotheses.length : null,
+      questionText: run.purpose?.trim() || question?.text || null,
+      datasetLabel: null,
+    });
+  }
+
+  const handed = Boolean(handoff?.handed);
+  const hasBrief = Boolean(question && hypotheses.length > 0);
+  if (out.length === 0 && (handed || hasBrief)) {
+    const targetRun = openRun ?? runs[0] ?? null;
+    const runId = targetRun?.id ?? `${workspaceId}:brief`;
+    out.push({
       id: runId,
+      workspaceId,
+      runId: targetRun?.id ?? null,
       runTag: targetRun ? formatRunTag(targetRun.number) : "#001",
       label: handed ? "Published brief" : "Experiment Design brief",
       published: handed,
       readyForDesign: handoff?.ready_for_design !== false,
       hypothesesCount: hypotheses.length,
       questionText: question?.text ?? null,
-    },
-  ];
+      datasetLabel: null,
+    });
+  }
+
+  return out;
 }
 
-/** Handoffs view for HSW (matches DSW HandoffsView 1:1 with inline Approve/Reject/Restore + selectable rows). */
+/** Handoffs view for HSW (matches DSW HandoffsView 1:1: full-width list, click any brief to review & approve in dialog). */
 export function HswHandoffsView({
   projectId,
   workspace,
   runs,
+  stageRunsList,
   handoff,
   progress,
   openRun,
@@ -625,6 +697,7 @@ export function HswHandoffsView({
   projectId: string;
   workspace: ProjectWorkspace;
   runs: readonly WorkspaceRunRecord[];
+  stageRunsList?: readonly StageRun[];
   handoff: QuestionHandoffResponse | undefined;
   progress: QuestionProgressResponse | undefined;
   openRun: WorkspaceRunRecord | null;
@@ -637,18 +710,11 @@ export function HswHandoffsView({
   const panel = useStudioPanel();
   const approvals = useHandoffApprovals(projectId);
   const entries = useMemo(
-    () => buildHswHandoffEntries({ workspaceId: workspace.id, runs, handoff, progress, openRun }),
-    [workspace.id, runs, handoff, progress, openRun],
+    () => buildHswHandoffEntries({ workspaceId: workspace.id, runs, stageRunsList, handoff, progress, openRun }),
+    [workspace.id, runs, stageRunsList, handoff, progress, openRun],
   );
   const publishedCount = entries.filter((e) => e.published).length;
   const pendingCount = entries.filter((e) => (approvals[e.id]?.state ?? "pending") === "pending").length;
-  const activeSelectedId =
-    selectedId && entries.some((e) => e.id === selectedId) ? selectedId : (entries[0]?.id ?? null);
-
-  const selectAndInspect = (id: string) => {
-    onSelect(id);
-    if (panel && !panel.open) panel.setOpen(true);
-  };
 
   return (
     <div className={cn("flex w-full min-w-0 flex-col gap-5", panel && "mx-auto max-w-5xl")}>
@@ -677,8 +743,8 @@ export function HswHandoffsView({
             </div>
             <h2 className="font-heading font-semibold text-2xl text-foreground tracking-tight">Handoffs</h2>
             <p className="text-muted-foreground text-[13px] leading-relaxed">
-              Approve or reject Experiment Design briefs directly below. Click any brief to inspect its research
-              question, hypotheses, data locks, and limitations on the right.
+              Click any Experiment Design brief to inspect its research question, hypotheses, data locks, and
+              limitations, then approve or reject it for downstream transfer.
             </p>
           </div>
           {onNewRun && (
@@ -717,165 +783,134 @@ export function HswHandoffsView({
           </Button>
         </section>
       ) : (
-        <section aria-label="Published handoffs" className="overflow-hidden rounded-xl border bg-card">
-          <ul className="divide-y">
-            {entries.map((entry) => {
-              const state = approvals[entry.id]?.state ?? "pending";
-              const isSelected = activeSelectedId === entry.id;
-              const StateIcon = state === "approved" ? CheckCircle2 : state === "rejected" ? XCircle : Clock;
-              const badgeClass =
-                state === "approved"
-                  ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                  : state === "rejected"
-                    ? "border-rose-700/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
-                    : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300";
-              const iconClass =
-                state === "approved"
-                  ? "border-teal-700/25 bg-teal-500/10 text-teal-700 dark:border-teal-400/30 dark:text-teal-300"
-                  : state === "rejected"
-                    ? "border-rose-700/25 bg-rose-500/10 text-rose-700 dark:border-rose-400/30 dark:text-rose-300"
-                    : "border-amber-600/25 bg-amber-500/10 text-amber-700 dark:border-amber-400/30 dark:text-amber-300";
+        <section aria-label="Published handoffs" className="overflow-hidden rounded-xl border border-border/80 bg-card">
+          <Table>
+            <TableHeader>
+              <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
+                <TableHead className="h-9 px-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                  Brief
+                </TableHead>
+                <TableHead className="h-9 px-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                  Destination
+                </TableHead>
+                <TableHead className="h-9 px-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                  Contents
+                </TableHead>
+                <TableHead className="h-9 px-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                  Status
+                </TableHead>
+                <TableHead className="h-9 px-4 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                  Action
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {entries.map((entry) => {
+                const state = approvals[entry.id]?.state ?? "pending";
+                const isSelected = selectedId === entry.id;
+                const isPending = state === "pending";
+                const badgeClass =
+                  state === "approved"
+                    ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300"
+                    : state === "rejected"
+                      ? "border-rose-600/30 bg-rose-500/10 text-rose-700 dark:border-rose-400/30 dark:text-rose-300"
+                      : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/30 dark:text-amber-300";
+                const dotClass =
+                  state === "approved" ? "bg-emerald-500" : state === "rejected" ? "bg-rose-500" : "bg-amber-500";
 
-              return (
-                <li
-                  key={entry.id}
-                  className={cn(
-                    "flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition-colors",
-                    isSelected ? "bg-muted/45 ring-1 ring-inset ring-foreground/15" : "hover:bg-muted/25",
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => selectAndInspect(entry.id)}
-                    aria-pressed={isSelected}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5 text-left focus-visible:outline-none"
+                return (
+                  <TableRow
+                    key={entry.id}
+                    className={cn("border-border/70 hover:bg-muted/25", isSelected && "bg-muted/40")}
                   >
-                    <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg border", iconClass)}>
-                      <Send aria-hidden className="size-4" />
-                    </span>
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5 font-semibold text-foreground text-sm">
-                        <span className="font-mono">{entry.label}</span>
-                        <ArrowRight aria-hidden className="size-3.5 text-muted-foreground" />
-                        <span>Experiment Design</span>
+                    <TableCell
+                      className={cn(
+                        "max-w-[30rem] whitespace-normal px-4 py-3",
+                        isPending && "border-l-2 border-l-amber-500/80 pl-[14px]",
+                      )}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{entry.runTag}</span>
+                        <button
+                          type="button"
+                          onClick={() => onSelect(entry.id)}
+                          className="min-w-0 cursor-pointer truncate text-left font-semibold text-foreground text-[13px] leading-snug hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          title={entry.questionText ? `${entry.label} · ${entry.questionText}` : entry.label}
+                        >
+                          {entry.label}
+                        </button>
                       </div>
-                      <span className="truncate text-muted-foreground text-xs">
-                        Run {entry.runTag} · {entry.hypothesesCount}{" "}
-                        {entry.hypothesesCount === 1 ? "hypothesis" : "hypotheses"}
-                        {entry.questionText ? ` · ${entry.questionText}` : ""}
-                      </span>
-                    </div>
-                  </button>
+                      {entry.questionText && (
+                        <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{entry.questionText}</p>
+                      )}
+                    </TableCell>
 
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    <Badge variant="outline" className={cn("h-6 gap-1.5 px-2 font-medium text-[11px]", badgeClass)}>
-                      <StateIcon className="size-3" aria-hidden />
-                      {state === "pending" ? "Waiting for approval" : state === "approved" ? "Approved" : "Rejected"}
-                    </Badge>
-                    {canWrite && state === "pending" && (
-                      <>
-                        <Button
-                          type="button"
-                          size="xs"
-                          className="h-7 gap-1"
-                          onClick={() => {
-                            decideHandoff(projectId, entry.id, "approved");
-                            selectAndInspect(entry.id);
-                            toast.success("Handoff approved", {
-                              description: `${workspace.name} brief is cleared for Experiment Design.`,
-                            });
-                          }}
-                        >
-                          <CheckCircle2 data-icon="inline-start" className="size-3" />
-                          Approve
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          className="h-7 gap-1 border-rose-500/35 text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
-                          onClick={() => {
-                            decideHandoff(projectId, entry.id, "rejected");
-                            selectAndInspect(entry.id);
-                            toast.success("Handoff rejected", {
-                              description: "Brief stays in this workspace. You can restore it anytime.",
-                            });
-                          }}
-                        >
-                          <XCircle data-icon="inline-start" className="size-3" />
-                          Reject
-                        </Button>
-                      </>
-                    )}
-                    {canWrite && state === "rejected" && (
-                      <>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          className="h-7 gap-1"
-                          onClick={() => {
-                            resetHandoffDecision(projectId, entry.id);
-                            selectAndInspect(entry.id);
-                            toast.success("Handoff restored to pending review", {
-                              description: `${workspace.name} brief is ready for approval again.`,
-                            });
-                          }}
-                        >
-                          <RotateCcw data-icon="inline-start" className="size-3" />
-                          Restore
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          className="h-7 gap-1"
-                          onClick={() => {
-                            decideHandoff(projectId, entry.id, "approved");
-                            selectAndInspect(entry.id);
-                            toast.success("Handoff approved", {
-                              description: `${workspace.name} brief is cleared for Experiment Design.`,
-                            });
-                          }}
-                        >
-                          <CheckCircle2 data-icon="inline-start" className="size-3" />
-                          Approve
-                        </Button>
-                      </>
-                    )}
-                    {canWrite && state === "approved" && (
+                    <TableCell className="px-4 py-3 text-xs text-foreground">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Send className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                        Experiment Design
+                      </span>
+                    </TableCell>
+
+                    <TableCell className="px-4 py-3 font-mono text-[11px] text-foreground/90 tabular-nums">
+                      <span className="inline-flex items-center gap-1.5">
+                        {entry.hypothesesCount !== null ? (
+                          <>
+                            <Lightbulb className="size-3 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
+                            {entry.hypothesesCount} {entry.hypothesesCount === 1 ? "hypothesis" : "hypotheses"}
+                          </>
+                        ) : entry.datasetLabel ? (
+                          <>
+                            <Database className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                            {entry.datasetLabel}
+                          </>
+                        ) : (
+                          <>
+                            <Lightbulb className="size-3 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
+                            {entry.published ? "Published brief" : "Draft brief"}
+                          </>
+                        )}
+                      </span>
+                    </TableCell>
+
+                    <TableCell className="px-4 py-3">
+                      <Badge variant="outline" className={cn("h-5 shrink-0 gap-1.5 px-1.5 text-[10px]", badgeClass)}>
+                        <span className={cn("inline-flex size-1.5 rounded-full", dotClass)} aria-hidden />
+                        {isPending ? "Waiting for approval" : state === "approved" ? "Approved" : "Rejected"}
+                      </Badge>
+                    </TableCell>
+
+                    <TableCell className="px-4 py-3 text-right">
                       <Button
                         type="button"
                         size="xs"
-                        variant="ghost"
-                        className="h-7 gap-1 text-muted-foreground hover:text-foreground"
-                        onClick={() => {
-                          resetHandoffDecision(projectId, entry.id);
-                          selectAndInspect(entry.id);
-                          toast.success("Handoff re-opened for review", {
-                            description: `${workspace.name} brief is back to waiting for approval.`,
-                          });
-                        }}
+                        variant={canWrite && isPending ? "default" : "outline"}
+                        className="h-7 gap-1 whitespace-nowrap"
+                        onClick={() => onSelect(entry.id)}
                       >
-                        <RotateCcw data-icon="inline-start" className="size-3" />
-                        Restore
+                        {canWrite && isPending ? "Review" : "Inspect"}
+                        <ArrowRight data-icon="inline-end" className="size-3" />
                       </Button>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         </section>
       )}
     </div>
   );
 }
 
-/** Wide right sidebar for HSW Handoffs (mirrors DSW HandoffDetailAside: compact Step 7 Brief Passport, Exit Criteria, Primary Question, Hypotheses, Data Locks & Limitations). */
-export function HswHandoffDetailAside({
+/** Review dialog for HSW Handoffs: Step 7 Brief Passport, Exit Criteria, Primary Question, Hypotheses, Data Locks, Limitations & footer approval controls. */
+export function HswHandoffDetailDialog({
+  open,
+  onOpenChange,
   projectId,
   workspace,
   runs,
+  stageRunsList,
   progress,
   phases,
   canvas,
@@ -884,11 +919,15 @@ export function HswHandoffDetailAside({
   doneCount,
   stepCount,
   selectedId,
+  canWrite,
   onSelectPhase,
 }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   projectId: string;
   workspace: ProjectWorkspace;
   runs: readonly WorkspaceRunRecord[];
+  stageRunsList?: readonly StageRun[];
   progress: QuestionProgressResponse | undefined;
   phases: QuestionPhasesResponse | undefined;
   canvas: QuestionCanvasResponse | undefined;
@@ -897,20 +936,90 @@ export function HswHandoffDetailAside({
   doneCount: number;
   stepCount: number;
   selectedId: string | null;
-  onSelectPhase: (phase: QuestionPhaseKey) => void;
+  canWrite: boolean;
+  onSelectPhase?: (phase: QuestionPhaseKey) => void;
 }) {
-  const inStudio = Boolean(useStudioPanel());
+  const openRun = runs.find((r) => r.status === "running") ?? null;
+  const entries = useMemo(
+    () => buildHswHandoffEntries({ workspaceId: workspace.id, runs, stageRunsList, handoff, progress, openRun }),
+    [workspace.id, runs, stageRunsList, handoff, progress, openRun],
+  );
+  const selectedEntry = selectedId ? (entries.find((e) => e.id === selectedId) ?? null) : null;
+
+  if (!open || !selectedEntry) {
+    return null;
+  }
+
+  return (
+    <HswHandoffDetailDialogBody
+      open={open}
+      onOpenChange={onOpenChange}
+      projectId={projectId}
+      workspace={workspace}
+      selectedEntry={selectedEntry}
+      fallbackProgress={progress}
+      fallbackPhases={phases}
+      fallbackCanvas={canvas}
+      fallbackEvidence={evidence}
+      fallbackHandoff={handoff}
+      fallbackDoneCount={doneCount}
+      fallbackStepCount={stepCount}
+      canWrite={canWrite}
+      onSelectPhase={onSelectPhase}
+    />
+  );
+}
+
+function HswHandoffDetailDialogBody({
+  open,
+  onOpenChange,
+  projectId,
+  workspace,
+  selectedEntry,
+  fallbackProgress,
+  fallbackPhases,
+  fallbackCanvas,
+  fallbackEvidence,
+  fallbackHandoff,
+  fallbackDoneCount,
+  fallbackStepCount,
+  canWrite,
+  onSelectPhase,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  projectId: string;
+  workspace: ProjectWorkspace;
+  selectedEntry: HswHandoffEntry;
+  fallbackProgress: QuestionProgressResponse | undefined;
+  fallbackPhases: QuestionPhasesResponse | undefined;
+  fallbackCanvas: QuestionCanvasResponse | undefined;
+  fallbackEvidence: QuestionEvidenceResponse | undefined;
+  fallbackHandoff: QuestionHandoffResponse | undefined;
+  fallbackDoneCount: number;
+  fallbackStepCount: number;
+  canWrite: boolean;
+  onSelectPhase?: (phase: QuestionPhaseKey) => void;
+}) {
+  const approvals = useHandoffApprovals(projectId);
   const [checksOpen, setChecksOpen] = useState(false);
   const [showAllLimitations, setShowAllLimitations] = useState(false);
 
-  const openRun = runs.find((r) => r.status === "running") ?? null;
-  const entries = useMemo(
-    () => buildHswHandoffEntries({ workspaceId: workspace.id, runs, handoff, progress, openRun }),
-    [workspace.id, runs, handoff, progress, openRun],
-  );
-  const selectedEntry = entries.find((e) => e.id === selectedId) ?? entries[0] ?? null;
+  const scopedProgress = useHswProgress(projectId, selectedEntry.workspaceId, selectedEntry.runId);
+  const scopedPhases = useHswPhases(projectId, selectedEntry.workspaceId, selectedEntry.runId);
+  const scopedCanvas = useHswCanvas(projectId, selectedEntry.workspaceId, selectedEntry.runId);
+  const scopedEvidence = useHswEvidence(projectId, selectedEntry.workspaceId, selectedEntry.runId);
+  const scopedHandoff = useHswHandoff(projectId, selectedEntry.workspaceId, selectedEntry.runId);
+
+  const progress = scopedProgress.data ?? fallbackProgress;
+  const phases = scopedPhases.data ?? fallbackPhases;
+  const canvas = scopedCanvas.data ?? fallbackCanvas;
+  const evidence = scopedEvidence.data ?? fallbackEvidence;
+  const handoff = scopedHandoff.data ?? fallbackHandoff;
 
   const phaseList = phases?.phases ?? [];
+  const doneCount = phaseList.length > 0 ? phaseList.filter((p) => p.state === "done").length : fallbackDoneCount;
+  const stepCount = phaseList.length > 0 ? phaseList.length : fallbackStepCount;
   const allExits = useMemo(
     () => phaseList.flatMap((p) => p.exit.map((e) => ({ ...e, phaseName: p.name.split(":")[0] ?? p.key }))),
     [phaseList],
@@ -956,401 +1065,510 @@ export function HswHandoffDetailAside({
     return out;
   }, [phases?.limitations, critiqueObjections]);
 
-  if (!selectedEntry) {
-    return (
-      <HswContractAside
-        projectId={projectId}
-        workspace={workspace}
-        progress={progress}
-        phases={phases}
-        evidence={evidence}
-        doneCount={doneCount}
-        stepCount={stepCount}
-        onSelectPhase={onSelectPhase}
-      />
-    );
-  }
+  const step7Href = selectedEntry.runId
+    ? `${workspaceUrl(projectId, selectedEntry.workspaceId)}?runId=${encodeURIComponent(selectedEntry.runId)}`
+    : workspaceUrl(projectId, selectedEntry.workspaceId);
+
+  const state = approvals[selectedEntry.id]?.state ?? "pending";
+  const StateIcon = state === "approved" ? CheckCircle2 : state === "rejected" ? XCircle : Clock;
+  const approvalBadgeClass =
+    state === "approved"
+      ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+      : state === "rejected"
+        ? "border-rose-700/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+        : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300";
 
   const rolesEntries = Object.entries(pinnedData?.roles ?? {});
   const visibleLimitations = showAllLimitations ? carriedLimits : carriedLimits.slice(0, 4);
   const otherConsideredQuestions = (handoff?.considered ?? []).filter((item) => item.kind === "question" && !item.kept);
 
   return (
-    <StudioAside>
-      <div
-        className={cn(
-          "flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4",
-          inStudio ? "bg-sidebar xl:w-[34rem] 2xl:w-[38rem]" : "bg-card",
-        )}
-      >
-        {/* 1. Compact Passport Header (mirrors DSW HandoffDetailAside) */}
-        <header className="flex flex-col gap-2.5 border-t-[3px] border-t-foreground/85 border-b border-b-border/80 py-3">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h3 className="font-serif font-semibold text-sm text-foreground">
-                  {workspace.name} · Run {selectedEntry.runTag}
-                </h3>
-                <Badge
-                  variant="outline"
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+        {/* 1. Fixed Passport Header */}
+        <DialogHeader className="shrink-0 gap-2 border-b px-6 py-4 pr-12">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <DialogTitle className="font-serif font-semibold text-base text-foreground">
+              {workspace.name} · Run {selectedEntry.runTag}
+            </DialogTitle>
+            <Badge
+              variant="outline"
+              className={cn(
+                "h-5 px-1.5 text-[10.5px]",
+                selectedEntry.published
+                  ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                  : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
+              )}
+            >
+              {selectedEntry.published ? "Published" : "Draft brief"}
+            </Badge>
+            {handoff?.schema_version && (
+              <span className="rounded-md border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                v{handoff.schema_version}
+              </span>
+            )}
+            <Badge variant="outline" className={cn("h-5 gap-1 px-1.5 font-medium text-[10.5px]", approvalBadgeClass)}>
+              <StateIcon className="size-3" aria-hidden />
+              {state === "pending" ? "Waiting for approval" : state === "approved" ? "Approved" : "Rejected"}
+            </Badge>
+          </div>
+          <DialogDescription asChild>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
+              <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-foreground/85">
+                <ShieldCheck className="size-3" aria-hidden />
+                {pinnedData?.readiness ?? "Exploratory"}
+                {allExits.length > 0 && ` · ${metExits}/${allExits.length}`}
+              </span>
+              <span>{(progress?.questions ?? []).length} questions</span>
+              <span aria-hidden>·</span>
+              <span>{hypotheses.length} hypotheses</span>
+              <span aria-hidden>·</span>
+              <span>{verifiedSourcesCount} verified sources</span>
+              {sealedRows !== null && sealedRows > 0 && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span className="inline-flex items-center gap-1 text-foreground">
+                    <Lock className="size-3 text-teal-700 dark:text-teal-400" aria-hidden />
+                    {sealedRows} sealed
+                  </span>
+                </>
+              )}
+            </div>
+          </DialogDescription>
+        </DialogHeader>
+
+        {/* 2. Scrollable Brief Body */}
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+          {/* 2. Readiness Strip + Expandable Exit Requirements */}
+          <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-background/80 p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <span
                   className={cn(
-                    "h-5 px-1.5 text-[10.5px]",
-                    selectedEntry.published
-                      ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                      : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
+                    "font-medium",
+                    selectedEntry.readyForDesign
+                      ? "text-teal-800 dark:text-teal-300"
+                      : "text-amber-800 dark:text-amber-300",
                   )}
                 >
-                  {selectedEntry.published ? "Published" : "Draft brief"}
-                </Badge>
-                {handoff?.schema_version && (
-                  <span className="rounded-md border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                    v{handoff.schema_version}
-                  </span>
-                )}
-                <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-foreground/85">
-                  <ShieldCheck className="size-3" aria-hidden />
-                  {pinnedData?.readiness ?? "Exploratory"}
-                  {allExits.length > 0 && ` · ${metExits}/${allExits.length}`}
+                  {selectedEntry.readyForDesign ? "Ready for Experiment Design" : "Review open gates"}
+                </span>
+                <span className="truncate text-muted-foreground">
+                  {doneCount}/{stepCount} phases completed
+                  {activeCritique ? ` · Critique ${resolvedObjections}/${critiqueObjections.length} resolved` : ""}
                 </span>
               </div>
+              {allExits.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setChecksOpen((prev) => !prev)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-muted-foreground text-[11px] hover:text-foreground"
+                >
+                  {checksOpen ? (
+                    <ChevronDown className="size-3.5" aria-hidden />
+                  ) : (
+                    <ChevronRight className="size-3.5" aria-hidden />
+                  )}
+                  {metExits}/{allExits.length} exit criteria
+                </button>
+              )}
+            </div>
 
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-                <span>{(progress?.questions ?? []).length} questions</span>
-                <span aria-hidden>·</span>
-                <span>{hypotheses.length} hypotheses</span>
-                <span aria-hidden>·</span>
-                <span>{verifiedSourcesCount} verified sources</span>
-                {sealedRows !== null && sealedRows > 0 && (
-                  <>
-                    <span aria-hidden>·</span>
-                    <span className="inline-flex items-center gap-1 text-foreground">
-                      <Lock className="size-3 text-teal-700 dark:text-teal-400" aria-hidden />
-                      {sealedRows} sealed
-                    </span>
-                  </>
-                )}
+            {checksOpen && phaseList.length > 0 && (
+              <div className="grid grid-cols-1 gap-2 border-border/60 border-t pt-2.5 sm:grid-cols-2">
+                {phaseList.map((p) => {
+                  const phaseMet = p.exit.filter((e) => e.met).length;
+                  return (
+                    <div key={p.key} className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-card p-2.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-semibold text-[11.5px] text-foreground capitalize">
+                          {p.name.split(":")[0] ?? p.key}
+                        </span>
+                        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                          {phaseMet}/{p.exit.length}
+                        </span>
+                      </div>
+                      <ul className="flex flex-col gap-1">
+                        {p.exit.map((cond) => (
+                          <li key={cond.key} className="flex items-start gap-1 text-[11px] leading-snug">
+                            <span
+                              className={
+                                cond.met ? "text-teal-700 dark:text-teal-400" : "text-amber-600 dark:text-amber-400"
+                              }
+                              aria-hidden
+                            >
+                              {cond.met ? "✓" : "○"}
+                            </span>
+                            <span className={cond.met ? "text-foreground/90" : "text-muted-foreground"}>
+                              {cond.description || cond.key.replaceAll("_", " ")}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
               </div>
-            </div>
-
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              className="h-7 shrink-0 bg-background whitespace-nowrap"
-              onClick={() => onSelectPhase("handoff")}
-            >
-              Open Step 7
-              <ExternalLink data-icon="inline-end" className="size-3" />
-            </Button>
-          </div>
-        </header>
-
-        {/* 2. Readiness Strip + Expandable Exit Requirements */}
-        <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-background/80 p-3 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <span
-                className={cn(
-                  "font-medium",
-                  selectedEntry.readyForDesign
-                    ? "text-teal-800 dark:text-teal-300"
-                    : "text-amber-800 dark:text-amber-300",
-                )}
-              >
-                {selectedEntry.readyForDesign ? "Ready for Experiment Design" : "Review open gates"}
-              </span>
-              <span className="truncate text-muted-foreground">
-                {doneCount}/{stepCount} phases completed
-                {activeCritique ? ` · Critique ${resolvedObjections}/${critiqueObjections.length} resolved` : ""}
-              </span>
-            </div>
-            {allExits.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setChecksOpen((prev) => !prev)}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-muted-foreground text-[11px] hover:text-foreground"
-              >
-                {checksOpen ? (
-                  <ChevronDown className="size-3.5" aria-hidden />
-                ) : (
-                  <ChevronRight className="size-3.5" aria-hidden />
-                )}
-                {metExits}/{allExits.length} exit criteria
-              </button>
             )}
           </div>
 
-          {checksOpen && phaseList.length > 0 && (
-            <div className="grid grid-cols-1 gap-2 border-border/60 border-t pt-2.5 sm:grid-cols-2">
-              {phaseList.map((p) => {
-                const phaseMet = p.exit.filter((e) => e.met).length;
-                return (
-                  <div key={p.key} className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-card p-2.5">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-semibold text-[11.5px] text-foreground capitalize">
-                        {p.name.split(":")[0] ?? p.key}
-                      </span>
-                      <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                        {phaseMet}/{p.exit.length}
-                      </span>
+          {/* 3. Primary Research Question Card */}
+          {primaryQuestion && (
+            <section
+              aria-label="Primary research question"
+              className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
+                  Primary research question
+                </span>
+                <span className="rounded bg-secondary px-1.5 py-px font-mono text-[10px] text-foreground capitalize">
+                  {primaryQuestion.family}
+                </span>
+              </div>
+              <p className="font-heading font-medium text-[13px] text-foreground leading-snug">
+                {stripInternalIdsFromCopy(primaryQuestion.text)}
+              </p>
+              {primaryQuestion.unit && (
+                <span className="font-mono text-[11px] text-muted-foreground">Unit: {primaryQuestion.unit}</span>
+              )}
+            </section>
+          )}
+
+          {/* 4. Formal Hypotheses Card */}
+          {hypotheses.length > 0 && (
+            <section
+              aria-label="Testable hypotheses"
+              className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-card p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
+                  Testable hypotheses
+                </span>
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {hypotheses.length} in package
+                </span>
+              </div>
+              <ol className="flex flex-col gap-2">
+                {hypotheses.map((h, idx) => (
+                  <li
+                    key={h.id}
+                    className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-background p-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded bg-foreground px-1.5 py-px font-mono text-[10px] font-semibold text-background">
+                          H{idx + 1}
+                        </span>
+                        <span className="font-mono text-[10px] text-muted-foreground capitalize">{h.form}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {h.sesoi && typeof h.sesoi.value === "number" && (
+                          <span className="rounded-full border border-teal-600/30 bg-teal-500/10 px-2 py-px font-mono text-[10px] text-teal-800 tabular-nums dark:text-teal-300">
+                            SESOI {h.sesoi.value}
+                          </span>
+                        )}
+                        <span
+                          className={cn(
+                            "rounded-full px-1.5 py-px font-mono text-[10px]",
+                            h.rival
+                              ? "bg-amber-500/14 text-amber-800 dark:text-amber-300"
+                              : "bg-emerald-500/12 text-emerald-800 dark:text-emerald-300",
+                          )}
+                        >
+                          {h.rival ? "Rival" : "In set"}
+                        </span>
+                      </div>
                     </div>
-                    <ul className="flex flex-col gap-1">
-                      {p.exit.map((cond) => (
-                        <li key={cond.key} className="flex items-start gap-1 text-[11px] leading-snug">
+                    <p className="text-foreground text-xs leading-snug">{stripInternalIdsFromCopy(h.statement)}</p>
+                    {h.refuted_if && (
+                      <p className="border-l-2 border-rose-500/50 pl-2 text-[11px] text-muted-foreground leading-snug">
+                        <span className="font-medium text-rose-700 dark:text-rose-300">Wrong if:</span>{" "}
+                        {stripInternalIdsFromCopy(h.refuted_if)}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          {/* 4B. Other Directions Considered (Handoff schema 1.1.0) */}
+          {otherConsideredQuestions.length > 0 && (
+            <section
+              aria-label="Other directions considered"
+              className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
+                  Other directions considered
+                </span>
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {otherConsideredQuestions.length}
+                </span>
+              </div>
+              <ul className="divide-y divide-border/60">
+                {otherConsideredQuestions.map((item) => {
+                  const refLabels = summarizeQuestionRefs(item.refs);
+                  const cleanWhyNot = item.why_not ? stripInternalIdsFromCopy(item.why_not) : "";
+                  return (
+                    <li key={item.id} className="flex flex-col gap-1 py-2.5 first:pt-0.5 last:pb-0">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p className="font-medium text-foreground/90 leading-snug">{item.text}</p>
+                        {item.family && (
+                          <span className="shrink-0 font-mono text-[10px] text-muted-foreground capitalize">
+                            {item.family}
+                          </span>
+                        )}
+                      </div>
+                      {cleanWhyNot && (
+                        <p className="text-[11px] text-muted-foreground leading-relaxed">
+                          <span className="font-medium text-foreground/75">Why not chosen:</span> {cleanWhyNot}
+                        </p>
+                      )}
+                      {refLabels.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5 font-mono text-[10px]">
+                          {refLabels.map((label) => (
+                            <span
+                              key={label}
+                              className="rounded border border-border/70 bg-muted/40 px-1.5 py-px text-muted-foreground"
+                            >
+                              {label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
+          {/* 5. Linked Data Contract & Guardrails */}
+          {pinnedData && (
+            <section
+              aria-label="Linked data contract"
+              className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-card p-3.5 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
+                  <Database className="size-3 text-teal-700 dark:text-teal-400" aria-hidden />
+                  Inherited data contract
+                </span>
+                {pinnedData.workspace_id && (
+                  <Link
+                    href={workspaceUrl(projectId, pinnedData.workspace_id)}
+                    className="inline-flex items-center gap-1 font-mono text-[11px] text-teal-800 hover:underline dark:text-teal-300"
+                  >
+                    Data workspace
+                    <ArrowRight className="size-3" aria-hidden />
+                  </Link>
+                )}
+              </div>
+              {rolesEntries.length > 0 && (
+                <div className="flex flex-wrap gap-1 font-mono text-[10.5px]">
+                  {rolesEntries.slice(0, 12).map(([col, role]) => (
+                    <span
+                      key={col}
+                      className={cn(
+                        "rounded border px-1.5 py-0.5",
+                        String(role).toLowerCase() === "outcome" || String(role).toLowerCase() === "target"
+                          ? "border-foreground bg-foreground text-background"
+                          : "border-border/80 bg-muted/40 text-foreground/85",
+                      )}
+                    >
+                      {col}
+                    </span>
+                  ))}
+                  {rolesEntries.length > 12 && (
+                    <span className="px-1 py-0.5 text-muted-foreground">+{rolesEntries.length - 12} more</span>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 6. Carried Limitations */}
+          {carriedLimits.length > 0 && (
+            <section
+              aria-label="Carried limitations"
+              className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
+                  Carried limitations
+                </span>
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{carriedLimits.length}</span>
+              </div>
+              <ul className="divide-y divide-border/60">
+                {visibleLimitations.map((lim) => {
+                  const parsed = parseCarriedLimitation(lim.text, lim.source);
+                  const isFail = parsed.kind === "fail";
+                  return (
+                    <li
+                      key={lim.text}
+                      className="flex flex-col gap-1 py-2.5 text-[11.5px] leading-snug first:pt-0.5 last:pb-0"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {parsed.stage && <span className="font-semibold text-foreground">{parsed.stage}</span>}
                           <span
-                            className={
-                              cond.met ? "text-teal-700 dark:text-teal-400" : "text-amber-600 dark:text-amber-400"
-                            }
-                            aria-hidden
+                            className={cn(
+                              "inline-flex items-center gap-1 font-mono text-[10px]",
+                              isFail
+                                ? "text-rose-700/90 dark:text-rose-300/90"
+                                : "text-amber-700/90 dark:text-amber-300/90",
+                            )}
                           >
-                            {cond.met ? "✓" : "○"}
+                            <span
+                              aria-hidden
+                              className={cn("size-1.5 rounded-full", isFail ? "bg-rose-500/80" : "bg-amber-500/80")}
+                            />
+                            {isFail ? "Unmet" : parsed.kind === "open" ? "Left open" : "Caveat"}
                           </span>
-                          <span className={cond.met ? "text-foreground/90" : "text-muted-foreground"}>
-                            {cond.description || cond.key.replaceAll("_", " ")}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                );
-              })}
-            </div>
+                        </div>
+                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{parsed.source}</span>
+                      </div>
+                      <p className="text-foreground/90 leading-relaxed">
+                        {renderLimitationHighlights(parsed.headline)}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+              {carriedLimits.length > 4 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllLimitations((v) => !v)}
+                  className="self-start cursor-pointer font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                >
+                  {showAllLimitations ? "Show fewer" : `Show all ${carriedLimits.length} limitations`}
+                </button>
+              )}
+            </section>
           )}
         </div>
 
-        {/* 3. Primary Research Question Card */}
-        {primaryQuestion && (
-          <section
-            aria-label="Primary research question"
-            className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
-                Primary research question
-              </span>
-              <span className="rounded bg-secondary px-1.5 py-px font-mono text-[10px] text-foreground capitalize">
-                {primaryQuestion.family}
-              </span>
-            </div>
-            <p className="font-heading font-medium text-[13px] text-foreground leading-snug">
-              {stripInternalIdsFromCopy(primaryQuestion.text)}
-            </p>
-            {primaryQuestion.unit && (
-              <span className="font-mono text-[11px] text-muted-foreground">Unit: {primaryQuestion.unit}</span>
-            )}
-          </section>
-        )}
+        {/* 3. Sticky Footer with Step 7 link & Approval Actions */}
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t bg-muted/40 px-6 py-3.5">
+          {onSelectPhase ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="gap-1.5 text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                onOpenChange(false);
+                onSelectPhase("handoff");
+              }}
+            >
+              <span>Open Step 7 brief</span>
+              <ExternalLink data-icon="inline-end" className="size-3.5" />
+            </Button>
+          ) : (
+            <Button asChild size="sm" variant="ghost" className="gap-1.5 text-muted-foreground hover:text-foreground">
+              <Link href={step7Href} onClick={() => onOpenChange(false)}>
+                <span>Open Step 7 brief</span>
+                <ExternalLink data-icon="inline-end" className="size-3.5" />
+              </Link>
+            </Button>
+          )}
 
-        {/* 4. Formal Hypotheses Card */}
-        {hypotheses.length > 0 && (
-          <section
-            aria-label="Testable hypotheses"
-            className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-card p-3.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
-                Testable hypotheses
-              </span>
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {hypotheses.length} in package
-              </span>
-            </div>
-            <ol className="flex flex-col gap-2">
-              {hypotheses.map((h, idx) => (
-                <li key={h.id} className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-background p-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <div className="flex items-center gap-1.5">
-                      <span className="rounded bg-foreground px-1.5 py-px font-mono text-[10px] font-semibold text-background">
-                        H{idx + 1}
-                      </span>
-                      <span className="font-mono text-[10px] text-muted-foreground capitalize">{h.form}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {h.sesoi && typeof h.sesoi.value === "number" && (
-                        <span className="rounded-full border border-teal-600/30 bg-teal-500/10 px-2 py-px font-mono text-[10px] text-teal-800 tabular-nums dark:text-teal-300">
-                          SESOI {h.sesoi.value}
-                        </span>
-                      )}
-                      <span
-                        className={cn(
-                          "rounded-full px-1.5 py-px font-mono text-[10px]",
-                          h.rival
-                            ? "bg-amber-500/14 text-amber-800 dark:text-amber-300"
-                            : "bg-emerald-500/12 text-emerald-800 dark:text-emerald-300",
-                        )}
-                      >
-                        {h.rival ? "Rival" : "In set"}
-                      </span>
-                    </div>
-                  </div>
-                  <p className="text-foreground text-xs leading-snug">{stripInternalIdsFromCopy(h.statement)}</p>
-                  {h.refuted_if && (
-                    <p className="border-l-2 border-rose-500/50 pl-2 text-[11px] text-muted-foreground leading-snug">
-                      <span className="font-medium text-rose-700 dark:text-rose-300">Wrong if:</span>{" "}
-                      {stripInternalIdsFromCopy(h.refuted_if)}
-                    </p>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </section>
-        )}
-
-        {/* 4B. Other Directions Considered (Handoff schema 1.1.0) */}
-        {otherConsideredQuestions.length > 0 && (
-          <section
-            aria-label="Other directions considered"
-            className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5 text-xs"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
-                Other directions considered
-              </span>
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {otherConsideredQuestions.length}
-              </span>
-            </div>
-            <ul className="divide-y divide-border/60">
-              {otherConsideredQuestions.map((item) => {
-                const refLabels = summarizeQuestionRefs(item.refs);
-                const cleanWhyNot = item.why_not ? stripInternalIdsFromCopy(item.why_not) : "";
-                return (
-                  <li key={item.id} className="flex flex-col gap-1 py-2.5 first:pt-0.5 last:pb-0">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <p className="font-medium text-foreground/90 leading-snug">{item.text}</p>
-                      {item.family && (
-                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground capitalize">
-                          {item.family}
-                        </span>
-                      )}
-                    </div>
-                    {cleanWhyNot && (
-                      <p className="text-[11px] text-muted-foreground leading-relaxed">
-                        <span className="font-medium text-foreground/75">Why not chosen:</span> {cleanWhyNot}
-                      </p>
-                    )}
-                    {refLabels.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1 pt-0.5 font-mono text-[10px]">
-                        {refLabels.map((label) => (
-                          <span
-                            key={label}
-                            className="rounded border border-border/70 bg-muted/40 px-1.5 py-px text-muted-foreground"
-                          >
-                            {label}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        )}
-
-        {/* 5. Linked Data Contract & Guardrails */}
-        {pinnedData && (
-          <section
-            aria-label="Linked data contract"
-            className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-card p-3.5 text-xs"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
-                <Database className="size-3 text-teal-700 dark:text-teal-400" aria-hidden />
-                Inherited data contract
-              </span>
-              {pinnedData.workspace_id && (
-                <Link
-                  href={workspaceUrl(projectId, pinnedData.workspace_id)}
-                  className="inline-flex items-center gap-1 font-mono text-[11px] text-teal-800 hover:underline dark:text-teal-300"
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
+              Close
+            </Button>
+            {canWrite && state === "pending" && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 border-rose-500/35 text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+                  onClick={() => {
+                    decideHandoff(projectId, selectedEntry.id, "rejected");
+                    toast.success("Handoff rejected", {
+                      description: "Brief stays in this workspace. You can restore it anytime.",
+                    });
+                    onOpenChange(false);
+                  }}
                 >
-                  Data workspace
-                  <ArrowRight className="size-3" aria-hidden />
-                </Link>
-              )}
-            </div>
-            {rolesEntries.length > 0 && (
-              <div className="flex flex-wrap gap-1 font-mono text-[10.5px]">
-                {rolesEntries.slice(0, 12).map(([col, role]) => (
-                  <span
-                    key={col}
-                    className={cn(
-                      "rounded border px-1.5 py-0.5",
-                      String(role).toLowerCase() === "outcome" || String(role).toLowerCase() === "target"
-                        ? "border-foreground bg-foreground text-background"
-                        : "border-border/80 bg-muted/40 text-foreground/85",
-                    )}
-                  >
-                    {col}
-                  </span>
-                ))}
-                {rolesEntries.length > 12 && (
-                  <span className="px-1 py-0.5 text-muted-foreground">+{rolesEntries.length - 12} more</span>
-                )}
-              </div>
+                  <XCircle data-icon="inline-start" className="size-3.5" />
+                  Reject
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => {
+                    decideHandoff(projectId, selectedEntry.id, "approved");
+                    toast.success("Handoff approved", {
+                      description: `${workspace.name} brief is cleared for Experiment Design.`,
+                    });
+                    onOpenChange(false);
+                  }}
+                >
+                  <CheckCircle2 data-icon="inline-start" className="size-3.5" />
+                  Approve handoff
+                </Button>
+              </>
             )}
-          </section>
-        )}
-
-        {/* 6. Carried Limitations */}
-        {carriedLimits.length > 0 && (
-          <section
-            aria-label="Carried limitations"
-            className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5 text-xs"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
-                Carried limitations
-              </span>
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">{carriedLimits.length}</span>
-            </div>
-            <ul className="divide-y divide-border/60">
-              {visibleLimitations.map((lim) => {
-                const parsed = parseCarriedLimitation(lim.text, lim.source);
-                const isFail = parsed.kind === "fail";
-                return (
-                  <li
-                    key={lim.text}
-                    className="flex flex-col gap-1 py-2.5 text-[11.5px] leading-snug first:pt-0.5 last:pb-0"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        {parsed.stage && <span className="font-semibold text-foreground">{parsed.stage}</span>}
-                        <span
-                          className={cn(
-                            "inline-flex items-center gap-1 font-mono text-[10px]",
-                            isFail
-                              ? "text-rose-700/90 dark:text-rose-300/90"
-                              : "text-amber-700/90 dark:text-amber-300/90",
-                          )}
-                        >
-                          <span
-                            aria-hidden
-                            className={cn("size-1.5 rounded-full", isFail ? "bg-rose-500/80" : "bg-amber-500/80")}
-                          />
-                          {isFail ? "Unmet" : parsed.kind === "open" ? "Left open" : "Caveat"}
-                        </span>
-                      </div>
-                      <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{parsed.source}</span>
-                    </div>
-                    <p className="text-foreground/90 leading-relaxed">{renderLimitationHighlights(parsed.headline)}</p>
-                  </li>
-                );
-              })}
-            </ul>
-            {carriedLimits.length > 4 && (
-              <button
+            {canWrite && state === "rejected" && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5"
+                  onClick={() => {
+                    resetHandoffDecision(projectId, selectedEntry.id);
+                    toast.success("Handoff restored to pending review", {
+                      description: `${workspace.name} brief is ready for approval again.`,
+                    });
+                  }}
+                >
+                  <RotateCcw data-icon="inline-start" className="size-3.5" />
+                  Restore
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => {
+                    decideHandoff(projectId, selectedEntry.id, "approved");
+                    toast.success("Handoff approved", {
+                      description: `${workspace.name} brief is cleared for Experiment Design.`,
+                    });
+                    onOpenChange(false);
+                  }}
+                >
+                  <CheckCircle2 data-icon="inline-start" className="size-3.5" />
+                  Approve handoff
+                </Button>
+              </>
+            )}
+            {canWrite && state === "approved" && (
+              <Button
                 type="button"
-                onClick={() => setShowAllLimitations((v) => !v)}
-                className="self-start cursor-pointer font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                size="sm"
+                variant="outline"
+                className="gap-1.5"
+                onClick={() => {
+                  resetHandoffDecision(projectId, selectedEntry.id);
+                  toast.success("Handoff re-opened for review", {
+                    description: `${workspace.name} brief is back to waiting for approval.`,
+                  });
+                }}
               >
-                {showAllLimitations ? "Show fewer" : `Show all ${carriedLimits.length} limitations`}
-              </button>
+                <RotateCcw data-icon="inline-start" className="size-3.5" />
+                Re-open for review
+              </Button>
             )}
-          </section>
-        )}
-      </div>
-    </StudioAside>
+          </div>
+        </footer>
+      </DialogContent>
+    </Dialog>
   );
 }
 

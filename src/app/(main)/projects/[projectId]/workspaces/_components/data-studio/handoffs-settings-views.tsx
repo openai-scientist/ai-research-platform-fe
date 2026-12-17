@@ -28,9 +28,11 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useApiQuery } from "@/hooks/use-api";
 import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { useWorkspaceSchemaQuery } from "@/hooks/use-data-studio";
@@ -40,19 +42,20 @@ import {
   useDswDictionaryQuery,
   useDswHandoffQuery,
   useDswParamsQuery,
+  useDswProgressQuery,
   useDswWorkingRevisionQuery,
 } from "@/hooks/use-dsw-workflow";
 import { useWorkspaceConfigQuery } from "@/hooks/use-workspace-configuration";
 import { dswHandoff, dswStepsParamsVersions, type ParamsIntegrityBound } from "@/lib/api/services/dsw";
+import type { StageRun } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
 import { SettingsGroup, SettingsHeading, SettingsRow, useUnsavedWarning } from "../../../_components/settings-panel";
-import { StudioAside, useStudioPanel } from "../studio-layout";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
-import { workspacesUrl } from "../workspace-links";
+import { workspacesUrl, workspaceUrl } from "../workspace-links";
 import { currentHandoffForVersion, deriveReadinessView } from "./readiness-model";
 import { setupFor } from "./run-adapter";
-import { deriveHoldoutSplit, outputOf, WorkspaceContractAside } from "./run-history-view";
+import { deriveHoldoutSplit, outputOf } from "./run-history-view";
 import { dswTone } from "./studio-tone";
 import type { useWorkspaceDataset } from "./use-workspace-dataset";
 import { partitionConstraints } from "./workflow/phase-8-handoff/handoff-helpers";
@@ -75,10 +78,99 @@ const HANDOFF_SILENT_CODES = [
   "WORKSPACE_NOT_OPENED",
 ] as const;
 
+interface DswHandoffEntry {
+  id: string;
+  workspaceId: string;
+  runId: string | null;
+  tag: string;
+  title: string;
+  pubLabel: string;
+  datasetName: string | null;
+  datasetId: string | null;
+  versionId: string | null;
+  rows: number | null;
+  columns: number | null;
+  readinessLabel: string;
+  packageHref: string;
+  legacyRun: WorkspaceSummary["runs"][number] | null;
+}
+
+function hasDataHandoffProduct(run: StageRun): boolean {
+  const products = (run.outputs as { products?: unknown } | null | undefined)?.products;
+  if (!Array.isArray(products)) return false;
+  return products.some((item) => {
+    if (!item || typeof item !== "object") return false;
+    const kind = String((item as Record<string, unknown>).kind ?? "").toLowerCase();
+    return kind.includes("handoff") || kind.includes("dataset");
+  });
+}
+
+function buildDswHandoffEntries(
+  projectId: string,
+  summary: WorkspaceSummary,
+  stageRunsList?: readonly StageRun[],
+): DswHandoffEntry[] {
+  const base = workspacesUrl(projectId);
+  const out: DswHandoffEntry[] = [];
+  const seen = new Set<string>();
+
+  for (const run of stageRunsList ?? []) {
+    if (run.status !== "completed" && !hasDataHandoffProduct(run)) continue;
+    if (seen.has(run.id)) continue;
+    seen.add(run.id);
+    const primary = (run.datasets ?? []).find((d) => d.role === "primary") ?? run.datasets?.[0] ?? null;
+    const datasetName = primary?.dataset_name ?? null;
+    const pubLabel = datasetName
+      ? `${datasetName}${primary?.number != null ? ` v${primary.number}` : ""}`
+      : run.title || `Published #${String(run.number).padStart(3, "0")}`;
+    out.push({
+      id: run.id,
+      workspaceId: run.workspace_id,
+      runId: run.id,
+      tag: `#${String(run.number).padStart(3, "0")}`,
+      title: run.title || `Run #${String(run.number).padStart(3, "0")}`,
+      pubLabel,
+      datasetName,
+      datasetId: primary?.dataset_id ?? null,
+      versionId: primary?.version_id ?? null,
+      rows: primary?.rows ?? null,
+      columns: null,
+      readinessLabel: "Published",
+      packageHref: `${workspaceUrl(projectId, run.workspace_id)}?runId=${encodeURIComponent(run.id)}&phase=handoff`,
+      legacyRun: null,
+    });
+  }
+
+  for (const run of summary.runs) {
+    if (!run.handedOff || seen.has(run.run.id)) continue;
+    seen.add(run.run.id);
+    const pubLabel = outputOf(summary, run.run.id) ?? "Published version";
+    out.push({
+      id: run.run.id,
+      workspaceId: run.run.id,
+      runId: null,
+      tag: run.tag,
+      title: run.title,
+      pubLabel,
+      datasetName: null,
+      datasetId: null,
+      versionId: summary.versionId,
+      rows: summary.rows,
+      columns: summary.columns,
+      readinessLabel: run.progress?.readiness ? deriveReadinessView(run.progress.readiness).label : "Published",
+      packageHref: `${runUrl(base, run, summary.home.id)}${run.legacy ? "&" : "?"}phase=handoff`,
+      legacyRun: run,
+    });
+  }
+
+  return out;
+}
+
 export function HandoffsView({
   projectId,
   summary,
   dataset,
+  stageRunsList,
   canWrite,
   approveId,
   selectedId,
@@ -88,6 +180,7 @@ export function HandoffsView({
   projectId: string;
   summary: WorkspaceSummary;
   dataset?: ReturnType<typeof useWorkspaceDataset>;
+  stageRunsList?: readonly StageRun[];
   canWrite: boolean;
   approveId: string | null;
   selectedId: string | null;
@@ -95,25 +188,20 @@ export function HandoffsView({
   onNewRun?: () => void;
 }) {
   const base = workspacesUrl(projectId);
-  const panel = useStudioPanel();
   const approvals = useHandoffApprovals(projectId);
-  const handed = summary.runs.filter((run) => run.handedOff);
-  const selectAndInspect = (runId: string) => {
-    onSelect(runId);
-    if (panel && !panel.open) panel.setOpen(true);
-  };
-  const pendingCount = handed.filter((run) => (approvals[run.run.id]?.state ?? "pending") === "pending").length;
+  const entries = useMemo(
+    () => buildDswHandoffEntries(projectId, summary, stageRunsList),
+    [projectId, summary, stageRunsList],
+  );
+  const pendingCount = entries.filter((entry) => (approvals[entry.id]?.state ?? "pending") === "pending").length;
   const activeRun = summary.runs.find((run) => run.state === "waiting" || run.state === "active");
   const datasetName = dataset?.info?.datasetName ?? null;
 
   useEffect(() => {
-    if (approveId && handed.some((r) => r.run.id === approveId)) {
+    if (approveId && entries.some((entry) => entry.id === approveId)) {
       onSelect(approveId);
     }
-  }, [approveId, handed, onSelect]);
-
-  const activeSelectedId =
-    selectedId && handed.some((run) => run.run.id === selectedId) ? selectedId : (handed[0]?.run.id ?? null);
+  }, [approveId, entries, onSelect]);
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-5">
@@ -133,7 +221,7 @@ export function HandoffsView({
                 variant="outline"
                 className="ml-0.5 h-4.5 border-border bg-secondary/75 px-1.5 font-mono font-normal text-[10px] tabular-nums"
               >
-                {handed.length} published
+                {entries.length} published
               </Badge>
               {pendingCount > 0 && (
                 <Badge
@@ -146,8 +234,8 @@ export function HandoffsView({
             </div>
             <h2 className="font-heading font-semibold text-2xl text-foreground tracking-tight">Handoffs</h2>
             <p className="text-muted-foreground text-[13px] leading-relaxed">
-              Approve or reject published dataset packages directly below. Click any package to inspect its datasheet,
-              column blueprint, guardrails, and limitations on the right.
+              Click any published dataset package to inspect its datasheet, column blueprint, guardrails, and
+              limitations, then approve or reject it for downstream transfer.
             </p>
           </div>
           {onNewRun && (
@@ -159,7 +247,7 @@ export function HandoffsView({
         </div>
       </section>
 
-      {handed.length === 0 ? (
+      {entries.length === 0 ? (
         <section
           aria-label="No handoffs yet"
           className="flex flex-col items-center gap-3.5 rounded-xl border border-dashed border-border bg-muted/20 px-6 py-10 text-center"
@@ -200,155 +288,115 @@ export function HandoffsView({
           )}
         </section>
       ) : (
-        <section aria-label="Published handoffs" className="overflow-hidden rounded-xl border bg-card">
-          <ul className="divide-y">
-            {handed.map((run) => {
-              const state = approvals[run.run.id]?.state ?? "pending";
-              const isSelected = activeSelectedId === run.run.id;
-              const StateIcon = state === "approved" ? CheckCircle2 : state === "rejected" ? XCircle : Clock;
-              const badgeClass =
-                state === "approved"
-                  ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                  : state === "rejected"
-                    ? "border-rose-700/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
-                    : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300";
-              const iconClass =
-                state === "approved"
-                  ? "border-teal-700/25 bg-teal-500/10 text-teal-700 dark:border-teal-400/30 dark:text-teal-300"
-                  : state === "rejected"
-                    ? "border-rose-700/25 bg-rose-500/10 text-rose-700 dark:border-rose-400/30 dark:text-rose-300"
-                    : "border-amber-600/25 bg-amber-500/10 text-amber-700 dark:border-amber-400/30 dark:text-amber-300";
-              const pubLabel = outputOf(summary, run.run.id) ?? "Published version";
-              return (
-                <li
-                  key={run.run.id}
-                  className={cn(
-                    "flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition-colors",
-                    isSelected ? "bg-muted/45 ring-1 ring-inset ring-foreground/15" : "hover:bg-muted/25",
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => selectAndInspect(run.run.id)}
-                    aria-pressed={isSelected}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-3.5 text-left focus-visible:outline-none"
+        <section aria-label="Published handoffs" className="overflow-hidden rounded-xl border border-border/80 bg-card">
+          <Table>
+            <TableHeader>
+              <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
+                <TableHead className="h-9 px-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                  Package
+                </TableHead>
+                <TableHead className="h-9 px-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                  Destination
+                </TableHead>
+                <TableHead className="h-9 px-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                  Readiness
+                </TableHead>
+                <TableHead className="h-9 px-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                  Status
+                </TableHead>
+                <TableHead className="h-9 px-4 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                  Action
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {entries.map((entry) => {
+                const state = approvals[entry.id]?.state ?? "pending";
+                const isSelected = selectedId === entry.id;
+                const isPending = state === "pending";
+                const badgeClass =
+                  state === "approved"
+                    ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300"
+                    : state === "rejected"
+                      ? "border-rose-600/30 bg-rose-500/10 text-rose-700 dark:border-rose-400/30 dark:text-rose-300"
+                      : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/30 dark:text-amber-300";
+                const dotClass =
+                  state === "approved" ? "bg-emerald-500" : state === "rejected" ? "bg-rose-500" : "bg-amber-500";
+                return (
+                  <TableRow
+                    key={entry.id}
+                    className={cn("border-border/70 hover:bg-muted/25", isSelected && "bg-muted/40")}
                   >
-                    <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg border", iconClass)}>
-                      <Send aria-hidden className="size-4" />
-                    </span>
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5 font-semibold text-sm text-foreground">
-                        <span className="font-mono">{pubLabel}</span>
-                        <ArrowRight aria-hidden className="size-3.5 text-muted-foreground" />
-                        <span>Hypothesis &amp; Design</span>
+                    <TableCell
+                      className={cn(
+                        "max-w-[26rem] whitespace-normal px-4 py-3",
+                        isPending && "border-l-2 border-l-amber-500/80 pl-[14px]",
+                      )}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{entry.tag}</span>
+                        <button
+                          type="button"
+                          onClick={() => onSelect(entry.id)}
+                          className="min-w-0 cursor-pointer truncate text-left font-semibold text-foreground text-[13px] leading-snug hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          title={`${entry.pubLabel} · ${entry.title}`}
+                        >
+                          {entry.pubLabel}
+                        </button>
                       </div>
-                      <span className="truncate text-muted-foreground text-xs">
-                        Run {run.tag} · {run.title}
-                        {summary.rows !== null && summary.columns !== null
-                          ? ` · ${formatCount(summary.rows)} × ${summary.columns}`
-                          : ""}
-                      </span>
-                    </div>
-                  </button>
+                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <span className="truncate">{entry.title}</span>
+                        {entry.rows !== null && (
+                          <>
+                            <span aria-hidden>·</span>
+                            <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
+                              {entry.columns !== null
+                                ? `${formatCount(entry.rows)} × ${entry.columns}`
+                                : `${formatCount(entry.rows)} rows`}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </TableCell>
 
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    <Badge variant="outline" className={cn("h-6 gap-1.5 px-2 font-medium text-[11px]", badgeClass)}>
-                      <StateIcon className="size-3" aria-hidden />
-                      {state === "pending" ? "Waiting for approval" : state === "approved" ? "Approved" : "Rejected"}
-                    </Badge>
-                    {canWrite && state === "pending" && (
-                      <>
-                        <Button
-                          type="button"
-                          size="xs"
-                          className="h-7 gap-1"
-                          onClick={() => {
-                            decideHandoff(projectId, run.run.id, "approved");
-                            selectAndInspect(run.run.id);
-                            toast.success("Handoff approved", {
-                              description: `${pubLabel} is cleared for Hypothesis & Design.`,
-                            });
-                          }}
-                        >
-                          <CheckCircle2 data-icon="inline-start" className="size-3" />
-                          Approve
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          className="h-7 gap-1 border-rose-500/35 text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
-                          onClick={() => {
-                            decideHandoff(projectId, run.run.id, "rejected");
-                            selectAndInspect(run.run.id);
-                            toast.success("Handoff rejected", {
-                              description: `${pubLabel} stays in this workspace. You can restore it anytime.`,
-                            });
-                          }}
-                        >
-                          <XCircle data-icon="inline-start" className="size-3" />
-                          Reject
-                        </Button>
-                      </>
-                    )}
-                    {canWrite && state === "rejected" && (
-                      <>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          className="h-7 gap-1"
-                          onClick={() => {
-                            resetHandoffDecision(projectId, run.run.id);
-                            selectAndInspect(run.run.id);
-                            toast.success("Handoff restored to pending review", {
-                              description: `${pubLabel} is ready for approval again.`,
-                            });
-                          }}
-                        >
-                          <RotateCcw data-icon="inline-start" className="size-3" />
-                          Restore
-                        </Button>
-                        <Button
-                          type="button"
-                          size="xs"
-                          className="h-7 gap-1"
-                          onClick={() => {
-                            decideHandoff(projectId, run.run.id, "approved");
-                            selectAndInspect(run.run.id);
-                            toast.success("Handoff approved", {
-                              description: `${pubLabel} is cleared for Hypothesis & Design.`,
-                            });
-                          }}
-                        >
-                          <CheckCircle2 data-icon="inline-start" className="size-3" />
-                          Approve
-                        </Button>
-                      </>
-                    )}
-                    {canWrite && state === "approved" && (
+                    <TableCell className="px-4 py-3 text-xs text-foreground">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Send className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                        Hypothesis &amp; Design
+                      </span>
+                    </TableCell>
+
+                    <TableCell className="px-4 py-3 font-mono text-[11px] text-foreground/90">
+                      <span className="inline-flex items-center gap-1.5">
+                        <ShieldCheck className="size-3 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
+                        {entry.readinessLabel}
+                      </span>
+                    </TableCell>
+
+                    <TableCell className="px-4 py-3">
+                      <Badge variant="outline" className={cn("h-5 shrink-0 gap-1.5 px-1.5 text-[10px]", badgeClass)}>
+                        <span className={cn("inline-flex size-1.5 rounded-full", dotClass)} aria-hidden />
+                        {isPending ? "Waiting for approval" : state === "approved" ? "Approved" : "Rejected"}
+                      </Badge>
+                    </TableCell>
+
+                    <TableCell className="px-4 py-3 text-right">
                       <Button
                         type="button"
                         size="xs"
-                        variant="ghost"
-                        className="h-7 gap-1 text-muted-foreground hover:text-foreground"
-                        onClick={() => {
-                          resetHandoffDecision(projectId, run.run.id);
-                          selectAndInspect(run.run.id);
-                          toast.success("Handoff re-opened for review", {
-                            description: `${pubLabel} is back to waiting for approval.`,
-                          });
-                        }}
+                        variant={canWrite && isPending ? "default" : "outline"}
+                        className="h-7 gap-1 whitespace-nowrap"
+                        onClick={() => onSelect(entry.id)}
                       >
-                        <RotateCcw data-icon="inline-start" className="size-3" />
-                        Restore
+                        {canWrite && isPending ? "Review" : "Inspect"}
+                        <ArrowRight data-icon="inline-end" className="size-3" />
                       </Button>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         </section>
       )}
     </div>
@@ -420,67 +468,85 @@ function handoffColumnChipClass(role: HandoffColumnRole, active: boolean): strin
   }
 }
 
-/** Wide right sidebar for Handoffs: compact Step 9 Datasheet view (Passport, Readiness, Holdout, Column Blueprint, Limitations, Guardrails & Exports). */
-export function HandoffDetailAside({
+/** Review dialog for DSW Handoffs: Step 9 Datasheet view with approval actions in the footer. */
+export function HandoffDetailDialog({
+  open,
+  onOpenChange,
   projectId,
   summary,
   dataset,
+  stageRunsList,
   selectedId,
+  canWrite,
 }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   projectId: string;
   summary: WorkspaceSummary;
   dataset: ReturnType<typeof useWorkspaceDataset>;
+  stageRunsList?: readonly StageRun[];
   selectedId: string | null;
+  canWrite: boolean;
 }) {
-  const inStudio = Boolean(useStudioPanel());
-  const base = workspacesUrl(projectId);
-  const handed = summary.runs.filter((run) => run.handedOff);
-  const selectedRun = handed.find((r) => r.run.id === selectedId) ?? handed[0] ?? null;
+  const approvals = useHandoffApprovals(projectId);
+  const entries = useMemo(
+    () => buildDswHandoffEntries(projectId, summary, stageRunsList),
+    [projectId, summary, stageRunsList],
+  );
+  const selectedEntry = selectedId ? (entries.find((entry) => entry.id === selectedId) ?? null) : null;
+  const active = open && Boolean(selectedEntry);
 
   const [checksOpen, setChecksOpen] = useState(false);
   const [selectedColName, setSelectedColName] = useState<string | null>(null);
   const [showAllLimitations, setShowAllLimitations] = useState(false);
 
-  const runWorkspaceId = selectedRun?.run.id ?? summary.home.id;
-  const handoffQuery = useDswHandoffQuery(projectId, runWorkspaceId, Boolean(selectedRun));
-  const dictionaryQuery = useDswDictionaryQuery(projectId, runWorkspaceId, Boolean(selectedRun));
+  const runWorkspaceId = selectedEntry?.workspaceId ?? summary.home.id;
+  const explicitRunId = selectedEntry?.runId ?? null;
+  const targetVersionId = selectedEntry?.versionId ?? dataset.info?.versionId ?? null;
+  const targetDatasetId = selectedEntry?.datasetId ?? dataset.info?.datasetId ?? null;
+
+  const progressQuery = useDswProgressQuery(projectId, runWorkspaceId, active, explicitRunId);
+  const handoffQuery = useDswHandoffQuery(projectId, runWorkspaceId, active, explicitRunId);
+  const dictionaryQuery = useDswDictionaryQuery(projectId, runWorkspaceId, active, explicitRunId);
   const schemaQuery = useWorkspaceSchemaQuery(
     projectId,
     runWorkspaceId,
-    dataset.info?.versionId ?? null,
-    Boolean(selectedRun && dataset.info?.versionId),
+    targetVersionId,
+    Boolean(active && targetVersionId),
   );
   const workingRevision = useDswWorkingRevisionQuery({
     projectId,
     workspaceId: runWorkspaceId,
-    datasetId: dataset.info?.datasetId,
-    versionId: dataset.info?.versionId,
-    enabled: Boolean(selectedRun),
+    datasetId: targetDatasetId,
+    versionId: targetVersionId,
+    enabled: active,
+    explicitRunId,
   });
   const revisionNumber = workingRevision.revisionNumber;
-  const activeRunId = workingRevision.runId;
+  const activeRunId = workingRevision.runId ?? explicitRunId;
 
   const previewQuery = useApiQuery(
     [...dswRootKey(projectId, runWorkspaceId), "publish-preview", activeRunId ?? "default", revisionNumber ?? 0],
     async (signal) =>
       (await dswHandoff.getPublishPreview(projectId, runWorkspaceId, revisionNumber ?? 1, signal, activeRunId)).data,
     {
-      enabled: Boolean(selectedRun && revisionNumber !== null),
+      enabled: Boolean(active && revisionNumber !== null),
       silentErrorCodes: HANDOFF_SILENT_CODES,
       refetchOnWindowFocus: false,
     },
   );
 
-  const counts = useSealCounts(projectId, summary.home.id, summary.sealed ? summary.versionId : null);
-  const split = deriveHoldoutSplit(summary.rows, counts, summary.runs);
+  const counts = useSealCounts(projectId, runWorkspaceId, targetVersionId);
+  const split = deriveHoldoutSplit(selectedEntry?.rows ?? summary.rows, counts, summary.runs);
 
-  const handoffDoc = currentHandoffForVersion(handoffQuery.data, selectedRun?.progress?.clean_version);
-  const readiness = selectedRun?.progress?.readiness ?? handoffDoc?.readiness;
+  const liveProgress = progressQuery.data ?? selectedEntry?.legacyRun?.progress;
+  const handoffDoc = currentHandoffForVersion(handoffQuery.data, liveProgress?.clean_version);
+  const readiness = liveProgress?.readiness ?? handoffDoc?.readiness;
   const readinessView = useMemo(() => deriveReadinessView(readiness), [readiness]);
   const allConditions = useMemo(() => readinessView.levels.flatMap((lvl) => lvl.conditions), [readinessView.levels]);
   const metConditions = allConditions.filter((c) => c.holds).length;
 
-  const constraints = selectedRun?.progress?.constraints ?? handoffDoc?.constraints ?? [];
+  const constraints = liveProgress?.constraints ?? handoffDoc?.constraints ?? [];
   const { binding, informational } = useMemo(() => partitionConstraints(constraints), [constraints]);
   const outcomeName = handoffDoc?.outcome ?? constraints.find((c) => c.kind === "outcome")?.columns[0] ?? null;
 
@@ -576,19 +642,31 @@ export function HandoffDetailAside({
     return out;
   }, [handoffDoc?.verification?.limitations, previewQuery.data?.limitations]);
 
-  if (!selectedRun) {
-    return <WorkspaceContractAside projectId={projectId} summary={summary} dataset={dataset} />;
+  if (!selectedEntry) {
+    return null;
   }
 
-  const pubLabel = outputOf(summary, selectedRun.run.id) ?? "Published version";
-  const packageHref = `${runUrl(base, selectedRun, summary.home.id)}${selectedRun.legacy ? "&" : "?"}phase=handoff`;
-  const datasetName = dataset.info?.filename ?? dataset.info?.datasetName ?? summary.name;
+  const state = approvals[selectedEntry.id]?.state ?? "pending";
+  const StateIcon = state === "approved" ? CheckCircle2 : state === "rejected" ? XCircle : Clock;
+  const approvalBadgeClass =
+    state === "approved"
+      ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+      : state === "rejected"
+        ? "border-rose-700/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+        : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300";
+
+  const pubLabel = selectedEntry.pubLabel;
+  const packageHref = selectedEntry.packageHref;
+  const datasetName = selectedEntry.datasetName ?? dataset.info?.filename ?? dataset.info?.datasetName ?? summary.name;
   const cleanNum = handoffDoc?.clean_version?.number ?? null;
-  const verification = selectedRun.progress?.verification ?? handoffDoc?.verification;
+  const verification = liveProgress?.verification ?? handoffDoc?.verification;
   const verificationDetail =
-    verification?.label?.trim() || selectedRun.progress?.label?.trim() || "Verified clean dataset revision.";
-  const totalRows = handoffDoc?.clean_version?.rows ?? summary.rows ?? 0;
-  const totalCols = Math.max(1, blueprintColumns.length || handoffDoc?.clean_version?.columns || summary.columns || 1);
+    verification?.label?.trim() || liveProgress?.label?.trim() || "Verified clean dataset revision.";
+  const totalRows = handoffDoc?.clean_version?.rows ?? selectedEntry.rows ?? summary.rows ?? 0;
+  const totalCols = Math.max(
+    1,
+    blueprintColumns.length || handoffDoc?.clean_version?.columns || selectedEntry.columns || summary.columns || 1,
+  );
   const activeBlueprintCol =
     blueprintColumns.find((c) => c.name === selectedColName) ??
     blueprintColumns.find((c) => c.role === "target") ??
@@ -598,48 +676,51 @@ export function HandoffDetailAside({
   const candidateQuestions = handoffDoc?.candidate_questions ?? [];
 
   return (
-    <StudioAside>
-      <div
-        className={cn(
-          "flex min-h-0 w-full min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4",
-          inStudio ? "bg-sidebar xl:w-[34rem] 2xl:w-[38rem]" : "bg-card",
-        )}
-      >
-        {/* 1. Compact Passport Header (mirrors Step 9) */}
-        <header className="flex flex-col gap-2.5 border-t-[3px] border-t-foreground/85 border-b border-b-border/80 py-3">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-col gap-1">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+        {/* 1. Fixed Passport Header */}
+        <DialogHeader className="shrink-0 gap-2 border-b px-6 py-4 pr-12">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-col gap-1.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <h3 className="font-serif font-semibold text-sm text-foreground">
+                <DialogTitle className="font-serif font-semibold text-base text-foreground">
                   {datasetName}
                   {cleanNum !== null ? ` · Clean v${cleanNum}` : ""}
-                </h3>
+                </DialogTitle>
                 <Badge
                   variant="outline"
                   className="h-5 border-teal-700/30 bg-teal-500/10 px-1.5 text-[10.5px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
                 >
                   {pubLabel}
                 </Badge>
-                <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-foreground/85">
-                  <ShieldCheck className="size-3" aria-hidden />
-                  {readinessView.label}
-                  {allConditions.length > 0 && ` · ${metConditions}/${allConditions.length}`}
-                </span>
+                <Badge
+                  variant="outline"
+                  className={cn("h-5 gap-1 px-1.5 font-medium text-[10.5px]", approvalBadgeClass)}
+                >
+                  <StateIcon className="size-3" aria-hidden />
+                  {state === "pending" ? "Waiting for approval" : state === "approved" ? "Approved" : "Rejected"}
+                </Badge>
               </div>
-
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-                <span>
-                  {formatCount(totalRows)} × {formatCount(blueprintColumns.length || summary.columns)}
-                </span>
-                {outcomeName && (
-                  <>
-                    <span aria-hidden>·</span>
-                    <span>
-                      outcome <strong className="font-medium text-foreground">{outcomeName}</strong>
-                    </span>
-                  </>
-                )}
-              </div>
+              <DialogDescription asChild>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-foreground/85">
+                    <ShieldCheck className="size-3" aria-hidden />
+                    {readinessView.label}
+                    {allConditions.length > 0 && ` · ${metConditions}/${allConditions.length}`}
+                  </span>
+                  <span>
+                    {formatCount(totalRows)} × {formatCount(blueprintColumns.length || summary.columns)}
+                  </span>
+                  {outcomeName && (
+                    <>
+                      <span aria-hidden>·</span>
+                      <span>
+                        outcome <strong className="font-medium text-foreground">{outcomeName}</strong>
+                      </span>
+                    </>
+                  )}
+                </div>
+              </DialogDescription>
             </div>
 
             {revisionNumber !== null && (
@@ -667,328 +748,430 @@ export function HandoffDetailAside({
               </div>
             )}
           </div>
-        </header>
+        </DialogHeader>
 
-        {/* 2. Verified Clean Strip + Expandable Readiness Criteria */}
-        <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-background/80 p-3 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-              <span className="font-medium text-teal-800 dark:text-teal-300">
-                {verification?.clean === false ? "Needs attention" : "Verified clean"}
-              </span>
-              <span className="truncate text-muted-foreground">{verificationDetail}</span>
-            </div>
-            {allConditions.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setChecksOpen((prev) => !prev)}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-muted-foreground text-[11px] hover:text-foreground"
-              >
-                {checksOpen ? (
-                  <ChevronDown className="size-3.5" aria-hidden />
-                ) : (
-                  <ChevronRight className="size-3.5" aria-hidden />
-                )}
-                {metConditions}/{allConditions.length} readiness criteria
-              </button>
-            )}
-          </div>
-
-          {checksOpen && allConditions.length > 0 && (
-            <div className="grid grid-cols-1 gap-2 border-border/60 border-t pt-2.5 sm:grid-cols-3">
-              {readinessView.levels.map((lvl) => (
-                <div key={lvl.level} className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-card p-2.5">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="font-semibold text-[11.5px] text-foreground">{lvl.label}</span>
-                    <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                      {lvl.conditions.filter((c) => c.holds).length}/{lvl.conditions.length}
-                    </span>
-                  </div>
-                  <ul className="flex flex-col gap-1">
-                    {lvl.conditions.map((cond) => (
-                      <li key={cond.name} className="flex items-start gap-1 text-[11px] leading-snug">
-                        <span
-                          className={
-                            cond.holds ? "text-teal-700 dark:text-teal-400" : "text-amber-600 dark:text-amber-400"
-                          }
-                          aria-hidden
-                        >
-                          {cond.holds ? "✓" : "○"}
-                        </span>
-                        <span className={cond.holds ? "text-foreground/90" : "text-muted-foreground"}>
-                          {humanizeHandoffKey(cond.name, HANDOFF_CONDITION_LABELS)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* 3. Dataset Anatomy Card (Holdout Split + Leakage Guardrails + Column Blueprint) */}
-        <section
-          aria-label="Dataset anatomy and blueprint"
-          className="flex flex-col gap-3.5 rounded-xl border border-border/80 bg-card p-3.5"
-        >
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            {/* Holdout Split */}
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-foreground">Holdout split</span>
-                <span className="font-mono text-[11px] font-semibold text-foreground tabular-nums">
-                  {split ? `${split.explorePct}% / ${100 - split.explorePct}%` : summary.sealed ? "Sealed" : "Unsealed"}
+        {/* 2. Scrollable Datasheet Body */}
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+          {/* 2. Verified Clean Strip + Expandable Readiness Criteria */}
+          <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-background/80 p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <span className="font-medium text-teal-800 dark:text-teal-300">
+                  {verification?.clean === false ? "Needs attention" : "Verified clean"}
                 </span>
+                <span className="truncate text-muted-foreground">{verificationDetail}</span>
               </div>
-              <div className="flex h-2 w-full overflow-hidden rounded-full bg-secondary/80" aria-hidden>
-                {split ? (
-                  <>
-                    <div
-                      className="h-full bg-sky-600/80 dark:bg-sky-400/80"
-                      style={{ width: `${split.explorePct}%` }}
-                    />
-                    <div
-                      className="ds-stripes h-full bg-amber-500/75 dark:bg-amber-400/75"
-                      style={{ width: `${100 - split.explorePct}%` }}
-                    />
-                  </>
-                ) : (
-                  <div className="h-full w-full bg-sky-600/45" />
-                )}
-              </div>
-              <p className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                {split
-                  ? `${formatCount(split.exploration)} exploration · ${formatCount(split.confirmation)} sealed`
-                  : "Platform holdout split"}
-              </p>
-            </div>
-
-            {/* Leakage Guardrails */}
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-foreground">Leakage guardrails</span>
-                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {roleCounts.blocked > 0
-                    ? `${roleCounts.blocked} blocked · ${roleCounts.allowed} allowed`
-                    : `All ${roleCounts.allowed || totalCols} eligible`}
-                </span>
-              </div>
-              <div className="flex h-2 w-full overflow-hidden rounded-full bg-secondary/80" aria-hidden>
-                {roleCounts.allowed > 0 && (
-                  <div
-                    className="h-full bg-teal-700/75 dark:bg-teal-400/75"
-                    style={{ width: `${(roleCounts.allowed / totalCols) * 100}%` }}
-                  />
-                )}
-                {roleCounts.targets > 0 && (
-                  <div
-                    className="h-full bg-foreground/85"
-                    style={{ width: `${(roleCounts.targets / totalCols) * 100}%` }}
-                  />
-                )}
-                {roleCounts.blocked > 0 && (
-                  <div
-                    className="ds-stripes-forbidden h-full bg-rose-600/75 dark:bg-rose-400/75"
-                    style={{ width: `${(roleCounts.blocked / totalCols) * 100}%` }}
-                  />
-                )}
-              </div>
-              <p className="text-[10.5px] text-muted-foreground">
-                {forbiddenColumns.length > 0
-                  ? `Blocked: ${forbiddenColumns.join(", ")}`
-                  : "No post-outcome leakage columns blocked."}
-              </p>
-            </div>
-          </div>
-
-          {/* Interactive Column Blueprint */}
-          {blueprintColumns.length > 0 && (
-            <div className="flex flex-col gap-2 border-t border-border/60 pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-foreground">{blueprintColumns.length}-Column blueprint</span>
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] text-muted-foreground tabular-nums">
-                  {roleCounts.predictors > 0 && (
-                    <span className="inline-flex items-center gap-1">
-                      <span className="size-1.5 rounded-[2px] bg-teal-600/80 dark:bg-teal-400" aria-hidden />
-                      {roleCounts.predictors} predictors
-                    </span>
-                  )}
-                  {roleCounts.ids > 0 && (
-                    <span className="inline-flex items-center gap-1">
-                      <span className="size-1.5 rounded-[2px] bg-indigo-600/80 dark:bg-indigo-400" aria-hidden />
-                      {roleCounts.ids} IDs
-                    </span>
-                  )}
-                  {roleCounts.times > 0 && (
-                    <span className="inline-flex items-center gap-1">
-                      <span className="size-1.5 rounded-[2px] bg-sky-600/80 dark:bg-sky-400" aria-hidden />
-                      {roleCounts.times} time
-                    </span>
-                  )}
-                  {roleCounts.targets > 0 && (
-                    <span className="inline-flex items-center gap-1">
-                      <span className="size-1.5 rounded-[2px] bg-foreground" aria-hidden />
-                      {roleCounts.targets} target
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                {blueprintColumns.map((col) => {
-                  const active = activeBlueprintCol?.name === col.name;
-                  return (
-                    <button
-                      key={col.name}
-                      type="button"
-                      onMouseEnter={() => setSelectedColName(col.name)}
-                      onClick={() => setSelectedColName(col.name)}
-                      className={cn(
-                        "cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors",
-                        handoffColumnChipClass(col.role, active),
-                      )}
-                    >
-                      {col.name}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {activeBlueprintCol && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-1.5 text-xs">
-                  <code className="font-mono font-semibold text-foreground">{activeBlueprintCol.name}</code>
-                  <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
-                    {activeBlueprintCol.roleLabel}
-                  </Badge>
-                  <span className="text-muted-foreground">{activeBlueprintCol.note}</span>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* 4. Recorded Limitations (mirrors Step 9) */}
-        {combinedLimitations.length > 0 && (
-          <section
-            aria-label="Recorded limitations"
-            className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-foreground text-xs">
-                Recorded limitations ({combinedLimitations.length})
-              </span>
-              {combinedLimitations.length > 4 && (
+              {allConditions.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setShowAllLimitations((v) => !v)}
-                  className="cursor-pointer text-muted-foreground text-[11px] hover:text-foreground"
+                  onClick={() => setChecksOpen((prev) => !prev)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-muted-foreground text-[11px] hover:text-foreground"
                 >
-                  {showAllLimitations ? "Show less" : `Show all ${combinedLimitations.length}`}
+                  {checksOpen ? (
+                    <ChevronDown className="size-3.5" aria-hidden />
+                  ) : (
+                    <ChevronRight className="size-3.5" aria-hidden />
+                  )}
+                  {metConditions}/{allConditions.length} readiness criteria
                 </button>
               )}
             </div>
-            <ul className="divide-y divide-border/60 text-xs">
-              {visibleLimitations.map((lim) => (
-                <li key={lim.key} className="flex items-start justify-between gap-2.5 py-2 first:pt-0 last:pb-0">
-                  <div className="flex min-w-0 items-start gap-2">
-                    <span
-                      className="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-600 dark:bg-amber-400"
-                      aria-hidden
-                    />
-                    <span className="min-w-0 text-foreground/90 leading-relaxed">{lim.title}</span>
-                  </div>
-                  <Badge
-                    variant="outline"
-                    className="h-5 shrink-0 border-amber-600/30 bg-amber-500/8 px-1.5 text-[10px] text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
-                  >
-                    {lim.tag}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
 
-        {/* 5. Downstream Constraints / Guardrails */}
-        {[...binding, ...informational].length > 0 && (
-          <section
-            aria-label="Downstream guardrails"
-            className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5"
-          >
-            <span className="font-semibold text-foreground text-xs">
-              Downstream constraints ({binding.length + informational.length})
-            </span>
-            <ul className="divide-y divide-border/60 text-xs">
-              {[...binding, ...informational].slice(0, 6).map((c) => (
-                <li
-                  key={`${c.kind}:${c.columns.join(",")}:${c.rule}`}
-                  className="flex items-start justify-between gap-2 py-2 first:pt-0 last:pb-0"
-                >
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Lock className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-                      <span className="font-medium text-foreground">
-                        {humanizeHandoffKey(c.kind, HANDOFF_CONSTRAINT_LABELS)}
+            {checksOpen && allConditions.length > 0 && (
+              <div className="grid grid-cols-1 gap-2 border-border/60 border-t pt-2.5 sm:grid-cols-3">
+                {readinessView.levels.map((lvl) => (
+                  <div
+                    key={lvl.level}
+                    className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-card p-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-[11.5px] text-foreground">{lvl.label}</span>
+                      <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                        {lvl.conditions.filter((c) => c.holds).length}/{lvl.conditions.length}
                       </span>
-                      {c.columns.map((col) => (
-                        <code
-                          key={col}
-                          className="rounded bg-muted px-1 py-0.5 font-mono text-[10.5px] text-foreground"
-                        >
-                          {col}
-                        </code>
-                      ))}
                     </div>
-                    <p className="text-muted-foreground leading-snug">{c.rule}</p>
+                    <ul className="flex flex-col gap-1">
+                      {lvl.conditions.map((cond) => (
+                        <li key={cond.name} className="flex items-start gap-1 text-[11px] leading-snug">
+                          <span
+                            className={
+                              cond.holds ? "text-teal-700 dark:text-teal-400" : "text-amber-600 dark:text-amber-400"
+                            }
+                            aria-hidden
+                          >
+                            {cond.holds ? "✓" : "○"}
+                          </span>
+                          <span className={cond.holds ? "text-foreground/90" : "text-muted-foreground"}>
+                            {humanizeHandoffKey(cond.name, HANDOFF_CONDITION_LABELS)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                  <Badge
-                    variant="outline"
-                    className={cn(
-                      "h-5 shrink-0 px-1.5 text-[10px]",
-                      c.binding
-                        ? "border-rose-600/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
-                        : "border-border bg-secondary/75 text-muted-foreground",
-                    )}
-                  >
-                    {c.binding ? "Binding" : "Note"}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+                ))}
+              </div>
+            )}
+          </div>
 
-        {/* 6. Candidate Research Questions (if present) */}
-        {candidateQuestions.length > 0 && (
+          {/* 3. Dataset Anatomy Card (Holdout Split + Leakage Guardrails + Column Blueprint) */}
           <section
-            aria-label="Candidate research questions"
-            className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5"
+            aria-label="Dataset anatomy and blueprint"
+            className="flex flex-col gap-3.5 rounded-xl border border-border/80 bg-card p-3.5"
           >
-            <span className="font-semibold text-foreground text-xs">
-              Candidate questions ({candidateQuestions.length})
-            </span>
-            <ul className="flex flex-col gap-1.5 text-xs">
-              {candidateQuestions.slice(0, 4).map((q, idx) => (
-                <li key={`${q.question}:${idx}`} className="rounded-lg bg-muted/35 px-2.5 py-2 text-foreground/90">
-                  {q.question}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              {/* Holdout Split */}
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-foreground">Holdout split</span>
+                  <span className="font-mono text-[11px] font-semibold text-foreground tabular-nums">
+                    {split
+                      ? `${split.explorePct}% / ${100 - split.explorePct}%`
+                      : summary.sealed
+                        ? "Sealed"
+                        : "Unsealed"}
+                  </span>
+                </div>
+                <div className="flex h-2 w-full overflow-hidden rounded-full bg-secondary/80" aria-hidden>
+                  {split ? (
+                    <>
+                      <div
+                        className="h-full bg-sky-600/80 dark:bg-sky-400/80"
+                        style={{ width: `${split.explorePct}%` }}
+                      />
+                      <div
+                        className="ds-stripes h-full bg-amber-500/75 dark:bg-amber-400/75"
+                        style={{ width: `${100 - split.explorePct}%` }}
+                      />
+                    </>
+                  ) : (
+                    <div className="h-full w-full bg-sky-600/45" />
+                  )}
+                </div>
+                <p className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                  {split
+                    ? `${formatCount(split.exploration)} exploration · ${formatCount(split.confirmation)} sealed`
+                    : "Platform holdout split"}
+                </p>
+              </div>
 
-        {/* 7. Secondary Step 9 Datasheet Link */}
-        <div className="mt-auto pt-1">
-          <Button asChild size="xs" variant="ghost" className="w-full justify-between text-muted-foreground">
-            <Link href={packageHref}>
+              {/* Leakage Guardrails */}
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-foreground">Leakage guardrails</span>
+                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {roleCounts.blocked > 0
+                      ? `${roleCounts.blocked} blocked · ${roleCounts.allowed} allowed`
+                      : `All ${roleCounts.allowed || totalCols} eligible`}
+                  </span>
+                </div>
+                <div className="flex h-2 w-full overflow-hidden rounded-full bg-secondary/80" aria-hidden>
+                  {roleCounts.allowed > 0 && (
+                    <div
+                      className="h-full bg-teal-700/75 dark:bg-teal-400/75"
+                      style={{ width: `${(roleCounts.allowed / totalCols) * 100}%` }}
+                    />
+                  )}
+                  {roleCounts.targets > 0 && (
+                    <div
+                      className="h-full bg-foreground/85"
+                      style={{ width: `${(roleCounts.targets / totalCols) * 100}%` }}
+                    />
+                  )}
+                  {roleCounts.blocked > 0 && (
+                    <div
+                      className="ds-stripes-forbidden h-full bg-rose-600/75 dark:bg-rose-400/75"
+                      style={{ width: `${(roleCounts.blocked / totalCols) * 100}%` }}
+                    />
+                  )}
+                </div>
+                <p className="text-[10.5px] text-muted-foreground">
+                  {forbiddenColumns.length > 0
+                    ? `Blocked: ${forbiddenColumns.join(", ")}`
+                    : "No post-outcome leakage columns blocked."}
+                </p>
+              </div>
+            </div>
+
+            {/* Interactive Column Blueprint */}
+            {blueprintColumns.length > 0 && (
+              <div className="flex flex-col gap-2 border-t border-border/60 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-foreground">{blueprintColumns.length}-Column blueprint</span>
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] text-muted-foreground tabular-nums">
+                    {roleCounts.predictors > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-[2px] bg-teal-600/80 dark:bg-teal-400" aria-hidden />
+                        {roleCounts.predictors} predictors
+                      </span>
+                    )}
+                    {roleCounts.ids > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-[2px] bg-indigo-600/80 dark:bg-indigo-400" aria-hidden />
+                        {roleCounts.ids} IDs
+                      </span>
+                    )}
+                    {roleCounts.times > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-[2px] bg-sky-600/80 dark:bg-sky-400" aria-hidden />
+                        {roleCounts.times} time
+                      </span>
+                    )}
+                    {roleCounts.targets > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-[2px] bg-foreground" aria-hidden />
+                        {roleCounts.targets} target
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {blueprintColumns.map((col) => {
+                    const active = activeBlueprintCol?.name === col.name;
+                    return (
+                      <button
+                        key={col.name}
+                        type="button"
+                        onMouseEnter={() => setSelectedColName(col.name)}
+                        onClick={() => setSelectedColName(col.name)}
+                        className={cn(
+                          "cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors",
+                          handoffColumnChipClass(col.role, active),
+                        )}
+                      >
+                        {col.name}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeBlueprintCol && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-1.5 text-xs">
+                    <code className="font-mono font-semibold text-foreground">{activeBlueprintCol.name}</code>
+                    <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
+                      {activeBlueprintCol.roleLabel}
+                    </Badge>
+                    <span className="text-muted-foreground">{activeBlueprintCol.note}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* 4. Recorded Limitations (mirrors Step 9) */}
+          {combinedLimitations.length > 0 && (
+            <section
+              aria-label="Recorded limitations"
+              className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-foreground text-xs">
+                  Recorded limitations ({combinedLimitations.length})
+                </span>
+                {combinedLimitations.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllLimitations((v) => !v)}
+                    className="cursor-pointer text-muted-foreground text-[11px] hover:text-foreground"
+                  >
+                    {showAllLimitations ? "Show less" : `Show all ${combinedLimitations.length}`}
+                  </button>
+                )}
+              </div>
+              <ul className="divide-y divide-border/60 text-xs">
+                {visibleLimitations.map((lim) => (
+                  <li key={lim.key} className="flex items-start justify-between gap-2.5 py-2 first:pt-0 last:pb-0">
+                    <div className="flex min-w-0 items-start gap-2">
+                      <span
+                        className="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-600 dark:bg-amber-400"
+                        aria-hidden
+                      />
+                      <span className="min-w-0 text-foreground/90 leading-relaxed">{lim.title}</span>
+                    </div>
+                    <Badge
+                      variant="outline"
+                      className="h-5 shrink-0 border-amber-600/30 bg-amber-500/8 px-1.5 text-[10px] text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
+                    >
+                      {lim.tag}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* 5. Downstream Constraints / Guardrails */}
+          {[...binding, ...informational].length > 0 && (
+            <section
+              aria-label="Downstream guardrails"
+              className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5"
+            >
+              <span className="font-semibold text-foreground text-xs">
+                Downstream constraints ({binding.length + informational.length})
+              </span>
+              <ul className="divide-y divide-border/60 text-xs">
+                {[...binding, ...informational].slice(0, 6).map((c) => (
+                  <li
+                    key={`${c.kind}:${c.columns.join(",")}:${c.rule}`}
+                    className="flex items-start justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Lock className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                        <span className="font-medium text-foreground">
+                          {humanizeHandoffKey(c.kind, HANDOFF_CONSTRAINT_LABELS)}
+                        </span>
+                        {c.columns.map((col) => (
+                          <code
+                            key={col}
+                            className="rounded bg-muted px-1 py-0.5 font-mono text-[10.5px] text-foreground"
+                          >
+                            {col}
+                          </code>
+                        ))}
+                      </div>
+                      <p className="text-muted-foreground leading-snug">{c.rule}</p>
+                    </div>
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "h-5 shrink-0 px-1.5 text-[10px]",
+                        c.binding
+                          ? "border-rose-600/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+                          : "border-border bg-secondary/75 text-muted-foreground",
+                      )}
+                    >
+                      {c.binding ? "Binding" : "Note"}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* 6. Candidate Research Questions (if present) */}
+          {candidateQuestions.length > 0 && (
+            <section
+              aria-label="Candidate research questions"
+              className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5"
+            >
+              <span className="font-semibold text-foreground text-xs">
+                Candidate questions ({candidateQuestions.length})
+              </span>
+              <ul className="flex flex-col gap-1.5 text-xs">
+                {candidateQuestions.slice(0, 4).map((q, idx) => (
+                  <li key={`${q.question}:${idx}`} className="rounded-lg bg-muted/35 px-2.5 py-2 text-foreground/90">
+                    {q.question}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+
+        {/* 3. Sticky Footer with Step 9 link & Approval Actions */}
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t bg-muted/40 px-6 py-3.5">
+          <Button asChild size="sm" variant="ghost" className="gap-1.5 text-muted-foreground hover:text-foreground">
+            <Link href={packageHref} onClick={() => onOpenChange(false)}>
               <span>Open full Step 9 datasheet</span>
-              <ExternalLink data-icon="inline-end" className="size-3" />
+              <ExternalLink data-icon="inline-end" className="size-3.5" />
             </Link>
           </Button>
-        </div>
-      </div>
-    </StudioAside>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
+              Close
+            </Button>
+            {canWrite && state === "pending" && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5 border-rose-500/35 text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+                  onClick={() => {
+                    decideHandoff(projectId, selectedEntry.id, "rejected");
+                    toast.success("Handoff rejected", {
+                      description: `${pubLabel} stays in this workspace. You can restore it anytime.`,
+                    });
+                    onOpenChange(false);
+                  }}
+                >
+                  <XCircle data-icon="inline-start" className="size-3.5" />
+                  Reject
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => {
+                    decideHandoff(projectId, selectedEntry.id, "approved");
+                    toast.success("Handoff approved", {
+                      description: `${pubLabel} is cleared for Hypothesis & Design.`,
+                    });
+                    onOpenChange(false);
+                  }}
+                >
+                  <CheckCircle2 data-icon="inline-start" className="size-3.5" />
+                  Approve handoff
+                </Button>
+              </>
+            )}
+            {canWrite && state === "rejected" && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="gap-1.5"
+                  onClick={() => {
+                    resetHandoffDecision(projectId, selectedEntry.id);
+                    toast.success("Handoff restored to pending review", {
+                      description: `${pubLabel} is ready for approval again.`,
+                    });
+                  }}
+                >
+                  <RotateCcw data-icon="inline-start" className="size-3.5" />
+                  Restore
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => {
+                    decideHandoff(projectId, selectedEntry.id, "approved");
+                    toast.success("Handoff approved", {
+                      description: `${pubLabel} is cleared for Hypothesis & Design.`,
+                    });
+                    onOpenChange(false);
+                  }}
+                >
+                  <CheckCircle2 data-icon="inline-start" className="size-3.5" />
+                  Approve handoff
+                </Button>
+              </>
+            )}
+            {canWrite && state === "approved" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="gap-1.5"
+                onClick={() => {
+                  resetHandoffDecision(projectId, selectedEntry.id);
+                  toast.success("Handoff re-opened for review", {
+                    description: `${pubLabel} is back to waiting for approval.`,
+                  });
+                }}
+              >
+                <RotateCcw data-icon="inline-start" className="size-3.5" />
+                Re-open for review
+              </Button>
+            )}
+          </div>
+        </footer>
+      </DialogContent>
+    </Dialog>
   );
 }
 

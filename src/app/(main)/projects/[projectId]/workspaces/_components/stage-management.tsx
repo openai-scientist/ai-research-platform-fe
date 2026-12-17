@@ -28,14 +28,14 @@ import {
   WORKSPACE_KIND_INFO,
   type WorkspaceKind,
 } from "@/lib/api/services/fetch-workspaces";
-import { stageRuns } from "@/lib/api/services/stage-runs";
+import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 
-import { HandoffDetailAside, HandoffsView, SettingsView } from "./data-studio/handoffs-settings-views";
+import { HandoffDetailDialog, HandoffsView, SettingsView } from "./data-studio/handoffs-settings-views";
 import { useDataWorkspaces } from "./data-studio/use-data-workspaces";
 import { useWorkspaceDataset } from "./data-studio/use-workspace-dataset";
 import { type VersionAsideTab, VersionDetailAside, VersionsView } from "./data-studio/versions-view";
 import type { WorkspaceSummary } from "./data-studio/workspace-model";
-import { HswHandoffDetailAside, HswHandoffsView, HswSettingsView } from "./question-studio/hsw-workspace-views";
+import { HswHandoffDetailDialog, HswHandoffsView, HswSettingsView } from "./question-studio/hsw-workspace-views";
 
 type ManagementTab = "versions" | "handoffs" | "settings";
 
@@ -58,11 +58,13 @@ function ManagementSkeleton() {
 function DataOwner({
   projectId,
   summary,
+  stageRunsList,
   tab,
   canWrite,
 }: {
   projectId: string;
   summary: WorkspaceSummary;
+  stageRunsList?: readonly StageRun[];
   tab: ManagementTab;
   canWrite: boolean;
 }) {
@@ -102,24 +104,40 @@ function DataOwner({
     );
   }
   return (
-    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_29rem] 2xl:grid-cols-[minmax(0,1fr)_33rem]">
-      <HandoffsView {...shared} canWrite={canWrite} approveId={null} selectedId={selected} onSelect={setSelected} />
-      <div className="min-w-0 overflow-hidden rounded-xl border border-border/80 bg-card">
-        <HandoffDetailAside {...shared} selectedId={selected} />
-      </div>
-    </div>
+    <>
+      <HandoffsView
+        {...shared}
+        stageRunsList={stageRunsList}
+        canWrite={canWrite}
+        approveId={null}
+        selectedId={selected}
+        onSelect={setSelected}
+      />
+      <HandoffDetailDialog
+        {...shared}
+        stageRunsList={stageRunsList}
+        open={selected !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelected(null);
+        }}
+        selectedId={selected}
+        canWrite={canWrite}
+      />
+    </>
   );
 }
 
 function DataManagement({
   projectId,
   workspace,
+  stageRunsList,
   tab,
   canWrite,
   runId,
 }: {
   projectId: string;
   workspace: ProjectWorkspace;
+  stageRunsList?: readonly StageRun[];
   tab: ManagementTab;
   canWrite: boolean;
   runId: string | null;
@@ -135,6 +153,7 @@ function DataManagement({
       key={`${workspace.id}:${runId ?? "default"}:${tab}`}
       projectId={projectId}
       summary={summary}
+      stageRunsList={stageRunsList}
       tab={tab}
       canWrite={canWrite}
     />
@@ -144,12 +163,14 @@ function DataManagement({
 function QuestionOwner({
   projectId,
   workspace,
+  stageRunsList,
   tab,
   canWrite,
   runId,
 }: {
   projectId: string;
   workspace: ProjectWorkspace;
+  stageRunsList?: readonly StageRun[];
   tab: ManagementTab;
   canWrite: boolean;
   runId: string | null;
@@ -184,11 +205,12 @@ function QuestionOwner({
     (runId ? records.find((run) => run.id === runId) : null) ?? records.find((run) => run.status === "running") ?? null;
   const phaseList = phases.data?.phases ?? [];
   return (
-    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_29rem] 2xl:grid-cols-[minmax(0,1fr)_33rem]">
+    <>
       <HswHandoffsView
         projectId={projectId}
         workspace={workspace}
         runs={records}
+        stageRunsList={stageRunsList}
         handoff={handoff.data}
         progress={progress.data}
         openRun={openRun}
@@ -197,23 +219,26 @@ function QuestionOwner({
         onSelect={setSelected}
         onOpenHandoffStep={() => toast.info("Open a run from the Runs tab to continue its handoff.")}
       />
-      <div className="min-w-0 overflow-hidden rounded-xl border border-border/80 bg-card">
-        <HswHandoffDetailAside
-          projectId={projectId}
-          workspace={workspace}
-          runs={records}
-          progress={progress.data}
-          phases={phases.data}
-          canvas={canvas.data}
-          evidence={evidence.data}
-          handoff={handoff.data}
-          doneCount={phaseList.filter((phase) => phase.state === "done").length}
-          stepCount={phaseList.length}
-          selectedId={selected}
-          onSelectPhase={() => toast.info("Open a run from the Runs tab to continue its handoff.")}
-        />
-      </div>
-    </div>
+      <HswHandoffDetailDialog
+        open={selected !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelected(null);
+        }}
+        projectId={projectId}
+        workspace={workspace}
+        runs={records}
+        stageRunsList={stageRunsList}
+        progress={progress.data}
+        phases={phases.data}
+        canvas={canvas.data}
+        evidence={evidence.data}
+        handoff={handoff.data}
+        doneCount={phaseList.filter((phase) => phase.state === "done").length}
+        stepCount={phaseList.length}
+        selectedId={selected}
+        canWrite={canWrite}
+      />
+    </>
   );
 }
 
@@ -265,10 +290,9 @@ export function StageManagement({
   }
 
   const stageInfo = WORKSPACE_KIND_INFO[kind];
-  const activeRuns = (history.data?.data ?? []).filter(
-    (run) => run.workspace_id === owner.id && run.status === "running",
-  );
-  const needsRunChoice = (kind === "data" || kind === "question") && activeRuns.length > 1;
+  const stageRunsList = (history.data?.data ?? []).filter((run) => run.workspace.kind === kind);
+  const activeRuns = stageRunsList.filter((run) => run.workspace_id === owner.id && run.status === "running");
+  const needsRunChoice = tab === "versions" && kind === "data" && activeRuns.length > 1;
   const validSelectedRunId = selectedRunId && activeRuns.some((run) => run.id === selectedRunId) ? selectedRunId : null;
   const effectiveRunId = needsRunChoice ? validSelectedRunId : (activeRuns[0]?.id ?? null);
 
@@ -308,6 +332,7 @@ export function StageManagement({
           <DataManagement
             projectId={project.id}
             workspace={owner}
+            stageRunsList={stageRunsList}
             tab={tab}
             canWrite={canWrite}
             runId={effectiveRunId}
@@ -319,6 +344,7 @@ export function StageManagement({
             key={`${owner.id}:${effectiveRunId ?? "default"}:${tab}`}
             projectId={project.id}
             workspace={owner}
+            stageRunsList={stageRunsList}
             tab={tab}
             canWrite={canWrite}
             runId={effectiveRunId}
