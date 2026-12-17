@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { isActionableDiagnoseFinding } from "@/lib/api/services/dsw";
 
 import { CoveragePanel } from "../../workflow/phase-4-diagnose/coverage-panel";
+import { DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
 import {
   computeCategoricalStats,
   computeDateStats,
@@ -319,9 +320,17 @@ export function SurveyScene({
 
   const activeColProfile = selectedCol ? (colProfiles.find((c) => c.name === selectedCol) ?? null) : null;
   const maxBar = Math.max(1, colCount ?? 1, ...checkBars.map((b) => b.count));
+  const showSurveyBlueprint = Boolean(liveAgent?.working && !survey && allFindings.length === 0 && !coverage);
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
+      {showSurveyBlueprint && (
+        <DswPhaseBlueprint phase="survey" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+      )}
+      {!showSurveyBlueprint && liveAgent?.working && (
+        <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+      )}
+
       {/* 1. 4-tile KPI Band (real numbers only, never fabricating 0 when survey is null) */}
       <SceneKpiBand
         items={[
@@ -355,6 +364,7 @@ export function SurveyScene({
           </Button>
         }
       >
+        {liveAgent?.working && <DswLiveScanBeam actor={liveAgent.actor} reducedMotion={controller.reducedMotion} />}
         <div className="grid grid-cols-1 gap-6 @2xl:grid-cols-2">
           {/* Left: Data types + Verdict */}
           <div className="flex min-w-0 flex-col gap-4">

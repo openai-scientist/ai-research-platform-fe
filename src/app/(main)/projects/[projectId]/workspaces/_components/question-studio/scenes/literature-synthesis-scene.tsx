@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { HswStudioEvidenceCard, HswStudioGap, HswStudioSource, HswStudioSummary } from "@/lib/api/services/hsw";
 
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
+import { type HswLiveFeedData, LiveResultTicker, LiveScanBeam, LiveWorkingCanvas } from "../hsw-live-effects";
 import {
   formatMaybeInt,
   formatScreeningCriterion,
@@ -65,11 +66,15 @@ function formatDoiHref(doi: string | null | undefined): string | null {
 export function LiteratureScene({
   summary,
   liveAgent,
+  liveFeed = null,
+  reducedMotion = false,
   running,
   onStart,
 }: {
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
+  liveFeed?: HswLiveFeedData | null;
+  reducedMotion?: boolean;
   running: boolean;
   onStart?: () => void;
 }) {
@@ -129,9 +134,54 @@ export function LiteratureScene({
 
   const hasBar = includedCount !== null && excludedCount !== null && includedCount + excludedCount > 0;
   const includedPct = hasBar ? Math.round((includedCount / (includedCount + excludedCount)) * 100) : 0;
+  const showLitBlueprint = Boolean(liveAgent?.working && sources.length === 0);
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
+      {showLitBlueprint && liveAgent && (
+        <LiveWorkingCanvas
+          title="Searching & screening literature"
+          scene="literature_scanner"
+          choreography={liveAgent}
+          liveFeed={liveFeed}
+          reducedMotion={reducedMotion}
+          slots={[
+            {
+              id: "search",
+              label: "Literature search",
+              hint: "Querying academic indexes for relevant studies",
+              stages: ["search", "identify"],
+              value: identified !== null ? `${formatMaybeInt(identified)} identified` : null,
+            },
+            {
+              id: "screen",
+              label: "Eligibility screening",
+              hint: "Applying inclusion and exclusion criteria",
+              stages: ["screen", "assess"],
+              value: screened !== null ? `${formatMaybeInt(screened)} screened` : null,
+            },
+            {
+              id: "verify",
+              label: "Quote verification",
+              hint: "Checking verbatim excerpts and DOIs from full text",
+              stages: ["extract", "verify", "quote"],
+              value: verifiedLit.length > 0 ? `${verifiedLit.length} verified` : null,
+            },
+            {
+              id: "log",
+              label: "PRISMA exclusion log",
+              hint: "Recording transparent reasons for every excluded study",
+              stages: ["exclude", "log"],
+              value: excludedCount !== null ? `${formatMaybeInt(excludedCount)} excluded` : null,
+            },
+          ]}
+        />
+      )}
+
+      {!showLitBlueprint && liveAgent?.working && (
+        <LiveResultTicker choreography={liveAgent} liveFeed={liveFeed} reducedMotion={reducedMotion} />
+      )}
+
       {staleSet.size > 0 && (
         <HswNotice>
           {staleSet.size} outdated literature {staleSet.size === 1 ? "card is" : "cards are"} separated from current
@@ -181,6 +231,7 @@ export function LiteratureScene({
           ) : undefined
         }
       >
+        {liveAgent?.working && <LiveScanBeam actor={liveAgent.actor} reducedMotion={reducedMotion} />}
         <div className="flex flex-col gap-2.5">
           {hasBar && (
             <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
@@ -495,10 +546,14 @@ export function LiteratureScene({
 export function SynthesisScene({
   summary,
   liveAgent,
+  liveFeed = null,
+  reducedMotion = false,
   onOpenHypotheses,
 }: {
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
+  liveFeed?: HswLiveFeedData | null;
+  reducedMotion?: boolean;
   onOpenHypotheses: () => void;
 }) {
   const [selectedCard, setSelectedCard] = useState<HswStudioEvidenceCard | null>(null);
@@ -559,8 +614,53 @@ export function SynthesisScene({
     return Array.from(counts.entries());
   }, [dataEntries]);
 
+  const showSynthBlueprint = Boolean(liveAgent?.working && synthesisRows.length === 0 && gaps.length === 0);
+
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
+      {showSynthBlueprint && liveAgent && (
+        <LiveWorkingCanvas
+          title="Synthesizing evidence & research gaps"
+          scene="synthesis_matrix"
+          choreography={liveAgent}
+          liveFeed={liveFeed}
+          reducedMotion={reducedMotion}
+          slots={[
+            {
+              id: "sources",
+              label: "Verified literature cards",
+              hint: "Cross-referencing included papers and extracted findings",
+              stages: ["sources", "cards"],
+              value: verifiedLit.length > 0 ? `${verifiedLit.length} cards` : null,
+            },
+            {
+              id: "gaps",
+              label: "Research gap analysis",
+              hint: "Identifying open empirical and methodological gaps",
+              stages: ["gaps", "gap"],
+              value: gaps.length > 0 ? `${gaps.length} gaps` : null,
+            },
+            {
+              id: "links",
+              label: "Hypothesis linkage matrix",
+              hint: "Mapping literature context onto each candidate hypothesis",
+              stages: ["links", "synthesis", "matrix"],
+            },
+            {
+              id: "data",
+              label: "Data evidence separation",
+              hint: "Keeping empirical data entries distinct from literature citations",
+              stages: ["data"],
+              value: dataEntries.length > 0 ? `${dataEntries.length} entries` : null,
+            },
+          ]}
+        />
+      )}
+
+      {!showSynthBlueprint && liveAgent?.working && (
+        <LiveResultTicker choreography={liveAgent} liveFeed={liveFeed} reducedMotion={reducedMotion} />
+      )}
+
       {staleIds.length > 0 && (
         <HswNotice>
           {staleIds.length} stale literature {staleIds.length === 1 ? "card is" : "cards are"} excluded from active
@@ -582,6 +682,7 @@ export function SynthesisScene({
           </Button>
         }
       >
+        {liveAgent?.working && <LiveScanBeam actor={liveAgent.actor} reducedMotion={reducedMotion} />}
         {synthesisRows.length === 0 ? (
           <div className="px-4 py-8 text-center text-muted-foreground text-xs">
             No hypothesis evidence links recorded yet.

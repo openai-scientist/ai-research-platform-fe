@@ -21,6 +21,13 @@ import {
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
 import { stripInternalIdsFromCopy } from "../../data-studio/timeline-reducer";
 import { IntakeDialog, ProposeQuestionDialog } from "../hsw-dialogs";
+import {
+  ConfirmedDecisionsStrip,
+  type HswLiveFeedData,
+  LiveResultTicker,
+  LiveScanBeam,
+  LiveWorkingCanvas,
+} from "../hsw-live-effects";
 import { PinDataCardDialog } from "../pin-data-card-dialog";
 import {
   capitalizeSentence,
@@ -83,6 +90,8 @@ export function ContextScene({
   canWrite,
   summary,
   liveAgent,
+  liveFeed = null,
+  reducedMotion = false,
   onInspectDataCard,
   onPinnedDataCard,
 }: {
@@ -91,6 +100,8 @@ export function ContextScene({
   canWrite: boolean;
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
+  liveFeed?: HswLiveFeedData | null;
+  reducedMotion?: boolean;
   onInspectDataCard: () => void;
   onPinnedDataCard?: (sourceName: string) => void;
 }) {
@@ -128,9 +139,54 @@ export function ContextScene({
   const domainLabel = formatDomainLabel(ctx?.domain);
   const constraints = data?.constraints ?? [];
   const isPinned = (data?.pin_status ?? "").toLowerCase() === "pinned" || Boolean(data?.version);
+  const showContextBlueprint = Boolean(liveAgent?.working && !objective && !purpose?.if_a && !purpose?.if_b);
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
+      {showContextBlueprint && liveAgent && (
+        <LiveWorkingCanvas
+          title="Framing study context & governance"
+          scene="auto"
+          choreography={liveAgent}
+          liveFeed={liveFeed}
+          reducedMotion={reducedMotion}
+          slots={[
+            {
+              id: "objective",
+              label: "Study objective",
+              hint: "Clarifying research focus and decision context",
+              stages: ["intake", "context", "objective"],
+              value: objective || null,
+            },
+            {
+              id: "data_card",
+              label: "Pinned Data Card",
+              hint: "Inheriting holdout seal, column roles & constraints",
+              stages: ["data", "pin", "read_input"],
+              value: isPinned ? (data?.version ?? "Pinned") : null,
+            },
+            {
+              id: "decision",
+              label: "Decision criteria (A / B)",
+              hint: "Mapping how findings inform action vs. uncertainty",
+              stages: ["purpose", "decision"],
+              value: purpose?.if_a ? "Recorded" : null,
+            },
+            {
+              id: "ethics",
+              label: "Governance & ethics",
+              hint: "Reviewing ethical safeguards and claim ceiling",
+              stages: ["ethics", "governance"],
+              value: ethicsItems.length > 0 ? `${ethicsReviewed}/${ethicsItems.length} checked` : null,
+            },
+          ]}
+        />
+      )}
+
+      {!showContextBlueprint && liveAgent?.working && (
+        <LiveResultTicker choreography={liveAgent} liveFeed={liveFeed} reducedMotion={reducedMotion} />
+      )}
+
       {/* 1. Study Objective Quote Block */}
       <div
         className={cn(
@@ -144,6 +200,9 @@ export function ContextScene({
             {objective || "No study objective recorded yet."}
           </p>
           {scope && <p className="mt-1 text-muted-foreground text-xs leading-relaxed">{scope}</p>}
+          {liveAgent?.working && liveFeed && (
+            <ConfirmedDecisionsStrip facts={liveFeed.confirmedFacts} reducedMotion={reducedMotion} />
+          )}
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -420,6 +479,8 @@ export function QuestionScene({
   canWrite,
   summary,
   liveAgent,
+  liveFeed = null,
+  reducedMotion = false,
   onOpenHypotheses,
 }: {
   projectId: string;
@@ -427,6 +488,8 @@ export function QuestionScene({
   canWrite: boolean;
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
+  liveFeed?: HswLiveFeedData | null;
+  reducedMotion?: boolean;
   onOpenHypotheses: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -495,8 +558,51 @@ export function QuestionScene({
     }
   };
 
+  const showQuestionBlueprint = Boolean(liveAgent?.working && questions.length === 0);
+
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
+      {showQuestionBlueprint && liveAgent && (
+        <LiveWorkingCanvas
+          title="Drafting candidate research questions"
+          scene="question_forge"
+          choreography={liveAgent}
+          liveFeed={liveFeed}
+          reducedMotion={reducedMotion}
+          slots={[
+            {
+              id: "signals",
+              label: "Data signals & roles",
+              hint: "Extracting candidate predictors, outcome & adjustments",
+              stages: ["signals", "variables"],
+              value: flowSignals.length > 0 ? `${flowSignals.length} signals` : null,
+            },
+            {
+              id: "candidates",
+              label: "Candidate questions",
+              hint: "Proposing distinct research directions aligned to claim ceiling",
+              stages: ["propose", "question", "directions"],
+            },
+            {
+              id: "scope",
+              label: "Population & completion criteria",
+              hint: "Binding observation unit, eligibility & threats to validity",
+              stages: ["scope", "criteria"],
+            },
+            {
+              id: "primary",
+              label: "Primary selection",
+              hint: "Ranking candidates for researcher approval",
+              stages: ["choose", "select"],
+            },
+          ]}
+        />
+      )}
+
+      {!showQuestionBlueprint && liveAgent?.working && (
+        <LiveResultTicker choreography={liveAgent} liveFeed={liveFeed} reducedMotion={reducedMotion} />
+      )}
+
       {/* 1. Visual Research Flow: Signals -> Primary Question -> Linked Hypotheses */}
       <HswSection
         ariaLabel="Research flow"
@@ -518,6 +624,7 @@ export function QuestionScene({
           ) : undefined
         }
       >
+        {liveAgent?.working && <LiveScanBeam actor={liveAgent.actor} reducedMotion={reducedMotion} />}
         {focusQuestion ? (
           <div className="grid grid-cols-1 items-center gap-3 rounded-xl bg-muted/25 p-3.5 @2xl:grid-cols-[minmax(0,1fr)_2.5rem_minmax(0,1.9fr)_2.5rem_minmax(0,1.4fr)] @2xl:gap-0">
             {/* Left: Signal / variable nodes */}

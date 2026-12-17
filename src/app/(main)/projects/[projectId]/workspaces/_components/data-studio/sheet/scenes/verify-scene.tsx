@@ -25,6 +25,7 @@ import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { CritiquePanel } from "../../workflow/phase-4-diagnose/critique-panel";
 import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
 import { splitLabel, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
+import { DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { SceneDetailDialog, SceneNotice, SceneSectionBox } from "./scene-shared";
@@ -544,9 +545,17 @@ export function VerifyScene({
   const phaseBlockers = blockers?.phases ?? [];
   const critiqueStale = Boolean(critique?.state?.toLowerCase().includes("stale"));
   const cleaningChecks = review?.verification.available ? review.verification.checks : [];
+  const showVerifyBlueprint = (Boolean(liveAgent?.working) || verifyRunning) && !readiness?.assessed;
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4 text-foreground">
+      {showVerifyBlueprint && (
+        <DswPhaseBlueprint phase="verify" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+      )}
+      {!showVerifyBlueprint && liveAgent?.working && (
+        <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+      )}
+
       <SceneSectionBox
         title={
           <span className="flex flex-wrap items-center gap-2">
@@ -584,6 +593,9 @@ export function VerifyScene({
           ) : undefined
         }
       >
+        {(Boolean(liveAgent?.working) || verifyRunning) && (
+          <DswLiveScanBeam actor={liveAgent?.actor ?? "agent"} reducedMotion={controller.reducedMotion} />
+        )}
         {/* Compact Clean Diff & Recipe Proof Ribbon */}
         {hasProofStrip && (
           <div className="flex flex-wrap items-center gap-2 border-t bg-muted/35 px-4 py-2.5 text-xs">

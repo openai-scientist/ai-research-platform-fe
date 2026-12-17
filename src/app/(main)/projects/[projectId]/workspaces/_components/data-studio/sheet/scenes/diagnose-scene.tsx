@@ -17,6 +17,7 @@ import {
 } from "@/lib/api/services/dsw";
 
 import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
+import { DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { SceneDetailDialog, SceneNotice, SceneSectionBox } from "./scene-shared";
@@ -306,8 +307,17 @@ export function DiagnoseScene({
     setExpandedReason(false);
   };
 
+  const showDiagnoseBlueprint = Boolean(liveAgent?.working && normalized.total === 0);
+
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
+      {showDiagnoseBlueprint && (
+        <DswPhaseBlueprint phase="diagnose" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+      )}
+      {!showDiagnoseBlueprint && liveAgent?.working && (
+        <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+      )}
+
       {staleCount > 0 && (
         <SceneNotice>
           {staleCount} {staleCount === 1 ? "finding" : "findings"} may be outdated after cleaning. The board shows the
@@ -537,6 +547,7 @@ export function DiagnoseScene({
           ) : undefined
         }
       >
+        {liveAgent?.working && <DswLiveScanBeam actor={liveAgent.actor} reducedMotion={controller.reducedMotion} />}
         {matrix.scopes.length === 0 || matrix.activeGroups.length === 0 ? (
           <div className="px-4 py-8 text-center text-muted-foreground text-xs">
             {normalized.total === 0

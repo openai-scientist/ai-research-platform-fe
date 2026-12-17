@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { StudioSummaryTreatStep } from "@/lib/api/services/dsw";
 
 import { stepKindLabel, stepStateMeta, versionLabel } from "../../workflow/phase-5-treat/treat-model";
+import { DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { SceneDetailDialog, SceneNotice, SceneSectionBox } from "./scene-shared";
@@ -178,8 +179,17 @@ export function TreatScene({
         verificationCounts.blocked === 0),
   );
 
+  const showTreatBlueprint = Boolean(liveAgent?.working && approvedSteps.length === 0 && proposedSteps.length === 0);
+
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
+      {showTreatBlueprint && (
+        <DswPhaseBlueprint phase="treat" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+      )}
+      {!showTreatBlueprint && liveAgent?.working && (
+        <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+      )}
+
       {/* 1. Transformation Pipeline */}
       <SceneSectionBox
         ariaLabel="Transformation pipeline"
@@ -221,6 +231,7 @@ export function TreatScene({
           </>
         }
       >
+        {liveAgent?.working && <DswLiveScanBeam actor={liveAgent.actor} reducedMotion={controller.reducedMotion} />}
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant="outline" className="h-7 rounded-full px-2.5 font-mono text-[11px]">
             Raw v0

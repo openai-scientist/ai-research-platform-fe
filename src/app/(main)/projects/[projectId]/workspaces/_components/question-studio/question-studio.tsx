@@ -836,6 +836,8 @@ export function QuestionStudio({
                       canWrite={isRunWritable}
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                      liveFeed={liveFeed}
+                      reducedMotion={reducedMotion}
                       onInspectDataCard={() => setDataCardDialogOpen(true)}
                       onPinnedDataCard={(sourceName) => {
                         if (isRunWritable && !turnRunning) {
@@ -854,6 +856,8 @@ export function QuestionStudio({
                       canWrite={isRunWritable}
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                      liveFeed={liveFeed}
+                      reducedMotion={reducedMotion}
                       onOpenHypotheses={() => handleSelectPhase("hypothesis")}
                     />
                   )}
@@ -862,6 +866,8 @@ export function QuestionStudio({
                     <LiteratureScene
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                      liveFeed={liveFeed}
+                      reducedMotion={reducedMotion}
                       running={turnRunning}
                       onStart={
                         isRunWritable && !agent.busyAction && !hasWaiting
@@ -878,6 +884,8 @@ export function QuestionStudio({
                     <SynthesisScene
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                      liveFeed={liveFeed}
+                      reducedMotion={reducedMotion}
                       onOpenHypotheses={() => handleSelectPhase("hypothesis")}
                     />
                   )}
@@ -904,6 +912,8 @@ export function QuestionStudio({
                       canWrite={isRunWritable}
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                      liveFeed={liveFeed}
+                      reducedMotion={reducedMotion}
                     />
                   )}
 
@@ -911,6 +921,8 @@ export function QuestionStudio({
                     <HandoffScene
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                      liveFeed={liveFeed}
+                      reducedMotion={reducedMotion}
                       onNavigate={handleSelectPhase}
                     />
                   )}

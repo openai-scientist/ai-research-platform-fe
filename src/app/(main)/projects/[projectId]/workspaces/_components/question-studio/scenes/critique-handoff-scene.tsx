@@ -22,6 +22,7 @@ import {
 
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
 import { stripInternalIdsFromCopy } from "../../data-studio/timeline-reducer";
+import { type HswLiveFeedData, LiveResultTicker, LiveScanBeam, LiveWorkingCanvas } from "../hsw-live-effects";
 import {
   capitalizeSentence,
   extractRecordText,
@@ -193,12 +194,16 @@ export function CritiqueScene({
   canWrite,
   summary,
   liveAgent,
+  liveFeed = null,
+  reducedMotion = false,
 }: {
   projectId: string;
   workspaceId: string;
   canWrite: boolean;
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
+  liveFeed?: HswLiveFeedData | null;
+  reducedMotion?: boolean;
 }) {
   const queryClient = useQueryClient();
   const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
@@ -265,8 +270,54 @@ export function CritiqueScene({
     .filter(Boolean)
     .join(" · ");
 
+  const showCritiqueBlueprint = (Boolean(liveAgent?.working) || runningCritique) && objections.length === 0;
+
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
+      {showCritiqueBlueprint && liveAgent && (
+        <LiveWorkingCanvas
+          title="Running independent critique & pre-flight audit"
+          scene="critic_lens"
+          choreography={liveAgent}
+          liveFeed={liveFeed}
+          reducedMotion={reducedMotion}
+          slots={[
+            {
+              id: "evidence",
+              label: "Evidence & citation audit",
+              hint: "Checking supporting literature and missing studies",
+              stages: ["evidence", "missed_study", "chain"],
+            },
+            {
+              id: "refutable",
+              label: "Refutation & SESOI test",
+              hint: "Verifying falsification criteria and effect thresholds",
+              stages: ["refutable", "measure"],
+            },
+            {
+              id: "confounder",
+              label: "Rivals & confounders",
+              hint: "Stress-testing alternative explanations and biases",
+              stages: ["confounder", "claim"],
+            },
+            {
+              id: "preflight",
+              label: "Pre-flight readiness checks",
+              hint: "Evaluating exit gates before handoff",
+              stages: ["preflight", "ready", "ethics"],
+              value:
+                preflightCounts.applicable > 0
+                  ? `${preflightCounts.passed}/${preflightCounts.applicable} passed`
+                  : null,
+            },
+          ]}
+        />
+      )}
+
+      {!showCritiqueBlueprint && liveAgent?.working && (
+        <LiveResultTicker choreography={liveAgent} liveFeed={liveFeed} reducedMotion={reducedMotion} />
+      )}
+
       {/* 1. Preflight Ring Summary */}
       <HswRingCard
         passed={preflightCounts.passed}
@@ -310,6 +361,7 @@ export function CritiqueScene({
           ariaLabel="Review threads"
           title="Review threads"
           bodyClassName="p-0"
+          className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
           action={
             objections.length > 0 && (objCounts.answered !== objCounts.all || filter !== "all") ? (
               <div className="flex flex-wrap items-center gap-1">
@@ -349,6 +401,7 @@ export function CritiqueScene({
             ) : undefined
           }
         >
+          {liveAgent?.working && <LiveScanBeam actor={liveAgent.actor} reducedMotion={reducedMotion} />}
           {filteredObjections.length === 0 ? (
             <div className="border-border/70 border-t px-4 py-8 text-center text-muted-foreground text-xs">
               {objections.length === 0
@@ -598,10 +651,14 @@ export function CritiqueScene({
 export function HandoffScene({
   summary,
   liveAgent,
+  liveFeed = null,
+  reducedMotion = false,
   onNavigate,
 }: {
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
+  liveFeed?: HswLiveFeedData | null;
+  reducedMotion?: boolean;
   onNavigate: (phase: QuestionPhaseKey) => void;
 }) {
   const [limitationsDialogOpen, setLimitationsDialogOpen] = useState(false);
@@ -683,8 +740,24 @@ export function HandoffScene({
     .filter(Boolean)
     .join(" · ");
 
+  const showHandoffBlueprint = Boolean(liveAgent?.working && !latestHandoff);
+
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
+      {showHandoffBlueprint && liveAgent && (
+        <LiveWorkingCanvas
+          title="Assembling Experiment Design handoff dossier"
+          scene="handoff_dossier"
+          choreography={liveAgent}
+          liveFeed={liveFeed}
+          reducedMotion={reducedMotion}
+        />
+      )}
+
+      {!showHandoffBlueprint && liveAgent?.working && (
+        <LiveResultTicker choreography={liveAgent} liveFeed={liveFeed} reducedMotion={reducedMotion} />
+      )}
+
       {/* 1. Overall Handoff Readiness Ring */}
       <HswRingCard
         passed={exitStats.passed}
@@ -742,6 +815,7 @@ export function HandoffScene({
             ariaLabel="Research package"
             title="Research package"
             bodyClassName="p-0"
+            className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
             action={
               <Button
                 type="button"
@@ -755,6 +829,7 @@ export function HandoffScene({
               </Button>
             }
           >
+            {liveAgent?.working && <LiveScanBeam actor={liveAgent.actor} reducedMotion={reducedMotion} />}
             {/* Primary question highlight */}
             <div className="border-border/70 border-t bg-teal-500/[0.05] px-4 py-3.5 dark:bg-teal-400/[0.06]">
               <div className="font-semibold text-foreground text-xs leading-relaxed">

@@ -12,7 +12,7 @@ import { Spinner } from "@/components/ui/spinner";
 
 import { EdaChartRenderer } from "../../workflow/phase-6-eda/eda-chart-renderer";
 import { FeaturesPatternsPanel } from "../../workflow/phase-6-eda/features-patterns-panel";
-import { DswEdaBlueprint } from "../dsw-live-blueprints";
+import { DswEdaBlueprint, DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import { CorrelationHeatmap, inferColumnKind, isEmptyCell } from "../eda-visuals";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
@@ -124,7 +124,7 @@ export function ExploreScene({
     return pairs.sort((a, b) => Math.abs(b.r) - Math.abs(a.r)).slice(0, 6);
   }, [columns, declaredOutcome, forbiddenSet, previewRows, schemaMap]);
 
-  if (edaRunning && !edaStory && observations.length === 0) {
+  if ((edaRunning || liveAgent?.working) && !edaStory && observations.length === 0) {
     return (
       <DswEdaBlueprint columnCount={columns.length} declaredOutcome={declaredOutcome} reducedMotion={reducedMotion} />
     );
@@ -138,6 +138,8 @@ export function ExploreScene({
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
+      {liveAgent?.working && <DswLiveActionStrip choreography={liveAgent} reducedMotion={reducedMotion} />}
+
       {/* 1. Correlation Heatmap */}
       <SceneSectionBox
         ariaLabel="Pearson correlation"
@@ -175,6 +177,9 @@ export function ExploreScene({
           </>
         }
       >
+        {(Boolean(liveAgent?.working) || edaRunning) && (
+          <DswLiveScanBeam actor={liveAgent?.actor ?? "agent"} reducedMotion={reducedMotion} />
+        )}
         <CorrelationHeatmap
           columns={typedColumnSpecs}
           rows={previewRows}

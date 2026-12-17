@@ -215,7 +215,7 @@ export function HswSection({
   return (
     <section
       aria-label={ariaLabel}
-      className={cn("overflow-hidden rounded-xl border border-border/80 bg-card", className)}
+      className={cn("relative overflow-hidden rounded-xl border border-border/80 bg-card", className)}
     >
       {(title || action) && (
         <header className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3.5">
@@ -283,7 +283,7 @@ export function HswRingCard({
   return (
     <div
       className={cn(
-        "flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/80 bg-card px-4 py-3.5",
+        "relative flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-xl border border-border/80 bg-card px-4 py-3.5",
         className,
       )}
     >

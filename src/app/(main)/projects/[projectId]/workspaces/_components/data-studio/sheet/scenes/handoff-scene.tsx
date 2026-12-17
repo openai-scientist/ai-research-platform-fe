@@ -41,6 +41,7 @@ import { viewLimitations } from "../../workflow/phase-7-verify/verify-model";
 import { formatConstraintValue } from "../../workflow/phase-8-handoff/handoff-helpers";
 import { PurposeViewsCard } from "../../workflow/phase-8-handoff/purpose-views-card";
 import { useSealCounts } from "../../workspace-adapter";
+import { DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { formatMaybeInt, SceneDetailDialog } from "./scene-shared";
@@ -546,17 +547,26 @@ export function HandoffScene({
   const hasBlockedCols = forbiddenColumns.length > 0;
 
   const effectiveTab: HandoffTab = tabs.some((t) => t.id === activeTab) ? activeTab : "guardrails";
+  const showHandoffBlueprint = Boolean(liveAgent?.working && !published && groupedConstraints.length === 0);
 
   return (
     <article className="@container flex w-full min-w-0 flex-col gap-4">
+      {showHandoffBlueprint && (
+        <DswPhaseBlueprint phase="handoff" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+      )}
+      {!showHandoffBlueprint && liveAgent?.working && (
+        <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+      )}
+
       {/* 1. Unified Release Passport Card (ZERO duplication — replaces separate KPI row + giant anatomy box) */}
       <section
         aria-label="Handoff package summary"
         className={cn(
-          "overflow-hidden rounded-xl border border-border/80 bg-card",
+          "relative overflow-hidden rounded-xl border border-border/80 bg-card",
           liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15",
         )}
       >
+        {liveAgent?.working && <DswLiveScanBeam actor={liveAgent.actor} reducedMotion={controller.reducedMotion} />}
         {/* Top bar: Dataset title + Version + Publish status + Download/Publish actions */}
         <header className="flex flex-wrap items-center justify-between gap-3 border-border/70 border-b px-5 py-3.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
