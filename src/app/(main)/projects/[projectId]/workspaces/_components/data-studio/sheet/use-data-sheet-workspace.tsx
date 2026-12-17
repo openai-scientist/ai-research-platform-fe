@@ -62,7 +62,6 @@ import {
   parsePreview,
   sortSteps,
   stepKindLabel,
-  versionLabel,
   withLatestRevision,
 } from "../workflow/phase-5-treat/treat-model";
 import { useTreatStepsQuery, useTreatVersionsQuery } from "../workflow/phase-5-treat/treat-queries";
@@ -73,6 +72,7 @@ import {
   writeCachedEdaStory,
   writeCachedOutcomeView,
 } from "../workflow/phase-6-eda/eda-spec-parser";
+import { VerifyGateCompareCard } from "../workflow/phase-7-verify/compare-panel";
 import { viewVerification } from "../workflow/phase-7-verify/verify-model";
 import { partitionConstraints } from "../workflow/phase-8-handoff/handoff-helpers";
 import type { WorkflowPhaseKey } from "../workflow/types";
@@ -1985,29 +1985,25 @@ export function useDataSheetWorkspace({
 
       if (activePhase === "verify" && phaseState !== "done" && !verifyClosed) {
         const clean = Boolean(verifyResult?.clean ?? verifyEarlier?.clean ?? handoff?.verification?.clean);
-        const sortedCleanVersions = [...versionsList].sort((x, y) => x.number - y.number);
-        const canCompareVersions = sortedCleanVersions.length >= 2;
-        const compareLabel = canCompareVersions
-          ? `Compare ${versionLabel(sortedCleanVersions[0])} vs ${versionLabel(sortedCleanVersions[sortedCleanVersions.length - 1])}`
-          : "Compare versions";
-        const compareOption: DockedDecisionOption[] = canCompareVersions
-          ? [
-              {
-                id: "verify-compare-versions",
-                label: `${compareLabel} (optional)`,
-                consequence: "Diff cleaning steps, changed exploration cells, and approvals before handoff",
-                onPick: () => setInspector({ kind: "compare_versions" }),
-              },
-            ]
-          : [];
+        const canCompareVersions = versionsList.length >= 2;
+        const inlineCompare = canCompareVersions ? (
+          <VerifyGateCompareCard
+            projectId={projectId}
+            workspaceId={workspaceId}
+            datasetId={datasetInfo?.datasetId}
+            versions={versionsList}
+            canWrite={canWrite}
+          />
+        ) : undefined;
         return {
           id: clean ? "verify-done-next" : "verify-run-next",
           kicker: clean ? "Data agent · 8 · Verify passed" : "Data agent · 8 · Verify",
           question: clean ? "Validation passed — continue to 9 · Handoff?" : "Verify the clean dataset version?",
           context: clean
-            ? "All 4 code gates passed. Continue to close Step 8 · Verify and open the Handoff publish & export gate, or compare versions first."
+            ? "All 4 code gates passed. Continue to close Step 8 · Verify and open the Handoff publish & export gate, or compare versions below first."
             : "Rebuild the clean version from scratch and run independent verification checks.",
           submitting: verifyJob.isRunning || advancingPhase,
+          extraControls: inlineCompare,
           options: clean
             ? [
                 {
@@ -2037,7 +2033,6 @@ export function useDataSheetWorkspace({
                       },
                     ]
                   : []),
-                ...compareOption,
               ]
             : [
                 {
@@ -2047,7 +2042,6 @@ export function useDataSheetWorkspace({
                   recommended: true,
                   onPick: () => void handleRunVerify(),
                 },
-                ...compareOption,
               ],
         };
       }

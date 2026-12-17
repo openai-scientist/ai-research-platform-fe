@@ -510,3 +510,78 @@ export function ComparePanel({
     </section>
   );
 }
+
+/**
+ * Compact inline collapsible version comparison hosted directly inside the Step 8 Verify decision gate,
+ * avoiding a nested modal dialog on top of the gate.
+ */
+export function VerifyGateCompareCard({
+  projectId,
+  workspaceId,
+  datasetId,
+  versions,
+  canWrite,
+}: {
+  projectId: string;
+  workspaceId: string;
+  datasetId?: string | null;
+  versions: CleanVersionItem[];
+  canWrite: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const sorted = useMemo(() => [...versions].sort((x, y) => x.number - y.number), [versions]);
+  if (sorted.length < 2) return null;
+
+  const first = sorted[0];
+  const latest = sorted[sorted.length - 1];
+  const label = `Compare ${versionLabel(first)} vs ${versionLabel(latest)}`;
+
+  return (
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      className="overflow-hidden rounded-xl border border-border/80 bg-card"
+    >
+      <CollapsibleTrigger asChild>
+        <button
+          type="button"
+          className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="flex min-w-0 items-start gap-2.5">
+            <GitCompareArrows className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="flex flex-wrap items-center gap-1.5 font-medium text-foreground text-xs">
+                <span>{label}</span>
+                <Badge variant="outline" className="h-4.5 px-1.5 font-normal text-[10px] text-muted-foreground">
+                  Optional
+                </Badge>
+              </span>
+              <span className="text-[11px] text-muted-foreground leading-snug">
+                Diff cleaning steps, changed exploration cells, and approvals right here
+              </span>
+            </span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 font-medium text-[11px] text-muted-foreground">
+            <span>{open ? "Hide" : "Inspect"}</span>
+            <ChevronDown
+              className={cn("size-3.5 transition-transform duration-200", open && "rotate-180")}
+              aria-hidden="true"
+            />
+          </span>
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="border-border/70 border-t bg-muted/15 p-3">
+        {open && (
+          <ComparePanel
+            projectId={projectId}
+            workspaceId={workspaceId}
+            datasetId={datasetId}
+            versions={versions}
+            canWrite={canWrite}
+            embedded
+          />
+        )}
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
