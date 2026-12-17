@@ -1213,6 +1213,10 @@ export function DataStudio({
                     }
                   }}
                   agentBusy={turnRunning || agent.busyAction}
+                  activeActor={agent.timeline.activeActor}
+                  activeLiveStep={latestActiveLiveStep}
+                  workingPhase={liveWorkingPhase}
+                  onFollowAgent={handleFollowAgent}
                 />
               </div>
             )}

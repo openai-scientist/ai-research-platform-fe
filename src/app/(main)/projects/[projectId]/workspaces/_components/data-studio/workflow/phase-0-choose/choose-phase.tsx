@@ -18,6 +18,7 @@ import {
   Table2,
   Upload,
 } from "lucide-react";
+import { useReducedMotion } from "motion/react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,8 +33,17 @@ import { dataSteps, StudioStepPage } from "../../../studio-steps";
 import type { LoadWorkspaceSelection } from "../../add-data-dialog";
 import { datasetDetailHref } from "../../data-studio-errors";
 import { DatasetPreview } from "../../setup-dataset-preview";
+import { deriveLiveChoreography, FollowAgentBanner, LiveWorkstreamBanner } from "../../sheet/live-agent-choreography";
 import { dswTone } from "../../studio-tone";
-import type { CatalogueCandidate, DatasetChoiceArtifact, DerivedPhaseState, WorkflowPhaseProps } from "../types";
+import type { LiveThinkingStep, TimelineActor } from "../../timeline-reducer";
+import { WORKFLOW_PHASES } from "../phase-definitions";
+import type {
+  CatalogueCandidate,
+  DatasetChoiceArtifact,
+  DerivedPhaseState,
+  WorkflowPhaseKey,
+  WorkflowPhaseProps,
+} from "../types";
 import { ConfigureDatasetDialog } from "./configure-dataset-dialog";
 
 const numFmt = new Intl.NumberFormat("en-US");
@@ -143,7 +153,14 @@ function formatDatasetMeta(dataset: DatasetItem): string {
  * "Search with the data agent", example chips, ranked agent search results with fit ✓/✗ and score,
  * "Already in this project" real dataset list, and bring-new-data links.
  */
-type ChooseProps = WorkflowPhaseProps & { phaseStates: readonly DerivedPhaseState[]; homeHref?: string };
+type ChooseProps = WorkflowPhaseProps & {
+  phaseStates: readonly DerivedPhaseState[];
+  homeHref?: string;
+  activeActor?: TimelineActor | null;
+  activeLiveStep?: LiveThinkingStep | null;
+  workingPhase?: WorkflowPhaseKey | null;
+  onFollowAgent?: (targetPhase?: WorkflowPhaseKey) => void;
+};
 
 export function ChoosePhase({
   homeHref,
@@ -160,7 +177,12 @@ export function ChoosePhase({
   onAskAgent,
   onPickCandidate,
   agentBusy = false,
+  activeActor = null,
+  activeLiveStep = null,
+  workingPhase = null,
+  onFollowAgent,
 }: ChooseProps) {
+  const reducedMotion = Boolean(useReducedMotion());
   const [query, setQuery] = useState("");
   const [projectSearch, setProjectSearch] = useState("");
   const deferredSearch = useDeferredValue(projectSearch.trim());
@@ -183,6 +205,25 @@ export function ChoosePhase({
   const totalProjectDatasets = datasetsQuery.totalItems ?? projectDatasets.length;
 
   const checked = Boolean(progress.clean_version);
+  const liveWorking = Boolean(agentBusy) || Boolean(isChecking);
+  const liveChoreography = useMemo(
+    () =>
+      deriveLiveChoreography({
+        activePhase: "choose",
+        working: liveWorking,
+        activeLiveStep,
+        activeActor,
+        fallbackAction: isChecking
+          ? `Loading & checking ${datasetInfo?.datasetName ?? datasetInfo?.filename ?? "dataset"}`
+          : "Searching public catalogues and preparing dataset intake",
+        columns: [],
+      }),
+    [activeActor, activeLiveStep, datasetInfo?.datasetName, datasetInfo?.filename, isChecking, liveWorking],
+  );
+  const shouldShowFollowBanner = liveWorking && checked && Boolean(workingPhase) && workingPhase !== "choose";
+  const workingPhaseLabel = workingPhase
+    ? (WORKFLOW_PHASES.find((phase) => phase.key === workingPhase)?.shortLabel ?? workingPhase)
+    : "Intake";
   const searches = chooseArtifacts?.searches ?? [];
   const choices = chooseArtifacts?.choices ?? [];
   const latestSearch = searches.length > 0 ? searches[searches.length - 1] : null;
@@ -250,6 +291,22 @@ export function ChoosePhase({
     }
   };
 
+  const liveBanner = liveWorking ? (
+    shouldShowFollowBanner ? (
+      <FollowAgentBanner
+        choreography={liveChoreography}
+        workingPhaseLabel={workingPhaseLabel}
+        onFollow={() => {
+          if (onFollowAgent) onFollowAgent(workingPhase ?? undefined);
+          else if (workingPhase) onSelectPhase(workingPhase);
+        }}
+        reducedMotion={reducedMotion}
+      />
+    ) : (
+      <LiveWorkstreamBanner choreography={liveChoreography} reducedMotion={reducedMotion} />
+    )
+  ) : null;
+
   if (checked && homeHref) {
     return (
       <StudioStepPage
@@ -260,6 +317,7 @@ export function ChoosePhase({
         detail={datasetInfo?.versionNumber != null ? "v" + datasetInfo.versionNumber : undefined}
         purpose="Start a new run from Home to work with a different dataset."
       >
+        {liveBanner}
         <div>
           <Button asChild variant="outline">
             <Link href={homeHref}>Workspace home</Link>
@@ -276,6 +334,7 @@ export function ChoosePhase({
       title="What do you want to study?"
       purpose="Pick project data or describe your question to find a public dataset."
     >
+      {liveBanner}
       <section className="relative">
         {isChecking ? (
           <div
