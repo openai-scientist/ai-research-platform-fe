@@ -1093,15 +1093,27 @@ export function useDataSheetWorkspace({
           id: "intake-sealed-next",
           kicker: "Steward · Intake complete",
           counter: "sealed",
-          question: "Test set is sealed — ready to review column roles",
-          context: "Move to Understand to confirm column meanings, units, and roles before surveying.",
+          question: "Test set is sealed — ready to start 3 · Understand",
+          context:
+            "Move to Understand so Data agent inspects the schema, proposes column meanings, units, and roles, and guides you through the next phases.",
           options: [
             {
               id: "intake-to-understand",
-              label: "Review column roles",
-              consequence: "Open Phase 3 · Understand",
+              label: onGuideAgent ? "Continue to 3 · Understand with Data agent" : "Review column roles",
+              consequence: onGuideAgent
+                ? "Open Phase 3 · Understand and let Data agent propose column roles & meanings"
+                : "Open Phase 3 · Understand",
               recommended: true,
-              onPick: () => onSelectPhase("understand"),
+              onPick: () => {
+                onSelectPhase("understand");
+                if (onGuideAgent) {
+                  markGuidedTriggered("understand");
+                  onGuideAgent(
+                    "Work through Phase 3 (Understand): inspect the dataset schema and any attached documentation, propose meanings, units, and roles for the columns, confirm the study context, and continue through the preparation workflow.",
+                    "Start 3 · Understand with Data agent",
+                  );
+                }
+              },
             },
           ],
         };
@@ -1406,6 +1418,39 @@ export function useDataSheetWorkspace({
                 onGuideAgent?.(
                   "Continue to Survey: inspect the full-table check findings and structure profile, then summarize the key issues that need diagnosis.",
                   "Continue to 4 · Survey",
+                );
+              },
+            },
+          ],
+        };
+      }
+
+      if (
+        canWrite &&
+        sealed &&
+        onGuideAgent &&
+        describedCount === 0 &&
+        !triggeredGuidedPhases.has("understand") &&
+        understandPhase?.state !== "done"
+      ) {
+        return {
+          id: "understand-start-agent",
+          kicker: "Data agent · 3 · Understand",
+          counter: `${columns.length} cols`,
+          question: "Start describing columns and roles with Data agent?",
+          context:
+            "Data agent will inspect the schema and documentation, propose column meanings, units, and roles, and ask you whenever context is uncertain.",
+          options: [
+            {
+              id: "understand-run-agent",
+              label: "Start Understand with Data agent",
+              consequence: "Propose meanings, units, and roles for all columns automatically",
+              recommended: true,
+              onPick: () => {
+                markGuidedTriggered("understand");
+                onGuideAgent(
+                  "Work through Phase 3 (Understand): inspect the dataset schema and any attached documentation, propose meanings, units, and roles for the columns, confirm the study context, and continue through the preparation workflow.",
+                  "Start 3 · Understand with Data agent",
                 );
               },
             },
