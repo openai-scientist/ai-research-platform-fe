@@ -15,6 +15,7 @@ import type { HswStudioEvidenceCard, HswStudioGap, HswStudioSource, HswStudioSum
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
 import {
   formatMaybeInt,
+  formatScreeningCriterion,
   HswDetailDialog,
   HswNotice,
   HswSection,
@@ -371,109 +372,119 @@ export function LiteratureScene({
       </HswSection>
 
       {/* Source Detail Dialog */}
-      <HswDetailDialog
-        open={selectedSource !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelectedSource(null);
-        }}
-        title="Source detail"
-        description={
-          selectedSource
-            ? [
-                selectedSource.authors.length > 0
-                  ? shortSourceCite(selectedSource.authors, selectedSource.year, selectedSource.title)
-                  : selectedSource.year
-                    ? String(selectedSource.year)
-                    : null,
-                selectedSource.card ? `Card v${selectedSource.card.version}` : null,
-              ]
-                .filter(Boolean)
-                .join(" · ") || undefined
-            : undefined
-        }
-        footer={
-          <Button type="button" size="sm" variant="outline" onClick={() => setSelectedSource(null)}>
-            Close
-          </Button>
-        }
-      >
-        {selectedSource && (
-          <div className="flex flex-col gap-3.5 text-xs">
-            <div>
-              <div className="font-semibold text-foreground text-sm leading-snug">{selectedSource.title}</div>
-              {selectedSource.authors.length > 0 && (
-                <p className="mt-1 text-muted-foreground">{selectedSource.authors.join(", ")}</p>
-              )}
-            </div>
+      {(() => {
+        const doi = selectedSource?.doi ?? selectedSource?.card?.doi;
+        const doiHref = formatDoiHref(doi);
+        const normStatus = selectedSource ? normalizeSourceStatus(selectedSource.status) : "other";
+        const statusInfo = selectedSource ? sourceStatusBadge(selectedSource.status) : null;
+        const criterionLabel = formatScreeningCriterion(selectedSource?.decision?.criterion);
+        const stageLabel = selectedSource?.decision?.round
+          ? `${humanizeHswKey(selectedSource.decision.round)} screening`
+          : "Screening decision";
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Badge
-                variant="outline"
-                className={cn("h-5 px-2 text-[10.5px]", sourceStatusBadge(selectedSource.status).className)}
-              >
-                {sourceStatusBadge(selectedSource.status).label}
-              </Badge>
-              {selectedSource.card?.evidence_depth && (
-                <Badge variant="outline" className="h-5 px-2 font-mono text-[10.5px]">
-                  Depth: {humanizeHswKey(selectedSource.card.evidence_depth)}
-                </Badge>
-              )}
-              {selectedSource.card?.quote_checked && selectedSource.card.included && (
-                <Badge
-                  variant="outline"
-                  className="h-5 border-teal-600/30 bg-teal-500/10 px-2 text-[10.5px] text-teal-800 dark:text-teal-300"
-                >
-                  Quote verified
-                </Badge>
-              )}
-            </div>
-
-            {selectedSource.decision && (
-              <div className="rounded-lg border bg-muted/20 p-3">
-                <div className="font-medium text-foreground">
-                  Screening decision · {humanizeHswKey(selectedSource.decision.round)}
-                </div>
-                <p className="mt-1 text-muted-foreground">
-                  Outcome: <strong className="text-foreground capitalize">{selectedSource.decision.outcome}</strong>
-                  {selectedSource.decision.criterion ? ` · Criterion: ${selectedSource.decision.criterion}` : ""}
-                </p>
-              </div>
-            )}
-
-            {selectedSource.reason && (
-              <div>
-                <div className="font-medium text-foreground">Reason</div>
-                <p className="mt-1 text-muted-foreground leading-relaxed">{selectedSource.reason}</p>
-              </div>
-            )}
-
-            {selectedSource.card?.included && selectedSource.card.quote_checked && selectedSource.card.quote && (
-              <blockquote className="border-teal-600/70 border-l-2 bg-muted/20 py-2 pr-3 pl-3.5 text-foreground/90 italic leading-relaxed dark:border-teal-400/70">
-                &ldquo;{selectedSource.card.quote}&rdquo;
-              </blockquote>
-            )}
-
-            {(() => {
-              const doi = selectedSource.doi ?? selectedSource.card?.doi;
-              const href = formatDoiHref(doi);
-              if (!href || !doi) return null;
-              return (
+        return (
+          <HswDetailDialog
+            open={selectedSource !== null}
+            onOpenChange={(open) => {
+              if (!open) setSelectedSource(null);
+            }}
+            title={selectedSource?.title ?? "Source detail"}
+            description={
+              selectedSource
+                ? [
+                    selectedSource.authors.length > 0 ? selectedSource.authors.join(", ") : null,
+                    selectedSource.year ? String(selectedSource.year) : null,
+                    selectedSource.card ? `Card v${selectedSource.card.version}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || undefined
+                : undefined
+            }
+            footer={
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
                 <div>
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-mono text-sky-700 text-xs hover:underline dark:text-sky-400"
-                  >
-                    <span>DOI {doi}</span>
-                    <ExternalLink className="size-3" aria-hidden />
-                  </a>
+                  {doiHref && (
+                    <Button type="button" size="sm" variant="outline" asChild>
+                      <a href={doiHref} target="_blank" rel="noopener noreferrer">
+                        Open DOI
+                        <ExternalLink data-icon="inline-end" className="size-3.5" />
+                      </a>
+                    </Button>
+                  )}
                 </div>
-              );
-            })()}
-          </div>
-        )}
-      </HswDetailDialog>
+                <Button type="button" size="sm" variant="outline" onClick={() => setSelectedSource(null)}>
+                  Close
+                </Button>
+              </div>
+            }
+          >
+            {selectedSource && (
+              <div className="flex flex-col gap-3.5 text-xs">
+                {/* Status & quality badges */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {statusInfo && (
+                    <Badge variant="outline" className={cn("h-5 px-2 text-[10.5px]", statusInfo.className)}>
+                      {statusInfo.label}
+                    </Badge>
+                  )}
+                  {selectedSource.card?.evidence_depth && (
+                    <Badge variant="outline" className="h-5 px-2 font-mono text-[10.5px] text-muted-foreground">
+                      {humanizeHswKey(selectedSource.card.evidence_depth)}
+                    </Badge>
+                  )}
+                  {selectedSource.card?.quote_checked && selectedSource.card.included && (
+                    <Badge
+                      variant="outline"
+                      className="h-5 border-teal-600/30 bg-teal-500/10 px-2 text-[10.5px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                    >
+                      Quote verified
+                    </Badge>
+                  )}
+                </div>
+
+                {/* Unified Screening Verdict + Reason */}
+                {(Boolean(selectedSource.decision) || Boolean(selectedSource.reason)) && (
+                  <div
+                    className={cn(
+                      "flex flex-col gap-2 rounded-r-lg border border-border/75 border-l-2 px-3.5 py-3",
+                      normStatus === "excluded"
+                        ? "border-l-amber-500/80 bg-amber-500/[0.04] dark:border-l-amber-400/80"
+                        : normStatus === "included"
+                          ? "border-l-teal-600/80 bg-teal-500/[0.04] dark:border-l-teal-400/80"
+                          : "border-l-border bg-muted/20",
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                        {stageLabel}
+                      </span>
+                      {criterionLabel && (
+                        <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground ring-1 ring-border/70">
+                          {criterionLabel}
+                        </span>
+                      )}
+                    </div>
+                    {selectedSource.reason ? (
+                      <p className="text-foreground/95 text-[13px] leading-relaxed">{selectedSource.reason}</p>
+                    ) : (
+                      <p className="text-muted-foreground">
+                        Decision recorded as{" "}
+                        <strong className="text-foreground capitalize">{selectedSource.decision?.outcome}</strong>.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {selectedSource.card?.included && selectedSource.card.quote_checked && selectedSource.card.quote && (
+                  <blockquote className="rounded-r-lg border-teal-600/70 border-l-2 bg-muted/20 py-2.5 pr-3.5 pl-3.5 text-foreground/90 text-[13px] italic leading-relaxed dark:border-teal-400/70">
+                    &ldquo;{selectedSource.card.quote}&rdquo;
+                  </blockquote>
+                )}
+              </div>
+            )}
+          </HswDetailDialog>
+        );
+      })()}
     </div>
   );
 }
@@ -817,55 +828,64 @@ export function SynthesisScene({
       </div>
 
       {/* Verified Source Card Detail Dialog */}
-      <HswDetailDialog
-        open={selectedCard !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelectedCard(null);
-        }}
-        title={selectedCard ? cardDisplayLabel(selectedCard) : "Evidence card"}
-        description={
-          selectedCard
-            ? `Card v${selectedCard.version}${selectedCard.evidence_depth ? ` · ${humanizeHswKey(selectedCard.evidence_depth)}` : ""}`
-            : undefined
-        }
-        footer={
-          <Button type="button" size="sm" variant="outline" onClick={() => setSelectedCard(null)}>
-            Close
-          </Button>
-        }
-      >
-        {selectedCard && (
-          <div className="flex flex-col gap-3.5 text-xs">
-            <div className="font-semibold text-foreground text-sm leading-snug">{selectedCard.title}</div>
-            {selectedCard.quote && selectedCard.quote_checked && selectedCard.included && (
-              <blockquote className="border-teal-600/70 border-l-2 bg-muted/20 py-2 pr-3 pl-3.5 text-foreground/90 italic leading-relaxed dark:border-teal-400/70">
-                &ldquo;{selectedCard.quote}&rdquo;
-              </blockquote>
-            )}
-            {selectedCard.reason && (
-              <div>
-                <div className="font-medium text-foreground">Rationale &amp; scope</div>
-                <p className="mt-1 text-muted-foreground leading-relaxed">{selectedCard.reason}</p>
+      {(() => {
+        const cardHref = formatDoiHref(selectedCard?.doi);
+        return (
+          <HswDetailDialog
+            open={selectedCard !== null}
+            onOpenChange={(open) => {
+              if (!open) setSelectedCard(null);
+            }}
+            title={selectedCard?.title ?? "Evidence card"}
+            description={
+              selectedCard
+                ? [
+                    cardDisplayLabel(selectedCard),
+                    `Card v${selectedCard.version}`,
+                    selectedCard.evidence_depth ? humanizeHswKey(selectedCard.evidence_depth) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : undefined
+            }
+            footer={
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                <div>
+                  {cardHref && (
+                    <Button type="button" size="sm" variant="outline" asChild>
+                      <a href={cardHref} target="_blank" rel="noopener noreferrer">
+                        Open DOI
+                        <ExternalLink data-icon="inline-end" className="size-3.5" />
+                      </a>
+                    </Button>
+                  )}
+                </div>
+                <Button type="button" size="sm" variant="outline" onClick={() => setSelectedCard(null)}>
+                  Close
+                </Button>
+              </div>
+            }
+          >
+            {selectedCard && (
+              <div className="flex flex-col gap-3.5 text-xs">
+                {selectedCard.quote && selectedCard.quote_checked && selectedCard.included && (
+                  <blockquote className="rounded-r-lg border-teal-600/70 border-l-2 bg-teal-500/[0.04] py-2.5 pr-3.5 pl-3.5 text-foreground/95 text-[13px] italic leading-relaxed dark:border-teal-400/70">
+                    &ldquo;{selectedCard.quote}&rdquo;
+                  </blockquote>
+                )}
+                {selectedCard.reason && (
+                  <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
+                    <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                      Rationale &amp; scope
+                    </div>
+                    <p className="mt-1 text-foreground/90 text-[13px] leading-relaxed">{selectedCard.reason}</p>
+                  </div>
+                )}
               </div>
             )}
-            {(() => {
-              const href = formatDoiHref(selectedCard.doi);
-              if (!href || !selectedCard.doi) return null;
-              return (
-                <a
-                  href={href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex w-fit items-center gap-1 font-mono text-sky-700 text-xs hover:underline dark:text-sky-400"
-                >
-                  <span>DOI {selectedCard.doi}</span>
-                  <ExternalLink className="size-3" aria-hidden />
-                </a>
-              );
-            })()}
-          </div>
-        )}
-      </HswDetailDialog>
+          </HswDetailDialog>
+        );
+      })()}
 
       {/* Gap Detail Dialog */}
       <HswDetailDialog
@@ -873,8 +893,16 @@ export function SynthesisScene({
         onOpenChange={(open) => {
           if (!open) setSelectedGap(null);
         }}
-        title="Research gap detail"
-        description={selectedGap?.kind ? humanizeHswKey(selectedGap.kind) : undefined}
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            <span>Research gap</span>
+            {selectedGap?.kind && (
+              <Badge variant="outline" className="h-5 px-2 text-[10.5px] text-muted-foreground">
+                {humanizeHswKey(selectedGap.kind)}
+              </Badge>
+            )}
+          </span>
+        }
         footer={
           <Button type="button" size="sm" variant="outline" onClick={() => setSelectedGap(null)}>
             Close
@@ -884,38 +912,46 @@ export function SynthesisScene({
         {selectedGap && (
           <div className="flex flex-col gap-3.5 text-xs">
             {selectedGap.text && (
-              <div>
-                <div className="font-medium text-foreground">Gap statement</div>
-                <p className="mt-1 text-foreground/90 leading-relaxed">{selectedGap.text}</p>
-              </div>
-            )}
-            {selectedGap.scope && (
-              <div>
-                <div className="font-medium text-foreground">Scope</div>
-                <p className="mt-1 text-muted-foreground leading-relaxed">{selectedGap.scope}</p>
+              <div className="rounded-r-lg border-amber-500/75 border-l-2 bg-amber-500/[0.05] px-3.5 py-2.5 dark:border-amber-400/75">
+                <p className="font-medium text-foreground text-[13px] leading-relaxed">{selectedGap.text}</p>
+                {selectedGap.scope && (
+                  <p className="mt-1.5 text-muted-foreground leading-relaxed">
+                    <strong className="font-medium text-foreground/85">Scope:</strong> {selectedGap.scope}
+                  </p>
+                )}
               </div>
             )}
             {selectedGap.justification && (
-              <div className="grid grid-cols-1 gap-2.5 rounded-lg border bg-muted/20 p-3">
+              <dl className="divide-y divide-border/60 rounded-lg border border-border/75 bg-card">
                 {selectedGap.justification.known && (
-                  <div>
-                    <div className="font-medium text-foreground">What is known</div>
-                    <p className="mt-0.5 text-muted-foreground">{selectedGap.justification.known}</p>
+                  <div className="px-3.5 py-2.5">
+                    <dt className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                      What is known
+                    </dt>
+                    <dd className="mt-1 text-foreground/90 leading-relaxed">{selectedGap.justification.known}</dd>
                   </div>
                 )}
                 {selectedGap.justification.open_problem && (
-                  <div>
-                    <div className="font-medium text-foreground">Open problem</div>
-                    <p className="mt-0.5 text-muted-foreground">{selectedGap.justification.open_problem}</p>
+                  <div className="px-3.5 py-2.5">
+                    <dt className="font-mono font-semibold text-[10px] text-amber-800 uppercase tracking-wider dark:text-amber-300">
+                      Open problem
+                    </dt>
+                    <dd className="mt-1 text-foreground/90 leading-relaxed">
+                      {selectedGap.justification.open_problem}
+                    </dd>
                   </div>
                 )}
                 {selectedGap.justification.contribution && (
-                  <div>
-                    <div className="font-medium text-foreground">Expected contribution</div>
-                    <p className="mt-0.5 text-muted-foreground">{selectedGap.justification.contribution}</p>
+                  <div className="px-3.5 py-2.5">
+                    <dt className="font-mono font-semibold text-[10px] text-teal-800 uppercase tracking-wider dark:text-teal-300">
+                      Expected contribution
+                    </dt>
+                    <dd className="mt-1 text-foreground/90 leading-relaxed">
+                      {selectedGap.justification.contribution}
+                    </dd>
                   </div>
                 )}
-              </div>
+              </dl>
             )}
           </div>
         )}

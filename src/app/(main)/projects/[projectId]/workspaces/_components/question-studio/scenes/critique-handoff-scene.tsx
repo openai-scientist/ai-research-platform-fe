@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { AlertCircle, Check, ChevronRight, Play } from "lucide-react";
+import { AlertCircle, Check, ChevronRight, ExternalLink, Play } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -23,6 +23,7 @@ import {
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
 import { stripInternalIdsFromCopy } from "../../data-studio/timeline-reducer";
 import {
+  capitalizeSentence,
   extractRecordText,
   formatClaimCeiling,
   formatMaybeInt,
@@ -438,92 +439,155 @@ export function CritiqueScene({
       </div>
 
       {/* Objection Full Detail Modal */}
-      <HswDetailDialog
-        open={selectedObj !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelectedObj(null);
-        }}
-        title={selectedObj ? objectionTitle(selectedObj, summary) : "Objection detail"}
-        description={
-          selectedObj
-            ? [
-                selectedObj.severity ? `${humanizeHswKey(selectedObj.severity)} priority` : null,
-                selectedObj.blocking ? "Blocking" : "Non-blocking",
-                critique?.version ? `Critique v${critique.version}` : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : undefined
-        }
-        footer={
-          <Button type="button" size="sm" variant="outline" onClick={() => setSelectedObj(null)}>
-            Close
-          </Button>
-        }
-      >
-        {selectedObj && (
-          <div className="flex flex-col gap-3.5 text-xs">
-            <div>
-              <div className="font-medium text-foreground">Objection</div>
-              <p className="mt-1 text-foreground/95 leading-relaxed">{reviewCopy(selectedObj.text)}</p>
-            </div>
+      {(() => {
+        const outcomeBadge = selectedObj ? objectionOutcomeBadge(selectedObj) : null;
+        const doiMatch = selectedObj?.text ? /\bdoi[:\s]+(10\.[^\s)]+)/i.exec(selectedObj.text) : null;
+        const doiValue = doiMatch ? doiMatch[1].replace(/[.,;]+$/, "") : null;
+        const criticEvidence = selectedObj ? formatEvidenceLines(selectedObj.evidence) : [];
+        const resolutionEvidence = selectedObj?.resolution ? formatEvidenceLines(selectedObj.resolution.evidence) : [];
 
-            {selectedObj.clear_when && (
-              <div>
-                <div className="font-medium text-foreground">Clear when</div>
-                <p className="mt-1 text-muted-foreground leading-relaxed">{reviewCopy(selectedObj.clear_when)}</p>
-              </div>
-            )}
-
-            {formatEvidenceLines(selectedObj.evidence).length > 0 && (
-              <div>
-                <div className="font-medium text-foreground">Critic evidence</div>
-                <ul className="mt-1 list-disc space-y-1 pl-4 text-muted-foreground">
-                  {formatEvidenceLines(selectedObj.evidence).map((line, i) => (
-                    <li key={i}>{line}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {selectedObj.resolution ? (
-              <div className="rounded-lg border bg-muted/20 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-foreground">Recorded response</span>
-                  <Badge variant="outline" className="h-5 px-2 text-[10.5px] capitalize">
-                    {humanizeHswKey(selectedObj.resolution.outcome)}
-                  </Badge>
+        return (
+          <HswDetailDialog
+            open={selectedObj !== null}
+            onOpenChange={(open) => {
+              if (!open) setSelectedObj(null);
+            }}
+            title={
+              selectedObj ? (
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>{objectionTitle(selectedObj, summary)}</span>
+                  {outcomeBadge && (
+                    <Badge variant="outline" className={cn("h-5 px-2 text-[10.5px]", outcomeBadge.className)}>
+                      {outcomeBadge.label}
+                    </Badge>
+                  )}
+                </span>
+              ) : (
+                "Review thread"
+              )
+            }
+            description={
+              selectedObj
+                ? [
+                    selectedObj.severity ? `${humanizeHswKey(selectedObj.severity)} priority` : null,
+                    selectedObj.blocking ? "Blocks handoff" : "Advisory",
+                    critique?.version ? `Critique v${critique.version}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : undefined
+            }
+            footer={
+              <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                <div>
+                  {doiValue && (
+                    <Button type="button" size="sm" variant="outline" asChild>
+                      <a href={`https://doi.org/${doiValue}`} target="_blank" rel="noopener noreferrer">
+                        Open DOI
+                        <ExternalLink data-icon="inline-end" className="size-3.5" />
+                      </a>
+                    </Button>
+                  )}
                 </div>
-                {selectedObj.resolution.why && (
-                  <p className="mt-1.5 text-muted-foreground leading-relaxed">
-                    {reviewCopy(selectedObj.resolution.why)}
-                  </p>
-                )}
-                {formatEvidenceLines(selectedObj.resolution.evidence).length > 0 && (
-                  <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-muted-foreground">
-                    {formatEvidenceLines(selectedObj.resolution.evidence).map((line, i) => (
-                      <li key={i}>{line}</li>
-                    ))}
-                  </ul>
-                )}
+                <Button type="button" size="sm" variant="outline" onClick={() => setSelectedObj(null)}>
+                  Close
+                </Button>
               </div>
-            ) : selectedObj.rejected_why ? (
-              <div className="rounded-lg border bg-muted/20 p-3">
-                <div className="font-medium text-foreground">Rejected by safeguard</div>
-                <p className="mt-1 text-muted-foreground">{reviewCopy(selectedObj.rejected_why)}</p>
-              </div>
-            ) : (
-              <p className="text-amber-800 dark:text-amber-300">Awaiting response from the researcher or agent.</p>
-            )}
+            }
+          >
+            {selectedObj && (
+              <div className="flex flex-col gap-3.5 text-xs">
+                {isStale && (
+                  <HswNotice className="py-2">
+                    <strong className="font-semibold">Outdated review.</strong> The workspace changed after this
+                    critique was recorded.
+                  </HswNotice>
+                )}
 
-            {isStale && (
-              <p className="text-[11px] text-amber-800 dark:text-amber-300">
-                Note: This critique predates the latest workspace changes.
-              </p>
+                {/* Step 1: Critic raised */}
+                <div
+                  className={cn(
+                    "flex flex-col gap-2.5 rounded-r-lg border border-border/75 border-l-2 bg-muted/20 px-3.5 py-3",
+                    selectedObj.blocking
+                      ? "border-l-rose-500/80 dark:border-l-rose-400/80"
+                      : "border-l-amber-500/80 dark:border-l-amber-400/80",
+                  )}
+                >
+                  <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                    Critic raised
+                  </div>
+                  <p className="text-foreground text-[13px] leading-relaxed [overflow-wrap:anywhere]">
+                    {reviewCopy(selectedObj.text)}
+                  </p>
+
+                  {selectedObj.clear_when && (
+                    <div className="flex flex-wrap items-baseline gap-1.5 border-border/60 border-t pt-2 text-xs">
+                      <span className="font-medium text-foreground">Clears when:</span>
+                      <span className="text-muted-foreground leading-relaxed">
+                        {capitalizeSentence(reviewCopy(selectedObj.clear_when))}
+                      </span>
+                    </div>
+                  )}
+
+                  {criticEvidence.length > 0 && (
+                    <div className="border-border/60 border-t pt-2">
+                      <div className="mb-1 font-medium text-muted-foreground text-[11px]">Supporting evidence</div>
+                      <ul className="list-disc space-y-1 pl-4 text-muted-foreground leading-relaxed">
+                        {criticEvidence.map((line, i) => (
+                          <li key={i}>{line}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
+                {/* Step 2: Response / Resolution */}
+                {selectedObj.resolution ? (
+                  <div className="flex flex-col gap-2 rounded-r-lg border border-teal-600/25 border-l-2 border-l-teal-600 bg-teal-500/[0.04] px-3.5 py-3 dark:border-teal-400/25 dark:border-l-teal-400">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-[10px] text-teal-800 uppercase tracking-wider dark:text-teal-300">
+                        Resolution
+                      </span>
+                      <Badge
+                        variant="outline"
+                        className="h-5 border-teal-600/30 bg-teal-500/10 px-2 text-[10.5px] text-teal-800 capitalize dark:border-teal-400/35 dark:text-teal-300"
+                      >
+                        {humanizeHswKey(selectedObj.resolution.outcome)}
+                      </Badge>
+                    </div>
+                    {selectedObj.resolution.why && (
+                      <p className="text-foreground/95 text-[13px] leading-relaxed [overflow-wrap:anywhere]">
+                        {reviewCopy(selectedObj.resolution.why)}
+                      </p>
+                    )}
+                    {resolutionEvidence.length > 0 && (
+                      <ul className="list-disc space-y-1 border-teal-600/15 border-t pt-2 pl-4 text-muted-foreground leading-relaxed">
+                        {resolutionEvidence.map((line, i) => (
+                          <li key={i}>{line}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ) : selectedObj.rejected_why ? (
+                  <div className="flex flex-col gap-1.5 rounded-r-lg border border-border/80 border-l-2 border-l-muted-foreground/60 bg-muted/25 px-3.5 py-3">
+                    <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                      Rejected by safeguard
+                    </div>
+                    <p className="text-foreground/90 text-[13px] leading-relaxed">
+                      {reviewCopy(selectedObj.rejected_why)}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 border-dashed bg-amber-500/[0.05] px-3.5 py-2.5 text-amber-900 dark:border-amber-400/30 dark:text-amber-200">
+                    <AlertCircle className="size-3.5 shrink-0" aria-hidden />
+                    <span>Awaiting response from the researcher or agent.</span>
+                  </div>
+                )}
+              </div>
             )}
-          </div>
-        )}
-      </HswDetailDialog>
+          </HswDetailDialog>
+        );
+      })()}
     </div>
   );
 }

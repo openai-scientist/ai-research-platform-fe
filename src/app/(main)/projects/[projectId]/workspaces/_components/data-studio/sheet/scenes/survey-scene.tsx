@@ -612,8 +612,15 @@ export function SurveyScene({
         open={coverageOpen}
         onOpenChange={setCoverageOpen}
         title="Check coverage"
-        description={checksRanLabel}
-        maxWidth="sm:max-w-3xl"
+        description={[checksRanLabel, coverage?.suite_version ? `Suite v${coverage.suite_version}` : null]
+          .filter(Boolean)
+          .join(" · ")}
+        maxWidth="sm:max-w-4xl"
+        footer={
+          <Button type="button" size="sm" variant="outline" onClick={() => setCoverageOpen(false)}>
+            Close
+          </Button>
+        }
       >
         <CoveragePanel
           coverage={coverage}
@@ -622,6 +629,7 @@ export function SurveyScene({
           error={null}
           projectId={controller.projectId}
           datasetId={controller.datasetInfo?.datasetId}
+          embedded
         />
       </SceneDetailDialog>
 

@@ -84,22 +84,97 @@ function tierLabel(level: string): string {
   return level.replace(/^\w/, (c) => c.toUpperCase());
 }
 
-function limitationText(item: StudioLimitationItem): string {
-  const detail = item.detail;
-  if (typeof detail === "string" && detail.trim()) return detail.trim();
-  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
-    const rec = detail as Record<string, unknown>;
-    if (rec.kind === "finding" || rec.kind === "coverage" || rec.kind === "limitation") {
-      const parsed = viewLimitations([rec])[0];
-      if (parsed) {
-        const title = parsed.title.replaceAll("_", " ").replace(/^\w/, (c) => c.toUpperCase());
-        return parsed.detail ? `${title} · ${parsed.detail}` : title;
+const LIMITATION_CHECK_LABELS: Record<string, string> = {
+  mcd: "MCD outlier check",
+  isolation_forest: "Isolation forest",
+  sorted_by_outcome: "Row ordering",
+  key_candidates: "Unique key check",
+  exact_duplicates: "Duplicate rows",
+  out_of_range: "Range bounds",
+  missing_word: "Missing-value tokens",
+};
+
+interface GroupedLimitation {
+  key: string;
+  title: string;
+  sourceLabel: string;
+  count: number;
+  methods: string[];
+  columns: string[];
+  notRechecked: boolean;
+}
+
+function sourceDisplayLabel(source: string): string {
+  if (source === "verification") return "Verification";
+  if (source === "critique") return "Critique";
+  return source.replace(/^\w/, (c) => c.toUpperCase());
+}
+
+function groupLimitations(items: StudioLimitationItem[]): GroupedLimitation[] {
+  const map = new Map<string, GroupedLimitation>();
+
+  for (const item of items) {
+    const source = item.source || "verification";
+    const sourceLabel = sourceDisplayLabel(source);
+    const detail = item.detail;
+
+    let title = "Recorded limitation";
+    let method: string | null = null;
+    let columns: string[] = [];
+    let notRechecked = false;
+
+    if (typeof detail === "string" && detail.trim()) {
+      title = detail.trim();
+    } else if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+      const rec = detail as Record<string, unknown>;
+      columns = Array.isArray(rec.columns) ? rec.columns.map((c) => String(c)).filter(Boolean) : [];
+      const rawCheck = typeof rec.check === "string" ? rec.check : null;
+      notRechecked = Boolean(rec.note);
+
+      if (rec.kind === "finding" || rec.kind === "coverage" || rec.kind === "limitation") {
+        const parsed = viewLimitations([rec])[0];
+        if (parsed) {
+          title = parsed.title
+            .replace(/\s+left unresolved$/i, "")
+            .replaceAll("_", " ")
+            .trim()
+            .replace(/^\w/, (c) => c.toUpperCase());
+          const checkText = rawCheck ? (LIMITATION_CHECK_LABELS[rawCheck] ?? humanizeCheck(rawCheck)) : null;
+          if (checkText && checkText.toLowerCase() !== title.toLowerCase()) {
+            method = checkText;
+          }
+        }
+      } else {
+        const candidate = rec.text ?? rec.message ?? rec.reason ?? rec.summary ?? rec.label;
+        if (typeof candidate === "string" && candidate.trim()) {
+          title = candidate.trim();
+        }
       }
     }
-    const candidate = rec.text ?? rec.message ?? rec.reason ?? rec.summary ?? rec.label;
-    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+
+    const groupKey = `${source}::${title.toLowerCase()}`;
+    const existing = map.get(groupKey);
+    if (existing) {
+      existing.count += 1;
+      if (method && !existing.methods.includes(method)) existing.methods.push(method);
+      for (const col of columns) {
+        if (!existing.columns.includes(col)) existing.columns.push(col);
+      }
+      if (notRechecked) existing.notRechecked = true;
+    } else {
+      map.set(groupKey, {
+        key: groupKey,
+        title,
+        sourceLabel,
+        count: 1,
+        methods: method ? [method] : [],
+        columns: [...columns],
+        notRechecked,
+      });
+    }
   }
-  return "Recorded limitation";
+
+  return Array.from(map.values());
 }
 
 function CheckResult({ status }: { status: StudioCheckStatus }) {
@@ -443,21 +518,7 @@ export function VerifyScene({
   const limitations = review?.limitations ?? null;
   const critique = review?.critique ?? null;
 
-  const limitationsBySource = useMemo(() => {
-    const items = limitations?.items ?? [];
-    const grouped = new Map<string, StudioLimitationItem[]>();
-    for (const item of items) {
-      const key = item.source || "other";
-      const list = grouped.get(key) ?? [];
-      list.push(item);
-      grouped.set(key, list);
-    }
-    return Array.from(grouped.entries()).map(([source, list]) => ({
-      source,
-      label: source === "verification" ? "Verification" : source === "critique" ? "Critique" : source,
-      items: list,
-    }));
-  }, [limitations?.items]);
+  const groupedLimitations = useMemo(() => groupLimitations(limitations?.items ?? []), [limitations?.items]);
 
   const readinessCounts = readiness?.counts ?? null;
   const isFullyCleared = Boolean(
@@ -598,46 +659,98 @@ export function VerifyScene({
         onErrorAction={() => void critiqueQuery.refetch()}
       />
 
-      <Collapsible className="rounded-xl border bg-card">
+      <Collapsible className="overflow-hidden rounded-xl border border-border/80 bg-card">
         <CollapsibleTrigger asChild>
           <Button
             type="button"
             variant="ghost"
-            className="w-full justify-between px-4 [&[aria-expanded=true]>svg]:rotate-90"
+            className="h-11 w-full justify-between rounded-none px-4 hover:bg-muted/40 [&[aria-expanded=true]>svg]:rotate-90"
           >
-            Recorded limitations ({limitations?.total ?? 0})
-            <ChevronRight data-icon="inline-end" />
+            <span className="flex items-center gap-2 font-heading font-semibold text-foreground text-sm">
+              <span>Recorded limitations</span>
+              <span className="rounded-full bg-muted px-2 py-0.5 font-mono font-medium text-[11px] text-muted-foreground tabular-nums">
+                {limitations?.total ?? 0}
+              </span>
+              {groupedLimitations.length > 0 && groupedLimitations.length < (limitations?.total ?? 0) && (
+                <span className="font-normal text-muted-foreground text-xs">
+                  {groupedLimitations.length} {groupedLimitations.length === 1 ? "area" : "areas"}
+                </span>
+              )}
+            </span>
+            <ChevronRight data-icon="inline-end" className="text-muted-foreground transition-transform" />
           </Button>
         </CollapsibleTrigger>
-        <CollapsibleContent className="flex flex-col gap-4 px-4 pb-4 text-sm">
-          {limitationsBySource.length > 0 ? (
-            limitationsBySource.map((group) => (
-              <div key={group.source} className="flex flex-col gap-1.5">
-                <div className="font-semibold text-foreground">
-                  {group.label} ({group.items.length})
-                </div>
-                <ul className="divide-y rounded-lg border">
-                  {group.items.map((item, idx) => (
-                    <li key={`${group.source}-${idx}`} className="px-3 py-2 text-foreground/90 leading-relaxed">
-                      {limitationText(item)}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))
+        <CollapsibleContent className="border-t">
+          {groupedLimitations.length > 0 ? (
+            <ul className="divide-y divide-border/60">
+              {groupedLimitations.map((entry) => {
+                const visibleCols = entry.columns.slice(0, 2);
+                const extraCols = entry.columns.slice(2);
+                const subtitleParts = [...entry.methods, entry.notRechecked ? "Not re-checked" : null].filter(Boolean);
+                return (
+                  <li
+                    key={entry.key}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-xs @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto]"
+                  >
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-medium text-foreground text-sm">{entry.title}</span>
+                      {entry.count > 1 && (
+                        <span className="rounded bg-muted px-1.5 py-px font-mono font-medium text-[10.5px] text-muted-foreground tabular-nums">
+                          ×{entry.count}
+                        </span>
+                      )}
+                      {subtitleParts.length > 0 && (
+                        <span className="truncate text-muted-foreground">{subtitleParts.join(" · ")}</span>
+                      )}
+                    </div>
+
+                    <div className="col-span-2 flex flex-wrap items-center gap-1 @2xl:col-span-1">
+                      {visibleCols.length > 0 ? (
+                        <>
+                          {visibleCols.map((col) => (
+                            <code
+                              key={col}
+                              className="rounded border border-border/70 bg-muted/45 px-1.5 py-0.5 font-mono text-[11px] text-foreground/90"
+                            >
+                              {col}
+                            </code>
+                          ))}
+                          {extraCols.length > 0 && (
+                            <span
+                              className="rounded border border-border/70 bg-muted/30 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                              title={entry.columns.join(", ")}
+                            >
+                              +{extraCols.length}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-muted-foreground">Dataset-level</span>
+                      )}
+                    </div>
+
+                    <span className="col-start-2 row-start-1 shrink-0 text-[11px] text-muted-foreground @2xl:col-start-3">
+                      {entry.sourceLabel}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
-            <p className="text-muted-foreground">No limitations recorded.</p>
+            <p className="px-4 py-3 text-muted-foreground text-sm">No limitations recorded.</p>
           )}
 
           {readiness && readiness.scoped.length > 0 && (
-            <div className="flex flex-col gap-1.5">
-              <div className="font-semibold text-foreground">Scoped readiness notes ({readiness.scoped.length})</div>
-              <ul className="divide-y rounded-lg border">
-                {readiness.scoped.map((sc, idx) => {
+            <div className="border-t bg-muted/20 px-4 py-2.5 text-xs">
+              <div className="mb-1 font-medium text-muted-foreground">
+                Scoped readiness notes ({readiness.scoped.length})
+              </div>
+              <ul className="space-y-1 text-foreground/85">
+                {readiness.scoped.map((sc) => {
                   const text = String(sc.why ?? sc.reason ?? sc.text ?? sc.name ?? JSON.stringify(sc));
                   return (
-                    <li key={idx} className="px-3 py-2 text-muted-foreground leading-relaxed">
-                      {text}
+                    <li key={text} className="leading-relaxed">
+                      • {text}
                     </li>
                   );
                 })}

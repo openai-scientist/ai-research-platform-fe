@@ -932,55 +932,99 @@ export function HandoffScene({
                     </TableRow>
                   </TableHeader>
                   <TableBody className="@max-2xl:block">
-                    {groupedConstraints.map((c) => (
-                      <TableRow
-                        key={c.key}
-                        className="border-border/60 hover:bg-muted/20 @max-2xl:flex @max-2xl:flex-col @max-2xl:gap-1 @max-2xl:px-5 @max-2xl:py-3 @max-2xl:[&>td]:p-0"
-                      >
-                        <TableCell className="py-3 pl-5 font-medium text-foreground whitespace-nowrap">
-                          {c.label}
-                        </TableCell>
-                        <TableCell className="max-w-56 whitespace-normal py-3 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                          {c.kind === "sealed_part" && holdoutSplit
-                            ? `${formatMaybeInt(holdoutSplit.confirmation)} rows`
-                            : formatColList(c.columns)}
-                        </TableCell>
-                        <TableCell className="whitespace-normal py-3 pr-5 text-foreground/85 leading-relaxed">
-                          {c.notes.size > 0 ? (
-                            <Collapsible>
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span>{c.rule}</span>
-                                <CollapsibleTrigger asChild>
-                                  <Button
-                                    type="button"
-                                    variant="outline"
-                                    size="xs"
-                                    className="cursor-pointer [&[aria-expanded=true]>svg]:rotate-180"
-                                  >
-                                    Detail
-                                    <ChevronDown data-icon="inline-end" className="transition-transform" aria-hidden />
-                                  </Button>
-                                </CollapsibleTrigger>
-                              </div>
-                              <CollapsibleContent>
-                                <ul className="mt-2 list-disc space-y-1.5 border-l-2 border-border pl-6 text-muted-foreground leading-5 [overflow-wrap:anywhere]">
-                                  {[...c.notes].map((note) => (
-                                    <li key={note}>{note}</li>
-                                  ))}
-                                </ul>
-                              </CollapsibleContent>
-                            </Collapsible>
-                          ) : (
-                            c.rule
-                          )}
-                        </TableCell>
-                        {hasMixedConstraintLevels && (
-                          <TableCell className="py-3 pr-5 text-right font-mono text-[11px] text-muted-foreground">
-                            {c.binding ? "Binding" : "Info"}
+                    {groupedConstraints.map((c) => {
+                      const dotTone =
+                        c.kind === "outcome"
+                          ? "bg-teal-600 dark:bg-teal-400"
+                          : c.kind === "time_index" ||
+                              c.kind === "time_order" ||
+                              c.kind === "keep_row_order" ||
+                              c.kind === "no_shuffle"
+                            ? "bg-sky-500 dark:bg-sky-400"
+                            : c.kind === "sealed_part" || c.kind === "exploratory_only"
+                              ? "bg-amber-500 dark:bg-amber-400"
+                              : c.kind === "forbidden_column" ||
+                                  c.kind === "forbidden_predictor" ||
+                                  c.kind === "identifier"
+                                ? "bg-rose-500 dark:bg-rose-400"
+                                : "bg-muted-foreground/50";
+                      const visibleCols = c.columns.slice(0, 3);
+                      const hiddenCols = c.columns.slice(3);
+
+                      return (
+                        <TableRow
+                          key={c.key}
+                          className="border-border/60 hover:bg-muted/20 @max-2xl:flex @max-2xl:flex-col @max-2xl:gap-1.5 @max-2xl:px-5 @max-2xl:py-3 @max-2xl:[&>td]:p-0"
+                        >
+                          <TableCell className="whitespace-nowrap py-3 pl-5 font-medium text-foreground">
+                            <span className="inline-flex items-center gap-2">
+                              <span className={cn("size-1.5 shrink-0 rounded-full", dotTone)} aria-hidden />
+                              <span>{c.label}</span>
+                            </span>
                           </TableCell>
-                        )}
-                      </TableRow>
-                    ))}
+                          <TableCell className="max-w-56 whitespace-normal py-3">
+                            {c.kind === "sealed_part" && holdoutSplit ? (
+                              <span className="inline-flex rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[11px] text-amber-800 tabular-nums dark:border-amber-400/35 dark:text-amber-300">
+                                {formatMaybeInt(holdoutSplit.confirmation)} rows
+                              </span>
+                            ) : c.columns.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {visibleCols.map((col) => (
+                                  <code
+                                    key={col}
+                                    className="rounded border border-border/75 bg-muted/45 px-1.5 py-0.5 font-mono text-[11px] text-foreground/90"
+                                  >
+                                    {col}
+                                  </code>
+                                ))}
+                                {hiddenCols.length > 0 && (
+                                  <span
+                                    title={c.columns.join(", ")}
+                                    className="rounded border border-border/70 bg-muted/30 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                                  >
+                                    +{hiddenCols.length}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground">{formatColList(c.columns)}</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="whitespace-normal py-3 pr-5 text-foreground/85 leading-relaxed">
+                            {c.notes.size > 0 ? (
+                              <Collapsible>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                  <span>{c.rule}</span>
+                                  <CollapsibleTrigger asChild>
+                                    <button
+                                      type="button"
+                                      className="inline-flex cursor-pointer items-center gap-0.5 whitespace-nowrap rounded px-1.5 py-0.5 font-medium text-[11px] text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground [&[aria-expanded=true]>svg]:rotate-180"
+                                    >
+                                      <span>Rationale ({c.notes.size})</span>
+                                      <ChevronDown className="size-3 transition-transform" aria-hidden />
+                                    </button>
+                                  </CollapsibleTrigger>
+                                </div>
+                                <CollapsibleContent>
+                                  <ul className="mt-2 space-y-1 border-border/75 border-l-2 pl-3 text-[11.5px] text-muted-foreground leading-relaxed [overflow-wrap:anywhere]">
+                                    {[...c.notes].map((note) => (
+                                      <li key={note}>{note}</li>
+                                    ))}
+                                  </ul>
+                                </CollapsibleContent>
+                              </Collapsible>
+                            ) : (
+                              c.rule
+                            )}
+                          </TableCell>
+                          {hasMixedConstraintLevels && (
+                            <TableCell className="py-3 pr-5 text-right font-mono text-[11px] text-muted-foreground">
+                              {c.binding ? "Binding" : "Info"}
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </div>

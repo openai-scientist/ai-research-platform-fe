@@ -41,6 +41,46 @@ export function humanizeHswKey(raw: string | null | undefined): string {
     .trim();
 }
 
+export function capitalizeSentence(raw: string | null | undefined): string {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return "";
+  return trimmed.replace(/^[a-z]/, (c) => c.toUpperCase());
+}
+
+const VARIABLE_ROLE_LABELS: Record<string, string> = {
+  y: "Outcome",
+  outcome: "Outcome",
+  target: "Outcome",
+  x: "Predictor",
+  predictors: "Predictors",
+  predictor: "Predictor",
+  exposure: "Exposure",
+  adjustment: "Adjustments",
+  adjustments: "Adjustments",
+  controls: "Controls",
+  control: "Controls",
+  moderator: "Moderator",
+  moderators: "Moderators",
+  mediator: "Mediator",
+  group: "Grouping",
+  time: "Time index",
+};
+
+export function formatVariableRoleLabel(role: string): string {
+  const lower = role.trim().toLowerCase();
+  return VARIABLE_ROLE_LABELS[lower] ?? humanizeHswKey(role);
+}
+
+export function formatScreeningCriterion(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const exMatch = /^exclude[_-\s]?(\d+)$/i.exec(trimmed);
+  if (exMatch) return `Exclusion rule ${exMatch[1]}`;
+  const inMatch = /^include[_-\s]?(\d+)$/i.exec(trimmed);
+  if (inMatch) return `Inclusion rule ${inMatch[1]}`;
+  return humanizeHswKey(trimmed);
+}
+
 export function shortSourceCite(
   authors: readonly string[] | undefined,
   year: number | null | undefined,
@@ -303,12 +343,12 @@ export function HswDetailDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className={cn("flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0", maxWidth)}>
         <DialogHeader className="shrink-0 gap-1 border-b px-5 py-4 pr-12">
-          <DialogTitle className="font-heading text-base text-foreground">{title}</DialogTitle>
-          {description && <DialogDescription className="text-xs">{description}</DialogDescription>}
+          <DialogTitle className="font-heading text-base text-foreground leading-snug">{title}</DialogTitle>
+          {description && <DialogDescription className="text-xs leading-relaxed">{description}</DialogDescription>}
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">{children}</div>
         {footer && (
-          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-muted/35 px-5 py-3">
+          <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t bg-muted/25 px-5 py-3">
             {footer}
           </footer>
         )}

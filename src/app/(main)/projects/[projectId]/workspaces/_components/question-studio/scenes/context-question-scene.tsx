@@ -23,10 +23,12 @@ import { stripInternalIdsFromCopy } from "../../data-studio/timeline-reducer";
 import { IntakeDialog, ProposeQuestionDialog } from "../hsw-dialogs";
 import { PinDataCardDialog } from "../pin-data-card-dialog";
 import {
+  capitalizeSentence,
   extractRecordText,
   formatClaimCeiling,
   formatDomainLabel,
   formatMaybeInt,
+  formatVariableRoleLabel,
   HswDetailDialog,
   HswSection,
   humanizeHswKey,
@@ -99,7 +101,7 @@ export function ContextScene({
   const ctx = summary?.context;
   const review = summary?.review;
   const data = ctx?.data;
-  const objective = stripInternalIdsFromCopy(ctx?.objective || ctx?.objective_display || "");
+  const objective = stripInternalIdsFromCopy(ctx?.objective ?? ctx?.objective_display ?? "");
   const scope = stripInternalIdsFromCopy(ctx?.scope ?? "");
   const purpose = ctx?.purpose && {
     use: stripInternalIdsFromCopy(ctx.purpose.use ?? ""),
@@ -239,7 +241,7 @@ export function ContextScene({
       </div>
 
       {/* 3. How the findings will be used (Decision criteria A / B) */}
-      {(purpose?.if_a || purpose?.if_b || purpose?.use) && (
+      {(Boolean(purpose?.if_a) || Boolean(purpose?.if_b) || Boolean(purpose?.use)) && (
         <section aria-label="Decision criteria" className="flex flex-col gap-2.5">
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="font-heading font-semibold text-foreground text-sm">How the findings will be used</h3>
@@ -251,7 +253,7 @@ export function ContextScene({
                 If the association is supported
               </div>
               <p className="mt-1.5 text-foreground/90 text-xs leading-relaxed">
-                {purpose?.if_a || purpose?.use || "Not specified yet."}
+                {purpose?.if_a ?? purpose?.use ?? "Not specified yet."}
               </p>
             </div>
             <div className="rounded-xl border border-border/80 bg-card p-4">
@@ -259,7 +261,7 @@ export function ContextScene({
                 If the result is inconclusive or reversed
               </div>
               <p className="mt-1.5 text-foreground/90 text-xs leading-relaxed">
-                {purpose?.if_b || "Report uncertainty and limitations before acting."}
+                {purpose?.if_b ?? "Report uncertainty and limitations before acting."}
               </p>
             </div>
           </div>
@@ -729,15 +731,36 @@ export function QuestionScene({
           if (!open) setSelectedQuestion(null);
         }}
         title={
-          selectedQuestion
-            ? selectedQuestion.role === "primary"
-              ? "Primary research question"
-              : "Candidate question"
-            : "Question detail"
+          selectedQuestion ? (
+            <span className="flex flex-wrap items-center gap-2">
+              <span>{selectedQuestion.role === "primary" ? "Primary research question" : "Candidate question"}</span>
+              <Badge
+                variant="outline"
+                className={cn(
+                  "h-5 px-2 text-[10.5px]",
+                  selectedQuestion.role === "primary"
+                    ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                    : "border-border bg-muted/50 text-muted-foreground",
+                )}
+              >
+                {selectedQuestion.role === "primary" ? "Selected" : "Candidate"}
+              </Badge>
+            </span>
+          ) : (
+            "Question detail"
+          )
         }
         description={
           selectedQuestion
-            ? `${humanizeHswKey(selectedQuestion.family)} · ${humanizeHswKey(selectedQuestion.kind)} · v${selectedQuestion.detail.version}`
+            ? (() => {
+                const fam = humanizeHswKey(selectedQuestion.family);
+                const kind = humanizeHswKey(selectedQuestion.kind);
+                const parts = [
+                  kind.toLowerCase().includes(fam.toLowerCase().slice(0, 6)) ? kind : `${fam} · ${kind}`,
+                  `v${selectedQuestion.detail.version}`,
+                ];
+                return parts.join(" · ");
+              })()
             : undefined
         }
         footer={
@@ -766,87 +789,108 @@ export function QuestionScene({
       >
         {selectedQuestion && (
           <div className="flex flex-col gap-3.5 text-xs">
-            <div>
-              <div className="font-medium text-foreground">Full question</div>
-              <p className="mt-1 font-medium text-foreground/95 leading-relaxed">{selectedQuestion.question}</p>
+            {/* Hero question + rationale */}
+            <div className="rounded-r-lg border-foreground/70 border-l-2 bg-muted/25 px-3.5 py-3">
+              <p className="font-medium text-foreground text-sm leading-relaxed">{selectedQuestion.question}</p>
+              {selectedQuestion.rationale && (
+                <p className="mt-2 border-border/60 border-t pt-2 text-muted-foreground leading-relaxed">
+                  <strong className="font-medium text-foreground/85">Why it matters:</strong>{" "}
+                  {selectedQuestion.rationale}
+                </p>
+              )}
             </div>
 
-            {selectedQuestion.rationale && (
-              <div>
-                <div className="font-medium text-foreground">Why it matters</div>
-                <p className="mt-1 text-muted-foreground leading-relaxed">{selectedQuestion.rationale}</p>
-              </div>
+            {/* Human-labeled Variables mapping */}
+            {selectedQuestion.targets && Object.keys(selectedQuestion.targets).length > 0 && (
+              <dl className="divide-y divide-border/60 rounded-lg border border-border/75 bg-card">
+                {Object.entries(selectedQuestion.targets).map(([role, cols]) => (
+                  <div key={role} className="grid grid-cols-[6.5rem_1fr] items-center gap-2 px-3 py-2">
+                    <dt className="text-muted-foreground">{formatVariableRoleLabel(role)}</dt>
+                    <dd className="flex flex-wrap gap-1">
+                      {cols.map((col) => (
+                        <code
+                          key={`${role}-${col}`}
+                          className="rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+                        >
+                          {col}
+                        </code>
+                      ))}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
             )}
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {selectedQuestion.population && (
-                <div className="rounded-lg border bg-muted/20 p-3">
-                  <div className="font-mono text-[10px] text-muted-foreground uppercase">Population</div>
-                  <p className="mt-1 text-foreground/90">{selectedQuestion.population}</p>
-                </div>
-              )}
-              {selectedQuestion.unit && (
-                <div className="rounded-lg border bg-muted/20 p-3">
-                  <div className="font-mono text-[10px] text-muted-foreground uppercase">Unit of analysis</div>
-                  <p className="mt-1 text-foreground/90">{selectedQuestion.unit}</p>
-                </div>
-              )}
-            </div>
-
-            {selectedQuestion.targets && Object.keys(selectedQuestion.targets).length > 0 && (
-              <div>
-                <div className="font-medium text-foreground">Target &amp; adjustment variables</div>
-                <div className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
-                  {Object.entries(selectedQuestion.targets).map(([role, cols]) => (
-                    <span key={role} className="rounded border bg-muted/40 px-2 py-0.5">
-                      <span className="text-muted-foreground">{role}:</span>{" "}
-                      <strong className="font-medium text-foreground">{cols.join(", ")}</strong>
-                    </span>
-                  ))}
-                </div>
+            {/* Study scope */}
+            {(Boolean(selectedQuestion.population) || Boolean(selectedQuestion.unit)) && (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {selectedQuestion.population && (
+                  <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
+                    <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                      Population
+                    </div>
+                    <p className="mt-1 text-foreground/90 leading-relaxed">{selectedQuestion.population}</p>
+                  </div>
+                )}
+                {selectedQuestion.unit && (
+                  <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
+                    <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                      Unit of analysis
+                    </div>
+                    <p className="mt-1 text-foreground/90 leading-relaxed">{selectedQuestion.unit}</p>
+                  </div>
+                )}
               </div>
             )}
 
             {selectedQuestion.done_when && (
-              <div>
-                <div className="font-medium text-foreground">Completion criteria</div>
-                <p className="mt-1 text-muted-foreground leading-relaxed">{selectedQuestion.done_when}</p>
+              <div className="rounded-lg border border-border/75 bg-muted/20 px-3 py-2.5">
+                <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                  Completion criteria
+                </div>
+                <p className="mt-1 text-foreground/90 leading-relaxed">{selectedQuestion.done_when}</p>
               </div>
             )}
 
-            {selectedQuestion.threats.length > 0 && (
-              <div>
-                <div className="font-medium text-foreground">Threats to validity</div>
-                <ul className="mt-1 list-disc space-y-1 pl-4 text-muted-foreground">
-                  {selectedQuestion.threats.map((t, i) => (
-                    <li key={i}>{t}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {selectedQuestion.rivals.length > 0 && (
-              <div>
-                <div className="font-medium text-foreground">Rival explanations</div>
-                <ul className="mt-1 list-disc space-y-1 pl-4 text-muted-foreground">
-                  {selectedQuestion.rivals.map((r, i) => (
-                    <li key={i}>{r}</li>
-                  ))}
-                </ul>
+            {(selectedQuestion.threats.length > 0 || selectedQuestion.rivals.length > 0) && (
+              <div
+                className={cn(
+                  "grid grid-cols-1 gap-3",
+                  selectedQuestion.threats.length > 0 && selectedQuestion.rivals.length > 0 && "sm:grid-cols-2",
+                )}
+              >
+                {selectedQuestion.threats.length > 0 && (
+                  <div>
+                    <div className="font-medium text-foreground">Threats to validity</div>
+                    <ul className="mt-1 list-disc space-y-1 pl-4 text-muted-foreground leading-relaxed">
+                      {selectedQuestion.threats.map((t, i) => (
+                        <li key={i}>{t}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {selectedQuestion.rivals.length > 0 && (
+                  <div>
+                    <div className="font-medium text-foreground">Rival explanations</div>
+                    <ul className="mt-1 list-disc space-y-1 pl-4 text-muted-foreground leading-relaxed">
+                      {selectedQuestion.rivals.map((r, i) => (
+                        <li key={i}>{r}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
 
             {selectedQuestion.claim_ceiling && (
-              <div className="rounded-lg border bg-muted/20 p-3">
-                <div className="font-medium text-foreground">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-lg border border-border/75 bg-muted/25 px-3 py-2">
+                <span className="font-medium text-foreground">
                   Claim scope: {formatClaimCeiling(selectedQuestion.claim_ceiling)}
-                </div>
+                </span>
                 {selectedQuestion.claim_ceiling_reasons.length > 0 && (
-                  <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
-                    {selectedQuestion.claim_ceiling_reasons.map((r, i) => (
-                      <li key={i}>{r}</li>
-                    ))}
-                  </ul>
+                  <span className="text-muted-foreground">
+                    · {selectedQuestion.claim_ceiling_reasons.map((r) => capitalizeSentence(r)).join("; ")}
+                  </span>
                 )}
               </div>
             )}
