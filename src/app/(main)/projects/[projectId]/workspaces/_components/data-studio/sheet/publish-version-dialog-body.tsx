@@ -294,8 +294,8 @@ export function PublishVersionDialogBody({
             Resolve before publishing
           </p>
           <ul className="list-disc space-y-1 pl-4 text-rose-900/90 dark:text-rose-200/90">
-            {integrityErrors.map((err) => (
-              <li key={err}>{err}</li>
+            {integrityErrors.map((err, idx) => (
+              <li key={`${err.code}:${idx}`}>{err.message || err.code}</li>
             ))}
           </ul>
         </div>

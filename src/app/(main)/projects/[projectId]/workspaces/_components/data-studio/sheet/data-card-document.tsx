@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   ArrowRight,
@@ -19,10 +18,8 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
 import { useApiQuery } from "@/hooks/use-api";
-import { dswRootKey, invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
+import { dswRootKey } from "@/hooks/use-dsw-workflow";
 import { dswHandoff } from "@/lib/api/services/dsw";
 
 import { currentHandoffForVersion, deriveReadinessView } from "../readiness-model";
@@ -268,14 +265,10 @@ export function DataCardDocument({
     activeDatasetName,
     evaluatedFindings,
     onSelectPhase,
+    setInspector,
   } = controller;
 
-  const queryClient = useQueryClient();
-
   const [checksOpen, setChecksOpen] = useState(false);
-  const [publishFormOpen, setPublishFormOpen] = useState(false);
-  const [restatement, setRestatement] = useState("");
-  const [publishing, setPublishing] = useState(false);
   const [selectedColName, setSelectedColName] = useState<string | null>(null);
 
   const published = progress.phases?.find((p) => p.key === "handoff")?.published === true;
@@ -611,34 +604,11 @@ export function DataCardDocument({
   const questionsCount = handoff?.candidate_questions?.length ?? 0;
   const integrityErrors = previewQuery.data?.integrity_errors ?? [];
 
-  const publishBlocked = publishing || integrityErrors.length > 0 || !previewQuery.data || previewQuery.isError;
   const cleanVersionText = handoff?.clean_version
     ? `Clean v${handoff.clean_version.number}`
     : controller.headVersion
       ? `Clean ${versionLabel(controller.headVersion)}`
       : "Working copy";
-
-  const handlePublish = async () => {
-    if (!canWrite || revisionNumber === null || publishBlocked) return;
-    setPublishing(true);
-    try {
-      const res = await dswHandoff.publishRevision(projectId, workspaceId, revisionNumber, {
-        restatement: restatement.trim() || null,
-      });
-      toast.success(`Published dataset version v${res.data.version_number}`, {
-        description: `Frozen from working revision #${revisionNumber}.`,
-      });
-      setRestatement("");
-      setPublishFormOpen(false);
-      await invalidateDswWorkspace(queryClient, projectId, workspaceId);
-    } catch (err) {
-      const message =
-        err instanceof Error && err.message ? err.message : "Could not publish dataset version. Please try again.";
-      toast.error(message);
-    } finally {
-      setPublishing(false);
-    }
-  };
 
   const isReadyConfirmation = readinessView.status === "confirmation";
 
@@ -715,8 +685,7 @@ export function DataCardDocument({
                   type="button"
                   size="xs"
                   className="h-7 whitespace-nowrap"
-                  disabled={publishBlocked}
-                  onClick={() => setPublishFormOpen((prev) => !prev)}
+                  onClick={() => setInspector({ kind: "handoff_publish" })}
                 >
                   <Rocket data-icon="inline-start" />
                   {published ? "Publish new version" : "Publish version"}
@@ -845,45 +814,6 @@ export function DataCardDocument({
             </div>
           ))}
         </section>
-      )}
-
-      {/* Optional Inline Publish Form */}
-      {publishFormOpen && revisionNumber !== null && canWrite && (
-        <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-secondary/25 p-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
-            <span className="font-medium text-foreground">
-              Freeze working revision #{revisionNumber} as a published dataset version
-            </span>
-            {previewQuery.data && (
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {numFmt.format(previewQuery.data.looks)} looks · ceiling: {previewQuery.data.claim_level}
-              </span>
-            )}
-          </div>
-          <Textarea
-            rows={2}
-            disabled={publishing}
-            value={restatement}
-            onChange={(e) => setRestatement(e.target.value)}
-            placeholder="Brief summary of cleaning decisions and remaining limitations (optional in standard mode)…"
-            className="bg-background text-xs"
-          />
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              disabled={publishing}
-              onClick={() => setPublishFormOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button type="button" size="xs" disabled={publishBlocked} onClick={() => void handlePublish()}>
-              {publishing ? <Spinner data-icon="inline-start" /> : <Rocket data-icon="inline-start" />}
-              {publishing ? "Publishing…" : `Confirm & publish revision #${revisionNumber}`}
-            </Button>
-          </div>
-        </div>
       )}
 
       {/* 2. Dataset Anatomy Visual Band (Holdout Split + Leakage Guardrails + Interactive Column Blueprint) */}
