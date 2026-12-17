@@ -143,8 +143,10 @@ export function DataSheetCanvas({
 }) {
   const gridRef = useRef<HTMLDivElement>(null);
   const tableStageRef = useRef<HTMLDivElement>(null);
+  const manualViewRef = useRef(false);
   const [showRows, setShowRows] = useState(
-    controller.activePhase === "understand" || controller.activePhase === "treat",
+    (controller.activePhase === "understand" && (controller.dictionary?.columns.length ?? 0) === 0) ||
+      controller.activePhase === "treat",
   );
   const [sweepIdx, setSweepIdx] = useState<number | null>(null);
 
@@ -233,6 +235,7 @@ export function DataSheetCanvas({
     ? columns.filter((name) => name === focusedColumn || (name.length > 2 && decisionText.includes(name)))
     : [];
   const inspectColumn = (name: string) => {
+    manualViewRef.current = true;
     setInspectedColumn(name);
     setShowRows(true);
     requestAnimationFrame(() => scrollGridToColumn(gridRef.current, name));
@@ -360,11 +363,26 @@ export function DataSheetCanvas({
           : null
       : null;
 
+  const describedCount = dictionary?.columns.length ?? 0;
+  const hasDictionary = describedCount > 0;
+  const dictionaryReady = hasDictionary && (columns.length === 0 || describedCount >= columns.length);
+  const hasDictionaryRef = useRef(hasDictionary);
+  hasDictionaryRef.current = hasDictionary;
+
   const phaseMeta = PHASE_META[activePhase] ?? PHASE_META.understand;
   useEffect(() => {
+    manualViewRef.current = false;
     setInspectedColumn(null);
-    setShowRows(activePhase === "understand" || activePhase === "treat");
+    setShowRows((activePhase === "understand" && !hasDictionaryRef.current) || activePhase === "treat");
   }, [activePhase]);
+
+  useEffect(() => {
+    if (activePhase !== "understand" || manualViewRef.current || isScanningAnim) return;
+    if (dictionaryReady || (hasDictionary && !liveWorking)) {
+      sweepDoneRef.current = sweepKey;
+      setShowRows(false);
+    }
+  }, [activePhase, dictionaryReady, hasDictionary, isScanningAnim, liveWorking, sweepKey]);
 
   // ---- Treat column-by-column sweep (Red error highlight -> Green fix transition) ----
   const treatUnfixedErrors = useMemo(
@@ -585,12 +603,15 @@ export function DataSheetCanvas({
                 aria-label="Center workspace view"
                 size="sm"
                 value={showRows ? "table" : "scene"}
-                onChange={(next) => setShowRows(next === "table")}
+                onChange={(next) => {
+                  manualViewRef.current = true;
+                  setShowRows(next === "table");
+                }}
                 options={
                   activePhase === "understand"
                     ? [
-                        { value: "table", label: "Data table" },
                         { value: "scene", label: "Dictionary" },
+                        { value: "table", label: "Data table" },
                       ]
                     : activePhase === "treat"
                       ? [
