@@ -23,6 +23,7 @@ import {
   type LiveAgentChoreography,
   useChangedKeys,
 } from "../data-studio/sheet/live-agent-choreography";
+import { stripInternalIdsFromCopy } from "../data-studio/timeline-reducer";
 import { cleanExtractedQuote, formatEvidenceSource } from "./hsw-literature-tab";
 import {
   type HswLiveFeedData,
@@ -755,10 +756,12 @@ export function HswSynthesis({
 
             <div className="flex flex-col gap-2">
               <h2 className="font-heading text-lg font-semibold text-foreground leading-snug tracking-tight">
-                {primaryGap?.text ?? primaryCmp?.focus ?? "Synthesized evidence gap"}
+                {stripInternalIdsFromCopy(primaryGap?.text ?? primaryCmp?.focus ?? "Synthesized evidence gap")}
               </h2>
               {primaryCmp?.differences && (
-                <p className="text-sm text-muted-foreground leading-relaxed">{primaryCmp.differences}</p>
+                <p className="text-sm text-muted-foreground leading-relaxed">
+                  {stripInternalIdsFromCopy(primaryCmp.differences)}
+                </p>
               )}
             </div>
 
@@ -771,7 +774,9 @@ export function HswSynthesis({
                       <span className="size-1.5 rounded-full bg-muted-foreground/60" aria-hidden />
                       What prior work proved
                     </span>
-                    <p className="text-sm text-foreground/90 leading-relaxed">{primaryGap.justification.known}</p>
+                    <p className="text-sm text-foreground/90 leading-relaxed">
+                      {stripInternalIdsFromCopy(primaryGap.justification.known)}
+                    </p>
                   </div>
                 )}
                 {primaryGap.justification.open_problem && (
@@ -780,7 +785,9 @@ export function HswSynthesis({
                       <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
                       Why it can&apos;t be reused as-is
                     </span>
-                    <p className="text-sm text-foreground leading-relaxed">{primaryGap.justification.open_problem}</p>
+                    <p className="text-sm text-foreground leading-relaxed">
+                      {stripInternalIdsFromCopy(primaryGap.justification.open_problem)}
+                    </p>
                   </div>
                 )}
                 {primaryGap.justification.contribution && (
@@ -790,7 +797,7 @@ export function HswSynthesis({
                       What this study will prove
                     </span>
                     <p className="text-sm text-foreground/90 leading-relaxed">
-                      {primaryGap.justification.contribution}
+                      {stripInternalIdsFromCopy(primaryGap.justification.contribution)}
                     </p>
                   </div>
                 )}

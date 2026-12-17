@@ -318,7 +318,7 @@ function CreateQuestionWorkspaceDialogBody({
     selectedDataWs?.name ?? (startingMode === "literature" ? "Literature first" : "Decide later");
 
   const reference = selectedDataWs
-    ? `Requested data workspace: ${selectedDataWs.name} (${selectedDataWs.id})`
+    ? `Requested data workspace: ${selectedDataWs.name}`
     : startingMode === "literature"
       ? "Start with a literature review."
       : "";
@@ -379,8 +379,8 @@ function CreateQuestionWorkspaceDialogBody({
       if (selectedDataWs) {
         promptLines.push(
           pinnedCard
-            ? `Pinned Data Card from Data workspace: ${selectedDataWs.name} (${selectedDataWs.id}). Read the pinned handoff with read_input first.`
-            : `Referenced Data workspace: ${selectedDataWs.name} (${selectedDataWs.id}).`,
+            ? `Pinned Data Card from Data workspace: ${selectedDataWs.name}. Read the pinned handoff with read_input first.`
+            : `Referenced Data workspace: ${selectedDataWs.name}.`,
         );
       } else if (startingMode === "literature") {
         promptLines.push("Start with a literature review first before pinning a dataset.");

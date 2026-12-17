@@ -702,18 +702,26 @@ function isOpaqueIdValue(value: string): boolean {
   return false;
 }
 
-/** Strips opaque backend object IDs / hashes like `(decision-b98dc8d4403d3ee4)` from user-facing copy. */
+const OPAQUE_ID_TOKEN =
+  "(?:[a-z_]+[-:](?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|(?=[a-f0-9]*\\d)[a-f0-9]{8,})(?:@\\d+)?|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(?:@\\d+)?|(?=[a-f0-9]*\\d)[a-f0-9]{24,})";
+const PAREN_OPAQUE_IDS_RE = new RegExp(
+  `\\s*\\(\\s*(?:(?:see|ref|refs|id|ids|from)\\s*:?\\s*)?${OPAQUE_ID_TOKEN}(?:\\s*(?:,|;|and)\\s*${OPAQUE_ID_TOKEN})*\\s*\\)`,
+  "gi",
+);
+const BARE_UUID_RE = /\b[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(?:@\d+)?\b/gi;
+const PREFIXED_HEX_ID_RE = /\b[a-z_]+[-:](?=[a-f0-9]*\d)[a-f0-9]{8,}(?:@\d+)?\b/gi;
+const LONG_HEX_HASH_RE = /\b(?=[a-f0-9]*\d)[a-f0-9]{24,}\b/gi;
+
+/** Strips opaque backend object IDs / UUIDs / hashes like `(decision-b98dc8d4403d3ee4)` from user-facing copy. */
 export function stripInternalIdsFromCopy(text: string): string {
   return text
-    .replace(
-      /\s*\(\s*(?:[a-z_]+[-:][a-f0-9]{8,}(?:-[a-f0-9]{4,}){0,4}(?:@\d+)?|[a-f0-9]{24,})(?:\s*,\s*(?:[a-z_]+[-:][a-f0-9]{8,}(?:-[a-f0-9]{4,}){0,4}(?:@\d+)?|[a-f0-9]{24,}))*\s*\)/gi,
-      "",
-    )
-    .replace(/\b[a-z_]+:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?:@\d+)?\b/gi, "")
-    .replace(/\b[a-z_]+-[a-f0-9]{10,}\b/gi, "")
-    .replace(/\b[a-f0-9]{32,}\b/gi, "")
-    .replace(/\s+([.,;:])/g, "$1")
-    .replace(/\s{2,}/g, " ")
+    .replace(PAREN_OPAQUE_IDS_RE, "")
+    .replace(BARE_UUID_RE, "")
+    .replace(PREFIXED_HEX_ID_RE, "")
+    .replace(LONG_HEX_HASH_RE, "")
+    .replace(/\(\s*[,;:\s]*\)/g, "")
+    .replace(/\s+([.,;:?!])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
     .trim();
 }
 

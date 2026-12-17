@@ -36,7 +36,7 @@ import {
   type LiveAgentChoreography,
   useChangedKeys,
 } from "../data-studio/sheet/live-agent-choreography";
-import { summarizeQuestionRefs } from "../data-studio/timeline-reducer";
+import { stripInternalIdsFromCopy, summarizeQuestionRefs } from "../data-studio/timeline-reducer";
 import { workspaceUrl } from "../workspace-links";
 import { IntakeDialog, ProposeQuestionDialog } from "./hsw-dialogs";
 import {
@@ -390,10 +390,12 @@ export function HswContextTab({
               {intake?.problem ? (
                 <>
                   <p className="font-heading text-[17px] font-semibold text-foreground leading-snug tracking-tight">
-                    {intake.problem}
+                    {stripInternalIdsFromCopy(intake.problem)}
                   </p>
                   {intake.scope && (
-                    <p className="font-mono text-[11.5px] text-muted-foreground leading-relaxed">{intake.scope}</p>
+                    <p className="font-mono text-[11.5px] text-muted-foreground leading-relaxed">
+                      {stripInternalIdsFromCopy(intake.scope)}
+                    </p>
                   )}
                 </>
               ) : choreography?.working ? (
@@ -554,7 +556,7 @@ export function HswContextTab({
                       Study goal
                     </span>
                     <p className="font-medium text-foreground text-xs leading-relaxed">
-                      {purpose.use ?? "No study goal recorded yet."}
+                      {purpose.use ? stripInternalIdsFromCopy(purpose.use) : "No study goal recorded yet."}
                     </p>
                   </div>
 
@@ -587,7 +589,9 @@ export function HswContextTab({
                         <span className="size-1.5 rounded-full bg-teal-600 dark:bg-teal-400" aria-hidden />
                         If supported → Action A
                       </div>
-                      <p className="text-foreground/90 leading-relaxed">{purpose.if_a ?? "No action specified."}</p>
+                      <p className="text-foreground/90 leading-relaxed">
+                        {purpose.if_a ? stripInternalIdsFromCopy(purpose.if_a) : "No action specified."}
+                      </p>
                     </div>
 
                     <div className="flex flex-col gap-1.5 rounded-xl border border-amber-600/25 bg-amber-500/[0.06] p-4 text-xs dark:border-amber-400/25">
@@ -596,7 +600,7 @@ export function HswContextTab({
                         If refuted → Action B
                       </div>
                       <p className="text-foreground/90 leading-relaxed">
-                        {purpose.if_b ?? "No fallback action specified."}
+                        {purpose.if_b ? stripInternalIdsFromCopy(purpose.if_b) : "No fallback action specified."}
                       </p>
                     </div>
                   </div>
@@ -923,7 +927,9 @@ export function HswContextTab({
                                 </span>
                               </div>
                               {guardrail && (
-                                <p className="mt-0.5 text-[11px] text-muted-foreground leading-relaxed">{guardrail}</p>
+                                <p className="mt-0.5 text-[11px] text-muted-foreground leading-relaxed">
+                                  {stripInternalIdsFromCopy(guardrail)}
+                                </p>
                               )}
                             </div>
                           </li>
@@ -1141,10 +1147,12 @@ export function HswContextTab({
                               )}
                             </div>
                             <p className="mt-1.5 font-heading text-[15px] font-medium text-foreground leading-snug">
-                              {q.text}
+                              {stripInternalIdsFromCopy(q.text)}
                             </p>
                             {q.why_it_matters && (
-                              <p className="mt-1 text-muted-foreground text-xs leading-relaxed">{q.why_it_matters}</p>
+                              <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
+                                {stripInternalIdsFromCopy(q.why_it_matters)}
+                              </p>
                             )}
                             {targetEntries.length > 0 && (
                               <div className="mt-2.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
@@ -1204,7 +1212,9 @@ export function HswContextTab({
                                 <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
                                   Target population
                                 </div>
-                                <p className="mt-0.5 text-foreground/85 leading-relaxed">{q.population}</p>
+                                <p className="mt-0.5 text-foreground/85 leading-relaxed">
+                                  {stripInternalIdsFromCopy(q.population)}
+                                </p>
                               </div>
                             )}
                             {q.done_when && (
@@ -1212,7 +1222,9 @@ export function HswContextTab({
                                 <div className="font-mono text-[10px] text-teal-800 uppercase tracking-wider dark:text-teal-300">
                                   Completion bar (done when)
                                 </div>
-                                <p className="mt-0.5 text-foreground/85 leading-relaxed">{q.done_when}</p>
+                                <p className="mt-0.5 text-foreground/85 leading-relaxed">
+                                  {stripInternalIdsFromCopy(q.done_when)}
+                                </p>
                               </div>
                             )}
                           </div>
@@ -1228,7 +1240,7 @@ export function HswContextTab({
                                 </div>
                                 <ul className="mt-1.5 list-disc space-y-1 pl-4 text-foreground/85 leading-relaxed">
                                   {threats.map((item) => (
-                                    <li key={item}>{item}</li>
+                                    <li key={item}>{stripInternalIdsFromCopy(item)}</li>
                                   ))}
                                 </ul>
                               </div>
@@ -1240,7 +1252,7 @@ export function HswContextTab({
                                 </div>
                                 <ul className="mt-1.5 list-disc space-y-1 pl-4 text-foreground/85 leading-relaxed">
                                   {rivals.map((item) => (
-                                    <li key={item}>{item}</li>
+                                    <li key={item}>{stripInternalIdsFromCopy(item)}</li>
                                   ))}
                                 </ul>
                               </div>

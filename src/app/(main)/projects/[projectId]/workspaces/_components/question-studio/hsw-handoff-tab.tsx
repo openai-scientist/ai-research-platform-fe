@@ -900,7 +900,7 @@ export function HswHandoffTab({
 
           <h2 className="font-heading text-[17px] font-semibold text-foreground leading-snug tracking-tight">
             {primaryQuestion
-              ? primaryQuestion.text
+              ? stripInternalIdsFromCopy(primaryQuestion.text)
               : "Select a primary research question to assemble the Experiment Design handoff brief."}
           </h2>
 
@@ -950,9 +950,11 @@ export function HswHandoffTab({
             {hypotheses.length > 0 ? (
               <ol className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/80 bg-card">
                 {hypotheses.map((h, idx) => {
-                  const cleanStatement = h.rival
-                    ? h.statement.replace(/^rival\s+check\s*:\s*/i, "").replace(/^\w/, (c) => c.toUpperCase())
-                    : h.statement;
+                  const cleanStatement = stripInternalIdsFromCopy(
+                    h.rival
+                      ? h.statement.replace(/^rival\s+check\s*:\s*/i, "").replace(/^\w/, (c) => c.toUpperCase())
+                      : h.statement,
+                  );
                   return (
                     <li key={h.id} className="flex flex-col gap-1.5 px-4 py-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -982,7 +984,7 @@ export function HswHandoffTab({
                       {h.refuted_if && (
                         <p className="text-xs text-muted-foreground leading-relaxed">
                           <span className="font-medium text-foreground/75">Wrong if:</span>{" "}
-                          {renderColumnHighlights(h.refuted_if)}
+                          {renderColumnHighlights(stripInternalIdsFromCopy(h.refuted_if))}
                         </p>
                       )}
                     </li>

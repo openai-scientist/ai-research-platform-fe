@@ -1120,7 +1120,9 @@ export function HswHandoffDetailAside({
                 {primaryQuestion.family}
               </span>
             </div>
-            <p className="font-heading font-medium text-[13px] text-foreground leading-snug">{primaryQuestion.text}</p>
+            <p className="font-heading font-medium text-[13px] text-foreground leading-snug">
+              {stripInternalIdsFromCopy(primaryQuestion.text)}
+            </p>
             {primaryQuestion.unit && (
               <span className="font-mono text-[11px] text-muted-foreground">Unit: {primaryQuestion.unit}</span>
             )}
@@ -1169,10 +1171,11 @@ export function HswHandoffDetailAside({
                       </span>
                     </div>
                   </div>
-                  <p className="text-foreground text-xs leading-snug">{h.statement}</p>
+                  <p className="text-foreground text-xs leading-snug">{stripInternalIdsFromCopy(h.statement)}</p>
                   {h.refuted_if && (
                     <p className="border-l-2 border-rose-500/50 pl-2 text-[11px] text-muted-foreground leading-snug">
-                      <span className="font-medium text-rose-700 dark:text-rose-300">Wrong if:</span> {h.refuted_if}
+                      <span className="font-medium text-rose-700 dark:text-rose-300">Wrong if:</span>{" "}
+                      {stripInternalIdsFromCopy(h.refuted_if)}
                     </p>
                   )}
                 </li>
@@ -1439,13 +1442,17 @@ export function HswSettingsView({
           </SettingsRow>
           <SettingsRow label="Problem & scope" hint="Initial intake recorded for this research line.">
             <div className="flex flex-col gap-1 sm:pt-1">
-              <p className="text-foreground/85 text-sm leading-relaxed">{intake?.problem ?? "Not recorded"}</p>
-              {intake?.scope && <p className="text-muted-foreground text-xs">{intake.scope}</p>}
+              <p className="text-foreground/85 text-sm leading-relaxed">
+                {intake?.problem ? stripInternalIdsFromCopy(intake.problem) : "Not recorded"}
+              </p>
+              {intake?.scope && (
+                <p className="text-muted-foreground text-xs">{stripInternalIdsFromCopy(intake.scope)}</p>
+              )}
             </div>
           </SettingsRow>
           <SettingsRow label="Primary question" hint="Selected research question carried into hypotheses & handoff.">
             <p className="text-muted-foreground text-sm leading-relaxed sm:pt-1">
-              {primaryQuestion?.text || "Not chosen yet"}
+              {primaryQuestion?.text ? stripInternalIdsFromCopy(primaryQuestion.text) : "Not chosen yet"}
             </p>
           </SettingsRow>
         </SettingsGroup>

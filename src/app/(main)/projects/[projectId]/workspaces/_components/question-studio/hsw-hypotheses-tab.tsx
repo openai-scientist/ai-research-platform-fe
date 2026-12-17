@@ -14,6 +14,7 @@ import {
   type LiveAgentChoreography,
   useChangedKeys,
 } from "../data-studio/sheet/live-agent-choreography";
+import { stripInternalIdsFromCopy } from "../data-studio/timeline-reducer";
 import { WriteHypothesisDialog } from "./hsw-dialogs";
 import {
   type HswLiveFeedData,
@@ -34,8 +35,9 @@ const streamedClausesDone = new Set<string>();
 export type RevisionPhase = "idle" | "flagging" | "replacing" | "settled";
 
 function renderHighlightedText(text: string, tone: "neutral" | "support" | "refute" = "neutral"): ReactNode {
-  const parts = text.split(TOKEN_HIGHLIGHT_RE);
-  if (parts.length <= 1) return text;
+  const clean = stripInternalIdsFromCopy(text);
+  const parts = clean.split(TOKEN_HIGHLIGHT_RE);
+  if (parts.length <= 1) return clean;
 
   const numCls =
     tone === "support"
@@ -102,8 +104,9 @@ export function StreamingRevisedText({
   reducedMotion: boolean;
   onPhaseChange?: (phase: RevisionPhase) => void;
 }) {
-  const words = useMemo(() => splitWords(text), [text]);
-  const prevTextRef = useRef(text);
+  const cleanText = useMemo(() => stripInternalIdsFromCopy(text), [text]);
+  const words = useMemo(() => splitWords(cleanText), [cleanText]);
+  const prevTextRef = useRef(cleanText);
   const lastReplayRef = useRef(replayTick);
   const lastSkipRef = useRef(skipTick);
 
@@ -144,10 +147,10 @@ export function StreamingRevisedText({
   // Detect live revisions when an already-rendered clause changes text
   useEffect(() => {
     const prev = prevTextRef.current;
-    if (prev === text) return;
-    prevTextRef.current = text;
+    if (prev === cleanText) return;
+    prevTextRef.current = cleanText;
 
-    if (reducedMotion || !prev.trim() || !text.trim()) {
+    if (reducedMotion || !prev.trim() || !cleanText.trim()) {
       streamedClausesDone.add(streamKey);
       setVisibleWords(words.length);
       setIsInitialStreaming(false);
@@ -160,7 +163,7 @@ export function StreamingRevisedText({
     setIsInitialStreaming(false);
     setVisibleWords(0);
     setRevPhase("flagging");
-  }, [text, reducedMotion, streamKey, words.length]);
+  }, [cleanText, reducedMotion, streamKey, words.length]);
 
   // Drive initial creation / replay word-by-word stream
   useEffect(() => {
@@ -279,7 +282,7 @@ export function StreamingRevisedText({
 
   return (
     <span className={cn(revPhase === "settled" && "rounded bg-teal-500/[0.08] px-0.5 transition-colors duration-700")}>
-      {highlight ? renderHighlightedText(text, tone) : text}
+      {highlight ? renderHighlightedText(cleanText, tone) : cleanText}
     </span>
   );
 }
