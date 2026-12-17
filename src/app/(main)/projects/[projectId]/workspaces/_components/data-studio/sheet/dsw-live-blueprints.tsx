@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { cn } from "cn";
 import { AlertCircle, ArrowLeftRight, Check, EyeOff, Lock, Scale } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { ThinkingOrb } from "thinking-orbs";
+import { type OrbState, ThinkingOrb } from "thinking-orbs";
 
 /**
  * GPU-composited horizontal scanner sweep (`transform: translateX` only).
@@ -314,8 +314,8 @@ const CRITIC_STATES: readonly [ArenaRowState, ArenaRowState, ArenaRowState][] = 
 
 const DATA_AGENT_STATUS_LABELS = ["Shielded", "Citing runs", "Defending", "Defending"] as const;
 const CRITIC_STATUS_LABELS = ["Blind scan", "Replaying", "Probing", "Filing debate"] as const;
-const DATA_ORB_STATES = ["idle", "composing", "working", "working"] as const;
-const CRITIC_ORB_STATES = ["searching", "solving", "solving", "weaving"] as const;
+const DATA_ORB_STATES: readonly OrbState[] = ["breathing", "composing", "working", "working"];
+const CRITIC_ORB_STATES: readonly OrbState[] = ["searching", "solving", "solving", "weaving"];
 
 /**
  * Blind-wall Split Arena blueprint shown in DSW Critique while the independent Critic
@@ -406,7 +406,7 @@ export function DswCritiqueBlueprint({ reducedMotion = false }: { reducedMotion?
             <div className="flex min-w-0 items-center gap-2">
               <ThinkingOrb
                 state={dataOrbState}
-                size={24}
+                size={32}
                 paused={Boolean(reducedMotion) || isBlindWallClosed}
                 aria-label="Data agent"
                 className="shrink-0"
@@ -556,7 +556,7 @@ export function DswCritiqueBlueprint({ reducedMotion = false }: { reducedMotion?
             <div className="flex min-w-0 items-center gap-2">
               <ThinkingOrb
                 state={criticOrbState}
-                size={24}
+                size={32}
                 paused={reducedMotion}
                 aria-label="Critic"
                 className="shrink-0"
