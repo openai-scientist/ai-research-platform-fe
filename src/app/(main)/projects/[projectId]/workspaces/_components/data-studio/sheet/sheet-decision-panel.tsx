@@ -858,7 +858,7 @@ export function SheetGateBody({
 
   return (
     <>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto bg-amber-500/[0.04] px-3.5 pt-3.5 pb-3.5 [overflow-wrap:anywhere] sm:gap-3.5 sm:px-5 sm:pt-4.5 sm:pb-4 dark:bg-amber-400/[0.06]">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain bg-amber-500/[0.04] px-3.5 pt-3.5 pb-3.5 [overflow-wrap:anywhere] [&>*]:shrink-0 sm:gap-3.5 sm:px-5 sm:pt-4.5 sm:pb-4 dark:bg-amber-400/[0.06]">
         {header}
 
         <DecisionReviewSections decision={decision} distinctContext={distinctContext} showContextCallout />

@@ -454,7 +454,7 @@ export function ComposerDecisionDock({
       <div
         data-composer-dock={hasDockedDecision ? "expanded" : "compact"}
         className={cn(
-          inCanvas ? "mx-auto min-h-0 w-full max-w-4xl" : "max-h-[75%] shrink-0",
+          inCanvas ? "mx-auto min-h-0 w-full max-w-4xl flex-1" : "max-h-[75%] shrink-0",
           hasDockedDecision && "flex min-h-0 flex-col",
           hasDockedDecision && !inCanvas && "bg-background px-3 pt-1.5 pb-3",
           hasDockedDecision && setupChat && "bg-transparent px-4 pb-4",
@@ -473,7 +473,7 @@ export function ComposerDecisionDock({
               transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
               className={
                 inCanvas
-                  ? "flex min-h-0 flex-col overflow-y-auto outline-none"
+                  ? "flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
                   : "flex min-h-0 flex-col overflow-y-auto rounded-2xl border border-amber-500/55 bg-card shadow-sm ring-1 ring-amber-500/20 transition-[border-color,box-shadow] focus-within:border-amber-500/75 dark:border-amber-400/45 dark:ring-amber-400/20"
               }
             >

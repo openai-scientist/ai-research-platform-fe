@@ -35,13 +35,15 @@ interface UnifiedDiffStep {
 }
 
 function humanizeStepLabel(raw: string): string {
-  const match = /^([a-z0-9_]+)\((.+)\)$/i.exec(raw.trim());
+  const withoutJson = raw.replace(/;\s*\{[^}]*\}/g, "").trim();
+  const match = /^([a-z0-9_]+)\((.+)\)$/i.exec(withoutJson);
   if (match) {
     const kind = match[1].replaceAll("_", " ");
     const prettyKind = kind.charAt(0).toUpperCase() + kind.slice(1);
-    return `${prettyKind} · ${match[2]}`;
+    const target = match[2].replace(/;\s*\{.*$/, "").trim();
+    return target ? `${prettyKind} · ${target}` : prettyKind;
   }
-  const cleaned = raw.replaceAll("_", " ").trim();
+  const cleaned = withoutJson.replaceAll("_", " ").trim();
   return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : raw;
 }
 
@@ -49,10 +51,14 @@ function humanizeActor(actor: string | null): string | null {
   if (!actor) return null;
   const trimmed = actor.trim();
   if (!trimmed) return null;
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(trimmed)) return "Researcher";
-  if (trimmed === "agent" || trimmed === "assistant") return "Data agent";
-  if (trimmed === "steward") return "Steward";
-  return trimmed;
+  const lower = trimmed.toLowerCase();
+  if (lower === "agent" || lower === "assistant" || lower === "agent:assistant" || lower === "agent:data") {
+    return "Data agent";
+  }
+  if (lower === "critic" || lower === "agent:critic") return "Critic";
+  if (lower === "steward" || lower === "agent:steward") return "Steward";
+  if (/^(user:)?[0-9a-f]{8}-[0-9a-f]{4}-/i.test(trimmed)) return "Researcher";
+  return trimmed.replace(/^(agent|user):/i, "");
 }
 
 function mergeDiffSteps(view: CompareView): UnifiedDiffStep[] {
@@ -139,63 +145,64 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
   const colsChanged = columnsAdded.length + columnsRemoved.length;
 
   return (
-    <div className="flex min-w-0 flex-col gap-3.5">
-      {/* 1. Impact KPI Strip */}
-      <div className="grid grid-cols-3 gap-2">
-        <div className="flex flex-col gap-0.5 rounded-xl border border-border/80 bg-card px-3 py-2.5">
-          <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Cells changed</span>
-          <span
+    <div className="flex min-w-0 flex-col gap-3">
+      {/* 1. Flat 3-column impact summary strip (hairline dividers, no nested cards) */}
+      <dl className="grid grid-cols-3 divide-x divide-border/70 border-border/70 border-y py-2">
+        <div className="flex flex-col gap-0.5 pr-3">
+          <dt className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Cells changed</dt>
+          <dd
             className={cn(
-              "font-mono font-semibold text-base tabular-nums",
+              "font-mono font-semibold text-sm tabular-nums",
               impact.cellsChanged > 0 ? "text-teal-700 dark:text-teal-300" : "text-foreground",
             )}
           >
             {numFmt.format(impact.cellsChanged)}
-          </span>
-          <span className="text-[10.5px] text-muted-foreground">exploration split</span>
+            <span className="ml-1.5 font-normal font-sans text-[11px] text-muted-foreground">exploration</span>
+          </dd>
         </div>
 
-        <div className="flex flex-col gap-0.5 rounded-xl border border-border/80 bg-card px-3 py-2.5">
-          <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Rows</span>
-          <span className="font-mono font-semibold text-base text-foreground tabular-nums">
+        <div className="flex flex-col gap-0.5 px-3">
+          <dt className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Rows</dt>
+          <dd className="font-mono font-semibold text-foreground text-sm tabular-nums">
             {rowsDelta === null
               ? "—"
               : rowsDelta === 0
                 ? "Unchanged"
                 : `${rowsDelta > 0 ? "+" : ""}${numFmt.format(rowsDelta)}`}
-          </span>
-          <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-            {impact.rowsBefore !== null && impact.rowsAfter !== null
-              ? `${numFmt.format(impact.rowsBefore)} → ${numFmt.format(impact.rowsAfter)}`
-              : "no row change"}
-          </span>
+            {impact.rowsBefore !== null && impact.rowsAfter !== null && (
+              <span className="ml-1.5 font-normal text-[11px] text-muted-foreground">
+                ({numFmt.format(impact.rowsBefore)} → {numFmt.format(impact.rowsAfter)})
+              </span>
+            )}
+          </dd>
         </div>
 
-        <div className="flex flex-col gap-0.5 rounded-xl border border-border/80 bg-card px-3 py-2.5">
-          <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Columns</span>
-          <span className="font-mono font-semibold text-base text-foreground tabular-nums">
+        <div className="flex flex-col gap-0.5 pl-3">
+          <dt className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Columns</dt>
+          <dd className="font-mono font-semibold text-foreground text-sm tabular-nums">
             {colsChanged === 0 ? "Unchanged" : `${colsChanged} changed`}
-          </span>
-          <span className="text-[10.5px] text-muted-foreground">
-            {colsChanged === 0
-              ? "same schema"
-              : [
-                  columnsAdded.length > 0 ? `+${columnsAdded.length} added` : null,
-                  columnsRemoved.length > 0 ? `-${columnsRemoved.length} dropped` : null,
+            {colsChanged > 0 && (
+              <span className="ml-1.5 font-normal text-[11px] text-muted-foreground">
+                {[
+                  columnsAdded.length > 0 ? `+${columnsAdded.length}` : null,
+                  columnsRemoved.length > 0 ? `-${columnsRemoved.length}` : null,
                 ]
                   .filter(Boolean)
-                  .join(" · ")}
-          </span>
+                  .join(" / ")}
+              </span>
+            )}
+          </dd>
         </div>
-      </div>
+      </dl>
 
       {(columnsAdded.length > 0 || columnsRemoved.length > 0) && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-muted-foreground">Schema:</span>
           {columnsAdded.map((col) => (
             <Badge
               key={`add:${col}`}
               variant="outline"
-              className="border-emerald-600/30 bg-emerald-500/10 font-mono text-[10.5px] text-emerald-800 dark:border-emerald-400/35 dark:text-emerald-300"
+              className="h-5 border-emerald-600/30 bg-emerald-500/8 px-1.5 font-mono text-[10.5px] text-emerald-800 dark:border-emerald-400/35 dark:text-emerald-300"
             >
               + {col}
             </Badge>
@@ -204,7 +211,7 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
             <Badge
               key={`drop:${col}`}
               variant="outline"
-              className="border-rose-600/30 bg-rose-500/10 font-mono text-[10.5px] text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+              className="h-5 border-rose-600/30 bg-rose-500/8 px-1.5 font-mono text-[10.5px] text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
             >
               − {col}
             </Badge>
@@ -212,10 +219,10 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
         </div>
       )}
 
-      {/* 2. Unified Step Changes (merges What differs + Why + Who approved) */}
-      <section aria-label="Step differences" className="flex flex-col gap-2">
+      {/* 2. Flat hairline-divided recipe diff list */}
+      <section aria-label="Step differences" className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
+          <span className="font-medium font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider">
             Recipe changes ({diffSteps.length})
           </span>
           <span className="font-mono text-[10.5px] text-muted-foreground">
@@ -224,20 +231,17 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
         </div>
 
         {diffSteps.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border/80 bg-muted/20 px-3.5 py-3 text-muted-foreground text-xs">
+          <p className="py-2 text-muted-foreground text-xs">
             No recipe step differences recorded between {aName} and {bName}.
-          </div>
+          </p>
         ) : (
-          <ul className="flex flex-col gap-2">
+          <ul className="divide-y divide-border/65 border-border/65 border-t">
             {diffSteps.map((step) => {
               const isAddedInB = step.side === "b";
               const proposer = humanizeActor(step.proposedBy);
               const reviewer = humanizeActor(step.reviewer);
               return (
-                <li
-                  key={step.key}
-                  className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5 text-xs"
-                >
+                <li key={step.key} className="flex flex-col gap-1.5 py-2.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-foreground">{step.stepLabel}</span>
                     <Badge
@@ -245,49 +249,41 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
                       className={cn(
                         "h-5 px-1.5 font-mono text-[10px]",
                         isAddedInB
-                          ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                          : "border-amber-600/30 bg-amber-500/10 text-amber-900 dark:border-amber-400/35 dark:text-amber-200",
+                          ? "border-teal-700/30 bg-teal-500/8 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                          : "border-amber-600/30 bg-amber-500/8 text-amber-900 dark:border-amber-400/35 dark:text-amber-200",
                       )}
                     >
                       {isAddedInB ? `Added in ${bName}` : `Only in ${aName}`}
                     </Badge>
                   </div>
 
-                  {step.reason && <p className="text-foreground/90 leading-relaxed">{step.reason}</p>}
+                  {step.reason && <p className="text-foreground/85 leading-relaxed">{step.reason}</p>}
 
-                  {step.findings.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-muted-foreground">Addresses:</span>
-                      {step.findings.map((f, idx) => (
-                        <Badge
-                          key={`${f.check}:${f.kind}:${idx}`}
-                          variant="secondary"
-                          className="h-5 px-1.5 font-mono text-[10px]"
-                        >
-                          {f.kind.replaceAll("_", " ")}
-                          {f.columns.length > 0 ? ` · ${f.columns.join(", ")}` : ""}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-
-                  {(proposer ?? reviewer) && (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-border/60 border-t pt-2 text-[11px] text-muted-foreground">
-                      {proposer && (
-                        <span className="inline-flex items-center gap-1">
-                          <UserCheck className="size-3 shrink-0" aria-hidden />
-                          Proposed by <strong className="font-medium text-foreground">{proposer}</strong>
-                        </span>
-                      )}
-                      {reviewer && (
-                        <span className="inline-flex items-center gap-1">
-                          <CheckCircle2 className="size-3 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
-                          Approved by <strong className="font-medium text-foreground">{reviewer}</strong>
-                        </span>
-                      )}
-                      {step.reviewReason && <span className="italic">“{step.reviewReason}”</span>}
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                    {step.findings.map((f, idx) => (
+                      <Badge
+                        key={`${f.check}:${f.kind}:${idx}`}
+                        variant="secondary"
+                        className="h-4.5 px-1.5 font-mono text-[10px]"
+                      >
+                        {f.kind.replaceAll("_", " ")}
+                        {f.columns.length > 0 ? ` · ${f.columns.join(", ")}` : ""}
+                      </Badge>
+                    ))}
+                    {proposer && (
+                      <span className="inline-flex items-center gap-1">
+                        <UserCheck className="size-3 shrink-0" aria-hidden />
+                        {proposer}
+                      </span>
+                    )}
+                    {reviewer && (
+                      <span className="inline-flex items-center gap-1">
+                        <CheckCircle2 className="size-3 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
+                        Approved by {reviewer}
+                      </span>
+                    )}
+                    {step.reviewReason && <span className="italic">“{step.reviewReason}”</span>}
+                  </div>
                 </li>
               );
             })}
@@ -295,34 +291,35 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
         )}
       </section>
 
-      <p className="text-[11px] text-muted-foreground leading-relaxed">
-        Measured on exploration rows only. Sealed confirmation rows and outcome relations are never compared here.
-      </p>
-
-      {view.text.length > 0 && (
-        <Collapsible className="rounded-lg border border-border/70 bg-background/60 px-3 py-1.5 text-xs">
-          <CollapsibleTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="group h-7 w-full justify-between px-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
-            >
-              <span>Technical diff summary</span>
-              <ChevronDown className="size-3.5 transition-transform group-data-[state=open]:rotate-180" />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="border-border/60 border-t pt-2 pb-1">
-            <ul className="flex flex-col gap-1 font-mono text-[11px] text-muted-foreground">
-              {view.text.map((t) => (
-                <li key={t} className="break-words">
-                  {t}
-                </li>
-              ))}
-            </ul>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-border/60 border-t pt-2">
+        <p className="text-[11px] text-muted-foreground">
+          Measured on exploration rows only; sealed confirmation rows are never compared.
+        </p>
+        {view.text.length > 0 && (
+          <Collapsible className="w-full text-xs">
+            <CollapsibleTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="group h-6 justify-start gap-1 px-0 text-[11px] text-muted-foreground hover:bg-transparent hover:text-foreground"
+              >
+                <span>Technical diff summary</span>
+                <ChevronDown className="size-3 transition-transform group-data-[state=open]:rotate-180" />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-1.5">
+              <ul className="flex flex-col gap-1 font-mono text-[11px] text-muted-foreground">
+                {view.text.map((t) => (
+                  <li key={t} className="break-words">
+                    {t}
+                  </li>
+                ))}
+              </ul>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
+      </div>
     </div>
   );
 }
@@ -443,7 +440,7 @@ export function ComparePanel({
       </p>
     ) : (
       <>
-        <div className="flex items-center gap-1.5 rounded-xl border border-border/80 bg-background/80 p-2">
+        <div className="flex items-center gap-1.5">
           {picker(selectedA, setA, "Baseline version", selectedB)}
           <Button
             type="button"
@@ -579,7 +576,7 @@ export function VerifyGateCompareCard({
           </span>
         </button>
       </CollapsibleTrigger>
-      <CollapsibleContent className="border-border/70 border-t bg-muted/15 p-3">
+      <CollapsibleContent className="border-border/70 border-t px-3.5 py-3">
         {open && (
           <ComparePanel
             projectId={projectId}
