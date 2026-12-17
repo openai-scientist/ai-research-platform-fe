@@ -53,7 +53,7 @@ import { MAX_PREVIEW_ROWS, useDatasetVersionPreview } from "../../../../_compone
 import type { AddDataTab } from "../add-data-dialog";
 import type { StudioInlineError } from "../data-studio-errors";
 import { currentHandoffForVersion } from "../readiness-model";
-import { SEAL_METHOD_OPTIONS } from "../seal-dialog";
+import { detectTimeColumn, SEAL_METHOD_OPTIONS } from "../seal-dialog";
 import type { ApprovalRequestItem, AskQuestionItem } from "../timeline-reducer";
 import { describeTreatError } from "../workflow/phase-5-treat/treat-errors";
 import {
@@ -406,10 +406,10 @@ export function useDataSheetWorkspace({
   // Seal state (Phase 02)
   const sealJob = useDswJob<ChecksJobResult>(projectId, workspaceId, { label: "Seal" });
   const [sealOutcomePick, setSealOutcomePick] = useState("");
-  const [customSplitOpen, setCustomSplitOpen] = useState(false);
   const [customSplitMethod, setCustomSplitMethod] = useState<SealMethod>("random");
   const [customSplitPercent, setCustomSplitPercent] = useState("20");
   const [customSplitColumn, setCustomSplitColumn] = useState("");
+  const [sealMethodTouched, setSealMethodTouched] = useState(false);
   const [sealingBusy, setSealingBusy] = useState(false);
 
   // Understand column selection state (Phase 03)
@@ -419,6 +419,10 @@ export function useDataSheetWorkspace({
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new dataset version invalidates the previous selection.
   useEffect(() => {
     setSealOutcomePick("");
+    setCustomSplitMethod("random");
+    setCustomSplitPercent("20");
+    setCustomSplitColumn("");
+    setSealMethodTouched(false);
     setSelectedUnderstandCol(null);
     setActionNotice(null);
   }, [datasetInfo?.versionId]);
@@ -500,6 +504,36 @@ export function useDataSheetWorkspace({
   const outcomeUnlocked = recordedLooksCount > 0 || outcomeView !== null;
 
   const allFindings = useMemo(() => findingsQuery.data ?? [], [findingsQuery.data]);
+
+  const detectedIntakeTimeCol = useMemo(() => detectTimeColumn(columns, schema?.columns), [columns, schema?.columns]);
+  const hasIntakeOrderDrift = useMemo(
+    () => allFindings.some((f) => /row_order|order_drift|change_point/i.test(`${f.kind} ${f.check}`)),
+    [allFindings],
+  );
+
+  // Auto-select a time-order-preserving seal method before the user edits the split controls.
+  useEffect(() => {
+    if (sealMethodTouched || sealed) return;
+    const rec = progress.seal_recommendation;
+    if (rec && rec.method !== "none") {
+      setCustomSplitMethod(rec.method);
+      if (rec.columns?.[0]) setCustomSplitColumn(rec.columns[0]);
+      else if (rec.method === "by_time" && detectedIntakeTimeCol) setCustomSplitColumn(detectedIntakeTimeCol);
+      if (typeof rec.fraction === "number" && rec.fraction > 0 && rec.fraction < 1) {
+        setCustomSplitPercent(String(Math.round(rec.fraction * 100)));
+      }
+      return;
+    }
+    if (detectedIntakeTimeCol) {
+      setCustomSplitMethod("by_time");
+      setCustomSplitColumn(detectedIntakeTimeCol);
+      return;
+    }
+    if (hasIntakeOrderDrift) {
+      setCustomSplitMethod("tail_by_order");
+      setCustomSplitColumn("");
+    }
+  }, [detectedIntakeTimeCol, hasIntakeOrderDrift, progress.seal_recommendation, sealMethodTouched, sealed]);
   const sortedSteps = useMemo(() => sortSteps(stepsQuery.data ?? []), [stepsQuery.data]);
   const versionsList = useMemo(() => versionsQuery.data ?? [], [versionsQuery.data]);
   const currentId = currentVersionId(versionsList, progress.clean_version);
@@ -688,7 +722,6 @@ export function useDataSheetWorkspace({
           }),
         );
         rememberSeal(projectId, workspaceId, datasetInfo?.versionId, result);
-        setCustomSplitOpen(false);
         setActionNotice(
           method === "none" ? "Exploratory-only recorded · all rows readable." : "Confirmation rows sealed.",
         );
@@ -1076,8 +1109,6 @@ export function useDataSheetWorkspace({
 
       if (canWrite && !agentWorking) {
         const outcome = declaredOutcome ?? (columns.includes(sealOutcomePick) ? sealOutcomePick : "");
-        const split20 = deriveSealHoverPreview(totalRows, "random", 0.2);
-        const split30 = deriveSealHoverPreview(totalRows, "random", 0.3);
         const split0 = deriveSealHoverPreview(totalRows, "none", 0);
         const rowsSummary = (preview: ReturnType<typeof deriveSealHoverPreview>, fallback: string) =>
           preview.explorationRows !== null && preview.confirmationRows !== null
@@ -1085,15 +1116,22 @@ export function useDataSheetWorkspace({
             : fallback;
 
         const busySeal = sealingBusy || sealJob.isRunning;
+        const detectedTimeCol = detectTimeColumn(columns, schema?.columns);
+        const hasTimeOrderSignal =
+          Boolean(detectedTimeCol) ||
+          allFindings.some((f) => /row_order|order_drift|change_point|time/i.test(`${f.kind} ${f.check}`));
+        const activeSplitMethod: SealMethod = customSplitMethod;
         const customMethodMeta =
-          SEAL_METHOD_OPTIONS.find((item) => item.value === customSplitMethod) ?? SEAL_METHOD_OPTIONS[0];
+          SEAL_METHOD_OPTIONS.find((item) => item.value === activeSplitMethod) ?? SEAL_METHOD_OPTIONS[0];
         const customPct = Number(customSplitPercent);
-        const customFraction = customSplitMethod === "none" ? 0 : customPct / 100;
+        const customFraction = activeSplitMethod === "none" ? 0 : customPct / 100;
         const validCustomFraction =
-          customSplitMethod === "none" || (Number.isFinite(customFraction) && customFraction > 0 && customFraction < 1);
+          activeSplitMethod === "none" || (Number.isFinite(customFraction) && customFraction > 0 && customFraction < 1);
         const customColumnValid = !customMethodMeta.needsColumn || columns.includes(customSplitColumn);
-        const customPreview = deriveSealHoverPreview(totalRows, customSplitMethod, customFraction);
+        const customPreview = deriveSealHoverPreview(totalRows, activeSplitMethod, customFraction);
         const canRunCustom = Boolean(outcome) && validCustomFraction && customColumnValid;
+        const splitColumnOptions = columns.filter((col) => col !== outcome);
+        const randomOnTimeWarning = hasTimeOrderSignal && activeSplitMethod === "random";
 
         const suggestedOutcomes = !declaredOutcome ? suggestOutcomeColumns(columns) : [];
         const outcomeControl = (
@@ -1182,59 +1220,108 @@ export function useDataSheetWorkspace({
         );
 
         return {
-          id: customSplitOpen ? "intake-seal-custom" : "intake-seal-decision",
+          id: "intake-seal-decision",
           kicker: "Steward asks you · Intake & seal",
           counter: outcome ? `target: ${outcome}` : "pick outcome",
-          question: customSplitOpen ? "Configure custom holdout split" : "Keep some rows unseen for the final test?",
+          question: "Keep some rows unseen for the final test?",
           context:
             "Held-back rows stay hidden until a locked test plan requests them. This choice is final for this dataset.",
-          hint: outcome ? undefined : "Choose an outcome column above first",
+          hint: !outcome
+            ? "Choose an outcome column above first"
+            : customMethodMeta.needsColumn && !customColumnValid
+              ? `Choose a ${activeSplitMethod === "by_time" ? "time" : "group"} column above`
+              : undefined,
           submitting: busySeal,
-          extraControls: customSplitOpen ? (
+          extraControls: (
             <div className="flex flex-col gap-2">
               {outcomeControl}
-              <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-background/80 p-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-muted-foreground">Split method</span>
-                  <Select
-                    value={customSplitMethod}
-                    onValueChange={(value) => {
-                      setCustomSplitMethod(value as SealMethod);
-                      setCustomSplitColumn("");
-                    }}
-                    disabled={busySeal}
-                  >
-                    <SelectTrigger size="sm" aria-label="Split method" className="h-7 w-44 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        {SEAL_METHOD_OPTIONS.map((opt) => (
-                          <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                            {opt.label}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {customMethodMeta.needsColumn && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-muted-foreground">
-                      {customSplitMethod === "by_time" ? "Time column" : "Group column"}
-                    </span>
+              <div className="flex flex-col gap-2.5 rounded-xl border border-border/70 bg-background/80 p-3 text-xs">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <span className="font-medium text-muted-foreground">Split method</span>
                     <Select
-                      value={customSplitColumn}
-                      onValueChange={setCustomSplitColumn}
-                      disabled={busySeal || columns.length === 0}
+                      value={activeSplitMethod}
+                      onValueChange={(value) => {
+                        const nextMethod = value as SealMethod;
+                        setSealMethodTouched(true);
+                        setCustomSplitMethod(nextMethod);
+                        setCustomSplitColumn(nextMethod === "by_time" && detectedTimeCol ? detectedTimeCol : "");
+                      }}
+                      disabled={busySeal}
                     >
-                      <SelectTrigger size="sm" aria-label="Split column" className="h-7 w-44 text-xs">
-                        <SelectValue placeholder="Choose column" />
+                      <SelectTrigger size="sm" aria-label="Split method" className="h-8 w-full bg-background text-xs">
+                        <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          {columns.map((column) => (
+                          {SEAL_METHOD_OPTIONS.filter((opt) => opt.value !== "none").map((opt) => (
+                            <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                              {opt.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <span className="font-medium text-muted-foreground">Holdout (%)</span>
+                    <div className="flex items-center gap-1.5">
+                      {(["15", "20", "30"] as const).map((pct) => (
+                        <Button
+                          key={pct}
+                          type="button"
+                          size="xs"
+                          variant={customSplitPercent === pct ? "default" : "outline"}
+                          disabled={busySeal}
+                          className="h-8 flex-1 tabular-nums"
+                          onClick={() => setCustomSplitPercent(pct)}
+                        >
+                          {pct}%
+                        </Button>
+                      ))}
+                      <Input
+                        type="number"
+                        min={5}
+                        max={50}
+                        step={5}
+                        value={customSplitPercent}
+                        onChange={(e) => setCustomSplitPercent(e.target.value)}
+                        disabled={busySeal}
+                        aria-label="Holdout percentage"
+                        className="h-8 w-16 bg-background text-right font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {customMethodMeta.needsColumn && (
+                  <div className="flex flex-col gap-1">
+                    <span className="font-medium text-muted-foreground">
+                      {activeSplitMethod === "by_time" ? "Time column" : "Group / entity column"}
+                    </span>
+                    <Select
+                      value={customSplitColumn}
+                      onValueChange={(val) => {
+                        setSealMethodTouched(true);
+                        setCustomSplitColumn(val);
+                      }}
+                      disabled={busySeal || splitColumnOptions.length === 0}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        aria-label="Split column"
+                        className="h-8 w-full bg-background font-mono text-xs"
+                      >
+                        <SelectValue
+                          placeholder={
+                            activeSplitMethod === "by_time" ? "Select date/time column…" : "Select group/entity column…"
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {splitColumnOptions.map((column) => (
                             <SelectItem key={column} value={column} className="font-mono text-xs">
                               {column}
                             </SelectItem>
@@ -1245,88 +1332,48 @@ export function useDataSheetWorkspace({
                   </div>
                 )}
 
-                {customSplitMethod !== "none" && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-muted-foreground">Holdout (%)</span>
-                    <Input
-                      type="number"
-                      min={5}
-                      max={50}
-                      step={5}
-                      value={customSplitPercent}
-                      onChange={(e) => setCustomSplitPercent(e.target.value)}
-                      disabled={busySeal}
-                      aria-label="Holdout percentage"
-                      className="h-7 w-24 bg-background text-right font-mono text-xs"
-                    />
-                  </div>
-                )}
+                <p
+                  className={cn(
+                    "text-[11px] leading-snug",
+                    randomOnTimeWarning ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
+                  )}
+                >
+                  {randomOnTimeWarning
+                    ? detectedTimeCol
+                      ? `Detected time column "${detectedTimeCol}". Use "By time column" or "Tail by row order" so future rows do not leak into exploration.`
+                      : 'Time-order drift detected. Use "Tail by row order" or "By time column" to preserve row order.'
+                    : customMethodMeta.hint}
+                </p>
               </div>
             </div>
-          ) : (
-            outcomeControl
           ),
-          options: customSplitOpen
-            ? [
-                {
-                  id: "seal-custom-confirm",
-                  label:
-                    customSplitMethod === "none"
-                      ? "Record explore only"
-                      : `Seal ${Math.round(customFraction * 100)}% (${customMethodMeta.label})`,
-                  consequence:
-                    customSplitMethod === "none"
-                      ? "All rows remain readable · results stay exploratory"
-                      : rowsSummary(customPreview, "Hold back confirmation rows for final validation"),
-                  recommended: true,
-                  disabled: !canRunCustom,
-                  hoverPreview: customPreview,
-                  onPick: () =>
-                    void handleRunSeal(
-                      customSplitMethod,
-                      customFraction,
-                      customMethodMeta.needsColumn && customSplitColumn ? [customSplitColumn] : [],
-                    ),
-                },
-              ]
-            : [
-                {
-                  id: "seal-20",
-                  label: "Seal 20% at random",
-                  consequence: rowsSummary(split20, "Keep 20% hidden for final validation"),
-                  recommended: true,
-                  disabled: !outcome,
-                  hoverPreview: split20,
-                  onPick: () => void handleRunSeal("random", 0.2),
-                },
-                {
-                  id: "seal-30",
-                  label: "Seal 30% at random",
-                  consequence: rowsSummary(split30, "Keep 30% hidden for final validation"),
-                  disabled: !outcome,
-                  hoverPreview: split30,
-                  onPick: () => void handleRunSeal("random", 0.3),
-                },
-                {
-                  id: "seal-explore",
-                  label: "Explore only (no holdout)",
-                  consequence: "All rows remain readable · results stay exploratory",
-                  disabled: !outcome,
-                  hoverPreview: split0,
-                  onPick: () => void handleRunSeal("none", 0),
-                },
-              ],
-          footerActions: (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={busySeal}
-              onClick={() => setCustomSplitOpen((open) => !open)}
-            >
-              {customSplitOpen ? "Back to quick options" : "Time, group or custom split"}
-            </Button>
-          ),
+          options: [
+            {
+              id: "seal-confirm",
+              label:
+                customMethodMeta.needsColumn && customSplitColumn
+                  ? `Seal ${Math.round(customFraction * 100)}% (${customMethodMeta.label}: ${customSplitColumn})`
+                  : `Seal ${Math.round(customFraction * 100)}% (${customMethodMeta.label})`,
+              consequence: rowsSummary(customPreview, "Hold back confirmation rows for final validation"),
+              recommended: !randomOnTimeWarning,
+              disabled: !canRunCustom,
+              hoverPreview: customPreview,
+              onPick: () =>
+                void handleRunSeal(
+                  activeSplitMethod,
+                  customFraction,
+                  customMethodMeta.needsColumn && customSplitColumn ? [customSplitColumn] : [],
+                ),
+            },
+            {
+              id: "seal-explore",
+              label: "Explore only (no holdout)",
+              consequence: "All rows remain readable · results stay exploratory",
+              disabled: !outcome,
+              hoverPreview: split0,
+              onPick: () => void handleRunSeal("none", 0),
+            },
+          ],
         };
       }
     }
@@ -2126,11 +2173,11 @@ export function useDataSheetWorkspace({
     columns,
     customSplitColumn,
     customSplitMethod,
-    customSplitOpen,
     customSplitPercent,
     declaredOutcome,
     diagnoseBusy,
     dictionaryQuery.data?.columns,
+    schema?.columns,
     edaJob.isRunning,
     edaStory,
     handleClassifyFinding,

@@ -26,7 +26,7 @@ import type { SealMethod } from "@/lib/api/services/fetch-data-ask";
 import { useDatasetVersionPreview } from "../../../../../_components/dataset-sheet-utils";
 import { DialogPopoverContent } from "../../../dialog-popover-content";
 import type { LoadWorkspaceSelection } from "../../add-data-dialog";
-import { SEAL_METHOD_OPTIONS } from "../../seal-dialog";
+import { detectTimeColumn, SEAL_METHOD_OPTIONS } from "../../seal-dialog";
 import { deriveSealHoverPreview } from "../../sheet/sheet-model";
 import { formatCount } from "../../workspace-model";
 
@@ -34,7 +34,11 @@ type SetupIntent = "predict" | "explore";
 
 const HOLDOUT_PRESETS = ["10", "20", "30"] as const;
 const DATA_SEAL_METHODS = SEAL_METHOD_OPTIONS.filter(
-  (option) => option.value === "random" || option.value === "by_time" || option.value === "by_group",
+  (option) =>
+    option.value === "random" ||
+    option.value === "by_time" ||
+    option.value === "tail_by_order" ||
+    option.value === "by_group",
 );
 
 function quickTargetSuggestions(names: readonly string[]): string[] {
@@ -77,6 +81,7 @@ export function ConfigureDatasetDialog({
   const [holdout, setHoldout] = useState<string>("20");
   const [method, setMethod] = useState<SealMethod>("random");
   const [splitColumn, setSplitColumn] = useState("");
+  const [methodTouched, setMethodTouched] = useState(false);
   const [outcomeOpen, setOutcomeOpen] = useState(false);
   const [dialogContainer, setDialogContainer] = useState<HTMLDivElement | null>(null);
 
@@ -89,6 +94,7 @@ export function ConfigureDatasetDialog({
     setHoldout("20");
     setMethod("random");
     setSplitColumn("");
+    setMethodTouched(false);
     setOutcomeOpen(false);
   }, [selectionVersionId]);
 
@@ -105,6 +111,14 @@ export function ConfigureDatasetDialog({
     if (knownColumns.length > 0) return knownColumns;
     return previewQuery.data?.columns ?? [];
   }, [knownColumns, previewQuery.data]);
+
+  const detectedTimeColumn = useMemo(() => detectTimeColumn(columnNames), [columnNames]);
+
+  useEffect(() => {
+    if (methodTouched || !detectedTimeColumn) return;
+    setMethod("by_time");
+    setSplitColumn(detectedTimeColumn);
+  }, [detectedTimeColumn, methodTouched]);
 
   const targetSuggestions = useMemo(() => quickTargetSuggestions(columnNames), [columnNames]);
   const methodMeta = DATA_SEAL_METHODS.find((item) => item.value === method) ?? DATA_SEAL_METHODS[0];
@@ -342,8 +356,10 @@ export function ConfigureDatasetDialog({
                       <Select
                         value={method}
                         onValueChange={(next) => {
-                          setMethod(next as SealMethod);
-                          setSplitColumn("");
+                          const nextMethod = next as SealMethod;
+                          setMethodTouched(true);
+                          setMethod(nextMethod);
+                          setSplitColumn(nextMethod === "by_time" && detectedTimeColumn ? detectedTimeColumn : "");
                         }}
                         disabled={busy}
                       >
@@ -360,7 +376,11 @@ export function ConfigureDatasetDialog({
                           </SelectGroup>
                         </SelectContent>
                       </Select>
-                      <FieldDescription>{methodMeta.hint}</FieldDescription>
+                      <FieldDescription>
+                        {detectedTimeColumn && method === "random"
+                          ? `Detected time column "${detectedTimeColumn}". Consider "By time column" or "Tail by row order" to preserve time order.`
+                          : methodMeta.hint}
+                      </FieldDescription>
                     </Field>
                   </div>
 

@@ -34,6 +34,21 @@ import { rememberSeal } from "./workspace-adapter";
 
 const count = new Intl.NumberFormat("en-US");
 
+const TIME_COLUMN_NAME_RE =
+  /(^|_)(date|datetime|timestamp|time|day|week|month|year|period|created_at|updated_at|recorded_at|observed_at)(_|$)/i;
+
+/** Detects a likely temporal ordering column from schema column types or naming conventions. */
+export function detectTimeColumn(
+  columnNames: readonly string[],
+  schemaColumns?: readonly SchemaColumn[],
+): string | null {
+  if (schemaColumns && schemaColumns.length > 0) {
+    const byType = schemaColumns.find((col) => col.type && /(date|time)/i.test(String(col.type)));
+    if (byType?.name) return byType.name;
+  }
+  return columnNames.find((name) => TIME_COLUMN_NAME_RE.test(name)) ?? null;
+}
+
 export const SEAL_METHOD_OPTIONS: { value: SealMethod; label: string; hint: string; needsColumn?: boolean }[] = [
   {
     value: "random",
