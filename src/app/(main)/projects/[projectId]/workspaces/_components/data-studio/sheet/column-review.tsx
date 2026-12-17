@@ -239,7 +239,7 @@ export function ColumnReview({
 
   if (dictionaryError) {
     return (
-      <div className="p-5">
+      <div className="py-2">
         <Button variant="outline" size="sm" onClick={() => void retryDictionary()}>
           Retry loading dictionary
         </Button>
@@ -248,7 +248,7 @@ export function ColumnReview({
   }
   if (dictionaryLoading) {
     return (
-      <div className="flex flex-col gap-3 p-5 sm:px-8">
+      <div className="flex flex-col gap-3">
         <Skeleton className="h-24 w-full rounded-xl" />
         <Skeleton className="h-10 w-full rounded-xl" />
         <Skeleton className="h-64 w-full rounded-xl" />
@@ -334,7 +334,7 @@ export function ColumnReview({
   ];
 
   return (
-    <section aria-label="Column dictionary" className="flex min-h-0 flex-1 flex-col gap-4 px-5 py-4 sm:px-8">
+    <section aria-label="Column dictionary" className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
       {/* Unified Dataset Brief Card with live readiness pills */}
       <Collapsible
         open={understandingOpen}
