@@ -1,0 +1,925 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+import { cn } from "cn";
+import { ArrowRight, BookOpen, Check, ChevronDown, ChevronRight, ExternalLink, Play, Search } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import type { HswStudioEvidenceCard, HswStudioGap, HswStudioSource, HswStudioSummary } from "@/lib/api/services/hsw";
+
+import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
+import {
+  formatMaybeInt,
+  HswDetailDialog,
+  HswNotice,
+  HswSection,
+  humanizeHswKey,
+  shortSourceCite,
+} from "./scene-shared";
+
+type LitFilter = "all" | "included" | "excluded" | "other";
+
+function normalizeSourceStatus(status: string | null | undefined): "included" | "excluded" | "other" {
+  const s = (status ?? "").toLowerCase();
+  if (s === "included" || s === "kept" || s === "verified") return "included";
+  if (s === "excluded" || s === "rejected") return "excluded";
+  return "other";
+}
+
+function sourceStatusBadge(status: string): { label: string; className: string } {
+  const norm = normalizeSourceStatus(status);
+  if (norm === "included") {
+    return {
+      label: "Included",
+      className: "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300",
+    };
+  }
+  if (norm === "excluded") {
+    return {
+      label: "Excluded",
+      className: "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
+    };
+  }
+  return {
+    label: humanizeHswKey(status),
+    className: "border-border bg-muted/40 text-muted-foreground",
+  };
+}
+
+function formatDoiHref(doi: string | null | undefined): string | null {
+  const cleaned = doi?.trim();
+  if (!cleaned) return null;
+  if (/^https?:\/\//i.test(cleaned)) return cleaned;
+  return `https://doi.org/${cleaned.replace(/^doi:\s*/i, "")}`;
+}
+
+/* ============================================================================
+ * STEP 03 · LITERATURE V2 SCENE
+ * ========================================================================== */
+export function LiteratureScene({
+  summary,
+  liveAgent,
+  running,
+  onStart,
+}: {
+  summary: HswStudioSummary | null | undefined;
+  liveAgent?: LiveAgentChoreography | null;
+  running: boolean;
+  onStart?: () => void;
+}) {
+  const [filter, setFilter] = useState<LitFilter>("all");
+  const [search, setSearch] = useState("");
+  const [selectedSource, setSelectedSource] = useState<HswStudioSource | null>(null);
+
+  const evidence = summary?.evidence;
+  const flow = evidence?.flow ?? {};
+  const sources = evidence?.sources ?? [];
+  const verifiedLit = evidence?.verified_literature ?? [];
+  const dataEntries = evidence?.data_entries ?? [];
+  const staleSet = useMemo(() => new Set(evidence?.stale_card_ids ?? []), [evidence?.stale_card_ids]);
+
+  // Read PRISMA counts strictly from backend `evidence.flow` (never using `sources.length` as full-text screened count).
+  const identified =
+    typeof flow.identified === "number" ? flow.identified : typeof flow.found === "number" ? flow.found : null;
+  const screened =
+    typeof flow.full_text === "number"
+      ? flow.full_text
+      : typeof flow.assessed === "number"
+        ? flow.assessed
+        : typeof flow.screened === "number"
+          ? flow.screened
+          : null;
+  const includedCount =
+    typeof flow.included === "number" ? flow.included : verifiedLit.length > 0 ? verifiedLit.length : null;
+  const excludedCount = typeof flow.excluded === "number" ? flow.excluded : null;
+
+  const filterCounts = useMemo(() => {
+    let included = 0;
+    let excluded = 0;
+    let other = 0;
+    for (const s of sources) {
+      const st = normalizeSourceStatus(s.status);
+      if (st === "included") included += 1;
+      else if (st === "excluded") excluded += 1;
+      else other += 1;
+    }
+    return { all: sources.length, included, excluded, other };
+  }, [sources]);
+
+  const filteredSources = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return sources.filter((s) => {
+      const norm = normalizeSourceStatus(s.status);
+      if (filter !== "all" && norm !== filter) return false;
+      if (!q) return true;
+      return (
+        s.title.toLowerCase().includes(q) ||
+        (s.authors ?? []).some((a) => a.toLowerCase().includes(q)) ||
+        (s.reason ?? "").toLowerCase().includes(q) ||
+        (s.doi ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [sources, filter, search]);
+
+  const hasBar = includedCount !== null && excludedCount !== null && includedCount + excludedCount > 0;
+  const includedPct = hasBar ? Math.round((includedCount / (includedCount + excludedCount)) * 100) : 0;
+
+  return (
+    <div className="@container flex min-w-0 flex-col gap-4">
+      {staleSet.size > 0 && (
+        <HswNotice>
+          {staleSet.size} outdated literature {staleSet.size === 1 ? "card is" : "cards are"} separated from current
+          verified evidence.
+        </HswNotice>
+      )}
+
+      {/* 1. PRISMA Screening Flow KPI Band */}
+      <div className="grid grid-cols-2 gap-2.5 @2xl:grid-cols-4">
+        {[
+          { label: "Identified", value: formatMaybeInt(identified) },
+          { label: "Screened", value: formatMaybeInt(screened) },
+          { label: "Included & verified", value: formatMaybeInt(verifiedLit.length || includedCount) },
+          { label: "Excluded", value: formatMaybeInt(excludedCount) },
+        ].map((tile) => (
+          <div
+            key={tile.label}
+            className="flex min-w-0 flex-col gap-0.5 rounded-xl border border-border/80 bg-muted/25 px-3.5 py-3"
+          >
+            <span className="truncate font-mono font-semibold text-foreground text-lg leading-tight tabular-nums">
+              {tile.value}
+            </span>
+            <span className="truncate text-muted-foreground text-xs">{tile.label}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* 2. Screening Proportion Bar & Strict Literature vs Data Evidence Separation */}
+      <HswSection
+        ariaLabel="Screening flow overview"
+        className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
+        title={screened !== null ? `${formatMaybeInt(screened)} studies screened` : "Literature screening"}
+        subtitle={
+          [
+            includedCount !== null ? `${formatMaybeInt(includedCount)} included` : null,
+            excludedCount !== null ? `${formatMaybeInt(excludedCount)} excluded` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ") || "Screening flow updates as literature searches complete."
+        }
+        action={
+          onStart && !running ? (
+            <Button type="button" size="xs" variant="outline" className="h-7 gap-1" onClick={onStart}>
+              <Play data-icon="inline-start" className="size-3" />
+              Run literature review
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="flex flex-col gap-2.5">
+          {hasBar && (
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
+              <div className="h-full bg-teal-600/80 dark:bg-teal-400/80" style={{ width: `${includedPct}%` }} />
+              <div className="h-full bg-rose-500/65 dark:bg-rose-400/65" style={{ width: `${100 - includedPct}%` }} />
+            </div>
+          )}
+          <p className="text-muted-foreground text-xs leading-relaxed">
+            <strong className="font-medium text-foreground tabular-nums">
+              {formatMaybeInt(verifiedLit.length)} verified literature {verifiedLit.length === 1 ? "card" : "cards"}
+            </strong>{" "}
+            and{" "}
+            <strong className="font-medium text-foreground tabular-nums">
+              {formatMaybeInt(dataEntries.length)} data {dataEntries.length === 1 ? "entry" : "entries"}
+            </strong>{" "}
+            are tracked separately in the evidence record.
+          </p>
+        </div>
+      </HswSection>
+
+      {/* 3. Screened Papers Table */}
+      <HswSection
+        ariaLabel="Screened papers"
+        title="Screened papers"
+        subtitle={
+          sources.length > 0
+            ? `${sources.length} recorded ${sources.length === 1 ? "source" : "sources"} in this run`
+            : "No sources recorded yet."
+        }
+        bodyClassName="p-0"
+        action={
+          <>
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { id: "all" as const, label: "All", count: filterCounts.all },
+                  ...(filterCounts.included > 0
+                    ? [{ id: "included" as const, label: "Included", count: filterCounts.included }]
+                    : []),
+                  ...(filterCounts.excluded > 0
+                    ? [{ id: "excluded" as const, label: "Excluded", count: filterCounts.excluded }]
+                    : []),
+                  ...(filterCounts.other > 0
+                    ? [{ id: "other" as const, label: "Other", count: filterCounts.other }]
+                    : []),
+                ] as const
+              ).map((tab) => {
+                const active = filter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFilter(tab.id)}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                      active
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-border/80 bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                    )}
+                  >
+                    <span>{tab.label}</span>
+                    <span className={cn("font-mono text-[10px] tabular-nums", active ? "opacity-80" : "opacity-65")}>
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {sources.length > 5 && (
+              <div className="relative w-44 sm:w-52">
+                <Search
+                  aria-hidden
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search papers…"
+                  aria-label="Search screened papers"
+                  className="h-7 bg-background pl-8 text-xs"
+                />
+              </div>
+            )}
+          </>
+        }
+      >
+        {filteredSources.length === 0 ? (
+          <div className="px-4 py-8 text-center text-muted-foreground text-xs">
+            {sources.length === 0 ? "No literature sources recorded yet." : "No papers match the current filter."}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
+                  <TableHead className="h-9 w-16 pl-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Year
+                  </TableHead>
+                  <TableHead className="h-9 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Paper
+                  </TableHead>
+                  <TableHead className="h-9 w-28 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Decision
+                  </TableHead>
+                  <TableHead className="h-9 w-64 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Reason
+                  </TableHead>
+                  <TableHead className="h-9 w-24 pr-4 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Source
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredSources.map((src, idx) => {
+                  const status = sourceStatusBadge(src.status);
+                  const href = formatDoiHref(src.doi) ?? formatDoiHref(src.card?.doi);
+                  const isVerifiedQuote = Boolean(src.card?.included && src.card?.quote_checked);
+                  const isStale = Boolean(src.card?.id && staleSet.has(src.card.id));
+                  return (
+                    <TableRow
+                      key={`${src.id ?? src.card?.id ?? "src"}-${idx}`}
+                      onClick={() => setSelectedSource(src)}
+                      className="cursor-pointer border-border/60 transition-colors hover:bg-muted/25"
+                    >
+                      <TableCell className="py-3 pl-4 font-mono text-[11px] text-muted-foreground tabular-nums">
+                        {src.year ?? "—"}
+                      </TableCell>
+                      <TableCell className="whitespace-normal py-3">
+                        <div className="font-medium text-foreground leading-snug">
+                          {href ? (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(event) => event.stopPropagation()}
+                              className="underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                            >
+                              {src.title}
+                              <ExternalLink className="ml-1 inline size-3 text-muted-foreground" aria-hidden />
+                              <span className="sr-only"> (opens in a new tab)</span>
+                            </a>
+                          ) : (
+                            src.title
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                          {src.authors.length > 0 && <span>{shortSourceCite(src.authors, null, src.title)}</span>}
+                          {isVerifiedQuote && (
+                            <span className="font-mono text-[10px] text-teal-700 dark:text-teal-300">
+                              · quote verified
+                            </span>
+                          )}
+                          {isStale && (
+                            <span className="font-mono text-[10px] text-amber-700 dark:text-amber-300">· stale</span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="py-3">
+                        <Badge variant="outline" className={cn("h-5 px-2 text-[10.5px]", status.className)}>
+                          {status.label}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="max-w-64 whitespace-normal py-3 text-muted-foreground">
+                        <span className="line-clamp-2 leading-relaxed">{src.reason ?? "—"}</span>
+                      </TableCell>
+                      <TableCell className="py-3 pr-4 text-right">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          className="h-7 gap-1 text-foreground"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedSource(src);
+                          }}
+                        >
+                          Detail
+                          <ChevronRight data-icon="inline-end" className="size-3" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </HswSection>
+
+      {/* Source Detail Dialog */}
+      <HswDetailDialog
+        open={selectedSource !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedSource(null);
+        }}
+        title="Source detail"
+        description={
+          selectedSource
+            ? [
+                selectedSource.authors.length > 0
+                  ? shortSourceCite(selectedSource.authors, selectedSource.year, selectedSource.title)
+                  : selectedSource.year
+                    ? String(selectedSource.year)
+                    : null,
+                selectedSource.card ? `Card v${selectedSource.card.version}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || undefined
+            : undefined
+        }
+        footer={
+          <Button type="button" size="sm" variant="outline" onClick={() => setSelectedSource(null)}>
+            Close
+          </Button>
+        }
+      >
+        {selectedSource && (
+          <div className="flex flex-col gap-3.5 text-xs">
+            <div>
+              <div className="font-semibold text-foreground text-sm leading-snug">{selectedSource.title}</div>
+              {selectedSource.authors.length > 0 && (
+                <p className="mt-1 text-muted-foreground">{selectedSource.authors.join(", ")}</p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge
+                variant="outline"
+                className={cn("h-5 px-2 text-[10.5px]", sourceStatusBadge(selectedSource.status).className)}
+              >
+                {sourceStatusBadge(selectedSource.status).label}
+              </Badge>
+              {selectedSource.card?.evidence_depth && (
+                <Badge variant="outline" className="h-5 px-2 font-mono text-[10.5px]">
+                  Depth: {humanizeHswKey(selectedSource.card.evidence_depth)}
+                </Badge>
+              )}
+              {selectedSource.card?.quote_checked && selectedSource.card.included && (
+                <Badge
+                  variant="outline"
+                  className="h-5 border-teal-600/30 bg-teal-500/10 px-2 text-[10.5px] text-teal-800 dark:text-teal-300"
+                >
+                  Quote verified
+                </Badge>
+              )}
+            </div>
+
+            {selectedSource.decision && (
+              <div className="rounded-lg border bg-muted/20 p-3">
+                <div className="font-medium text-foreground">
+                  Screening decision · {humanizeHswKey(selectedSource.decision.round)}
+                </div>
+                <p className="mt-1 text-muted-foreground">
+                  Outcome: <strong className="text-foreground capitalize">{selectedSource.decision.outcome}</strong>
+                  {selectedSource.decision.criterion ? ` · Criterion: ${selectedSource.decision.criterion}` : ""}
+                </p>
+              </div>
+            )}
+
+            {selectedSource.reason && (
+              <div>
+                <div className="font-medium text-foreground">Reason</div>
+                <p className="mt-1 text-muted-foreground leading-relaxed">{selectedSource.reason}</p>
+              </div>
+            )}
+
+            {selectedSource.card?.included && selectedSource.card.quote_checked && selectedSource.card.quote && (
+              <blockquote className="border-teal-600/70 border-l-2 bg-muted/20 py-2 pr-3 pl-3.5 text-foreground/90 italic leading-relaxed dark:border-teal-400/70">
+                &ldquo;{selectedSource.card.quote}&rdquo;
+              </blockquote>
+            )}
+
+            {(() => {
+              const doi = selectedSource.doi ?? selectedSource.card?.doi;
+              const href = formatDoiHref(doi);
+              if (!href || !doi) return null;
+              return (
+                <div>
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-mono text-sky-700 text-xs hover:underline dark:text-sky-400"
+                  >
+                    <span>DOI {doi}</span>
+                    <ExternalLink className="size-3" aria-hidden />
+                  </a>
+                </div>
+              );
+            })()}
+          </div>
+        )}
+      </HswDetailDialog>
+    </div>
+  );
+}
+
+/* ============================================================================
+ * STEP 04 · SYNTHESIS V2 SCENE
+ * ========================================================================== */
+export function SynthesisScene({
+  summary,
+  liveAgent,
+  onOpenHypotheses,
+}: {
+  summary: HswStudioSummary | null | undefined;
+  liveAgent?: LiveAgentChoreography | null;
+  onOpenHypotheses: () => void;
+}) {
+  const [selectedCard, setSelectedCard] = useState<HswStudioEvidenceCard | null>(null);
+  const [selectedGap, setSelectedGap] = useState<HswStudioGap | null>(null);
+
+  const evidence = summary?.evidence;
+  const hypotheses = summary?.hypotheses ?? [];
+  const verifiedLit = evidence?.verified_literature ?? [];
+  const sources = evidence?.sources ?? [];
+  const links = evidence?.hypothesis_links ?? [];
+  const gaps = evidence?.gaps ?? [];
+  const dataEntries = evidence?.data_entries ?? [];
+  const staleIds = evidence?.stale_card_ids ?? [];
+
+  const cardById = useMemo(() => new Map(verifiedLit.map((c) => [c.id, c])), [verifiedLit]);
+  const sourceByPaperId = useMemo(() => {
+    const map = new Map<string, HswStudioSource>();
+    for (const s of sources) {
+      if (s.id) map.set(s.id, s);
+      if (s.card?.id) map.set(s.card.id, s);
+    }
+    return map;
+  }, [sources]);
+
+  const cardDisplayLabel = (card: HswStudioEvidenceCard) => {
+    const src = (card.paper_id ? sourceByPaperId.get(card.paper_id) : undefined) ?? sourceByPaperId.get(card.id);
+    return shortSourceCite(src?.authors, src?.year, card.title);
+  };
+
+  const hypothesisById = useMemo(
+    () => new Map(hypotheses.map((h, index) => [h.detail.id, { ...h, label: `H${index + 1}` }])),
+    [hypotheses],
+  );
+
+  // Match real gaps to each hypothesis link ONLY when `gap.cards` shares a real verified source ID.
+  const synthesisRows = useMemo(() => {
+    return links.map((link) => {
+      const linkedCards = link.verified_source_ids
+        .map((cid) => cardById.get(cid))
+        .filter((c): c is HswStudioEvidenceCard => Boolean(c));
+      const cardIdSet = new Set(link.verified_source_ids);
+      const matchedGaps = gaps.filter((g) => (g.cards ?? []).some((cid) => cardIdSet.has(cid)));
+      const hyp = hypothesisById.get(link.hypothesis_id);
+      return {
+        link,
+        hypothesis: hyp,
+        linkedCards,
+        matchedGaps,
+      };
+    });
+  }, [links, cardById, gaps, hypothesisById]);
+
+  const dataEntryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of dataEntries) {
+      counts.set(entry.kind, (counts.get(entry.kind) ?? 0) + 1);
+    }
+    return Array.from(counts.entries());
+  }, [dataEntries]);
+
+  return (
+    <div className="@container flex min-w-0 flex-col gap-4">
+      {staleIds.length > 0 && (
+        <HswNotice>
+          {staleIds.length} stale literature {staleIds.length === 1 ? "card is" : "cards are"} excluded from active
+          synthesis links.
+        </HswNotice>
+      )}
+
+      {/* 1. Evidence Behind Each Hypothesis Table */}
+      <HswSection
+        ariaLabel="Evidence behind each hypothesis"
+        title="Evidence behind each hypothesis"
+        subtitle={`${verifiedLit.length} verified literature ${verifiedLit.length === 1 ? "source" : "sources"} · ${gaps.length} recorded ${gaps.length === 1 ? "gap" : "gaps"} · ${dataEntries.length} data ${dataEntries.length === 1 ? "entry" : "entries"}`}
+        className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
+        bodyClassName="p-0"
+        action={
+          <Button type="button" size="xs" variant="outline" className="h-7 gap-1" onClick={onOpenHypotheses}>
+            View hypotheses
+            <ArrowRight data-icon="inline-end" className="size-3" />
+          </Button>
+        }
+      >
+        {synthesisRows.length === 0 ? (
+          <div className="px-4 py-8 text-center text-muted-foreground text-xs">
+            No hypothesis evidence links recorded yet.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table className="table-fixed text-xs @max-2xl:block">
+              <TableHeader className="@max-2xl:sr-only">
+                <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
+                  <TableHead className="h-9 w-[26%] pl-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Linked sources
+                  </TableHead>
+                  <TableHead className="h-9 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Research gap
+                  </TableHead>
+                  <TableHead className="h-9 w-[45%] pr-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Hypothesis
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody className="@max-2xl:block">
+                {synthesisRows.map(({ link, hypothesis, linkedCards, matchedGaps }) => (
+                  <TableRow
+                    key={`${link.hypothesis_id}-v${link.version}`}
+                    className="border-border/60 hover:bg-muted/20 @max-2xl:flex @max-2xl:flex-col @max-2xl:gap-2 @max-2xl:p-4"
+                  >
+                    <TableCell className="whitespace-normal py-3 pl-4 align-middle @max-2xl:p-0">
+                      {linkedCards.length > 0 ? (
+                        <div className="flex flex-col items-start gap-2">
+                          {linkedCards.map((card) => (
+                            <button
+                              key={card.id}
+                              type="button"
+                              onClick={() => setSelectedCard(card)}
+                              title={card.title}
+                              className="group inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md text-left font-medium focus-visible:outline-2 focus-visible:outline-ring"
+                            >
+                              <span className="grid size-6 shrink-0 place-items-center rounded-md bg-teal-500/10 text-teal-700 transition-colors group-hover:bg-teal-500/20 dark:text-teal-300">
+                                <BookOpen className="size-3.5" aria-hidden />
+                              </span>
+                              <span className="underline-offset-4 group-hover:underline [overflow-wrap:anywhere]">
+                                {cardDisplayLabel(card)}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">
+                          {link.refs.length > 0
+                            ? `${link.refs.length} data / other refs`
+                            : "No verified literature linked"}
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-normal py-3 align-middle text-muted-foreground leading-relaxed @max-2xl:p-0">
+                      {matchedGaps.length > 0 ? (
+                        <div className="flex flex-col gap-1">
+                          <span className="line-clamp-2 text-foreground/90">
+                            {matchedGaps[0].text || matchedGaps[0].justification?.open_problem || "Recorded gap"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedGap(matchedGaps[0])}
+                            className="w-fit cursor-pointer font-medium text-[11px] text-teal-700 hover:underline dark:text-teal-300"
+                          >
+                            Detail
+                          </button>
+                        </div>
+                      ) : (
+                        <span>No directly linked gap recorded</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-normal py-3 pr-4 align-middle @max-2xl:order-first @max-2xl:p-0">
+                      <button
+                        type="button"
+                        onClick={onOpenHypotheses}
+                        className="flex w-full cursor-pointer items-center gap-2 text-left font-medium text-foreground transition-colors hover:text-teal-700 dark:hover:text-teal-300"
+                      >
+                        {hypothesis && (
+                          <span className="shrink-0 rounded-md bg-foreground px-1.5 py-0.5 font-mono text-[11px] font-semibold text-background">
+                            {hypothesis.label}
+                          </span>
+                        )}
+                        <span className="line-clamp-3 min-w-0 flex-1 leading-relaxed [overflow-wrap:anywhere]">
+                          {hypothesis?.claim || link.statement || hypothesis?.title}
+                        </span>
+                        <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      </button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </HswSection>
+
+      {/* 2. Source Coverage Matrix (explicitly uses "Linked", never claiming proof) */}
+      {verifiedLit.length > 0 && synthesisRows.length > 0 && (
+        <HswSection
+          ariaLabel="Source coverage matrix"
+          title="Source coverage"
+          subtitle="Verified literature cards linked in this run. A link indicates referenced context, not proof."
+          bodyClassName="p-0"
+        >
+          <div className="overflow-x-auto">
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
+                  <TableHead className="h-9 min-w-32 pl-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider @lg:min-w-44">
+                    Source
+                  </TableHead>
+                  {synthesisRows.map(({ link, hypothesis }) => (
+                    <TableHead key={link.hypothesis_id} scope="col" className="h-10 px-1 text-center">
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            className="px-1"
+                            aria-label={`View ${hypothesis?.label ?? "hypothesis"} statement`}
+                          >
+                            <span className="rounded-md bg-foreground px-1.5 py-0.5 font-mono text-[11px] font-semibold text-background">
+                              {hypothesis?.label ?? "Hypothesis"}
+                            </span>
+                            <ChevronDown data-icon="inline-end" className="text-muted-foreground" />
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent
+                          aria-label={hypothesis?.label ?? "Hypothesis"}
+                          collisionPadding={12}
+                          className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto p-3 text-sm leading-relaxed [overflow-wrap:anywhere]"
+                        >
+                          {hypothesis?.claim || link.statement || hypothesis?.title}
+                        </PopoverContent>
+                      </Popover>
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {verifiedLit.map((card) => (
+                  <TableRow key={card.id} className="border-border/60 hover:bg-muted/20">
+                    <TableCell className="whitespace-normal py-2.5 pl-4 font-medium text-foreground">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCard(card)}
+                        className="cursor-pointer text-left hover:underline"
+                      >
+                        {cardDisplayLabel(card)}
+                      </button>
+                    </TableCell>
+                    {synthesisRows.map(({ link }) => {
+                      const isLinked = link.verified_source_ids.includes(card.id);
+                      return (
+                        <TableCell key={link.hypothesis_id} className="px-1 py-2.5 text-center">
+                          {isLinked ? (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCard(card)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-teal-600/25 bg-teal-500/10 px-2 py-0.5 font-medium text-[11px] text-teal-800 hover:bg-teal-500/15 dark:border-teal-400/30 dark:text-teal-300"
+                            >
+                              <Check className="size-3" aria-hidden />
+                              <span className="@max-lg:sr-only">Linked</span>
+                            </button>
+                          ) : (
+                            <span className="text-muted-foreground/45">—</span>
+                          )}
+                        </TableCell>
+                      );
+                    })}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </HswSection>
+      )}
+
+      {/* 3. Recorded Research Gaps (unlinked or standalone) + Data Evidence Breakdown */}
+      {(gaps.length > 0 || dataEntryCounts.length > 0) && (
+        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
+          {gaps.length > 0 && (
+            <HswSection ariaLabel="Research gaps" title={`Research gaps (${gaps.length})`} bodyClassName="p-0">
+              <ul className="divide-y divide-border/60 border-border/70 border-t">
+                {gaps.map((gap, idx) => (
+                  <li key={gap.id ?? idx} className="flex items-start justify-between gap-3 px-4 py-3 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium text-foreground leading-snug">
+                        {gap.text || gap.justification?.open_problem || "Research gap"}
+                      </p>
+                      {gap.kind && (
+                        <span className="mt-0.5 block font-mono text-[10.5px] text-muted-foreground capitalize">
+                          {humanizeHswKey(gap.kind)}
+                        </span>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      className="h-6 shrink-0 gap-1"
+                      onClick={() => setSelectedGap(gap)}
+                    >
+                      Detail
+                      <ChevronRight data-icon="inline-end" className="size-3" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </HswSection>
+          )}
+
+          {dataEntryCounts.length > 0 && (
+            <HswSection
+              ariaLabel="Data evidence entries"
+              title={`Data evidence (${dataEntries.length})`}
+              subtitle="Exploration analyses, findings, and patterns tracked separately from literature."
+            >
+              <div className="flex flex-wrap gap-2">
+                {dataEntryCounts.map(([kind, count]) => (
+                  <div
+                    key={kind}
+                    className="flex items-center gap-2 rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-xs"
+                  >
+                    <span className="font-mono font-semibold text-foreground tabular-nums">{count}</span>
+                    <span className="text-muted-foreground capitalize">{humanizeHswKey(kind)}</span>
+                  </div>
+                ))}
+              </div>
+            </HswSection>
+          )}
+        </div>
+      )}
+
+      {/* 4. Evidence Limit Note */}
+      <div className="border-teal-600/70 border-l-2 py-1 pl-4 text-xs dark:border-teal-400/70">
+        <div className="font-semibold text-foreground">Evidence limit</div>
+        <p className="mt-0.5 text-muted-foreground leading-relaxed">
+          Linked literature provides context and identifies open gaps. A link does not imply support or confirmation for
+          any hypothesis on this dataset.
+        </p>
+      </div>
+
+      {/* Verified Source Card Detail Dialog */}
+      <HswDetailDialog
+        open={selectedCard !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedCard(null);
+        }}
+        title={selectedCard ? cardDisplayLabel(selectedCard) : "Evidence card"}
+        description={
+          selectedCard
+            ? `Card v${selectedCard.version}${selectedCard.evidence_depth ? ` · ${humanizeHswKey(selectedCard.evidence_depth)}` : ""}`
+            : undefined
+        }
+        footer={
+          <Button type="button" size="sm" variant="outline" onClick={() => setSelectedCard(null)}>
+            Close
+          </Button>
+        }
+      >
+        {selectedCard && (
+          <div className="flex flex-col gap-3.5 text-xs">
+            <div className="font-semibold text-foreground text-sm leading-snug">{selectedCard.title}</div>
+            {selectedCard.quote && selectedCard.quote_checked && selectedCard.included && (
+              <blockquote className="border-teal-600/70 border-l-2 bg-muted/20 py-2 pr-3 pl-3.5 text-foreground/90 italic leading-relaxed dark:border-teal-400/70">
+                &ldquo;{selectedCard.quote}&rdquo;
+              </blockquote>
+            )}
+            {selectedCard.reason && (
+              <div>
+                <div className="font-medium text-foreground">Rationale &amp; scope</div>
+                <p className="mt-1 text-muted-foreground leading-relaxed">{selectedCard.reason}</p>
+              </div>
+            )}
+            {(() => {
+              const href = formatDoiHref(selectedCard.doi);
+              if (!href || !selectedCard.doi) return null;
+              return (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex w-fit items-center gap-1 font-mono text-sky-700 text-xs hover:underline dark:text-sky-400"
+                >
+                  <span>DOI {selectedCard.doi}</span>
+                  <ExternalLink className="size-3" aria-hidden />
+                </a>
+              );
+            })()}
+          </div>
+        )}
+      </HswDetailDialog>
+
+      {/* Gap Detail Dialog */}
+      <HswDetailDialog
+        open={selectedGap !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedGap(null);
+        }}
+        title="Research gap detail"
+        description={selectedGap?.kind ? humanizeHswKey(selectedGap.kind) : undefined}
+        footer={
+          <Button type="button" size="sm" variant="outline" onClick={() => setSelectedGap(null)}>
+            Close
+          </Button>
+        }
+      >
+        {selectedGap && (
+          <div className="flex flex-col gap-3.5 text-xs">
+            {selectedGap.text && (
+              <div>
+                <div className="font-medium text-foreground">Gap statement</div>
+                <p className="mt-1 text-foreground/90 leading-relaxed">{selectedGap.text}</p>
+              </div>
+            )}
+            {selectedGap.scope && (
+              <div>
+                <div className="font-medium text-foreground">Scope</div>
+                <p className="mt-1 text-muted-foreground leading-relaxed">{selectedGap.scope}</p>
+              </div>
+            )}
+            {selectedGap.justification && (
+              <div className="grid grid-cols-1 gap-2.5 rounded-lg border bg-muted/20 p-3">
+                {selectedGap.justification.known && (
+                  <div>
+                    <div className="font-medium text-foreground">What is known</div>
+                    <p className="mt-0.5 text-muted-foreground">{selectedGap.justification.known}</p>
+                  </div>
+                )}
+                {selectedGap.justification.open_problem && (
+                  <div>
+                    <div className="font-medium text-foreground">Open problem</div>
+                    <p className="mt-0.5 text-muted-foreground">{selectedGap.justification.open_problem}</p>
+                  </div>
+                )}
+                {selectedGap.justification.contribution && (
+                  <div>
+                    <div className="font-medium text-foreground">Expected contribution</div>
+                    <p className="mt-0.5 text-muted-foreground">{selectedGap.justification.contribution}</p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </HswDetailDialog>
+    </div>
+  );
+}

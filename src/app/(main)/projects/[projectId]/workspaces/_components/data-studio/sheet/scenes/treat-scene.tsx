@@ -1,0 +1,592 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+import { cn } from "cn";
+import { ArrowRight, Check, ChevronRight, ExternalLink, GitCompareArrows } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import type { StudioSummaryTreatStep } from "@/lib/api/services/dsw";
+
+import { stepKindLabel, stepStateMeta, versionLabel } from "../../workflow/phase-5-treat/treat-model";
+import type { LiveAgentChoreography } from "../live-agent-choreography";
+import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
+import { SceneDetailDialog, SceneNotice, SceneSectionBox } from "./scene-shared";
+
+interface NormalizedTreatStep {
+  id: string;
+  order: number;
+  kind: string;
+  label: string;
+  columns: string[];
+  state: string;
+  applied: boolean;
+  shortReason: string | null;
+  fullReason: string | null;
+  alternative: string | null;
+  notChosenBecause: string | null;
+  reviewer: string | null;
+  reviewReason: string | null;
+  approvedBy: string | null;
+  stale: boolean;
+  findings: string[];
+  params: Record<string, unknown> | null;
+}
+
+function normalizeStep(raw: StudioSummaryTreatStep, idx: number, hasCleanRevision: boolean): NormalizedTreatStep {
+  const state = (raw.state ?? "proposed").toLowerCase();
+  // Only mark "Applied" when there is concrete evidence it was approved and applied to a revision.
+  const applied = state === "approved" && (hasCleanRevision || Boolean(raw.evidence) || Boolean(raw.approved_by));
+  return {
+    id: raw.id ?? `step-${idx + 1}`,
+    order: idx + 1,
+    kind: raw.kind ?? "transform",
+    label: stepKindLabel(raw.kind ?? "transform"),
+    columns: raw.columns ?? [],
+    state,
+    applied,
+    shortReason: raw.display?.reason ?? raw.reason ?? null,
+    fullReason: raw.reason ?? raw.display?.reason ?? null,
+    alternative: raw.display?.alternative ?? null,
+    notChosenBecause: raw.display?.not_chosen_because ?? null,
+    reviewer: raw.reviewer ?? null,
+    reviewReason: raw.review_reason ?? null,
+    approvedBy: raw.approved_by ?? null,
+    stale: Boolean(raw.stale),
+    findings: raw.findings ?? [],
+    params: raw.params ?? null,
+  };
+}
+
+function formatTargetSummary(columns: readonly string[]): string {
+  if (columns.length === 0) return "Entire table";
+  if (columns.length === 1) return columns[0];
+  if (columns.length === 2) return `${columns[0]}, ${columns[1]}`;
+  return `${columns[0]}, ${columns[1]} +${columns.length - 2} more`;
+}
+
+function stepStatusBadge(step: NormalizedTreatStep): { label: string; className: string } {
+  if (step.applied) {
+    return {
+      label: "Applied",
+      className: "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300",
+    };
+  }
+  const meta = stepStateMeta(step.state as "proposed" | "approved" | "rejected" | "rolled_back");
+  return {
+    label: meta.label,
+    className:
+      step.state === "proposed"
+        ? "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
+        : step.state === "rejected"
+          ? "border-rose-600/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+          : "border-border bg-muted text-muted-foreground",
+  };
+}
+
+export function TreatScene({
+  controller,
+  liveAgent,
+  onInspectColumnInTable,
+}: {
+  controller: DataSheetWorkspaceController;
+  liveAgent?: LiveAgentChoreography;
+  onInspectColumnInTable: (column: string) => void;
+}) {
+  const [detailStepId, setDetailStepId] = useState<string | null>(null);
+
+  const {
+    studioSummary,
+    sortedSteps,
+    activeTreatStep,
+    setSelectedStepId,
+    treatDiff,
+    versionsList,
+    headVersion,
+    canWrite,
+    setInspector,
+    onSelectPhase,
+    handleApproveStepsBatch,
+    treatBusy,
+    verifyClean,
+    progress,
+    allFindings,
+  } = controller;
+
+  const hasCleanRevision = Boolean(
+    progress.clean_version ||
+      (studioSummary?.review.provenance.clean_version && studioSummary.review.provenance.clean_version > 0) ||
+      versionsList.length > 1,
+  );
+
+  const steps = useMemo<NormalizedTreatStep[]>(() => {
+    const summarySteps = studioSummary?.treat.steps;
+    if (summarySteps && summarySteps.length > 0) {
+      return summarySteps.map((s, idx) => normalizeStep(s, idx, hasCleanRevision));
+    }
+    return sortedSteps.map((s, idx) =>
+      normalizeStep(
+        {
+          id: s.id,
+          kind: s.kind,
+          step_class: s.step_class,
+          columns: s.columns,
+          params: s.params,
+          findings: s.findings,
+          reason: s.reason,
+          state: s.state,
+          reviewer: s.reviewer,
+          review_reason: s.review_reason,
+          approved_by: null,
+          stale: false,
+          display: { reason: s.reason },
+        },
+        idx,
+        hasCleanRevision,
+      ),
+    );
+  }, [studioSummary?.treat.steps, sortedSteps, hasCleanRevision]);
+
+  const approvedSteps = useMemo(() => steps.filter((s) => s.state === "approved"), [steps]);
+  const proposedSteps = useMemo(() => steps.filter((s) => s.state === "proposed"), [steps]);
+
+  const selectedId = activeTreatStep?.id ?? steps[0]?.id ?? null;
+  const selectedStep = steps.find((s) => s.id === selectedId) ?? steps[0] ?? null;
+  const detailStep = detailStepId ? (steps.find((s) => s.id === detailStepId) ?? null) : null;
+
+  const latestVersionLabel = headVersion
+    ? versionLabel(headVersion)
+    : studioSummary?.review.provenance.clean_version
+      ? `v${studioSummary.review.provenance.clean_version}`
+      : null;
+
+  const diffPreviewEntries = useMemo(
+    () => (treatDiff ? Array.from(treatDiff.changedCells.entries()).slice(0, 3) : []),
+    [treatDiff],
+  );
+
+  const findingsTotal = studioSummary?.diagnose.total ?? allFindings.length;
+  const verificationCounts = studioSummary?.review.verification.counts ?? null;
+  const isVerifiedClean = Boolean(
+    verifyClean ||
+      studioSummary?.review.publication.published ||
+      (studioSummary?.review.verification.available &&
+        verificationCounts &&
+        verificationCounts.passed > 0 &&
+        verificationCounts.blocked === 0),
+  );
+
+  return (
+    <div className="@container flex min-w-0 flex-col gap-4">
+      {/* 1. Transformation Pipeline */}
+      <SceneSectionBox
+        ariaLabel="Transformation pipeline"
+        title="Transformation pipeline"
+        subtitle={
+          approvedSteps.length > 0
+            ? `${approvedSteps.length} approved ${approvedSteps.length === 1 ? "step" : "steps"}${proposedSteps.length > 0 ? ` · ${proposedSteps.length} pending approval` : ""}`
+            : proposedSteps.length > 0
+              ? `${proposedSteps.length} proposed ${proposedSteps.length === 1 ? "step" : "steps"} awaiting approval`
+              : "No cleaning steps recorded yet."
+        }
+        className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
+        action={
+          <>
+            {canWrite && proposedSteps.length > 0 && (
+              <Button
+                type="button"
+                size="xs"
+                className="h-7 gap-1"
+                disabled={treatBusy}
+                onClick={() => void handleApproveStepsBatch(proposedSteps.map((s) => s.id))}
+              >
+                <Check data-icon="inline-start" className="size-3" />
+                Approve {proposedSteps.length === 1 ? "step" : `all ${proposedSteps.length}`}
+              </Button>
+            )}
+            {versionsList.length > 1 && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="h-7 gap-1"
+                onClick={() => setInspector({ kind: "compare_versions" })}
+              >
+                <GitCompareArrows data-icon="inline-start" className="size-3.5" />
+                Compare versions
+              </Button>
+            )}
+          </>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge variant="outline" className="h-7 rounded-full px-2.5 font-mono text-[11px]">
+            Raw v0
+          </Badge>
+          {steps.map((step) => {
+            const focused = selectedStep?.id === step.id;
+            return (
+              <div key={step.id} className="inline-flex items-center gap-1.5">
+                <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />
+                <button
+                  type="button"
+                  onClick={() => setSelectedStepId(step.id)}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                    step.applied
+                      ? "border-teal-600/35 bg-teal-500/8 text-teal-800 hover:bg-teal-500/15 dark:border-teal-400/35 dark:text-teal-300"
+                      : step.state === "proposed"
+                        ? "border-amber-600/35 bg-amber-500/8 text-amber-800 hover:bg-amber-500/15 dark:border-amber-400/35 dark:text-amber-300"
+                        : "border-border bg-muted/40 text-muted-foreground hover:bg-muted",
+                    focused && "ring-1.5 ring-foreground ring-offset-1 ring-offset-card",
+                  )}
+                >
+                  <span className="font-mono text-[10.5px] opacity-75">S{step.order}</span>
+                  <span>{step.label}</span>
+                  {step.applied && <Check className="size-3" aria-hidden />}
+                </button>
+              </div>
+            );
+          })}
+          {latestVersionLabel && (
+            <div className="inline-flex items-center gap-1.5">
+              <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />
+              <Badge
+                variant="outline"
+                className="h-7 rounded-full border-teal-600/30 bg-teal-500/10 px-2.5 font-mono text-[11px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+              >
+                {latestVersionLabel}
+              </Badge>
+            </div>
+          )}
+        </div>
+      </SceneSectionBox>
+
+      {/* 2. Cleaning Recipe Table + Inline Step Diff Panel */}
+      <SceneSectionBox
+        ariaLabel="Cleaning recipe"
+        title="Cleaning recipe"
+        action={
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="h-7 gap-1 text-muted-foreground"
+            onClick={() => onSelectPhase("diagnose")}
+          >
+            {findingsTotal} findings
+            <ArrowRight data-icon="inline-end" className="size-3" />
+          </Button>
+        }
+        bodyClassName="p-0"
+        footer={
+          selectedStep ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="font-semibold text-foreground text-xs">
+                    Step {selectedStep.order} · {selectedStep.label}
+                  </span>
+                  <Badge
+                    variant="outline"
+                    title={selectedStep.columns.length > 0 ? selectedStep.columns.join(", ") : "Entire table"}
+                    className="h-5 max-w-64 truncate px-1.5 font-mono text-[10.5px] font-normal text-muted-foreground"
+                  >
+                    {selectedStep.columns.length > 2
+                      ? `${selectedStep.columns.length} columns`
+                      : formatTargetSummary(selectedStep.columns)}
+                  </Badge>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  {selectedStep.columns.length === 1 && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      className="h-7 gap-1 text-muted-foreground"
+                      onClick={() => onInspectColumnInTable(selectedStep.columns[0])}
+                    >
+                      Table
+                      <ExternalLink data-icon="inline-end" className="size-3" />
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="h-7 gap-1 bg-background"
+                    onClick={() => setDetailStepId(selectedStep.id)}
+                  >
+                    Decision details
+                    <ChevronRight data-icon="inline-end" className="size-3" />
+                  </Button>
+                </div>
+              </div>
+
+              {/* Before -> After diff preview when available from controller */}
+              {treatDiff &&
+                activeTreatStep?.id === selectedStep.id &&
+                (diffPreviewEntries.length > 0 ||
+                  treatDiff.droppedRows.size > 0 ||
+                  treatDiff.addedColumns.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {diffPreviewEntries.map(([key, change]) => (
+                      <span
+                        key={key}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2 py-1 font-mono text-[11px]"
+                      >
+                        <span className="text-amber-800 dark:text-amber-300">{String(change.oldVal || "null")}</span>
+                        <ArrowRight className="size-3 text-muted-foreground" aria-hidden />
+                        <span className="text-teal-800 dark:text-teal-300">{String(change.newVal || "missing")}</span>
+                      </span>
+                    ))}
+                    {treatDiff.changedCells.size > 0 && (
+                      <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                        ({treatDiff.changedCells.size} {treatDiff.changedCells.size === 1 ? "cell" : "cells"} affected
+                        in preview)
+                      </span>
+                    )}
+                    {treatDiff.droppedRows.size > 0 && (
+                      <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                        ({treatDiff.droppedRows.size} duplicate {treatDiff.droppedRows.size === 1 ? "row" : "rows"}{" "}
+                        dropped in preview)
+                      </span>
+                    )}
+                    {treatDiff.addedColumns.length > 0 && (
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        (adds {treatDiff.addedColumns.join(", ")})
+                      </span>
+                    )}
+                  </div>
+                )}
+
+              {selectedStep.shortReason && (
+                <p className="text-muted-foreground text-xs leading-relaxed">{selectedStep.shortReason}</p>
+              )}
+            </div>
+          ) : undefined
+        }
+      >
+        {steps.length === 0 ? (
+          <div className="px-4 py-8 text-center text-muted-foreground text-xs">
+            No cleaning steps have been proposed or applied in this run.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <Table className="w-full text-xs">
+              <TableHeader>
+                <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
+                  <TableHead className="h-9 w-12 pl-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Step
+                  </TableHead>
+                  <TableHead className="h-9 w-44 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Operation
+                  </TableHead>
+                  <TableHead className="h-9 w-52 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Target
+                  </TableHead>
+                  <TableHead className="h-9 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Reason
+                  </TableHead>
+                  <TableHead className="h-9 w-24 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Status
+                  </TableHead>
+                  <TableHead className="h-9 w-24 pr-4 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Changes
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {steps.map((step) => {
+                  const status = stepStatusBadge(step);
+                  const active = selectedStep?.id === step.id;
+                  const fullTarget = step.columns.length > 0 ? step.columns.join(", ") : "Entire table";
+                  return (
+                    <TableRow
+                      key={step.id}
+                      onClick={() => setSelectedStepId(step.id)}
+                      className={cn(
+                        "cursor-pointer border-border/70 transition-colors hover:bg-muted/25",
+                        active && "bg-muted/40",
+                      )}
+                    >
+                      <TableCell className="py-3 pl-4 font-mono text-[11px] text-muted-foreground">
+                        S{step.order}
+                      </TableCell>
+                      <TableCell className="py-3 font-semibold text-foreground whitespace-nowrap">
+                        {step.label}
+                      </TableCell>
+                      <TableCell className="max-w-52 py-3 font-mono text-[11px] text-foreground/90" title={fullTarget}>
+                        <span className="block truncate">{formatTargetSummary(step.columns)}</span>
+                      </TableCell>
+                      <TableCell className="min-w-48 whitespace-normal py-3 text-muted-foreground">
+                        <span className="line-clamp-2 leading-relaxed">{step.shortReason ?? "—"}</span>
+                      </TableCell>
+                      <TableCell className="py-3">
+                        <Badge variant="outline" className={cn("h-5 px-1.5 text-[10.5px]", status.className)}>
+                          {status.label}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="py-3 pr-4 text-right">
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          className="h-7 gap-1 text-foreground"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedStepId(step.id);
+                            setDetailStepId(step.id);
+                          }}
+                        >
+                          Inspect
+                          <ArrowRight data-icon="inline-end" className="size-3" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </SceneSectionBox>
+
+      {/* Clean-data recheck warning if verification hasn't passed */}
+      {!isVerifiedClean && approvedSteps.length > 0 && (
+        <SceneNotice
+          action={
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="h-7 gap-1 bg-background"
+              onClick={() => onSelectPhase("verify")}
+            >
+              View verification
+              <ArrowRight data-icon="inline-end" className="size-3" />
+            </Button>
+          }
+        >
+          Verification has not confirmed the clean dataset yet. Review Step 8 before publishing.
+        </SceneNotice>
+      )}
+
+      {/* Full Step Decision Details Modal */}
+      <SceneDetailDialog
+        open={detailStep !== null}
+        onOpenChange={(open) => {
+          if (!open) setDetailStepId(null);
+        }}
+        title={detailStep ? `Step ${detailStep.order} · ${detailStep.label}` : "Decision details"}
+        description={
+          detailStep
+            ? detailStep.columns.length > 2
+              ? `${detailStep.columns.length} target columns`
+              : formatTargetSummary(detailStep.columns)
+            : undefined
+        }
+        footer={
+          detailStep && (
+            <>
+              <Button type="button" size="sm" variant="outline" onClick={() => setDetailStepId(null)}>
+                Close
+              </Button>
+              {canWrite && detailStep.state === "proposed" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={treatBusy}
+                  onClick={() => {
+                    void handleApproveStepsBatch([detailStep.id]);
+                    setDetailStepId(null);
+                  }}
+                >
+                  <Check data-icon="inline-start" className="size-3.5" />
+                  Approve step
+                </Button>
+              )}
+            </>
+          )
+        }
+      >
+        {detailStep && (
+          <div className="flex flex-col gap-3.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className={cn("h-5 px-2 text-[10.5px]", stepStatusBadge(detailStep).className)}>
+                {stepStatusBadge(detailStep).label}
+              </Badge>
+              {detailStep.stale && (
+                <Badge
+                  variant="outline"
+                  className="h-5 border-amber-500/35 bg-amber-500/10 px-2 text-[10.5px] text-amber-800 dark:text-amber-300"
+                >
+                  Stale
+                </Badge>
+              )}
+            </div>
+
+            {detailStep.columns.length > 0 && (
+              <div>
+                <div className="font-medium text-foreground">Target columns ({detailStep.columns.length})</div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
+                  {detailStep.columns.map((col) => (
+                    <span key={col} className="rounded border bg-muted/40 px-2 py-0.5 text-foreground/90">
+                      {col}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <div className="font-medium text-foreground">Reason</div>
+              <p className="mt-1 text-muted-foreground leading-relaxed">
+                {detailStep.fullReason || "No rationale recorded."}
+              </p>
+            </div>
+
+            {(detailStep.alternative || detailStep.notChosenBecause) && (
+              <div className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/25 p-3 sm:grid-cols-2">
+                {detailStep.alternative && (
+                  <div>
+                    <div className="font-medium text-foreground">Alternative considered</div>
+                    <p className="mt-0.5 text-muted-foreground">{detailStep.alternative}</p>
+                  </div>
+                )}
+                {detailStep.notChosenBecause && (
+                  <div>
+                    <div className="font-medium text-foreground">Not chosen because</div>
+                    <p className="mt-0.5 text-muted-foreground">{detailStep.notChosenBecause}</p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {detailStep.reviewReason && (
+              <div>
+                <div className="font-medium text-foreground">Review note</div>
+                <p className="mt-1 text-muted-foreground leading-relaxed">{detailStep.reviewReason}</p>
+              </div>
+            )}
+
+            {detailStep.params && Object.keys(detailStep.params).length > 0 && (
+              <div>
+                <div className="font-medium text-foreground">Parameters</div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
+                  {Object.entries(detailStep.params).map(([k, v]) => (
+                    <span key={k} className="rounded border bg-muted/40 px-2 py-0.5">
+                      {k}: {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </SceneDetailDialog>
+    </div>
+  );
+}

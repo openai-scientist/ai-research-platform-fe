@@ -20,11 +20,13 @@ import {
   dswCardsKey,
   dswCoverageKey,
   dswRootKey,
+  dswStudioSummaryKey,
   dswTimingQuestionsKey,
   invalidateDswWorkspace,
   useDswContextQuery,
   useDswDictionaryQuery,
   useDswFindingsQuery,
+  useDswStudioSummaryQuery,
   useDswWorkingRevisionQuery,
 } from "@/hooks/use-dsw-workflow";
 import {
@@ -228,6 +230,17 @@ export function useDataSheetWorkspace({
     sheetActive && checked && ["intake", "survey", "diagnose", "treat", "verify", "handoff"].includes(activePhase),
   );
   const activeRunId = getDataRunId(projectId, workspaceId);
+  const studioSummaryQuery = useDswStudioSummaryQuery(projectId, workspaceId, sheetActive, activeRunId);
+
+  useEffect(() => {
+    const err = studioSummaryQuery.error;
+    if (!err || !isDataRunMismatch(err)) return;
+    queryClient.removeQueries({
+      queryKey: [...dswStudioSummaryKey(projectId, workspaceId), activeRunId ?? "default"],
+    });
+    void queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] });
+    toast.error(err.message || "Selected run is no longer available.");
+  }, [activeRunId, projectId, queryClient, studioSummaryQuery.error, workspaceId]);
   const cardsQuery = useApiQuery(
     [...dswCardsKey(projectId, workspaceId), activeRunId ?? "default"],
     async (signal) => (await dswFindingsCoverageCardsCritique.getCards(projectId, workspaceId, signal)).data,
@@ -2440,20 +2453,8 @@ export function useDataSheetWorkspace({
         : "Review recorded outcome exploration";
     if (isExploratoryLook(outcomeView?.prediction)) title = explorationNote;
   } else if (activePhase === "verify") {
-    eyebrow = "08 · VALIDATE";
-    if (verifyView) {
-      const held = verifyView.conditions.filter((c) => c.holds).length;
-      const total = verifyView.conditions.length;
-      title = !total
-        ? "No validation conditions reported"
-        : verifyView.clean && held === total
-          ? `Validation passed · all ${total} conditions met`
-          : `${held} of ${total} validation conditions met`;
-    } else if (verifyEarlier) {
-      title = verifyEarlier.clean ? "Validation passed" : "Validation has unmet conditions";
-    } else {
-      title = "Validate the current dataset revision";
-    }
+    eyebrow = "08 · VERIFY";
+    title = "Verify data quality";
   } else if (activePhase === "handoff") {
     eyebrow = "09 · HANDOFF";
     title = "Review the research package and its limitations";
@@ -2610,6 +2611,10 @@ export function useDataSheetWorkspace({
     handleRunSeal,
     context: contextQuery.data,
     coverage: coverageQuery.data,
+    studioSummary: studioSummaryQuery.data,
+    studioSummaryLoading: studioSummaryQuery.isPending,
+    studioSummaryError: studioSummaryQuery.error,
+    activeRunId,
     sheetData,
     focusedColumn,
     scanningColumnIndex,

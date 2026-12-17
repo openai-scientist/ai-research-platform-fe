@@ -1,0 +1,707 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+import { cn } from "cn";
+import { ArrowRight, ExternalLink, Search } from "lucide-react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  DIAGNOSE_GROUP_KEYS,
+  DIAGNOSE_GROUP_LABELS,
+  type DiagnoseGroupKey,
+  isActionableDiagnoseFinding,
+  type StudioSummaryDiagnoseFinding,
+} from "@/lib/api/services/dsw";
+
+import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
+import type { LiveAgentChoreography } from "../live-agent-choreography";
+import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
+import { SceneDetailDialog, SceneNotice, SceneSectionBox } from "./scene-shared";
+
+type BoardFilter = "all" | "treated" | "limitation" | "signal" | "open";
+type CellCategory = "treated" | "limitation" | "signal" | "open";
+
+function classifyFindingCategory(item: StudioSummaryDiagnoseFinding): CellCategory {
+  if ((item.treatments?.length ?? 0) > 0) return "treated";
+  if (item.status === "signal") return "signal";
+  if (item.status === "error") return "limitation";
+  return "open";
+}
+
+function categoryMeta(cat: CellCategory): { label: string; cellClass: string; badgeClass: string } {
+  switch (cat) {
+    case "treated":
+      return {
+        label: "Treated",
+        cellClass:
+          "bg-teal-500/12 text-teal-800 hover:bg-teal-500/20 dark:bg-teal-400/15 dark:text-teal-200 dark:hover:bg-teal-400/25",
+        badgeClass: "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300",
+      };
+    case "limitation":
+      return {
+        label: "Limitation",
+        cellClass:
+          "bg-amber-500/12 text-amber-900 hover:bg-amber-500/20 dark:bg-amber-400/15 dark:text-amber-200 dark:hover:bg-amber-400/25",
+        badgeClass: "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
+      };
+    case "signal":
+      return {
+        label: "Valid signal",
+        cellClass:
+          "bg-sky-500/12 text-sky-800 hover:bg-sky-500/20 dark:bg-sky-400/15 dark:text-sky-200 dark:hover:bg-sky-400/25",
+        badgeClass: "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/35 dark:text-sky-300",
+      };
+    case "open":
+      return {
+        label: "Open",
+        cellClass:
+          "bg-rose-500/12 text-rose-800 hover:bg-rose-500/20 dark:bg-rose-400/15 dark:text-rose-200 dark:hover:bg-rose-400/25",
+        badgeClass: "border-rose-600/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300",
+      };
+  }
+}
+
+const PRIORITY: Record<CellCategory, number> = {
+  open: 4,
+  limitation: 3,
+  treated: 2,
+  signal: 1,
+};
+
+function groupFallback(finding: { check?: string | null; kind?: string | null }): DiagnoseGroupKey {
+  const text = `${finding.check ?? ""} ${finding.kind ?? ""}`.toLowerCase();
+  if (/missing|null|sentinel|end_code|suspect_code/.test(text)) return "missing";
+  if (/duplicate/.test(text)) return "duplicates";
+  if (/label|sparse_categor|sparse_level/.test(text)) return "labels";
+  if (/shift|drift|change_point/.test(text)) return "pattern shifts";
+  if (/association|correlation|relationship|collinear|linear_combination/.test(text)) return "relationships";
+  if (/outlier|unusual|anomal|range|extreme/.test(text)) return "unusual values";
+  return "other";
+}
+
+function humanizeName(raw: string | null | undefined): string {
+  if (!raw) return "Check finding";
+  return raw
+    .replaceAll("_", " ")
+    .replace(/^\w/, (c) => c.toUpperCase())
+    .trim();
+}
+
+export function DiagnoseScene({
+  controller,
+  liveAgent,
+  onInspectColumnInTable,
+}: {
+  controller: DataSheetWorkspaceController;
+  liveAgent?: LiveAgentChoreography;
+  onInspectColumnInTable: (column: string) => void;
+}) {
+  const [filter, setFilter] = useState<BoardFilter>("all");
+  const [search, setSearch] = useState("");
+  const [selectedCellKey, setSelectedCellKey] = useState<string | null>(null);
+  const [selectedFindingIdx, setSelectedFindingIdx] = useState(0);
+  const [expandedReason, setExpandedReason] = useState(false);
+  const [otherResultsOpen, setOtherResultsOpen] = useState(false);
+  const [evidenceDialogOpen, setEvidenceDialogOpen] = useState(false);
+
+  const { studioSummary, allFindings, sortedSteps, onSelectPhase, setSelectedStepId } = controller;
+
+  const fullFindingById = useMemo(() => new Map(allFindings.map((f) => [f.id, f])), [allFindings]);
+  const stepById = useMemo(() => new Map(sortedSteps.map((s) => [s.id, s])), [sortedSteps]);
+
+  // Build normalized group buckets from studioSummary.diagnose (or fallback to allFindings + sortedSteps).
+  const normalized = useMemo(() => {
+    const summaryDiag = studioSummary?.diagnose;
+    const rawGroups: Record<DiagnoseGroupKey, StudioSummaryDiagnoseFinding[]> = {
+      missing: [],
+      duplicates: [],
+      "unusual values": [],
+      labels: [],
+      "pattern shifts": [],
+      relationships: [],
+      other: [],
+    };
+    const otherResults: StudioSummaryDiagnoseFinding[] = [];
+
+    if (summaryDiag) {
+      for (const key of DIAGNOSE_GROUP_KEYS) {
+        for (const item of summaryDiag.groups[key] ?? []) {
+          if (isActionableDiagnoseFinding(item)) {
+            rawGroups[key].push(item);
+          } else {
+            otherResults.push(item);
+          }
+        }
+      }
+      return {
+        groups: rawGroups,
+        otherResults,
+        total: summaryDiag.total,
+        classified: summaryDiag.classified,
+        open: summaryDiag.open,
+        treated: summaryDiag.treated,
+        signals: summaryDiag.signals,
+        otherResultsCount: summaryDiag.other_results,
+      };
+    }
+
+    const approvedByFinding = new Map<string, string[]>();
+    for (const s of sortedSteps) {
+      if (s.state !== "approved") continue;
+      for (const fid of s.findings ?? []) {
+        const list = approvedByFinding.get(fid) ?? [];
+        list.push(s.id);
+        approvedByFinding.set(fid, list);
+      }
+    }
+
+    let total = 0;
+    let classified = 0;
+    let treated = 0;
+    let signals = 0;
+    for (const f of allFindings) {
+      const item: StudioSummaryDiagnoseFinding = {
+        id: f.id,
+        check: f.check,
+        kind: f.kind,
+        columns: f.columns,
+        status: f.status,
+        reason: f.reason,
+        source: f.source,
+        part: f.part,
+        stale: f.stale,
+        treatments: approvedByFinding.get(f.id) ?? [],
+        display: { reason: f.reason ?? null, reason_excerpt: false },
+      };
+      if (isActionableDiagnoseFinding(item)) {
+        rawGroups[groupFallback(f)].push(item);
+        total += 1;
+        if (f.status === "error" || f.status === "signal") classified += 1;
+        if (f.status === "signal") signals += 1;
+        if ((item.treatments?.length ?? 0) > 0) treated += 1;
+      } else {
+        otherResults.push(item);
+      }
+    }
+
+    return {
+      groups: rawGroups,
+      otherResults,
+      total,
+      classified,
+      open: total - classified,
+      treated,
+      signals,
+      otherResultsCount: otherResults.length,
+    };
+  }, [studioSummary?.diagnose, allFindings, sortedSteps]);
+
+  const staleCount = useMemo(() => {
+    let count = 0;
+    const seen = new Set<string>();
+    for (const key of DIAGNOSE_GROUP_KEYS) {
+      for (const item of normalized.groups[key]) {
+        const id = item.id ?? `${key}:${item.check}:${(item.columns ?? []).join(",")}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const full = item.id ? fullFindingById.get(item.id) : undefined;
+        if (item.stale || full?.stale) count += 1;
+      }
+    }
+    return count;
+  }, [normalized.groups, fullFindingById]);
+
+  const limitationCount = useMemo(() => {
+    let count = 0;
+    const seen = new Set<string>();
+    for (const key of DIAGNOSE_GROUP_KEYS) {
+      for (const item of normalized.groups[key]) {
+        const id = item.id ?? `${key}:${item.check}:${(item.columns ?? []).join(",")}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        if (classifyFindingCategory(item) === "limitation") count += 1;
+      }
+    }
+    return count;
+  }, [normalized.groups]);
+
+  // Build visible check columns (hide empty groups; keep "other" only if non-empty) and row scopes.
+  const matrix = useMemo(() => {
+    const activeGroups: DiagnoseGroupKey[] = [];
+    const cellMap = new Map<string, StudioSummaryDiagnoseFinding[]>();
+    const scopes = new Set<string>();
+
+    for (const group of DIAGNOSE_GROUP_KEYS) {
+      const items = normalized.groups[group].filter((item) => {
+        if (filter === "all") return true;
+        return classifyFindingCategory(item) === filter;
+      });
+      if (items.length === 0) continue;
+      activeGroups.push(group);
+      for (const item of items) {
+        const cols = item.columns && item.columns.length > 0 ? item.columns : ["Entire table"];
+        for (const col of cols) {
+          scopes.add(col);
+          const cellKey = `${col}::${group}`;
+          const list = cellMap.get(cellKey) ?? [];
+          list.push(item);
+          cellMap.set(cellKey, list);
+        }
+      }
+    }
+
+    const q = search.trim().toLowerCase();
+    const sortedScopes = Array.from(scopes)
+      .filter((scope) => !q || scope.toLowerCase().includes(q))
+      .sort((a, b) => {
+        if (a === "Entire table") return 1;
+        if (b === "Entire table") return -1;
+        return a.localeCompare(b);
+      });
+
+    return { activeGroups, scopes: sortedScopes, cellMap };
+  }, [normalized.groups, filter, search]);
+
+  // Auto-select first populated cell if current selection is not in the visible matrix.
+  const effectiveCellKey = useMemo(() => {
+    if (selectedCellKey && matrix.cellMap.has(selectedCellKey)) {
+      const [scope] = selectedCellKey.split("::");
+      if (scope && matrix.scopes.includes(scope)) return selectedCellKey;
+    }
+    for (const scope of matrix.scopes) {
+      for (const group of matrix.activeGroups) {
+        const key = `${scope}::${group}`;
+        if (matrix.cellMap.has(key)) return key;
+      }
+    }
+    return null;
+  }, [selectedCellKey, matrix]);
+
+  const activeCellItems = effectiveCellKey ? (matrix.cellMap.get(effectiveCellKey) ?? []) : [];
+  const activeScope = effectiveCellKey ? effectiveCellKey.split("::")[0] : null;
+  const activeGroupKey = effectiveCellKey ? (effectiveCellKey.split("::")[1] as DiagnoseGroupKey) : null;
+  const safeFindingIdx = Math.min(selectedFindingIdx, Math.max(0, activeCellItems.length - 1));
+  const activeFinding = activeCellItems[safeFindingIdx] ?? null;
+  const fullActiveFinding = activeFinding?.id ? fullFindingById.get(activeFinding.id) : undefined;
+  const activeCategory = activeFinding ? classifyFindingCategory(activeFinding) : null;
+
+  const displayReason = activeFinding?.display?.reason ?? activeFinding?.reason ?? fullActiveFinding?.reason ?? null;
+  const fullReason = activeFinding?.reason ?? fullActiveFinding?.reason ?? displayReason;
+  const hasExcerpt = Boolean(activeFinding?.display?.reason_excerpt && fullReason && fullReason !== displayReason);
+
+  const filterTabs: Array<{ id: BoardFilter; label: string; count: number }> = [
+    { id: "all", label: "All", count: normalized.total },
+    ...(normalized.treated > 0 ? [{ id: "treated" as const, label: "Treated", count: normalized.treated }] : []),
+    ...(limitationCount > 0 ? [{ id: "limitation" as const, label: "Limitations", count: limitationCount }] : []),
+    ...(normalized.signals > 0 ? [{ id: "signal" as const, label: "Valid signals", count: normalized.signals }] : []),
+    ...(normalized.open > 0 ? [{ id: "open" as const, label: "Awaiting", count: normalized.open }] : []),
+  ];
+
+  const handleSelectCell = (cellKey: string) => {
+    setSelectedCellKey(cellKey);
+    setSelectedFindingIdx(0);
+    setExpandedReason(false);
+  };
+
+  return (
+    <div className="@container flex min-w-0 flex-col gap-4">
+      {staleCount > 0 && (
+        <SceneNotice>
+          {staleCount} {staleCount === 1 ? "finding" : "findings"} may be outdated after cleaning. The board shows the
+          recorded decisions.
+        </SceneNotice>
+      )}
+
+      {/* Filter pills + backend-authoritative classification summary */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {filterTabs.map((tab) => {
+            const active = filter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setFilter(tab.id);
+                  setSelectedFindingIdx(0);
+                  setExpandedReason(false);
+                }}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                  active
+                    ? "border-foreground bg-foreground text-background"
+                    : "border-border bg-card text-foreground/85 hover:bg-muted/60",
+                )}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={cn("font-mono text-[11px] tabular-nums", active ? "opacity-80" : "text-muted-foreground")}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span className="font-mono text-[11px] tabular-nums">
+            {normalized.classified} classified · {normalized.open} awaiting classification
+          </span>
+          {normalized.otherResultsCount > 0 && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              className="h-6 px-2 text-[11px] text-muted-foreground"
+              onClick={() => setOtherResultsOpen(true)}
+            >
+              {normalized.otherResultsCount} clear / skipped
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Diagnosis Board Matrix */}
+      <SceneSectionBox
+        ariaLabel="Diagnosis board"
+        title="Diagnosis board"
+        subtitle={
+          matrix.activeGroups.length > 0
+            ? `${matrix.scopes.length} ${matrix.scopes.length === 1 ? "scope" : "scopes"} · ${matrix.activeGroups.length} active check ${matrix.activeGroups.length === 1 ? "group" : "groups"}`
+            : "No actionable findings match this filter."
+        }
+        className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
+        action={
+          matrix.scopes.length > 6 && (
+            <div className="relative w-44">
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter columns…"
+                aria-label="Filter columns in diagnosis board"
+                className="h-7 pl-8 text-xs"
+              />
+            </div>
+          )
+        }
+        bodyClassName="p-0"
+        footer={
+          activeFinding && activeCategory && activeScope && activeGroupKey ? (
+            <div className="flex flex-col gap-3">
+              {/* Multi-finding selector when a single matrix cell contains > 1 finding */}
+              {activeCellItems.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    {activeCellItems.length} findings in cell:
+                  </span>
+                  {activeCellItems.map((item, idx) => (
+                    <button
+                      key={item.id ?? `${item.check}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setSelectedFindingIdx(idx);
+                        setExpandedReason(false);
+                      }}
+                      className={cn(
+                        "cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors",
+                        idx === safeFindingIdx
+                          ? "border-foreground bg-foreground text-background"
+                          : "border-border bg-background text-foreground/80 hover:bg-muted",
+                      )}
+                    >
+                      {humanizeName(item.check || item.kind)}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-foreground text-xs">
+                      {humanizeName(activeFinding.check || activeFinding.kind)}
+                    </span>
+                    <span className="rounded border border-border bg-background px-1.5 py-px font-mono text-[11px] text-foreground">
+                      {activeScope}
+                    </span>
+                    <Badge
+                      variant="outline"
+                      className={cn("h-5 px-1.5 text-[10.5px]", categoryMeta(activeCategory).badgeClass)}
+                    >
+                      {categoryMeta(activeCategory).label}
+                    </Badge>
+                    {(activeFinding.stale || fullActiveFinding?.stale) && (
+                      <Badge
+                        variant="outline"
+                        className="h-5 border-amber-500/35 bg-amber-500/10 px-1.5 text-[10px] text-amber-800 dark:text-amber-300"
+                      >
+                        Stale
+                      </Badge>
+                    )}
+                  </div>
+
+                  {displayReason ? (
+                    <div className="text-muted-foreground text-xs leading-relaxed">
+                      <p>{expandedReason ? fullReason : displayReason}</p>
+                      {hasExcerpt && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedReason((v) => !v)}
+                          className="mt-1 cursor-pointer font-medium text-[11px] text-teal-700 hover:underline dark:text-teal-300"
+                        >
+                          {expandedReason ? "Show excerpt" : "Read full rationale"}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-muted-foreground text-xs">No classification rationale recorded yet.</p>
+                  )}
+
+                  {/* Linked counts / statistics evidence when available */}
+                  {activeFinding.counts && Object.keys(activeFinding.counts).length > 0 && (
+                    <div className="mt-1 flex flex-wrap gap-1.5 font-mono text-[10.5px] text-muted-foreground">
+                      {Object.entries(activeFinding.counts)
+                        .slice(0, 4)
+                        .map(([k, v]) => (
+                          <span
+                            key={k}
+                            className="rounded border border-border/70 bg-background px-1.5 py-0.5 tabular-nums"
+                          >
+                            {k.replaceAll("_", " ")}: <strong className="text-foreground">{String(v)}</strong>
+                          </span>
+                        ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Actions: Inspect linked treatment, open full inspector to classify, or inspect column */}
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  {activeFinding.treatments && activeFinding.treatments.length > 0 && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      className="h-7 gap-1 bg-background whitespace-nowrap"
+                      onClick={() => {
+                        const firstStepId = activeFinding.treatments?.[0];
+                        if (firstStepId && stepById.has(firstStepId)) {
+                          setSelectedStepId(firstStepId);
+                        }
+                        onSelectPhase("treat");
+                      }}
+                    >
+                      {(() => {
+                        const step = activeFinding.treatments?.[0]
+                          ? stepById.get(activeFinding.treatments[0])
+                          : undefined;
+                        return step ? `Step · ${stepKindLabel(step.kind)}` : "Inspect cleaning";
+                      })()}
+                      <ArrowRight data-icon="inline-end" className="size-3" />
+                    </Button>
+                  )}
+                  {fullActiveFinding && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      className="h-7 gap-1 bg-background whitespace-nowrap"
+                      onClick={() => setEvidenceDialogOpen(true)}
+                    >
+                      Evidence &amp; details
+                    </Button>
+                  )}
+                  {activeScope !== "Entire table" && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      className="h-7 gap-1 text-muted-foreground"
+                      onClick={() => onInspectColumnInTable(activeScope)}
+                    >
+                      Table
+                      <ExternalLink data-icon="inline-end" className="size-3" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : undefined
+        }
+      >
+        {matrix.scopes.length === 0 || matrix.activeGroups.length === 0 ? (
+          <div className="px-4 py-8 text-center text-muted-foreground text-xs">
+            {normalized.total === 0
+              ? "No quality findings recorded for this run yet."
+              : "No findings match the current filter."}
+          </div>
+        ) : (
+          <div className="overflow-x-auto px-4 pb-4">
+            <table className="w-full min-w-[36rem] border-separate border-spacing-1 text-xs">
+              <thead>
+                <tr>
+                  <th className="sticky left-0 z-10 w-44 bg-card px-2 py-1.5 text-left font-medium text-[11px] text-muted-foreground">
+                    Column / scope
+                  </th>
+                  {matrix.activeGroups.map((group) => (
+                    <th key={group} className="px-1.5 py-1.5 text-center font-medium text-[11px] text-muted-foreground">
+                      {DIAGNOSE_GROUP_LABELS[group]}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {matrix.scopes.map((scope) => (
+                  <tr key={scope}>
+                    <th className="sticky left-0 z-10 bg-card px-2 py-1 text-left font-mono font-medium text-[11.5px] text-foreground">
+                      <span className="block max-w-40 truncate" title={scope}>
+                        {scope}
+                      </span>
+                    </th>
+                    {matrix.activeGroups.map((group) => {
+                      const cellKey = `${scope}::${group}`;
+                      const cellItems = matrix.cellMap.get(cellKey);
+                      if (!cellItems || cellItems.length === 0) {
+                        return (
+                          <td key={group} className="rounded-md bg-muted/35 p-0 text-center">
+                            <span className="block py-1.5 text-[10px] text-muted-foreground/35">·</span>
+                          </td>
+                        );
+                      }
+                      const topCat = cellItems.reduce<CellCategory>((best, item) => {
+                        const cat = classifyFindingCategory(item);
+                        return PRIORITY[cat] > PRIORITY[best] ? cat : best;
+                      }, classifyFindingCategory(cellItems[0]));
+                      const meta = categoryMeta(topCat);
+                      const isPicked = effectiveCellKey === cellKey;
+                      return (
+                        <td key={group} className="p-0">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectCell(cellKey)}
+                            className={cn(
+                              "w-full cursor-pointer rounded-md px-2 py-1.5 text-center font-medium text-[11px] transition-colors whitespace-nowrap",
+                              meta.cellClass,
+                              isPicked && "ring-1.5 ring-foreground ring-offset-1 ring-offset-card",
+                            )}
+                          >
+                            {cellItems.length === 1 ? meta.label : `${cellItems.length} · ${meta.label}`}
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </SceneSectionBox>
+
+      {/* Full Finding Evidence Dialog */}
+      <SceneDetailDialog
+        open={evidenceDialogOpen && Boolean(activeFinding)}
+        onOpenChange={setEvidenceDialogOpen}
+        title={activeFinding ? humanizeName(activeFinding.check || activeFinding.kind) : "Finding evidence"}
+        description={
+          activeScope && activeGroupKey ? `${activeScope} · ${DIAGNOSE_GROUP_LABELS[activeGroupKey]}` : undefined
+        }
+      >
+        {activeFinding && (
+          <div className="flex flex-col gap-3.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              {activeCategory && (
+                <Badge
+                  variant="outline"
+                  className={cn("h-5 px-2 text-[10.5px]", categoryMeta(activeCategory).badgeClass)}
+                >
+                  {categoryMeta(activeCategory).label}
+                </Badge>
+              )}
+              {activeFinding.part && (
+                <Badge variant="outline" className="h-5 px-2 font-mono text-[10.5px]">
+                  part: {activeFinding.part}
+                </Badge>
+              )}
+              {activeFinding.source && (
+                <Badge variant="outline" className="h-5 px-2 font-mono text-[10.5px]">
+                  source: {activeFinding.source}
+                </Badge>
+              )}
+            </div>
+
+            <div>
+              <div className="font-medium text-foreground">Full rationale</div>
+              <p className="mt-1 text-muted-foreground leading-relaxed">
+                {fullReason || "No rationale recorded for this finding."}
+              </p>
+            </div>
+
+            {activeFinding.counts && Object.keys(activeFinding.counts).length > 0 && (
+              <div>
+                <div className="font-medium text-foreground">Counts</div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
+                  {Object.entries(activeFinding.counts).map(([k, v]) => (
+                    <span key={k} className="rounded border bg-muted/40 px-2 py-0.5 tabular-nums">
+                      {k.replaceAll("_", " ")}: <strong className="text-foreground">{String(v)}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeFinding.statistics && Object.keys(activeFinding.statistics).length > 0 && (
+              <div>
+                <div className="font-medium text-foreground">Statistics</div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
+                  {Object.entries(activeFinding.statistics).map(([k, v]) => (
+                    <span key={k} className="rounded border bg-muted/40 px-2 py-0.5 tabular-nums">
+                      {k.replaceAll("_", " ")}: <strong className="text-foreground">{String(v)}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </SceneDetailDialog>
+
+      {/* Clear / Skipped / Rejected results modal */}
+      <SceneDetailDialog
+        open={otherResultsOpen}
+        onOpenChange={setOtherResultsOpen}
+        title="Clear, skipped & rejected check results"
+        description={`${normalized.otherResultsCount} non-actionable results excluded from the main diagnosis count.`}
+      >
+        {normalized.otherResults.length === 0 ? (
+          <p className="text-muted-foreground text-xs">No additional records available.</p>
+        ) : (
+          <ul className="divide-y rounded-lg border text-xs">
+            {normalized.otherResults.map((item, idx) => (
+              <li key={item.id ?? `${item.check}-${idx}`} className="flex flex-col gap-0.5 px-3 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-foreground">{humanizeName(item.check || item.kind)}</span>
+                  <Badge variant="outline" className="h-4.5 px-1.5 font-mono text-[10px] capitalize">
+                    {item.source === "rejected" ? "rejected" : (item.kind ?? "clear")}
+                  </Badge>
+                </div>
+                {item.columns && item.columns.length > 0 && (
+                  <span className="font-mono text-[10.5px] text-muted-foreground">{item.columns.join(", ")}</span>
+                )}
+                {item.reason && <p className="text-muted-foreground">{item.reason}</p>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </SceneDetailDialog>
+    </div>
+  );
+}

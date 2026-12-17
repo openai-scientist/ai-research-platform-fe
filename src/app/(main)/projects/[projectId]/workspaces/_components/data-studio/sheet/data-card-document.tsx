@@ -20,7 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useApiQuery } from "@/hooks/use-api";
 import { dswRootKey, useDswWorkingRevisionQuery } from "@/hooks/use-dsw-workflow";
-import { dswHandoff } from "@/lib/api/services/dsw";
+import { dswHandoff, formatReadinessLevelLabel } from "@/lib/api/services/dsw";
 
 import { currentHandoffForVersion, deriveReadinessView } from "../readiness-model";
 import { versionLabel } from "../workflow/phase-5-treat/treat-model";
@@ -266,12 +266,15 @@ export function DataCardDocument({
     evaluatedFindings,
     onSelectPhase,
     setInspector,
+    studioSummary,
   } = controller;
 
   const [checksOpen, setChecksOpen] = useState(false);
   const [selectedColName, setSelectedColName] = useState<string | null>(null);
 
-  const published = progress.phases?.find((p) => p.key === "handoff")?.published === true;
+  const reviewSummary = studioSummary?.review ?? null;
+  const published =
+    reviewSummary?.publication.published ?? progress.phases?.find((p) => p.key === "handoff")?.published === true;
 
   const workingRevision = useDswWorkingRevisionQuery({
     projectId,
@@ -294,15 +297,24 @@ export function DataCardDocument({
     },
   );
 
-  const handoff = currentHandoffForVersion(snapshot, progress.clean_version);
+  const provenanceVersion = reviewSummary?.provenance.clean_version ?? progress.clean_version;
+  const handoff = currentHandoffForVersion(snapshot, provenanceVersion);
   const readiness = progress.readiness ?? handoff?.readiness;
   const verification = progress.verification ?? handoff?.verification;
-  const constraints = progress.constraints ?? handoff?.constraints;
+  const constraints =
+    reviewSummary && reviewSummary.safeguards.constraints.length > 0
+      ? reviewSummary.safeguards.constraints
+      : (progress.constraints ?? handoff?.constraints);
   const { binding, informational } = useMemo(() => partitionConstraints(constraints), [constraints]);
 
   const readinessView = useMemo(() => deriveReadinessView(readiness), [readiness]);
   const allConditions = readinessView.conditions;
-  const metConditions = readinessView.metCount;
+  const reviewReadinessCounts = reviewSummary?.readiness.assessed ? reviewSummary.readiness.counts : null;
+  const metConditions = reviewReadinessCounts ? reviewReadinessCounts.passed : readinessView.metCount;
+  const availableConditions = reviewReadinessCounts ? reviewReadinessCounts.available : allConditions.length;
+  const readinessLabelText = reviewSummary
+    ? formatReadinessLevelLabel(reviewSummary.readiness.level, reviewSummary.readiness.assessed)
+    : readinessView.label;
 
   const totalRows = controller.totalRows;
   const sealCountsFromApi = useSealCounts(projectId, workspaceId, controller.sealed ? datasetInfo?.versionId : null);
@@ -629,8 +641,8 @@ export function DataCardDocument({
               )}
             >
               <ShieldCheck className="size-3" aria-hidden />
-              {readinessView.label}
-              {allConditions.length > 0 && ` · ${metConditions}/${allConditions.length}`}
+              {readinessLabelText}
+              {availableConditions > 0 && ` · ${metConditions}/${availableConditions}`}
             </span>
           </div>
 

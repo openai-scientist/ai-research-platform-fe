@@ -4,6 +4,8 @@ import apiService from "../../core";
 import { projectPath } from "../../request";
 import { workspacePath } from "../fetch-workspaces";
 
+export * from "./studio-summary";
+
 export const questionWorkspacePath = (projectId: string, workspaceId: string) =>
   `${workspacePath(projectId, workspaceId)}/question`;
 

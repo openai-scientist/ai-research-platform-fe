@@ -83,11 +83,11 @@ const PHASE_META: Record<string, { purpose: string; orb: string }> = {
     orb: "searching",
   },
   verify: {
-    purpose: "Verify every condition holds, review recorded limitations, and resolve independent critique findings.",
+    purpose: "Review the cleaning results and see how you can use this dataset.",
     orb: "check",
   },
   handoff: {
-    purpose: "Confirm leakage timing constraints and publish the validated dataset for downstream research.",
+    purpose: "Review which data you can use, what stays reserved and what to share with the Hypothesis stage.",
     orb: "card",
   },
 };
@@ -668,15 +668,10 @@ export function DataSheetCanvas({
             />
           ))}
         {stats.length > 0 &&
+          !showingScene &&
           activePhase !== "treat" &&
-          !(
-            showingScene &&
-            (activePhase === "handoff" ||
-              activePhase === "diagnose" ||
-              activePhase === "explore" ||
-              activePhase === "verify")
-          ) &&
-          (showingScene || (activePhase !== "intake" && activePhase !== "understand")) && (
+          activePhase !== "intake" &&
+          activePhase !== "understand" && (
             <dl className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
               {stats.map((s) => {
                 const numeric = /^\d[\d,]*$/.test(s.value.trim()) ? Number(s.value.replaceAll(",", "")) : null;

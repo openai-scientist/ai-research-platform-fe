@@ -6,8 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { cn } from "cn";
-import { ArrowRight, ChevronLeft, Database, Flag, Lightbulb, Lock } from "lucide-react";
+import { ArrowRight, ChevronLeft, Flag, Lightbulb, Lock } from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
@@ -18,16 +17,17 @@ import {
   useHswCanvas,
   useHswEvidence,
   useHswHandoff,
-  useHswLiterature,
   useHswPhases,
   useHswProgress,
   useHswRuns,
+  useHswStudioSummary,
 } from "@/hooks/use-hsw-workflow";
 import { useWorkspaceAgent } from "@/hooks/use-workspace-agent";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import type { QuestionPhaseKey, WorkspaceRunRecord } from "@/lib/api/services/hsw";
 import { stageRuns } from "@/lib/api/services/stage-runs";
+import { ApiError } from "@/types/api";
 
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
@@ -41,13 +41,8 @@ import { useOpenDecisions, WorkspaceTimeline } from "../data-studio/workspace-ti
 import { StudioLayout } from "../studio-layout";
 import { type StudioStep, StudioStepPage, StudioSteps } from "../studio-steps";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
-import { HswContextTab } from "./hsw-context-tab";
-import { HswHandoffTab } from "./hsw-handoff-tab";
-import { HswHypothesesTab } from "./hsw-hypotheses-tab";
-import { HswLiteratureTab } from "./hsw-literature-tab";
 import { deriveHswLiveChoreography } from "./hsw-live-choreography";
 import { deriveHswLiveFeed } from "./hsw-live-effects";
-import { HswSynthesis } from "./hsw-synthesis-tab";
 import {
   formatRunTag,
   HswContractAside,
@@ -56,6 +51,12 @@ import {
   HswRunHistoryView,
   HswSettingsView,
 } from "./hsw-workspace-views";
+import { PinDataCardDialog } from "./pin-data-card-dialog";
+import { ContextScene, QuestionScene } from "./scenes/context-question-scene";
+import { CritiqueScene, HandoffScene } from "./scenes/critique-handoff-scene";
+import { HypothesisScene } from "./scenes/hypothesis-scene";
+import { LiteratureScene, SynthesisScene } from "./scenes/literature-synthesis-scene";
+import { HswDataCardDialog, HswHeaderStrip } from "./scenes/scene-shared";
 
 type HswWorkspaceView = "run" | "runs" | "handoffs" | "settings";
 
@@ -106,8 +107,8 @@ const PHASE_ORDER: Array<{
     key: "hypothesis",
     label: "Hypothesis",
     group: "hypotheses",
-    headline: "State formal hypotheses & falsification rules",
-    subtitle: "Write testable hypotheses and rival explanations with explicit refutation criteria.",
+    headline: "Research hypotheses",
+    subtitle: "Compare the claims and see what would support or challenge each one.",
   },
   {
     key: "critique",
@@ -141,30 +142,46 @@ export function QuestionStudio({
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
-  const phasesQuery = useHswPhases(project.id, workspace.id);
-  const progressQuery = useHswProgress(project.id, workspace.id);
-  const canvasQuery = useHswCanvas(project.id, workspace.id);
-  const literatureQuery = useHswLiterature(project.id, workspace.id);
-  const evidenceQuery = useHswEvidence(project.id, workspace.id);
-  const handoffQuery = useHswHandoff(project.id, workspace.id);
+  const currentRun = run;
+  const openRun = run;
+  const isRunWritable = canWrite && currentRun.status === "running";
+
+  const phasesQuery = useHswPhases(project.id, workspace.id, currentRun.id);
+  const progressQuery = useHswProgress(project.id, workspace.id, currentRun.id);
+  const studioSummaryQuery = useHswStudioSummary(project.id, workspace.id, currentRun.id);
+  const canvasQuery = useHswCanvas(project.id, workspace.id, currentRun.id);
+  const evidenceQuery = useHswEvidence(project.id, workspace.id, currentRun.id);
+  const handoffQuery = useHswHandoff(project.id, workspace.id, currentRun.id);
   const runsQuery = useHswRuns(project.id, workspace.id);
 
   const rawView = searchParams.get("view");
   const view: HswWorkspaceView =
     rawView === "runs" || rawView === "handoffs" || rawView === "settings" ? rawView : "run";
   const runs = runsQuery.data ?? [];
-  const currentRun = run;
-  const openRun = run;
   const [, setNewRunOpen] = useState(false);
   const [selectedHandoffId, setSelectedHandoffId] = useState<string | null>(null);
+  const [dataCardDialogOpen, setDataCardDialogOpen] = useState(false);
+  const [headerPinDialogOpen, setHeaderPinDialogOpen] = useState(false);
   const homeHref = workspaceUrl(project.id, workspace.id);
+
+  useEffect(() => {
+    const err = studioSummaryQuery.error;
+    if (!(err instanceof ApiError)) return;
+    if (err.code === "RUN_MISMATCH" || err.code === "RUN_ID_REQUIRED") {
+      toast.error(err.message || "Select an active run to view this workspace.", {
+        id: err.code === "RUN_MISMATCH" ? "hsw-run-mismatch" : "hsw-run-required",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["stage-history", project.id] });
+      void queryClient.invalidateQueries({ queryKey: [...hswRootKey(project.id, workspace.id), "runs"] });
+    }
+  }, [project.id, queryClient, studioSummaryQuery.error, workspace.id]);
 
   // Reuse the exact same SSE workspace agent + timeline + tutor engine as DSW
   const agent = useWorkspaceAgent({
     projectId: project.id,
     workspaceId: workspace.id,
     enabled: true,
-    canWrite,
+    canWrite: isRunWritable,
   });
 
   const { error, clearError } = agent;
@@ -203,8 +220,8 @@ export function QuestionStudio({
         const root = hswRootKey(project.id, workspace.id);
         const full = !turnRunning || completedCount - before.completedCount !== 1;
         const sections = /literature|search|screen|evidence|paper/i.test(tool)
-          ? ["phases", "progress", "literature", "evidence", "canvas"]
-          : ["phases", "progress", "canvas", "handoff"];
+          ? ["phases", "progress", "studio-summary", "evidence", "canvas"]
+          : ["phases", "progress", "studio-summary", "canvas", "handoff"];
         void queryClient.invalidateQueries({
           queryKey: root,
           predicate: (query) => full || sections.includes(String(query.queryKey[root.length])),
@@ -314,15 +331,14 @@ export function QuestionStudio({
   const isViewingWorkingPhase = activePhase === serverCurrentPhase;
 
   const linkedColumns = useMemo(
-    () => Object.keys(progressQuery.data?.data?.roles ?? {}),
-    [progressQuery.data?.data?.roles],
+    () => Object.keys(studioSummaryQuery.data?.context.data.roles ?? progressQuery.data?.data?.roles ?? {}),
+    [studioSummaryQuery.data?.context.data.roles, progressQuery.data?.data?.roles],
   );
 
   const liveFeed = useMemo(
     () => deriveHswLiveFeed(agent.timeline.items, agent.timeline.liveSteps, agent.timeline.streaming?.text),
     [agent.timeline.items, agent.timeline.liveSteps, agent.timeline.streaming?.text],
   );
-
   const liveChoreography = useMemo(
     () =>
       deriveHswLiveChoreography({
@@ -379,33 +395,24 @@ export function QuestionStudio({
     router.push(nextView === "run" ? homeHref : `${homeHref}?view=${nextView}`);
   };
 
-  const activeQueries = [
-    progressQuery,
-    phasesQuery,
-    ...(activePhase === "context" ||
-    activePhase === "question" ||
-    activePhase === "synthesis" ||
-    activePhase === "critique" ||
-    activePhase === "handoff"
-      ? [canvasQuery]
-      : []),
-    ...(activePhase === "literature" ? [literatureQuery] : []),
-    ...(["literature", "synthesis", "handoff"].includes(activePhase) ? [evidenceQuery] : []),
-    ...(activePhase === "handoff" ? [handoffQuery] : []),
-  ];
+  const activeQueries = [phasesQuery, studioSummaryQuery];
   const missingQueries = activeQueries.filter((query) => query.isError && !query.data);
   const galleryHref = `${workspacesUrl(project.id)}?module=question`;
   const pinnedData = progressQuery.data?.data;
 
   const renderComposer = (mode: string) => {
-    if (!canWrite) {
-      return <p className="border-t p-3 text-muted-foreground text-xs">Read-only workspace</p>;
+    if (!isRunWritable) {
+      return (
+        <p className="border-t p-3 text-muted-foreground text-xs">
+          {currentRun.status === "running" ? "Read-only workspace" : "Read-only run history"}
+        </p>
+      );
     }
     const isAsk = mode === "ask";
     return (
       <StudioComposer
         context={`${workspace.name} · ${activePhaseMeta.label}`}
-        canWrite={canWrite}
+        canWrite={isRunWritable}
         mode={mode}
         setMode={setComposerMode}
         allowBranch={false}
@@ -551,7 +558,7 @@ export function QuestionStudio({
               backLabel="Question stage"
               agentMode={agent.mode}
               onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
-              canWrite={canWrite}
+              canWrite={isRunWritable}
             />
           ) : (
             <>
@@ -598,7 +605,7 @@ export function QuestionStudio({
               selection={null}
               onSelectPhaseCard={handleFollowAgent}
               exploreHref={null}
-              canWrite={canWrite}
+              canWrite={isRunWritable}
               busyAgentAction={agent.busyAction}
               submittingCallId={agent.submittingCallId}
               allPhasesDone={doneCount >= 7}
@@ -766,7 +773,7 @@ export function QuestionStudio({
                   </button>
                 </div>
               )}
-              {!turnRunning && !hasWaiting && doneCount < 7 && canWrite && agent.timeline.hasAgentActivity && (
+              {!turnRunning && !hasWaiting && doneCount < 7 && isRunWritable && agent.timeline.hasAgentActivity && (
                 <div
                   role="status"
                   className="sticky top-2.5 z-30 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-card/92 px-3.5 py-2 text-xs shadow-sm backdrop-blur-md"
@@ -814,89 +821,124 @@ export function QuestionStudio({
                   Reload workspace data
                 </Button>
               ) : (
-                <>
-                  {(activePhase === "context" || activePhase === "question") && (
-                    <HswContextTab
-                      phase={activePhase}
+                <div className="flex flex-col gap-4">
+                  <HswHeaderStrip
+                    context={studioSummaryQuery.data?.context}
+                    canPin={isRunWritable}
+                    onInspectDataCard={() => setDataCardDialogOpen(true)}
+                    onPinDataCard={() => setHeaderPinDialogOpen(true)}
+                  />
+
+                  {activePhase === "context" && (
+                    <ContextScene
                       projectId={project.id}
                       workspaceId={workspace.id}
-                      canWrite={canWrite}
-                      progress={progressQuery.data}
-                      canvas={canvasQuery.data}
-                      handoff={handoffQuery.data}
-                      onOpenHypotheses={() => handleSelectPhase("hypothesis")}
+                      canWrite={isRunWritable}
+                      summary={studioSummaryQuery.data}
+                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                      onInspectDataCard={() => setDataCardDialogOpen(true)}
                       onPinnedDataCard={(sourceName) => {
-                        if (canWrite && !turnRunning) {
+                        if (isRunWritable && !turnRunning) {
                           void agent.sendText(
                             `I have linked and pinned the published Data Card from ${sourceName}. Please read the pinned handoff with read_input and continue through the research phases.`,
                           );
                         }
                       }}
-                      choreography={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
-                      liveFeed={liveFeed}
-                      reducedMotion={reducedMotion}
                     />
                   )}
+
+                  {activePhase === "question" && (
+                    <QuestionScene
+                      projectId={project.id}
+                      workspaceId={workspace.id}
+                      canWrite={isRunWritable}
+                      summary={studioSummaryQuery.data}
+                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                      onOpenHypotheses={() => handleSelectPhase("hypothesis")}
+                    />
+                  )}
+
                   {activePhase === "literature" && (
-                    <HswLiteratureTab
+                    <LiteratureScene
+                      summary={studioSummaryQuery.data}
+                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
                       running={turnRunning}
                       onStart={
-                        canWrite && !agent.busyAction && !hasWaiting
+                        isRunWritable && !agent.busyAction && !hasWaiting
                           ? () =>
                               void agent.sendText(
                                 "Review the literature for the primary question. Screen studies and extract verified evidence.",
                               )
                           : undefined
                       }
-                      literature={literatureQuery.data}
-                      evidence={evidenceQuery.data}
-                      choreography={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
-                      liveFeed={liveFeed}
-                      reducedMotion={reducedMotion}
                     />
                   )}
+
                   {activePhase === "synthesis" && (
-                    <HswSynthesis
-                      evidence={evidenceQuery.data}
-                      canvas={canvasQuery.data}
-                      handoff={handoffQuery.data}
-                      literature={literatureQuery.data}
-                      progress={progressQuery.data}
+                    <SynthesisScene
+                      summary={studioSummaryQuery.data}
+                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
                       onOpenHypotheses={() => handleSelectPhase("hypothesis")}
-                      choreography={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
-                      liveFeed={liveFeed}
-                      reducedMotion={reducedMotion}
                     />
                   )}
+
                   {activePhase === "hypothesis" && (
-                    <HswHypothesesTab
+                    <HypothesisScene
                       projectId={project.id}
                       workspaceId={workspace.id}
-                      canWrite={canWrite}
+                      canWrite={isRunWritable}
+                      summary={studioSummaryQuery.data}
                       progress={progressQuery.data}
-                      choreography={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
                       liveFeed={liveFeed}
                       reducedMotion={reducedMotion}
+                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                      onOpenQuestion={() => handleSelectPhase("question")}
+                      onOpenSynthesis={() => handleSelectPhase("synthesis")}
                     />
                   )}
-                  {(activePhase === "critique" || activePhase === "handoff") && (
-                    <HswHandoffTab
-                      phase={activePhase}
-                      evidence={evidenceQuery.data}
-                      canvas={canvasQuery.data}
+
+                  {activePhase === "critique" && (
+                    <CritiqueScene
+                      projectId={project.id}
+                      workspaceId={workspace.id}
+                      canWrite={isRunWritable}
+                      summary={studioSummaryQuery.data}
+                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                    />
+                  )}
+
+                  {activePhase === "handoff" && (
+                    <HandoffScene
+                      summary={studioSummaryQuery.data}
+                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
                       onNavigate={handleSelectPhase}
-                      projectId={project.id}
-                      workspaceId={workspace.id}
-                      canWrite={canWrite}
-                      phases={phasesQuery.data}
-                      progress={progressQuery.data}
-                      handoff={handoffQuery.data}
-                      choreography={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
-                      liveFeed={liveFeed}
-                      reducedMotion={reducedMotion}
                     />
                   )}
-                </>
+
+                  <HswDataCardDialog
+                    open={dataCardDialogOpen}
+                    onOpenChange={setDataCardDialogOpen}
+                    context={studioSummaryQuery.data?.context}
+                    review={studioSummaryQuery.data?.review}
+                  />
+
+                  {isRunWritable && (
+                    <PinDataCardDialog
+                      open={headerPinDialogOpen}
+                      onOpenChange={setHeaderPinDialogOpen}
+                      projectId={project.id}
+                      workspaceId={workspace.id}
+                      objective={studioSummaryQuery.data?.context.objective}
+                      onPinned={(sourceName) => {
+                        if (isRunWritable && !turnRunning) {
+                          void agent.sendText(
+                            `I have linked and pinned the published Data Card from ${sourceName}. Please read the pinned handoff with read_input and continue through the research phases.`,
+                          );
+                        }
+                      }}
+                    />
+                  )}
+                </div>
               )}
             </StudioStepPage>
             <div

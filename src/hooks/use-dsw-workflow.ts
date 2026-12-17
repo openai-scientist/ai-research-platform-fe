@@ -18,6 +18,7 @@ import {
   dswHandoff,
   dswProgressPhase,
   dswStepsParamsVersions,
+  dswStudioSummary,
   type FindingSource,
 } from "@/lib/api/services/dsw";
 import { extractRunRecipeRevision, stageRuns } from "@/lib/api/services/stage-runs";
@@ -77,6 +78,9 @@ export const dswTimingQuestionsKey = (projectId: string, workspaceId: string) =>
 
 export const dswSkillsKey = (projectId: string, workspaceId: string) =>
   [...dswRootKey(projectId, workspaceId), "skills"] as const;
+
+export const dswStudioSummaryKey = (projectId: string, workspaceId: string) =>
+  [...dswRootKey(projectId, workspaceId), "studio-summary"] as const;
 
 /** Invalidates both DSW Workflow queries and legacy Explore summary queries for a workspace. */
 export async function invalidateDswWorkspace(
@@ -211,6 +215,27 @@ export function useDswFindingsQuery(
     {
       enabled: enabled && Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_DSW_CODES,
+      refetchOnWindowFocus: false,
+    },
+  );
+}
+
+/** Consolidated read-only Data Studio V2 summary scoped by (projectId, workspaceId, runId). */
+export function useDswStudioSummaryQuery(
+  projectId: string,
+  workspaceId: string,
+  enabled: boolean,
+  explicitRunId?: string | null,
+) {
+  const studioRunId = useWorkspaceRunId(projectId, workspaceId);
+  const runId = explicitRunId ?? studioRunId;
+  return useApiQuery(
+    [...dswStudioSummaryKey(projectId, workspaceId), runId ?? "default"],
+    async (signal) => (await dswStudioSummary.getSummary(projectId, workspaceId, signal, runId)).data,
+    {
+      enabled: Boolean(enabled && projectId && workspaceId && runId),
+      silentErrorCodes: [...SILENT_DSW_CODES, "WORKSPACE_NOT_OPENED"],
+      retry: false,
       refetchOnWindowFocus: false,
     },
   );

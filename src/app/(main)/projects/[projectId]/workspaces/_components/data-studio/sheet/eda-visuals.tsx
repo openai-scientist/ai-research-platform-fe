@@ -3,7 +3,19 @@
 import { useMemo, useState } from "react";
 
 import { cn } from "cn";
-import { Check, ChevronDown, Lock, Maximize2, Plus, RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import {
+  ChartScatter,
+  Check,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  Lock,
+  Maximize2,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { motion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
@@ -638,7 +650,7 @@ function PairPlot({
         : "text-rose-700 dark:text-rose-400";
 
   return (
-    <figure className="rounded-xl border border-border/80 bg-secondary/20 p-3.5">
+    <figure className="min-w-0 border-t pt-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono font-medium text-foreground">
@@ -750,11 +762,13 @@ const CORR_THRESHOLDS = [
 export function CorrelationHeatmap({
   columns,
   rows,
+  description,
   forbiddenColumns,
   maxCols = 8,
 }: {
   columns: readonly { name: string; type?: string | null }[];
   rows: PreviewRows;
+  description?: string;
   forbiddenColumns?: ReadonlySet<string> | readonly string[];
   maxCols?: number;
 }) {
@@ -823,87 +837,83 @@ export function CorrelationHeatmap({
   const yIndex = picked.findIndex((column) => column.name === pair?.[1]);
   const selected = matrix[xIndex]?.[yIndex];
 
-  const content = (
+  const renderMatrix = (expanded: boolean) => (
     <div className="flex min-w-0 flex-col gap-3 text-xs">
-      {/* Compact scientific controls bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-3">
+        <fieldset className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <legend className="sr-only">Minimum correlation strength</legend>
+          <span className="mr-1 inline-flex items-center gap-1.5 font-medium" aria-hidden>
+            <SlidersHorizontal className="size-3.5" />
+            Strength
+          </span>
           {CORR_THRESHOLDS.map((opt) => {
             const active = threshold === opt.value;
             return (
-              <button
+              <Button
                 key={opt.value}
                 type="button"
+                size="sm"
+                variant={active ? "default" : "outline"}
                 aria-pressed={active}
                 onClick={() => {
                   setThreshold(opt.value);
                   setPair(null);
                 }}
-                className={cn(
-                  "cursor-pointer rounded-full border px-2.5 py-0.5 font-mono text-[11px] transition-colors",
-                  active
-                    ? "border-foreground/35 bg-secondary font-medium text-foreground"
-                    : "border-border/80 bg-background text-muted-foreground hover:border-foreground/25 hover:text-foreground",
-                )}
+                className="h-8 cursor-pointer px-2 text-xs shadow-2xs hover:border-foreground/40"
               >
                 {opt.label}
-              </button>
+              </Button>
             );
           })}
+        </fieldset>
 
-          <fieldset
-            aria-label="Matrix layout"
-            className="ml-1 inline-flex rounded-full border border-border/80 bg-secondary/40 p-0.5"
-          >
-            {(
-              [
-                { key: true, label: "Lower" },
-                { key: false, label: "Full" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.label}
-                type="button"
-                aria-pressed={lowerOnly === opt.key}
-                onClick={() => setLowerOnly(opt.key)}
-                className={cn(
-                  "cursor-pointer rounded-full px-2 py-0.5 text-[11px] transition-colors",
-                  lowerOnly === opt.key
-                    ? "bg-card font-medium text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </fieldset>
-
-          {forbiddenNumericCount > 0 && (
-            <button
+        <fieldset aria-label="Matrix layout" className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <span className="mr-1 font-medium" aria-hidden>
+            Matrix
+          </span>
+          {(
+            [
+              { key: true, label: "Lower triangle" },
+              { key: false, label: "Full matrix" },
+            ] as const
+          ).map((opt) => (
+            <Button
+              key={opt.label}
               type="button"
-              aria-pressed={includeForbidden}
-              onClick={() => {
-                setIncludeForbidden((v) => !v);
-                setSelection(null);
-                setPair(null);
-              }}
-              className={cn(
-                "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
-                includeForbidden
-                  ? "border-amber-600/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
-                  : "border-border/80 bg-background text-muted-foreground hover:border-foreground/25 hover:text-foreground",
-              )}
+              size="sm"
+              variant={lowerOnly === opt.key ? "default" : "outline"}
+              aria-pressed={lowerOnly === opt.key}
+              onClick={() => setLowerOnly(opt.key)}
+              className="h-8 cursor-pointer text-xs shadow-2xs hover:border-foreground/40"
             >
-              <Lock className="size-2.5 shrink-0" aria-hidden />
-              {includeForbidden
-                ? `Showing ${forbiddenNumericCount} post-outcome`
-                : `${forbiddenNumericCount} post-outcome hidden`}
-            </button>
-          )}
-        </div>
+              {opt.label}
+            </Button>
+          ))}
+        </fieldset>
+
+        {forbiddenNumericCount > 0 && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setIncludeForbidden((v) => !v);
+              setSelection(null);
+              setPair(null);
+            }}
+            className={cn(
+              "h-8 cursor-pointer gap-1.5 text-xs shadow-2xs hover:border-foreground/40",
+              includeForbidden && "border-amber-600/35 bg-amber-500/10 text-amber-800 dark:text-amber-300",
+            )}
+          >
+            {includeForbidden ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
+            {includeForbidden ? "Hide" : "Show"} {forbiddenNumericCount} post-outcome{" "}
+            {forbiddenNumericCount === 1 ? "column" : "columns"}
+          </Button>
+        )}
 
         {/* Diverging color scale legend */}
-        <div className="flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
+        <div className="ml-auto flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
           <span>-1</span>
           <span className="flex h-2 w-24 overflow-hidden rounded-full border border-border/60" aria-hidden>
             <span className="w-1/5 bg-rose-700/80" />
@@ -914,28 +924,37 @@ export function CorrelationHeatmap({
           </span>
           <span>+1</span>
         </div>
+        {!expanded && (
+          <DialogTrigger asChild>
+            <Button variant="outline" size="sm" className="cursor-pointer">
+              <Maximize2 data-icon="inline-start" />
+              Expand
+            </Button>
+          </DialogTrigger>
+        )}
       </div>
 
       {/* Strongest pairs quick-inspect chips */}
       {topPairs.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-muted-foreground">Strongest pairs:</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">Inspect strongest pairs</span>
           {topPairs.map((tp) => {
             const isSelected = (pair?.[0] === tp.x && pair?.[1] === tp.y) || (pair?.[0] === tp.y && pair?.[1] === tp.x);
             return (
-              <button
+              <Button
                 key={`${tp.x}:${tp.y}`}
                 type="button"
+                variant="outline"
+                size="sm"
                 aria-pressed={isSelected}
                 onClick={() => setPair(isSelected ? null : [tp.x, tp.y])}
                 className={cn(
-                  "inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors",
-                  isSelected
-                    ? "border-foreground/45 bg-secondary text-foreground shadow-2xs"
-                    : "border-border/80 bg-card text-foreground/85 hover:border-foreground/30 hover:bg-secondary/50",
+                  "h-auto min-h-8 max-w-full cursor-pointer gap-2 py-1.5 text-xs shadow-2xs hover:border-foreground/40",
+                  isSelected && "border-primary bg-secondary ring-1 ring-primary",
                 )}
               >
-                <span>
+                <ChartScatter data-icon="inline-start" aria-hidden />
+                <span className="min-w-0 whitespace-normal text-left [overflow-wrap:anywhere]">
                   {tp.x} × {tp.y}
                 </span>
                 <span
@@ -947,18 +966,14 @@ export function CorrelationHeatmap({
                   {tp.r > 0 ? "+" : ""}
                   {formatPearsonR(tp.r)}
                 </span>
-              </button>
+              </Button>
             );
           })}
         </div>
       )}
 
       {numeric.length > maxCols && (
-        <Collapsible
-          open={columnsOpen}
-          onOpenChange={setColumnsOpen}
-          className="overflow-hidden rounded-xl border border-border/75 bg-muted/20 text-xs"
-        >
+        <Collapsible open={columnsOpen} onOpenChange={setColumnsOpen} className="min-w-0 border-y text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
             <CollapsibleTrigger asChild>
               <button
@@ -1049,13 +1064,13 @@ export function CorrelationHeatmap({
       {picked.length < 2 ? (
         <p className="text-muted-foreground">Select at least two numeric columns.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-lg border border-border p-1">
           <table className="w-full border-separate border-spacing-1 text-center font-mono text-[11px]">
             <thead>
               <tr>
                 <th
                   scope="col"
-                  className="sticky left-0 z-10 w-36 bg-card pr-2 pb-1 text-left font-normal text-muted-foreground"
+                  className="sticky left-0 z-10 w-36 min-w-28 bg-card pr-2 pb-1 text-left font-normal text-muted-foreground"
                 >
                   Pearson r
                 </th>
@@ -1165,31 +1180,15 @@ export function CorrelationHeatmap({
     </div>
   );
 
-  const description = `${rows.length} masked preview rows · missing pairs excluded · click any cell to inspect scatter & trend`;
-
   return (
-    <section className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/80 bg-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="font-medium text-sm text-foreground">Pairwise Pearson correlation</h3>
-          <p className="mt-0.5 text-[11.5px] text-muted-foreground">{description}</p>
-        </div>
-        <Dialog>
-          <DialogTrigger asChild>
-            <Button variant="outline" size="xs">
-              <Maximize2 className="size-3" data-icon="inline-start" />
-              Expand
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[92vw]">
-            <DialogTitle>Pairwise Pearson correlation</DialogTitle>
-            <DialogDescription>{description}</DialogDescription>
-            {content}
-          </DialogContent>
-        </Dialog>
-      </div>
-      {content}
-    </section>
+    <Dialog>
+      {renderMatrix(false)}
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[92vw]">
+        <DialogTitle>Pearson correlation</DialogTitle>
+        <DialogDescription>{description ?? "Select a cell to inspect the relationship."}</DialogDescription>
+        {renderMatrix(true)}
+      </DialogContent>
+    </Dialog>
   );
 }
 

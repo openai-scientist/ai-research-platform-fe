@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import { useApiQuery } from "@/hooks/use-api";
 import { useWorkspaceRunId } from "@/hooks/use-data-run-scope";
-import { hswApi } from "@/lib/api/services/hsw";
+import { hswApi, hswStudioSummaryApi } from "@/lib/api/services/hsw";
 import { ApiError } from "@/types/api";
 
 export const hswRootKey = (projectId: string, workspaceId: string) => ["hsw", projectId, workspaceId] as const;
@@ -126,6 +126,31 @@ export function useHswHandoff(projectId: string, workspaceId: string, explicitRu
       enabled: Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_CODES,
       refetchOnWindowFocus: false,
+    },
+  );
+}
+
+export const hswStudioSummaryKey = (projectId: string, workspaceId: string, runId: string | null | undefined) =>
+  [...hswRootKey(projectId, workspaceId), "studio-summary", runId ?? "none"] as const;
+
+export function useHswStudioSummary(projectId: string, workspaceId: string, explicitRunId?: string | null) {
+  const runId = useHswRunId(projectId, workspaceId, explicitRunId);
+  return useApiQuery(
+    hswStudioSummaryKey(projectId, workspaceId, runId),
+    async (signal) => {
+      if (!runId) throw new Error("Run ID is required");
+      return (await hswStudioSummaryApi.getSummary(projectId, workspaceId, runId, signal)).data;
+    },
+    {
+      enabled: Boolean(projectId && workspaceId && runId),
+      silentErrorCodes: SILENT_CODES,
+      refetchOnWindowFocus: false,
+      retry: (failureCount, error) => {
+        if (error instanceof ApiError && (error.code === "RUN_MISMATCH" || error.code === "RUN_ID_REQUIRED")) {
+          return false;
+        }
+        return failureCount < 1;
+      },
     },
   );
 }

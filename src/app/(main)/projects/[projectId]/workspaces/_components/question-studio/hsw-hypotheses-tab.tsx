@@ -343,6 +343,7 @@ function HypothesisCard({
   skipTick,
   reducedMotion,
   cardRef,
+  onDetail,
 }: {
   h: HypothesisItem;
   idx: number;
@@ -355,11 +356,24 @@ function HypothesisCard({
   replayTick: number;
   skipTick: number;
   reducedMotion: boolean;
+  onDetail?: () => void;
   cardRef?: (el: HTMLElement | null) => void;
 }) {
   const colEntries = Object.entries(h.columns ?? {}).filter(([, cols]) => cols.length > 0);
   const readableGrounds = (h.grounds ?? []).filter((g) => !INTERNAL_ID_PATTERN.test(g.trim()));
-  const reasoningText = h.reasoning?.length ? h.reasoning.join(" ") : "";
+  const reasoningText = onDetail ? h.reasoning?.find(Boolean) : h.reasoning?.join(" ");
+  const compactTest = Boolean(onDetail && h.test?.supports && h.test.refutes);
+  const questionText = anchoredQ?.text ?? "";
+  const briefQuestion = questionText.replace(
+    /^Among [^,]+, (how|what|does|is|are|do)\b/i,
+    (_, word: string) => word.charAt(0).toUpperCase() + word.slice(1),
+  );
+  const refutation = h.refuted_if
+    ?.replace(
+      /^The claim is wrong if the association of .+ with .+ is zero, or smaller in size than the smallest effect of interest, which the design stage sets\.$/i,
+      "The association is zero or smaller than the minimum effect set in Design.",
+    )
+    .replace(/^The claim is wrong if /i, "");
 
   const [clauseRev, setClauseRev] = useState<Record<string, RevisionPhase>>({});
   const setRevFor = useCallback((clause: string, phase: RevisionPhase) => {
@@ -422,16 +436,23 @@ function HypothesisCard({
             />
           ) : null}
         </div>
-        {h.rival ? (
-          <span className="rounded-full bg-amber-500/14 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-800 dark:text-amber-300">
-            Rival explanation
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
-            <Check className="size-3" aria-hidden />
-            In the set
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {h.rival ? (
+            <span className="rounded-full bg-amber-500/14 px-2 py-0.5 font-mono text-[11px] font-medium text-amber-800 dark:text-amber-300">
+              Rival explanation
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
+              <Check className="size-3" aria-hidden />
+              In the set
+            </span>
+          )}
+          {onDetail && (
+            <Button type="button" size="xs" variant="outline" onClick={onDetail} aria-haspopup="dialog">
+              Detail
+            </Button>
+          )}
+        </div>
       </header>
 
       <ol className="flex flex-col gap-3 text-[12.5px]">
@@ -470,7 +491,11 @@ function HypothesisCard({
             <p className="mt-0.5 font-heading text-[14px] font-semibold text-foreground leading-snug">
               <StreamingRevisedText
                 streamKey={`${workspaceId}:hyp:${idx}:claim`}
-                text={h.statement}
+                text={
+                  onDetail
+                    ? h.statement.replace(/^As a post-look model-sensitivity question, the /i, "The ")
+                    : h.statement
+                }
                 tone="neutral"
                 delayMs={cardDelayBase}
                 live={isLive}
@@ -519,7 +544,7 @@ function HypothesisCard({
                 <span className="leading-snug">
                   <StreamingRevisedText
                     streamKey={`${workspaceId}:hyp:${idx}:question`}
-                    text={anchoredQ.text}
+                    text={onDetail ? briefQuestion : questionText}
                     tone="neutral"
                     delayMs={cardDelayBase + 260}
                     live={isLive}
@@ -580,10 +605,10 @@ function HypothesisCard({
                   />
                 </p>
               )}
-              {readableGrounds.length > 0 && (
+              {!reasoningText && readableGrounds.length > 0 && (
                 <p className="mt-0.5 text-foreground/85 leading-relaxed">{readableGrounds.join(" · ")}</p>
               )}
-              {colEntries.length > 0 && (
+              {(!onDetail || (!reasoningText && !readableGrounds.length)) && colEntries.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap gap-1 font-mono text-[10.5px]">
                   {colEntries.map(([role, cols]) => (
                     <span
@@ -631,10 +656,10 @@ function HypothesisCard({
               <RevisionBadge phase={clauseRev.refute ?? "idle"} />
             </div>
             <p className="mt-1 rounded-r-md border-l-2 border-rose-500/50 bg-rose-500/[0.04] px-2.5 py-1.5 text-foreground/90 leading-relaxed dark:border-rose-400/50">
-              {h.refuted_if ? (
+              {refutation ? (
                 <StreamingRevisedText
                   streamKey={`${workspaceId}:hyp:${idx}:refute`}
-                  text={h.refuted_if}
+                  text={refutation}
                   tone="refute"
                   delayMs={cardDelayBase + 820}
                   live={isLive}
@@ -678,11 +703,11 @@ function HypothesisCard({
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[10px] font-semibold text-teal-800 uppercase tracking-wider dark:text-teal-300">
-                    Test plan &amp; effect bar
+                    Test plan
                   </span>
                   <RevisionBadge phase={clauseRev.test ?? "idle"} />
                 </div>
-                {h.sesoi && typeof h.sesoi.value === "number" && (
+                {(!onDetail || !h.test) && h.sesoi && typeof h.sesoi.value === "number" && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-teal-600/30 bg-teal-500/10 px-2 py-px font-mono text-[11px] text-teal-900 tabular-nums dark:border-teal-400/30 dark:text-teal-200">
                     <span className="text-[10px] text-teal-800/80 uppercase dark:text-teal-300">SESOI</span>
                     <strong className="font-bold">{h.sesoi.value}</strong>
@@ -693,7 +718,7 @@ function HypothesisCard({
                 )}
               </div>
 
-              {h.test?.quantity && (
+              {!compactTest && h.test?.quantity && (
                 <p className="text-foreground/90 leading-relaxed">
                   <StreamingRevisedText
                     streamKey={`${workspaceId}:hyp:${idx}:test`}
@@ -768,6 +793,7 @@ export function HswHypothesesTab({
   progress,
   choreography = null,
   liveFeed = null,
+  detailFor,
   reducedMotion = false,
 }: {
   projectId: string;
@@ -775,6 +801,7 @@ export function HswHypothesesTab({
   canWrite: boolean;
   progress: QuestionProgressResponse | undefined;
   choreography?: LiveAgentChoreography | null;
+  detailFor?: (id: string) => (() => void) | undefined;
   liveFeed?: HswLiveFeedData | null;
   reducedMotion?: boolean;
 }) {
@@ -838,9 +865,6 @@ export function HswHypothesesTab({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-4">
         <div className="flex flex-wrap items-baseline gap-2.5">
           <h3 className="font-heading text-base font-semibold text-foreground tracking-tight">Hypotheses</h3>
-          <span className="text-xs text-muted-foreground">
-            Claim, anchored question, mechanism, falsification rule, and test bar.
-          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -947,6 +971,7 @@ export function HswHypothesesTab({
                   idx={idx}
                   workspaceId={workspaceId}
                   anchoredQ={anchoredQ}
+                  onDetail={detailFor?.(h.id)}
                   isActiveTarget={isActiveTarget}
                   activeClause={activeClause}
                   choreography={choreography}
