@@ -343,7 +343,11 @@ export function ComparePanel({
   /** When true (e.g. inside right sidebar or Dialog), omits the outer card chrome & duplicate header. */
   embedded?: boolean;
 }) {
-  const job = useDswJob<CompareVersionsResult>(projectId, workspaceId, { label: "Compare" });
+  const {
+    start: startJob,
+    cancel: cancelJob,
+    isRunning,
+  } = useDswJob<CompareVersionsResult>(projectId, workspaceId, { label: "Compare" });
   const [a, setA] = useState<string>("");
   const [b, setB] = useState<string>("");
   const [view, setView] = useState<{ view: CompareView; aName: string; bName: string } | null>(null);
@@ -352,16 +356,15 @@ export function ComparePanel({
   const inFlightKeyRef = useRef<string | null>(null);
 
   const sorted = useMemo(() => [...versions].sort((x, y) => x.number - y.number), [versions]);
+  const sortedRef = useRef(sorted);
+  sortedRef.current = sorted;
   const selectedA = a || (sorted.length >= 2 ? (sorted[0]?.id ?? "") : "");
   const selectedB = b || (sorted.length >= 2 ? (sorted[sorted.length - 1]?.id ?? "") : "");
 
-  const labelOf = useCallback(
-    (id: string) => {
-      const found = sorted.find((v) => v.id === id);
-      return found ? versionLabel(found) : id;
-    },
-    [sorted],
-  );
+  const labelOf = useCallback((id: string) => {
+    const found = sortedRef.current.find((v) => v.id === id);
+    return found ? versionLabel(found) : id;
+  }, []);
 
   const runCompare = useCallback(
     async (verA: string, verB: string, force = false) => {
@@ -379,7 +382,7 @@ export function ComparePanel({
       inFlightKeyRef.current = pairKey;
       setError(null);
       try {
-        const result = await job.start(() =>
+        const result = await startJob(() =>
           dswVerifyCompare.compareVersions(projectId, workspaceId, { a: verA, b: verB }),
         );
         const computed = { view: viewCompare(result), aName: labelOf(verA), bName: labelOf(verB) };
@@ -396,23 +399,27 @@ export function ComparePanel({
         }
       }
     },
-    [canWrite, datasetId, job, labelOf, projectId, workspaceId],
+    [canWrite, datasetId, labelOf, projectId, startJob, workspaceId],
   );
 
   // Auto-run comparison immediately when opened or when the chosen version pair changes
   useEffect(() => {
     if (!canWrite || !selectedA || !selectedB || selectedA === selectedB) return;
     void runCompare(selectedA, selectedB, false);
-  }, [canWrite, runCompare, selectedA, selectedB]);
+    return () => {
+      inFlightKeyRef.current = null;
+      cancelJob();
+    };
+  }, [canWrite, cancelJob, runCompare, selectedA, selectedB]);
 
   const handleSwap = () => {
-    if (!selectedA || !selectedB || job.isRunning) return;
+    if (!selectedA || !selectedB || isRunning) return;
     setA(selectedB);
     setB(selectedA);
   };
 
   const picker = (value: string, onChange: (v: string) => void, label: string, other: string) => (
-    <Select value={value} onValueChange={onChange} disabled={job.isRunning}>
+    <Select value={value} onValueChange={onChange} disabled={isRunning}>
       <SelectTrigger size="sm" aria-label={label} className="h-8 min-w-0 flex-1 bg-background text-xs">
         <SelectValue placeholder={label} />
       </SelectTrigger>
@@ -442,7 +449,7 @@ export function ComparePanel({
             type="button"
             variant="ghost"
             size="icon-sm"
-            disabled={job.isRunning}
+            disabled={isRunning}
             onClick={handleSwap}
             aria-label="Swap compared versions"
             title="Swap versions"
@@ -456,13 +463,13 @@ export function ComparePanel({
               type="button"
               variant="ghost"
               size="icon-sm"
-              disabled={job.isRunning || !selectedA || !selectedB || selectedA === selectedB}
+              disabled={isRunning || !selectedA || !selectedB || selectedA === selectedB}
               onClick={() => void runCompare(selectedA, selectedB, true)}
               aria-label="Re-run comparison"
               title="Re-run comparison"
               className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
             >
-              {job.isRunning ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" aria-hidden="true" />}
+              {isRunning ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" aria-hidden="true" />}
             </Button>
           )}
         </div>
@@ -470,7 +477,7 @@ export function ComparePanel({
           <p className="text-muted-foreground text-xs">Only a project contributor can run a version comparison.</p>
         )}
         {error && <StudioErrorAlert error={error} />}
-        {job.isRunning && !view && (
+        {isRunning && !view && (
           <div className="flex flex-col gap-2.5" role="status" aria-label="Comparing versions">
             <div className="grid grid-cols-3 gap-2">
               <Skeleton className="h-18 rounded-xl" />
