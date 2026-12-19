@@ -1,9 +1,9 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import { cn } from "cn";
-import { AlertCircle, ChevronRight, Lock, ShieldCheck } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronRight, Clock, Lock, ShieldCheck } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -357,7 +357,54 @@ export function HswDetailDialog({
   );
 }
 
-/** Pinned Data Card inspector modal (shows real pinned version, roles, holdout, constraints, governance). */
+const DATA_CARD_CONSTRAINT_LABELS: Record<string, string> = {
+  outcome: "Target outcome",
+  forbidden_column: "Post-outcome leakage",
+  forbidden_predictor: "Post-outcome leakage",
+  split_by_group: "Split by group",
+  group_unit: "Group split unit",
+  keep_row_order: "Keep row order",
+  time_order: "Chronological ordering",
+  no_shuffle: "No row shuffling",
+  sealed_part: "Confirmatory holdout seal",
+  identifier: "Record identifier",
+  exploratory_only: "Exploratory only",
+  learn_in_fold: "Learn inside each fold",
+  positive_class: "Positive class",
+  time_index: "Time index",
+};
+
+type DataCardColRole = "predictor" | "id" | "time" | "target" | "blocked";
+
+function dataCardColChipClass(role: DataCardColRole, active: boolean): string {
+  const ring = active ? "ring-2 ring-foreground/40 ring-offset-1 ring-offset-background" : "";
+  switch (role) {
+    case "predictor":
+      return cn(
+        "border-teal-700/35 bg-teal-600/12 text-teal-950 hover:bg-teal-600/20 dark:border-teal-400/40 dark:bg-teal-400/15 dark:text-teal-200",
+        ring,
+      );
+    case "id":
+      return cn(
+        "border-indigo-700/30 bg-indigo-500/10 text-indigo-950 hover:bg-indigo-500/18 dark:border-indigo-400/35 dark:bg-indigo-400/15 dark:text-indigo-200",
+        ring,
+      );
+    case "time":
+      return cn(
+        "border-sky-600/40 bg-sky-500/12 text-sky-950 hover:bg-sky-500/20 dark:border-sky-400/40 dark:bg-sky-400/15 dark:text-sky-200",
+        ring,
+      );
+    case "target":
+      return cn("border-foreground bg-foreground text-background hover:opacity-90", ring);
+    case "blocked":
+      return cn(
+        "ds-stripes-forbidden border-rose-700/45 bg-rose-500/12 text-rose-950 hover:bg-rose-500/20 dark:border-rose-400/50 dark:text-rose-200",
+        ring,
+      );
+  }
+}
+
+/** Pinned Data Card inspector modal — aligned with DSW HandoffDetailDialog anatomy. */
 export function HswDataCardDialog({
   open,
   onOpenChange,
@@ -369,130 +416,459 @@ export function HswDataCardDialog({
   context: HswStudioContext | null | undefined;
   review: HswStudioReview | null | undefined;
 }) {
+  const [selectedColName, setSelectedColName] = useState<string | null>(null);
+  const [showAllConstraints, setShowAllConstraints] = useState(false);
+
   const data = context?.data;
-  const rolesEntries = Object.entries(data?.roles ?? {});
-  const constraints = data?.constraints ?? [];
+  const rolesEntries = useMemo(() => Object.entries(data?.roles ?? {}), [data?.roles]);
+  const rawConstraints = useMemo(() => data?.constraints ?? [], [data?.constraints]);
   const ethicsItems = review?.ethics?.items ?? [];
   const ethicsReviewed = ethicsItems.filter((item) => item.answered || item.known).length;
   const ethicsWarnings = review?.ethics?.warnings ?? [];
 
   const totalRows = typeof data?.rows === "number" ? data.rows : null;
   const sealedRows = typeof data?.holdout?.rows === "number" ? data.holdout.rows : null;
-  const seenRows = totalRows !== null && sealedRows !== null && sealedRows <= totalRows ? totalRows - sealedRows : null;
+  const explorationRows =
+    totalRows !== null && sealedRows !== null && sealedRows <= totalRows
+      ? totalRows - sealedRows
+      : typeof data?.holdout?.rows_seen === "number"
+        ? data.holdout.rows_seen
+        : null;
+  const explorePct =
+    totalRows !== null && totalRows > 0 && explorationRows !== null
+      ? Math.max(0, Math.min(100, Math.round((explorationRows / totalRows) * 100)))
+      : null;
+
+  const parsedConstraints = useMemo(() => {
+    return rawConstraints.map((c) => {
+      const rawKind = typeof c.kind === "string" ? c.kind.trim() : "constraint";
+      const cols = Array.isArray(c.columns) ? c.columns.map(String).filter(Boolean) : [];
+      const rule = extractRecordText(c) ?? "";
+      const binding = typeof c.binding === "boolean" ? c.binding : rawKind !== "note";
+      const isIdentifierExclusion =
+        (rawKind === "forbidden_column" || rawKind === "forbidden_predictor") &&
+        /identifier|names the case/i.test(rule);
+      const label = isIdentifierExclusion
+        ? "Identifier excluded"
+        : (DATA_CARD_CONSTRAINT_LABELS[rawKind] ?? humanizeHswKey(rawKind));
+      return { rawKind, label, cols, rule, binding };
+    });
+  }, [rawConstraints]);
+
+  const outcomeName = useMemo(() => {
+    const fromRoles = rolesEntries.find(([, role]) => String(role).toLowerCase() === "outcome")?.[0];
+    if (fromRoles) return fromRoles;
+    return parsedConstraints.find((c) => c.rawKind === "outcome")?.cols[0] ?? null;
+  }, [parsedConstraints, rolesEntries]);
+
+  const forbiddenColumns = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of parsedConstraints) {
+      if (c.rawKind === "forbidden_column" || c.rawKind === "forbidden_predictor") {
+        for (const col of c.cols) set.add(col);
+      }
+    }
+    return Array.from(set);
+  }, [parsedConstraints]);
+
+  const blueprintColumns = useMemo(() => {
+    const forbiddenSet = new Set(forbiddenColumns);
+    const idCols = new Set<string>();
+    const timeCols = new Set<string>();
+    const ruleByCol = new Map<string, string>();
+    for (const c of parsedConstraints) {
+      if (c.rawKind === "identifier" || c.rawKind === "group_unit" || c.rawKind === "split_by_group") {
+        for (const col of c.cols) idCols.add(col);
+      }
+      if (
+        c.rawKind === "time_order" ||
+        c.rawKind === "no_shuffle" ||
+        c.rawKind === "keep_row_order" ||
+        c.rawKind === "time_index"
+      ) {
+        for (const col of c.cols) timeCols.add(col);
+      }
+      if (c.rule) {
+        for (const col of c.cols) {
+          if (!ruleByCol.has(col)) ruleByCol.set(col, c.rule);
+        }
+      }
+    }
+
+    const colNames = new Set<string>(rolesEntries.map(([name]) => name));
+    for (const c of parsedConstraints) {
+      for (const col of c.cols) colNames.add(col);
+    }
+    const roleMap = new Map(rolesEntries.map(([name, role]) => [name, String(role).toLowerCase()]));
+
+    return Array.from(colNames).map((name) => {
+      const rawRole = roleMap.get(name) ?? "";
+      let role: DataCardColRole = "predictor";
+      let roleLabel = "Predictor";
+      if (name === outcomeName || rawRole === "outcome") {
+        role = "target";
+        roleLabel = "Outcome (Target)";
+      } else if (forbiddenSet.has(name)) {
+        role = "blocked";
+        roleLabel = rawRole === "identifier" || rawRole === "unit" ? "Blocked (Identifier)" : "Blocked (Leakage)";
+      } else if (rawRole === "identifier" || rawRole === "unit" || idCols.has(name)) {
+        role = "id";
+        roleLabel = "Identifier / Group";
+      } else if (rawRole === "time" || timeCols.has(name)) {
+        role = "time";
+        roleLabel = "Time index";
+      }
+      const ruleNote = ruleByCol.get(name);
+      const note = ruleNote
+        ? ruleNote
+        : role === "target"
+          ? "The column to explain or predict"
+          : role === "blocked"
+            ? "Excluded from predictors by Data Card guardrail"
+            : role === "id"
+              ? "Row or group identifier used to keep units intact across splits"
+              : role === "time"
+                ? "Chronological ordering column"
+                : "Eligible predictor feature";
+      return { name, role, roleLabel, note };
+    });
+  }, [forbiddenColumns, outcomeName, parsedConstraints, rolesEntries]);
+
+  const roleCounts = useMemo(() => {
+    let predictors = 0;
+    let ids = 0;
+    let times = 0;
+    let targets = 0;
+    let blocked = 0;
+    for (const col of blueprintColumns) {
+      if (col.role === "predictor") predictors += 1;
+      else if (col.role === "id") ids += 1;
+      else if (col.role === "time") times += 1;
+      else if (col.role === "target") targets += 1;
+      else if (col.role === "blocked") blocked += 1;
+    }
+    const allowed = predictors + ids + times;
+    return { predictors, ids, times, targets, blocked, allowed };
+  }, [blueprintColumns]);
+
+  const totalCols = Math.max(1, blueprintColumns.length);
+  const activeBlueprintCol =
+    blueprintColumns.find((c) => c.name === selectedColName) ??
+    blueprintColumns.find((c) => c.role === "target") ??
+    blueprintColumns[0] ??
+    null;
+
+  const pinLower = (data?.pin_status ?? "").toLowerCase();
+  const isPinnedOk = pinLower === "pass" || pinLower === "pinned" || pinLower === "verified" || pinLower === "ok";
+  const pinBadgeLabel = isPinnedOk ? "Pinned" : data?.pin_status ? humanizeHswKey(data.pin_status) : "Not pinned";
+  const readinessLabel = formatClaimCeiling(context?.claim_ceiling, data?.readiness).toUpperCase();
+  const domainLabel = context?.domain?.trim() || null;
+
+  const visibleConstraints = showAllConstraints ? parsedConstraints : parsedConstraints.slice(0, 6);
 
   return (
-    <HswDetailDialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Pinned Data Card"
-      description={`${formatDomainLabel(context?.domain)} · ${formatClaimCeiling(context?.claim_ceiling, data?.readiness)}`}
-      footer={
-        <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
-          Close
-        </Button>
-      }
-    >
-      <div className="flex flex-col gap-4 text-xs">
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
-            <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
-              Dataset &amp; pin
-            </div>
-            <div className="mt-1 font-semibold text-foreground">
-              {data?.pin_status ? humanizeHswKey(data.pin_status) : "Not pinned"}
-            </div>
-            <div className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-              {totalRows !== null ? `${formatMaybeInt(totalRows)} rows` : "Row count unavailable"}
-              {rolesEntries.length > 0 ? ` · ${rolesEntries.length} columns` : ""}
-            </div>
-            {data?.pin_reason && <p className="mt-1 text-muted-foreground leading-relaxed">{data.pin_reason}</p>}
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        {/* 1. Editorial Header (matches DSW HandoffDetailDialog) */}
+        <DialogHeader className="shrink-0 border-b bg-muted/25 px-6 pt-5 pb-4 pr-12 text-left">
+          <div className="flex flex-wrap items-center gap-2">
+            <DialogTitle className="font-serif font-semibold text-base text-foreground">
+              {domainLabel ? `Data Card · ${domainLabel}` : "Pinned Data Card"}
+            </DialogTitle>
+            {data?.version && (
+              <Badge
+                variant="outline"
+                className="h-5 border-teal-700/30 bg-teal-500/10 px-1.5 font-mono text-[10.5px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+              >
+                {data.version}
+              </Badge>
+            )}
+            <Badge
+              variant="outline"
+              className={cn(
+                "h-5 gap-1 px-1.5 font-medium text-[10.5px]",
+                isPinnedOk
+                  ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                  : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
+              )}
+            >
+              {isPinnedOk ? <CheckCircle2 className="size-3" aria-hidden /> : <Clock className="size-3" aria-hidden />}
+              {pinBadgeLabel}
+            </Badge>
           </div>
-
-          <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
-            <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
-              Holdout protection
-            </div>
-            <div className="mt-1 font-semibold text-foreground tabular-nums">
-              {sealedRows !== null && sealedRows > 0
-                ? `${formatMaybeInt(sealedRows)} sealed rows`
-                : data?.readiness?.toLowerCase().includes("explor")
-                  ? "Exploration only"
-                  : "No holdout count recorded"}
-            </div>
-            <div className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-              {seenRows !== null
-                ? `${formatMaybeInt(seenRows)} rows available for exploration`
-                : "Scope from pinned card"}
-              {data?.holdout?.late_seal ? " · late seal" : ""}
-            </div>
-          </div>
-        </div>
-
-        {rolesEntries.length > 0 && (
-          <div>
-            <div className="font-medium text-foreground">Column roles ({rolesEntries.length})</div>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {rolesEntries.map(([col, role]) => {
-                const roleStr = typeof role === "string" ? role : JSON.stringify(role);
-                const isOutcome = roleStr.toLowerCase() === "outcome";
-                return (
-                  <span
-                    key={col}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px]",
-                      isOutcome
-                        ? "border-teal-600/35 bg-teal-500/10 text-teal-800 dark:text-teal-300"
-                        : "border-border/75 bg-muted/35 text-foreground/85",
-                    )}
-                  >
-                    <span>{col}</span>
-                    <span className="text-[10px] opacity-70">· {roleStr}</span>
+          <DialogDescription asChild>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
+              <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 font-semibold text-[10px] text-foreground/85 uppercase tracking-wide">
+                <ShieldCheck className="size-3" aria-hidden />
+                {readinessLabel}
+              </span>
+              {totalRows !== null && (
+                <span>
+                  {formatMaybeInt(totalRows)} × {formatMaybeInt(blueprintColumns.length || rolesEntries.length)}
+                </span>
+              )}
+              {outcomeName && (
+                <>
+                  <span aria-hidden>·</span>
+                  <span>
+                    outcome <strong className="font-medium text-foreground">{outcomeName}</strong>
                   </span>
-                );
-              })}
+                </>
+              )}
             </div>
-          </div>
-        )}
+          </DialogDescription>
+        </DialogHeader>
 
-        {constraints.length > 0 && (
-          <div>
-            <div className="font-medium text-foreground">Inherited constraints ({constraints.length})</div>
-            <ul className="mt-1.5 divide-y rounded-lg border">
-              {constraints.map((c, idx) => {
-                const kind = typeof c.kind === "string" ? humanizeHswKey(c.kind) : "Constraint";
-                const rule = extractRecordText(c);
-                const cols = Array.isArray(c.columns) ? c.columns.map(String) : [];
-                return (
-                  <li key={`${kind}-${idx}`} className="flex flex-col gap-0.5 px-3 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-foreground">{kind}</span>
-                      {cols.length > 0 && (
-                        <span className="font-mono text-[10.5px] text-muted-foreground">{cols.join(", ")}</span>
-                      )}
+        {/* 2. Scrollable Datasheet Body (matches DSW HandoffDetailDialog) */}
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5 text-xs">
+          {data?.pin_reason && (
+            <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3.5 py-2.5 text-amber-950 dark:border-amber-400/30 dark:text-amber-200">
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />
+              <p className="leading-relaxed">{data.pin_reason}</p>
+            </div>
+          )}
+
+          {/* Dataset Anatomy Card: Holdout Split + Leakage Guardrails + Interactive Column Blueprint */}
+          <section
+            aria-label="Dataset anatomy and blueprint"
+            className="flex flex-col gap-3.5 rounded-xl border border-border/80 bg-card p-3.5"
+          >
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              {/* Holdout Split */}
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-foreground">Holdout split</span>
+                  <span className="font-mono font-semibold text-[11px] text-foreground tabular-nums">
+                    {explorePct !== null
+                      ? `${explorePct}% / ${100 - explorePct}%`
+                      : sealedRows && sealedRows > 0
+                        ? "Sealed"
+                        : "Unsealed"}
+                  </span>
+                </div>
+                <div className="flex h-2 w-full overflow-hidden rounded-full bg-secondary/80" aria-hidden>
+                  {explorePct !== null ? (
+                    <>
+                      <div className="h-full bg-sky-600/80 dark:bg-sky-400/80" style={{ width: `${explorePct}%` }} />
+                      <div
+                        className="ds-stripes h-full bg-amber-500/75 dark:bg-amber-400/75"
+                        style={{ width: `${100 - explorePct}%` }}
+                      />
+                    </>
+                  ) : (
+                    <div className="h-full w-full bg-sky-600/45" />
+                  )}
+                </div>
+                <p className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                  {explorationRows !== null && sealedRows !== null
+                    ? `${formatMaybeInt(explorationRows)} exploration · ${formatMaybeInt(sealedRows)} sealed${data?.holdout?.late_seal ? " · late seal" : ""}`
+                    : sealedRows !== null && sealedRows > 0
+                      ? `${formatMaybeInt(sealedRows)} sealed rows`
+                      : "Platform holdout split"}
+                </p>
+              </div>
+
+              {/* Leakage Guardrails */}
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-foreground">Leakage guardrails</span>
+                  <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    {roleCounts.blocked > 0
+                      ? `${roleCounts.blocked} blocked · ${roleCounts.allowed} allowed`
+                      : `All ${roleCounts.allowed || totalCols} eligible`}
+                  </span>
+                </div>
+                <div className="flex h-2 w-full overflow-hidden rounded-full bg-secondary/80" aria-hidden>
+                  {roleCounts.allowed > 0 && (
+                    <div
+                      className="h-full bg-teal-700/75 dark:bg-teal-400/75"
+                      style={{ width: `${(roleCounts.allowed / totalCols) * 100}%` }}
+                    />
+                  )}
+                  {roleCounts.targets > 0 && (
+                    <div
+                      className="h-full bg-foreground/85"
+                      style={{ width: `${(roleCounts.targets / totalCols) * 100}%` }}
+                    />
+                  )}
+                  {roleCounts.blocked > 0 && (
+                    <div
+                      className="ds-stripes-forbidden h-full bg-rose-600/75 dark:bg-rose-400/75"
+                      style={{ width: `${(roleCounts.blocked / totalCols) * 100}%` }}
+                    />
+                  )}
+                </div>
+                <p className="text-[10.5px] text-muted-foreground">
+                  {forbiddenColumns.length > 0
+                    ? `Blocked: ${forbiddenColumns.join(", ")}`
+                    : "No post-outcome leakage columns blocked."}
+                </p>
+              </div>
+            </div>
+
+            {/* Interactive Column Blueprint */}
+            {blueprintColumns.length > 0 && (
+              <div className="flex flex-col gap-2 border-border/60 border-t pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-foreground">{blueprintColumns.length}-Column blueprint</span>
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10.5px] text-muted-foreground tabular-nums">
+                    {roleCounts.predictors > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-[2px] bg-teal-600/80 dark:bg-teal-400" aria-hidden />
+                        {roleCounts.predictors} predictors
+                      </span>
+                    )}
+                    {roleCounts.ids > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-[2px] bg-indigo-600/80 dark:bg-indigo-400" aria-hidden />
+                        {roleCounts.ids} IDs
+                      </span>
+                    )}
+                    {roleCounts.times > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-[2px] bg-sky-600/80 dark:bg-sky-400" aria-hidden />
+                        {roleCounts.times} time
+                      </span>
+                    )}
+                    {roleCounts.targets > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-[2px] bg-foreground" aria-hidden />
+                        {roleCounts.targets} target
+                      </span>
+                    )}
+                    {roleCounts.blocked > 0 && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-[2px] bg-rose-600/80 dark:bg-rose-400" aria-hidden />
+                        {roleCounts.blocked} blocked
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {blueprintColumns.map((col) => {
+                    const active = activeBlueprintCol?.name === col.name;
+                    return (
+                      <button
+                        key={col.name}
+                        type="button"
+                        onMouseEnter={() => setSelectedColName(col.name)}
+                        onClick={() => setSelectedColName(col.name)}
+                        className={cn(
+                          "cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors",
+                          dataCardColChipClass(col.role, active),
+                        )}
+                      >
+                        {col.name}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeBlueprintCol && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-1.5 text-xs">
+                    <code className="font-mono font-semibold text-foreground">{activeBlueprintCol.name}</code>
+                    <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
+                      {activeBlueprintCol.roleLabel}
+                    </Badge>
+                    <span className="text-muted-foreground">{activeBlueprintCol.note}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
+          {/* Downstream Constraints / Guardrails */}
+          {parsedConstraints.length > 0 && (
+            <section
+              aria-label="Downstream guardrails"
+              className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-foreground text-xs">
+                  Downstream constraints ({parsedConstraints.length})
+                </span>
+                {parsedConstraints.length > 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllConstraints((prev) => !prev)}
+                    className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    {showAllConstraints ? "Show less" : `Show all ${parsedConstraints.length}`}
+                  </button>
+                )}
+              </div>
+              <ul className="divide-y divide-border/60 text-xs">
+                {visibleConstraints.map((c, idx) => (
+                  <li
+                    key={`${c.rawKind}:${c.cols.join(",")}:${idx}`}
+                    className="flex items-start justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Lock className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                        <span className="font-medium text-foreground">{c.label}</span>
+                        {c.cols.map((col) => (
+                          <code
+                            key={col}
+                            className="rounded bg-muted px-1 py-0.5 font-mono text-[10.5px] text-foreground"
+                          >
+                            {col}
+                          </code>
+                        ))}
+                      </div>
+                      {c.rule && <p className="text-muted-foreground leading-snug">{c.rule}</p>}
                     </div>
-                    {rule && <p className="text-muted-foreground">{rule}</p>}
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "h-5 shrink-0 px-1.5 text-[10px]",
+                        c.binding
+                          ? "border-rose-600/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+                          : "border-border bg-secondary/75 text-muted-foreground",
+                      )}
+                    >
+                      {c.binding ? "Binding" : "Note"}
+                    </Badge>
                   </li>
-                );
-              })}
-            </ul>
-          </div>
-        )}
-
-        {(ethicsItems.length > 0 || ethicsWarnings.length > 0) && (
-          <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
-            <div className="font-medium text-foreground">
-              Governance · {ethicsReviewed}/{ethicsItems.length} ethics checks reviewed
-            </div>
-            {ethicsWarnings.length > 0 && (
-              <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-muted-foreground">
-                {ethicsWarnings.map((w, i) => (
-                  <li key={i}>{w}</li>
                 ))}
               </ul>
-            )}
-          </div>
-        )}
-      </div>
-    </HswDetailDialog>
+            </section>
+          )}
+
+          {/* Governance & Ethics (if present) */}
+          {(ethicsItems.length > 0 || ethicsWarnings.length > 0) && (
+            <section
+              aria-label="Governance and ethics"
+              className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5"
+            >
+              <span className="font-semibold text-foreground text-xs">
+                Governance · {ethicsReviewed}/{ethicsItems.length} ethics checks reviewed
+              </span>
+              {ethicsWarnings.length > 0 && (
+                <ul className="divide-y divide-border/60 text-xs">
+                  {ethicsWarnings.map((w, i) => (
+                    <li key={i} className="flex items-start gap-2 py-1.5 first:pt-0 last:pb-0">
+                      <span
+                        className="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-600 dark:bg-amber-400"
+                        aria-hidden
+                      />
+                      <span className="text-muted-foreground leading-relaxed">{w}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+        </div>
+
+        {/* 3. Sticky Footer (matches DSW HandoffDetailDialog) */}
+        <footer className="flex shrink-0 items-center justify-end gap-2 border-t bg-muted/40 px-6 py-3.5">
+          <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+        </footer>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -358,20 +358,16 @@ export function derivePhaseStatus(
     case "explore": {
       const predictions = num(item.predictions);
       const looks = num(item.outcome_looks);
-      const verifyItem = findPhaseItem(progress, "verify");
-      const handoffItem = findPhaseItem(progress, "handoff");
-      const handoffDone = handoffItem?.published === true || handoffItem?.state === "done";
-      const verifyMovedAhead = num(verifyItem?.verifications) > 0 || verifyItem?.state === "done";
       if (checked && !sealed && looks === 0) {
         status = "blocked_by_seal";
         summary = "Blocked by seal";
-      } else if (item.state === "done" || handoffDone || (verifyMovedAhead && (predictions > 0 || looks > 0))) {
+      } else if (item.state === "done") {
         status = "done";
         summary = looks > 0 ? plural(looks, "outcome look") : plural(predictions, "prediction");
       } else if (item.state === "in_progress" || predictions > 0) {
         status = "needs_you";
         needsYou = true;
-        summary = predictions > 0 ? `${plural(predictions, "prediction")} · ready to verify` : "Ready to explore";
+        summary = predictions > 0 ? plural(predictions, "prediction") : "Ready to explore";
       } else {
         status = "not_started";
         summary = "Prediction required";
@@ -434,6 +430,22 @@ export function derivePhaseStatus(
         summary = "Not ready to publish";
       }
       break;
+    }
+  }
+  // A returned phase can still have artifacts from an earlier pass.
+  // Use the plan for status and the artifacts only for detail.
+  if (progress.phases.some((phase) => phase.key === "handoff" && phase.published)) {
+    status = "done";
+    needsYou = false;
+    summary = key === "handoff" ? "Published" : "Done";
+  } else if (progress.phases.some((phase) => phase.current)) {
+    if (!isCurrent) {
+      status = item.state === "done" || item.state === "not_applicable" ? "done" : "not_started";
+      needsYou = false;
+      summary = status === "done" ? "Done" : "Not started";
+    } else if (status === "done" || status === "not_started") {
+      status = "in_progress";
+      summary = item.ready === true ? "Ready to continue" : "In progress";
     }
   }
 

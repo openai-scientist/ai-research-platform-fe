@@ -41,8 +41,9 @@ import { viewLimitations } from "../../workflow/phase-7-verify/verify-model";
 import { formatConstraintValue } from "../../workflow/phase-8-handoff/handoff-helpers";
 import { PurposeViewsCard } from "../../workflow/phase-8-handoff/purpose-views-card";
 import { useSealCounts } from "../../workspace-adapter";
-import { DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
+import { BlueprintTransition, DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
+import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { formatMaybeInt, SceneDetailDialog } from "./scene-shared";
 
@@ -549,17 +550,70 @@ export function HandoffScene({
   const effectiveTab: HandoffTab = tabs.some((t) => t.id === activeTab) ? activeTab : "guardrails";
   const showHandoffBlueprint = Boolean(liveAgent?.working && !published && groupedConstraints.length === 0);
 
+  const sealStages = useMemo(
+    () => [
+      { id: "explore", label: "Exploration split" },
+      ...(declaredOutcome ? [{ id: "target", label: "Prediction target" }] : []),
+      ...(hasBlockedCols ? [{ id: "leakage", label: "Leakage exclusions" }] : []),
+      ...(showHoldoutBand ? [{ id: "holdout", label: "Reserved holdout" }] : []),
+    ],
+    [declaredOutcome, hasBlockedCols, showHoldoutBand],
+  );
+  const sealStageIdx = useMemo(() => new Map(sealStages.map((s, i) => [s.id, i])), [sealStages]);
+
+  const guided = useGuidedStory({
+    scopeKey: `${controller.activeRunId ?? "run"}:handoff`,
+    total: sealStages.length,
+    beatsPerItem: 1,
+    beatMs: 750,
+    isLive: Boolean(controller.story.live || liveAgent?.working) && !showHandoffBlueprint && sealStages.length > 0,
+    reducedMotion: controller.reducedMotion,
+    signature: `handoff:${published ? "pub" : "draft"}:${metConditions}/${availableConditions}`,
+    scrollBlock: "nearest",
+  });
+  const activeSealStage = guided.playing ? (sealStages[guided.activeIndex] ?? null) : null;
+  const bindStage = (id: string) => {
+    const idx = sealStageIdx.get(id);
+    return idx !== undefined ? guided.bindItem(idx) : undefined;
+  };
+  const stageClass = (id: string) => {
+    const idx = sealStageIdx.get(id);
+    if (idx === undefined || !guided.playing) return "";
+    const st = guided.itemState(idx);
+    if (st === "waiting") return "opacity-30";
+    if (st === "active") return "ring-2 ring-sky-500/50 scale-[1.01]";
+    return "";
+  };
+
+  if (published && !progress.clean_version) {
+    const datasheet = studioSummary?.brief?.datasheet;
+    return (
+      <section className="space-y-3 rounded-xl border bg-card p-5 text-sm" aria-label="Published handoff">
+        <h3 className="font-semibold">Published dataset</h3>
+        {typeof datasheet?.intended_uses === "string" && <p>{datasheet.intended_uses}</p>}
+        {typeof datasheet?.unit_of_observation === "string" && <p>{datasheet.unit_of_observation}</p>}
+        <p className="text-muted-foreground">
+          The working table is unavailable for this completed run. Open Handoffs in the Dataset workspace to inspect the
+          published package.
+        </p>
+      </section>
+    );
+  }
+
   return (
-    <article className="@container flex w-full min-w-0 flex-col gap-4">
-      {showHandoffBlueprint && (
-        <DswPhaseBlueprint phase="handoff" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-      )}
+    <article data-dsw-waiting={showHandoffBlueprint} className="@container relative flex w-full min-w-0 flex-col gap-4">
+      <BlueprintTransition>
+        {showHandoffBlueprint && (
+          <DswPhaseBlueprint phase="handoff" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+        )}
+      </BlueprintTransition>
       {!showHandoffBlueprint && liveAgent?.working && (
         <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
       )}
 
       {/* 1. Unified Release Passport Card (ZERO duplication — replaces separate KPI row + giant anatomy box) */}
       <section
+        data-dsw-reveal="summary"
         aria-label="Handoff package summary"
         className={cn(
           "relative overflow-hidden rounded-xl border border-border/80 bg-card",
@@ -608,17 +662,28 @@ export function HandoffScene({
                     <Download data-icon="inline-end" className="size-3" />
                   </a>
                 </Button>
-                {canWrite && (
-                  <Button
-                    type="button"
-                    size="xs"
-                    className="h-7.5 whitespace-nowrap"
-                    onClick={() => setInspector({ kind: "handoff_publish" })}
-                  >
-                    <Rocket data-icon="inline-start" className="size-3.5" />
-                    {published ? "Publish new version" : "Publish version"}
-                  </Button>
-                )}
+                {canWrite &&
+                  (progress.publication_review?.code || previewQuery.data?.publication_review?.code ? (
+                    <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase("verify")}>
+                      Review in Step 8
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="xs"
+                      disabled={
+                        (!published && !progress.phases.some((phase) => phase.key === "handoff" && phase.current)) ||
+                        !previewQuery.isSuccess ||
+                        previewQuery.isFetching ||
+                        previewQuery.data?.publication_review?.code !== null
+                      }
+                      className="h-7.5 whitespace-nowrap"
+                      onClick={() => setInspector({ kind: "handoff_publish" })}
+                    >
+                      <Rocket data-icon="inline-start" className="size-3.5" />
+                      {published ? "Publish new version" : "Publish version"}
+                    </Button>
+                  ))}
               </>
             ) : (
               checked &&
@@ -666,6 +731,7 @@ export function HandoffScene({
                     fill="none"
                     strokeWidth="7.5"
                     strokeLinecap="round"
+                    data-dsw-ring=""
                     strokeDasharray={`${readinessDash} ${readinessCircumference}`}
                     transform="rotate(-90 52 52)"
                     className="stroke-teal-600 transition-[stroke-dasharray] duration-500 dark:stroke-teal-400"
@@ -713,6 +779,7 @@ export function HandoffScene({
                       <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                         <div
                           className="h-full rounded-full bg-teal-600/85 dark:bg-teal-400/85"
+                          data-dsw-bar="left"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -739,26 +806,65 @@ export function HandoffScene({
 
           {/* Dataset overview */}
           <div className="flex min-w-0 flex-col justify-between gap-3.5 px-5 py-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <StoryNarratorBar story={guided} className="-mx-5 -mt-5 mb-1">
+              {activeSealStage?.id === "explore" && (
+                <>
+                  Locking <strong>exploration slice</strong> (
+                  {holdoutSplit
+                    ? `${formatMaybeInt(holdoutSplit.exploration)} rows`
+                    : `${formatMaybeInt(totalRows)} rows`}
+                  )
+                </>
+              )}
+              {activeSealStage?.id === "target" && (
+                <>
+                  Binding prediction target <strong className="font-mono">{declaredOutcome}</strong> with {allowedCount}{" "}
+                  allowed inputs
+                </>
+              )}
+              {activeSealStage?.id === "leakage" && (
+                <>
+                  Blocking <strong>{forbiddenColumns.length} leakage</strong>{" "}
+                  {forbiddenColumns.length === 1 ? "column" : "columns"} from downstream prediction
+                </>
+              )}
+              {activeSealStage?.id === "holdout" && (
+                <>
+                  Sealing <strong>confirmatory holdout</strong> (
+                  {holdoutSplit ? `${formatMaybeInt(holdoutSplit.confirmation)} rows` : "reserved rows"}) for final test
+                </>
+              )}
+            </StoryNarratorBar>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-baseline gap-2">
                 <span className="font-heading font-semibold text-foreground text-xs">Dataset overview</span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                   {formatMaybeInt(totalRows)} rows × {columnRoles.length} columns
                 </span>
               </div>
-              <span className="font-mono text-[11px] text-muted-foreground">
-                {[
-                  approvedStepsCount > 0
-                    ? `${approvedStepsCount} cleaning ${approvedStepsCount === 1 ? "step" : "steps"}`
-                    : "Original intake",
-                  timeIndexCol ? `Time: ${timeIndexCol}` : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {[
+                    approvedStepsCount > 0
+                      ? `${approvedStepsCount} cleaning ${approvedStepsCount === 1 ? "step" : "steps"}`
+                      : "Original intake",
+                    timeIndexCol ? `Time: ${timeIndexCol}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+                <StoryReplayButton story={guided} label="Replay seal" />
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <div
+              ref={bindStage("target")}
+              className={cn(
+                "flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md text-xs transition-all duration-300",
+                stageClass("target"),
+              )}
+            >
               {declaredOutcome && (
                 <button
                   type="button"
@@ -778,12 +884,19 @@ export function HandoffScene({
                 {timeIndexCol ? " including time" : ""}
               </span>
             </div>
-            <div className={cn("grid flex-1 gap-2", hasBlockedCols && "@3xl:grid-cols-[2fr_1fr]")}>
+            <div
+              data-dsw-reveal="split"
+              className={cn("grid flex-1 gap-2", hasBlockedCols && "@3xl:grid-cols-[2fr_1fr]")}
+            >
               <div className="flex min-w-0 flex-col gap-2">
                 <button
+                  ref={bindStage("explore")}
                   type="button"
                   onClick={() => setActiveTab("columns")}
-                  className="flex min-h-24 flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-teal-600/35 bg-teal-500/10 p-3 text-teal-900 hover:bg-teal-500/15 dark:text-teal-200"
+                  className={cn(
+                    "flex min-h-24 flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-teal-600/35 bg-teal-500/10 p-3 text-teal-900 transition-all duration-300 hover:bg-teal-500/15 dark:text-teal-200",
+                    stageClass("explore"),
+                  )}
                 >
                   <span className="font-semibold text-sm tabular-nums">
                     {holdoutSplit
@@ -793,7 +906,13 @@ export function HandoffScene({
                   <span className="text-xs">{holdoutSplit ? "Available for exploration" : "View dataset columns"}</span>
                 </button>
                 {showHoldoutBand && (
-                  <div className="ds-stripes flex items-center justify-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-center text-amber-900 text-xs dark:text-amber-200">
+                  <div
+                    ref={bindStage("holdout")}
+                    className={cn(
+                      "ds-stripes flex items-center justify-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-center text-amber-900 text-xs transition-all duration-300 dark:text-amber-200",
+                      stageClass("holdout"),
+                    )}
+                  >
                     <Lock className="size-3.5 shrink-0" aria-hidden />
                     <span>
                       {holdoutSplit && (
@@ -808,9 +927,13 @@ export function HandoffScene({
               </div>
               {hasBlockedCols && (
                 <button
+                  ref={bindStage("leakage")}
                   type="button"
                   onClick={() => setActiveTab("guardrails")}
-                  className="flex min-w-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-rose-800 hover:bg-rose-500/10 dark:text-rose-200"
+                  className={cn(
+                    "flex min-w-0 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 text-rose-800 text-xs transition-all duration-300 hover:bg-rose-500/10 dark:text-rose-200",
+                    stageClass("leakage"),
+                  )}
                 >
                   <span className="font-semibold">
                     {forbiddenColumns.length} {forbiddenColumns.length === 1 ? "column" : "columns"} excluded from
@@ -874,6 +997,7 @@ export function HandoffScene({
 
       {/* 2. Single Tabbed Detail Card (focused view, zero visual overload) */}
       <section
+        data-dsw-reveal="details"
         aria-label="Handoff package details"
         className="overflow-hidden rounded-xl border border-border/80 bg-card"
       >

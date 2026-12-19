@@ -125,7 +125,6 @@ export function VersionDetailAside({
   summary,
   dataset,
   selectedId,
-  canWrite = false,
   asideTab = "inspect",
   onAsideTabChange,
 }: {
@@ -133,7 +132,6 @@ export function VersionDetailAside({
   summary: WorkspaceSummary;
   dataset: ReturnType<typeof useWorkspaceDataset>;
   selectedId: string | null;
-  canWrite?: boolean;
   asideTab?: VersionAsideTab;
   onAsideTabChange?: (tab: VersionAsideTab) => void;
 }) {
@@ -219,14 +217,7 @@ export function VersionDetailAside({
                 Automatically diffs cleaning steps, changed exploration cells, rationales, and approvals.
               </p>
             </div>
-            <ComparePanel
-              embedded
-              projectId={projectId}
-              workspaceId={compareWorkspaceId}
-              datasetId={dataset.info?.datasetId}
-              versions={cleanVersions}
-              canWrite={canWrite}
-            />
+            <ComparePanel embedded projectId={projectId} workspaceId={compareWorkspaceId} versions={cleanVersions} />
           </div>
         ) : (
           <>

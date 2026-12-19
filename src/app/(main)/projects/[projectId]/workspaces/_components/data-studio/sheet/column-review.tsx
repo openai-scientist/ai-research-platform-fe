@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { ColumnRole } from "@/lib/api/services/dsw";
 
 import { AgentSpotlightBadge, type LiveAgentChoreography, useChangedKeys } from "./live-agent-choreography";
+import { type GuidedStoryController, StoryNarratorBar, StoryReplayButton, useGuidedStory } from "./result-story";
 import { formatMaybeInt, SceneDetailDialog, SceneKpiBand, SceneNotice } from "./scenes/scene-shared";
 import type { DataSheetWorkspaceController } from "./use-data-sheet-workspace";
 
@@ -77,9 +78,11 @@ interface DictionaryRowModel {
 
 export function ColumnReview({
   controller,
+  scanAnchor,
   liveAgent,
 }: {
   controller: DataSheetWorkspaceController;
+  scanAnchor?: string | null;
   liveAgent?: LiveAgentChoreography;
 }) {
   const [search, setSearch] = useState("");
@@ -216,6 +219,30 @@ export function ColumnReview({
     ];
   }, [filteredRows]);
 
+  const orderedVisibleRows = useMemo(() => {
+    const flat = groups.flatMap((group) => group.rows);
+    if (!scanAnchor) return flat;
+    return [...flat].sort((a, b) => Number(b.name === scanAnchor) - Number(a.name === scanAnchor));
+  }, [groups, scanAnchor]);
+
+  const rowOrderIndex = useMemo(
+    () => new Map(orderedVisibleRows.map((row, idx) => [row.name, idx])),
+    [orderedVisibleRows],
+  );
+
+  const describedCount = useMemo(() => orderedVisibleRows.filter((row) => row.hasMeaning).length, [orderedVisibleRows]);
+  const guided = useGuidedStory({
+    scopeKey: `${controller.activeRunId ?? "run"}:dictionary`,
+    total: orderedVisibleRows.length,
+    beatsPerItem: 3,
+    beatMs: 320,
+    isLive: Boolean(controller.story.live || liveAgent?.working) && describedCount > 0,
+    reducedMotion: controller.reducedMotion,
+    signature: `desc:${describedCount}:${declaredOutcome ?? ""}`,
+  });
+
+  const activeGuidedRow = guided.playing ? (orderedVisibleRows[guided.activeIndex] ?? null) : null;
+
   if (dictionaryError) {
     return (
       <div className="py-2">
@@ -314,6 +341,7 @@ export function ColumnReview({
 
       {/* 2. Slim 1-line Dataset Brief strip (full details open in dialog) */}
       <div
+        data-dsw-reveal="brief"
         className={cn(
           "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card px-4 py-2.5 text-xs transition-all",
           isDocsStage && activeStageRing,
@@ -377,6 +405,7 @@ export function ColumnReview({
 
       {/* 3. Grouped Minimalist Column Dictionary */}
       <div
+        data-dsw-reveal={counts.all ? "dictionary" : undefined}
         className={cn(
           "flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/80 bg-card transition-all",
           isTableStage && activeStageRing,
@@ -403,6 +432,7 @@ export function ColumnReview({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <StoryReplayButton story={guided} label="Replay" />
             {counts.unconfirmed > 0 && counts.confirmed > 0 && (
               <Button
                 type="button"
@@ -448,6 +478,37 @@ export function ColumnReview({
           </div>
         </div>
 
+        {/* Guided Row Spotlight Narrator */}
+        <StoryNarratorBar story={guided}>
+          {activeGuidedRow &&
+            (guided.beat === 0 ? (
+              <>
+                Reading <strong className="font-mono text-foreground">{activeGuidedRow.name}</strong> samples
+                {activeGuidedRow.samples.length > 0 && (
+                  <span className="ml-1 font-mono text-muted-foreground">
+                    ({activeGuidedRow.samples.slice(0, 2).join(" · ")})
+                  </span>
+                )}
+              </>
+            ) : guided.beat === 1 ? (
+              <>
+                Inferring meaning for <strong className="font-mono text-foreground">{activeGuidedRow.name}</strong>
+                {activeGuidedRow.shortMeaning && (
+                  <span className="ml-1 text-muted-foreground">→ {activeGuidedRow.shortMeaning}</span>
+                )}
+              </>
+            ) : (
+              <>
+                Assigned <strong className="font-mono text-foreground">{activeGuidedRow.name}</strong> →{" "}
+                <strong>
+                  {activeGuidedRow.isForbidden
+                    ? "Excluded (leakage)"
+                    : roleDisplayLabel(activeGuidedRow.effectiveRole, activeGuidedRow.isOutcome)}
+                </strong>
+              </>
+            ))}
+        </StoryNarratorBar>
+
         {/* Grouped Table */}
         <div className="overflow-x-auto">
           {filteredRows.length === 0 ? (
@@ -479,6 +540,8 @@ export function ColumnReview({
                     label={group.label}
                     count={group.rows.length}
                     rows={group.rows}
+                    guided={guided}
+                    rowOrderIndex={rowOrderIndex}
                     focusedColumn={focusedColumn}
                     liveAgent={liveAgent}
                     isOutcomeStage={isOutcomeStage}
@@ -560,6 +623,8 @@ export function ColumnReview({
 }
 
 function GroupRows({
+  guided,
+  rowOrderIndex,
   label,
   count,
   rows,
@@ -576,6 +641,8 @@ function GroupRows({
 }: {
   label: string;
   count: number;
+  guided: GuidedStoryController;
+  rowOrderIndex: ReadonlyMap<string, number>;
   rows: DictionaryRowModel[];
   focusedColumn: string | null;
   liveAgent?: LiveAgentChoreography;
@@ -600,6 +667,14 @@ function GroupRows({
       </TableRow>
       {rows.map((row) => {
         const selected = focusedColumn === row.name;
+        const idx = rowOrderIndex.get(row.name) ?? 0;
+        const gState = guided.itemState(idx);
+        const isGuidedActive = gState === "active";
+        const isGuidedWaiting = gState === "waiting";
+        const showMeaning = !guided.playing || gState === "done" || (isGuidedActive && guided.beat >= 1);
+        const showRole = !guided.playing || gState === "done" || (isGuidedActive && guided.beat >= 2);
+        const samplesLit = isGuidedActive && guided.beat === 0;
+
         const isSpotlit =
           Boolean(liveAgent?.working && liveAgent.focusedColumns.includes(row.name)) ||
           (row.isOutcome && isOutcomeStage);
@@ -609,15 +684,19 @@ function GroupRows({
         return (
           <TableRow
             key={row.name}
+            ref={guided.bindItem(idx)}
             onClick={() => handleHeaderClick(row.name)}
             className={cn(
-              "group cursor-pointer border-border/60 transition-colors hover:bg-muted/25",
-              isSpotlit &&
+              "group cursor-pointer border-border/60 transition-all duration-300 hover:bg-muted/25",
+              isGuidedWaiting && "opacity-35",
+              isGuidedActive && "bg-sky-500/[0.06] shadow-[inset_3px_0_0_var(--color-sky-500)]",
+              !isGuidedActive &&
+                isSpotlit &&
                 (liveAgent?.actor === "critic"
                   ? "bg-violet-500/[0.06] ring-1 ring-inset ring-violet-500/25"
                   : "bg-sky-500/[0.06] ring-1 ring-inset ring-sky-500/25"),
-              isJustUpdated && !isSpotlit && "bg-emerald-500/[0.06]",
-              selected && !isSpotlit && !isJustUpdated && "bg-muted/40",
+              !isGuidedActive && isJustUpdated && !isSpotlit && "bg-emerald-500/[0.06]",
+              !isGuidedActive && selected && !isSpotlit && !isJustUpdated && "bg-muted/40",
             )}
           >
             {/* Column name + subtle muted type/unit subline */}
@@ -640,11 +719,14 @@ function GroupRows({
               </div>
             </TableCell>
 
-            {/* Clean inline sample values (no bordered chip clutter) */}
+            {/* Clean inline sample values — lights up on Beat 0 */}
             <TableCell className="max-w-52 py-2.5 align-middle">
               {sampleLine ? (
                 <span
-                  className="block truncate font-mono text-[11px] text-muted-foreground"
+                  className={cn(
+                    "block truncate font-mono text-[11px] transition-colors duration-200",
+                    samplesLit ? "font-semibold text-sky-700 dark:text-sky-300" : "text-muted-foreground",
+                  )}
                   title={row.samples.join(", ")}
                 >
                   {sampleLine}
@@ -654,14 +736,18 @@ function GroupRows({
               )}
             </TableCell>
 
-            {/* Meaning prose */}
-            <TableCell className="py-2.5 align-middle whitespace-normal">
-              {row.hasMeaning ? (
+            {/* Meaning prose — reveals on Beat 1 */}
+            <TableCell className="whitespace-normal py-2.5 align-middle">
+              {!showMeaning ? (
+                <span className="text-muted-foreground/60 italic">
+                  {isGuidedActive ? "Reading values…" : "Pending…"}
+                </span>
+              ) : row.hasMeaning ? (
                 <div className="flex flex-col gap-0.5">
                   <p
                     title={row.fullMeaning ?? undefined}
                     className={cn(
-                      "text-foreground/90 leading-relaxed",
+                      "text-foreground/90 leading-relaxed transition-opacity duration-300",
                       !expandedMeanings.has(row.name) && "line-clamp-2",
                     )}
                   >
@@ -690,18 +776,25 @@ function GroupRows({
               )}
             </TableCell>
 
-            {/* Role pill (sole accent on row) + subtle confirm */}
-            <TableCell className="py-2.5 pr-4 align-middle text-right">
+            {/* Role pill — stamps in on Beat 2 */}
+            <TableCell className="py-2.5 pr-4 text-right align-middle">
               <div className="flex items-center justify-end gap-1.5">
-                <Badge
-                  variant="outline"
-                  className={cn(
-                    "h-5 px-2 font-medium text-[10.5px]",
-                    rolePillClass(row.effectiveRole, row.isOutcome, row.isForbidden),
-                  )}
-                >
-                  {row.isForbidden ? "Excluded" : roleDisplayLabel(row.effectiveRole, row.isOutcome)}
-                </Badge>
+                {showRole ? (
+                  <Badge
+                    variant="outline"
+                    className={cn(
+                      "h-5 px-2 font-medium text-[10.5px] transition-transform duration-200",
+                      isGuidedActive && guided.beat === 2 && "scale-105",
+                      rolePillClass(row.effectiveRole, row.isOutcome, row.isForbidden),
+                    )}
+                  >
+                    {row.isForbidden ? "Excluded" : roleDisplayLabel(row.effectiveRole, row.isOutcome)}
+                  </Badge>
+                ) : (
+                  <span className="rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    …
+                  </span>
+                )}
 
                 {row.confirmed ? (
                   <CheckCircle2 className="size-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-label="Confirmed" />

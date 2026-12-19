@@ -1,6 +1,7 @@
 import { ApiError, type ApiResult } from "@/types/api";
 
 import apiService from "../../core";
+import type { DatasetPreviewData } from "../fetch-datasets";
 import { dataWorkspacePath, workspacePath } from "../fetch-workspaces";
 import type { CoverageCard, CritiqueState } from "./findings-coverage-cards-critique";
 import type { HandedConstraint, HandedVerification, Readiness } from "./handoff";
@@ -19,12 +20,15 @@ export type PhaseKey =
   | "verify"
   | "handoff";
 
-export type BackendPhaseState = "not_started" | "in_progress" | "done";
+export type BackendPhaseState = "not_started" | "in_progress" | "done" | "not_applicable";
 
 export interface ProgressExitCondition {
   key: string;
   text: string;
   met: boolean;
+  minimum?: boolean;
+  evidence?: { patterns?: string[] };
+  why?: string | null;
 }
 
 export interface ProgressPhaseItem {
@@ -34,6 +38,7 @@ export interface ProgressPhaseItem {
   goal: string;
   state: BackendPhaseState;
   current: boolean;
+  ready?: boolean;
   exit: ProgressExitCondition[];
   // Phase-specific counts from backend `handoff._rows`:
   data_version?: string;
@@ -59,6 +64,9 @@ export interface ProgressPhaseItem {
 }
 
 export interface DataProgressResponse {
+  pending_rechecks?: Array<{ index: number }>;
+  open_blockers?: Array<{ index: number; text?: string; clear_when?: string }>;
+  publication_review?: import("./handoff").PublicationReview;
   phases: ProgressPhaseItem[];
   critique: CritiqueState | null;
   critique_limitations: string[];
@@ -249,6 +257,20 @@ export const dswProgressPhase = {
     const response = await apiService.post<ApiResult<PhaseChangeResponse>>(
       withRunScope(`${workspacePath(projectId, workspaceId)}/phases`, runId),
       body,
+    );
+    return response.data;
+  },
+
+  getRunPreview: async (
+    projectId: string,
+    workspaceId: string,
+    signal: AbortSignal,
+    runId?: string | null,
+  ): Promise<ApiResult<DatasetPreviewData>> => {
+    const response = await apiService.get<ApiResult<DatasetPreviewData>>(
+      withRunScope(`${base(projectId, workspaceId)}/preview`, runId),
+      undefined,
+      { signal },
     );
     return response.data;
   },

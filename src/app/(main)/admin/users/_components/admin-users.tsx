@@ -7,6 +7,7 @@ import { Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { APP_CONFIG } from "@/config/app-config";
 import { useUpdatePlatformRoleMutation, useUpdateUserStatusMutation, useUsersQuery } from "@/hooks/use-admin-query";
 import { PlatformRole, UserStatus } from "@/types/enums";
 
@@ -84,7 +85,7 @@ export function AdminUsers() {
     role: user.platform_role ? PLATFORM_ROLE_LABELS[user.platform_role] : NO_PLATFORM_ROLE_LABEL,
     status: user.status === UserStatus.Active ? "Active" : "Suspended",
     team: "Platform",
-    workspace: ["OpenAI Scientist"],
+    workspace: [APP_CONFIG.name],
   }));
 
   const toggleStatus = (user: UserRow) => {
@@ -115,7 +116,7 @@ export function AdminUsers() {
     <div className="flex flex-col gap-4">
       <AdminPageHeader
         title="Users"
-        description="Manage the system accounts used by the OpenAI Scientist platform."
+        description={`Manage the system accounts used by the ${APP_CONFIG.name} platform.`}
         actions={
           <Button disabled={!enabled} onClick={() => setCreateOpen(true)}>
             <Plus data-icon="inline-start" />

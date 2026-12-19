@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { cn } from "cn";
 import { ArrowLeftRight, CheckCircle2, ChevronDown, GitCompareArrows, RefreshCw, UserCheck } from "lucide-react";
@@ -11,13 +11,11 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
-import { useDswJob } from "@/hooks/use-dsw-job";
-import { type CleanVersionItem, type CompareVersionsResult, dswVerifyCompare } from "@/lib/api/services/dsw";
+import { useApiQuery } from "@/hooks/use-api";
+import { useWorkspaceRunId } from "@/hooks/use-data-run-scope";
+import { dswVersionsKey } from "@/hooks/use-dsw-workflow";
+import { type CleanVersionItem, dswVerifyCompare } from "@/lib/api/services/dsw";
 
-import type { StudioInlineError } from "../../data-studio-errors";
-import { StudioErrorAlert } from "../../studio-error-alert";
-import { describeTreatError } from "../phase-5-treat/treat-errors";
 import { versionLabel } from "../phase-5-treat/treat-model";
 import { type CompareView, viewCompare } from "./verify-model";
 
@@ -328,92 +326,38 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
 export function ComparePanel({
   projectId,
   workspaceId,
-  datasetId,
   versions,
-  canWrite,
   embedded = false,
 }: {
   projectId: string;
   workspaceId: string;
-  datasetId?: string | null;
   versions: CleanVersionItem[];
-  canWrite: boolean;
   /** When true (e.g. inside right sidebar or Dialog), omits the outer card chrome & duplicate header. */
   embedded?: boolean;
 }) {
-  const getDataRunId = useDataRunScope();
-  const {
-    start: startJob,
-    cancel: cancelJob,
-    isRunning,
-  } = useDswJob<CompareVersionsResult>(projectId, workspaceId, { label: "Compare" });
-  const [a, setA] = useState<string>("");
-  const [b, setB] = useState<string>("");
-  const [view, setView] = useState<{ view: CompareView; aName: string; bName: string } | null>(null);
-  const [error, setError] = useState<StudioInlineError | null>(null);
-  const cacheRef = useRef<Map<string, { view: CompareView; aName: string; bName: string }>>(new Map());
-  const requestIdRef = useRef(0);
-
+  const runId = useWorkspaceRunId(projectId, workspaceId);
+  const [a, setA] = useState("");
+  const [b, setB] = useState("");
   const sorted = useMemo(() => [...versions].sort((x, y) => x.number - y.number), [versions]);
-  const sortedRef = useRef(sorted);
-  sortedRef.current = sorted;
-  const selectedA = a || (sorted.length >= 2 ? (sorted[0]?.id ?? "") : "");
-  const selectedB = b || (sorted.length >= 2 ? (sorted[sorted.length - 1]?.id ?? "") : "");
-
-  const labelOf = useCallback((id: string) => {
-    const found = sortedRef.current.find((v) => v.id === id);
-    return found ? versionLabel(found) : id;
-  }, []);
-
-  const runCompare = useCallback(
-    async (verA: string, verB: string, force = false) => {
-      if (!canWrite || !verA || !verB || verA === verB) return;
-      const pairKey = `${verA}::${verB}`;
-      if (!force) {
-        const cached = cacheRef.current.get(pairKey);
-        if (cached) {
-          setView(cached);
-          setError(null);
-          return;
-        }
-      }
-      const reqId = requestIdRef.current + 1;
-      requestIdRef.current = reqId;
-      setError(null);
-      try {
-        const result = await startJob(() =>
-          dswVerifyCompare.compareVersions(
-            projectId,
-            workspaceId,
-            { a: verA, b: verB },
-            getDataRunId(projectId, workspaceId),
-          ),
-        );
-        const computed = { view: viewCompare(result), aName: labelOf(verA), bName: labelOf(verB) };
-        cacheRef.current.set(pairKey, computed);
-        if (requestIdRef.current === reqId) {
-          setView(computed);
-        }
-      } catch (e) {
-        if (isDataRunMismatch(e)) return;
-        if (requestIdRef.current !== reqId) return;
-        if (e instanceof DOMException && e.name === "AbortError") return;
-        setError(describeTreatError(e, { area: "compare", projectId, datasetId }));
-      }
+  const baseline = sorted.find((v) => v.id === a) ?? sorted[0];
+  const compared = sorted.find((v) => v.id === b && v !== baseline) ?? sorted.findLast((v) => v !== baseline);
+  const selectedA = baseline?.id ?? "";
+  const selectedB = compared?.id ?? "";
+  const comparison = useApiQuery(
+    [...dswVersionsKey(projectId, workspaceId), runId ?? "default", "compare", selectedA, selectedB],
+    async (signal) => {
+      const pair = { a: selectedA, b: selectedB };
+      const result = await dswVerifyCompare.readVersionComparison(projectId, workspaceId, pair, signal, runId);
+      return viewCompare(result.data);
     },
-    [canWrite, datasetId, labelOf, projectId, startJob, workspaceId, getDataRunId],
+    {
+      enabled: Boolean(selectedA && selectedB && selectedA !== selectedB),
+      refetchOnWindowFocus: false,
+      staleTime: 60_000,
+    },
   );
-
-  // Auto-run comparison immediately when opened or when the chosen version pair changes
-  useEffect(() => {
-    if (!canWrite || !selectedA || !selectedB || selectedA === selectedB) return;
-    void runCompare(selectedA, selectedB, false);
-    return () => {
-      requestIdRef.current += 1;
-      cancelJob();
-    };
-  }, [canWrite, cancelJob, runCompare, selectedA, selectedB]);
-
+  const isRunning = comparison.isFetching;
+  const view = comparison.data;
   const handleSwap = () => {
     if (!selectedA || !selectedB || isRunning) return;
     setA(selectedB);
@@ -460,25 +404,19 @@ export function ComparePanel({
             <ArrowLeftRight className="size-3.5" aria-hidden="true" />
           </Button>
           {picker(selectedB, setB, "Compared version", selectedA)}
-          {canWrite && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={isRunning || !selectedA || !selectedB || selectedA === selectedB}
-              onClick={() => void runCompare(selectedA, selectedB, true)}
-              aria-label="Re-run comparison"
-              title="Re-run comparison"
-              className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-            >
-              {isRunning ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" aria-hidden="true" />}
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            disabled={isRunning || !selectedA || !selectedB || selectedA === selectedB}
+            onClick={() => void comparison.refetch()}
+            aria-label="Re-run comparison"
+            title="Re-run comparison"
+            className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            {isRunning ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" aria-hidden="true" />}
+          </Button>
         </div>
-        {!canWrite && (
-          <p className="text-muted-foreground text-xs">Only a project contributor can run a version comparison.</p>
-        )}
-        {error && <StudioErrorAlert error={error} />}
         {isRunning && !view && (
           <div className="flex flex-col gap-2.5" role="status" aria-label="Comparing versions">
             <div className="grid grid-cols-3 gap-2">
@@ -489,7 +427,9 @@ export function ComparePanel({
             <Skeleton className="h-28 w-full rounded-xl" />
           </div>
         )}
-        {view && <CompareResult {...view} />}
+        {view && baseline && compared && (
+          <CompareResult view={view} aName={versionLabel(baseline)} bName={versionLabel(compared)} />
+        )}
       </>
     );
 
@@ -529,15 +469,11 @@ export function ComparePanel({
 export function VerifyGateCompareCard({
   projectId,
   workspaceId,
-  datasetId,
   versions,
-  canWrite,
 }: {
   projectId: string;
   workspaceId: string;
-  datasetId?: string | null;
   versions: CleanVersionItem[];
-  canWrite: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const sorted = useMemo(() => [...versions].sort((x, y) => x.number - y.number), [versions]);
@@ -582,16 +518,7 @@ export function VerifyGateCompareCard({
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent className="border-border/70 border-t px-3.5 py-3">
-        {open && (
-          <ComparePanel
-            projectId={projectId}
-            workspaceId={workspaceId}
-            datasetId={datasetId}
-            versions={versions}
-            canWrite={canWrite}
-            embedded
-          />
-        )}
+        {open && <ComparePanel projectId={projectId} workspaceId={workspaceId} versions={versions} embedded />}
       </CollapsibleContent>
     </Collapsible>
   );

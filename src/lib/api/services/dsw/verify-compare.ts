@@ -71,6 +71,21 @@ export const dswVerifyCompare = {
     return response.data;
   },
 
+  readVersionComparison: async (
+    projectId: string,
+    workspaceId: string,
+    pair: CompareVersionsRequest,
+    signal: AbortSignal,
+    runId?: string | null,
+  ): Promise<ApiResult<CompareVersionsResult>> => {
+    const response = await apiService.get<ApiResult<CompareVersionsResult>>(
+      withRunScope(`${base(projectId, workspaceId)}/compare`, runId),
+      { a: pair.a, b: pair.b },
+      { signal, timeout: 120_000 },
+    );
+    return response.data;
+  },
+
   compareVersions: async (
     projectId: string,
     workspaceId: string,

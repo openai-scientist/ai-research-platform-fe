@@ -23,13 +23,18 @@ export interface KpiBandItem {
 export function SceneKpiBand({ items, className }: { items: readonly KpiBandItem[]; className?: string }) {
   return (
     <div className={cn("grid grid-cols-2 gap-2.5 @2xl:grid-cols-4", className)}>
-      {items.map((item) => (
+      {items.map((item, index) => (
         <div
           key={item.label}
+          data-dsw-reveal={"metric-" + index}
+          data-dsw-value={String(item.value)}
           className="flex min-w-0 flex-col gap-0.5 rounded-xl border border-border/80 bg-muted/25 px-3.5 py-3"
         >
           <span className="truncate font-mono font-semibold text-foreground text-lg leading-tight tabular-nums">
-            {item.value}
+            <span className="sr-only">{item.value}</span>
+            <span key={String(item.value)} data-dsw-number="" aria-hidden="true">
+              {item.value}
+            </span>
           </span>
           <span className="truncate text-muted-foreground text-xs">{item.label}</span>
           {item.hint && <span className="truncate text-[11px] text-muted-foreground/80">{item.hint}</span>}
@@ -62,6 +67,7 @@ export function SceneSectionBox({
   return (
     <section
       aria-label={ariaLabel}
+      data-dsw-reveal={ariaLabel}
       className={cn("relative overflow-hidden rounded-xl border border-border/80 bg-card", className)}
     >
       {(title || action) && (
@@ -144,6 +150,7 @@ export function SceneBarRow({
         {signed ? (
           <>
             <span
+              data-dsw-bar={value < 0 ? "right" : "left"}
               className={cn("absolute top-0 h-full rounded-full", barTone)}
               style={{
                 left: `${50 + (value < 0 ? -clamped * 50 : 0)}%`,
@@ -153,7 +160,11 @@ export function SceneBarRow({
             <span aria-hidden className="absolute top-0 bottom-0 left-1/2 w-px bg-border" />
           </>
         ) : (
-          <span className={cn("block h-full rounded-full", barTone)} style={{ width: `${clamped * 100}%` }} />
+          <span
+            data-dsw-bar="left"
+            className={cn("block h-full rounded-full", barTone)}
+            style={{ width: `${clamped * 100}%` }}
+          />
         )}
       </div>
       <span className="text-right font-mono font-medium text-[11px] text-foreground tabular-nums">

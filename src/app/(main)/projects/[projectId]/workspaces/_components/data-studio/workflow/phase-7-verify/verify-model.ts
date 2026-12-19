@@ -251,7 +251,7 @@ function describeStep(value: unknown): string {
   return "step";
 }
 
-/** Reads the four answers of `POST /compare`: what differs, impact, why, who approved. */
+/** Reads the four comparison answers: what differs, impact, why, who approved. */
 export function viewCompare(result: CompareVersionsResult): CompareView {
   const why = (result.why ?? []).map((entry) => {
     const findings = list(entry.findings).flatMap((f) => {

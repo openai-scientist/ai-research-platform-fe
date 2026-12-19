@@ -2,11 +2,13 @@ import { redirect } from "next/navigation";
 
 import type { Metadata } from "next";
 
+import { APP_CONFIG } from "@/config/app-config";
+
 import { AdminPageHeader } from "../_components/admin-primitives";
 import { ProviderSettingsTabs } from "./_components/provider-settings-tabs";
 
 export const metadata: Metadata = {
-  title: "Models & Providers · OpenAI Scientist",
+  title: `Models & Providers · ${APP_CONFIG.name}`,
   description: "Monitor providers and manage research models, integration keys, and token limits.",
 };
 

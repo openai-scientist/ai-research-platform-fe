@@ -103,9 +103,11 @@ export function SheetInspectorDialog({
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<StudioInlineError | null>(null);
 
+  const critiqueRun = getDataRunId(projectId, workspaceId);
   const critiqueQuery = useApiQuery(
-    dswCritiqueKey(projectId, workspaceId),
-    async (signal) => (await dswFindingsCoverageCardsCritique.getCritique(projectId, workspaceId, signal)).data,
+    [...dswCritiqueKey(projectId, workspaceId), critiqueRun ?? "default"],
+    async (signal) =>
+      (await dswFindingsCoverageCardsCritique.getCritique(projectId, workspaceId, signal, critiqueRun)).data,
     {
       enabled: checked && inspector?.kind === "verify_details",
       silentErrorCodes: ["DATA_REFUSED", "NOT_SEALED", "DATASET_FILE_MISSING", "NOT_FOUND"],
@@ -410,25 +412,12 @@ export function SheetInspectorDialog({
               canWrite={canWrite}
               onErrorAction={() => void critiqueQuery.refetch()}
             />
-            <ComparePanel
-              projectId={projectId}
-              workspaceId={workspaceId}
-              datasetId={datasetId}
-              versions={[...versions]}
-              canWrite={canWrite}
-            />
+            <ComparePanel projectId={projectId} workspaceId={workspaceId} versions={[...versions]} />
           </div>
         )}
 
         {inspector.kind === "compare_versions" && (
-          <ComparePanel
-            embedded
-            projectId={projectId}
-            workspaceId={workspaceId}
-            datasetId={datasetId}
-            versions={[...versions]}
-            canWrite={canWrite}
-          />
+          <ComparePanel embedded projectId={projectId} workspaceId={workspaceId} versions={[...versions]} />
         )}
 
         {inspector.kind === "handoff_publish" && (

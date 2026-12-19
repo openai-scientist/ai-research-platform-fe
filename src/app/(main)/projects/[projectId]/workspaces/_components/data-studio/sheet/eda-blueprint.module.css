@@ -1,0 +1,14 @@
+@media (prefers-reduced-motion: no-preference) {
+  .computing rect {
+    animation: pulse 1200ms ease-in-out infinite;
+  }
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  38%, 62% {
+    opacity: 0.22;
+  }
+}

@@ -34,13 +34,14 @@ import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
 import { affectTheme } from "../data-studio/affect-theme";
 import { reviews } from "../data-studio/run-adapter";
 import { RunBar } from "../data-studio/run-bar";
-import { FollowAgentBanner, LiveWorkstreamBanner } from "../data-studio/sheet/live-agent-choreography";
+import { FollowAgentBanner, LiveWorkstreamBanner, PausedRunBanner } from "../data-studio/sheet/live-agent-choreography";
 import { StudioComposer, useNowComposerMode } from "../data-studio/studio-composer";
-import type { TimelineItem } from "../data-studio/timeline-reducer";
+import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeline-reducer";
 import { useOpenDecisions, WorkspaceTimeline } from "../data-studio/workspace-timeline";
 import { StudioLayout } from "../studio-layout";
 import { type StudioStep, StudioStepPage, StudioSteps } from "../studio-steps";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
+import { adaptHswGate } from "./hsw-gate-adapter";
 import { deriveHswLiveChoreography } from "./hsw-live-choreography";
 import { deriveHswLiveFeed } from "./hsw-live-effects";
 import {
@@ -57,6 +58,7 @@ import { CritiqueScene, HandoffScene } from "./scenes/critique-handoff-scene";
 import { HypothesisScene } from "./scenes/hypothesis-scene";
 import { LiteratureScene, SynthesisScene } from "./scenes/literature-synthesis-scene";
 import { HswDataCardDialog, HswHeaderStrip } from "./scenes/scene-shared";
+import { QUESTION_START_PROMPT } from "./start-question-agent";
 
 type HswWorkspaceView = "run" | "runs" | "handoffs" | "settings";
 
@@ -178,6 +180,7 @@ export function QuestionStudio({
 
   // Reuse the exact same SSE workspace agent + timeline + tutor engine as DSW
   const agent = useWorkspaceAgent({
+    inheritWorkspaceMode: true,
     projectId: project.id,
     workspaceId: workspace.id,
     enabled: true,
@@ -200,6 +203,17 @@ export function QuestionStudio({
   const status = agent.timeline.turnStatus;
   const lastSeq = agent.timeline.lastSeq;
   const turnRunning = status === "working" || status === "starting";
+  const turnFailed = status === "failed";
+  const latestTurnNote = agent.timeline.items.findLast(
+    (item) => item.kind === "decision_note" && item.actor !== "critic" && item.title.startsWith("Turn "),
+  );
+  useEffect(() => {
+    if (!turnFailed || agent.isReplaying || latestTurnNote?.kind !== "decision_note") return;
+    toast.error(latestTurnNote.detail || "The agent could not finish this turn.", {
+      id: `hsw-turn-failed-${workspace.id}-${latestTurnNote.id}`,
+      position: "bottom-right",
+    });
+  }, [agent.isReplaying, latestTurnNote, turnFailed, workspace.id]);
   const previous = useRef({ workspace: workspace.id, completedCount, lastSeq, status, replaying: agent.isReplaying });
   useEffect(() => {
     const before = previous.current;
@@ -317,7 +331,24 @@ export function QuestionStudio({
           ? "in_progress"
           : (phaseMap.get(key)?.state ?? "unknown"),
   }));
-  const runDisplayStatus = turnRunning ? "running" : hasWaiting ? "waiting" : doneCount >= 7 ? "completed" : "paused";
+  const runDisplayStatus = turnRunning
+    ? "running"
+    : hasWaiting
+      ? "waiting"
+      : doneCount >= 7 && !turnFailed
+        ? "completed"
+        : "paused";
+
+  const showPausedBanner = !turnRunning && !hasWaiting && doneCount < 7 && agent.timeline.hasAgentActivity;
+  const pauseExplanation = useMemo(
+    () =>
+      showPausedBanner
+        ? derivePauseExplanation(agent.timeline, {
+            blockers: studioSummaryQuery.data?.review?.critique?.blockers ?? [],
+          })
+        : null,
+    [agent.timeline, showPausedBanner, studioSummaryQuery.data?.review?.critique?.blockers],
+  );
 
   const activeLiveStep =
     agent.timeline.liveSteps?.findLast((step) => step.status === "running") ?? agent.timeline.liveSteps?.at(-1) ?? null;
@@ -416,7 +447,7 @@ export function QuestionStudio({
         mode={mode}
         setMode={setComposerMode}
         allowBranch={false}
-        running={isAsk ? tutorRunning : turnRunning}
+        running={isAsk ? tutorRunning : turnRunning || agent.submittingCallId !== null}
         canQueueWhileRunning={!isAsk && turnRunning}
         canAnswer={!isAsk && Boolean(openAsk)}
         hasOpenDecision={!isAsk && hasWaiting}
@@ -584,7 +615,9 @@ export function QuestionStudio({
         aside={
           view === "run" ? (
             <WorkspaceTimeline
+              questionWorkflow
               agentLabel="Hypothesis agent"
+              expandedGates
               actionHost={isViewingWorkingPhase ? actionHost : null}
               doneCount={doneCount}
               stepCount={steps.length}
@@ -594,12 +627,13 @@ export function QuestionStudio({
               projectId={project.id}
               userId={userId}
               studioPhase="ready"
-              items={agent.timeline.items}
+              items={agent.timeline.items.map(adaptHswGate)}
               tutor={tutorTimeline}
               streaming={agent.timeline.streaming}
               liveSteps={agent.timeline.liveSteps}
               turnStartedAtMs={agent.timeline.turnStartedAtMs}
               turnStatus={agent.timeline.turnStatus}
+              pauseExplanation={pauseExplanation}
               activeActor={agent.timeline.activeActor}
               streamStatus={agent.streamStatus}
               selection={null}
@@ -612,11 +646,7 @@ export function QuestionStudio({
               hasAgentActivity={agent.timeline.hasAgentActivity}
               openRequest={openDecision}
               activeDecision={null}
-              onStartAgent={() =>
-                void agent.sendText(
-                  "Work through the question stage: read the linked data card and context, frame the problem, and guide me through the research questions.",
-                )
-              }
+              onStartAgent={() => void agent.startAgent(QUESTION_START_PROMPT)}
               onAnswerAsk={(callId, payload) => void agent.answerAsk(callId, payload)}
               onDecideApproval={(input) => void agent.decideApproval(input)}
               composer={openApproval && !openAsk ? null : renderComposer(nowMode)}
@@ -773,38 +803,25 @@ export function QuestionStudio({
                   </button>
                 </div>
               )}
-              {!turnRunning && !hasWaiting && doneCount < 7 && isRunWritable && agent.timeline.hasAgentActivity && (
-                <div
-                  role="status"
-                  className="sticky top-2.5 z-30 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-border bg-card/92 px-3.5 py-2 text-xs shadow-sm backdrop-blur-md"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="size-2 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden />
-                    <span className="truncate text-foreground">
-                      <strong className="font-medium">Paused</strong> on{" "}
-                      <strong className="font-medium">{workingPhaseLabel}</strong>
-                      <span className="hidden text-muted-foreground sm:inline">
-                        {" "}
-                        · The agent finished its last update and is ready to continue.
-                      </span>
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    size="xs"
-                    disabled={Boolean(agent.busyAction)}
-                    onClick={() => {
-                      handleFollowAgent();
-                      void agent.sendText(
-                        `Continue working on ${workingPhaseMeta.label} (${serverCurrentPhase}) and advance through the remaining phases until the next decision or handoff.`,
-                      );
-                    }}
-                    className="h-7 shrink-0 rounded-full px-3 text-xs"
-                  >
-                    <span>Continue {workingPhaseMeta.label}</span>
-                    <ArrowRight data-icon="inline-end" className="size-3" aria-hidden />
-                  </Button>
-                </div>
+              {pauseExplanation && (
+                <PausedRunBanner
+                  explanation={pauseExplanation}
+                  workingPhaseLabel={workingPhaseLabel}
+                  actionLabel={
+                    isRunWritable ? `${turnFailed ? "Retry" : "Continue"} ${workingPhaseMeta.label}` : undefined
+                  }
+                  disabled={Boolean(agent.busyAction)}
+                  onContinue={
+                    isRunWritable
+                      ? () => {
+                          handleFollowAgent();
+                          void agent.sendText(
+                            `Continue working on ${workingPhaseMeta.label} (${serverCurrentPhase}) and advance through the remaining phases until the next decision or handoff.`,
+                          );
+                        }
+                      : undefined
+                  }
+                />
               )}
               {activeQueries.some((query) => query.isPending) ? (
                 <p role="status" className="p-6 text-sm text-muted-foreground">
@@ -833,6 +850,7 @@ export function QuestionStudio({
                     <ContextScene
                       projectId={project.id}
                       workspaceId={workspace.id}
+                      storyScope={currentRun.id}
                       canWrite={isRunWritable}
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
@@ -853,6 +871,7 @@ export function QuestionStudio({
                     <QuestionScene
                       projectId={project.id}
                       workspaceId={workspace.id}
+                      storyScope={currentRun.id}
                       canWrite={isRunWritable}
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
@@ -864,6 +883,7 @@ export function QuestionStudio({
 
                   {activePhase === "literature" && (
                     <LiteratureScene
+                      storyScope={currentRun.id}
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
                       liveFeed={liveFeed}
@@ -882,6 +902,7 @@ export function QuestionStudio({
 
                   {activePhase === "synthesis" && (
                     <SynthesisScene
+                      storyScope={currentRun.id}
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
                       liveFeed={liveFeed}
@@ -894,6 +915,7 @@ export function QuestionStudio({
                     <HypothesisScene
                       projectId={project.id}
                       workspaceId={workspace.id}
+                      storyScope={currentRun.id}
                       canWrite={isRunWritable}
                       summary={studioSummaryQuery.data}
                       progress={progressQuery.data}
@@ -909,6 +931,7 @@ export function QuestionStudio({
                     <CritiqueScene
                       projectId={project.id}
                       workspaceId={workspace.id}
+                      storyScope={currentRun.id}
                       canWrite={isRunWritable}
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
@@ -919,6 +942,7 @@ export function QuestionStudio({
 
                   {activePhase === "handoff" && (
                     <HandoffScene
+                      storyScope={currentRun.id}
                       summary={studioSummaryQuery.data}
                       liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
                       liveFeed={liveFeed}

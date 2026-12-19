@@ -45,6 +45,8 @@ const SILENT_CODES = [
   "QUESTION_REFUSED",
   "REVIEW_REQUIRED",
   "NOT_A_QUESTION_WORKSPACE",
+  "RUN_ID_REQUIRED",
+  "RUN_MISMATCH",
 ] as const;
 
 function useHswRunId(projectId: string, workspaceId: string, explicitRunId?: string | null): string | null {
@@ -52,78 +54,83 @@ function useHswRunId(projectId: string, workspaceId: string, explicitRunId?: str
   return explicitRunId ?? scoped;
 }
 
-export function useHswPhases(projectId: string, workspaceId: string, explicitRunId?: string | null) {
+export function useHswPhases(projectId: string, workspaceId: string, explicitRunId?: string | null, enabled = true) {
   const runId = useHswRunId(projectId, workspaceId, explicitRunId);
   return useApiQuery(
     [...hswRootKey(projectId, workspaceId), "phases", runId ?? "default"],
     async (signal) => (await hswApi.getPhases(projectId, workspaceId, signal, runId)).data,
     {
-      enabled: Boolean(projectId && workspaceId),
+      enabled: enabled && Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_CODES,
       refetchOnWindowFocus: false,
     },
   );
 }
 
-export function useHswProgress(projectId: string, workspaceId: string, explicitRunId?: string | null) {
+export function useHswProgress(projectId: string, workspaceId: string, explicitRunId?: string | null, enabled = true) {
   const runId = useHswRunId(projectId, workspaceId, explicitRunId);
   return useApiQuery(
     [...hswRootKey(projectId, workspaceId), "progress", runId ?? "default"],
     async (signal) => (await hswApi.getProgress(projectId, workspaceId, signal, runId)).data,
     {
-      enabled: Boolean(projectId && workspaceId),
+      enabled: enabled && Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_CODES,
       refetchOnWindowFocus: false,
     },
   );
 }
 
-export function useHswCanvas(projectId: string, workspaceId: string, explicitRunId?: string | null) {
+export function useHswCanvas(projectId: string, workspaceId: string, explicitRunId?: string | null, enabled = true) {
   const runId = useHswRunId(projectId, workspaceId, explicitRunId);
   return useApiQuery(
     [...hswRootKey(projectId, workspaceId), "canvas", runId ?? "default"],
     async (signal) => (await hswApi.getCanvas(projectId, workspaceId, signal, runId)).data,
     {
-      enabled: Boolean(projectId && workspaceId),
+      enabled: enabled && Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_CODES,
       refetchOnWindowFocus: false,
     },
   );
 }
 
-export function useHswLiterature(projectId: string, workspaceId: string, explicitRunId?: string | null) {
+export function useHswLiterature(
+  projectId: string,
+  workspaceId: string,
+  explicitRunId?: string | null,
+  enabled = true,
+) {
   const runId = useHswRunId(projectId, workspaceId, explicitRunId);
   return useApiQuery(
     [...hswRootKey(projectId, workspaceId), "literature", runId ?? "default"],
     async (signal) => (await hswApi.getLiterature(projectId, workspaceId, signal, runId)).data,
     {
-      enabled: Boolean(projectId && workspaceId),
+      enabled: enabled && Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_CODES,
       refetchOnWindowFocus: false,
     },
   );
 }
 
-export function useHswEvidence(projectId: string, workspaceId: string, explicitRunId?: string | null) {
+export function useHswEvidence(projectId: string, workspaceId: string, explicitRunId?: string | null, enabled = true) {
   const runId = useHswRunId(projectId, workspaceId, explicitRunId);
   return useApiQuery(
     [...hswRootKey(projectId, workspaceId), "evidence", runId ?? "default"],
     async (signal) => (await hswApi.getEvidence(projectId, workspaceId, signal, runId)).data,
     {
-      enabled: Boolean(projectId && workspaceId),
+      enabled: enabled && Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_CODES,
       refetchOnWindowFocus: false,
     },
   );
 }
 
-export function useHswHandoff(projectId: string, workspaceId: string, explicitRunId?: string | null) {
+export function useHswHandoff(projectId: string, workspaceId: string, explicitRunId?: string | null, enabled = true) {
   const runId = useHswRunId(projectId, workspaceId, explicitRunId);
   return useApiQuery(
     [...hswRootKey(projectId, workspaceId), "handoff", runId ?? "default"],
     async (signal) => (await hswApi.getHandoff(projectId, workspaceId, signal, runId)).data,
     {
-      enabled: Boolean(projectId && workspaceId),
+      enabled: enabled && Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_CODES,
       refetchOnWindowFocus: false,
     },

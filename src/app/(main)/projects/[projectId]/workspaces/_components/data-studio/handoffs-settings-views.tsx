@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   ArrowRight,
@@ -47,12 +47,14 @@ import {
 } from "@/hooks/use-dsw-workflow";
 import { useWorkspaceConfigQuery } from "@/hooks/use-workspace-configuration";
 import { dswHandoff, dswStepsParamsVersions, type ParamsIntegrityBound } from "@/lib/api/services/dsw";
+import { workspaceLinksApi } from "@/lib/api/services/hsw";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
 import { SettingsGroup, SettingsHeading, SettingsRow, useUnsavedWarning } from "../../../_components/settings-panel";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
+import { HandoffApiApproval } from "./handoff-api-approval";
 import { currentHandoffForVersion, deriveReadinessView } from "./readiness-model";
 import { setupFor } from "./run-adapter";
 import { deriveHoldoutSplit, outputOf } from "./run-history-view";
@@ -76,6 +78,8 @@ const HANDOFF_SILENT_CODES = [
   "NOT_FOUND",
   "FORBIDDEN",
   "WORKSPACE_NOT_OPENED",
+  "RUN_ID_REQUIRED",
+  "RUN_MISMATCH",
 ] as const;
 
 interface DswHandoffEntry {
@@ -189,11 +193,21 @@ export function HandoffsView({
 }) {
   const base = workspacesUrl(projectId);
   const approvals = useHandoffApprovals(projectId);
+  const links = useQuery({
+    queryKey: ["project-links", projectId],
+    queryFn: ({ signal }) => workspaceLinksApi.listLinks(projectId, signal),
+  });
+  const handoffState = (id: string) =>
+    links.data?.data?.some((link) => link.source?.run_id === id && link.status === "accepted")
+      ? "approved"
+      : approvals[id]?.state === "rejected"
+        ? "rejected"
+        : "pending";
   const entries = useMemo(
     () => buildDswHandoffEntries(projectId, summary, stageRunsList),
     [projectId, summary, stageRunsList],
   );
-  const pendingCount = entries.filter((entry) => (approvals[entry.id]?.state ?? "pending") === "pending").length;
+  const pendingCount = entries.filter((entry) => handoffState(entry.id) === "pending").length;
   const activeRun = summary.runs.find((run) => run.state === "waiting" || run.state === "active");
   const datasetName = dataset?.info?.datasetName ?? null;
 
@@ -311,7 +325,7 @@ export function HandoffsView({
             </TableHeader>
             <TableBody>
               {entries.map((entry) => {
-                const state = approvals[entry.id]?.state ?? "pending";
+                const state = handoffState(entry.id);
                 const isSelected = selectedId === entry.id;
                 const isPending = state === "pending";
                 const badgeClass =
@@ -489,6 +503,16 @@ export function HandoffDetailDialog({
   canWrite: boolean;
 }) {
   const approvals = useHandoffApprovals(projectId);
+  const links = useQuery({
+    queryKey: ["project-links", projectId],
+    queryFn: ({ signal }) => workspaceLinksApi.listLinks(projectId, signal),
+  });
+  const handoffState = (id: string) =>
+    links.data?.data?.some((link) => link.source?.run_id === id && link.status === "accepted")
+      ? "approved"
+      : approvals[id]?.state === "rejected"
+        ? "rejected"
+        : "pending";
   const entries = useMemo(
     () => buildDswHandoffEntries(projectId, summary, stageRunsList),
     [projectId, summary, stageRunsList],
@@ -646,7 +670,7 @@ export function HandoffDetailDialog({
     return null;
   }
 
-  const state = approvals[selectedEntry.id]?.state ?? "pending";
+  const state = handoffState(selectedEntry.id);
   const StateIcon = state === "approved" ? CheckCircle2 : state === "rejected" ? XCircle : Clock;
   const approvalBadgeClass =
     state === "approved"
@@ -1059,29 +1083,51 @@ export function HandoffDetailDialog({
                 Candidate questions ({candidateQuestions.length})
               </span>
               <ul className="flex flex-col gap-1.5 text-xs">
-                {candidateQuestions.slice(0, 4).map((q, idx) => (
-                  <li key={`${q.question}:${idx}`} className="rounded-lg bg-muted/35 px-2.5 py-2 text-foreground/90">
-                    {q.question}
-                  </li>
-                ))}
+                {candidateQuestions.slice(0, 4).map((q, idx) => {
+                  const raw = q as unknown as { question?: string; text?: string; claim?: string; label?: string };
+                  const text = raw.text?.trim() || raw.question?.trim() || raw.claim?.trim() || raw.label?.trim();
+                  if (!text) return null;
+                  return (
+                    <li
+                      key={`${text.slice(0, 32)}:${idx}`}
+                      className="rounded-lg bg-muted/35 px-2.5 py-2 text-foreground/90 leading-relaxed"
+                    >
+                      {text}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
         </div>
 
         {/* 3. Sticky Footer with Step 9 link & Approval Actions */}
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t bg-muted/40 px-6 py-3.5">
-          <Button asChild size="sm" variant="ghost" className="gap-1.5 text-muted-foreground hover:text-foreground">
+        <footer className="flex shrink-0 flex-col gap-3 border-t bg-muted/40 px-6 py-3.5">
+          <Button
+            asChild
+            size="sm"
+            variant="ghost"
+            className="self-start gap-1.5 text-muted-foreground hover:text-foreground"
+          >
             <Link href={packageHref} onClick={() => onOpenChange(false)}>
               <span>Open full Step 9 datasheet</span>
               <ExternalLink data-icon="inline-end" className="size-3.5" />
             </Link>
           </Button>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
+            <Button type="button" size="sm" variant="outline" className="mr-auto" onClick={() => onOpenChange(false)}>
               Close
             </Button>
+            {canWrite && selectedEntry.runId && state !== "approved" && (
+              <HandoffApiApproval
+                key={selectedEntry.id}
+                projectId={projectId}
+                workspaceId={selectedEntry.workspaceId}
+                runId={selectedEntry.runId}
+                onApproved={() => onOpenChange(false)}
+              />
+            )}
             {canWrite && state === "pending" && (
               <>
                 <Button
@@ -1099,21 +1145,6 @@ export function HandoffDetailDialog({
                 >
                   <XCircle data-icon="inline-start" className="size-3.5" />
                   Reject
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="gap-1.5"
-                  onClick={() => {
-                    decideHandoff(projectId, selectedEntry.id, "approved");
-                    toast.success("Handoff approved", {
-                      description: `${pubLabel} is cleared for Hypothesis & Design.`,
-                    });
-                    onOpenChange(false);
-                  }}
-                >
-                  <CheckCircle2 data-icon="inline-start" className="size-3.5" />
-                  Approve handoff
                 </Button>
               </>
             )}
@@ -1134,39 +1165,7 @@ export function HandoffDetailDialog({
                   <RotateCcw data-icon="inline-start" className="size-3.5" />
                   Restore
                 </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="gap-1.5"
-                  onClick={() => {
-                    decideHandoff(projectId, selectedEntry.id, "approved");
-                    toast.success("Handoff approved", {
-                      description: `${pubLabel} is cleared for Hypothesis & Design.`,
-                    });
-                    onOpenChange(false);
-                  }}
-                >
-                  <CheckCircle2 data-icon="inline-start" className="size-3.5" />
-                  Approve handoff
-                </Button>
               </>
-            )}
-            {canWrite && state === "approved" && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="gap-1.5"
-                onClick={() => {
-                  resetHandoffDecision(projectId, selectedEntry.id);
-                  toast.success("Handoff re-opened for review", {
-                    description: `${pubLabel} is back to waiting for approval.`,
-                  });
-                }}
-              >
-                <RotateCcw data-icon="inline-start" className="size-3.5" />
-                Re-open for review
-              </Button>
             )}
           </div>
         </footer>
@@ -1456,24 +1455,31 @@ export function SettingsView({
   projectId,
   summary,
   dataset,
+  stageRunsList,
   canWrite = false,
 }: {
   projectId: string;
   summary: WorkspaceSummary;
   dataset: ReturnType<typeof useWorkspaceDataset>;
+  stageRunsList?: readonly StageRun[];
   canWrite?: boolean;
 }) {
   const getDataRunId = useDataRunScope();
   const queryClient = useQueryClient();
   const note = useSetupNotes(projectId)[summary.home.id];
-  const setup = setupFor(summary.runs);
   const counts = useSealCounts(projectId, summary.home.id, summary.sealed ? summary.versionId : null);
   const split = deriveHoldoutSplit(summary.rows, counts, summary.runs);
   const targetOutcome = note?.outcome ?? summary.runs.find((r) => r.progress?.outcome)?.progress?.outcome ?? null;
   const datasetName = dataset.info?.datasetName ?? null;
-  const paramsWorkspaceId = summary.runs[0]?.run.id ?? summary.home.id;
+  const paramsWorkspaceId = summary.home.id;
+  const scopedRunId = getDataRunId(projectId, paramsWorkspaceId);
 
-  const paramsQuery = useDswParamsQuery(projectId, paramsWorkspaceId, summary.checked);
+  const paramsQuery = useDswParamsQuery(
+    projectId,
+    paramsWorkspaceId,
+    summary.checked && Boolean(scopedRunId),
+    scopedRunId,
+  );
   const configQuery = useWorkspaceConfigQuery(projectId, summary.home.id, true);
   const agentOverrides = (configQuery.data?.settings ?? []).filter(
     (s) => s.set_here && (s.key.startsWith("agent.") || s.key.startsWith("critic.")),
@@ -1597,7 +1603,9 @@ export function SettingsView({
     return list.some(([field, original]) => isFieldModified(field, original));
   };
 
-  const purposeText = (note?.purpose || setup.purpose || "").trim();
+  const latestRunPurpose =
+    stageRunsList?.find((r) => r.workspace_id === summary.home.id && r.purpose?.trim())?.purpose?.trim() ?? "";
+  const purposeText = (note?.purpose?.trim() || latestRunPurpose || "").trim();
   const isLongPurpose = purposeText.length > 180;
 
   const setDraft = (field: string, value: string | boolean) => {
@@ -1803,7 +1811,7 @@ export function SettingsView({
                 <span className="font-medium text-sm">{summary.name}</span>
               </div>
             </SettingsRow>
-            <SettingsRow label="Dataset" hint="Source table locked for every run in this workspace.">
+            <SettingsRow label="Dataset" hint="Most recent run input. Each run can select its own dataset version.">
               <div className="flex flex-wrap items-center gap-2 sm:pt-1">
                 <span className="font-medium text-sm">{datasetName ?? "—"}</span>
                 {summary.versionChip && (
@@ -1826,7 +1834,7 @@ export function SettingsView({
                     !purposeExpanded && isLongPurpose && "line-clamp-2",
                   )}
                 >
-                  {purposeText || "Not recorded"}
+                  {purposeText || "Configured per run"}
                 </p>
                 {isLongPurpose && (
                   <button

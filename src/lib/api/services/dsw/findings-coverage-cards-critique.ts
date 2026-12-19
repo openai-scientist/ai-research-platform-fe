@@ -266,9 +266,10 @@ export const dswFindingsCoverageCardsCritique = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<CritiqueResponse>> => {
     const response = await apiService.get<ApiResult<CritiqueResponse>>(
-      `${base(projectId, workspaceId)}/critique`,
+      withRunScope(`${base(projectId, workspaceId)}/critique`, runId),
       undefined,
       { signal },
     );

@@ -57,6 +57,7 @@ import type {
   AskQuestionItem,
   CanvasSelection,
   LiveThinkingStep,
+  PauseExplanation,
   StreamingBuffer,
   SystemJobItem,
   TimelineActor,
@@ -70,6 +71,7 @@ import {
   ToolCallGroup,
   toolActionLabel,
 } from "./tool-call-group";
+import { tutorReadableText } from "./tutor-readable-text";
 import type { WorkflowPhaseKey } from "./workflow/types";
 
 import "../../../explore/_components/explore.css";
@@ -406,6 +408,7 @@ function StudioRoster({
   action,
   workingBadge,
   decision,
+  agentStatus,
   idle,
 }: {
   entries: ActivityRows;
@@ -414,6 +417,7 @@ function StudioRoster({
   action: string;
   workingBadge?: string;
   decision: boolean;
+  agentStatus?: string;
   idle: string;
 }) {
   return (
@@ -428,6 +432,7 @@ function StudioRoster({
           const on = isAgentWorking || isYouTurn;
           if (!last && !on && role !== "agent" && role !== "you") return null;
           let line = last?.text ?? (role === "you" ? "No decision pending" : idle);
+          if (role === "agent" && agentStatus) line = agentStatus;
           if (isAgentWorking) line = action;
           if (isYouTurn) line = "Waiting for your review.";
           const isCriticWorking = isAgentWorking && role === "critic";
@@ -669,7 +674,10 @@ export function useOpenDecisions(items: readonly TimelineItem[]) {
 
 export function WorkspaceTimeline({
   agentLabel = "Data agent",
+  questionWorkflow = false,
+  expandedGates = false,
   currentStep,
+  criticRunning = false,
   onCurrentStep,
   doneCount,
   stepCount,
@@ -679,6 +687,7 @@ export function WorkspaceTimeline({
   items,
   streaming,
   turnStatus,
+  pauseExplanation = null,
   activeActor,
   streamStatus,
   selection,
@@ -717,7 +726,10 @@ export function WorkspaceTimeline({
   projectId: string;
   userId?: string;
   agentLabel?: string;
+  questionWorkflow?: boolean;
+  expandedGates?: boolean;
   currentStep?: string;
+  criticRunning?: boolean;
   onCurrentStep?: () => void;
   doneCount?: number;
   stepCount?: number;
@@ -725,6 +737,8 @@ export function WorkspaceTimeline({
   items: readonly TimelineItem[];
   streaming: StreamingBuffer | null;
   turnStatus: AgentTurnStatus;
+  /** Structured explanation shown in the Now tab when the run is paused. */
+  pauseExplanation?: PauseExplanation | null;
   activeActor: TimelineActor | null;
   streamStatus: WorkspaceStreamStatus;
   selection: CanvasSelection | null;
@@ -861,7 +875,9 @@ export function WorkspaceTimeline({
   const reviewOnClose = useRef(false);
   const reopenGate = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (hiddenGate && hiddenGate !== pendingId) setHiddenGate(null);
+    // A review decision temporarily disappears while the agent checks the evidence.
+    const awaitingRecheck = !pendingId && hiddenGate?.startsWith("verify-review-");
+    if (hiddenGate && hiddenGate !== pendingId && !awaitingRecheck) setHiddenGate(null);
     if (choice && choice.id !== pendingId) setChoice(null);
   }, [hiddenGate, choice, pendingId]);
   const reviewedRequest = useRef(0);
@@ -1033,9 +1049,14 @@ export function WorkspaceTimeline({
       const text = fromMainItems
         ? (userTextOverrides?.get(JSON.stringify([item.text, ordinal])) ?? original)
         : original;
-      return { id: item.id, entry, role, text };
+      return {
+        id: item.id,
+        entry,
+        role,
+        text: usingTutorChat && item.kind === "agent_message" ? tutorReadableText(text) : text,
+      };
     });
-  }, [groupedEntries, items, userTextOverrides]);
+  }, [groupedEntries, items, userTextOverrides, usingTutorChat]);
 
   const { runtime, composerBridge } = useRailRuntime(runtimeEntries, chatIsWorking);
   const now = useRailRuntime(EMPTY_MESSAGES, isWorking);
@@ -1105,7 +1126,7 @@ export function WorkspaceTimeline({
     (!usingTutorChat && (isWorking || allPhasesDone));
 
   const entries = useMemo(() => activityRows(items), [items]);
-  const canStart = !isWorking && studioPhase === "ready" && !allPhasesDone && !hasAgentActivity;
+  const canStart = !isWorking && !criticRunning && studioPhase === "ready" && !allPhasesDone && !hasAgentActivity;
   function idleSummary() {
     if (allPhasesDone) return completedCopy ?? "All data steps are complete.";
     if (studioPhase === "checking") return "Checking the dataset…";
@@ -1170,17 +1191,39 @@ export function WorkspaceTimeline({
   }
   let nextLabel = currentStep;
   if (hasOpenDockDecision) nextLabel = separateChat && !hasCanvasDecision ? "Review approval" : "Review decision";
+  else if (criticRunning && !isWorking) nextLabel = "Independent review in progress";
   else if (canStart && canWrite) nextLabel = readyCopy?.cta ?? "Start " + agentLabel.toLowerCase();
   const pendingCount = separateChat
-    ? Math.max(context.pending, Number(Boolean(activeDecision || openAsk)) + openApprovals.length)
+    ? Math.max(
+        context.pending,
+        Number(Boolean(activeDecision || openAsk)) +
+          openApprovals.filter((item) => item.callId !== activeDecision?.id).length,
+      )
     : context.pending;
+  const dockDecision = activeDecision?.options.some((option) => option.minimizeOnPick)
+    ? {
+        ...activeDecision,
+        options: activeDecision.options.map((option) => {
+          if (!option.minimizeOnPick) return option;
+          return {
+            ...option,
+            onPick: () => {
+              setHiddenGate(activeDecision.id);
+              option.onPick();
+            },
+          };
+        }),
+      }
+    : activeDecision;
   const decisionDock = (
     <ComposerDecisionDock
+      questionWorkflow={questionWorkflow}
       inCanvas={separateChat}
+      reviewStep={expandedGates && separateChat ? currentStep : undefined}
       selectedOptionId={choice && choice.id === pendingId ? choice.value : undefined}
       onSelectOption={pendingId ? (value) => setChoice({ id: pendingId, value }) : undefined}
       agentLabel={agentLabel}
-      activeDecision={activeDecision}
+      activeDecision={dockDecision}
       openAsk={openAsk}
       openApproval={openApproval}
       skepticNote={skepticNote}
@@ -1315,15 +1358,15 @@ export function WorkspaceTimeline({
                           {hasOpenDockDecision && (
                             <span className="size-1.5 shrink-0 rounded-full bg-amber-400" aria-hidden="true" />
                           )}
-                          {!hasOpenDockDecision && isWorking && (
+                          {!hasOpenDockDecision && (isWorking || criticRunning) && (
                             <span className="size-1.5 shrink-0 rounded-full bg-sky-400" aria-hidden="true" />
                           )}
                           <span className="truncate">
-                            {isWorking && !hasOpenDockDecision ? "Current step" : "Next for you"}
+                            {(isWorking || criticRunning) && !hasOpenDockDecision ? "Current step" : "Next for you"}
                             {nextLabel !== currentStep && currentStep && " · " + currentStep}
                           </span>
                         </span>
-                        <span className="truncate font-semibold text-sm tracking-tight">{nextLabel}</span>
+                        <span className="font-semibold text-sm tracking-tight">{nextLabel}</span>
                       </span>
                       <span
                         aria-hidden="true"
@@ -1332,6 +1375,44 @@ export function WorkspaceTimeline({
                         <ArrowRight className="size-3.5" />
                       </span>
                     </button>
+                  )}
+                  {pauseExplanation && !isWorking && !hasOpenDockDecision && !allPhasesDone && (
+                    <div
+                      role="status"
+                      className={cn(
+                        "flex flex-col gap-1.5 rounded-xl border px-3 py-2.5 text-xs",
+                        pauseExplanation.tone === "error"
+                          ? "border-rose-500/35 bg-rose-500/[0.06] dark:border-rose-400/35"
+                          : pauseExplanation.tone === "warning"
+                            ? "border-amber-500/35 bg-amber-500/[0.06] dark:border-amber-400/35"
+                            : "border-border/80 bg-muted/35",
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-1.5 font-semibold text-foreground">
+                          <span
+                            className={cn(
+                              "size-1.5 shrink-0 rounded-full",
+                              pauseExplanation.tone === "error"
+                                ? "bg-rose-500"
+                                : pauseExplanation.tone === "warning"
+                                  ? "bg-amber-500"
+                                  : "bg-muted-foreground/65",
+                            )}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{pauseExplanation.title}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setRailTab("activity")}
+                          className="shrink-0 cursor-pointer text-[11px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                        >
+                          Activity
+                        </button>
+                      </div>
+                      <p className="text-[11.5px] text-muted-foreground leading-relaxed">{pauseExplanation.reason}</p>
+                    </div>
                   )}
                   {streamStatus === "reconnecting" && (
                     <span
@@ -1351,7 +1432,7 @@ export function WorkspaceTimeline({
                         </p>
                         <p className="mt-0.5 text-[11px] text-muted-foreground">Steps done</p>
                       </div>
-                      {doneCount !== undefined && stepCount > 0 && (
+                      {doneCount !== undefined && stepCount !== undefined && stepCount > 0 && (
                         <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
                           <div
                             className="h-full rounded-full bg-foreground/75 transition-[width]"
@@ -1397,7 +1478,9 @@ export function WorkspaceTimeline({
                       ? effectiveTeamActive === "critic"
                         ? "critic"
                         : "agent"
-                      : null;
+                      : criticRunning
+                        ? "critic"
+                        : null;
                     const liveStatus = workingRole
                       ? deriveWorkingStatus({
                           liveSteps: effectiveLiveSteps,
@@ -1413,9 +1496,16 @@ export function WorkspaceTimeline({
                         agentLabel={agentLabel}
                         decision={hasOpenDockDecision}
                         idle={idleSummary()}
+                        agentStatus={
+                          activeDecision?.id.startsWith("verify-review-")
+                            ? "Waiting for your review decision."
+                            : undefined
+                        }
                         working={workingRole}
-                        action={liveStatus?.line ?? ""}
-                        workingBadge={liveStatus?.badge}
+                        action={
+                          criticRunning && !isWorking ? "Checking the dataset independently." : (liveStatus?.line ?? "")
+                        }
+                        workingBadge={criticRunning && !isWorking ? "Reviewing" : liveStatus?.badge}
                       />
                     );
                   })()}
@@ -1834,7 +1924,11 @@ export function WorkspaceTimeline({
                         {chatStreaming && chatStreaming.text.length > 0 && (
                           <div className="min-w-0">
                             <DraftAnswerText
-                              text={stripInternalIds(chatStreaming.text)}
+                              text={
+                                usingTutorChat
+                                  ? tutorReadableText(chatStreaming.text, true)
+                                  : stripInternalIds(chatStreaming.text)
+                              }
                               writing
                               animate
                               fadeWords={false}
@@ -2013,6 +2107,10 @@ export function WorkspaceTimeline({
                             document.getElementById(`decision-${pendingId}`)?.focus({ preventScroll: true });
                           }}
                           onCloseAutoFocus={(event) => {
+                            if (document.activeElement?.closest("[data-agent-debate]")) {
+                              event.preventDefault();
+                              return;
+                            }
                             if (reopenGate.current) {
                               event.preventDefault();
                               reopenGate.current.focus({ preventScroll: true });

@@ -29,6 +29,8 @@ const SILENT_DSW_CODES = [
   "DATASET_FILE_MISSING",
   "PARENT_UNREADABLE",
   "NOT_FOUND",
+  "RUN_ID_REQUIRED",
+  "RUN_MISMATCH",
 ] as const;
 
 export const dswRootKey = (projectId: string, workspaceId: string) =>
@@ -112,6 +114,12 @@ export function useDswProgressQuery(
       enabled: enabled && Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_DSW_CODES,
       retry: shouldRetryProgressQuery,
+      refetchInterval: ({ state }) => {
+        const progress = state.data;
+        const critique = progress?.phases?.find((phase) => phase.key === "verify")?.critique ?? progress?.critique;
+        const reviewing = critique === "running" || progress?.publication_review?.code === "REVIEW_RUNNING";
+        return !state.error && reviewing ? 3000 : false;
+      },
       refetchOnWindowFocus: false,
       refetchOnReconnect: (query) => !isDatasetFileMissingError(query.state.error),
     },

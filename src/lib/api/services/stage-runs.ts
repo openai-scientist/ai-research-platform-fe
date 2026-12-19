@@ -10,6 +10,13 @@ export interface StageRun extends WorkspaceRunRecord {
   datasets?: RunDataset[];
   inputs?: unknown[];
   plan?: Record<string, unknown> | null;
+  question_intake?: {
+    mode: "literature_only" | "dsw";
+    objective?: string | null;
+    public_sources?: string;
+    documents?: Array<{ file_id: string; sha256?: string | null }>;
+  } | null;
+  lineage?: { link?: { id: string; version?: number; source_workspace_id?: string; source_run_id?: string } } | null;
 }
 
 export interface RunDataset {
@@ -24,6 +31,7 @@ export interface RunDataset {
 }
 
 export interface RunPreview {
+  split?: RunSplit | null;
   datasets: RunDataset[];
   combination: Record<string, unknown> | null;
   opens_workspace: boolean;
@@ -45,12 +53,19 @@ export interface QuestionRunIntakeInput {
   public_sources?: "selected_only" | "search_allowed" | "propose_first";
 }
 
+export interface RunSplit {
+  method: "random" | "tail_by_order" | "by_time" | "by_group";
+  fraction: number;
+  column?: string;
+}
+
 export interface RunStart {
   title: string;
   purpose?: string;
   inputs?: RunInput[];
   aim?: "explore" | "predict_or_test" | "describe" | "prepare_for_others";
   outcome?: string;
+  split?: RunSplit;
   until?: string;
   mode?: "guided" | "together" | "auto";
   defer_checks?: boolean;
@@ -59,6 +74,7 @@ export interface RunStart {
 }
 
 export interface RunDetail extends StageRun {
+  goal_review?: { seq: number; reason: string; suggestion: string | null } | null;
   records: Array<Record<string, unknown>>;
   next_after: number | null;
 }
@@ -99,6 +115,16 @@ export const stageRuns = {
     (await apiService.post<ApiResult<RunPreview>>(`${workspacePath(projectId, workspaceId)}/runs/preview`, body)).data,
   start: async (projectId: string, workspaceId: string, body: RunStart) =>
     (await apiService.post<ApiResult<WorkspaceRunRecord>>(`${workspacePath(projectId, workspaceId)}/runs`, body)).data,
+  resolveGoal: async (
+    projectId: string,
+    workspaceId: string,
+    runId: string,
+    decision: { seq: number } & ({ action: "update"; purpose: string } | { action: "stop" }),
+  ) =>
+    apiService.post<ApiResult<{ action: "update" | "stop" }>>(
+      `${workspacePath(projectId, workspaceId)}/runs/${encodeURIComponent(runId)}/goal-review`,
+      decision,
+    ),
   finish: async (
     projectId: string,
     workspaceId: string,

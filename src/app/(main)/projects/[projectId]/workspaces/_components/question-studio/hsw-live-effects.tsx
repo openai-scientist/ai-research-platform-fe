@@ -107,10 +107,10 @@ export function LiveScanBeam({
       <motion.span
         className={cn(
           "block h-full w-2/5 bg-gradient-to-r from-transparent to-transparent",
-          isCritic ? "via-foreground/55" : "via-foreground/45",
+          isCritic ? "via-violet-500/65" : "via-teal-600/60 dark:via-teal-400/60",
         )}
         animate={{ x: ["-110%", "310%"] }}
-        transition={{ duration: 1.9, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
+        transition={{ duration: 2.1, repeat: Number.POSITIVE_INFINITY, ease: "easeInOut" }}
       />
     </span>
   );
@@ -314,33 +314,43 @@ export function LiveWorkingCanvas({
   }
   const visibleTrace = recentSteps.slice(-3);
 
+  const isCritic = choreography.actor === "critic";
+
   return (
-    <div
+    <section
+      role="status"
+      aria-live="polite"
       className={cn(
-        "@container relative flex flex-col gap-4 overflow-hidden rounded-xl border border-border bg-card transition-colors",
-        compact ? "p-4" : "p-5",
+        "@container relative flex flex-col overflow-hidden rounded-xl border border-border/80 bg-card transition-colors",
+        compact && "text-xs",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="relative flex size-1.5 shrink-0" aria-hidden>
-            {!reducedMotion && (
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-foreground/45 opacity-75" />
-            )}
-            <span className="relative inline-flex size-1.5 rounded-full bg-foreground/75" />
-          </span>
-          <span className="truncate font-mono font-medium text-[10.5px] text-muted-foreground uppercase tracking-widest">
-            {title}
-          </span>
-        </div>
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2 py-0.5 font-mono text-[10px] font-medium text-foreground/80">
-          <span>{choreography.actorCode}</span>
-          <span className="text-muted-foreground">·</span>
-          <span className="text-muted-foreground">{choreography.actorName}</span>
-        </span>
-      </div>
+      <LiveScanBeam actor={choreography.actor} reducedMotion={reducedMotion} />
 
-      {/* Illustrated Living Visual Blueprint Scene (A4 Scanner, Fork Diagram, Ethics Shield, etc.) */}
+      <header className="flex flex-wrap items-center justify-between gap-2 border-border/70 border-b px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="relative flex size-2 shrink-0" aria-hidden>
+            {!reducedMotion && (
+              <span
+                className={cn(
+                  "absolute inline-flex size-full animate-ping rounded-full opacity-55",
+                  isCritic ? "bg-violet-500" : "bg-teal-600 dark:bg-teal-400",
+                )}
+              />
+            )}
+            <span
+              className={cn(
+                "relative inline-flex size-2 rounded-full",
+                isCritic ? "bg-violet-600 dark:bg-violet-400" : "bg-teal-600 dark:bg-teal-400",
+              )}
+            />
+          </span>
+          <span className="truncate font-medium text-foreground text-xs">{choreography.action || title}</span>
+        </div>
+        <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">{choreography.actorName}</span>
+      </header>
+
+      {/* Ghost-to-Real Structural Skeleton matching this step's real layout */}
       <HswVisualBlueprintStage
         scene={scene}
         choreography={choreography}
@@ -350,22 +360,21 @@ export function LiveWorkingCanvas({
       />
 
       {liveFeed?.streamingText && (
-        <p className="line-clamp-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs text-foreground/90 leading-relaxed">
+        <p className="line-clamp-2 border-border/70 border-t bg-muted/20 px-4 py-2.5 text-foreground/85 text-xs leading-relaxed">
           {liveFeed.streamingText}
         </p>
       )}
 
-      {/* Subtle scientific footnote trace of the latest distinct actions */}
+      {/* Subtle real action footnote trace from SSE */}
       {visibleTrace.length > 0 && (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 pt-2.5 font-mono text-[10.5px] text-muted-foreground">
-          <span className="text-[9.5px] uppercase tracking-widest">Log</span>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-border/70 border-t bg-muted/15 px-4 py-2 font-mono text-[10.5px] text-muted-foreground">
           {visibleTrace.map((entry, idx) => {
             const isRunning = entry.status === "running";
             return (
               <span key={entry.id} className="inline-flex min-w-0 items-center gap-1.5">
                 {idx > 0 && <span aria-hidden>·</span>}
                 {isRunning ? (
-                  <span className="size-1.5 shrink-0 rounded-full bg-foreground/70" aria-hidden />
+                  <span className="size-1.5 shrink-0 rounded-full bg-teal-600 dark:bg-teal-400" aria-hidden />
                 ) : (
                   <Check className="size-2.5 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
                 )}
@@ -375,7 +384,7 @@ export function LiveWorkingCanvas({
           })}
         </div>
       )}
-    </div>
+    </section>
   );
 }
 

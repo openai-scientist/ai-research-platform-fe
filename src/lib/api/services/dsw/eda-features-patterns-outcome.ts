@@ -112,6 +112,8 @@ export interface FeatureItem {
 
 export interface PatternItem {
   type: "Pattern";
+  status?: string;
+  duplicate_of?: string | null;
   id: string;
   version: number;
   based_on: string[];

@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 
+import { APP_CONFIG } from "@/config/app-config";
+
 import { SignInLinkConfirm } from "../_components/sign-in-link-confirm";
 
 export const metadata: Metadata = {
-  title: "Sign in · OpenAI Scientist",
+  title: `Sign in · ${APP_CONFIG.name}`,
   robots: { index: false, follow: false },
 };
 

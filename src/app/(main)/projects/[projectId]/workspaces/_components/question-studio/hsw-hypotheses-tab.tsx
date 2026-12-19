@@ -14,16 +14,10 @@ import {
   type LiveAgentChoreography,
   useChangedKeys,
 } from "../data-studio/sheet/live-agent-choreography";
+import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../data-studio/sheet/result-story";
 import { stripInternalIdsFromCopy } from "../data-studio/timeline-reducer";
 import { WriteHypothesisDialog } from "./hsw-dialogs";
-import {
-  type HswLiveFeedData,
-  LiveResultTicker,
-  LiveScanBeam,
-  LiveWorkingCanvas,
-  TourReplayPill,
-  useProgressiveCount,
-} from "./hsw-live-effects";
+import { type HswLiveFeedData, LiveResultTicker, LiveScanBeam, LiveWorkingCanvas } from "./hsw-live-effects";
 
 const INTERNAL_ID_PATTERN = /^[a-z_]+-[a-f0-9]{8,}$/i;
 
@@ -336,6 +330,7 @@ function HypothesisCard({
   workspaceId,
   anchoredQ,
   isActiveTarget,
+  isWaiting,
   activeClause,
   choreography,
   revealing,
@@ -350,6 +345,7 @@ function HypothesisCard({
   workspaceId: string;
   anchoredQ: ResearchQuestionItem | undefined;
   isActiveTarget: boolean;
+  isWaiting?: boolean;
   activeClause: number | null;
   choreography: LiveAgentChoreography | null;
   revealing: boolean;
@@ -403,11 +399,12 @@ function HypothesisCard({
       }}
       className={cn(
         "relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-xl border border-border/80 bg-card p-4 shadow-2xs transition-all duration-300",
+        isWaiting && "opacity-35",
         cardFlagging
           ? "border-rose-500/55 bg-rose-500/[0.03] ring-1 ring-rose-500/35"
           : cardReplacing
             ? "border-teal-600/45 bg-teal-500/[0.025] ring-1 ring-teal-600/25"
-            : isActiveTarget && "border-foreground/30 ring-1 ring-border",
+            : isActiveTarget && "border-sky-500/45 ring-1 ring-sky-500/25",
       )}
     >
       {(cardFlagging || cardReplacing || (isActiveTarget && (Boolean(choreography?.working) || revealing))) && (
@@ -786,9 +783,18 @@ function HypothesisCard({
   );
 }
 
+const HYP_BEAT_LABELS = [
+  "Drafting testable claim",
+  "Anchoring to research question",
+  "Explaining mechanism & variables",
+  "Setting refutation rule",
+  "Defining test plan & thresholds",
+] as const;
+
 export function HswHypothesesTab({
   projectId,
   workspaceId,
+  storyScope,
   canWrite,
   progress,
   choreography = null,
@@ -798,6 +804,7 @@ export function HswHypothesesTab({
 }: {
   projectId: string;
   workspaceId: string;
+  storyScope?: string;
   canWrite: boolean;
   progress: QuestionProgressResponse | undefined;
   choreography?: LiveAgentChoreography | null;
@@ -821,12 +828,18 @@ export function HswHypothesesTab({
       [hypotheses],
     ),
   );
-  const hypReveal = useProgressiveCount(`${workspaceId}:hypotheses`, hypotheses.length, {
-    stepMs: 620,
+
+  const guided = useGuidedStory({
+    scopeKey: `${storyScope ?? workspaceId}:hypotheses`,
+    total: hypotheses.length,
+    beatsPerItem: 5,
+    beatMs: 520,
+    isLive: Boolean(choreography?.working) && hypotheses.length > 0,
     reducedMotion,
-    live: Boolean(choreography?.working),
+    signature: `hyp:${hypotheses.map((h) => `${h.id}:${h.rival ? "r" : "p"}`).join("|")}`,
+    scrollBlock: "center",
   });
-  const visibleHypotheses = hypotheses.slice(0, hypReveal.visibleCount);
+
   const stageClauseMap: Record<string, number> = {
     claim: 0,
     variables: 2,
@@ -835,29 +848,23 @@ export function HswHypothesesTab({
   };
   const activeStageClause =
     choreography?.working && choreography.activeStageId ? (stageClauseMap[choreography.activeStageId] ?? null) : null;
-  const latestChangedRef = useRef<HTMLElement | null>(null);
-  const setLatestRef = useCallback((el: HTMLElement | null) => {
-    latestChangedRef.current = el;
-  }, []);
 
-  useEffect(() => {
-    if (hypReveal.visibleCount <= 0) return;
-    if (!choreography?.working && !hypReveal.revealing && changedHypKeys.size === 0) return;
-    latestChangedRef.current?.scrollIntoView({
-      behavior: reducedMotion ? "auto" : "smooth",
-      block: "nearest",
-    });
-  }, [choreography?.working, changedHypKeys, hypReveal.visibleCount, hypReveal.revealing, reducedMotion]);
+  const guidedWithStream = useMemo(
+    () => ({
+      ...guided,
+      replay: () => {
+        setReplayTick((n) => n + 1);
+        guided.replay();
+      },
+      skip: () => {
+        setSkipTick((n) => n + 1);
+        guided.skip();
+      },
+    }),
+    [guided],
+  );
 
-  const handleReplay = useCallback(() => {
-    setReplayTick((n) => n + 1);
-    hypReveal.replay();
-  }, [hypReveal]);
-
-  const handleSkip = useCallback(() => {
-    setSkipTick((n) => n + 1);
-    hypReveal.skip();
-  }, [hypReveal]);
+  const activeHyp = guided.playing ? (hypotheses[guided.activeIndex] ?? null) : null;
 
   return (
     <article className="@container flex w-full min-w-0 flex-col gap-5">
@@ -868,13 +875,7 @@ export function HswHypothesesTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <TourReplayPill
-            revealing={hypReveal.revealing}
-            total={hypotheses.length}
-            visibleCount={hypReveal.visibleCount}
-            onReplay={handleReplay}
-            onSkip={handleSkip}
-          />
+          <StoryReplayButton story={guidedWithStream} label="Replay walkthrough" />
           {hypotheses.length > 0 && (
             <div className="hidden items-center gap-1.5 sm:flex">
               <span className="font-mono text-xs text-muted-foreground">Set:</span>
@@ -955,14 +956,31 @@ export function HswHypothesesTab({
           {choreography?.working && (
             <LiveResultTicker choreography={choreography} liveFeed={liveFeed} reducedMotion={reducedMotion} />
           )}
+          <StoryNarratorBar story={guidedWithStream} className="rounded-xl border border-sky-500/25">
+            {activeHyp && (
+              <>
+                <strong>
+                  H{guided.activeIndex + 1}
+                  {activeHyp.rival ? " (Rival)" : ""}
+                </strong>{" "}
+                · {HYP_BEAT_LABELS[Math.min(guided.beat, HYP_BEAT_LABELS.length - 1)]}…
+              </>
+            )}
+          </StoryNarratorBar>
           <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
-            {visibleHypotheses.map((h, idx) => {
+            {hypotheses.map((h, idx) => {
               const anchoredQId = h.question_id ?? h.question;
               const anchoredQ = questions.find((q) => q.id === anchoredQId);
+              const gState = guided.itemState(idx);
+              const isWaiting = guided.playing && gState === "waiting";
+              const isGuidedActive = guided.playing && gState === "active";
               const isFresh = changedHypKeys.has(`slot-${idx}`);
-              const isRevealingTip = hypReveal.revealing && idx === visibleHypotheses.length - 1;
-              const isActiveTarget = isFresh || isRevealingTip;
-              const activeClause = isActiveTarget && choreography?.working ? activeStageClause : null;
+              const isActiveTarget = isGuidedActive || isFresh;
+              const activeClause = isGuidedActive
+                ? guided.beat
+                : isActiveTarget && choreography?.working
+                  ? activeStageClause
+                  : null;
               return (
                 <HypothesisCard
                   // Key by slot so when the agent replaces/revises H1/H2/H3, the card keeps its previous text and animates red strike-through -> replacement streaming.
@@ -973,13 +991,14 @@ export function HswHypothesesTab({
                   anchoredQ={anchoredQ}
                   onDetail={detailFor?.(h.id)}
                   isActiveTarget={isActiveTarget}
+                  isWaiting={isWaiting}
                   activeClause={activeClause}
                   choreography={choreography}
-                  revealing={hypReveal.revealing}
+                  revealing={isGuidedActive}
                   replayTick={replayTick}
                   skipTick={skipTick}
                   reducedMotion={reducedMotion}
-                  cardRef={isActiveTarget ? setLatestRef : undefined}
+                  cardRef={guided.bindItem(idx)}
                 />
               );
             })}

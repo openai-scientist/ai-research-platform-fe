@@ -7,8 +7,8 @@ import { ArrowRight, Check, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 
 import { dedupeDecisionContext } from "./sheet/sheet-model";
 import type { ApprovalRequestItem } from "./timeline-reducer";
@@ -138,17 +138,18 @@ export function AgentApproval({
         <FieldGroup className="gap-2">
           {approval.needsPrediction && (
             <Field data-disabled={inputsDisabled || undefined}>
-              <FieldLabel htmlFor={predictionId} className="sr-only">
-                Prediction before approving
+              <FieldLabel htmlFor={predictionId} className="text-[11px] text-muted-foreground">
+                {approval.predictionPrompt?.trim() || "What do you expect to happen? (Guided mode)"}
               </FieldLabel>
-              <Input
+              <Textarea
                 id={predictionId}
+                rows={2}
                 value={prediction}
                 disabled={inputsDisabled}
                 maxLength={4000}
-                placeholder={approval.predictionPrompt?.trim() || "Guided mode: state what you expect to happen…"}
+                placeholder="Write your expected outcome before approving…"
                 onChange={(event) => setPrediction(event.target.value)}
-                className="bg-background text-xs"
+                className="max-h-40 min-h-[68px] resize-y bg-background px-3 py-2 text-xs leading-relaxed"
               />
             </Field>
           )}
@@ -157,14 +158,15 @@ export function AgentApproval({
               <FieldLabel htmlFor={rejectReasonId} className="sr-only">
                 Reason for rejecting
               </FieldLabel>
-              <Input
+              <Textarea
                 id={rejectReasonId}
+                rows={2}
                 value={rejectReason}
                 disabled={inputsDisabled}
                 maxLength={4000}
                 placeholder="Optional reason for rejecting…"
                 onChange={(event) => setRejectReason(event.target.value)}
-                className="bg-background text-xs"
+                className="max-h-36 min-h-[56px] resize-y bg-background px-3 py-2 text-xs leading-relaxed"
               />
             </Field>
           )}

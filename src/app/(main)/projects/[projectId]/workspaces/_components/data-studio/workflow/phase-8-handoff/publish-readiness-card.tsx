@@ -30,6 +30,7 @@ import { useApiQuery } from "@/hooks/use-api";
 import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { dswRootKey, invalidateDswWorkspace, useDswWorkingRevisionQuery } from "@/hooks/use-dsw-workflow";
 import {
+  canPublishRevision,
   type DataHandoffDocument,
   type DataProgressResponse,
   dswHandoff,
@@ -197,8 +198,10 @@ export function PublishReadinessCard({
   const readinessLimitationCount = readinessView.scoped.length + critiqueLimitations.length;
   const verificationStatusLabel = verificationStatusText(verification?.clean);
 
+  const publishAllowed =
+    previewQuery.isSuccess && !previewQuery.isFetching && canPublishRevision(previewQuery.data, restatement);
   const handlePublish = async () => {
-    if (!canWrite || revisionNumber === null || publishing) return;
+    if (!canWrite || revisionNumber === null || publishing || !publishAllowed) return;
     setPublishing(true);
     setPublishError(null);
     setPublishNotice(null);
@@ -542,7 +545,8 @@ export function PublishReadinessCard({
                   <FieldGroup>
                     <Field>
                       <FieldLabel htmlFor="publish-restatement">
-                        Summary in your own words (required in guided mode)
+                        Summary in your own words{" "}
+                        {previewQuery.data?.publication_review?.requires_restatement && "(required)"}
                       </FieldLabel>
                       <FieldDescription>
                         Describe what this clean version did and what limitations still remain.
@@ -561,7 +565,7 @@ export function PublishReadinessCard({
                       <Button
                         type="button"
                         size="sm"
-                        disabled={publishing || (previewQuery.data?.integrity_errors.length ?? 0) > 0}
+                        disabled={publishing || !publishAllowed}
                         onClick={() => void handlePublish()}
                       >
                         {publishing ? <Spinner data-icon="inline-start" /> : <Rocket data-icon="inline-start" />}

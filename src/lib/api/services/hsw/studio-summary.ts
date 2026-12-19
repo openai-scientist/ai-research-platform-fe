@@ -275,9 +275,12 @@ export interface HswStudioReview {
   preflight: HswStudioExitRequirement;
   exit_requirements: HswStudioExitRequirement[];
   readiness: {
-    ready?: boolean;
-    level?: string;
-    label?: string;
+    level: string | null;
+    levels: Array<{
+      level: string;
+      reached: boolean;
+      conditions: Array<{ name: string; holds: boolean; why: string }>;
+    }>;
     notes?: Array<string | Record<string, unknown>>;
     [key: string]: unknown;
   };
@@ -301,6 +304,8 @@ export interface HswStudioReview {
       document_available: boolean;
       basis_sha256: string | null;
       current: boolean;
+      published_readiness?: HswStudioReview["readiness"] | null;
+      published_critique_state?: string | null;
     } | null;
   };
   provenance: {

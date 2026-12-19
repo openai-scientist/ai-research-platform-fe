@@ -2,13 +2,14 @@ import { redirect } from "next/navigation";
 
 import type { Metadata } from "next";
 
+import { APP_CONFIG } from "@/config/app-config";
 import { getAuthenticatedUser } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 
 import { ProjectOverview } from "./_components/project-overview";
 
 export const metadata: Metadata = {
-  title: "Project overview · OpenAI Scientist",
+  title: `Project overview · ${APP_CONFIG.name}`,
   description: "Datasets, experiments, and findings for this research workspace.",
 };
 

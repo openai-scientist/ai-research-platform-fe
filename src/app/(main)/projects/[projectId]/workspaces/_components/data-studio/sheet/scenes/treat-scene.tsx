@@ -11,8 +11,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { StudioSummaryTreatStep } from "@/lib/api/services/dsw";
 
 import { stepKindLabel, stepStateMeta, versionLabel } from "../../workflow/phase-5-treat/treat-model";
-import { DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
+import { BlueprintTransition, DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
+import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { SceneDetailDialog, SceneNotice, SceneSectionBox } from "./scene-shared";
 
@@ -153,7 +154,20 @@ export function TreatScene({
   const approvedSteps = useMemo(() => steps.filter((s) => s.state === "approved"), [steps]);
   const proposedSteps = useMemo(() => steps.filter((s) => s.state === "proposed"), [steps]);
 
-  const selectedId = activeTreatStep?.id ?? steps[0]?.id ?? null;
+  const showTreatBlueprint = Boolean(liveAgent?.working && approvedSteps.length === 0 && proposedSteps.length === 0);
+
+  const guided = useGuidedStory({
+    scopeKey: `${controller.activeRunId ?? "run"}:treat`,
+    total: steps.length,
+    beatsPerItem: 2,
+    beatMs: 620,
+    isLive: Boolean(controller.story.live || liveAgent?.working) && steps.length > 0,
+    reducedMotion: controller.reducedMotion,
+    signature: `steps:${steps.length}:approved:${approvedSteps.length}`,
+  });
+
+  const activeGuidedStep = guided.playing ? (steps[guided.activeIndex] ?? null) : null;
+  const selectedId = activeGuidedStep?.id ?? activeTreatStep?.id ?? steps[0]?.id ?? null;
   const selectedStep = steps.find((s) => s.id === selectedId) ?? steps[0] ?? null;
   const detailStep = detailStepId ? (steps.find((s) => s.id === detailStepId) ?? null) : null;
 
@@ -179,13 +193,13 @@ export function TreatScene({
         verificationCounts.blocked === 0),
   );
 
-  const showTreatBlueprint = Boolean(liveAgent?.working && approvedSteps.length === 0 && proposedSteps.length === 0);
-
   return (
-    <div className="@container flex min-w-0 flex-col gap-4">
-      {showTreatBlueprint && (
-        <DswPhaseBlueprint phase="treat" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-      )}
+    <div data-dsw-waiting={showTreatBlueprint} className="@container relative flex min-w-0 flex-col gap-4">
+      <BlueprintTransition>
+        {showTreatBlueprint && (
+          <DswPhaseBlueprint phase="treat" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+        )}
+      </BlueprintTransition>
       {!showTreatBlueprint && liveAgent?.working && (
         <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
       )}
@@ -204,6 +218,7 @@ export function TreatScene({
         className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
         action={
           <>
+            <StoryReplayButton story={guided} label="Replay pipeline" />
             {canWrite && proposedSteps.length > 0 && (
               <Button
                 type="button"
@@ -232,37 +247,89 @@ export function TreatScene({
         }
       >
         {liveAgent?.working && <DswLiveScanBeam actor={liveAgent.actor} reducedMotion={controller.reducedMotion} />}
+        {guided.playing && (
+          <StoryNarratorBar story={guided} className="-mx-4 -mt-0.5 mb-3">
+            {activeGuidedStep &&
+              (guided.beat === 0 ? (
+                <>
+                  Applying{" "}
+                  <strong>
+                    S{activeGuidedStep.order} · {activeGuidedStep.label}
+                  </strong>{" "}
+                  on <span className="font-mono">{formatTargetSummary(activeGuidedStep.columns)}</span>…
+                </>
+              ) : (
+                <>
+                  Completed{" "}
+                  <strong>
+                    S{activeGuidedStep.order} · {activeGuidedStep.label}
+                  </strong>
+                  {activeGuidedStep.shortReason && (
+                    <span className="ml-1 text-muted-foreground">— {activeGuidedStep.shortReason}</span>
+                  )}
+                </>
+              ))}
+          </StoryNarratorBar>
+        )}
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant="outline" className="h-7 rounded-full px-2.5 font-mono text-[11px]">
             Raw v0
           </Badge>
-          {steps.map((step) => {
+          {steps.map((step, idx) => {
             const focused = selectedStep?.id === step.id;
+            const gState = guided.itemState(idx);
+            const isApplying = guided.playing && gState === "active" && guided.beat === 0;
+            const isWaiting = guided.playing && gState === "waiting";
             return (
-              <div key={step.id} className="inline-flex items-center gap-1.5">
-                <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />
+              <div
+                key={step.id}
+                data-dsw-reveal={step.id}
+                className={cn(
+                  "inline-flex items-center gap-1.5 transition-opacity duration-300",
+                  isWaiting && "opacity-35",
+                )}
+              >
+                <ChevronRight
+                  className={cn(
+                    "size-3.5 transition-colors",
+                    gState === "done" || (gState === "active" && guided.beat === 1)
+                      ? "text-teal-600 dark:text-teal-400"
+                      : "text-muted-foreground",
+                  )}
+                  aria-hidden
+                />
                 <button
                   type="button"
-                  onClick={() => setSelectedStepId(step.id)}
+                  onClick={() => {
+                    if (guided.playing) guided.skip();
+                    setSelectedStepId(step.id);
+                  }}
                   className={cn(
-                    "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                    step.applied
-                      ? "border-teal-600/35 bg-teal-500/8 text-teal-800 hover:bg-teal-500/15 dark:border-teal-400/35 dark:text-teal-300"
-                      : step.state === "proposed"
-                        ? "border-amber-600/35 bg-amber-500/8 text-amber-800 hover:bg-amber-500/15 dark:border-amber-400/35 dark:text-amber-300"
-                        : "border-border bg-muted/40 text-muted-foreground hover:bg-muted",
-                    focused && "ring-1.5 ring-foreground ring-offset-1 ring-offset-card",
+                    "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 font-medium text-xs transition-all duration-300",
+                    isApplying
+                      ? "scale-[1.03] border-sky-500 bg-sky-500/12 text-sky-800 ring-2 ring-sky-500/25 dark:text-sky-200"
+                      : step.applied
+                        ? "border-teal-600/35 bg-teal-500/8 text-teal-800 hover:bg-teal-500/15 dark:border-teal-400/35 dark:text-teal-300"
+                        : step.state === "proposed"
+                          ? "border-amber-600/35 bg-amber-500/8 text-amber-800 hover:bg-amber-500/15 dark:border-amber-400/35 dark:text-amber-300"
+                          : "border-border bg-muted/40 text-muted-foreground hover:bg-muted",
+                    focused && !isApplying && "ring-1.5 ring-foreground ring-offset-1 ring-offset-card",
                   )}
                 >
                   <span className="font-mono text-[10.5px] opacity-75">S{step.order}</span>
                   <span>{step.label}</span>
-                  {step.applied && <Check className="size-3" aria-hidden />}
+                  {step.applied && !isApplying && !isWaiting && <Check className="size-3" aria-hidden />}
                 </button>
               </div>
             );
           })}
           {latestVersionLabel && (
-            <div className="inline-flex items-center gap-1.5">
+            <div
+              className={cn(
+                "inline-flex items-center gap-1.5 transition-opacity duration-300",
+                guided.playing && "opacity-35",
+              )}
+            >
               <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />
               <Badge
                 variant="outline"
@@ -410,17 +477,26 @@ export function TreatScene({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {steps.map((step) => {
+                {steps.map((step, idx) => {
                   const status = stepStatusBadge(step);
                   const active = selectedStep?.id === step.id;
+                  const gState = guided.itemState(idx);
+                  const isGuidedActive = guided.playing && gState === "active";
+                  const isGuidedWaiting = guided.playing && gState === "waiting";
                   const fullTarget = step.columns.length > 0 ? step.columns.join(", ") : "Entire table";
                   return (
                     <TableRow
                       key={step.id}
-                      onClick={() => setSelectedStepId(step.id)}
+                      ref={guided.bindItem(idx)}
+                      onClick={() => {
+                        if (guided.playing) guided.skip();
+                        setSelectedStepId(step.id);
+                      }}
                       className={cn(
-                        "cursor-pointer border-border/70 transition-colors hover:bg-muted/25",
-                        active && "bg-muted/40",
+                        "cursor-pointer border-border/70 transition-all duration-300 hover:bg-muted/25",
+                        isGuidedWaiting && "opacity-35",
+                        isGuidedActive && "bg-sky-500/[0.06] shadow-[inset_3px_0_0_var(--color-sky-500)]",
+                        !isGuidedActive && active && "bg-muted/40",
                       )}
                     >
                       <TableCell className="py-3 pl-4 font-mono text-[11px] text-muted-foreground">

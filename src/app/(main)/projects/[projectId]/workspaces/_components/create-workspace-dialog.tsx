@@ -46,6 +46,7 @@ import { deriveSealHoverPreview } from "./data-studio/sheet/sheet-model";
 import { rememberSeal, saveSetupNote } from "./data-studio/workspace-adapter";
 import { formatCount } from "./data-studio/workspace-model";
 import { DialogPopoverContent } from "./dialog-popover-content";
+import { RowSplitPreview } from "./row-split-preview";
 import { workspaceUrl } from "./workspace-links";
 
 type SetupIntent = "predict" | "explore";
@@ -829,38 +830,7 @@ export function CreateWorkspaceDialog({
                         </Field>
                       )}
 
-                      <div className="flex flex-col gap-2 rounded-xl border bg-muted/35 p-4 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-medium text-foreground text-sm">Row split preview</span>
-                          <span className="text-muted-foreground">Locked permanently for this workspace</span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2 text-muted-foreground">
-                          <span>
-                            Explore{" "}
-                            <strong className="font-mono text-foreground tabular-nums">
-                              {Math.round((1 - fraction) * 100)}%
-                            </strong>
-                            {split.explorationRows !== null ? ` (~${formatCount(split.explorationRows)} rows)` : ""}
-                          </span>
-                          <span>
-                            Sealed holdout{" "}
-                            <strong className="font-mono text-foreground tabular-nums">
-                              {Math.round(fraction * 100)}%
-                            </strong>
-                            {split.confirmationRows !== null ? ` (~${formatCount(split.confirmationRows)} rows)` : ""}
-                          </span>
-                        </div>
-                        <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
-                          <div
-                            className="h-full bg-teal-500 transition-all"
-                            style={{ width: `${Math.round((1 - fraction) * 100)}%` }}
-                          />
-                          <div
-                            className="h-full bg-amber-500 transition-all"
-                            style={{ width: `${Math.round(fraction * 100)}%` }}
-                          />
-                        </div>
-                      </div>
+                      <RowSplitPreview split={split} note="Locked permanently for this workspace" />
                     </>
                   ) : (
                     <div className="flex flex-col gap-1.5 rounded-xl border bg-muted/35 p-4 text-xs">

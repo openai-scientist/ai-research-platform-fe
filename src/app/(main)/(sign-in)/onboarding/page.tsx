@@ -2,13 +2,14 @@ import { redirect } from "next/navigation";
 
 import type { Metadata } from "next";
 
+import { APP_CONFIG } from "@/config/app-config";
 import { getRoleHomePath, LOGIN_PATH } from "@/lib/auth/auth-config";
 import { getCurrentSession } from "@/server/auth";
 
 import { AuthStepHeading } from "../auth/_components/auth-step-heading";
 import { OnboardingForm } from "./_components/onboarding-form";
 
-export const metadata: Metadata = { title: "Welcome · OpenAI Scientist" };
+export const metadata: Metadata = { title: `Welcome · ${APP_CONFIG.name}` };
 
 export default async function OnboardingPage() {
   const current = await getCurrentSession();

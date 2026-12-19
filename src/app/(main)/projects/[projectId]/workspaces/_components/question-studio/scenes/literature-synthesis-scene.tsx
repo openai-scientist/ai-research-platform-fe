@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { HswStudioEvidenceCard, HswStudioGap, HswStudioSource, HswStudioSummary } from "@/lib/api/services/hsw";
 
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
+import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../../data-studio/sheet/result-story";
 import { type HswLiveFeedData, LiveResultTicker, LiveScanBeam, LiveWorkingCanvas } from "../hsw-live-effects";
 import {
   formatMaybeInt,
@@ -24,33 +25,116 @@ import {
   shortSourceCite,
 } from "./scene-shared";
 
-type LitFilter = "all" | "included" | "excluded" | "other";
+type LitFilter = "all" | "included" | "screening" | "excluded" | "other";
 
-function normalizeSourceStatus(status: string | null | undefined): "included" | "excluded" | "other" {
-  const s = (status ?? "").toLowerCase();
+function isExcludeOutcome(outcome: string | null | undefined): boolean {
+  const o = (outcome ?? "").trim().toLowerCase();
+  return o === "exclude" || o === "excluded" || o === "reject" || o === "rejected";
+}
+
+function isAdvanceOutcome(outcome: string | null | undefined): boolean {
+  const o = (outcome ?? "").trim().toLowerCase();
+  return (
+    o === "pass" ||
+    o === "passed" ||
+    o === "advance" ||
+    o === "include" ||
+    o === "included" ||
+    o === "eligible" ||
+    o === "keep"
+  );
+}
+
+function isFullTextPendingOutcome(outcome: string | null | undefined): boolean {
+  const o = (outcome ?? "").trim().toLowerCase();
+  return o === "uncertain" || o === "maybe" || o === "full_text" || o === "needs_full_text" || o === "check_full_text";
+}
+
+function normalizeSourceStatus(src: HswStudioSource): "included" | "excluded" | "screening" | "other" {
+  const s = (src.status ?? "").toLowerCase();
   if (s === "included" || s === "kept" || s === "verified") return "included";
   if (s === "excluded" || s === "rejected") return "excluded";
+  if (src.decision) {
+    if (isExcludeOutcome(src.decision.outcome)) return "excluded";
+    return "screening";
+  }
+  if (src.reason?.trim()) return "screening";
   return "other";
 }
 
-function sourceStatusBadge(status: string): { label: string; className: string } {
-  const norm = normalizeSourceStatus(status);
-  if (norm === "included") {
+function sourceStatusBadge(src: HswStudioSource): { label: string; className: string } {
+  const s = (src.status ?? "").toLowerCase();
+  if (s === "included" || s === "kept" || s === "verified") {
     return {
       label: "Included",
       className: "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300",
     };
   }
-  if (norm === "excluded") {
+  if (s === "excluded" || s === "rejected") {
     return {
       label: "Excluded",
       className: "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
     };
   }
+  if (src.decision) {
+    const roundLabel = src.decision.round ? humanizeHswKey(src.decision.round).toLowerCase() : null;
+    if (isExcludeOutcome(src.decision.outcome)) {
+      return {
+        label: roundLabel ? `Excluded · ${roundLabel}` : "Excluded",
+        className: "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
+      };
+    }
+    if (isAdvanceOutcome(src.decision.outcome)) {
+      return {
+        label: roundLabel ? `Passed ${roundLabel}` : "Screened",
+        className: "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/35 dark:text-sky-300",
+      };
+    }
+    if (isFullTextPendingOutcome(src.decision.outcome)) {
+      return {
+        label: roundLabel ? `${humanizeHswKey(src.decision.round)} · full text` : "Needs full text",
+        className: "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/35 dark:text-sky-300",
+      };
+    }
+    const outcomeText = src.decision.outcome ? humanizeHswKey(src.decision.outcome) : "Screened";
+    return {
+      label: roundLabel ? `${humanizeHswKey(src.decision.round)} · ${outcomeText.toLowerCase()}` : outcomeText,
+      className: "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/35 dark:text-sky-300",
+    };
+  }
+  if ((s === "not_screened" || !s) && src.reason?.trim()) {
+    return {
+      label: "In screening",
+      className: "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/35 dark:text-sky-300",
+    };
+  }
   return {
-    label: humanizeHswKey(status),
+    label: humanizeHswKey(src.status),
     className: "border-border bg-muted/40 text-muted-foreground",
   };
+}
+
+function readStageCount(stages: Record<string, unknown> | undefined): number | null {
+  if (!stages || typeof stages !== "object") return null;
+  let best = 0;
+  let found = false;
+  for (const key of ["abstract", "title_abstract", "title", "screened"]) {
+    const entry = stages[key];
+    if (typeof entry === "number" && Number.isFinite(entry)) {
+      found = true;
+      if (entry > best) best = entry;
+    } else if (entry && typeof entry === "object") {
+      const rec = entry as Record<string, unknown>;
+      for (const field of ["screened", "decided", "total", "count", "assessed"]) {
+        const val = rec[field];
+        if (typeof val === "number" && Number.isFinite(val)) {
+          found = true;
+          if (val > best) best = val;
+        }
+      }
+    }
+  }
+  return found ? best : null;
 }
 
 function formatDoiHref(doi: string | null | undefined): string | null {
@@ -64,6 +148,7 @@ function formatDoiHref(doi: string | null | undefined): string | null {
  * STEP 03 · LITERATURE V2 SCENE
  * ========================================================================== */
 export function LiteratureScene({
+  storyScope,
   summary,
   liveAgent,
   liveFeed = null,
@@ -71,6 +156,7 @@ export function LiteratureScene({
   running,
   onStart,
 }: {
+  storyScope?: string;
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
   liveFeed?: HswLiveFeedData | null;
@@ -89,38 +175,58 @@ export function LiteratureScene({
   const dataEntries = evidence?.data_entries ?? [];
   const staleSet = useMemo(() => new Set(evidence?.stale_card_ids ?? []), [evidence?.stale_card_ids]);
 
-  // Read PRISMA counts strictly from backend `evidence.flow` (never using `sources.length` as full-text screened count).
+  // Distinguish title/abstract screening from full-text assessment so early screening rounds are visible without overstating full-text reading.
   const identified =
     typeof flow.identified === "number" ? flow.identified : typeof flow.found === "number" ? flow.found : null;
+  const fullTextAssessed =
+    typeof flow.full_text === "number" ? flow.full_text : typeof flow.assessed === "number" ? flow.assessed : null;
+  const flowScreened =
+    typeof flow.screened === "number"
+      ? flow.screened
+      : typeof flow.title_abstract === "number"
+        ? flow.title_abstract
+        : typeof flow.abstract === "number"
+          ? flow.abstract
+          : typeof flow.title === "number"
+            ? flow.title
+            : readStageCount(evidence?.screening?.stages);
+  const sourcesWithScreening = sources.filter(
+    (s) => Boolean(s.decision) || normalizeSourceStatus(s) !== "other",
+  ).length;
   const screened =
-    typeof flow.full_text === "number"
-      ? flow.full_text
-      : typeof flow.assessed === "number"
-        ? flow.assessed
-        : typeof flow.screened === "number"
-          ? flow.screened
-          : null;
+    flowScreened !== null && flowScreened > 0
+      ? flowScreened
+      : sourcesWithScreening > 0
+        ? sourcesWithScreening
+        : (fullTextAssessed ?? flowScreened);
+  const isTitleAbstractOnly =
+    screened !== null &&
+    screened > 0 &&
+    (fullTextAssessed === null || fullTextAssessed === 0) &&
+    verifiedLit.length === 0;
   const includedCount =
     typeof flow.included === "number" ? flow.included : verifiedLit.length > 0 ? verifiedLit.length : null;
   const excludedCount = typeof flow.excluded === "number" ? flow.excluded : null;
 
   const filterCounts = useMemo(() => {
     let included = 0;
+    let screening = 0;
     let excluded = 0;
     let other = 0;
     for (const s of sources) {
-      const st = normalizeSourceStatus(s.status);
+      const st = normalizeSourceStatus(s);
       if (st === "included") included += 1;
       else if (st === "excluded") excluded += 1;
+      else if (st === "screening") screening += 1;
       else other += 1;
     }
-    return { all: sources.length, included, excluded, other };
+    return { all: sources.length, included, screening, excluded, other };
   }, [sources]);
 
   const filteredSources = useMemo(() => {
     const q = search.trim().toLowerCase();
     return sources.filter((s) => {
-      const norm = normalizeSourceStatus(s.status);
+      const norm = normalizeSourceStatus(s);
       if (filter !== "all" && norm !== filter) return false;
       if (!q) return true;
       return (
@@ -135,6 +241,18 @@ export function LiteratureScene({
   const hasBar = includedCount !== null && excludedCount !== null && includedCount + excludedCount > 0;
   const includedPct = hasBar ? Math.round((includedCount / (includedCount + excludedCount)) * 100) : 0;
   const showLitBlueprint = Boolean(liveAgent?.working && sources.length === 0);
+
+  const guided = useGuidedStory({
+    scopeKey: `${storyScope ?? "hsw"}:literature:${filter}:${search.trim()}`,
+    total: filteredSources.length,
+    beatsPerItem: 2,
+    beatMs: 440,
+    isLive: Boolean(liveAgent?.working) && filteredSources.length > 0,
+    reducedMotion,
+    signature: `lit:${filteredSources.map((s) => `${s.id ?? s.title.slice(0, 16)}:${s.status}`).join("|")}`,
+    scrollBlock: "center",
+  });
+  const activePaper = guided.playing ? (filteredSources[guided.activeIndex] ?? null) : null;
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
@@ -192,10 +310,17 @@ export function LiteratureScene({
       {/* 1. PRISMA Screening Flow KPI Band */}
       <div className="grid grid-cols-2 gap-2.5 @2xl:grid-cols-4">
         {[
-          { label: "Identified", value: formatMaybeInt(identified) },
-          { label: "Screened", value: formatMaybeInt(screened) },
-          { label: "Included & verified", value: formatMaybeInt(verifiedLit.length || includedCount) },
-          { label: "Excluded", value: formatMaybeInt(excludedCount) },
+          { label: "Identified", value: formatMaybeInt(identified), sub: null as string | null },
+          {
+            label: isTitleAbstractOnly ? "Screened (title/abstract)" : "Screened",
+            value: formatMaybeInt(screened),
+            sub:
+              fullTextAssessed !== null && screened !== null && fullTextAssessed !== screened
+                ? `${formatMaybeInt(fullTextAssessed)} full-text assessed`
+                : null,
+          },
+          { label: "Included & verified", value: formatMaybeInt(verifiedLit.length || includedCount), sub: null },
+          { label: "Excluded", value: formatMaybeInt(excludedCount), sub: null },
         ].map((tile) => (
           <div
             key={tile.label}
@@ -205,6 +330,7 @@ export function LiteratureScene({
               {tile.value}
             </span>
             <span className="truncate text-muted-foreground text-xs">{tile.label}</span>
+            {tile.sub && <span className="truncate font-mono text-[10.5px] text-muted-foreground/80">{tile.sub}</span>}
           </div>
         ))}
       </div>
@@ -213,9 +339,18 @@ export function LiteratureScene({
       <HswSection
         ariaLabel="Screening flow overview"
         className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
-        title={screened !== null ? `${formatMaybeInt(screened)} studies screened` : "Literature screening"}
+        title={
+          screened !== null
+            ? isTitleAbstractOnly
+              ? `${formatMaybeInt(screened)} studies screened at title/abstract`
+              : `${formatMaybeInt(screened)} studies screened`
+            : "Literature screening"
+        }
         subtitle={
           [
+            isTitleAbstractOnly && fullTextAssessed !== null
+              ? `${formatMaybeInt(fullTextAssessed)} full-text assessed`
+              : null,
             includedCount !== null ? `${formatMaybeInt(includedCount)} included` : null,
             excludedCount !== null ? `${formatMaybeInt(excludedCount)} excluded` : null,
           ]
@@ -264,6 +399,7 @@ export function LiteratureScene({
         bodyClassName="p-0"
         action={
           <>
+            <StoryReplayButton story={guided} label="Replay screening" />
             <div className="flex flex-wrap items-center gap-1">
               {(
                 [
@@ -271,11 +407,14 @@ export function LiteratureScene({
                   ...(filterCounts.included > 0
                     ? [{ id: "included" as const, label: "Included", count: filterCounts.included }]
                     : []),
+                  ...(filterCounts.screening > 0
+                    ? [{ id: "screening" as const, label: "In screening", count: filterCounts.screening }]
+                    : []),
                   ...(filterCounts.excluded > 0
                     ? [{ id: "excluded" as const, label: "Excluded", count: filterCounts.excluded }]
                     : []),
                   ...(filterCounts.other > 0
-                    ? [{ id: "other" as const, label: "Other", count: filterCounts.other }]
+                    ? [{ id: "other" as const, label: "Unscreened", count: filterCounts.other }]
                     : []),
                 ] as const
               ).map((tab) => {
@@ -319,6 +458,20 @@ export function LiteratureScene({
           </>
         }
       >
+        <StoryNarratorBar story={guided}>
+          {activePaper &&
+            (guided.beat === 0 ? (
+              <>
+                Screening <strong>{activePaper.title}</strong>
+                {activePaper.year ? ` (${activePaper.year})` : ""}…
+              </>
+            ) : (
+              <>
+                <strong>{activePaper.title}</strong> → {sourceStatusBadge(activePaper).label}
+                {activePaper.card?.included && activePaper.card?.quote_checked ? " · quote verified" : ""}
+              </>
+            ))}
+        </StoryNarratorBar>
         {filteredSources.length === 0 ? (
           <div className="px-4 py-8 text-center text-muted-foreground text-xs">
             {sources.length === 0 ? "No literature sources recorded yet." : "No papers match the current filter."}
@@ -347,15 +500,24 @@ export function LiteratureScene({
               </TableHeader>
               <TableBody>
                 {filteredSources.map((src, idx) => {
-                  const status = sourceStatusBadge(src.status);
+                  const status = sourceStatusBadge(src);
                   const href = formatDoiHref(src.doi) ?? formatDoiHref(src.card?.doi);
                   const isVerifiedQuote = Boolean(src.card?.included && src.card?.quote_checked);
                   const isStale = Boolean(src.card?.id && staleSet.has(src.card.id));
+                  const gState = guided.itemState(idx);
+                  const isWaiting = guided.playing && gState === "waiting";
+                  const isActive = guided.playing && gState === "active";
+                  const showVerdict = !guided.playing || gState === "done" || (isActive && guided.beat >= 1);
                   return (
                     <TableRow
                       key={`${src.id ?? src.card?.id ?? "src"}-${idx}`}
+                      ref={guided.bindItem(idx)}
                       onClick={() => setSelectedSource(src)}
-                      className="cursor-pointer border-border/60 transition-colors hover:bg-muted/25"
+                      className={cn(
+                        "cursor-pointer border-border/60 transition-all duration-300 hover:bg-muted/25",
+                        isWaiting && "opacity-35",
+                        isActive && "bg-sky-500/[0.06] ring-1 ring-inset ring-sky-500/35",
+                      )}
                     >
                       <TableCell className="py-3 pl-4 font-mono text-[11px] text-muted-foreground tabular-nums">
                         {src.year ?? "—"}
@@ -380,23 +542,43 @@ export function LiteratureScene({
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                           {src.authors.length > 0 && <span>{shortSourceCite(src.authors, null, src.title)}</span>}
-                          {isVerifiedQuote && (
+                          {showVerdict && isVerifiedQuote && (
                             <span className="font-mono text-[10px] text-teal-700 dark:text-teal-300">
                               · quote verified
                             </span>
                           )}
-                          {isStale && (
+                          {showVerdict && isStale && (
                             <span className="font-mono text-[10px] text-amber-700 dark:text-amber-300">· stale</span>
                           )}
                         </div>
                       </TableCell>
                       <TableCell className="py-3">
-                        <Badge variant="outline" className={cn("h-5 px-2 text-[10.5px]", status.className)}>
-                          {status.label}
-                        </Badge>
+                        {showVerdict ? (
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "h-5 px-2 text-[10.5px] transition-transform duration-200",
+                              isActive && guided.beat === 1 && "scale-105",
+                              status.className,
+                            )}
+                          >
+                            {status.label}
+                          </Badge>
+                        ) : (
+                          <span className="inline-flex h-5 items-center rounded-full border border-sky-500/35 bg-sky-500/10 px-2 font-mono text-[10px] text-sky-800 dark:text-sky-200">
+                            {isActive ? "Screening…" : "Queued"}
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell className="max-w-64 whitespace-normal py-3 text-muted-foreground">
-                        <span className="line-clamp-2 leading-relaxed">{src.reason ?? "—"}</span>
+                        <span
+                          className={cn(
+                            "line-clamp-2 leading-relaxed transition-opacity duration-300",
+                            !showVerdict && "opacity-35",
+                          )}
+                        >
+                          {src.reason ?? "—"}
+                        </span>
                       </TableCell>
                       <TableCell className="py-3 pr-4 text-right">
                         <Button
@@ -426,8 +608,8 @@ export function LiteratureScene({
       {(() => {
         const doi = selectedSource?.doi ?? selectedSource?.card?.doi;
         const doiHref = formatDoiHref(doi);
-        const normStatus = selectedSource ? normalizeSourceStatus(selectedSource.status) : "other";
-        const statusInfo = selectedSource ? sourceStatusBadge(selectedSource.status) : null;
+        const normStatus = selectedSource ? normalizeSourceStatus(selectedSource) : "other";
+        const statusInfo = selectedSource ? sourceStatusBadge(selectedSource) : null;
         const criterionLabel = formatScreeningCriterion(selectedSource?.decision?.criterion);
         const stageLabel = selectedSource?.decision?.round
           ? `${humanizeHswKey(selectedSource.decision.round)} screening`
@@ -544,12 +726,14 @@ export function LiteratureScene({
  * STEP 04 · SYNTHESIS V2 SCENE
  * ========================================================================== */
 export function SynthesisScene({
+  storyScope,
   summary,
   liveAgent,
   liveFeed = null,
   reducedMotion = false,
   onOpenHypotheses,
 }: {
+  storyScope?: string;
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
   liveFeed?: HswLiveFeedData | null;
@@ -616,6 +800,19 @@ export function SynthesisScene({
 
   const showSynthBlueprint = Boolean(liveAgent?.working && synthesisRows.length === 0 && gaps.length === 0);
 
+  const guided = useGuidedStory({
+    scopeKey: `${storyScope ?? "hsw"}:synthesis`,
+    total: synthesisRows.length,
+    beatsPerItem: 3,
+    beatMs: 460,
+    isLive: Boolean(liveAgent?.working) && synthesisRows.length > 0,
+    reducedMotion,
+    signature: `syn:${synthesisRows.map((r) => `${r.link.hypothesis_id}:${r.linkedCards.length}:${r.matchedGaps.length}`).join("|")}`,
+    scrollBlock: "center",
+  });
+  const activeRow = guided.playing ? (synthesisRows[guided.activeIndex] ?? null) : null;
+  const activeHypId = activeRow?.link.hypothesis_id ?? null;
+
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
       {showSynthBlueprint && liveAgent && (
@@ -676,13 +873,36 @@ export function SynthesisScene({
         className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
         bodyClassName="p-0"
         action={
-          <Button type="button" size="xs" variant="outline" className="h-7 gap-1" onClick={onOpenHypotheses}>
-            View hypotheses
-            <ArrowRight data-icon="inline-end" className="size-3" />
-          </Button>
+          <>
+            <StoryReplayButton story={guided} label="Replay synthesis" />
+            <Button type="button" size="xs" variant="outline" className="h-7 gap-1" onClick={onOpenHypotheses}>
+              View hypotheses
+              <ArrowRight data-icon="inline-end" className="size-3" />
+            </Button>
+          </>
         }
       >
         {liveAgent?.working && <LiveScanBeam actor={liveAgent.actor} reducedMotion={reducedMotion} />}
+        <StoryNarratorBar story={guided}>
+          {activeRow &&
+            (guided.beat === 0 ? (
+              <>
+                Linking <strong>{activeRow.linkedCards.length}</strong> verified literature{" "}
+                {activeRow.linkedCards.length === 1 ? "source" : "sources"} for{" "}
+                <strong>{activeRow.hypothesis?.label ?? `Row ${guided.activeIndex + 1}`}</strong>…
+              </>
+            ) : guided.beat === 1 ? (
+              <>
+                Mapping research gap ({activeRow.matchedGaps.length} linked) for{" "}
+                <strong>{activeRow.hypothesis?.label ?? `Row ${guided.activeIndex + 1}`}</strong>…
+              </>
+            ) : (
+              <>
+                Anchored <strong>{activeRow.hypothesis?.label ?? `Row ${guided.activeIndex + 1}`}</strong> to evidence
+                chain
+              </>
+            ))}
+        </StoryNarratorBar>
         {synthesisRows.length === 0 ? (
           <div className="px-4 py-8 text-center text-muted-foreground text-xs">
             No hypothesis evidence links recorded yet.
@@ -704,76 +924,103 @@ export function SynthesisScene({
                 </TableRow>
               </TableHeader>
               <TableBody className="@max-2xl:block">
-                {synthesisRows.map(({ link, hypothesis, linkedCards, matchedGaps }) => (
-                  <TableRow
-                    key={`${link.hypothesis_id}-v${link.version}`}
-                    className="border-border/60 hover:bg-muted/20 @max-2xl:flex @max-2xl:flex-col @max-2xl:gap-2 @max-2xl:p-4"
-                  >
-                    <TableCell className="whitespace-normal py-3 pl-4 align-middle @max-2xl:p-0">
-                      {linkedCards.length > 0 ? (
-                        <div className="flex flex-col items-start gap-2">
-                          {linkedCards.map((card) => (
-                            <button
-                              key={card.id}
-                              type="button"
-                              onClick={() => setSelectedCard(card)}
-                              title={card.title}
-                              className="group inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md text-left font-medium focus-visible:outline-2 focus-visible:outline-ring"
-                            >
-                              <span className="grid size-6 shrink-0 place-items-center rounded-md bg-teal-500/10 text-teal-700 transition-colors group-hover:bg-teal-500/20 dark:text-teal-300">
-                                <BookOpen className="size-3.5" aria-hidden />
-                              </span>
-                              <span className="underline-offset-4 group-hover:underline [overflow-wrap:anywhere]">
-                                {cardDisplayLabel(card)}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      ) : (
-                        <span className="text-muted-foreground">
-                          {link.refs.length > 0
-                            ? `${link.refs.length} data / other refs`
-                            : "No verified literature linked"}
-                        </span>
+                {synthesisRows.map(({ link, hypothesis, linkedCards, matchedGaps }, idx) => {
+                  const gState = guided.itemState(idx);
+                  const isWaiting = guided.playing && gState === "waiting";
+                  const isActive = guided.playing && gState === "active";
+                  const showGap = !guided.playing || gState === "done" || (isActive && guided.beat >= 1);
+                  const showHyp = !guided.playing || gState === "done" || (isActive && guided.beat >= 2);
+                  return (
+                    <TableRow
+                      key={`${link.hypothesis_id}-v${link.version}`}
+                      ref={guided.bindItem(idx)}
+                      className={cn(
+                        "border-border/60 transition-all duration-300 hover:bg-muted/20 @max-2xl:flex @max-2xl:flex-col @max-2xl:gap-2 @max-2xl:p-4",
+                        isWaiting && "opacity-35",
+                        isActive && "bg-sky-500/[0.06] ring-1 ring-inset ring-sky-500/35",
                       )}
-                    </TableCell>
-                    <TableCell className="whitespace-normal py-3 align-middle text-muted-foreground leading-relaxed @max-2xl:p-0">
-                      {matchedGaps.length > 0 ? (
-                        <div className="flex flex-col gap-1">
-                          <span className="line-clamp-2 text-foreground/90">
-                            {matchedGaps[0].text || matchedGaps[0].justification?.open_problem || "Recorded gap"}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedGap(matchedGaps[0])}
-                            className="w-fit cursor-pointer font-medium text-[11px] text-teal-700 hover:underline dark:text-teal-300"
-                          >
-                            Detail
-                          </button>
-                        </div>
-                      ) : (
-                        <span>No directly linked gap recorded</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="whitespace-normal py-3 pr-4 align-middle @max-2xl:order-first @max-2xl:p-0">
-                      <button
-                        type="button"
-                        onClick={onOpenHypotheses}
-                        className="flex w-full cursor-pointer items-center gap-2 text-left font-medium text-foreground transition-colors hover:text-teal-700 dark:hover:text-teal-300"
-                      >
-                        {hypothesis && (
-                          <span className="shrink-0 rounded-md bg-foreground px-1.5 py-0.5 font-mono text-[11px] font-semibold text-background">
-                            {hypothesis.label}
+                    >
+                      <TableCell className="whitespace-normal py-3 pl-4 align-middle @max-2xl:p-0">
+                        {linkedCards.length > 0 ? (
+                          <div className="flex flex-col items-start gap-2">
+                            {linkedCards.map((card) => (
+                              <button
+                                key={card.id}
+                                type="button"
+                                onClick={() => setSelectedCard(card)}
+                                title={card.title}
+                                className="group inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md text-left font-medium focus-visible:outline-2 focus-visible:outline-ring"
+                              >
+                                <span className="grid size-6 shrink-0 place-items-center rounded-md bg-teal-500/10 text-teal-700 transition-colors group-hover:bg-teal-500/20 dark:text-teal-300">
+                                  <BookOpen className="size-3.5" aria-hidden />
+                                </span>
+                                <span className="underline-offset-4 group-hover:underline [overflow-wrap:anywhere]">
+                                  {cardDisplayLabel(card)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">
+                            {link.refs.length > 0
+                              ? `${link.refs.length} data / other refs`
+                              : "No verified literature linked"}
                           </span>
                         )}
-                        <span className="line-clamp-3 min-w-0 flex-1 leading-relaxed [overflow-wrap:anywhere]">
-                          {hypothesis?.claim || link.statement || hypothesis?.title}
-                        </span>
-                        <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                      </button>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          "whitespace-normal py-3 align-middle text-muted-foreground leading-relaxed transition-opacity duration-300 @max-2xl:p-0",
+                          !showGap && "opacity-30",
+                        )}
+                      >
+                        {matchedGaps.length > 0 ? (
+                          <div className="flex flex-col gap-1">
+                            <span className="line-clamp-2 text-foreground/90">
+                              {matchedGaps[0].text || matchedGaps[0].justification?.open_problem || "Recorded gap"}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedGap(matchedGaps[0])}
+                              className="w-fit cursor-pointer font-medium text-[11px] text-teal-700 hover:underline dark:text-teal-300"
+                            >
+                              Detail
+                            </button>
+                          </div>
+                        ) : (
+                          <span>No directly linked gap recorded</span>
+                        )}
+                      </TableCell>
+                      <TableCell
+                        className={cn(
+                          "whitespace-normal py-3 pr-4 align-middle transition-opacity duration-300 @max-2xl:order-first @max-2xl:p-0",
+                          !showHyp && "opacity-30",
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={onOpenHypotheses}
+                          className="flex w-full cursor-pointer items-center gap-2 text-left font-medium text-foreground transition-colors hover:text-teal-700 dark:hover:text-teal-300"
+                        >
+                          {hypothesis && (
+                            <span
+                              className={cn(
+                                "shrink-0 rounded-md bg-foreground px-1.5 py-0.5 font-mono font-semibold text-[11px] text-background transition-transform duration-200",
+                                isActive && guided.beat === 2 && "scale-110",
+                              )}
+                            >
+                              {hypothesis.label}
+                            </span>
+                          )}
+                          <span className="line-clamp-3 min-w-0 flex-1 leading-relaxed [overflow-wrap:anywhere]">
+                            {hypothesis?.claim || link.statement || hypothesis?.title}
+                          </span>
+                          <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                        </button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>
@@ -838,13 +1085,20 @@ export function SynthesisScene({
                     </TableCell>
                     {synthesisRows.map(({ link }) => {
                       const isLinked = link.verified_source_ids.includes(card.id);
+                      const colActive = activeHypId === link.hypothesis_id;
                       return (
-                        <TableCell key={link.hypothesis_id} className="px-1 py-2.5 text-center">
+                        <TableCell
+                          key={link.hypothesis_id}
+                          className={cn("px-1 py-2.5 text-center transition-colors", colActive && "bg-sky-500/[0.06]")}
+                        >
                           {isLinked ? (
                             <button
                               type="button"
                               onClick={() => setSelectedCard(card)}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-teal-600/25 bg-teal-500/10 px-2 py-0.5 font-medium text-[11px] text-teal-800 hover:bg-teal-500/15 dark:border-teal-400/30 dark:text-teal-300"
+                              className={cn(
+                                "inline-flex cursor-pointer items-center gap-1 rounded-md border border-teal-600/25 bg-teal-500/10 px-2 py-0.5 font-medium text-[11px] text-teal-800 transition-transform hover:bg-teal-500/15 dark:border-teal-400/30 dark:text-teal-300",
+                                colActive && "ring-1 ring-teal-500/45",
+                              )}
                             >
                               <Check className="size-3" aria-hidden />
                               <span className="@max-lg:sr-only">Linked</span>

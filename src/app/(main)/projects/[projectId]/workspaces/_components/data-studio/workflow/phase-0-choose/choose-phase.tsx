@@ -176,7 +176,7 @@ export function ChoosePhase({
       purpose="Pick a dataset from this project, upload a file, or connect a data source."
     >
       {liveBanner}
-      <section className="relative">
+      <section data-dsw-reveal="selection" className="relative">
         {isChecking ? (
           <div
             role="status"
@@ -361,6 +361,7 @@ export function ChoosePhase({
                 return (
                   <li
                     key={dataset.id}
+                    data-dsw-reveal={dataset.id}
                     className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-3 p-3 transition-colors hover:bg-muted/30"
                   >
                     <span className={`grid size-7 place-items-center rounded-md border ${dswTone.data}`}>

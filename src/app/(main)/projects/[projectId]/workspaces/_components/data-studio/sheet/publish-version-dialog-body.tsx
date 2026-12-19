@@ -27,7 +27,12 @@ import { useApiQuery } from "@/hooks/use-api";
 import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { dataHandoffKey, dataProgressKey } from "@/hooks/use-data-studio";
 import { dswRootKey, invalidateDswWorkspace, useDswWorkingRevisionQuery } from "@/hooks/use-dsw-workflow";
-import { type DataHandoffDocument, type DataProgressResponse, dswHandoff } from "@/lib/api/services/dsw";
+import {
+  canPublishRevision,
+  type DataHandoffDocument,
+  type DataProgressResponse,
+  dswHandoff,
+} from "@/lib/api/services/dsw";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 
 import { currentHandoffForVersion, deriveReadinessView, type ReadinessStatus } from "../readiness-model";
@@ -210,7 +215,13 @@ export function PublishVersionDialogBody({
 
   const loadingPreview = workingRevision.isPending || (revisionNumber !== null && previewQuery.isPending);
   const canPublishNow =
-    canWrite && !publishing && revisionNumber !== null && !loadingPreview && integrityErrors.length === 0;
+    canWrite &&
+    !publishing &&
+    revisionNumber !== null &&
+    !loadingPreview &&
+    previewQuery.isSuccess &&
+    !previewQuery.isFetching &&
+    canPublishRevision(previewQuery.data, restatement);
 
   const handlePublish = async () => {
     if (!canPublishNow || revisionNumber === null) return;
@@ -423,7 +434,10 @@ export function PublishVersionDialogBody({
       {/* 5. Optional note */}
       <div className="flex flex-col gap-1.5">
         <label htmlFor="publish-version-note" className="font-medium text-foreground text-xs">
-          Version notes <span className="font-normal text-muted-foreground">(optional)</span>
+          Version notes{" "}
+          <span className="font-normal text-muted-foreground">
+            {previewQuery.data?.publication_review?.requires_restatement ? "(required)" : "(optional)"}
+          </span>
         </label>
         <Textarea
           id="publish-version-note"

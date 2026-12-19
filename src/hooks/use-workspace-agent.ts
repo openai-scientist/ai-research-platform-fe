@@ -33,6 +33,8 @@ import {
 } from "@/lib/api/services/dsw";
 import { ApiError } from "@/types/api";
 
+import { submitWorkspaceTurn } from "./workspace-turn";
+
 const SESSION_STORAGE_PREFIX = "openai-scientist.dsw.session:";
 
 interface StoredSession {
@@ -91,7 +93,7 @@ type Action =
   | { type: "tutor_starting" }
   | { type: "tutor_started"; sessionId: string; turnId: string }
   | { type: "tutor_failed" }
-  | { type: "starting" }
+  | { type: "turn_sync"; sessionId: string; status: string; turnId: string | null }
   | { type: "mode_local"; mode: AgentMode }
   | { type: "reset" };
 
@@ -158,14 +160,27 @@ function reducer(state: TimelineState, action: Action): TimelineState {
           turnStatus: "idle",
         },
       };
-    case "starting":
-      return {
-        ...state,
-        turnStatus: "starting",
-        activeActor: "agent",
-        turnStartedAtMs: Date.now(),
-        liveSteps: [],
-      };
+    case "turn_sync": {
+      if (action.status === "running") {
+        const sameTurn = state.activeTurnId === action.turnId && state.turnStatus === "working";
+        return {
+          ...state,
+          sessionId: action.sessionId,
+          turnStatus: "working",
+          activeTurnId: action.turnId,
+          activeActor: "agent",
+          turnStartedAtMs: sameTurn ? state.turnStartedAtMs : Date.now(),
+          liveSteps: sameTurn ? state.liveSteps : [],
+        };
+      }
+      if (action.status === "waiting_approval") {
+        return { ...state, turnStatus: "waiting_approval", activeTurnId: action.turnId };
+      }
+      if (action.status === "idle" && (state.turnStatus === "working" || state.turnStatus === "starting")) {
+        return { ...state, turnStatus: "idle", activeTurnId: null, activeActor: null };
+      }
+      return state;
+    }
     case "mode_local":
       return { ...state, mode: action.mode };
     case "reset":
@@ -210,11 +225,13 @@ export function useWorkspaceAgent({
   workspaceId,
   enabled,
   canWrite,
+  inheritWorkspaceMode = false,
 }: {
   projectId: string;
   workspaceId: string;
   enabled: boolean;
   canWrite: boolean;
+  inheritWorkspaceMode?: boolean;
 }): WorkspaceAgentController {
   const queryClient = useQueryClient();
   const pathname = usePathname();
@@ -237,6 +254,10 @@ export function useWorkspaceAgent({
   const sessionIdRef = useRef<string | null>(null);
   const modeRef = useRef<AgentMode>("together");
   const turnStatusRef = useRef(timeline.turnStatus);
+  const turnEvents = useRef(0);
+  const pendingTurns = useRef(new Set<string>());
+  const lastSubmission = useRef<Promise<void> | null>(null);
+  const scope = useRef(new AbortController());
   const invalidateTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   sessionIdRef.current = sessionId ?? timeline.sessionId;
@@ -258,6 +279,11 @@ export function useWorkspaceAgent({
 
   // Reset & discover session when workspace or selected run changes.
   useEffect(() => {
+    const controller = new AbortController();
+    scope.current = controller;
+    pendingTurns.current = new Set();
+    lastSubmission.current = null;
+    setBusyAction(false);
     dispatch({ type: "reset" });
     setError(null);
     const stored = readStoredSession(sessionScopeKey);
@@ -270,9 +296,8 @@ export function useWorkspaceAgent({
       setMode("together");
     }
 
-    if (!enabled || !projectId || !workspaceId) return;
-
-    const controller = new AbortController();
+    if (!enabled || !projectId || !workspaceId) return () => controller.abort();
+    const discoveryVersion = turnEvents.current;
     void dswAgentChat
       .listSessions(projectId, workspaceId, controller.signal, runId)
       .then((sessions) => {
@@ -281,6 +306,7 @@ export function useWorkspaceAgent({
         if (tutorSession) {
           dispatch({ type: "tutor_sync", sessionId: tutorSession.id, status: tutorSession.status });
         }
+        if (discoveryVersion !== turnEvents.current) return;
         const workingSessions = sessions.filter((s) => s.role !== "tutor" && s.role !== "critic");
         if (workingSessions.length === 0) return;
         const preferred: AgentSessionItem =
@@ -342,7 +368,7 @@ export function useWorkspaceAgent({
     const stop = subscribeWorkspaceEvents(
       projectId,
       workspaceId,
-      { after: 0 },
+      { after: 0, runId },
       {
         onRecord: (record, live) => {
           if (!live) {
@@ -351,7 +377,21 @@ export function useWorkspaceAgent({
           }
           flushReplay();
           setIsReplaying(false);
+          if ((record.kind === "turn.started" || record.kind === "turn.finished") && record.payload?.role !== "tutor") {
+            turnEvents.current += 1;
+          }
           dispatch({ type: "record", record });
+          if (
+            runId &&
+            (record.kind === "run.goal_updated" ||
+              record.kind === "run.finished" ||
+              (record.kind === "turn.finished" && record.payload?.role === "assistant"))
+          ) {
+            void queryClient.invalidateQueries({ queryKey: ["stage-run-detail", projectId, workspaceId, runId] });
+            if (record.kind !== "turn.finished") {
+              void queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] });
+            }
+          }
           if (MUTATING_RECORD_KINDS.has(record.kind)) {
             scheduleInvalidate();
             const toolName = typeof record.payload?.tool === "string" ? record.payload.tool : "";
@@ -384,16 +424,18 @@ export function useWorkspaceAgent({
       replayQueue = [];
       stop();
     };
-  }, [enabled, projectId, queryClient, scheduleInvalidate, workspaceId]);
+  }, [enabled, projectId, queryClient, runId, scheduleInvalidate, workspaceId]);
 
   const ensureSession = useCallback(async (): Promise<string> => {
     if (sessionIdRef.current) return sessionIdRef.current;
+    const { signal } = scope.current;
     const { data: created } = await dswAgentChat.openSession(
       projectId,
       workspaceId,
-      { mode: modeRef.current, role: "assistant" },
+      { mode: inheritWorkspaceMode ? null : modeRef.current, role: "assistant" },
       runId,
     );
+    signal.throwIfAborted();
     const nextMode: AgentMode = isAgentMode(created.mode) ? created.mode : modeRef.current;
     sessionIdRef.current = created.id;
     setSessionId(created.id);
@@ -401,7 +443,7 @@ export function useWorkspaceAgent({
     writeStoredSession(sessionScopeKey, { id: created.id, mode: nextMode });
     dispatch({ type: "session_sync", sessionId: created.id, mode: nextMode, status: created.status });
     return created.id;
-  }, [projectId, runId, sessionScopeKey, workspaceId]);
+  }, [inheritWorkspaceMode, projectId, runId, sessionScopeKey, workspaceId]);
 
   const reportError = useCallback(
     (err: unknown) => {
@@ -422,74 +464,89 @@ export function useWorkspaceAgent({
     [projectId, queryClient, workspaceId],
   );
 
-  const startAgent = useCallback(
-    async (prompt = DEFAULT_START_PROMPT) => {
-      if (!canWrite) return;
+  const submit = useCallback(
+    async (text: string, startOnly: boolean, displayText?: string) => {
+      const pending = pendingTurns.current;
+      if (!canWrite || !text || pending.has(text) || (startOnly && pending.size)) return;
+      const { signal } = scope.current;
+      const previous = lastSubmission.current;
+      pending.add(text);
       setBusyAction(true);
       setError(null);
-      try {
-        const sid = await ensureSession();
-        dispatch({ type: "starting" });
-        await dswAgentChat.sendTurn(projectId, workspaceId, sid, prompt, runId);
-      } catch (err) {
-        if (err instanceof ApiError && err.code === "NOT_FOUND" && sessionIdRef.current) {
-          // Stale local session id: open a fresh session once and retry.
+
+      const send = async () => {
+        // Serialize distinct instructions too, including the first session creation.
+        if (previous !== null) await previous;
+        if (signal.aborted) return;
+        turnEvents.current += 1;
+        if (displayText !== undefined) {
+          const observed = timeline.items.filter((item) => item.kind === "user_message" && item.text === text).length;
+          const ordinal = Math.max(observed, overrideReservations.current.get(text) ?? 0);
+          overrideReservations.current.set(text, ordinal + 1);
+          setUserTextOverrides((current) => new Map(current).set(JSON.stringify([text, ordinal]), displayText));
+        }
+
+        const deliver = async () => {
+          const sid = await ensureSession();
+          const version = turnEvents.current;
+          await submitWorkspaceTurn({
+            projectId,
+            workspaceId,
+            sessionId: sid,
+            runId,
+            text,
+            startOnly,
+            signal,
+            running: turnStatusRef.current === "working" || turnStatusRef.current === "starting",
+            sync(status, turnId) {
+              // A live turn boundary supersedes an older HTTP response.
+              if (signal.aborted || sid !== sessionIdRef.current || version !== turnEvents.current) return;
+              if (status === "running") turnStatusRef.current = "working";
+              else if (status === "idle" || status === "waiting_approval") turnStatusRef.current = status;
+              dispatch({ type: "turn_sync", sessionId: sid, status, turnId });
+            },
+          });
+        };
+        try {
+          await deliver();
+        } catch (err) {
+          if (
+            signal.aborted ||
+            !startOnly ||
+            !sessionIdRef.current ||
+            !(err instanceof ApiError && err.code === "NOT_FOUND")
+          ) {
+            throw err;
+          }
+          // Retry a stale stored session once, only for an explicit Start.
           sessionIdRef.current = null;
           setSessionId(null);
           writeStoredSession(sessionScopeKey, null);
-          try {
-            const sid = await ensureSession();
-            dispatch({ type: "starting" });
-            await dswAgentChat.sendTurn(projectId, workspaceId, sid, prompt, runId);
-            return;
-          } catch (retryErr) {
-            reportError(retryErr);
-            return;
-          }
+          await deliver();
         }
-        reportError(err);
+      };
+
+      const submission = send().catch((err) => {
+        if (!signal.aborted) reportError(err);
+      });
+      lastSubmission.current = submission;
+      try {
+        await submission;
       } finally {
-        setBusyAction(false);
+        pending.delete(text);
+        if (!signal.aborted && lastSubmission.current === submission) {
+          lastSubmission.current = null;
+          setBusyAction(false);
+        }
       }
     },
-    [canWrite, ensureSession, projectId, reportError, runId, sessionScopeKey, workspaceId],
+    [canWrite, ensureSession, projectId, reportError, runId, sessionScopeKey, timeline.items, workspaceId],
   );
 
+  const startAgent = useCallback((prompt = DEFAULT_START_PROMPT) => submit(prompt, true), [submit]);
   const sendText = useCallback(
-    async (rawText: string, displayText?: string) => {
-      const text = rawText.trim();
-      if (!text || !canWrite) return;
-      if (displayText !== undefined) {
-        const observed = timeline.items.filter((item) => item.kind === "user_message" && item.text === text).length;
-        const ordinal = Math.max(observed, overrideReservations.current.get(text) ?? 0);
-        overrideReservations.current.set(text, ordinal + 1);
-        setUserTextOverrides((current) => new Map(current).set(JSON.stringify([text, ordinal]), displayText));
-      }
-      setBusyAction(true);
-      setError(null);
-      try {
-        const sid = await ensureSession();
-        const isRunning = turnStatusRef.current === "working" || turnStatusRef.current === "starting";
-        if (isRunning) {
-          try {
-            await dswAgentChat.sendMessage(projectId, workspaceId, sid, text, runId);
-            return;
-          } catch (msgErr) {
-            // If the turn finished just before sendMessage arrived, fall through to start a new turn.
-            if (!(msgErr instanceof ApiError && msgErr.code === "NOT_RUNNING")) {
-              throw msgErr;
-            }
-          }
-        }
-        dispatch({ type: "starting" });
-        await dswAgentChat.sendTurn(projectId, workspaceId, sid, text, runId);
-      } catch (err) {
-        reportError(err);
-      } finally {
-        setBusyAction(false);
-      }
-    },
-    [canWrite, ensureSession, projectId, reportError, runId, workspaceId, timeline.items],
+    (rawText: string, displayText?: string) => submit(rawText.trim(), false, displayText),
+    [submit],
   );
 
   const resolveWaitingSession = useCallback(async (): Promise<string | null> => {

@@ -86,6 +86,10 @@ export interface ApprovalPreviewInfo {
   direction?: "forward" | "back";
   openExits?: string[];
   questionChoice?: QuestionChoicePreview;
+  questionCorrection?: {
+    current: string | Record<string, unknown>;
+    proposed: string | Record<string, unknown>;
+  };
 }
 
 export interface TimelineItemBase {
@@ -144,6 +148,7 @@ export interface AskQuestionItem extends TimelineItemBase {
 
 export interface ApprovalRequestItem extends TimelineItemBase {
   kind: "approval_request";
+  recommended?: boolean;
   callId: string;
   tool: string;
   title: string;
@@ -243,14 +248,25 @@ export const INITIAL_TUTOR_STATE: TutorTimelineState = {
   liveSteps: [],
 };
 
+export interface TurnOutcomeRecord {
+  status: AgentTurnStatus;
+  rawStatus: string;
+  error?: string | null;
+  summary?: string | null;
+  at: string;
+}
+
 export interface TimelineState {
   items: TimelineItem[];
   lastSeq: number;
   sessionId: string | null;
   mode: AgentMode | null;
   turnStatus: AgentTurnStatus;
+  lastTurnOutcome?: TurnOutcomeRecord | null;
   activeTurnId: string | null;
   activeActor: TimelineActor | null;
+  /** A concurrent answer check has its own turn, separate from the Data agent. */
+  backgroundCriticId?: string | null;
   pendingCallIds: string[];
   streaming: StreamingBuffer | null;
   turnStartedAtMs: number | null;
@@ -260,6 +276,8 @@ export interface TimelineState {
   latestAgentArtifact: AgentArtifactPointer | null;
   /** Phase key from the most recent `phase.entered` Study Record, if any. */
   phaseEnteredKey: WorkflowPhaseKey | null;
+  returnReason: string | null;
+  deferredMoves: string[];
   /** Most recent non-baseline phase observed in Study Records (tool / phase / critic). */
   currentPhase: WorkflowPhaseKey | null;
   /** Catalogue searches & dataset choice records surfaced on Phase 01 (Choose). */
@@ -274,6 +292,7 @@ export const INITIAL_TIMELINE_STATE: TimelineState = {
   sessionId: null,
   mode: null,
   turnStatus: "idle",
+  lastTurnOutcome: null,
   activeTurnId: null,
   activeActor: null,
   pendingCallIds: [],
@@ -283,6 +302,8 @@ export const INITIAL_TIMELINE_STATE: TimelineState = {
   hasAgentActivity: false,
   latestAgentArtifact: null,
   phaseEnteredKey: null,
+  returnReason: null,
+  deferredMoves: [],
   currentPhase: null,
   chooseArtifacts: {
     searches: [],
@@ -913,6 +934,9 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
         .filter((item) => item.length > 0)
     : undefined;
   const questionChoice = parseQuestionChoicePreview(obj) ?? undefined;
+  const current = asRecord(obj.current) ?? asString(obj.current);
+  const proposed = asRecord(obj.proposed) ?? asString(obj.proposed);
+  const questionCorrection = current && proposed ? { current, proposed } : undefined;
 
   const metrics: ApprovalPreviewMetric[] = [];
   for (const [key, value] of Object.entries(obj)) {
@@ -935,11 +959,18 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
     metrics.push({ label, value: formatted });
   }
 
-  if (metrics.length === 0 && !fromPhase && !toPhase && (!openExits || openExits.length === 0) && !questionChoice) {
+  if (
+    metrics.length === 0 &&
+    !fromPhase &&
+    !toPhase &&
+    (!openExits || openExits.length === 0) &&
+    !questionChoice &&
+    !questionCorrection
+  ) {
     return null;
   }
 
-  return { metrics, fromPhase, toPhase, direction, openExits, questionChoice };
+  return { metrics, fromPhase, toPhase, direction, openExits, questionChoice, questionCorrection };
 }
 
 function isAskResearcherRequest(payload: Record<string, unknown>): boolean {
@@ -1081,6 +1112,40 @@ function computeHasPendingChoice(items: readonly TimelineItem[]): boolean {
 export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem): TimelineState {
   if (record.seq <= state.lastSeq) return state;
 
+  const role = asString(record.payload.role)?.trim().toLowerCase();
+  const turnId = asString(record.payload.turn_id);
+  const backgroundCheck =
+    role === "critic" &&
+    turnId &&
+    (turnId === state.backgroundCriticId ||
+      (state.activeActor !== "critic" &&
+        (state.turnStatus === "working" ||
+          state.turnStatus === "starting" ||
+          state.turnStatus === "waiting_approval") &&
+        state.activeTurnId !== turnId));
+
+  const next = applyStudyRecord(state, record);
+  if (!backgroundCheck) return next;
+
+  // Keep the critic's activity cards, but only the foreground turn owns the
+  // composer, progress indicator, streamed response and pending decisions.
+  return {
+    ...next,
+    backgroundCriticId: record.kind === "turn.finished" ? null : turnId,
+    sessionId: state.sessionId,
+    activeActor: state.activeActor,
+    activeTurnId: state.activeTurnId,
+    mode: state.mode,
+    turnStatus: state.turnStatus,
+    turnStartedAtMs: state.turnStartedAtMs,
+    liveSteps: state.liveSteps,
+    streaming: state.streaming,
+    pendingCallIds: state.pendingCallIds,
+    currentPhase: state.currentPhase,
+  };
+}
+
+function applyStudyRecord(state: TimelineState, record: StudyRecordItem): TimelineState {
   const p = record.payload;
   const actor = actorFromRecord(record);
   const payloadSessionId = asString(p.session_id);
@@ -1748,7 +1813,24 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       const args = asRecord(p.arguments);
       const desc = describeToolCall(tool, args, undefined, asString(p.title));
       const preview = parseApprovalPreview(p.preview);
-      const artifactPhase = desc.phase ?? phaseKeyFromRaw(preview?.toPhase) ?? next.currentPhase ?? undefined;
+      const approvalPhase = phaseKeyFromRaw(p.phase);
+      const artifactPhase =
+        approvalPhase === "verify"
+          ? approvalPhase
+          : (desc.phase ?? phaseKeyFromRaw(preview?.toPhase) ?? next.currentPhase ?? undefined);
+      let approvalTitle = desc.title;
+      if (tool === "data_confirm_role" && asString(args?.column) && asString(args?.role)) {
+        approvalTitle = "Mark " + args?.column + " as " + args?.role + "?";
+      } else if (tool === "data_settle_timing" && Array.isArray(args?.items)) {
+        const timing = args.items.flatMap((value) => {
+          const item = asRecord(value);
+          const name = asString(item?.column);
+          return name ? [name + (item?.known_before ? " (available)" : " (unavailable)")] : [];
+        });
+        if (timing.length) approvalTitle = "Confirm availability at prediction time for " + timing.join(", ") + "?";
+      } else if (tool === "data_approve_step") {
+        approvalTitle = "Apply this cleaning step?";
+      }
       const doneList = Array.isArray(p.done)
         ? p.done.filter((entry): entry is string => typeof entry === "string")
         : [];
@@ -1765,14 +1847,15 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           kind: "approval_request",
           callId,
           tool,
-          title: desc.title,
-          why: asString(p.why) ?? asString(args?.reason),
+          title: approvalTitle,
+          why: asString(args?.reason) ?? asString(p.why),
           reason: asString(p.reason) ?? "approval",
           needsPrediction,
           predictionPrompt,
           preview,
           doneList,
           nextTitle: asString(p.next),
+          recommended: typeof p.recommended === "boolean" ? p.recommended : undefined,
           artifactPhase,
           state: "open",
         },
@@ -1884,6 +1967,10 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     }
 
     case "ask.deferred": {
+      const question = asString(p.question);
+      if (question && Array.isArray(p.blocks) && p.blocks.includes("propose_phase_change")) {
+        next.deferredMoves = Array.from(new Set([...next.deferredMoves, question]));
+      }
       pushItem({
         id: record.id,
         seq: record.seq,
@@ -1897,6 +1984,10 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       });
       return next;
     }
+
+    case "ask.resolved":
+      next.deferredMoves = next.deferredMoves.filter((question) => question !== p.question);
+      return next;
 
     case "claim.lowered": {
       const scope = Array.isArray(p.scope) ? p.scope.filter((s): s is string => typeof s === "string") : [];
@@ -2097,10 +2188,15 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     case "phase.entered": {
       const targetPhase = phaseKeyFromRaw(p.phase);
       const meta = targetPhase ? PHASE_META_BY_KEY[targetPhase] : null;
+      const from = phaseKeyFromRaw(p.from_phase);
       if (targetPhase) {
         next = {
           ...next,
           phaseEnteredKey: targetPhase,
+          returnReason:
+            from && PHASE_META_BY_KEY[from].number > PHASE_META_BY_KEY[targetPhase].number
+              ? (asString(p.reason) ?? `Returned from ${PHASE_META_BY_KEY[from].title}.`)
+              : null,
           currentPhase: targetPhase,
         };
       }
@@ -2396,9 +2492,18 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       else if (status === "cancelled") turnStatus = "cancelled";
       else if (status === "failed") turnStatus = "failed";
 
+      const errorText = asString(p.error) ?? asString(p.message) ?? asString(p.reason);
+      const summaryText = asString(p.summary) ?? asString(p.detail);
       next = {
         ...next,
         turnStatus,
+        lastTurnOutcome: {
+          status: turnStatus,
+          rawStatus: status,
+          error: errorText,
+          summary: summaryText,
+          at: record.created_at,
+        },
         activeTurnId: turnStatus === "waiting_approval" ? (turnId ?? next.activeTurnId) : null,
         activeActor: turnStatus === "waiting_approval" ? next.activeActor : null,
         streaming: null,
@@ -2538,7 +2643,6 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     case "usage":
     case "skill.upgrade_offered":
     case "skill.upgraded":
-    case "ask.resolved":
     case "ask.answered":
     case "ask.clarified":
     case "ask.limitation":
@@ -2574,7 +2678,14 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
 
 /** Appends live streamed tokens (`event: delta`) into the active streaming buffer. */
 export function reduceAgentDelta(state: TimelineState, delta: AgentDeltaEvent): TimelineState {
-  if (!delta.text) return state;
+  if (!delta.text || delta.turn_id === state.backgroundCriticId) return state;
+  if (
+    delta.role === "critic" &&
+    state.activeActor !== "critic" &&
+    state.activeTurnId &&
+    state.activeTurnId !== delta.turn_id
+  )
+    return state;
   const isTutorDelta =
     delta.role?.trim().toLowerCase() === "tutor" ||
     Boolean(state.tutor.activeTurnId && delta.turn_id === state.tutor.activeTurnId);
@@ -2770,9 +2881,7 @@ export function deriveUnifiedStudioStatus(input: {
   if (input.allPhasesDone) {
     return { kind: "done", label: "Done", pulse: false };
   }
-  if (input.turnStatus === "done") {
-    return { kind: "done", label: "Done", pulse: false };
-  }
+  // A completed agent turn can leave workflow steps waiting for evidence or a decision.
   return { kind: "ready", label: "Ready", pulse: false };
 }
 
@@ -2802,4 +2911,221 @@ export function deriveUnifiedComposerReason(input: {
     return { text: "No agent model is configured on this server.", tone: "error" };
   }
   return null;
+}
+
+export interface PauseExplanation {
+  kind: "failed" | "cancelled" | "budget" | "interrupted" | "data_need" | "blocker" | "turn_done" | "idle";
+  tone: "error" | "warning" | "neutral";
+  title: string;
+  reason: string;
+  fullDetail?: string | null;
+}
+
+function cleanPauseText(raw: string): string {
+  return stripInternalIdsFromCopy(raw)
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^\s*[-*•]\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function shortenPauseText(clean: string, maxLen = 220): { short: string; truncated: boolean } {
+  if (clean.length <= maxLen) return { short: clean, truncated: false };
+  const slice = clean.slice(0, maxLen);
+  const sentenceEnd = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
+  if (sentenceEnd >= Math.floor(maxLen * 0.45)) {
+    return { short: slice.slice(0, sentenceEnd + 1).trim(), truncated: true };
+  }
+  const wordEnd = slice.lastIndexOf(" ");
+  const cut = wordEnd >= Math.floor(maxLen * 0.6) ? slice.slice(0, wordEnd) : slice;
+  return { short: `${cut.replace(/[,;:\-–]+$/, "").trim()}…`, truncated: true };
+}
+
+function isDataNeedStep(item: TimelineItem): boolean {
+  if (item.kind !== "tool_card") return false;
+  const hay = `${item.tool} ${item.title} ${item.summary ?? ""}`.toLowerCase();
+  return /data_need|need_from_data|information needed from data workspace|request_data|data[- ]stage request/.test(hay);
+}
+
+/**
+ * Derives a clear, specific explanation for why a run is currently paused/idle
+ * (failed turn, manual stop, budget limit, Data Workspace request, blocker, or agent's final summary).
+ */
+export function derivePauseExplanation(
+  input: {
+    turnStatus: AgentTurnStatus;
+    lastTurnOutcome?: TurnOutcomeRecord | null;
+    items: readonly TimelineItem[];
+    deferredMoves?: readonly string[];
+  },
+  opts?: {
+    blockers?: readonly string[];
+  },
+): PauseExplanation {
+  const { turnStatus, lastTurnOutcome, items, deferredMoves = [] } = input;
+  const blockers = (opts?.blockers ?? []).map((b) => b.trim()).filter(Boolean);
+
+  // Gather items from the latest turn (after the most recent user message or last 12 items).
+  let latestTurnStart = Math.max(0, items.length - 12);
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (items[i]?.kind === "user_message") {
+      latestTurnStart = i + 1;
+      break;
+    }
+  }
+  const recentItems = items.slice(latestTurnStart);
+
+  // Latest non-empty agent message (prefer current turn, fallback to most recent overall).
+  let latestAgentMsg: AgentMessageItem | null = null;
+  for (let i = recentItems.length - 1; i >= 0; i -= 1) {
+    const it = recentItems[i];
+    if (it?.kind === "agent_message" && it.actor !== "critic" && it.text.trim()) {
+      latestAgentMsg = it;
+      break;
+    }
+  }
+  if (!latestAgentMsg) {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const it = items[i];
+      if (it?.kind === "agent_message" && it.actor !== "critic" && it.text.trim()) {
+        latestAgentMsg = it;
+        break;
+      }
+    }
+  }
+
+  const latestAgentClean = latestAgentMsg ? cleanPauseText(latestAgentMsg.text) : "";
+  const latestAgentShort = latestAgentClean ? shortenPauseText(latestAgentClean) : null;
+
+  // 1. Failed turn
+  if (turnStatus === "failed") {
+    const errorNote = [...recentItems].reverse().find((it) => it.kind === "decision_note" && it.tone === "error");
+    const failedTool = [...recentItems].reverse().find((it) => it.kind === "tool_card" && it.status === "failed");
+    const rawReason =
+      lastTurnOutcome?.error?.trim() ||
+      lastTurnOutcome?.summary?.trim() ||
+      (errorNote?.kind === "decision_note" ? errorNote.detail?.trim() : null) ||
+      (failedTool?.kind === "tool_card" ? [failedTool.title, failedTool.summary].filter(Boolean).join(": ") : null) ||
+      "The last agent turn failed before completing this step.";
+    const clean = cleanPauseText(rawReason);
+    const { short, truncated } = shortenPauseText(clean);
+    return {
+      kind: "failed",
+      tone: "error",
+      title: "Turn failed",
+      reason: short,
+      fullDetail: truncated ? clean : null,
+    };
+  }
+
+  // 2. Cancelled by user
+  if (turnStatus === "cancelled") {
+    return {
+      kind: "cancelled",
+      tone: "neutral",
+      title: "Stopped by you",
+      reason: "You stopped the agent mid-turn. Click Continue whenever you want to resume.",
+    };
+  }
+
+  // 3. Budget pause or interrupted turn
+  if (turnStatus === "paused") {
+    const isBudget = lastTurnOutcome?.rawStatus === "paused";
+    const pauseNote = [...recentItems]
+      .reverse()
+      .find((it) => it.kind === "decision_note" && it.tone === "warning" && it.title.startsWith("Turn paused"));
+    const rawDetail =
+      lastTurnOutcome?.summary?.trim() ||
+      (pauseNote?.kind === "decision_note" ? pauseNote.detail?.trim() : null) ||
+      latestAgentClean ||
+      (isBudget
+        ? "The agent reached the turn step or token budget. Continue to grant another turn."
+        : "The agent turn was interrupted before finishing this step.");
+    const clean = cleanPauseText(rawDetail);
+    const { short, truncated } = shortenPauseText(clean);
+    return {
+      kind: isBudget ? "budget" : "interrupted",
+      tone: "warning",
+      title: isBudget ? "Paused · budget limit reached" : "Paused before finishing",
+      reason: short,
+      fullDetail: truncated ? clean : null,
+    };
+  }
+
+  // 4. Data Workspace request recorded in the latest turn (e.g., revised Data Card needed)
+  const dataNeedTool = [...recentItems].reverse().find(isDataNeedStep);
+  if (dataNeedTool && dataNeedTool.kind === "tool_card") {
+    const toolNote = [dataNeedTool.title, dataNeedTool.summary].filter(Boolean).join(" — ");
+    const baseText = latestAgentClean || toolNote;
+    const clean = cleanPauseText(baseText);
+    const { short, truncated } = shortenPauseText(clean);
+    return {
+      kind: "data_need",
+      tone: "warning",
+      title: "Waiting on Data Workspace",
+      reason: short || "The agent recorded a request for an updated Data Card and paused.",
+      fullDetail: truncated ? clean : latestAgentClean && latestAgentClean !== short ? latestAgentClean : null,
+    };
+  }
+
+  // 5. Deferred question blocking phase change, or explicit blockers
+  if (deferredMoves.length > 0) {
+    const clean = cleanPauseText(deferredMoves[0]);
+    const { short, truncated } = shortenPauseText(clean);
+    return {
+      kind: "blocker",
+      tone: "warning",
+      title: "Paused · deferred question open",
+      reason: short,
+      fullDetail: truncated ? clean : null,
+    };
+  }
+
+  if (blockers.length > 0) {
+    const clean = cleanPauseText(blockers[0]);
+    const { short, truncated } = shortenPauseText(clean);
+    return {
+      kind: "blocker",
+      tone: "warning",
+      title: "Paused · blocker needs attention",
+      reason: short,
+      fullDetail: truncated ? clean : null,
+    };
+  }
+
+  // 6. Agent ended its turn normally with a closing explanation
+  if (latestAgentShort) {
+    return {
+      kind: "turn_done",
+      tone: "neutral",
+      title: "Agent finished its turn",
+      reason: latestAgentShort.short,
+      fullDetail: latestAgentShort.truncated ? latestAgentClean : null,
+    };
+  }
+
+  // 7. Fallback to latest completed tool action in the timeline
+  const lastTool = [...items].reverse().find((it) => it.kind === "tool_card");
+  if (lastTool && lastTool.kind === "tool_card") {
+    const text = cleanPauseText(
+      `Last completed: ${lastTool.title}${lastTool.summary ? ` — ${lastTool.summary}` : ""}. Continue to keep advancing.`,
+    );
+    const { short, truncated } = shortenPauseText(text);
+    return {
+      kind: "turn_done",
+      tone: "neutral",
+      title: "Agent finished its turn",
+      reason: short,
+      fullDetail: truncated ? text : null,
+    };
+  }
+
+  return {
+    kind: "idle",
+    tone: "neutral",
+    title: "Paused",
+    reason: "The agent is not currently running. Continue when you are ready.",
+  };
 }

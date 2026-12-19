@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 
 import type { Metadata } from "next";
 
+import { APP_CONFIG } from "@/config/app-config";
 import { getRoleHomePath } from "@/lib/auth/auth-config";
 import { getAuthenticatedUser } from "@/server/auth";
 import { ProjectRole } from "@/types/enums";
@@ -10,7 +11,7 @@ import { TopBarShell } from "../_components/top-bar-shell";
 import { ReviewQueue } from "./_components/review-queue";
 
 export const metadata: Metadata = {
-  title: "Review queue · OpenAI Scientist",
+  title: `Review queue · ${APP_CONFIG.name}`,
   description: "Findings waiting for review across all research projects.",
 };
 

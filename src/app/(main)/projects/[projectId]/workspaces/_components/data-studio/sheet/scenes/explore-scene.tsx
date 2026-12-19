@@ -1,20 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
 import { BarChart3, ChevronDown, Lock, Play } from "lucide-react";
+import { motion } from "motion/react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 
 import { EdaChartRenderer } from "../../workflow/phase-6-eda/eda-chart-renderer";
 import { FeaturesPatternsPanel } from "../../workflow/phase-6-eda/features-patterns-panel";
-import { DswEdaBlueprint, DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
+import { BlueprintTransition, DswEdaBlueprint, DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import { CorrelationHeatmap, inferColumnKind, isEmptyCell } from "../eda-visuals";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
+import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { formatMaybeInt, SceneBarRow, SceneSectionBox } from "./scene-shared";
 
@@ -43,6 +46,14 @@ function pearsonCorrelation(xs: readonly number[], ys: readonly number[]): numbe
   return num / Math.sqrt(denX * denY);
 }
 
+// Keep chart data out of DOM attributes while detecting edits to an existing plot.
+function chartSignature(spec: Record<string, unknown> | null) {
+  const text = JSON.stringify(spec);
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;
+  return hash;
+}
+
 export function ExploreScene({
   controller,
   liveAgent,
@@ -50,8 +61,10 @@ export function ExploreScene({
   controller: DataSheetWorkspaceController;
   liveAgent?: LiveAgentChoreography;
 }) {
-  const [chartsOpen, setChartsOpen] = useState(false);
   const [featuresOpen, setFeaturesOpen] = useState(false);
+  const [chartReplayTick, setChartReplayTick] = useState(0);
+  const [edaTriggered, setEdaTriggered] = useState(false);
+  const prevEdaRunningRef = useRef(false);
 
   const {
     projectId,
@@ -61,6 +74,7 @@ export function ExploreScene({
     canWrite,
     columns,
     previewRows,
+    previewLoading,
     schema,
     declaredOutcome,
     sealed,
@@ -77,7 +91,10 @@ export function ExploreScene({
 
   const observations = studioSummary?.eda.observations ?? [];
   const savedCharts = useMemo(
-    () => (edaStory?.items ?? []).filter((item) => !item.gated && item.spec && Object.keys(item.spec).length > 0),
+    () =>
+      (edaStory?.items ?? [])
+        .filter((item) => !item.gated && item.spec && Object.keys(item.spec).length > 0)
+        .map((item) => ({ ...item, signature: chartSignature(item.spec) })),
     [edaStory?.items],
   );
 
@@ -124,11 +141,71 @@ export function ExploreScene({
     return pairs.sort((a, b) => Math.abs(b.r) - Math.abs(a.r)).slice(0, 6);
   }, [columns, declaredOutcome, forbiddenSet, previewRows, schemaMap]);
 
-  if ((edaRunning || liveAgent?.working) && !edaStory && observations.length === 0) {
-    return (
-      <DswEdaBlueprint columnCount={columns.length} declaredOutcome={declaredOutcome} reducedMotion={reducedMotion} />
-    );
-  }
+  useEffect(() => {
+    if (edaRunning) {
+      prevEdaRunningRef.current = true;
+      setEdaTriggered(true);
+    } else if (prevEdaRunningRef.current) {
+      prevEdaRunningRef.current = false;
+      const timer = window.setTimeout(() => setEdaTriggered(false), 6000);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [edaRunning]);
+
+  // Agent activity can resume between tools while the preview is already interactive.
+  const hasResults = previewRows.length > 0 || Boolean(edaStory) || observations.length > 0;
+  const loading = !hasResults && previewLoading && (edaRunning || liveAgent?.working);
+  const visibleObservations = observations.slice(0, 3);
+  const totalExploreItems = outcomeRelationships.length + visibleObservations.length;
+  const guided = useGuidedStory({
+    scopeKey: `${controller.activeRunId ?? "run"}:explore`,
+    total: totalExploreItems,
+    beatsPerItem: 2,
+    beatMs: 380,
+    isLive: !loading && Boolean(controller.story.live || liveAgent?.working || edaTriggered) && totalExploreItems > 0,
+    reducedMotion,
+    signature: `rel:${outcomeRelationships.length}:obs:${visibleObservations.length}`,
+  });
+
+  const chartsSignature = useMemo(
+    () => savedCharts.map((item) => `${item.title ?? ""}:${item.signature}`).join("|"),
+    [savedCharts],
+  );
+  const chartStory = useGuidedStory({
+    scopeKey: `${controller.activeRunId ?? "run"}:explore-charts`,
+    total: savedCharts.length,
+    beatsPerItem: 2,
+    beatMs: 680,
+    isLive:
+      !loading &&
+      !edaRunning &&
+      Boolean(controller.story.live || liveAgent?.working || edaTriggered) &&
+      savedCharts.length > 0,
+    reducedMotion,
+    signature: `charts:${savedCharts.length}:${chartsSignature}`,
+    scrollBlock: "center",
+  });
+  const chartStoryControl = useMemo(
+    () => ({
+      ...chartStory,
+      replay: () => {
+        setChartReplayTick((n) => n + 1);
+        chartStory.replay();
+      },
+    }),
+    [chartStory],
+  );
+  const activeChart = chartStory.playing ? (savedCharts[chartStory.activeIndex] ?? null) : null;
+
+  const blueprint = (
+    <BlueprintTransition>
+      {loading && (
+        <DswEdaBlueprint columnCount={columns.length} declaredOutcome={declaredOutcome} reducedMotion={reducedMotion} />
+      )}
+    </BlueprintTransition>
+  );
+  if (loading) return <div className="relative">{blueprint}</div>;
 
   const sampleScopeText = `${previewRows.length} ${previewMaskingApplied ? "masked preview" : "preview"} rows${
     totalRows ? ` (of ${formatMaybeInt(totalRows)} total)` : ""
@@ -136,8 +213,18 @@ export function ExploreScene({
 
   const correlationDescription = `${sampleScopeText} · Missing pairs excluded · Select a cell to see the scatter plot.`;
 
+  const activeRel =
+    guided.playing && guided.activeIndex < outcomeRelationships.length
+      ? outcomeRelationships[guided.activeIndex]
+      : null;
+  const activeObs =
+    guided.playing && guided.activeIndex >= outcomeRelationships.length
+      ? visibleObservations[guided.activeIndex - outcomeRelationships.length]
+      : null;
+
   return (
-    <div className="@container flex min-w-0 flex-col gap-4">
+    <div className="@container relative flex min-w-0 flex-col gap-4">
+      {blueprint}
       {liveAgent?.working && <DswLiveActionStrip choreography={liveAgent} reducedMotion={reducedMotion} />}
 
       {/* 1. Correlation Heatmap */}
@@ -188,8 +275,159 @@ export function ExploreScene({
         />
       </SceneSectionBox>
 
-      {/* 2. Two-column Relationships + Saved Observations */}
-      <SceneSectionBox ariaLabel="Relationships and saved observations">
+      {/* 2. Exploratory Charts (drawn one-by-one with Recharts animation + auto-scroll) */}
+      {edaRunning ? (
+        <DswEdaBlueprint columnCount={columns.length} declaredOutcome={declaredOutcome} reducedMotion={reducedMotion} />
+      ) : savedCharts.length > 0 ? (
+        <SceneSectionBox
+          ariaLabel="Exploratory charts"
+          title={
+            <span
+              data-dsw-change="eda-chart-summary"
+              data-dsw-value={savedCharts.map((item) => item.signature).join(",")}
+              className="inline-flex items-center gap-2"
+            >
+              <BarChart3 className="size-4 text-teal-600 dark:text-teal-400" aria-hidden />
+              <span>Exploratory charts</span>
+              <span className="rounded-full bg-muted px-2 py-0.5 font-mono font-medium text-[11px] text-muted-foreground tabular-nums">
+                {savedCharts.length}
+              </span>
+            </span>
+          }
+          subtitle="Plotted on the exploration split while keeping the confirmatory holdout sealed."
+          bodyClassName="p-0"
+          action={<StoryReplayButton story={chartStoryControl} label="Replay charts" />}
+        >
+          <StoryNarratorBar story={chartStoryControl}>
+            {activeChart &&
+              (chartStory.beat === 0 ? (
+                <>
+                  Drawing chart{" "}
+                  <strong className="font-mono">
+                    {chartStory.activeIndex + 1}/{savedCharts.length}
+                  </strong>
+                  {activeChart.title ? (
+                    <>
+                      {" "}
+                      · <strong>{activeChart.title}</strong>
+                    </>
+                  ) : null}
+                  …
+                </>
+              ) : (
+                <>
+                  Plotted <strong>{activeChart.title || `Chart ${chartStory.activeIndex + 1}`}</strong>
+                </>
+              ))}
+          </StoryNarratorBar>
+
+          <div
+            data-dsw-reveal="saved-charts"
+            data-dsw-value={savedCharts.length}
+            className="grid grid-cols-1 gap-4 border-border/70 border-t p-4 @2xl:grid-cols-2"
+          >
+            {savedCharts.map((item, idx) => {
+              const gState = chartStory.itemState(idx);
+              const isWaiting = chartStory.playing && gState === "waiting";
+              const isPreparing = chartStory.playing && gState === "active" && chartStory.beat === 0;
+              const showChart =
+                !chartStory.playing || gState === "done" || (gState === "active" && chartStory.beat >= 1);
+              return (
+                <div
+                  key={`${item.title ?? "chart"}-${idx}`}
+                  ref={chartStory.bindItem(idx)}
+                  data-dsw-reveal={`eda-chart-${idx}`}
+                  data-dsw-value={item.signature}
+                  className={cn(
+                    "flex flex-col gap-2.5 rounded-xl border border-border/75 bg-background p-3.5 transition-all duration-300",
+                    isWaiting && "opacity-35",
+                    chartStory.playing &&
+                      gState === "active" &&
+                      "border-teal-600/45 bg-teal-500/[0.025] ring-1 ring-teal-600/20 dark:border-teal-400/45",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                        {String(idx + 1).padStart(2, "0")}
+                      </span>
+                      <h4 className="truncate font-medium text-foreground text-xs">
+                        {item.title || `Exploratory chart ${idx + 1}`}
+                      </h4>
+                    </div>
+                    {isPreparing && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-teal-600/30 bg-teal-500/10 px-2 py-0.5 font-mono text-[10px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300">
+                        <span
+                          className="size-1.5 animate-pulse rounded-full bg-teal-600 dark:bg-teal-400"
+                          aria-hidden
+                        />
+                        Drawing…
+                      </span>
+                    )}
+                    {isWaiting && <span className="shrink-0 font-mono text-[10px] text-muted-foreground">Queued</span>}
+                  </div>
+
+                  {showChart ? (
+                    <motion.div
+                      key={`${item.signature}-${chartReplayTick}`}
+                      initial={reducedMotion || !chartStory.playing ? false : { opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: reducedMotion ? 0 : 0.28, ease: [0.16, 1, 0.3, 1] }}
+                    >
+                      <EdaChartRenderer spec={item.spec ?? null} />
+                    </motion.div>
+                  ) : (
+                    <div
+                      aria-hidden="true"
+                      className="flex h-[210px] flex-col justify-end gap-2.5 rounded-lg border border-border/50 border-dashed bg-muted/15 p-4"
+                    >
+                      <div className="flex flex-1 items-end gap-2 pt-4">
+                        {[36, 62, 84, 52, 74, 44, 58].map((h, bIdx) => (
+                          <Skeleton
+                            key={bIdx}
+                            className={cn("flex-1 rounded-t-sm bg-muted/75", !isPreparing && "animate-none opacity-55")}
+                            style={{ height: `${h}%` }}
+                          />
+                        ))}
+                      </div>
+                      <Skeleton className={cn("h-2 w-full rounded-full bg-muted/60", !isPreparing && "animate-none")} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </SceneSectionBox>
+      ) : null}
+
+      {/* 3. Two-column Relationships + Saved Observations */}
+      <SceneSectionBox
+        ariaLabel="Relationships and saved observations"
+        title="Key associations & observations"
+        action={<StoryReplayButton story={guided} label="Replay findings" />}
+      >
+        <StoryNarratorBar story={guided} className="-mx-4 -mt-1 mb-4">
+          {activeRel ? (
+            guided.beat === 0 ? (
+              <>
+                Measuring association between <strong className="font-mono text-foreground">{activeRel.column}</strong>{" "}
+                and <strong className="font-mono text-foreground">{declaredOutcome ?? "target"}</strong>…
+              </>
+            ) : (
+              <>
+                <strong className="font-mono text-foreground">{activeRel.column}</strong> →{" "}
+                <strong className="font-mono">
+                  r = {activeRel.r > 0 ? "+" : ""}
+                  {activeRel.r.toFixed(2)}
+                </strong>
+              </>
+            )
+          ) : activeObs ? (
+            <>
+              Noted observation: <strong>{activeObs.title ?? (activeObs.columns.join(", ") || "EDA finding")}</strong>
+            </>
+          ) : null}
+        </StoryNarratorBar>
         <div className="grid grid-cols-1 gap-6 @2xl:grid-cols-2">
           {/* Left: Outcome relationships */}
           <div className="flex min-w-0 flex-col gap-3">
@@ -201,16 +439,31 @@ export function ExploreScene({
             </div>
             {outcomeRelationships.length > 0 ? (
               <div className="flex flex-col gap-2">
-                {outcomeRelationships.map((pair) => (
-                  <SceneBarRow
-                    key={pair.column}
-                    label={pair.column}
-                    value={pair.r}
-                    max={1}
-                    signed
-                    formattedValue={`${pair.r > 0 ? "+" : ""}${pair.r.toFixed(2)}`}
-                  />
-                ))}
+                {outcomeRelationships.map((pair, idx) => {
+                  const gState = guided.itemState(idx);
+                  const isWaiting = guided.playing && gState === "waiting";
+                  const isActive = guided.playing && gState === "active";
+                  const showBar = !guided.playing || gState === "done" || (isActive && guided.beat >= 1);
+                  return (
+                    <div
+                      key={pair.column}
+                      ref={guided.bindItem(idx)}
+                      className={cn(
+                        "rounded-md px-1.5 py-1 transition-all duration-300",
+                        isWaiting && "opacity-30",
+                        isActive && "bg-sky-500/[0.06] ring-1 ring-sky-500/30",
+                      )}
+                    >
+                      <SceneBarRow
+                        label={pair.column}
+                        value={showBar ? pair.r : 0}
+                        max={1}
+                        signed
+                        formattedValue={showBar ? `${pair.r > 0 ? "+" : ""}${pair.r.toFixed(2)}` : "…"}
+                      />
+                    </div>
+                  );
+                })}
                 <p className="pt-1 text-[11px] text-muted-foreground">
                   Linear correlation on eligible preview rows only. Correlation does not establish causation.
                 </p>
@@ -234,26 +487,39 @@ export function ExploreScene({
                 </Badge>
               )}
             </div>
-            {observations.length > 0 ? (
+            {visibleObservations.length > 0 ? (
               <ul className="flex flex-col gap-2.5">
-                {observations.slice(0, 3).map((obs, idx) => (
-                  <li
-                    key={`${obs.title ?? obs.text.slice(0, 24)}-${idx}`}
-                    className="flex flex-col gap-1.5 rounded-lg border border-border/75 bg-muted/20 p-3 text-xs"
-                  >
-                    {obs.title && <span className="font-semibold text-foreground">{obs.title}</span>}
-                    <p className="text-foreground/90 leading-relaxed">{obs.text}</p>
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10.5px] text-muted-foreground">
-                      {obs.columns.slice(0, 4).map((col) => (
-                        <span key={col} className="rounded border border-border/70 bg-background px-1.5 py-px">
-                          {col}
-                        </span>
-                      ))}
-                      {typeof obs.n === "number" && <span className="tabular-nums">n = {formatMaybeInt(obs.n)}</span>}
-                      {obs.part && <span className="capitalize">· {obs.part}</span>}
-                    </div>
-                  </li>
-                ))}
+                {visibleObservations.map((obs, idx) => {
+                  const obsIdx = outcomeRelationships.length + idx;
+                  const gState = guided.itemState(obsIdx);
+                  const isWaiting = guided.playing && gState === "waiting";
+                  const isActive = guided.playing && gState === "active";
+                  return (
+                    <li
+                      ref={guided.bindItem(obsIdx)}
+                      data-dsw-reveal={`observation-${idx}`}
+                      data-dsw-value={JSON.stringify([obs.title, obs.text, obs.columns, obs.n, obs.part])}
+                      key={`${obs.title ?? obs.text.slice(0, 24)}-${idx}`}
+                      className={cn(
+                        "flex flex-col gap-1.5 rounded-lg border border-border/75 bg-muted/20 p-3 text-xs transition-all duration-300",
+                        isWaiting && "opacity-30",
+                        isActive && "border-sky-500/45 bg-sky-500/[0.06] ring-1 ring-sky-500/20",
+                      )}
+                    >
+                      {obs.title && <span className="font-semibold text-foreground">{obs.title}</span>}
+                      <p className="text-foreground/90 leading-relaxed">{obs.text}</p>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10.5px] text-muted-foreground">
+                        {obs.columns.slice(0, 4).map((col) => (
+                          <span key={col} className="rounded border border-border/70 bg-background px-1.5 py-px">
+                            {col}
+                          </span>
+                        ))}
+                        {typeof obs.n === "number" && <span className="tabular-nums">n = {formatMaybeInt(obs.n)}</span>}
+                        {obs.part && <span className="capitalize">· {obs.part}</span>}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
               <p className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-3 py-4 text-muted-foreground text-xs leading-relaxed">
@@ -265,46 +531,9 @@ export function ExploreScene({
         </div>
       </SceneSectionBox>
 
-      {/* 3. Expandable Saved EDA Charts */}
-      {savedCharts.length > 0 && (
-        <Collapsible
-          open={chartsOpen}
-          onOpenChange={setChartsOpen}
-          className="overflow-hidden rounded-xl border border-border/80 bg-card"
-        >
-          <CollapsibleTrigger asChild>
-            <button
-              type="button"
-              className="flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-muted/25"
-            >
-              <span className="inline-flex items-center gap-2 font-heading font-semibold text-foreground text-xs">
-                <BarChart3 className="size-3.5 text-muted-foreground" aria-hidden />
-                Saved EDA charts ({savedCharts.length})
-              </span>
-              <ChevronDown
-                className={cn("size-4 text-muted-foreground transition-transform", chartsOpen && "rotate-180")}
-                aria-hidden
-              />
-            </button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="border-border/70 border-t p-4">
-            <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
-              {savedCharts.map((item, idx) => (
-                <div
-                  key={`${item.title ?? "chart"}-${idx}`}
-                  className="flex flex-col gap-2 rounded-lg border border-border/75 bg-background p-3"
-                >
-                  {item.title && <h4 className="font-medium text-foreground text-xs">{item.title}</h4>}
-                  <EdaChartRenderer spec={item.spec ?? null} />
-                </div>
-              ))}
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-
       {/* 4. Expandable Features & Patterns Panel */}
       <Collapsible
+        data-dsw-reveal="features"
         open={featuresOpen}
         onOpenChange={setFeaturesOpen}
         className="overflow-hidden rounded-xl border border-border/80 bg-card"

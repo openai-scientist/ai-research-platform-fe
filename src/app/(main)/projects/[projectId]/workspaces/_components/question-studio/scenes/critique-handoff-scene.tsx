@@ -1,10 +1,22 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { AlertCircle, Check, ChevronRight, ExternalLink, Play } from "lucide-react";
+import {
+  AlertCircle,
+  Check,
+  ChevronRight,
+  ExternalLink,
+  FastForward,
+  Gavel,
+  Handshake,
+  Play,
+  ShieldAlert,
+  Swords,
+} from "lucide-react";
+import { motion } from "motion/react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -17,11 +29,17 @@ import {
   type HswStudioExitCheck,
   type HswStudioSummary,
   hswApi,
+  hswStudioSummaryApi,
   type QuestionPhaseKey,
 } from "@/lib/api/services/hsw";
+import { ApiError } from "@/types/api";
 
+import { AgentAvatar } from "../../../../_components/run-studio/run-bits";
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
+import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../../data-studio/sheet/result-story";
 import { stripInternalIdsFromCopy } from "../../data-studio/timeline-reducer";
+import { critiqueFeedback } from "../critique-feedback";
+import { handoffReadiness } from "../handoff-readiness";
 import { type HswLiveFeedData, LiveResultTicker, LiveScanBeam, LiveWorkingCanvas } from "../hsw-live-effects";
 import {
   capitalizeSentence,
@@ -153,14 +171,275 @@ function reviewCopy(text: string) {
     .replace(/\bprediction(?: is)?\s*!=\s*0\b(?!\.\d)/gi, "prediction is nonzero");
 }
 
-function objectionPreview(item: HswStudioCritiqueObjection) {
+function extractDoiFromText(text: string): string | null {
+  const match = /\bdoi[:\s]+(10\.[^\s)]+)/i.exec(text);
+  return match ? match[1].replace(/[.,;]+$/, "") : null;
+}
+
+function formatObjectionBody(item: HswStudioCritiqueObjection): { main: string; note: string | null } {
   if (item.check === "refutable" && /\bsesoi is null\b/i.test(item.text)) {
-    return "No minimum effect was set, so it is unclear what result would disprove this hypothesis.";
+    return {
+      main: "No minimum effect was set, so it is unclear what result would disprove this hypothesis.",
+      note: null,
+    };
   }
-  const text = reviewCopy(item.text)
-    .replace(/^The reviewer expects (.+?) \(doi [^)]+\) in this review.*$/i, "$1")
-    .replace(/\s*\(doi\s+10\.[^)]+\)/gi, "");
-  return text.split(/(?<=[.!?])\s+(?=[A-Z])/)[0];
+  const cleaned = reviewCopy(item.text)
+    .replace(/\s*\(doi[:\s]+10\.[^)]+\)/gi, "")
+    .replace(/\s*\(\.\.\.\s*$/, "")
+    .replace(/\s*\(…\s*$/, "")
+    .trim();
+
+  // Turn "The reviewer expects <Paper> in this review (<note>)" into a crisp title + optional reason note.
+  const missedMatch = /^The reviewer expects (.+?)\s+in this review(?:\s*\((.+?)\)?)?\.?$/i.exec(cleaned);
+  if (missedMatch) {
+    const paperTitle = missedMatch[1].trim();
+    const rawNote = missedMatch[2]?.replace(/[)….\s]+$/, "").trim() ?? "";
+    const note = rawNote.length > 3 ? (missedMatch[2]?.endsWith("...") ? `${rawNote}…` : rawNote) : null;
+    return { main: paperTitle, note };
+  }
+
+  return { main: cleaned, note: null };
+}
+
+function isHumanResponder(by: string | null | undefined): boolean {
+  const lower = (by ?? "").trim().toLowerCase();
+  if (!lower) return false;
+  return lower === "user" || lower === "human" || lower === "researcher" || lower.includes("@");
+}
+
+function HswStreamedDebateText({ text, streaming, onDone }: { text: string; streaming: boolean; onDone?: () => void }) {
+  const [shownCount, setShownCount] = useState(() => (streaming ? 0 : text.length));
+  const doneRef = useRef(false);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+
+  useEffect(() => {
+    if (!streaming) {
+      setShownCount(text.length);
+      doneRef.current = true;
+      return;
+    }
+    setShownCount(0);
+    doneRef.current = false;
+    if (text.length === 0) {
+      doneRef.current = true;
+      onDoneRef.current?.();
+      return;
+    }
+    const stepChars = Math.max(4, Math.ceil(text.length / 44));
+    const timer = window.setInterval(() => {
+      setShownCount((current) => {
+        const next = Math.min(text.length, current + stepChars);
+        if (next >= text.length && !doneRef.current) {
+          doneRef.current = true;
+          window.clearInterval(timer);
+          window.setTimeout(() => onDoneRef.current?.(), 160);
+        }
+        return next;
+      });
+    }, 28);
+    return () => window.clearInterval(timer);
+  }, [text, streaming]);
+
+  const visible = streaming ? text.slice(0, shownCount) : text;
+  const stillTyping = streaming && shownCount < text.length;
+
+  return (
+    <>
+      {visible}
+      {stillTyping && (
+        <span
+          aria-hidden="true"
+          className="ml-0.5 inline-block h-[1em] w-[2px] translate-y-[2px] animate-pulse rounded-full bg-current opacity-70"
+        />
+      )}
+    </>
+  );
+}
+
+type HswDebateStreamPhase = "critic" | "assistant" | "done";
+
+function HswDebateThreadCard({
+  item,
+  index,
+  summary,
+  streamPhase,
+  reducedMotion,
+  onCriticDone,
+  onAssistantDone,
+  cardRef,
+}: {
+  item: HswStudioCritiqueObjection;
+  index: number;
+  summary: HswStudioSummary | null | undefined;
+  streamPhase: HswDebateStreamPhase;
+  reducedMotion: boolean;
+  onCriticDone?: () => void;
+  onAssistantDone?: () => void;
+  cardRef?: (el: HTMLDivElement | null) => void;
+}) {
+  const badge = objectionOutcomeBadge(item);
+  const doi = extractDoiFromText(item.text);
+  const criticCopy = formatObjectionBody(item);
+  const hasResolution = Boolean(item.resolution);
+  const isRejected = !hasResolution && Boolean(item.rejected_why);
+  const hasReply = hasResolution || isRejected;
+  const humanAnswered = isHumanResponder(item.resolution?.by);
+
+  const responseText = item.resolution
+    ? reviewCopy(item.resolution.why) || `Marked as ${humanizeHswKey(item.resolution.outcome).toLowerCase()}.`
+    : item.rejected_why
+      ? reviewCopy(item.rejected_why)
+      : "";
+
+  const showTurn2 = hasReply && (streamPhase === "assistant" || streamPhase === "done");
+  const isStreaming = streamPhase !== "done";
+
+  return (
+    <motion.div
+      ref={cardRef}
+      initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: reducedMotion ? 0 : 0.22, ease: [0.16, 1, 0.3, 1] }}
+      className={cn(
+        "flex flex-col gap-3 px-4 py-3.5 text-xs transition-colors duration-300",
+        isStreaming && (streamPhase === "critic" ? "bg-orange-500/[0.035]" : "bg-violet-500/[0.035]"),
+      )}
+    >
+      {/* Flat Turn 1: Independent Critic */}
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3">
+        <div className="flex flex-col items-center">
+          <AgentAvatar agent="skeptic" size="md" />
+          {showTurn2 && <span className="mt-1.5 w-px flex-1 bg-border/80" aria-hidden />}
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-foreground text-xs">Critic</span>
+              <span className="text-muted-foreground">·</span>
+              <span className="font-medium text-foreground/90 text-xs">{objectionTitle(item, summary)}</span>
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                #{String(index + 1).padStart(2, "0")}
+              </span>
+              {item.blocking && !hasResolution && (
+                <span className="font-medium text-[11px] text-rose-700 dark:text-rose-300">· Blocking</span>
+              )}
+              {streamPhase === "critic" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/12 px-2 py-0.5 font-medium text-[10px] text-orange-700 dark:text-orange-300">
+                  <span className="size-1.5 animate-pulse rounded-full bg-orange-500" aria-hidden />
+                  Speaking
+                </span>
+              )}
+            </div>
+
+            {streamPhase === "done" && (
+              <Badge variant="outline" className={cn("h-5 shrink-0 px-2 font-medium text-[10.5px]", badge.className)}>
+                {badge.label}
+              </Badge>
+            )}
+          </div>
+
+          <p className="max-w-3xl text-[13px] text-foreground/95 leading-relaxed [overflow-wrap:anywhere]">
+            <HswStreamedDebateText text={criticCopy.main} streaming={streamPhase === "critic"} onDone={onCriticDone} />
+          </p>
+
+          {streamPhase !== "critic" && criticCopy.note && (
+            <p className="max-w-3xl text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere]">
+              {criticCopy.note}
+            </p>
+          )}
+
+          {streamPhase !== "critic" && ((!hasReply && Boolean(item.clear_when)) || Boolean(doi)) && (
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+              {!hasReply && item.clear_when && (
+                <span>
+                  <span className="font-medium text-foreground/75">To resolve:</span>{" "}
+                  {capitalizeSentence(reviewCopy(item.clear_when))}
+                </span>
+              )}
+              {doi && (
+                <a
+                  href={`https://doi.org/${doi}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-mono text-[11px] text-sky-700 hover:underline dark:text-sky-400"
+                >
+                  <span>DOI</span>
+                  <ExternalLink className="size-2.5" aria-hidden />
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Flat Turn 2: Hypothesis agent / Researcher / Safeguard (rendered only when a reply exists) */}
+      {showTurn2 && hasResolution && item.resolution && (
+        <motion.div
+          initial={reducedMotion ? false : { opacity: 0, y: 5 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.16, 1, 0.3, 1] }}
+          className="grid grid-cols-[auto_minmax(0,1fr)] gap-3"
+        >
+          {humanAnswered ? (
+            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300">
+              <Gavel className="size-3.5" aria-hidden="true" />
+            </span>
+          ) : (
+            <AgentAvatar agent="theorist" size="md" />
+          )}
+
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-foreground text-xs">
+                {humanAnswered ? "Researcher" : "Hypothesis agent"}
+              </span>
+              <span className="text-[11px] text-muted-foreground">
+                replied · {humanizeHswKey(item.resolution.outcome)}
+              </span>
+              {streamPhase === "assistant" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 font-medium text-[10px] text-violet-700 dark:text-violet-300">
+                  <span className="size-1.5 animate-pulse rounded-full bg-violet-500" aria-hidden />
+                  Replying
+                </span>
+              )}
+            </div>
+            <p className="max-w-3xl text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere]">
+              <HswStreamedDebateText
+                text={responseText}
+                streaming={streamPhase === "assistant"}
+                onDone={onAssistantDone}
+              />
+            </p>
+          </div>
+        </motion.div>
+      )}
+
+      {showTurn2 && isRejected && (
+        <motion.div
+          initial={reducedMotion ? false : { opacity: 0, y: 5 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: reducedMotion ? 0 : 0.2 }}
+          className="grid grid-cols-[auto_minmax(0,1fr)] gap-3"
+        >
+          <span className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+            <ShieldAlert className="size-3.5" aria-hidden="true" />
+          </span>
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="font-semibold text-foreground text-xs">Rejected by safeguard</span>
+            <p className="max-w-3xl text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere]">
+              <HswStreamedDebateText
+                text={responseText}
+                streaming={streamPhase === "assistant"}
+                onDone={onAssistantDone}
+              />
+            </p>
+          </div>
+        </motion.div>
+      )}
+    </motion.div>
+  );
 }
 
 function reviewLabel(key: string) {
@@ -179,18 +458,13 @@ function objectionTitle(item: HswStudioCritiqueObjection, summary: HswStudioSumm
   return label ? humanizeHswKey(label) : "Review note";
 }
 
-function formatEvidenceLines(raw: unknown): string[] {
-  return (Array.isArray(raw) ? raw : [raw])
-    .map((entry) => stripInternalIdsFromCopy(extractRecordText(entry)))
-    .filter(Boolean);
-}
-
 /* ============================================================================
  * STEP 06 · CRITIQUE V2 SCENE
  * ========================================================================== */
 export function CritiqueScene({
   projectId,
   workspaceId,
+  storyScope,
   canWrite,
   summary,
   liveAgent,
@@ -199,6 +473,7 @@ export function CritiqueScene({
 }: {
   projectId: string;
   workspaceId: string;
+  storyScope?: string;
   canWrite: boolean;
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
@@ -208,8 +483,9 @@ export function CritiqueScene({
   const queryClient = useQueryClient();
   const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const [filter, setFilter] = useState<ObjectionFilter>("all");
-  const [selectedObj, setSelectedObj] = useState<HswStudioCritiqueObjection | null>(null);
   const [runningCritique, setRunningCritique] = useState(false);
+  const [critiqueOutcomeUnknown, setCritiqueOutcomeUnknown] = useState(false);
+  const critiqueInFlight = useRef(false);
 
   const review = summary?.review;
   const critique = review?.critique;
@@ -223,33 +499,152 @@ export function CritiqueScene({
     let open = 0;
     let answered = 0;
     let blocking = 0;
+    let rejected = 0;
     for (const item of objections) {
       if (item.resolution) answered += 1;
-      else if ((item.status ?? "").toLowerCase() !== "rejected") open += 1;
+      else if ((item.status ?? "").toLowerCase() === "rejected" || item.rejected_why) rejected += 1;
+      else open += 1;
       if (item.blocking && !item.resolution) blocking += 1;
     }
-    return { all: objections.length, open, answered, blocking };
+    return { all: objections.length, open, answered, blocking, rejected };
   }, [objections]);
 
   const filteredObjections = useMemo(() => {
     return objections.filter((item) => {
-      if (filter === "open") return !item.resolution && (item.status ?? "").toLowerCase() !== "rejected";
+      if (filter === "open") {
+        return !item.resolution && (item.status ?? "").toLowerCase() !== "rejected" && !item.rejected_why;
+      }
       if (filter === "answered") return Boolean(item.resolution);
       if (filter === "blocking") return item.blocking && !item.resolution;
       return true;
     });
   }, [objections, filter]);
 
+  // Live streaming debate playback (Critic -> Hypothesis agent, matching DSW CritiquePanel)
+  const [debateCursor, setDebateCursor] = useState<{ index: number; speaker: "critic" | "assistant" } | null>(null);
+  const cardRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const playedKeyRef = useRef<string | null>(null);
+  const wasRunningRef = useRef(runningCritique);
+  const userScrolledRef = useRef(false);
+
+  const debateKey =
+    critique?.id && objections.length > 0
+      ? `${workspaceId}:${critique.id}:v${critique.version}:${objections.length}`
+      : null;
+
+  const startDebatePlayback = useCallback(() => {
+    if (filteredObjections.length === 0 || reducedMotion) {
+      setDebateCursor(null);
+      return;
+    }
+    userScrolledRef.current = false;
+    setDebateCursor({ index: 0, speaker: "critic" });
+  }, [filteredObjections.length, reducedMotion]);
+
+  const skipDebatePlayback = useCallback(() => {
+    setDebateCursor(null);
+  }, []);
+
+  useEffect(() => {
+    if (runningCritique) {
+      wasRunningRef.current = true;
+      return;
+    }
+    if (!debateKey) return;
+    if (wasRunningRef.current && playedKeyRef.current !== debateKey) {
+      wasRunningRef.current = false;
+      playedKeyRef.current = debateKey;
+      startDebatePlayback();
+    } else {
+      playedKeyRef.current = debateKey;
+    }
+  }, [debateKey, runningCritique, startDebatePlayback]);
+
+  useEffect(() => {
+    if (!debateCursor) return;
+    const onUserScroll = () => {
+      userScrolledRef.current = true;
+    };
+    window.addEventListener("wheel", onUserScroll, { passive: true });
+    window.addEventListener("touchstart", onUserScroll, { passive: true });
+    return () => {
+      window.removeEventListener("wheel", onUserScroll);
+      window.removeEventListener("touchstart", onUserScroll);
+    };
+  }, [debateCursor]);
+
+  useEffect(() => {
+    if (!debateCursor || userScrolledRef.current) return;
+    const frame = requestAnimationFrame(() => {
+      cardRefs.current[debateCursor.index]?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [debateCursor]);
+
+  const handleCriticDone = useCallback(
+    (idx: number) => {
+      setDebateCursor((cur) => {
+        if (!cur || cur.index !== idx || cur.speaker !== "critic") return cur;
+        const item = filteredObjections[idx];
+        const hasReply = Boolean(item?.resolution || item?.rejected_why);
+        if (hasReply) return { index: idx, speaker: "assistant" };
+        return idx + 1 < filteredObjections.length ? { index: idx + 1, speaker: "critic" } : null;
+      });
+    },
+    [filteredObjections],
+  );
+
+  const handleAssistantDone = useCallback(
+    (idx: number) => {
+      setDebateCursor((cur) => {
+        if (!cur || cur.index !== idx || cur.speaker !== "assistant") return cur;
+        return idx + 1 < filteredObjections.length ? { index: idx + 1, speaker: "critic" } : null;
+      });
+    },
+    [filteredObjections.length],
+  );
+
   const handleRunCritique = async () => {
-    if (!canWrite || runningCritique) return;
+    if (!canWrite || critiqueInFlight.current || liveAgent?.working) return;
+    critiqueInFlight.current = true;
     setRunningCritique(true);
+    setCritiqueOutcomeUnknown(false);
     try {
-      await hswApi.runCritique(projectId, workspaceId, runId);
-      toast.success("Independent critique completed.");
-      await invalidateHswWorkspace(queryClient, projectId, workspaceId);
+      const response = await hswApi.runCritique(projectId, workspaceId, runId);
+      if (response.data.state === "failed") {
+        const reason =
+          typeof response.data.reason === "string"
+            ? response.data.reason
+            : typeof response.data.text === "string"
+              ? response.data.text
+              : null;
+        const feedback = critiqueFeedback({ state: "failed", reason });
+        toast[feedback.type](feedback.title, { description: feedback.description });
+        return;
+      }
+      if (runId) {
+        const refreshed = (await hswStudioSummaryApi.getSummary(projectId, workspaceId, runId)).data.review.critique;
+        if (refreshed.id === critique?.id && refreshed.version === critique?.version) {
+          toast.warning("New critique not yet confirmed", {
+            description: "Check the review status and Activity before retrying.",
+          });
+          return;
+        }
+        const feedback = critiqueFeedback(refreshed);
+        toast[feedback.type](feedback.title, { description: feedback.description });
+      }
     } catch (err) {
-      reportError(err, "Could not run independent critique.");
+      if (err instanceof ApiError && (err.code === "TIMEOUT" || err.code === "NETWORK_ERROR")) {
+        setCritiqueOutcomeUnknown(true);
+        toast.warning("Critique response not received", {
+          description: "The review may still be running. Check its status before retrying.",
+        });
+      } else {
+        reportError(err, "Could not run independent critique.");
+      }
     } finally {
+      await invalidateHswWorkspace(queryClient, projectId, workspaceId);
+      critiqueInFlight.current = false;
       setRunningCritique(false);
     }
   };
@@ -271,6 +666,18 @@ export function CritiqueScene({
     .join(" · ");
 
   const showCritiqueBlueprint = (Boolean(liveAgent?.working) || runningCritique) && objections.length === 0;
+  const preflightChecks = preflight?.checks ?? [];
+  const preflightStory = useGuidedStory({
+    scopeKey: `${storyScope ?? workspaceId}:critique-preflight`,
+    total: preflightChecks.length,
+    beatsPerItem: 2,
+    beatMs: 420,
+    isLive: (Boolean(liveAgent?.working) || runningCritique) && preflightChecks.length > 0,
+    reducedMotion,
+    signature: `pf:${preflightChecks.map((c) => `${c.name}:${c.state}`).join("|")}`,
+    scrollBlock: "nearest",
+  });
+  const activePreflightCheck = preflightStory.playing ? (preflightChecks[preflightStory.activeIndex] ?? null) : null;
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
@@ -332,7 +739,7 @@ export function CritiqueScene({
               size="xs"
               variant="outline"
               className="h-7 gap-1"
-              disabled={runningCritique}
+              disabled={runningCritique || Boolean(liveAgent?.working)}
               onClick={() => void handleRunCritique()}
             >
               {runningCritique ? (
@@ -351,104 +758,190 @@ export function CritiqueScene({
         <HswNotice>
           <strong className="font-semibold">Review out of date.</strong>{" "}
           {canWrite ? "Run the review again before handoff." : "The workspace changed after this review."}
+          {critique?.reason && <span className="block wrap-anywhere">{critique.reason}</span>}
         </HswNotice>
       )}
+      {critiqueOutcomeUnknown && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>The review may still be running. Check Activity and refresh its status before retrying.</span>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => void invalidateHswWorkspace(queryClient, projectId, workspaceId)}
+          >
+            Refresh status
+          </Button>
+        </div>
+      )}
 
-      {/* 3. Two-column Critique Threads + Pre-flight Checks */}
-      <div className="grid grid-cols-1 items-start gap-4 @2xl:grid-cols-[1.35fr_1fr]">
-        {/* Left: Review threads */}
+      {critique && !isStale && (
+        <p role="status" className="text-sm text-muted-foreground wrap-anywhere">
+          {runningCritique
+            ? "Running independent critique…"
+            : `Review status: ${critique.state ? humanizeHswKey(critique.state) : "Not recorded"}.`}
+          {critique.version != null && ` Review v${critique.version}.`}
+          {critique.reason && ` ${critique.reason}`}
+        </p>
+      )}
+
+      {/* 3. Two-column Agent Debate Threads + Sticky Pre-flight Checks */}
+      <div className="grid grid-cols-1 items-start gap-4 @3xl:grid-cols-[minmax(0,1.8fr)_minmax(15.5rem,0.8fr)]">
+        {/* Left: Agent debate · Critic vs Hypothesis agent */}
         <HswSection
-          ariaLabel="Review threads"
-          title="Review threads"
+          ariaLabel="Agent debate"
+          title={
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <div className="flex items-center -space-x-1.5">
+                <AgentAvatar agent="theorist" size="sm" className="ring-2 ring-background" />
+                <AgentAvatar agent="skeptic" size="sm" className="ring-2 ring-background" />
+              </div>
+              <span>Agent debate · Critic vs Hypothesis agent</span>
+              {critique?.version != null && (
+                <Badge variant="secondary" className="font-mono text-[10px]">
+                  v{critique.version}
+                </Badge>
+              )}
+              {debateCursor && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-medium text-[10.5px] text-orange-800 dark:text-orange-200">
+                  <span className="size-1.5 animate-pulse rounded-full bg-orange-500" aria-hidden />
+                  <span className="font-mono tabular-nums">
+                    #{String(debateCursor.index + 1).padStart(2, "0")}/
+                    {String(filteredObjections.length).padStart(2, "0")}
+                  </span>
+                  <span>{debateCursor.speaker === "critic" ? "Critic" : "Hypothesis agent"}</span>
+                </span>
+              )}
+            </div>
+          }
           bodyClassName="p-0"
           className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
           action={
-            objections.length > 0 && (objCounts.answered !== objCounts.all || filter !== "all") ? (
-              <div className="flex flex-wrap items-center gap-1">
-                {(
-                  [
-                    { id: "all" as const, label: "All", count: objCounts.all },
-                    ...(objCounts.open > 0 ? [{ id: "open" as const, label: "Open", count: objCounts.open }] : []),
-                    ...(objCounts.answered > 0
-                      ? [{ id: "answered" as const, label: "Answered", count: objCounts.answered }]
-                      : []),
-                    ...(objCounts.blocking > 0
-                      ? [{ id: "blocking" as const, label: "Blocking", count: objCounts.blocking }]
-                      : []),
-                  ] as const
-                ).map((tab) => {
-                  const active = filter === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setFilter(tab.id)}
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
-                        active
-                          ? "border-foreground bg-foreground text-background"
-                          : "border-border/80 bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                      )}
-                    >
-                      <span>{tab.label}</span>
-                      <span className={cn("font-mono text-[10px] tabular-nums", active ? "opacity-80" : "opacity-65")}>
-                        {tab.count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : undefined
+            <div className="flex flex-wrap items-center gap-1.5">
+              {debateCursor ? (
+                <Button type="button" variant="ghost" size="xs" onClick={skipDebatePlayback} className="gap-1 text-xs">
+                  <FastForward className="size-3" aria-hidden />
+                  Skip
+                </Button>
+              ) : filteredObjections.length > 0 && !runningCritique ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={startDebatePlayback}
+                  className="gap-1 text-muted-foreground text-xs hover:text-foreground"
+                >
+                  <Play className="size-3" aria-hidden />
+                  Replay debate
+                </Button>
+              ) : null}
+            </div>
           }
         >
           {liveAgent?.working && <LiveScanBeam actor={liveAgent.actor} reducedMotion={reducedMotion} />}
+
+          {/* DSW-style debate summary & filter bar */}
+          {objections.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-border/70 border-y bg-muted/20 px-4 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span className="inline-flex items-center gap-1.5 font-medium text-orange-700 dark:text-orange-300">
+                  <Swords className="size-3.5" aria-hidden />
+                  <span className="font-mono tabular-nums">{objCounts.open}</span> open objection
+                  {objCounts.open === 1 ? "" : "s"}
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-teal-700 dark:text-teal-300">
+                  <Handshake className="size-3.5" aria-hidden />
+                  <span className="font-mono tabular-nums">{objCounts.answered}</span> answered
+                </span>
+                {objCounts.rejected > 0 && (
+                  <span className="text-muted-foreground">
+                    <span className="font-mono tabular-nums">{objCounts.rejected}</span> safeguard rejected
+                  </span>
+                )}
+              </div>
+
+              {(objCounts.answered !== objCounts.all || filter !== "all") && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      { id: "all" as const, label: "All", count: objCounts.all },
+                      ...(objCounts.open > 0 ? [{ id: "open" as const, label: "Open", count: objCounts.open }] : []),
+                      ...(objCounts.answered > 0
+                        ? [{ id: "answered" as const, label: "Answered", count: objCounts.answered }]
+                        : []),
+                      ...(objCounts.blocking > 0
+                        ? [{ id: "blocking" as const, label: "Blocking", count: objCounts.blocking }]
+                        : []),
+                    ] as const
+                  ).map((tab) => {
+                    const active = filter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setDebateCursor(null);
+                          setFilter(tab.id);
+                        }}
+                        className={cn(
+                          "inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium text-[11px] transition-colors",
+                          active
+                            ? "border-foreground bg-foreground text-background"
+                            : "border-border/80 bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                        )}
+                      >
+                        <span>{tab.label}</span>
+                        <span
+                          className={cn("font-mono text-[10px] tabular-nums", active ? "opacity-80" : "opacity-65")}
+                        >
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {filteredObjections.length === 0 ? (
             <div className="border-border/70 border-t px-4 py-8 text-center text-muted-foreground text-xs">
-              {objections.length === 0
-                ? "No critique objections recorded yet."
-                : "No objections match the current filter."}
+              {objections.length === 0 ? (
+                <div className="inline-flex items-center gap-2 text-muted-foreground">
+                  <Handshake className="size-3.5 text-teal-600 dark:text-teal-400" aria-hidden />
+                  <span>No critique objections recorded yet.</span>
+                </div>
+              ) : (
+                "No objections match the current filter."
+              )}
             </div>
           ) : (
-            <ul className="divide-y divide-border/70 border-border/70 border-t">
-              {filteredObjections.map((item) => {
-                const badge = objectionOutcomeBadge(item);
+            <div className="divide-y divide-border/70">
+              {filteredObjections.map((item, idx) => {
+                if (debateCursor && idx > debateCursor.index) return null;
+                const streamPhase: HswDebateStreamPhase =
+                  !debateCursor || idx < debateCursor.index ? "done" : debateCursor.speaker;
                 return (
-                  <li key={`${critique?.id ?? "critique"}-v${critique?.version ?? 0}-${item.number}`}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedObj(item)}
-                      className="group flex w-full cursor-pointer items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/25"
-                    >
-                      <div className="flex min-w-0 flex-1 flex-col gap-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-semibold text-foreground text-xs">{objectionTitle(item, summary)}</span>
-                          {item.blocking && !item.resolution && badge.label !== "Blocking" && (
-                            <span className="text-destructive text-xs">Blocking</span>
-                          )}
-                        </div>
-                        <p className="line-clamp-2 text-muted-foreground text-xs leading-relaxed">
-                          {objectionPreview(item)}
-                        </p>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
-                        <Badge variant="outline" className={cn("h-5 px-2 font-medium text-[10.5px]", badge.className)}>
-                          {badge.label}
-                        </Badge>
-                        <ChevronRight
-                          className="size-3.5 text-muted-foreground/35 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground/70"
-                          aria-hidden
-                        />
-                      </div>
-                    </button>
-                  </li>
+                  <HswDebateThreadCard
+                    key={`${critique?.id ?? "critique"}-v${critique?.version ?? 0}-${item.number}`}
+                    item={item}
+                    index={idx}
+                    summary={summary}
+                    streamPhase={streamPhase}
+                    reducedMotion={reducedMotion}
+                    onCriticDone={() => handleCriticDone(idx)}
+                    onAssistantDone={() => handleAssistantDone(idx)}
+                    cardRef={(el) => {
+                      cardRefs.current[idx] = el;
+                    }}
+                  />
                 );
               })}
-            </ul>
+            </div>
           )}
         </HswSection>
 
-        {/* Right: Pre-flight Checks */}
+        {/* Right: Pre-flight Checks (sticky alongside the comment threads) */}
         <HswSection
           ariaLabel="Pre-flight checks"
           title="Pre-flight checks"
@@ -458,27 +951,74 @@ export function CritiqueScene({
               : `${preflightCounts.passed}/${preflightCounts.applicable} applicable checks met`
           }
           bodyClassName="p-0"
+          className="@3xl:sticky @3xl:top-4"
+          action={<StoryReplayButton story={preflightStory} label="Replay" />}
         >
-          {preflight && preflight.checks.length > 0 ? (
+          <StoryNarratorBar story={preflightStory}>
+            {activePreflightCheck &&
+              (preflightStory.beat === 0 ? (
+                <>
+                  Checking <strong>{reviewLabel(activePreflightCheck.name)}</strong>…
+                </>
+              ) : (
+                <>
+                  <strong>{reviewLabel(activePreflightCheck.name)}</strong> →{" "}
+                  {checkStateBadge(activePreflightCheck.state).label}
+                </>
+              ))}
+          </StoryNarratorBar>
+          {preflightChecks.length > 0 ? (
             <ul className="divide-y divide-border/60 border-border/70 border-t">
-              {preflight.checks.map((check) => {
+              {preflightChecks.map((check, idx) => {
                 const st = checkStateBadge(check.state);
+                const gState = preflightStory.itemState(idx);
+                const isWaiting = preflightStory.playing && gState === "waiting";
+                const isActive = preflightStory.playing && gState === "active";
+                const showVerdict =
+                  !preflightStory.playing || gState === "done" || (isActive && preflightStory.beat >= 1);
                 return (
-                  <li key={check.name} className="flex items-start justify-between gap-3 px-4 py-2.5 text-xs">
+                  <li
+                    key={check.name}
+                    ref={preflightStory.bindItem(idx)}
+                    className={cn(
+                      "flex items-start justify-between gap-3 px-4 py-2.5 text-xs transition-all duration-300",
+                      isWaiting && "opacity-35",
+                      isActive && "bg-sky-500/[0.06] ring-1 ring-inset ring-sky-500/35",
+                    )}
+                  >
                     <div className="flex min-w-0 flex-1 items-start gap-2">
-                      <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", st.dotClass)} aria-hidden />
+                      <span
+                        className={cn(
+                          "mt-1.5 size-2 shrink-0 rounded-full transition-colors",
+                          showVerdict ? st.dotClass : isActive ? "animate-pulse bg-sky-500" : "bg-muted-foreground/30",
+                        )}
+                        aria-hidden
+                      />
                       <div className="min-w-0">
                         <div className="font-medium text-foreground">{reviewLabel(check.name)}</div>
-                        {check.why && check.state !== "pass" && (
+                        {showVerdict && check.why && check.state !== "pass" && (
                           <p className="mt-0.5 text-[11px] text-muted-foreground leading-snug">
                             {reviewCopy(check.why)}
                           </p>
                         )}
                       </div>
                     </div>
-                    <Badge variant="outline" className={cn("h-5 shrink-0 px-2 text-[10.5px]", st.badgeClass)}>
-                      {st.label}
-                    </Badge>
+                    {showVerdict ? (
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "h-5 shrink-0 px-2 text-[10.5px] transition-transform duration-200",
+                          isActive && preflightStory.beat === 1 && "scale-105",
+                          st.badgeClass,
+                        )}
+                      >
+                        {st.label}
+                      </Badge>
+                    ) : (
+                      <span className="inline-flex h-5 shrink-0 items-center rounded-full border border-sky-500/35 bg-sky-500/10 px-2 font-mono text-[10px] text-sky-800 dark:text-sky-200">
+                        {isActive ? "Checking…" : "Pending"}
+                      </span>
+                    )}
                   </li>
                 );
               })}
@@ -490,157 +1030,6 @@ export function CritiqueScene({
           )}
         </HswSection>
       </div>
-
-      {/* Objection Full Detail Modal */}
-      {(() => {
-        const outcomeBadge = selectedObj ? objectionOutcomeBadge(selectedObj) : null;
-        const doiMatch = selectedObj?.text ? /\bdoi[:\s]+(10\.[^\s)]+)/i.exec(selectedObj.text) : null;
-        const doiValue = doiMatch ? doiMatch[1].replace(/[.,;]+$/, "") : null;
-        const criticEvidence = selectedObj ? formatEvidenceLines(selectedObj.evidence) : [];
-        const resolutionEvidence = selectedObj?.resolution ? formatEvidenceLines(selectedObj.resolution.evidence) : [];
-
-        return (
-          <HswDetailDialog
-            open={selectedObj !== null}
-            onOpenChange={(open) => {
-              if (!open) setSelectedObj(null);
-            }}
-            title={
-              selectedObj ? (
-                <span className="flex flex-wrap items-center gap-2">
-                  <span>{objectionTitle(selectedObj, summary)}</span>
-                  {outcomeBadge && (
-                    <Badge variant="outline" className={cn("h-5 px-2 text-[10.5px]", outcomeBadge.className)}>
-                      {outcomeBadge.label}
-                    </Badge>
-                  )}
-                </span>
-              ) : (
-                "Review thread"
-              )
-            }
-            description={
-              selectedObj
-                ? [
-                    selectedObj.severity ? `${humanizeHswKey(selectedObj.severity)} priority` : null,
-                    selectedObj.blocking ? "Blocks handoff" : "Advisory",
-                    critique?.version ? `Critique v${critique.version}` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")
-                : undefined
-            }
-            footer={
-              <div className="flex w-full flex-wrap items-center justify-between gap-2">
-                <div>
-                  {doiValue && (
-                    <Button type="button" size="sm" variant="outline" asChild>
-                      <a href={`https://doi.org/${doiValue}`} target="_blank" rel="noopener noreferrer">
-                        Open DOI
-                        <ExternalLink data-icon="inline-end" className="size-3.5" />
-                      </a>
-                    </Button>
-                  )}
-                </div>
-                <Button type="button" size="sm" variant="outline" onClick={() => setSelectedObj(null)}>
-                  Close
-                </Button>
-              </div>
-            }
-          >
-            {selectedObj && (
-              <div className="flex flex-col gap-3.5 text-xs">
-                {isStale && (
-                  <HswNotice className="py-2">
-                    <strong className="font-semibold">Outdated review.</strong> The workspace changed after this
-                    critique was recorded.
-                  </HswNotice>
-                )}
-
-                {/* Step 1: Critic raised */}
-                <div
-                  className={cn(
-                    "flex flex-col gap-2.5 rounded-r-lg border border-border/75 border-l-2 bg-muted/20 px-3.5 py-3",
-                    selectedObj.blocking
-                      ? "border-l-rose-500/80 dark:border-l-rose-400/80"
-                      : "border-l-amber-500/80 dark:border-l-amber-400/80",
-                  )}
-                >
-                  <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
-                    Critic raised
-                  </div>
-                  <p className="text-foreground text-[13px] leading-relaxed [overflow-wrap:anywhere]">
-                    {reviewCopy(selectedObj.text)}
-                  </p>
-
-                  {selectedObj.clear_when && (
-                    <div className="flex flex-wrap items-baseline gap-1.5 border-border/60 border-t pt-2 text-xs">
-                      <span className="font-medium text-foreground">Clears when:</span>
-                      <span className="text-muted-foreground leading-relaxed">
-                        {capitalizeSentence(reviewCopy(selectedObj.clear_when))}
-                      </span>
-                    </div>
-                  )}
-
-                  {criticEvidence.length > 0 && (
-                    <div className="border-border/60 border-t pt-2">
-                      <div className="mb-1 font-medium text-muted-foreground text-[11px]">Supporting evidence</div>
-                      <ul className="list-disc space-y-1 pl-4 text-muted-foreground leading-relaxed">
-                        {criticEvidence.map((line, i) => (
-                          <li key={i}>{line}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-
-                {/* Step 2: Response / Resolution */}
-                {selectedObj.resolution ? (
-                  <div className="flex flex-col gap-2 rounded-r-lg border border-teal-600/25 border-l-2 border-l-teal-600 bg-teal-500/[0.04] px-3.5 py-3 dark:border-teal-400/25 dark:border-l-teal-400">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono font-semibold text-[10px] text-teal-800 uppercase tracking-wider dark:text-teal-300">
-                        Resolution
-                      </span>
-                      <Badge
-                        variant="outline"
-                        className="h-5 border-teal-600/30 bg-teal-500/10 px-2 text-[10.5px] text-teal-800 capitalize dark:border-teal-400/35 dark:text-teal-300"
-                      >
-                        {humanizeHswKey(selectedObj.resolution.outcome)}
-                      </Badge>
-                    </div>
-                    {selectedObj.resolution.why && (
-                      <p className="text-foreground/95 text-[13px] leading-relaxed [overflow-wrap:anywhere]">
-                        {reviewCopy(selectedObj.resolution.why)}
-                      </p>
-                    )}
-                    {resolutionEvidence.length > 0 && (
-                      <ul className="list-disc space-y-1 border-teal-600/15 border-t pt-2 pl-4 text-muted-foreground leading-relaxed">
-                        {resolutionEvidence.map((line, i) => (
-                          <li key={i}>{line}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                ) : selectedObj.rejected_why ? (
-                  <div className="flex flex-col gap-1.5 rounded-r-lg border border-border/80 border-l-2 border-l-muted-foreground/60 bg-muted/25 px-3.5 py-3">
-                    <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
-                      Rejected by safeguard
-                    </div>
-                    <p className="text-foreground/90 text-[13px] leading-relaxed">
-                      {reviewCopy(selectedObj.rejected_why)}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 border-dashed bg-amber-500/[0.05] px-3.5 py-2.5 text-amber-900 dark:border-amber-400/30 dark:text-amber-200">
-                    <AlertCircle className="size-3.5 shrink-0" aria-hidden />
-                    <span>Awaiting response from the researcher or agent.</span>
-                  </div>
-                )}
-              </div>
-            )}
-          </HswDetailDialog>
-        );
-      })()}
     </div>
   );
 }
@@ -649,12 +1038,14 @@ export function CritiqueScene({
  * STEP 07 · HANDOFF V2 SCENE
  * ========================================================================== */
 export function HandoffScene({
+  storyScope,
   summary,
   liveAgent,
   liveFeed = null,
   reducedMotion = false,
   onNavigate,
 }: {
+  storyScope?: string;
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
   liveFeed?: HswLiveFeedData | null;
@@ -711,6 +1102,9 @@ export function HandoffScene({
   const critiqueAnswered = critiqueObjections.filter((o) => Boolean(o.resolution)).length;
 
   const latestHandoff = review?.handoff.latest ?? null;
+  const publishedReadiness = latestHandoff?.current ? latestHandoff.published_readiness : null;
+  const publishedWithRepairs =
+    publishedReadiness?.level === "handoff" && latestHandoff?.published_critique_state === "repaired";
   const carriedLimits = useMemo(
     () => (review?.limitations.carried ?? []).map((item) => extractRecordText(item)).filter(Boolean),
     [review?.limitations.carried],
@@ -726,10 +1120,10 @@ export function HandoffScene({
 
   const ringTitle =
     exitStats.applicable === 0
-      ? "Handoff requirements not yet evaluated"
+      ? "Workflow checks not yet evaluated"
       : exitStats.pending === 0
-        ? "All handoff requirements met"
-        : `${exitStats.pending} ${exitStats.pending === 1 ? "requirement remains" : "requirements remain"} across ${exitStats.openByStep.length} ${exitStats.openByStep.length === 1 ? "step" : "steps"}`;
+        ? "All workflow checks met"
+        : `${exitStats.pending} open workflow checks across ${exitStats.openByStep.length} ${exitStats.openByStep.length === 1 ? "step" : "steps"}`;
 
   const ringSubtitle = [
     visitedCount > 0 ? `${visitedCount} steps visited` : null,
@@ -741,6 +1135,76 @@ export function HandoffScene({
     .join(" · ");
 
   const showHandoffBlueprint = Boolean(liveAgent?.working && !latestHandoff);
+
+  const provenanceRows = [
+    {
+      key: "literature",
+      label: "Literature",
+      summary: `${formatMaybeInt(verifiedLitCount)} verified ${verifiedLitCount === 1 ? "source" : "sources"}`,
+      content: `${formatMaybeInt(verifiedLitCount)} verified ${verifiedLitCount === 1 ? "source" : "sources"}`,
+    },
+    {
+      key: "data",
+      label: "Data evidence",
+      summary: `${formatMaybeInt(dataEntriesCount)} ${dataEntriesCount === 1 ? "entry" : "entries"}`,
+      content: `${formatMaybeInt(dataEntriesCount)} ${dataEntriesCount === 1 ? "entry" : "entries"}`,
+    },
+    {
+      key: "pinned",
+      label: "Pinned data",
+      summary: review?.provenance.pin_status ? humanizeHswKey(review.provenance.pin_status) : "Not pinned",
+      content: `${review?.provenance.pin_status ? humanizeHswKey(review.provenance.pin_status) : "Not pinned"}${
+        review?.provenance.pin_reason ? ` · ${review.provenance.pin_reason}` : ""
+      }`,
+    },
+    {
+      key: "ethics",
+      label: "Ethics",
+      summary: ethicsItems.length > 0 ? `${ethicsReviewed}/${ethicsItems.length} reviewed` : "No checklist recorded",
+      content: ethicsItems.length > 0 ? `${ethicsReviewed}/${ethicsItems.length} reviewed` : "No checklist recorded",
+    },
+    {
+      key: "critique",
+      label: "Critique",
+      summary: critiqueObjections.length > 0 ? `${critiqueAnswered}/${critiqueObjections.length} answered` : "Not run",
+      content: (
+        <>
+          {critiqueObjections.length > 0 ? `${critiqueAnswered}/${critiqueObjections.length} answered` : "Not run"}
+          {critiqueStale ? (
+            <span className="ml-1.5 font-medium text-amber-800 dark:text-amber-300">
+              · {publishedWithRepairs ? "Published with reviewed repairs" : "Review out of date"}
+            </span>
+          ) : critiqueState ? (
+            <span> · {humanizeHswKey(critiqueState)}</span>
+          ) : null}
+        </>
+      ),
+    },
+    {
+      key: "brief",
+      label: "Handoff brief",
+      summary: latestHandoff
+        ? `v${latestHandoff.version} · ${latestHandoff.current ? "Current" : "Outdated"}`
+        : "Not assembled yet",
+      content: latestHandoff
+        ? `v${latestHandoff.version} · ${latestHandoff.current ? "Current" : "Outdated"}${
+            latestHandoff.document_available ? " · Brief document ready" : " · Brief document pending"
+          }`
+        : "Not assembled yet",
+    },
+  ];
+
+  const handoffStory = useGuidedStory({
+    scopeKey: `${storyScope ?? "hsw"}:handoff`,
+    total: provenanceRows.length,
+    beatsPerItem: 2,
+    beatMs: 420,
+    isLive: Boolean(liveAgent?.working) && Boolean(summary),
+    reducedMotion,
+    signature: `ho:${latestHandoff?.version ?? 0}:${verifiedLitCount}:${hypotheses.length}:${exitStats.passed}/${exitStats.applicable}`,
+    scrollBlock: "nearest",
+  });
+  const activeProv = handoffStory.playing ? (provenanceRows[handoffStory.activeIndex] ?? null) : null;
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
@@ -802,9 +1266,36 @@ export function HandoffScene({
             </Button>
           }
         >
-          <strong className="font-semibold">Review out of date.</strong> Re-run Critique before handing off to
-          Experiment Design.
+          {publishedWithRepairs ? (
+            <>
+              <strong className="font-semibold">Published handoff includes reviewed repairs.</strong> The live review
+              predates later changes; the published snapshot records the accepted repairs.
+            </>
+          ) : (
+            <>
+              <strong className="font-semibold">Review out of date.</strong> Re-run Critique before handing off to
+              Experiment Design.
+            </>
+          )}
+          {review?.critique.reason && <span className="block wrap-anywhere">{review.critique.reason}</span>}
         </HswNotice>
+      )}
+      {review?.readiness && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {publishedReadiness && <>Published handoff readiness: {handoffReadiness(publishedReadiness).label}. </>}
+          Current research readiness: {handoffReadiness(review.readiness).label}. Workflow check counts do not determine
+          handoff eligibility.
+        </p>
+      )}
+      {!review?.provenance.data_handoff && (
+        <p className="text-sm text-muted-foreground">
+          Literature research can proceed without data. Experiment Design handoff requires a pinned Data Card. The
+          backend determines readiness; open checks may be carried forward as limitations. Use Pin Data Card above, or
+          open Context to select an accepted Data handoff.
+          <Button variant="link" size="xs" onClick={() => onNavigate("context")}>
+            Open Context
+          </Button>
+        </p>
       )}
 
       {/* 2. Two-column Research Package + Remaining Requirements */}
@@ -886,7 +1377,24 @@ export function HandoffScene({
           </HswSection>
 
           {/* Package Provenance Table (strictly separates literature vs data entries) */}
-          <HswSection ariaLabel="Package provenance" title="Package provenance" bodyClassName="p-0">
+          <HswSection
+            ariaLabel="Package provenance"
+            title="Package provenance"
+            bodyClassName="p-0"
+            action={<StoryReplayButton story={handoffStory} label="Replay assembly" />}
+          >
+            <StoryNarratorBar story={handoffStory}>
+              {activeProv &&
+                (handoffStory.beat === 0 ? (
+                  <>
+                    Verifying <strong>{activeProv.label}</strong> provenance…
+                  </>
+                ) : (
+                  <>
+                    <strong>{activeProv.label}</strong>: {activeProv.summary}
+                  </>
+                ))}
+            </StoryNarratorBar>
             <Table className="text-xs">
               <TableHeader>
                 <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
@@ -899,58 +1407,34 @@ export function HandoffScene({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                <TableRow className="border-border/60">
-                  <TableCell className="py-2.5 pl-4 font-medium text-foreground">Literature</TableCell>
-                  <TableCell className="py-2.5 pr-4 text-muted-foreground">
-                    {formatMaybeInt(verifiedLitCount)} verified {verifiedLitCount === 1 ? "source" : "sources"}
-                  </TableCell>
-                </TableRow>
-                <TableRow className="border-border/60">
-                  <TableCell className="py-2.5 pl-4 font-medium text-foreground">Data evidence</TableCell>
-                  <TableCell className="py-2.5 pr-4 text-muted-foreground">
-                    {formatMaybeInt(dataEntriesCount)} {dataEntriesCount === 1 ? "entry" : "entries"}
-                  </TableCell>
-                </TableRow>
-                <TableRow className="border-border/60">
-                  <TableCell className="py-2.5 pl-4 font-medium text-foreground">Pinned data</TableCell>
-                  <TableCell className="whitespace-normal py-2.5 pr-4 text-muted-foreground">
-                    {review?.provenance.pin_status ? humanizeHswKey(review.provenance.pin_status) : "Not pinned"}
-                    {review?.provenance.pin_reason ? ` · ${review.provenance.pin_reason}` : ""}
-                  </TableCell>
-                </TableRow>
-                <TableRow className="border-border/60">
-                  <TableCell className="py-2.5 pl-4 font-medium text-foreground">Ethics</TableCell>
-                  <TableCell className="py-2.5 pr-4 text-muted-foreground">
-                    {ethicsItems.length > 0
-                      ? `${ethicsReviewed}/${ethicsItems.length} reviewed`
-                      : "No checklist recorded"}
-                  </TableCell>
-                </TableRow>
-                <TableRow className="border-border/60">
-                  <TableCell className="py-2.5 pl-4 font-medium text-foreground">Critique</TableCell>
-                  <TableCell className="py-2.5 pr-4 text-muted-foreground">
-                    {critiqueObjections.length > 0
-                      ? `${critiqueAnswered}/${critiqueObjections.length} answered`
-                      : "Not run"}
-                    {critiqueStale ? (
-                      <span className="ml-1.5 font-medium text-amber-800 dark:text-amber-300">
-                        · Review out of date
-                      </span>
-                    ) : critiqueState ? (
-                      <span> · {humanizeHswKey(critiqueState)}</span>
-                    ) : null}
-                  </TableCell>
-                </TableRow>
-                <TableRow className="border-border/60">
-                  <TableCell className="py-2.5 pl-4 font-medium text-foreground">Handoff brief</TableCell>
-                  <TableCell className="py-2.5 pr-4 text-muted-foreground">
-                    {latestHandoff
-                      ? `v${latestHandoff.version} · ${latestHandoff.current ? "Current" : "Outdated"}${
-                          latestHandoff.document_available ? " · Brief document ready" : " · Brief document pending"
-                        }`
-                      : "Not assembled yet"}
-                  </TableCell>
-                </TableRow>
+                {provenanceRows.map((row, idx) => {
+                  const gState = handoffStory.itemState(idx);
+                  const isWaiting = handoffStory.playing && gState === "waiting";
+                  const isActive = handoffStory.playing && gState === "active";
+                  const showValue = !handoffStory.playing || gState === "done" || (isActive && handoffStory.beat >= 1);
+                  return (
+                    <TableRow
+                      key={row.key}
+                      ref={handoffStory.bindItem(idx)}
+                      className={cn(
+                        "border-border/60 transition-all duration-300",
+                        isWaiting && "opacity-35",
+                        isActive && "bg-sky-500/[0.06] ring-1 ring-inset ring-sky-500/35",
+                      )}
+                    >
+                      <TableCell className="py-2.5 pl-4 font-medium text-foreground">{row.label}</TableCell>
+                      <TableCell className="whitespace-normal py-2.5 pr-4 text-muted-foreground">
+                        {showValue ? (
+                          row.content
+                        ) : (
+                          <span className="font-mono text-[11px] text-sky-700 dark:text-sky-300">
+                            {isActive ? "Verifying…" : "Queued"}
+                          </span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </HswSection>
@@ -959,8 +1443,8 @@ export function HandoffScene({
         {/* Right: Remaining Requirements by Step + Carried Limitations */}
         <div className="flex min-w-0 flex-col gap-4">
           <HswSection
-            ariaLabel="Remaining requirements"
-            title="Remaining requirements"
+            ariaLabel="Open workflow checks"
+            title="Open workflow checks"
             bodyClassName="p-0"
             action={
               <Badge
@@ -979,7 +1463,7 @@ export function HandoffScene({
             {exitStats.openByStep.length === 0 ? (
               <div className="flex items-center gap-2 border-border/70 border-t px-4 py-5 text-teal-800 text-xs dark:text-teal-300">
                 <Check className="size-4 shrink-0" aria-hidden />
-                <span>All applicable step requirements are met.</span>
+                <span>All applicable workflow checks are met. Handoff readiness is determined by the backend.</span>
               </div>
             ) : (
               <ul className="divide-y divide-border/60 border-border/70 border-t">

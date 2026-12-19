@@ -2,7 +2,7 @@
 
 ## Project overview
 
-OpenAI Scientist is the web app of an AI research platform: projects, datasets, data connections, research runs and their review. It is built with Next.js 16, React 19, TypeScript, Tailwind CSS v4, and shadcn/ui, starting from the Studio Admin template; routes under `src/app/(main)/dashboard/` are template demos.
+BeyondAI Scientist is the web app of an AI research platform: projects, datasets, data connections, research runs and their review. It is built with Next.js 16, React 19, TypeScript, Tailwind CSS v4, and shadcn/ui, starting from the Studio Admin template; routes under `src/app/(main)/dashboard/` are template demos.
 
 This repository uses the shadcn `radix-nova` style. The shadcn CLI reports `base: "radix"`, which refers to Radix UI. Always inspect the local components in `src/components/ui/` because individual wrappers may use different primitives.
 
@@ -113,7 +113,7 @@ Keep a component inside its route until it is reused by another feature. Do not 
 
 ## Branding and metadata
 
-- The product is **OpenAI Scientist**. Read the name, tagline and the independence line ("Independent project. Not affiliated with OpenAI.") from `APP_CONFIG` in `src/config/app-config.ts`; never hard-code them.
+- The product is **BeyondAI Scientist**. Read the name, tagline and the independence line ("Independent research platform.") from `APP_CONFIG` in `src/config/app-config.ts`; never hard-code them.
 - Show the logo with `<BrandMark />` from `src/components/brand-mark.tsx`. It takes the current text colour, so it works in both themes and every preset.
 - Favicon, app icons, the manifest and the share images are Next.js file conventions in `src/app/` (`favicon.ico`, `icon.svg`, `apple-icon.png`, `manifest.webmanifest`, `opengraph-image.png`, `twitter-image.png`). Replace those files to change them.
 - Absolute URLs (share previews, sitemap) use `SITE_URL` from `src/config/site-url.ts`, which reads the `SITE_URL` environment variable.

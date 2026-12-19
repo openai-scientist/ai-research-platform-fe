@@ -9,6 +9,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   ArrowRight,
+  BookOpen,
   Calendar,
   CheckCircle2,
   ChevronLeft,
@@ -37,7 +38,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { dswRootKey } from "@/hooks/use-dsw-workflow";
 import { hswRootKey } from "@/hooks/use-hsw-workflow";
-import { type DataProgressResponse, dswProgressPhase } from "@/lib/api/services/dsw";
+import {
+  type AgentSessionItem,
+  type DataProgressResponse,
+  dswAgentChat,
+  dswProgressPhase,
+} from "@/lib/api/services/dsw";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import {
   defaultStageWorkspace,
@@ -72,13 +78,34 @@ function dateLabel(value: string | null | undefined): string {
     : date.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
 
-function statusMeta(status: string): { label: string; badgeClass: string; dotClass: string; pulse?: boolean } {
+function statusMeta(
+  status: string,
+  waitingGate = false,
+  paused = false,
+): { label: string; badgeClass: string; dotClass: string; pulse?: boolean; pulseClass?: string } {
+  if (status === "running" && waitingGate) {
+    return {
+      label: "Needs review",
+      badgeClass: "border-amber-500/40 bg-amber-500/12 text-amber-900 dark:border-amber-400/40 dark:text-amber-200",
+      dotClass: "bg-amber-500",
+      pulse: true,
+      pulseClass: "bg-amber-500",
+    };
+  }
+  if (status === "running" && paused) {
+    return {
+      label: "Paused",
+      badgeClass: "border-border bg-muted/70 text-muted-foreground",
+      dotClass: "bg-muted-foreground/60",
+    };
+  }
   if (status === "running") {
     return {
       label: "Active",
       badgeClass: "border-sky-500/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/30 dark:text-sky-300",
       dotClass: "bg-sky-500",
       pulse: true,
+      pulseClass: "bg-sky-500",
     };
   }
   if (status === "completed") {
@@ -108,24 +135,41 @@ type RunFilter = "all" | "active" | "completed" | "ended";
 interface RunProgressSegment {
   key: string;
   label: string;
-  tone: "done" | "active" | "attention" | "idle";
+  tone: "done" | "active" | "attention" | "paused" | "idle";
 }
 
 interface RunProgressInfo {
   label: string;
   counter: string;
   completed: boolean;
+  waitingGate: boolean;
+  paused: boolean;
   segments: RunProgressSegment[];
+}
+
+function deriveSessionGateState(sessions?: AgentSessionItem[] | null): {
+  waitingApproval: boolean;
+  activeTurn: boolean;
+  knownIdle: boolean;
+} {
+  if (!sessions) return { waitingApproval: false, activeTurn: false, knownIdle: false };
+  const working = sessions.filter((s) => s.role !== "tutor" && s.role !== "critic");
+  const waitingApproval = working.some((s) => s.status === "waiting_approval");
+  const activeTurn = working.some((s) => s.status === "running");
+  const knownIdle = !waitingApproval && !activeTurn;
+  return { waitingApproval, activeTurn, knownIdle };
 }
 
 function deriveRunProgress(
   run: StageRun,
   dswProgress?: DataProgressResponse,
   hswPhases?: HswPhasesResponse,
+  sessions?: AgentSessionItem[] | null,
 ): RunProgressInfo {
   const kind = run.workspace.kind;
   const isCompleted = run.status === "completed";
   const isRunning = run.status === "running";
+  const { waitingApproval, activeTurn, knownIdle } = deriveSessionGateState(sessions);
 
   if (kind === "data") {
     if (isCompleted) {
@@ -133,6 +177,8 @@ function deriveRunProgress(
         label: "All 9 steps complete",
         counter: "9/9",
         completed: true,
+        waitingGate: false,
+        paused: false,
         segments: Array.from({ length: 9 }, (_, idx) => ({
           key: `dsw-done-${idx + 1}`,
           label: `Step ${idx + 1}`,
@@ -145,32 +191,41 @@ function deriveRunProgress(
       const doneCount = states.filter((s) => s.status === "done").length;
       const current = states.find((s) => s.isCurrent) ?? states.find((s) => s.status !== "done") ?? states[0];
       const allDone = doneCount >= states.length;
+      const hasGate = !allDone && (waitingApproval || (!activeTurn && Boolean(current?.needsYou)));
+      const isPaused = !allDone && !hasGate && knownIdle;
       return {
         label: allDone ? "All 9 steps complete" : `Step ${current?.phase ?? 1} · ${current?.title ?? "Choose"}`,
         counter: `${doneCount}/${states.length}`,
         completed: allDone,
+        waitingGate: hasGate,
+        paused: isPaused,
         segments: states.map((s) => ({
           key: s.key,
           label: `${s.title}: ${s.status.replaceAll("_", " ")}`,
           tone:
             allDone || s.status === "done"
               ? "done"
-              : s.needsYou
+              : (hasGate && (s.isCurrent || s.key === current?.key)) || (!activeTurn && s.needsYou)
                 ? "attention"
                 : s.status === "in_progress" || s.isCurrent
-                  ? "active"
+                  ? isPaused
+                    ? "paused"
+                    : "active"
                   : "idle",
         })),
       };
     }
+    const isPaused = isRunning && !waitingApproval && knownIdle;
     return {
       label: isRunning ? "Step 1 · Choose" : run.status === "stopped" ? "Stopped" : "Ended",
       counter: isRunning ? "0/9" : "—/9",
       completed: false,
+      waitingGate: isRunning && waitingApproval,
+      paused: isPaused,
       segments: Array.from({ length: 9 }, (_, idx) => ({
         key: `dsw-${idx + 1}`,
         label: `Step ${idx + 1}`,
-        tone: isRunning && idx === 0 ? "active" : "idle",
+        tone: isRunning && idx === 0 ? (waitingApproval ? "attention" : isPaused ? "paused" : "active") : "idle",
       })),
     };
   }
@@ -181,6 +236,8 @@ function deriveRunProgress(
         label: "All 7 steps complete",
         counter: "7/7",
         completed: true,
+        waitingGate: false,
+        paused: false,
         segments: Array.from({ length: 7 }, (_, idx) => ({
           key: `hsw-done-${idx + 1}`,
           label: `Step ${idx + 1}`,
@@ -193,38 +250,65 @@ function deriveRunProgress(
       const doneCount = list.filter((p) => p.state === "done").length;
       const current = list.find((p) => p.current) ?? list.find((p) => p.state !== "done") ?? list[0];
       const allDone = doneCount >= list.length;
+      const hasGate = !allDone && waitingApproval;
+      const isPaused = !allDone && !hasGate && knownIdle;
       const currentTitle = current ? (current.name.split(":")[0] ?? current.key) : "Context";
       return {
         label: allDone ? `All ${list.length} steps complete` : `Step ${(current?.phase ?? 0) + 1} · ${currentTitle}`,
         counter: `${doneCount}/${list.length}`,
         completed: allDone,
+        waitingGate: hasGate,
+        paused: isPaused,
         segments: list.map((p) => ({
           key: p.key,
           label: `${p.name}: ${p.state.replaceAll("_", " ")}`,
-          tone: allDone || p.state === "done" ? "done" : p.current || p.state === "in_progress" ? "active" : "idle",
+          tone:
+            allDone || p.state === "done"
+              ? "done"
+              : p.current || p.state === "in_progress"
+                ? hasGate
+                  ? "attention"
+                  : isPaused
+                    ? "paused"
+                    : "active"
+                : "idle",
         })),
       };
     }
+    const isPaused = isRunning && !waitingApproval && knownIdle;
     return {
       label: isRunning ? "Step 1 · Context" : run.status === "stopped" ? "Stopped" : "Ended",
       counter: isRunning ? "0/7" : "—/7",
       completed: false,
+      waitingGate: isRunning && waitingApproval,
+      paused: isPaused,
       segments: Array.from({ length: 7 }, (_, idx) => ({
         key: `hsw-${idx + 1}`,
         label: `Step ${idx + 1}`,
-        tone: isRunning && idx === 0 ? "active" : "idle",
+        tone: isRunning && idx === 0 ? (waitingApproval ? "attention" : isPaused ? "paused" : "active") : "idle",
       })),
     };
   }
 
+  const isPaused = isRunning && !waitingApproval && knownIdle;
   return {
     label: isCompleted ? "Run completed" : isRunning ? "In progress" : run.status.replaceAll("_", " "),
     counter: isCompleted ? "Done" : isRunning ? "Active" : "Ended",
     completed: isCompleted,
+    waitingGate: isRunning && waitingApproval,
+    paused: isPaused,
     segments: Array.from({ length: 4 }, (_, idx) => ({
       key: `stage-${idx + 1}`,
       label: `Stage step ${idx + 1}`,
-      tone: isCompleted ? "done" : isRunning && idx === 0 ? "active" : "idle",
+      tone: isCompleted
+        ? "done"
+        : isRunning && idx === 0
+          ? waitingApproval
+            ? "attention"
+            : isPaused
+              ? "paused"
+              : "active"
+          : "idle",
     })),
   };
 }
@@ -252,7 +336,9 @@ function MiniRunProgress({ info, loading = false }: { info: RunProgressInfo; loa
         <span
           className={cn(
             "inline-flex min-w-0 items-center gap-1 truncate",
-            info.completed && "font-medium text-emerald-700 dark:text-emerald-400",
+            info.completed
+              ? "font-medium text-emerald-700 dark:text-emerald-400"
+              : info.waitingGate && "font-medium text-amber-800 dark:text-amber-300",
           )}
         >
           {info.completed && <CheckCircle2 className="size-3 shrink-0" aria-hidden />}
@@ -271,9 +357,11 @@ function MiniRunProgress({ info, loading = false }: { info: RunProgressInfo; loa
                 ? "bg-emerald-500/80"
                 : seg.tone === "attention"
                   ? "bg-amber-500"
-                  : seg.tone === "active"
-                    ? "bg-sky-500"
-                    : "bg-muted",
+                  : seg.tone === "paused"
+                    ? "bg-muted-foreground/45"
+                    : seg.tone === "active"
+                      ? "bg-sky-500"
+                      : "bg-muted",
             )}
           />
         ))}
@@ -295,7 +383,7 @@ function RunCard({
 }) {
   const current = run.status === "running";
   const hasStudio = run.workspace.kind === "data" || run.workspace.kind === "question";
-  const status = statusMeta(run.status);
+  const status = statusMeta(run.status, progressInfo.waitingGate, progressInfo.paused);
   const datasets: RunDataset[] = run.datasets ?? [];
   const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
   const secondaryInputs = datasets.filter((item) => item !== primaryInput);
@@ -306,7 +394,12 @@ function RunCard({
     <article
       className={cn(
         "flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border bg-card p-3.5 transition-colors hover:border-foreground/20",
-        current && "border-sky-500/35 ring-1 ring-sky-500/15",
+        current &&
+          (progressInfo.waitingGate
+            ? "border-amber-500/40 ring-1 ring-amber-500/15"
+            : progressInfo.paused
+              ? "border-border"
+              : "border-sky-500/35 ring-1 ring-sky-500/15"),
       )}
     >
       <div className="flex flex-col gap-2.5">
@@ -314,10 +407,10 @@ function RunCard({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
-              <span>{formatRunNumber(run.number)}</span>
+              <span className="shrink-0">{formatRunNumber(run.number)}</span>
               <span aria-hidden>·</span>
-              <span className="inline-flex items-center gap-1">
-                <Calendar className="size-2.5" aria-hidden />
+              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+                <Calendar className="size-2.5 shrink-0" aria-hidden />
                 {dateLabel(run.started_at)}
               </span>
             </div>
@@ -340,7 +433,12 @@ function RunCard({
           <Badge variant="outline" className={cn("h-5 shrink-0 gap-1.5 px-1.5 text-[10px]", status.badgeClass)}>
             <span className="relative flex size-1.5" aria-hidden>
               {status.pulse && (
-                <span className="absolute inline-flex size-full animate-ping rounded-full bg-sky-500 opacity-75" />
+                <span
+                  className={cn(
+                    "absolute inline-flex size-full animate-ping rounded-full opacity-75",
+                    status.pulseClass ?? "bg-sky-500",
+                  )}
+                />
               )}
               <span className={cn("relative inline-flex size-1.5 rounded-full", status.dotClass)} />
             </span>
@@ -389,6 +487,16 @@ function RunCard({
               </div>
             )}
           </div>
+        ) : run.workspace.kind === "question" ? (
+          <div className="flex flex-col gap-1 rounded-lg bg-muted/35 px-2.5 py-2">
+            <span className="inline-flex items-center gap-1.5 font-medium text-foreground text-xs">
+              <BookOpen aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+              <span>Literature only</span>
+            </span>
+            {run.purpose?.trim() && (
+              <p className="line-clamp-2 text-muted-foreground text-xs leading-snug">{run.purpose}</p>
+            )}
+          </div>
         ) : (
           <p className="line-clamp-1 text-muted-foreground text-xs">
             {run.purpose?.trim() ? run.purpose : "No input dataset recorded"}
@@ -421,6 +529,8 @@ function RunCard({
   );
 }
 
+const runListColumns = "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(10rem,0.65fr)_6.25rem_7rem] lg:gap-4";
+
 function RunListRow({
   projectId,
   run,
@@ -434,7 +544,7 @@ function RunListRow({
 }) {
   const current = run.status === "running";
   const hasStudio = run.workspace.kind === "data" || run.workspace.kind === "question";
-  const status = statusMeta(run.status);
+  const status = statusMeta(run.status, progressInfo.waitingGate, progressInfo.paused);
   const datasets: RunDataset[] = run.datasets ?? [];
   const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
   const secondaryInputs = datasets.filter((item) => item !== primaryInput);
@@ -444,8 +554,14 @@ function RunListRow({
   return (
     <article
       className={cn(
-        "grid grid-cols-1 items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/25 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1.05fr)_12.5rem_6.25rem_auto] lg:gap-4",
-        current && "border-l-2 border-l-sky-500/80 pl-[14px]",
+        "grid grid-cols-1 items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/25",
+        runListColumns,
+        current &&
+          (progressInfo.waitingGate
+            ? "border-l-2 border-l-amber-500/85 pl-[14px]"
+            : progressInfo.paused
+              ? "border-l-2 border-l-muted-foreground/40 pl-[14px]"
+              : "border-l-2 border-l-sky-500/80 pl-[14px]"),
       )}
     >
       {/* Column 1: Run number, title & date */}
@@ -467,34 +583,53 @@ function RunListRow({
         </div>
         <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
           <Calendar className="size-2.5 shrink-0" aria-hidden />
-          <span>{dateLabel(run.started_at)}</span>
-          {!primaryInput && run.purpose?.trim() && (
+          <span className="shrink-0 whitespace-nowrap">{dateLabel(run.started_at)}</span>
+          {run.workspace.kind !== "question" && !primaryInput && run.purpose?.trim() && (
             <>
               <span aria-hidden>·</span>
-              <span className="truncate font-sans text-[11px]">{run.purpose}</span>
+              <span className="min-w-0 truncate font-sans text-[11px]">{run.purpose}</span>
             </>
           )}
         </div>
       </div>
 
-      {/* Column 2: Input dataset */}
+      {/* Column 2: Input dataset or HSW source & brief */}
       <div className="min-w-0">
         {primaryInput ? (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <Database aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-              <span className="truncate font-medium text-foreground">{primaryInput.dataset_name ?? "Dataset"}</span>
-              <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">v{primaryInput.number}</span>
-            </span>
-            {primaryInput.rows != null && (
-              <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                {numFmt.format(primaryInput.rows)} rows
+          <div className="flex flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Database aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+                <span className="truncate font-medium text-foreground">{primaryInput.dataset_name ?? "Dataset"}</span>
+                <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">v{primaryInput.number}</span>
               </span>
+              {primaryInput.rows != null && (
+                <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                  {numFmt.format(primaryInput.rows)} rows
+                </span>
+              )}
+              {secondaryInputs.length > 0 && (
+                <span className="shrink-0 rounded border border-border/70 bg-muted/40 px-1.5 py-px font-mono text-[10px] text-muted-foreground">
+                  +{secondaryInputs.length} {secondaryInputs.length === 1 ? "join" : "joins"}
+                </span>
+              )}
+            </div>
+            {run.workspace.kind === "question" && run.purpose?.trim() && (
+              <p className="truncate text-[11px] text-muted-foreground" title={run.purpose}>
+                {run.purpose}
+              </p>
             )}
-            {secondaryInputs.length > 0 && (
-              <span className="shrink-0 rounded border border-border/70 bg-muted/40 px-1.5 py-px font-mono text-[10px] text-muted-foreground">
-                +{secondaryInputs.length} {secondaryInputs.length === 1 ? "join" : "joins"}
-              </span>
+          </div>
+        ) : run.workspace.kind === "question" ? (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="inline-flex items-center gap-1.5 font-medium text-foreground text-xs">
+              <BookOpen aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+              <span>Literature only</span>
+            </span>
+            {run.purpose?.trim() && (
+              <p className="truncate text-[11px] text-muted-foreground" title={run.purpose}>
+                {run.purpose}
+              </p>
             )}
           </div>
         ) : (
@@ -512,7 +647,12 @@ function RunListRow({
         <Badge variant="outline" className={cn("h-5 shrink-0 gap-1.5 px-1.5 text-[10px]", status.badgeClass)}>
           <span className="relative flex size-1.5" aria-hidden>
             {status.pulse && (
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-sky-500 opacity-75" />
+              <span
+                className={cn(
+                  "absolute inline-flex size-full animate-ping rounded-full opacity-75",
+                  status.pulseClass ?? "bg-sky-500",
+                )}
+              />
             )}
             <span className={cn("relative inline-flex size-1.5 rounded-full", status.dotClass)} />
           </span>
@@ -650,6 +790,19 @@ export function StageHub({
           }))
         : [],
   });
+  const sessionQueries = useQueries({
+    queries:
+      kind === "data" || kind === "question"
+        ? activePageRuns.map((r) => ({
+            queryKey: ["workspace-sessions", project.id, r.workspace_id, r.id],
+            queryFn: async ({ signal }: { signal: AbortSignal }) =>
+              dswAgentChat.listSessions(project.id, r.workspace_id, signal, r.id),
+            staleTime: 15_000,
+            retry: false,
+            meta: { silentErrorCodes: SILENT_PROGRESS_CODES },
+          }))
+        : [],
+  });
 
   const dswProgressByRun = new Map<string, { data?: DataProgressResponse; loading: boolean }>();
   if (kind === "data") {
@@ -665,6 +818,19 @@ export function StageHub({
       hswPhasesByRun.set(r.id, { data: q?.data, loading: Boolean(q?.isPending && !q?.data) });
     });
   }
+  const sessionsByRun = new Map<string, AgentSessionItem[] | null | undefined>();
+  if (kind === "data" || kind === "question") {
+    activePageRuns.forEach((r, idx) => {
+      sessionsByRun.set(r.id, sessionQueries[idx]?.data);
+    });
+  }
+
+  const isRunsHydrating =
+    history.isPending ||
+    dswProgressQueries.some((q) => q.isPending && q.data === undefined) ||
+    hswPhaseQueries.some((q) => q.isPending && q.data === undefined) ||
+    sessionQueries.some((q) => q.isPending && q.data === undefined);
+  const skeletonCount = pageRuns.length > 0 ? pageRuns.length : 6;
 
   // Automatically finalize any active run whose workflow steps have all reached 100% done (e.g. 9/9 Data or 7/7 Question).
   const completableRunIds = canWrite
@@ -672,7 +838,7 @@ export function StageHub({
         .filter((run) => {
           const dswData = kind === "data" ? dswProgressByRun.get(run.id)?.data : undefined;
           const hswData = kind === "question" ? hswPhasesByRun.get(run.id)?.data : undefined;
-          const info = deriveRunProgress(run, dswData, hswData);
+          const info = deriveRunProgress(run, dswData, hswData, sessionsByRun.get(run.id));
           return info.completed;
         })
         .map((run) => `${run.workspace_id}:${run.id}`)
@@ -858,7 +1024,7 @@ export function StageHub({
                 />
                 <Input
                   aria-label="Search runs"
-                  placeholder="Search runs or datasets…"
+                  placeholder={kind === "question" ? "Search runs or briefs…" : "Search runs or datasets…"}
                   value={search}
                   onChange={(event) => {
                     setSearch(event.target.value);
@@ -907,23 +1073,54 @@ export function StageHub({
         </div>
 
         <TabsContent value="runs" className="flex flex-col gap-4">
-          {history.isPending ? (
+          {isRunsHydrating ? (
             viewMode === "list" ? (
               <div
-                className="flex flex-col overflow-hidden rounded-xl border bg-card divide-y divide-border/70"
+                className="flex flex-col divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card"
                 role="status"
                 aria-label="Loading runs"
               >
-                {[1, 2, 3, 4, 5, 6].map((item) => (
-                  <div key={item} className="px-4 py-3">
-                    <Skeleton className="h-8 w-full rounded-md" />
+                <div
+                  className={cn(
+                    "hidden bg-muted/25 px-4 py-2 font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider lg:grid",
+                    runListColumns,
+                  )}
+                >
+                  <span>Run</span>
+                  <span>{kind === "question" ? "Source & brief" : "Input"}</span>
+                  <span>Progress</span>
+                  <span>Status</span>
+                  <span className="text-right">Action</span>
+                </div>
+                {Array.from({ length: skeletonCount }, (_, idx) => (
+                  <div key={idx} className={cn("grid grid-cols-1 items-center gap-3 px-4 py-3.5", runListColumns)}>
+                    <div className="flex flex-col gap-1.5">
+                      <Skeleton className="h-3.5 w-44" />
+                      <Skeleton className="h-2.5 w-24" />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Skeleton className="h-3.5 w-36" />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <Skeleton className="h-3 w-24" />
+                        <Skeleton className="h-3 w-8" />
+                      </div>
+                      <Skeleton className="h-1.5 w-full rounded-full" />
+                    </div>
+                    <div>
+                      <Skeleton className="h-5 w-16 rounded-full" />
+                    </div>
+                    <div className="flex justify-end">
+                      <Skeleton className="h-6.5 w-24 rounded-md" />
+                    </div>
                   </div>
                 ))}
               </div>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" role="status" aria-label="Loading runs">
-                {[1, 2, 3, 4, 5, 6].map((item) => (
-                  <Skeleton key={item} className="h-36 w-full rounded-xl" />
+                {Array.from({ length: skeletonCount }, (_, idx) => (
+                  <Skeleton key={idx} className="h-40 w-full rounded-xl" />
                 ))}
               </div>
             )
@@ -951,9 +1148,14 @@ export function StageHub({
             <div className="flex flex-col gap-4">
               {viewMode === "list" ? (
                 <div className="overflow-hidden rounded-xl border border-border/80 bg-card divide-y divide-border/70">
-                  <div className="hidden bg-muted/25 px-4 py-2 font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider lg:grid lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1.05fr)_12.5rem_6.25rem_auto] lg:gap-4">
+                  <div
+                    className={cn(
+                      "hidden bg-muted/25 px-4 py-2 font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider lg:grid",
+                      runListColumns,
+                    )}
+                  >
                     <span>Run</span>
-                    <span>Input</span>
+                    <span>{kind === "question" ? "Source & brief" : "Input"}</span>
                     <span>Progress</span>
                     <span>Status</span>
                     <span className="text-right">Action</span>
@@ -961,7 +1163,12 @@ export function StageHub({
                   {pageRuns.map((run) => {
                     const dswEntry = kind === "data" ? dswProgressByRun.get(run.id) : undefined;
                     const hswEntry = kind === "question" ? hswPhasesByRun.get(run.id) : undefined;
-                    const progressInfo = deriveRunProgress(run, dswEntry?.data, hswEntry?.data);
+                    const progressInfo = deriveRunProgress(
+                      run,
+                      dswEntry?.data,
+                      hswEntry?.data,
+                      sessionsByRun.get(run.id),
+                    );
                     const progressLoading =
                       run.status === "running" && (Boolean(dswEntry?.loading) || Boolean(hswEntry?.loading));
                     return (
@@ -980,7 +1187,12 @@ export function StageHub({
                   {pageRuns.map((run) => {
                     const dswEntry = kind === "data" ? dswProgressByRun.get(run.id) : undefined;
                     const hswEntry = kind === "question" ? hswPhasesByRun.get(run.id) : undefined;
-                    const progressInfo = deriveRunProgress(run, dswEntry?.data, hswEntry?.data);
+                    const progressInfo = deriveRunProgress(
+                      run,
+                      dswEntry?.data,
+                      hswEntry?.data,
+                      sessionsByRun.get(run.id),
+                    );
                     const progressLoading =
                       run.status === "running" && (Boolean(dswEntry?.loading) || Boolean(hswEntry?.loading));
                     return (

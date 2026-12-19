@@ -342,7 +342,12 @@ export function TypeCompositionBar({
       </div>
       <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
         {groups.map((g) => (
-          <div key={g.key} className={cn("h-full transition-[width]", g.bar)} style={{ width: `${g.pct}%` }} />
+          <div
+            key={g.key}
+            data-dsw-bar="left"
+            className={cn("h-full transition-[width]", g.bar)}
+            style={{ width: `${g.pct}%` }}
+          />
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
@@ -717,6 +722,7 @@ function PairPlot({
         {/* OLS linear trend line */}
         {den > 0 && (
           <line
+            data-dsw-line=""
             x1={toSvgX(xmin)}
             y1={toSvgY(yAtMin)}
             x2={toSvgX(xmax)}
@@ -733,6 +739,7 @@ function PairPlot({
         {xs.map((x, i) => (
           <circle
             key={`${i}-${x}-${ys[i]}`}
+            data-dsw-point=""
             cx={toSvgX(x)}
             cy={toSvgY(ys[i])}
             r={3.5}

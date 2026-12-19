@@ -1,7 +1,7 @@
 import { cn } from "cn";
 
 /**
- * The OpenAI Scientist mark, painted in the current text colour so it works on light, dark
+ * The BeyondAI Scientist mark, painted in the current text colour so it works on light, dark
  * and every theme preset. The shape comes from /brand/logo-mark.svg, used as a mask.
  */
 export function BrandMark({ className }: { className?: string }) {

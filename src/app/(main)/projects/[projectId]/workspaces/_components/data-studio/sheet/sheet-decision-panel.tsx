@@ -12,6 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Kbd } from "@/components/ui/kbd";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 
 import { dswTone } from "../studio-tone";
 import { summarizeQuestionRefs } from "../timeline-reducer";
@@ -48,6 +49,7 @@ export interface DockedDecisionOption {
   disabled?: boolean;
   tone?: "default" | "destructive";
   hoverPreview?: SheetHoverPreview | null;
+  minimizeOnPick?: boolean;
   onPick: () => void;
 }
 
@@ -57,6 +59,7 @@ export interface DockedDecisionMetric {
 }
 
 export interface DockedDecisionSpec {
+  onCustomAnswer?: (answer: string) => void;
   id: string;
   kicker: string;
   counter?: string;
@@ -74,6 +77,8 @@ export interface DockedDecisionSpec {
   /** Optional mode, change tier, disposition, and reversibility metadata when provided by API. */
   governance?: DecisionGovernanceMeta | null;
   options: DockedDecisionOption[];
+  /** Optional input displayed as the final row of the options list. */
+  optionInput?: ReactNode;
   hint?: string;
   submitting?: boolean;
   /** Optional extra slot above options (e.g. Guided prediction input, Explore note, Reject reason). */
@@ -482,6 +487,9 @@ export function SheetDecisionPanel({
   onHoverPreview,
   docked = false,
   hideMinimize = false,
+  expandedReview = false,
+  reviewStep,
+  pinOptions = false,
 }: {
   decision: DockedDecisionSpec;
   canWrite: boolean;
@@ -489,8 +497,12 @@ export function SheetDecisionPanel({
   /** When true, blends seamlessly into the top of the unified expanding composer dock. */
   docked?: boolean;
   hideMinimize?: boolean;
+  expandedReview?: boolean;
+  reviewStep?: string;
+  pinOptions?: boolean;
 }) {
   const { options, submitting = false } = decision;
+  const reviewScroll = "flex min-h-0 flex-col gap-2.5 overflow-y-auto overscroll-contain px-3.5 py-3 [&>*]:shrink-0";
   const cleanTitle = formatGateTitle(decision.question);
   const cleanCounter = formatGateDetail(decision.counter);
   const distinctContext = dedupeDecisionContext(cleanTitle, decision.context);
@@ -582,6 +594,7 @@ export function SheetDecisionPanel({
               className={cn(
                 "flex items-center justify-between gap-2 text-[11.5px] text-amber-800 dark:text-amber-300",
                 docked && "px-3.5 pt-3 pb-0",
+                expandedReview && "shrink-0 flex-wrap",
               )}
             >
               <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold">
@@ -593,9 +606,22 @@ export function SheetDecisionPanel({
                 <span className="truncate">{decision.kicker}</span>
               </span>
               <span className="flex shrink-0 items-center gap-1.5">
-                {cleanCounter && (
-                  <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">{cleanCounter}</span>
+                {reviewStep && (
+                  <Badge variant="secondary" className="text-[11px]">
+                    {reviewStep}
+                  </Badge>
                 )}
+                {cleanCounter &&
+                  (expandedReview ? (
+                    <Badge
+                      variant="outline"
+                      className="border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-800 dark:text-amber-300"
+                    >
+                      {cleanCounter}
+                    </Badge>
+                  ) : (
+                    <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">{cleanCounter}</span>
+                  ))}
                 {docked && !hideMinimize && (
                   <button
                     type="button"
@@ -622,113 +648,133 @@ export function SheetDecisionPanel({
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               className={cn(
                 "flex min-w-0 flex-col gap-2.5",
-                docked && "max-h-[45dvh] overflow-y-auto overscroll-contain px-3.5 pt-2 pb-3",
+                docked && !expandedReview && "max-h-[45dvh] overflow-y-auto overscroll-contain px-3.5 pt-2 pb-3",
+                expandedReview && "min-h-0 gap-0 pb-2",
               )}
             >
-              {/* Question + non-duplicate context */}
-              {(cleanTitle || distinctContext) && (
-                <div className="min-w-0">
-                  {cleanTitle && (
-                    <p className="break-words font-semibold text-[13.5px] text-foreground leading-snug tracking-[-0.01em]">
-                      {cleanTitle}
-                    </p>
-                  )}
-                  {distinctContext && (
-                    <p
-                      className={cn("break-words text-muted-foreground text-xs leading-relaxed", cleanTitle && "mt-1")}
-                    >
-                      {distinctContext}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              <DecisionReviewSections
-                decision={decision}
-                distinctContext={distinctContext}
-                showContextCallout={false}
-              />
-
-              {decision.extraControls}
-
-              {/* Vertical numbered options list */}
-              {options.length > 0 && (
-                <div className="flex min-w-0 flex-col gap-1.5">
-                  {options.map((opt, idx) => {
-                    const isPicked = pickedId === opt.id;
-                    const isDisabled = opt.disabled ? true : !canWrite || submitting;
-                    return (
-                      <motion.div
-                        key={opt.id}
-                        initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={
-                          reducedMotion
-                            ? { duration: 0 }
-                            : { duration: 0.2, delay: idx * 0.035, ease: [0.16, 1, 0.3, 1] }
-                        }
-                        whileTap={reducedMotion || isDisabled ? undefined : { scale: 0.985 }}
-                      >
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          type="button"
-                          disabled={isDisabled}
-                          onClick={() => {
-                            if (isDisabled) return;
-                            setPickedId(opt.id);
-                            onHoverPreview(null);
-                            opt.onPick();
-                          }}
-                          onMouseEnter={() => {
-                            if (!opt.disabled && opt.hoverPreview !== undefined) {
-                              onHoverPreview(opt.hoverPreview);
-                            }
-                          }}
-                          onMouseLeave={() => onHoverPreview(null)}
-                          onFocus={() => {
-                            if (!opt.disabled && opt.hoverPreview !== undefined) {
-                              onHoverPreview(opt.hoverPreview);
-                            }
-                          }}
-                          onBlur={() => onHoverPreview(null)}
+              <div className={expandedReview && !pinOptions ? reviewScroll : "contents"}>
+                <div className={expandedReview && pinOptions ? reviewScroll : "contents"}>
+                  {/* Question + non-duplicate context */}
+                  {(cleanTitle || distinctContext) && (
+                    <div className="min-w-0">
+                      {cleanTitle && (
+                        <p className="break-words font-semibold text-[13.5px] text-foreground leading-snug tracking-[-0.01em]">
+                          {cleanTitle}
+                        </p>
+                      )}
+                      {distinctContext && (
+                        <p
                           className={cn(
-                            "flex h-auto w-full min-w-0 items-start justify-start gap-2.5 whitespace-normal rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60",
-                            optionButtonClass(opt, isPicked, canWrite, submitting),
+                            "break-words text-muted-foreground text-xs leading-relaxed",
+                            cleanTitle && "mt-1",
                           )}
                         >
-                          <span
+                          {distinctContext}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <DecisionReviewSections
+                    decision={decision}
+                    distinctContext={distinctContext}
+                    showContextCallout={false}
+                  />
+
+                  {decision.extraControls}
+                </div>
+
+                {/* Keep approval actions reachable while reviewing a long question. */}
+                {(options.length > 0 || decision.optionInput) && (
+                  <div
+                    className={cn(
+                      "flex min-w-0 flex-col gap-1.5",
+                      expandedReview && pinOptions && "grid shrink-0 border-t px-3.5 pt-2.5 sm:grid-cols-2",
+                      expandedReview &&
+                        !pinOptions &&
+                        options.length === 2 &&
+                        !decision.optionInput &&
+                        "sm:grid sm:grid-cols-2",
+                    )}
+                  >
+                    {options.map((opt, idx) => {
+                      const isPicked = pickedId === opt.id;
+                      const isDisabled = opt.disabled ? true : !canWrite || submitting;
+                      return (
+                        <motion.div
+                          className={expandedReview ? "min-w-0" : undefined}
+                          key={opt.id}
+                          initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={
+                            reducedMotion
+                              ? { duration: 0 }
+                              : { duration: 0.2, delay: idx * 0.035, ease: [0.16, 1, 0.3, 1] }
+                          }
+                          whileTap={reducedMotion || isDisabled ? undefined : { scale: 0.985 }}
+                        >
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            type="button"
+                            disabled={isDisabled}
+                            onClick={() => {
+                              if (isDisabled) return;
+                              setPickedId(opt.id);
+                              onHoverPreview(null);
+                              opt.onPick();
+                            }}
+                            onMouseEnter={() => {
+                              if (!opt.disabled && opt.hoverPreview !== undefined) {
+                                onHoverPreview(opt.hoverPreview);
+                              }
+                            }}
+                            onMouseLeave={() => onHoverPreview(null)}
+                            onFocus={() => {
+                              if (!opt.disabled && opt.hoverPreview !== undefined) {
+                                onHoverPreview(opt.hoverPreview);
+                              }
+                            }}
+                            onBlur={() => onHoverPreview(null)}
                             className={cn(
-                              "mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border font-mono text-[11px] transition-colors",
-                              isPicked ? dswTone.complete : dswTone.analysis,
+                              "flex h-auto w-full min-w-0 items-start justify-start gap-2.5 whitespace-normal rounded-xl px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/60",
+                              optionButtonClass(opt, isPicked, canWrite, submitting),
                             )}
                           >
-                            {renderOptionIndexMarker(isPicked, submitting, idx, pickedId)}
-                          </span>
-                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span className="flex flex-wrap items-center gap-1.5 font-medium text-[13px] text-foreground leading-tight">
-                              <span className="break-words">{opt.label}</span>
-                              {opt.recommended && (
-                                <Badge
-                                  variant="secondary"
-                                  className="inline-flex h-4 shrink-0 items-center rounded-full bg-emerald-500/15 px-1.5 font-semibold text-[10px] text-emerald-700 dark:text-emerald-300"
-                                >
-                                  recommended
-                                </Badge>
+                            <span
+                              className={cn(
+                                "mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border font-mono text-[11px] transition-colors",
+                                isPicked ? dswTone.complete : dswTone.analysis,
+                              )}
+                            >
+                              {renderOptionIndexMarker(isPicked, submitting, idx, pickedId)}
+                            </span>
+                            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                              <span className="flex flex-wrap items-center gap-1.5 font-medium text-[13px] text-foreground leading-tight">
+                                <span className="break-words">{opt.label}</span>
+                                {opt.recommended && (
+                                  <Badge
+                                    variant="secondary"
+                                    className="inline-flex h-4 shrink-0 items-center rounded-full bg-emerald-500/15 px-1.5 font-semibold text-[10px] text-emerald-700 dark:text-emerald-300"
+                                  >
+                                    recommended
+                                  </Badge>
+                                )}
+                              </span>
+                              {opt.consequence && (
+                                <span className="break-words text-[11.5px] text-muted-foreground leading-snug">
+                                  {opt.consequence}
+                                </span>
                               )}
                             </span>
-                            {opt.consequence && (
-                              <span className="break-words text-[11.5px] text-muted-foreground leading-snug">
-                                {opt.consequence}
-                              </span>
-                            )}
-                          </span>
-                        </Button>
-                      </motion.div>
-                    );
-                  })}
-                </div>
-              )}
+                          </Button>
+                        </motion.div>
+                      );
+                    })}
+                    {decision.optionInput}
+                  </div>
+                )}
+              </div>
 
               {/* Footer: read-only notice OR utility actions + subtle keyboard hint */}
               {!canWrite ? (
@@ -737,7 +783,12 @@ export function SheetDecisionPanel({
                 </p>
               ) : (
                 (decision.footerActions || decision.hint || shortcutHint) && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <div
+                    className={cn(
+                      "flex flex-wrap items-center justify-between gap-2 pt-0.5",
+                      expandedReview && "shrink-0 px-3.5 pt-2",
+                    )}
+                  >
                     <div className="flex flex-wrap items-center gap-1.5">{decision.footerActions}</div>
                     {(decision.hint ?? shortcutHint) && (
                       <span className="ml-auto whitespace-nowrap text-[10.5px] text-muted-foreground">
@@ -798,7 +849,20 @@ export function SheetGateBody({
   canWrite: boolean;
   onHoverPreview: (preview: SheetHoverPreview | null) => void;
 }) {
-  const { options, submitting = false } = decision;
+  const { submitting = false, onCustomAnswer } = decision;
+  const [draft, setDraft] = useState({ id: decision.id, text: "" });
+  const answer = draft.id === decision.id ? draft.text : "";
+  const options: DockedDecisionOption[] = onCustomAnswer
+    ? [
+        ...decision.options,
+        {
+          id: "custom-answer",
+          label: "Other",
+          consequence: "Answer in your own words.",
+          onPick: () => onCustomAnswer(answer.trim()),
+        },
+      ]
+    : decision.options;
   const cleanTitle = formatGateTitle(decision.question);
   const distinctContext = dedupeDecisionContext(cleanTitle, decision.context);
 
@@ -925,6 +989,16 @@ export function SheetGateBody({
             })}
           </RadioGroup>
         )}
+        {selectedId === "custom-answer" && onCustomAnswer && (
+          <Textarea
+            aria-label="Your answer"
+            placeholder="Enter your answer"
+            value={answer}
+            onChange={(event) => setDraft({ id: decision.id, text: event.target.value })}
+            disabled={!canWrite || submitting}
+            className="max-h-36 resize-none"
+          />
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5 border-t bg-card px-3.5 py-3 sm:gap-3 sm:px-5 sm:py-3.5">
@@ -945,7 +1019,12 @@ export function SheetGateBody({
           <Button
             type="button"
             variant={selectedOption?.tone === "destructive" ? "destructive" : "default"}
-            disabled={!canWrite || submitting === true || selectedOption === null || selectedOption.disabled === true}
+            disabled={[
+              !canWrite,
+              submitting === true,
+              selectedOption ? selectedOption.disabled === true : true,
+              selectedId === "custom-answer" && !answer.trim(),
+            ].some(Boolean)}
             onClick={handleConfirm}
             className="w-full whitespace-nowrap sm:w-auto"
           >

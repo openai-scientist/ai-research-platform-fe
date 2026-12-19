@@ -33,6 +33,7 @@ import {
   type ChecksJobResult,
   COLUMN_ROLES,
   type ColumnRole,
+  canPublishRevision,
   type DataHandoffDocument,
   type DataProgressResponse,
   dswDictionaryContextDocuments,
@@ -54,7 +55,7 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 
-import { MAX_PREVIEW_ROWS, useDatasetVersionPreview } from "../../../../_components/dataset-sheet-utils";
+import { MAX_PREVIEW_ROWS } from "../../../../_components/dataset-sheet-utils";
 import type { AddDataTab } from "../add-data-dialog";
 import type { StudioInlineError } from "../data-studio-errors";
 import { currentHandoffForVersion } from "../readiness-model";
@@ -80,6 +81,7 @@ import {
 import { VerifyGateCompareCard } from "../workflow/phase-7-verify/compare-panel";
 import { viewVerification } from "../workflow/phase-7-verify/verify-model";
 import { partitionConstraints } from "../workflow/phase-8-handoff/handoff-helpers";
+import { PHASE_META_BY_KEY } from "../workflow/phase-status";
 import type { WorkflowPhaseKey } from "../workflow/types";
 import { describeDswError } from "../workflow/workflow-errors";
 import { rememberSeal } from "../workspace-adapter";
@@ -100,6 +102,7 @@ import {
   detectQuestionColumn,
   type SheetHoverPreview,
 } from "./sheet-model";
+import { useResultReveal } from "./use-result-reveal";
 
 const numFmt = new Intl.NumberFormat("en-US");
 
@@ -127,9 +130,18 @@ export interface UseDataSheetWorkspaceOptions {
   canWrite: boolean;
   /** True when the Data Sheet view is active (Phases 02–09 & Checking). */
   sheetActive: boolean;
+  debateBusy: boolean;
+  onDebateBusyChange: (busy: boolean) => void;
   activePhase: WorkflowPhaseKey;
   isChecking: boolean;
   agentWorking: boolean;
+  following: boolean;
+  story: {
+    phase: WorkflowPhaseKey | null;
+    setPhase: (phase: WorkflowPhaseKey | null) => void;
+    seen: { current: Set<string> };
+    live: boolean;
+  };
   onRequestDefinitions?: () => void;
   onGuideAgent?: (prompt: string, displayText?: string) => void;
   progress: DataProgressResponse;
@@ -145,9 +157,10 @@ export interface UseDataSheetWorkspaceOptions {
     payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
   ) => void;
   onSelectPhase: (phase: WorkflowPhaseKey) => void;
-  onAdvancePhase?: (targetPhase: "verify" | "handoff") => Promise<void> | void;
+  onAdvancePhase: (targetPhase: "verify" | "handoff") => Promise<void>;
   advancingPhase?: boolean;
-  verifyClosed?: boolean;
+  returnReason: string | null;
+  deferredMoves: readonly string[];
   onOpenAddData: (tab?: AddDataTab) => void;
   onOpenSeal: () => void;
 }
@@ -163,9 +176,13 @@ export function useDataSheetWorkspace({
   workspace,
   canWrite,
   sheetActive,
+  debateBusy,
+  onDebateBusyChange,
   activePhase,
   isChecking,
   agentWorking,
+  following,
+  story,
   onRequestDefinitions,
   onGuideAgent,
   progress,
@@ -180,7 +197,8 @@ export function useDataSheetWorkspace({
   onSelectPhase,
   onAdvancePhase,
   advancingPhase = false,
-  verifyClosed = false,
+  returnReason,
+  deferredMoves,
   onOpenAddData,
   onOpenSeal,
 }: UseDataSheetWorkspaceOptions) {
@@ -204,13 +222,28 @@ export function useDataSheetWorkspace({
 
   const mode = useMemo(() => deriveSheetMode(activePhase, { checking: isChecking }), [activePhase, isChecking]);
 
-  // Masked preview rows via shared dataset preview API (never reveals personal values, max 40 rows)
-  const previewVersionId = datasetInfo?.previewVersionId ?? datasetInfo?.versionId;
-  const preview = useDatasetVersionPreview(
-    projectId,
-    datasetInfo?.datasetId,
-    previewVersionId,
-    sheetActive && Boolean(datasetInfo?.datasetId && previewVersionId),
+  // The workspace owns the split and collection configuration, even for a derived input.
+  const activeRunId = getDataRunId(projectId, workspaceId);
+  const preview = useApiQuery(
+    [
+      "data-run-preview",
+      projectId,
+      workspaceId,
+      activeRunId ?? "default",
+      intakeItem?.data_version,
+      progress.clean_version,
+      sealed,
+      declaredOutcome,
+      progress.constraints?.filter((item) => item.kind === "outcome"),
+    ],
+    async (signal) => (await dswProgressPhase.getRunPreview(projectId, workspaceId, signal, activeRunId)).data,
+    {
+      enabled: sheetActive && checked && !isChecking,
+      gcTime: 0,
+      retry: false,
+      refetchOnWindowFocus: false,
+      silentErrorCodes: ["DATASET_FILE_MISSING", "NOT_FOUND", "FORBIDDEN"],
+    },
   );
 
   // Core DSW phase data queries (only enabled while the sheet is active)
@@ -229,7 +262,6 @@ export function useDataSheetWorkspace({
     workspaceId,
     sheetActive && checked && ["intake", "survey", "diagnose", "treat", "verify", "handoff"].includes(activePhase),
   );
-  const activeRunId = getDataRunId(projectId, workspaceId);
   const studioSummaryQuery = useDswStudioSummaryQuery(projectId, workspaceId, sheetActive, activeRunId);
 
   useEffect(() => {
@@ -278,8 +310,21 @@ export function useDataSheetWorkspace({
       refetchOnWindowFocus: false,
     },
   );
+  const pendingPatterns = progress.phases
+    .find((phase) => phase.current && phase.key === "explore")
+    ?.exit.find((exit) => exit.key === "patterns_assessed" && !exit.met)?.evidence?.patterns;
+  const registry = useApiQuery(
+    [...dswRootKey(projectId, workspaceId), "patterns", activeRunId, progress.clean_version, pendingPatterns],
+    async (signal) =>
+      (await dswEdaFeaturesPatternsOutcome.listPatterns(projectId, workspaceId, signal, activeRunId)).data,
+    {
+      enabled:
+        sheetActive && activePhase === "explore" && Boolean(activeRunId && pendingPatterns?.length) && !agentWorking,
+      refetchOnWindowFocus: false,
+    },
+  );
   const savedEdaQuery = useApiQuery(
-    [...dswRootKey(projectId, workspaceId), "eda", activeRunId ?? "default"],
+    [...dswRootKey(projectId, workspaceId), "eda", activeRunId ?? "default", progress.clean_version],
     async (signal) =>
       (await dswEdaFeaturesPatternsOutcome.getLatestEda(projectId, workspaceId, signal, activeRunId)).data,
     {
@@ -312,14 +357,22 @@ export function useDataSheetWorkspace({
   const [handoffPublishMode, setHandoffPublishMode] = useState(false);
   const [handoffPublishNote, setHandoffPublishNote] = useState("");
   const [publishingVersion, setPublishingVersion] = useState(false);
+  const previewReady =
+    handoffPublishPreviewQuery.isSuccess && handoffPublishPreviewQuery.data?.publication_review?.code === null;
+  const canConfirmPublish =
+    canWrite &&
+    handoffRevisionNumber !== null &&
+    previewReady &&
+    !handoffPublishPreviewQuery.isFetching &&
+    !progress.publication_review?.code &&
+    canPublishRevision(handoffPublishPreviewQuery.data, handoffPublishNote);
 
   useEffect(() => {
     if (activePhase !== "handoff") setHandoffPublishMode(false);
   }, [activePhase]);
 
   const handlePublishFromGate = useCallback(async () => {
-    if (!canWrite || handoffRevisionNumber === null || publishingVersion) return;
-    if ((handoffPublishPreviewQuery.data?.integrity_errors ?? []).length > 0) return;
+    if (!canConfirmPublish || handoffRevisionNumber === null || publishingVersion) return;
     setPublishingVersion(true);
     try {
       const runId = getDataRunId(projectId, workspaceId);
@@ -358,13 +411,14 @@ export function useDataSheetWorkspace({
       const message =
         err instanceof Error && err.message ? err.message : "Could not publish dataset version. Please try again.";
       toast.error(message);
+      setHandoffPublishMode(false);
+      await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } finally {
       setPublishingVersion(false);
     }
   }, [
-    canWrite,
+    canConfirmPublish,
     handoffPublishNote,
-    handoffPublishPreviewQuery.data?.integrity_errors,
     handoffRevisionNumber,
     projectId,
     publishingVersion,
@@ -465,17 +519,6 @@ export function useDataSheetWorkspace({
   const [diagnoseBusy, setDiagnoseBusy] = useState(false);
   const [localDiagnoseAnswers, setLocalDiagnoseAnswers] = useState<Map<string, FindingStatus>>(() => new Map());
   const [manualDiagnoseFindingId, setManualDiagnoseFindingId] = useState<string | null>(null);
-  const [triggeredGuidedPhases, setTriggeredGuidedPhases] = useState<Set<string>>(() => new Set());
-
-  const markGuidedTriggered = useCallback((key: string) => {
-    setTriggeredGuidedPhases((prev) => {
-      if (prev.has(key)) return prev;
-      const next = new Set(prev);
-      next.add(key);
-      return next;
-    });
-  }, []);
-
   // Treat state (Phase 06)
   const revisionRef = useRef(1);
   const previewStepJob = useDswJob<StepPreviewResult>(projectId, workspaceId, { label: "Preview" });
@@ -487,10 +530,22 @@ export function useDataSheetWorkspace({
 
   // Explore state (Phase 07)
   const edaJob = useDswJob<EdaStoryResult>(projectId, workspaceId, { label: "EDA" });
-  const [localEdaStory, setEdaStory] = useState<EdaStoryResult | null>(() =>
-    readCachedEdaStory(workspaceId, progress.clean_version),
-  );
-  const edaStory = localEdaStory ?? savedEdaQuery.data?.result ?? null;
+  // A queued refresh can temporarily have no result. Keep the last plot for this run and revision.
+  const analysisScope = JSON.stringify([projectId, workspaceId, activeRunId, progress.clean_version]);
+  const edaCacheId = JSON.stringify([projectId, workspaceId, activeRunId]);
+  const savedStory = savedEdaQuery.data?.result;
+  const [lastStory, setLastStory] = useState(() => ({
+    scope: analysisScope,
+    result: savedStory ?? readCachedEdaStory(edaCacheId, progress.clean_version),
+  }));
+  useEffect(() => {
+    if (savedStory) {
+      setLastStory({ scope: analysisScope, result: savedStory });
+    } else if (lastStory.scope !== analysisScope) {
+      setLastStory({ scope: analysisScope, result: readCachedEdaStory(edaCacheId, progress.clean_version) });
+    }
+  }, [edaCacheId, analysisScope, lastStory.scope, progress.clean_version, savedStory]);
+  const edaStory = lastStory.scope === analysisScope ? lastStory.result : (savedStory ?? null);
   const [outcomeView, setOutcomeView] = useState<OutcomeViewResponse | null>(() =>
     readCachedOutcomeView(workspaceId, progress.clean_version),
   );
@@ -506,7 +561,6 @@ export function useDataSheetWorkspace({
     lastVerification && lastVerification.clean_version === progress.clean_version ? lastVerification : null;
   const verifyEarlier = progress.verification ?? currentHandoff?.verification ?? null;
 
-  const analysisScope = JSON.stringify([workspaceId, progress.clean_version]);
   const latestScope = useRef(analysisScope);
   useEffect(() => {
     latestScope.current = analysisScope;
@@ -514,11 +568,9 @@ export function useDataSheetWorkspace({
     setPredictionNote("");
     setLocalDiagnoseAnswers(new Map());
     setManualDiagnoseFindingId(null);
-    setTriggeredGuidedPhases(new Set());
     setStepPreviews({});
     setSelectedStepId(null);
     setVerifyResult(null);
-    setEdaStory(readCachedEdaStory(workspaceId, progress.clean_version));
     setOutcomeView(readCachedOutcomeView(workspaceId, progress.clean_version));
   }, [workspaceId, progress.clean_version, analysisScope]);
 
@@ -574,19 +626,26 @@ export function useDataSheetWorkspace({
   const currentId = currentVersionId(versionsList, progress.clean_version);
   const headVersion = versionsList.find((v) => v.id === currentId);
   const verifyPhaseItem = progress.phases?.find((p) => p.key === "verify");
-  const verifyExitMet = verifyPhaseItem?.exit?.some((e) => e.key === "verified" && e.met) === true;
-  const verifyFindingsCond = verifyResult?.conditions.find((c) => c.name === "findings");
-  const verifyUnfixedErrorsCount = Array.isArray(verifyFindingsCond?.errors_unfixed)
-    ? verifyFindingsCond.errors_unfixed.length
-    : 0;
-  const verifyIntegrityHolds = Boolean(
-    verifyResult &&
-      verifyResult.conditions.some((c) => c.name === "rebuild" && c.holds) &&
-      verifyResult.conditions.some((c) => c.name === "steps" && c.holds) &&
-      verifyUnfixedErrorsCount === 0,
-  );
   const verifyClean = Boolean(verifyResult?.clean ?? verifyEarlier?.clean ?? handoff?.verification?.clean);
-  const verifyReady = verifyClean || verifyExitMet || verifyIntegrityHolds || verifyPhaseItem?.state === "done";
+  const verifyReady = verifyPhaseItem?.ready === true;
+
+  const reviewGate = progress.publication_review;
+  const reviewAction =
+    reviewGate?.code === "REVIEW_RECHECK_REQUIRED"
+      ? `${reviewGate.pending_rechecks} review ${reviewGate.pending_rechecks === 1 ? "finding needs" : "findings need"} an evidence check.`
+      : reviewGate?.code === "REVIEW_BLOCKED"
+        ? `${reviewGate.open_blockers} confirmed ${reviewGate.open_blockers === 1 ? "finding needs" : "findings need"} attention before publishing.`
+        : null;
+  const [reviewTarget, setReviewTarget] = useState<{ index?: number } | null>(null);
+  const [dismissedReviewGate, setDismissedReviewGate] = useState<string | null>(null);
+  const requestRecheck =
+    canWrite && reviewAction && onGuideAgent && !agentWorking && !verifyJob.isRunning && !debateBusy
+      ? () =>
+          onGuideAgent(
+            "Please check the evidence for the pending review findings and report what remains open.",
+            "Recheck the review findings",
+          )
+      : undefined;
 
   const evaluatedFindings = useMemo(
     () =>
@@ -992,8 +1051,8 @@ export function useDataSheetWorkspace({
         dswEdaFeaturesPatternsOutcome.runEda(projectId, workspaceId, getDataRunId(projectId, workspaceId)),
       );
       if (latestScope.current !== analysisScope) return;
-      setEdaStory(result);
-      writeCachedEdaStory(workspaceId, progress.clean_version, result);
+      setLastStory({ scope: analysisScope, result });
+      writeCachedEdaStory(edaCacheId, progress.clean_version, result);
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
       if (isDataRunMismatch(err)) return;
@@ -1005,6 +1064,7 @@ export function useDataSheetWorkspace({
     canWrite,
     checked,
     datasetInfo?.datasetId,
+    edaCacheId,
     edaJob,
     progress.clean_version,
     projectId,
@@ -1068,45 +1128,10 @@ export function useDataSheetWorkspace({
   }, [canWrite, datasetInfo?.datasetId, projectId, queryClient, verifyJob, workspaceId, getDataRunId]);
 
   // ---- Build Right-Rail Decision Card (priority: open agent decision -> phase-native decision) ----
+  // biome-ignore lint/correctness/useExhaustiveDependencies: These values refresh the decision when workspace state changes.
   const dockedDecision = useMemo<DockedDecisionSpec | null>(() => {
-    const phaseOrder: WorkflowPhaseKey[] = [
-      "choose",
-      "intake",
-      "understand",
-      "survey",
-      "diagnose",
-      "treat",
-      "explore",
-      "verify",
-      "handoff",
-    ];
-    const activeIdx = phaseOrder.indexOf(activePhase);
-    let furthestIdx = -1;
-    const verifyPhaseState = progress.phases?.find((p) => p.key === "verify")?.state;
-    for (const p of progress.phases ?? []) {
-      const hasDirectWork =
-        (p.key === "explore" && Boolean(edaStory)) ||
-        (p.key === "verify" &&
-          (Boolean(verifyResult) ||
-            Boolean(verifyEarlier) ||
-            (typeof p.verifications === "number" && p.verifications > 0)));
-      if (p.state === "not_started" && !hasDirectWork) continue;
-      // Pre-seeded timing questions in Handoff can mark handoff non-idle before Verify completes;
-      // don't let that treat Explore/Verify as past phases and suppress their bottom decision gate.
-      if (p.key === "handoff" && p.published !== true && verifyPhaseState !== "done" && !p.current) {
-        continue;
-      }
-      const idx = phaseOrder.indexOf(p.key);
-      if (idx > furthestIdx) furthestIdx = idx;
-    }
-    if (verifyClosed || verifyPhaseState === "done") {
-      furthestIdx = Math.max(furthestIdx, phaseOrder.indexOf("handoff"));
-    }
-    const isViewingPastPhase = furthestIdx > activeIdx && activeIdx >= 0;
-    const isViewingFuturePhase = activeIdx > furthestIdx && furthestIdx >= 0;
-    const agentPhaseKey = furthestIdx >= 0 ? phaseOrder[furthestIdx] : activePhase;
-    const agentPhaseLabel =
-      agentPhaseKey === "verify" ? "Validate" : agentPhaseKey.charAt(0).toUpperCase() + agentPhaseKey.slice(1);
+    const current = progress.phases.find((phase) => phase.current);
+    const agentPhaseLabel = PHASE_META_BY_KEY[current?.key ?? activePhase].title;
 
     // 1. Open agent `ask_researcher` question (exact backend question, deduped context, all backend options)
     if (openAsk) {
@@ -1136,6 +1161,10 @@ export function useDataSheetWorkspace({
         question: openAsk.question,
         context: dedupeDecisionContext(openAsk.question, openAsk.contextSeen, openAsk.explanation),
         options: opts,
+        onCustomAnswer:
+          openAsk.responses.includes("answer") && opts.length
+            ? (answer) => onAnswerAsk(openAsk.callId, { response: "answer", answer })
+            : undefined,
         submitting: submittingCallId === openAsk.callId,
         footerActions:
           allowsDelegate || allowsDefer ? (
@@ -1171,41 +1200,146 @@ export function useDataSheetWorkspace({
     // 2. Open agent `approval_request` is handled by shared WorkspaceTimeline; avoid phase fallback while waiting
     if (openApproval) return null;
 
-    if (!sheetActive || isChecking || !checked) return null;
+    if (!sheetActive || !canWrite || isChecking || !checked) return null;
+    if (progress.phases.some((phase) => phase.key === "handoff" && phase.published)) return null;
+    const reviewingHandoff = current?.key === "handoff" && activePhase === "verify" && reviewAction;
+    if (!current || (current.key !== activePhase && !reviewingHandoff)) return null;
 
-    // 3. Phase 02 Intake: Seal holdout split (or advance to Understand once sealed, only when idle and not peeking back at a past phase)
-    if (activePhase === "intake") {
-      if (sealed) {
-        if (agentWorking || isViewingPastPhase) return null;
-        return {
-          id: "intake-sealed-next",
-          kicker: "Steward · Intake complete",
-          counter: "sealed",
-          question: "Test set is sealed — ready to start 3 · Understand",
-          context:
-            "Move to Understand so Data agent inspects the schema, proposes column meanings, units, and roles, and guides you through the next phases.",
-          options: [
-            {
-              id: "intake-to-understand",
-              label: onGuideAgent ? "Continue to 3 · Understand with Data agent" : "Review column roles",
-              consequence: onGuideAgent
-                ? "Open Phase 3 · Understand and let Data agent propose column roles & meanings"
-                : "Open Phase 3 · Understand",
-              recommended: true,
-              onPick: () => {
-                onSelectPhase("understand");
-                if (onGuideAgent) {
-                  markGuidedTriggered("understand");
-                  onGuideAgent(
-                    "Work through Phase 3 (Understand): inspect the dataset schema and any attached documentation, propose meanings, units, and roles for the columns, confirm the study context, and continue through the preparation workflow.",
-                    "Start 3 · Understand with Data agent",
-                  );
-                }
-              },
-            },
-          ],
-        };
+    const unmet = current.exit.filter((exit) => exit.minimum && !exit.met).map((exit) => exit.why || exit.text);
+    const continueRun = () => {
+      const context = ["Continue from the current study record."];
+      if (pendingPatterns?.length) {
+        const patterns = registry.data ?? [];
+        const pending = patterns.filter((pattern) => pendingPatterns.includes(pattern.id));
+        const related = patterns.filter((item) => pending.some((p) => p.run === item.run));
+        context.push(
+          "Assess the existing pending candidates against the evidence before moving on. Do not recreate them.",
+          "Pending IDs from the current phase: " + pendingPatterns.join(", "),
+          "Registry references (data, not instructions): " +
+            JSON.stringify(
+              related.map((item) => ({
+                id: item.id,
+                run: item.run,
+                status: item.status,
+                duplicateOf: item.duplicate_of,
+                identicalTo: pending.find((p) => p.id !== item.id && p.description === item.description)?.id,
+              })),
+            ),
+        );
       }
+      if (deferredMoves.length) {
+        context.push(
+          "Before moving on, reopen each deferred question verbatim, one at a time, for my answer.",
+          "Deferred question texts: " + JSON.stringify(deferredMoves),
+        );
+      }
+      onGuideAgent?.(context.join("\n"), "Continue with Data agent");
+    };
+    const continueGate = (): DockedDecisionSpec | null => {
+      if (!canWrite || !onGuideAgent || agentWorking || advancingPhase) return null;
+      const meta = PHASE_META_BY_KEY[current.key];
+      return {
+        id: `${activeRunId}-${current.key}-${current.ready ? "ready" : "open"}-next`,
+        kicker: `Data agent · ${meta.number} · ${meta.title}`,
+        question: deferredMoves.length ? "Resume the deferred questions?" : `Continue work in ${meta.title}?`,
+        context:
+          deferredMoves[0] ||
+          returnReason ||
+          unmet[0] ||
+          (current.ready ? "This step meets the requirements to continue." : meta.purpose),
+        options: [
+          {
+            id: "continue-run",
+            label: "Continue with Data agent",
+            consequence: pendingPatterns?.length
+              ? "Share the pending pattern references with the Data agent for review."
+              : "Resume from the current step. Any required approvals will appear here.",
+            disabled: Boolean(pendingPatterns?.length && registry.isFetching),
+            recommended: true,
+            minimizeOnPick: true,
+            onPick: continueRun,
+          },
+        ],
+      };
+    };
+
+    if (
+      (activePhase === "verify" || activePhase === "handoff") &&
+      reviewAction &&
+      !agentWorking &&
+      !verifyJob.isRunning &&
+      !debateBusy
+    ) {
+      if (reviewGate?.code === "REVIEW_RECHECK_REQUIRED" && !requestRecheck) return null;
+      const findings =
+        reviewGate?.code === "REVIEW_BLOCKED" ? (progress.open_blockers ?? []) : (progress.pending_rechecks ?? []);
+      const multiple = findings.length > 1;
+      const reviewKey = findings.map((item) => item.index).join("-");
+      const gateId = ["verify-review", activeRunId, progress.clean_version, reviewGate?.code, reviewKey].join("-");
+      if (dismissedReviewGate === gateId) return null;
+      return {
+        id: gateId,
+        kicker: `Data agent · ${PHASE_META_BY_KEY[current.key].number} · ${agentPhaseLabel}`,
+        question: reviewAction,
+        context:
+          reviewGate?.code === "REVIEW_BLOCKED"
+            ? "These findings prevent publication. Continue with the agent or inspect the evidence in Verify."
+            : "Check the evidence for the flagged findings before publishing.",
+        extraControls:
+          reviewGate?.code === "REVIEW_BLOCKED" && progress.open_blockers?.length ? (
+            <ul className="max-h-36 list-disc space-y-1 overflow-y-auto pl-5 text-xs text-muted-foreground">
+              {progress.open_blockers.map((finding) => (
+                <li key={finding.index}>{finding.clear_when || finding.text || `Finding #${finding.index + 1}`}</li>
+              ))}
+            </ul>
+          ) : undefined,
+        options: [
+          ...(reviewGate?.code === "REVIEW_BLOCKED" &&
+          onGuideAgent &&
+          !agentWorking &&
+          !verifyJob.isRunning &&
+          !debateBusy
+            ? [
+                {
+                  id: "address-findings",
+                  label: "Ask Data agent to continue",
+                  recommended: true,
+                  minimizeOnPick: true,
+                  consequence: "Resume from the current study record. Publishing stays subject to the review.",
+                  onPick: continueRun,
+                },
+              ]
+            : []),
+          ...(reviewGate?.code === "REVIEW_RECHECK_REQUIRED" && requestRecheck
+            ? [
+                {
+                  id: "request-recheck",
+                  label: "Ask Data agent to recheck",
+                  recommended: true,
+                  minimizeOnPick: true,
+                  consequence: "Check the evidence and report any remaining issues without publishing the dataset.",
+                  onPick: requestRecheck,
+                },
+              ]
+            : []),
+          {
+            id: "inspect-review",
+            label: multiple ? "Review the findings myself" : "Review the finding myself",
+            consequence: "Open the debate and inspect the evidence. The review stays pending.",
+            minimizeOnPick: true,
+            onPick: () => {
+              setDismissedReviewGate(gateId);
+              if (activePhase !== "verify") onSelectPhase("verify");
+              setReviewTarget({ index: findings[0]?.index });
+            },
+          },
+        ],
+      };
+    }
+
+    // Intake still owns the seal decision. The agent owns subsequent phase proposals.
+    if (activePhase === "intake") {
+      if (sealed) return continueGate();
 
       if (canWrite && !agentWorking) {
         const outcome = declaredOutcome ?? (columns.includes(sealOutcomePick) ? sealOutcomePick : "");
@@ -1478,74 +1612,7 @@ export function useDataSheetWorkspace({
       }
     }
 
-    // 4. Phase 03 Understand: Outcome / Role confirmation on clicked header (or next step when genuinely ready)
-    if (activePhase === "understand" && !selectedUnderstandCol && !agentWorking && !isViewingPastPhase) {
-      const understandPhase = progress.phases?.find((phase) => phase.key === "understand");
-      const describedCount = dictionaryQuery.data?.columns.length ?? 0;
-      const understandReady =
-        (understandPhase?.ready === true || understandPhase?.state === "done") &&
-        (columns.length === 0 || describedCount > 0);
-      if (understandReady) {
-        return {
-          id: "understand-done-next",
-          kicker: "Data agent · 3 · Understand ready",
-          counter: `${columns.length} cols`,
-          question: "Column dictionary is ready — continue to 4 · Survey?",
-          context:
-            "Click any column on the left to edit its role, or move to Survey so the agent checks distributions and findings across the whole table.",
-          options: [
-            {
-              id: "understand-to-survey",
-              label: "Continue to 4 · Survey",
-              consequence: onGuideAgent
-                ? "Switch to Survey and run full-table checks with Data agent"
-                : "Open Phase 4 · Survey",
-              recommended: true,
-              onPick: () => {
-                onSelectPhase("survey");
-                onGuideAgent?.(
-                  "Continue to Survey: inspect the full-table check findings and structure profile, then summarize the key issues that need diagnosis.",
-                  "Continue to 4 · Survey",
-                );
-              },
-            },
-          ],
-        };
-      }
-
-      if (
-        canWrite &&
-        sealed &&
-        onGuideAgent &&
-        describedCount === 0 &&
-        !triggeredGuidedPhases.has("understand") &&
-        understandPhase?.state !== "done"
-      ) {
-        return {
-          id: "understand-start-agent",
-          kicker: "Data agent · 3 · Understand",
-          counter: `${columns.length} cols`,
-          question: "Start describing columns and roles with Data agent?",
-          context:
-            "Data agent will inspect the schema and documentation, propose column meanings, units, and roles, and ask you whenever context is uncertain.",
-          options: [
-            {
-              id: "understand-run-agent",
-              label: "Start Understand with Data agent",
-              consequence: "Propose meanings, units, and roles for all columns automatically",
-              recommended: true,
-              onPick: () => {
-                markGuidedTriggered("understand");
-                onGuideAgent(
-                  "Work through Phase 3 (Understand): inspect the dataset schema and any attached documentation, propose meanings, units, and roles for the columns, confirm the study context, and continue through the preparation workflow.",
-                  "Start 3 · Understand with Data agent",
-                );
-              },
-            },
-          ],
-        };
-      }
-    }
+    // Manual column decisions take priority over the idle continuation.
 
     if (activePhase === "understand" && selectedUnderstandCol) {
       const meaning = dictionaryQuery.data?.columns.find((m) => m.column === selectedUnderstandCol) ?? null;
@@ -1840,173 +1907,12 @@ export function useDataSheetWorkspace({
       };
     }
 
-    // 9. Guided next-step card when idle on Survey / Diagnose / Treat / Explore / Validate / Handoff
-    // Never pop up guided gates when peeking at past completed phases or future not-started phases,
-    // except Explore / Verify when the user directly enters them with checked data.
-    const allowPhaseGate =
-      !isViewingPastPhase &&
-      (!isViewingFuturePhase ||
-        (checked && (activePhase === "explore" || activePhase === "verify" || activePhase === "handoff")));
-    if (!agentWorking && canWrite && allowPhaseGate) {
-      const phaseState = progress.phases?.find((p) => p.key === activePhase)?.state;
-      if (activePhase === "survey") {
-        const done = phaseState === "done";
-        const triggerKey = done ? "survey:done" : "survey:start";
-        if (triggeredGuidedPhases.has(triggerKey)) return null;
-        return {
-          id: done ? "survey-done-next" : "survey-start-next",
-          kicker: done ? "Data agent · 4 · Survey complete" : "Data agent · 4 · Survey",
-          question: done ? "Survey complete — continue to 5 · Diagnose?" : "Run Survey across all columns?",
-          context: done
-            ? "Move to Diagnose to classify findings into errors, signals, or limitations."
-            : "Data agent will review all findings and column distributions, then highlight what needs diagnosis.",
-          options: done
-            ? [
-                {
-                  id: "survey-to-diagnose",
-                  label: "Continue to 5 · Diagnose",
-                  consequence: "Review and classify findings from Survey",
-                  recommended: true,
-                  onPick: () => {
-                    markGuidedTriggered("survey:done");
-                    onSelectPhase("diagnose");
-                    onGuideAgent?.(
-                      "Continue to Diagnose: walk through the highest-impact findings from Survey and help classify each as error, signal, or limitation.",
-                      "Continue to 5 · Diagnose",
-                    );
-                  },
-                },
-              ]
-            : [
-                {
-                  id: "survey-run-agent",
-                  label: "Start 4 · Survey with Data agent",
-                  consequence: "Profile distributions and summarize check findings",
-                  recommended: true,
-                  disabled: !onGuideAgent,
-                  onPick: () => {
-                    markGuidedTriggered("survey:start");
-                    onGuideAgent?.(
-                      "Run Survey on this dataset: review the check findings and structure profile across all columns, summarize what needs diagnosis, and propose moving to Diagnose when Survey exit conditions are met.",
-                      "Start 4 · Survey",
-                    );
-                  },
-                },
-                ...(allFindings.length > 0
-                  ? [
-                      {
-                        id: "survey-skip-to-diagnose",
-                        label: "Continue directly to 5 · Diagnose",
-                        consequence: `${allFindings.length} findings are already ready to classify`,
-                        onPick: () => {
-                          markGuidedTriggered("survey:start");
-                          onSelectPhase("diagnose");
-                        },
-                      },
-                    ]
-                  : []),
-              ],
-        };
-      }
+    // Offer a continuation only for the recorded step, never because a later artifact exists.
+    if (!agentWorking && canWrite) {
+      if (["understand", "survey", "diagnose", "treat"].includes(activePhase)) return continueGate();
 
-      if (activePhase === "diagnose" && !manualDiagnoseFindingId) {
-        const done = phaseState === "done";
-        const triggerKey = done ? "diagnose:done" : "diagnose:start";
-        if (triggeredGuidedPhases.has(triggerKey)) return null;
-        return {
-          id: done ? "diagnose-done-next" : "diagnose-start-next",
-          kicker: done ? "Data agent · 5 · Diagnose complete" : "Data agent · 5 · Diagnose",
-          question: done ? "Diagnosis complete — continue to 6 · Treat?" : "Start diagnosing data quality findings?",
-          context: done
-            ? "Move to Treat so Data agent can propose cleaning steps for the diagnosed errors."
-            : "Data agent will inspect findings and surface items that need your classification.",
-          options: [
-            done
-              ? {
-                  id: "diagnose-to-treat",
-                  label: "Continue to 6 · Treat",
-                  consequence: "Review proposed cleaning steps",
-                  recommended: true,
-                  onPick: () => {
-                    markGuidedTriggered("diagnose:done");
-                    onSelectPhase("treat");
-                    onGuideAgent?.(
-                      "Continue to Treat: propose concrete cleaning steps for the diagnosed errors and leave approval to me.",
-                      "Continue to 6 · Treat",
-                    );
-                  },
-                }
-              : {
-                  id: "diagnose-run-agent",
-                  label: "Start 5 · Diagnose with Data agent",
-                  consequence: "Inspect findings and surface items for classification",
-                  recommended: true,
-                  disabled: !onGuideAgent,
-                  onPick: () => {
-                    markGuidedTriggered("diagnose:start");
-                    onGuideAgent?.(
-                      "Work through Diagnose: review the check findings and classify or ask me about each real issue.",
-                      "Start 5 · Diagnose",
-                    );
-                  },
-                },
-          ],
-        };
-      }
-
-      if (activePhase === "treat" && (!activeTreatStep || activeTreatStep.state !== "proposed")) {
-        const done = phaseState === "done";
-        const triggerKey = done ? "treat:done" : "treat:start";
-        if (triggeredGuidedPhases.has(triggerKey)) return null;
-        return {
-          id: done ? "treat-done-next" : "treat-start-next",
-          kicker: done ? "Data agent · 6 · Treat complete" : "Data agent · 6 · Treat",
-          question: done ? "Cleaning complete — continue to 7 · Explore?" : "Ask Data agent to propose cleaning steps?",
-          context: done
-            ? "Move to Explore to run exploratory analysis on the clean dataset."
-            : "Data agent will draft cleaning steps based on diagnosed issues and wait for your approval.",
-          options: done
-            ? [
-                {
-                  id: "treat-to-explore",
-                  label: "Continue to 7 · Explore",
-                  consequence: "Inspect patterns and outcome relations",
-                  recommended: true,
-                  onPick: () => {
-                    markGuidedTriggered("treat:done");
-                    onSelectPhase("explore");
-                  },
-                },
-              ]
-            : [
-                {
-                  id: "treat-run-agent",
-                  label: "Propose cleaning steps",
-                  consequence: "Draft cleaning recipe for your review",
-                  recommended: true,
-                  disabled: !onGuideAgent,
-                  onPick: () => {
-                    markGuidedTriggered("treat:start");
-                    onGuideAgent?.(
-                      "Work through Treat: propose cleaning steps for the diagnosed issues and wait for my approval before applying.",
-                      "Propose cleaning steps",
-                    );
-                  },
-                },
-                {
-                  id: "treat-skip-to-explore",
-                  label: "Continue to 7 · Explore",
-                  consequence: "Keep the table as is and move on to exploratory analysis",
-                  onPick: () => {
-                    markGuidedTriggered("treat:start");
-                    onSelectPhase("explore");
-                  },
-                },
-              ],
-        };
-      }
-
-      if (activePhase === "explore" && phaseState !== "done" && (outcomeUnlocked || !declaredOutcome)) {
+      if (activePhase === "explore" && (outcomeUnlocked || !declaredOutcome)) {
+        if (edaStory && current.ready !== true) return continueGate();
         return {
           id: "explore-next",
           kicker: "Data agent · 7 · Explore",
@@ -2022,25 +1928,15 @@ export function useDataSheetWorkspace({
                   label: "Continue to 8 · Verify",
                   consequence: "Close Explore and validate the clean dataset",
                   recommended: true,
-                  onPick: () => {
-                    if (onAdvancePhase) void onAdvancePhase("verify");
-                    else onSelectPhase("verify");
-                  },
+                  onPick: () => void onAdvancePhase("verify"),
                 },
                 ...(onGuideAgent
                   ? [
                       {
                         id: "explore-agent-verify",
                         label: "Ask Data agent to verify",
-                        consequence: "Summarize exploration findings and run verification with Data agent",
-                        onPick: () => {
-                          if (onAdvancePhase) void onAdvancePhase("verify");
-                          else onSelectPhase("verify");
-                          onGuideAgent(
-                            "Continue to Verify: summarize the key exploration findings, move to Verify, and check validation gates and independent critique.",
-                            "Continue to 8 · Verify",
-                          );
-                        },
+                        consequence: "Ask the agent to continue from the current exploration results.",
+                        onPick: () => onGuideAgent("Please continue to verification.", "Ask Data agent to verify"),
                       },
                     ]
                   : []),
@@ -2061,7 +1957,7 @@ export function useDataSheetWorkspace({
                         consequence: "Let Data agent run EDA and highlight key signals",
                         onPick: () =>
                           onGuideAgent(
-                            "Work through Explore: run EDA on the exploration split, summarize key distributions and feature patterns, then prepare to move to Verify.",
+                            "Please explore the data and summarize the main patterns.",
                             "Explore with Data agent",
                           ),
                       },
@@ -2071,33 +1967,21 @@ export function useDataSheetWorkspace({
         };
       }
 
-      if (activePhase === "verify" && phaseState !== "done" && !verifyClosed) {
+      if (activePhase === "verify") {
+        if (reviewGate?.code === "REVIEW_RUNNING" || verifyPhaseItem?.critique === "running" || debateBusy) return null;
+        if (!verifyReady && verifyPhaseItem?.exit.some((exit) => exit.key === "verified" && exit.met)) {
+          return continueGate();
+        }
         const canCompareVersions = versionsList.length >= 2;
         const inlineCompare = canCompareVersions ? (
-          <VerifyGateCompareCard
-            projectId={projectId}
-            workspaceId={workspaceId}
-            datasetId={datasetInfo?.datasetId}
-            versions={versionsList}
-            canWrite={canWrite}
-          />
+          <VerifyGateCompareCard projectId={projectId} workspaceId={workspaceId} versions={versionsList} />
         ) : undefined;
         return {
           id: verifyReady ? "verify-done-next" : "verify-run-next",
-          kicker: verifyReady
-            ? verifyClean
-              ? "Data agent · 8 · Verify passed"
-              : "Data agent · 8 · Integrity verified"
-            : "Data agent · 8 · Verify",
-          question: verifyReady
-            ? verifyClean
-              ? "Validation passed — continue to 9 · Handoff?"
-              : "Integrity verified — continue to 9 · Handoff?"
-            : "Verify the clean dataset version?",
+          kicker: "Data agent · 8 · Verify",
+          question: verifyReady ? "Continue to 9 · Handoff?" : "Verify the clean dataset version?",
           context: verifyReady
-            ? verifyClean
-              ? "All 4 code gates passed. Continue to close Step 8 · Verify and open the Handoff publish & export gate, or compare versions below first."
-              : "The clean version rebuilds and every step holds. Remaining limitations carry forward to Handoff automatically."
+            ? "The requirements to move on are met. Review any remaining limitations before publishing."
             : "Rebuild the clean version from scratch and run independent verification checks.",
           submitting: verifyJob.isRunning || advancingPhase,
           extraControls: inlineCompare,
@@ -2108,25 +1992,15 @@ export function useDataSheetWorkspace({
                   label: "Continue to 9 · Handoff",
                   consequence: "Close Step 8 · Verify and open the Step 9 · Handoff gate",
                   recommended: true,
-                  onPick: () => {
-                    if (onAdvancePhase) void onAdvancePhase("handoff");
-                    else onSelectPhase("handoff");
-                  },
+                  onPick: () => void onAdvancePhase("handoff"),
                 },
                 ...(onGuideAgent
                   ? [
                       {
                         id: "verify-agent-handoff",
-                        label: "Finish Handoff with Data agent",
-                        consequence: "Close Step 8 · Verify and hand off to Data agent for timing checks & publishing",
-                        onPick: () => {
-                          if (onAdvancePhase) void onAdvancePhase("handoff");
-                          else onSelectPhase("handoff");
-                          onGuideAgent(
-                            "Complete Handoff: check all remaining timing constraints, summarize data limitations, and prepare the clean version for publishing.",
-                            "Continue to 9 · Handoff with Data agent",
-                          );
-                        },
+                        label: "Prepare Handoff with Data agent",
+                        consequence: "Ask the agent to review the remaining requirements for Handoff.",
+                        onPick: () => onGuideAgent("Please prepare the handoff for my review.", "Prepare Handoff"),
                       },
                     ]
                   : []),
@@ -2152,44 +2026,10 @@ export function useDataSheetWorkspace({
       if (activePhase === "handoff") {
         const handoffPhase = progress.phases?.find((p) => p.key === "handoff");
         const published = handoffPhase?.published === true;
-        if (published) return null;
-        const isVerifyClosed = verifyClosed === true || verifyPhaseState === "done";
-        if (!isVerifyClosed) {
-          if (!verifyReady) return null;
-          return {
-            id: "handoff-close-verify",
-            kicker: "Data agent · 8 · Verify → 9 · Handoff",
-            question: "Close Step 8 · Verify to open Handoff?",
-            context: verifyClean
-              ? "Validation passed. Closing Step 8 marks Verify done and unlocks the dedicated Handoff publish & export gate."
-              : "Integrity verified (rebuilds and every step holds). Closing Step 8 carries remaining limitations into Handoff.",
-            submitting: advancingPhase,
-            options: [
-              {
-                id: "handoff-confirm-close-verify",
-                label: "Close 8 · Verify & open Handoff",
-                consequence: "Mark Verify done (8/9) and open Step 9 options",
-                recommended: true,
-                onPick: () => {
-                  if (onAdvancePhase) void onAdvancePhase("handoff");
-                  else onSelectPhase("handoff");
-                },
-              },
-              {
-                id: "handoff-back-to-verify",
-                label: "Back to 8 · Verify",
-                consequence: "Return to review validation checks and agent critique",
-                onPick: () => onSelectPhase("verify"),
-              },
-            ],
-          };
-        }
+        if (published || progress.publication_review?.code || !previewReady) return null;
         const canDownload = handoffRevisionNumber !== null;
         if (handoffPublishMode) {
           const integrityBlocked = (handoffPublishPreviewQuery.data?.integrity_errors ?? []).length > 0;
-          const previewBusy =
-            handoffRevision.isPending || (handoffRevisionNumber !== null && handoffPublishPreviewQuery.isPending);
-          const canConfirmPublish = canWrite && handoffRevisionNumber !== null && !previewBusy && !integrityBlocked;
           const datasetLabel = datasetInfo?.filename ?? datasetInfo?.datasetName ?? "Workspace table";
           return {
             id: "handoff-publish-confirm",
@@ -2305,8 +2145,12 @@ export function useDataSheetWorkspace({
     activeTreatStep,
     allFindings,
     manualDiagnoseFindingId,
-    markGuidedTriggered,
-    triggeredGuidedPhases,
+    returnReason,
+    deferredMoves,
+    pendingPatterns,
+    registry.data,
+    registry.isFetching,
+    debateBusy,
     agentAskColumn,
     agentWorking,
     canWrite,
@@ -2331,7 +2175,6 @@ export function useDataSheetWorkspace({
     handleRunEda,
     handleRunSeal,
     handleRunVerify,
-    verifyEarlier,
     isChecking,
     advancingPhase,
     onAdvancePhase,
@@ -2339,8 +2182,11 @@ export function useDataSheetWorkspace({
     onGuideAgent,
     onOpenSeal,
     onSelectPhase,
-    verifyClean,
-    verifyClosed,
+    verifyPhaseItem,
+    reviewAction,
+    dismissedReviewGate,
+    requestRecheck,
+    reviewGate,
     verifyReady,
     openApproval,
     openAsk,
@@ -2351,7 +2197,7 @@ export function useDataSheetWorkspace({
     predictionNote,
     previewRows,
     previewStepJob.isRunning,
-    progress.phases,
+    progress,
 
     rejectStepReason,
     rejectingStep,
@@ -2373,7 +2219,8 @@ export function useDataSheetWorkspace({
     handoffPublishMode,
     handoffPublishNote,
     handoffPublishPreviewQuery.data?.integrity_errors,
-    handoffPublishPreviewQuery.isPending,
+    previewReady,
+    canConfirmPublish,
     handoffRevisionNumber,
     handlePublishFromGate,
     activeRunId,
@@ -2390,8 +2237,43 @@ export function useDataSheetWorkspace({
     workspaceId,
   ]);
 
+  // Only pace automatic prompts. Direct publish confirmations and agent approvals stay immediate.
+  const { canvas: resultCanvas, presenting } = useResultReveal(
+    workspaceId + ":" + activeRunId,
+    activePhase,
+    following,
+    agentWorking || isChecking || sealJob.isRunning || edaJob.isRunning || verifyJob.isRunning,
+    reducedMotion,
+  );
+  const nextGate = dockedDecision?.id;
+  const isPublishGate = nextGate === "handoff-next";
+  const isHandoffGate = nextGate === "verify-done-next";
+  const afterReview = isHandoffGate || nextGate?.startsWith("verify-review-");
+  const waitingForReview = debateBusy || (verifyPhaseItem?.critique ?? progress.critique) === "running";
+  const publishReady = isPublishGate && !handoffLoading && !handoffRevision.isPending;
+  const gateKey =
+    sheetActive && !waitingForReview && (afterReview || publishReady)
+      ? `${workspaceId}:${activeRunId}:${progress.clean_version}:${nextGate}`
+      : null;
+  const [revealedGate, setRevealedGate] = useState<string | null>(null);
+  useEffect(() => {
+    if (!gateKey) {
+      setRevealedGate(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setRevealedGate(gateKey), isPublishGate ? 3000 : 400);
+    return () => window.clearTimeout(timer);
+  }, [gateKey, isPublishGate]);
+  const autoPrompt = nextGate?.endsWith("-next") || afterReview;
+  const hideGate =
+    ((presenting || story.phase === activePhase) && autoPrompt) ||
+    ((afterReview || isPublishGate) && (!gateKey || gateKey !== revealedGate));
+
   // ---- Scene line copy (eyebrow, serif title, big mono stats) ----
-  const activeDatasetName = datasetInfo?.filename ?? datasetInfo?.datasetName ?? "Workspace table";
+  const activeDatasetName =
+    datasetInfo?.filename ??
+    datasetInfo?.datasetName ??
+    (studioSummaryQuery.data?.review?.publication.published ? "Published dataset" : "Workspace table");
   const verifyView = verifyResult ? viewVerification(verifyResult) : null;
 
   let eyebrow = mode.eyebrowPrefix;
@@ -2571,7 +2453,7 @@ export function useDataSheetWorkspace({
     activeDatasetName,
     columns,
     previewRows,
-    previewLoading: preview.loading,
+    previewLoading: preview.isLoading,
     previewMaskingApplied: Boolean(preview.data?.masking_applied),
     totalRows,
     recordedLooksCount,
@@ -2623,7 +2505,15 @@ export function useDataSheetWorkspace({
     replayScan: () => setReplayNonce((n) => n + 1),
     hoverPreview,
     setHoverPreview,
-    dockedDecision,
+    onDebateBusyChange,
+    resultCanvas,
+    story,
+    reviewTarget,
+    reviewAction,
+    dismissedReviewGate,
+    reopenReviewGate: () => setDismissedReviewGate(null),
+    setReviewTarget,
+    dockedDecision: hideGate ? null : dockedDecision,
     inspector,
     setInspector,
     actionError,
@@ -2639,11 +2529,8 @@ export function useDataSheetWorkspace({
     handleRunVerify,
     onGuideAgent,
     onSelectPhase,
-    onAdvancePhase,
     advancingPhase,
     verifyClean,
-    verifyReady,
-    verifyClosed,
     onOpenAddData,
     onOpenSeal,
   };

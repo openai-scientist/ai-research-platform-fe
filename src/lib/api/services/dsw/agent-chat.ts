@@ -280,12 +280,12 @@ export const dswAgentChat = {
   openSession: async (
     projectId: string,
     workspaceId: string,
-    body: { mode?: AgentMode; role?: AgentRole } = {},
+    body: { mode?: AgentMode | null; role?: AgentRole } = {},
     runId?: string | null,
   ): Promise<ApiResult<AgentSessionItem>> => {
     const response = await apiService.post<ApiResult<AgentSessionItem>>(
       scoped(sessionsPath(projectId, workspaceId), runId),
-      { mode: body.mode ?? "together", role: body.role ?? "assistant" },
+      { mode: body.mode === null ? null : (body.mode ?? "together"), role: body.role ?? "assistant" },
     );
     return response.data;
   },
@@ -428,7 +428,7 @@ const HISTORICAL_AGE_MS = 15_000;
 export function subscribeWorkspaceEvents(
   projectId: string,
   workspaceId: string,
-  options: { after?: number } = {},
+  options: { after?: number; runId?: string | null } = {},
   handlers: WorkspaceEventHandlers,
 ): () => void {
   if (typeof window === "undefined" || typeof EventSource === "undefined") {
@@ -512,6 +512,7 @@ export function subscribeWorkspaceEvents(
     if (disposed) return;
     handlers.onStatusChange?.(openedOnce ? "reconnecting" : "connecting");
     const url = new URL(`${getApiBaseUrl()}${workspacePath(projectId, workspaceId)}/events`, window.location.origin);
+    if (options.runId) url.searchParams.set("run_id", options.runId);
     if (lastSeq > 0) {
       url.searchParams.set("after", String(lastSeq));
     }
@@ -553,7 +554,7 @@ export function subscribeWorkspaceEvents(
 
       // Guard against slow initial DB queries on older backends without `caught-up`:
       // if a clearly historical record arrives before any real live event, keep it in replay mode.
-      const recordTs = Date.parse(parsed.createdAt);
+      const recordTs = Date.parse(parsed.created_at);
       const isHistoricalTimestamp = Number.isFinite(recordTs) && Date.now() - recordTs > HISTORICAL_AGE_MS;
       if (liveReady && !receivedAnyLive && isHistoricalTimestamp) {
         liveReady = false;

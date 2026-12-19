@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
-import type { WorkspaceRunRecord } from "@/lib/api/services/hsw";
+import type { RunDetail } from "@/lib/api/services/stage-runs";
 
 import { dataSteps, StudioSteps } from "../studio-steps";
 import { workspacesUrl } from "../workspace-links";
@@ -25,7 +25,7 @@ export function WorkspaceShell({
   userId: string;
   canWrite: boolean;
   workspace: ProjectWorkspace;
-  run: WorkspaceRunRecord;
+  run: Pick<RunDetail, "id" | "number" | "title" | "status" | "purpose" | "goal_review">;
 }) {
   const stageHref = `${workspacesUrl(project.id)}?module=data`;
   const runTag = `#${String(run.number).padStart(3, "0")}`;
@@ -43,6 +43,9 @@ export function WorkspaceShell({
           homeWorkspace={workspace}
           runLabel={`Run ${runTag}`}
           runTitle={run.title}
+          runStatus={run.status}
+          researchGoal={run.purpose}
+          goalReview={run.status === "running" ? run.goal_review : null}
           historyHref={stageHref}
           galleryHref={stageHref}
           canWrite={canWrite}

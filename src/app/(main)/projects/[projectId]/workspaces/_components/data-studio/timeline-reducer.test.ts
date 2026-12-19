@@ -159,6 +159,33 @@ const makeNinePhaseProgress = (
 };
 
 describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
+  it("keeps the Data agent working when a concurrent answer check finishes", () => {
+    const agent = { role: "assistant", turn_id: "main" };
+    const critic = { role: "critic", turn_id: "check" };
+    const records = [
+      makeRecord(1, "turn.started", agent),
+      makeRecord(2, "turn.finished", { ...agent, status: "waiting_approval" }),
+      makeRecord(3, "approval.decided", { ...agent, call_id: "answer", decision: "approved" }),
+      makeRecord(4, "turn.started", critic),
+    ];
+    const parallel = records.reduce(reduceStudyRecord, INITIAL_TIMELINE_STATE);
+    const live = reduceAgentDelta(parallel, { ...agent, type: "message.delta", text: "Describing columns" });
+    const checked = reduceAgentDelta(live, { ...critic, type: "message.delta", text: "Checking" });
+    const final = [
+      makeRecord(5, "message.done", { ...critic, text: "No documentation attached." }),
+      makeRecord(6, "turn.finished", { ...critic, status: "done" }),
+    ];
+    for (const state of [checked, parallel]) {
+      const result = final.reduce(reduceStudyRecord, state);
+      expect(result).toMatchObject({ activeActor: "agent", activeTurnId: "main", turnStatus: "working" });
+      expect(result.streaming).toEqual(state.streaming);
+      expect(result.items.some((item) => item.kind === "agent_message" && item.actor === "critic")).toBe(true);
+      const end = makeRecord(7, "turn.finished", { ...agent, status: "waiting_approval" });
+      expect(reduceStudyRecord(result, end).turnStatus).toBe("waiting_approval");
+    }
+    expect(checked.streaming?.text).toBe("Describing columns");
+  });
+
   it("replays the real harness ask_researcher -> choose -> tool -> streaming delta -> done flow", () => {
     let state = INITIAL_TIMELINE_STATE;
 
@@ -711,6 +738,19 @@ describe("header phase summary, follow / selection logic, and unified status/com
       agentWorking: true,
     });
     expect(reAligned.showFollowButton).toBe(false);
+  });
+
+  it("keeps a finished turn distinct from a completed run", () => {
+    const input = {
+      phase: "ready",
+      broken: false,
+      turnStatus: "done",
+      hasPendingApproval: false,
+      allPhasesDone: false,
+    } as const;
+    expect(deriveUnifiedStudioStatus(input).kind).toBe("ready");
+    expect(deriveUnifiedStudioStatus({ ...input, hasPendingApproval: true }).kind).toBe("needs_you");
+    expect(deriveUnifiedStudioStatus({ ...input, allPhasesDone: true }).kind).toBe("done");
   });
 
   it("derives unified status and agent composer guards", () => {

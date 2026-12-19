@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
 import {
@@ -130,20 +130,24 @@ export function DataSheetCanvas({
   source,
   activeActor = null,
   activeLiveStep = null,
+  independentReview = false,
   workingPhase = null,
+  pausedBanner = null,
   onFollowAgent,
 }: {
   phaseStates: readonly DerivedPhaseState[];
   source?: TimelineItem;
   activeActor?: TimelineActor | null;
   activeLiveStep?: LiveThinkingStep | null;
+  independentReview?: boolean;
   workingPhase?: WorkflowPhaseKey | null;
+  pausedBanner?: ReactNode;
   onFollowAgent?: (targetPhase?: WorkflowPhaseKey) => void;
   controller: DataSheetWorkspaceController;
 }) {
   const gridRef = useRef<HTMLDivElement>(null);
   const tableStageRef = useRef<HTMLDivElement>(null);
-  const manualViewRef = useRef(false);
+  const [manualPhase, setManualPhase] = useState<WorkflowPhaseKey | null>(null);
   const [showRows, setShowRows] = useState(
     (controller.activePhase === "understand" && (controller.dictionary?.columns.length ?? 0) === 0) ||
       controller.activePhase === "treat",
@@ -235,7 +239,7 @@ export function DataSheetCanvas({
     ? columns.filter((name) => name === focusedColumn || (name.length > 2 && decisionText.includes(name)))
     : [];
   const inspectColumn = (name: string) => {
-    manualViewRef.current = true;
+    setManualPhase(activePhase);
     setInspectedColumn(name);
     setShowRows(true);
     requestAnimationFrame(() => scrollGridToColumn(gridRef.current, name));
@@ -271,7 +275,7 @@ export function DataSheetCanvas({
   const showSealStrip = Boolean(sealPreview ?? (activePhase === "intake" && sealed));
 
   const hasDecision = dockedDecision !== null;
-  const liveWorking = isChecking || isScanningAnim || agentWorking || verifyRunning || edaRunning;
+  const liveWorking = isChecking || isScanningAnim || agentWorking || verifyRunning || edaRunning || independentReview;
   const isViewingWorkingPhase = Boolean(liveWorking && (!workingPhase || workingPhase === activePhase));
   const workingPhaseState = workingPhase ? phaseStates.find((p) => p.key === workingPhase) : null;
   const workingPhaseLabel = workingPhaseState
@@ -284,13 +288,15 @@ export function DataSheetCanvas({
         working: liveWorking,
         activeLiveStep,
         activeActor,
-        fallbackAction: isChecking
-          ? "Running dataset checks"
-          : edaRunning
-            ? "Computing exploratory analysis"
-            : verifyRunning
-              ? "Verifying clean dataset version"
-              : "Working on this phase",
+        fallbackAction: independentReview
+          ? "Checking the dataset independently"
+          : isChecking
+            ? "Running dataset checks"
+            : edaRunning
+              ? "Computing exploratory analysis"
+              : verifyRunning
+                ? "Verifying clean dataset version"
+                : "Working on this phase",
         columns,
       }),
     [
@@ -299,6 +305,7 @@ export function DataSheetCanvas({
       activePhase,
       columns,
       edaRunning,
+      independentReview,
       isChecking,
       liveWorking,
       verifyRunning,
@@ -314,7 +321,9 @@ export function DataSheetCanvas({
     [dictionary?.columns],
   );
   const recentlyUpdatedColumns = useChangedKeys(dictChangeEntries, 1800);
-  const hasPhaseScene = activePhase !== "intake" && activePhase !== "choose" && checked && !isChecking;
+  const archivedHandoff = activePhase === "handoff" && controller.studioSummary?.review?.publication.published;
+  const hasPhaseScene =
+    activePhase !== "intake" && activePhase !== "choose" && (checked || archivedHandoff) && !isChecking;
   const reviewing = activePhase === "understand" && !showRows && checked && !isChecking;
   const showingScene = hasPhaseScene && !showRows;
   const liveStepCol = activeLiveStep
@@ -323,6 +332,7 @@ export function DataSheetCanvas({
       ) ?? null)
     : null;
 
+  const [scanAnchor, setScanAnchor] = useState<string | null>(null);
   const sweepDoneRef = useRef<string | null>(null);
   // Single-pass column highlight sweep while the agent works on the CSV table (runs ONCE per phase, never loops)
   const sweepKey = `${workspaceId}:${activePhase}`;
@@ -363,6 +373,29 @@ export function DataSheetCanvas({
           : null
       : null;
 
+  const { reviewTarget, setReviewTarget } = controller;
+  useEffect(() => {
+    if (!reviewTarget) return;
+    if (activePhase !== "verify") {
+      setReviewTarget(null);
+      return;
+    }
+    if (showRows) {
+      setShowRows(false);
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const grid = gridRef.current;
+      const target =
+        grid?.querySelector<HTMLElement>('[data-review-index="' + reviewTarget.index + '"]') ??
+        grid?.querySelector<HTMLElement>("[data-agent-debate]");
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "center", behavior: reducedMotion ? "instant" : "smooth" });
+      setReviewTarget(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activePhase, reducedMotion, reviewTarget, setReviewTarget, showRows]);
+
   const describedCount = dictionary?.columns.length ?? 0;
   const hasDictionary = describedCount > 0;
   const dictionaryReady = hasDictionary && (columns.length === 0 || describedCount >= columns.length);
@@ -371,18 +404,30 @@ export function DataSheetCanvas({
 
   const phaseMeta = PHASE_META[activePhase] ?? PHASE_META.understand;
   useEffect(() => {
-    manualViewRef.current = false;
+    setScanAnchor(null);
+    setManualPhase(null);
     setInspectedColumn(null);
     setShowRows((activePhase === "understand" && !hasDictionaryRef.current) || activePhase === "treat");
   }, [activePhase]);
 
   useEffect(() => {
-    if (activePhase !== "understand" || manualViewRef.current || isScanningAnim) return;
+    if (activePhase !== "understand" || manualPhase === activePhase || isScanningAnim || !showRows) return;
     if (dictionaryReady || (hasDictionary && !liveWorking)) {
+      setScanAnchor(activeScanCol);
       sweepDoneRef.current = sweepKey;
       setShowRows(false);
     }
-  }, [activePhase, dictionaryReady, hasDictionary, isScanningAnim, liveWorking, sweepKey]);
+  }, [
+    activePhase,
+    activeScanCol,
+    dictionaryReady,
+    hasDictionary,
+    isScanningAnim,
+    liveWorking,
+    manualPhase,
+    showRows,
+    sweepKey,
+  ]);
 
   // ---- Treat column-by-column sweep (Red error highlight -> Green fix transition) ----
   const treatUnfixedErrors = useMemo(
@@ -567,18 +612,7 @@ export function DataSheetCanvas({
   return (
     <div className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       <StudioStepPage
-        onSelect={(nextPhase) => {
-          if (
-            activePhase === "verify" &&
-            nextPhase === "handoff" &&
-            controller.verifyReady &&
-            controller.onAdvancePhase
-          ) {
-            void controller.onAdvancePhase("handoff");
-            return;
-          }
-          onSelectPhase(nextPhase);
-        }}
+        onSelect={onSelectPhase}
         steps={dataSteps(phaseStates)}
         active={activePhase}
         title={title}
@@ -604,7 +638,7 @@ export function DataSheetCanvas({
                 size="sm"
                 value={showRows ? "table" : "scene"}
                 onChange={(next) => {
-                  manualViewRef.current = true;
+                  setManualPhase(activePhase);
                   setShowRows(next === "table");
                 }}
                 options={
@@ -634,7 +668,11 @@ export function DataSheetCanvas({
         }
       >
         {activePhase === "treat" && activeTreatStep && controller.activePreview && (
-          <section aria-label="Proposed change impact" className="min-w-0 rounded-2xl border p-4">
+          <section
+            data-dsw-reveal={"impact-" + activeTreatStep.id}
+            aria-label="Proposed change impact"
+            className="min-w-0 rounded-2xl border p-4"
+          >
             <h3 className="mb-3 font-semibold text-sm">
               Before and after · {activeTreatStep.label || activeTreatStep.kind}
             </h3>
@@ -649,8 +687,8 @@ export function DataSheetCanvas({
             </p>
           </section>
         )}
-        {liveWorking &&
-          (isViewingWorkingPhase ? (
+        {liveWorking ? (
+          isViewingWorkingPhase ? (
             <LiveWorkstreamBanner
               choreography={liveChoreography}
               onSelectColumn={inspectColumn}
@@ -666,7 +704,10 @@ export function DataSheetCanvas({
               }}
               reducedMotion={reducedMotion}
             />
-          ))}
+          )
+        ) : (
+          pausedBanner
+        )}
         {stats.length > 0 &&
           !showingScene &&
           activePhase !== "treat" &&
@@ -770,11 +811,9 @@ export function DataSheetCanvas({
         )}
 
         {/* ===== MAIN CONTENT (clean paper surface, hairline rules instead of nested cards) ===== */}
-        <motion.div
+        <div
+          data-dsw-manual={manualPhase === activePhase}
           key={`${activePhase}-${showingScene ? "scene" : "grid"}`}
-          initial={reducedMotion ? false : { opacity: 0, y: 4 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           className={cn(
             showingScene
               ? "relative flex flex-col"
@@ -905,6 +944,7 @@ export function DataSheetCanvas({
                           variant="ghost"
                           size="sm"
                           key={step.id}
+                          data-dsw-reveal={step.id}
                           type="button"
                           onClick={() => setSelectedStepId(step.id)}
                           className={cn(
@@ -1045,7 +1085,10 @@ export function DataSheetCanvas({
 
           {/* Seal counts strip (honest split counts — backend does not expose per-row seal mask) */}
           {showSealStrip && (
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-sky-500/[0.04] px-3.5 py-2 text-xs">
+            <div
+              data-dsw-reveal="seal"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-sky-500/[0.04] px-3.5 py-2 text-xs"
+            >
               <div className="flex flex-wrap items-center gap-2">
                 <Lock className="size-3.5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
                 {sealPreview ? (
@@ -1064,7 +1107,11 @@ export function DataSheetCanvas({
                 )}
               </div>
               {sealPreview && (
-                <span aria-hidden="true" className="flex h-2 w-28 overflow-hidden rounded-full bg-muted">
+                <span
+                  data-dsw-bar="left"
+                  aria-hidden="true"
+                  className="flex h-2 w-28 overflow-hidden rounded-full bg-muted"
+                >
                   <span
                     className="bg-teal-500/80 transition-all"
                     style={{ width: `${Math.round((1 - sealPreview.fraction) * 100)}%` }}
@@ -1105,7 +1152,11 @@ export function DataSheetCanvas({
             )}
           >
             {reviewing ? (
-              <ColumnReview controller={controller} liveAgent={isViewingWorkingPhase ? liveChoreography : undefined} />
+              <ColumnReview
+                controller={controller}
+                scanAnchor={scanAnchor}
+                liveAgent={isViewingWorkingPhase ? liveChoreography : undefined}
+              />
             ) : showingScene ? (
               <PhaseSceneView
                 controller={controller}
@@ -1136,7 +1187,11 @@ export function DataSheetCanvas({
                 )}
               </div>
             ) : (
-              <div ref={tableStageRef} className="relative w-max min-w-full">
+              <div
+                ref={tableStageRef}
+                data-dsw-reveal={activePhase === "intake" && previewRows.length ? "preview" : undefined}
+                className="relative w-max min-w-full"
+              >
                 {/* Vertical top-to-bottom Laser Scan Beam overlay synced to the active column */}
                 {treatSweep && laserRect && laserRect.height > 0 && (
                   <div
@@ -1379,7 +1434,7 @@ export function DataSheetCanvas({
                       <TableRow
                         key={row.rowIndex}
                         className={cn(
-                          "ds-land transition-colors hover:bg-muted/30",
+                          "transition-colors hover:bg-muted/30",
                           row.dropped && "bg-rose-500/8 line-through opacity-55",
                         )}
                       >
@@ -1491,7 +1546,7 @@ export function DataSheetCanvas({
               </div>
             )}
           </div>
-        </motion.div>
+        </div>
       </StudioStepPage>
       {/* Secondary Inspector Dialog (per-column EDA chart, codebook/context, coverage, critique/compare, publish) */}
       <SheetInspectorDialog

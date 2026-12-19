@@ -73,7 +73,7 @@ function DataOwner({
   const [asideTab, setAsideTab] = useState<VersionAsideTab>("inspect");
   const shared = { projectId, summary, dataset };
 
-  if (tab === "settings") return <SettingsView {...shared} canWrite={canWrite} />;
+  if (tab === "settings") return <SettingsView {...shared} stageRunsList={stageRunsList} canWrite={canWrite} />;
   if (tab === "versions") {
     return (
       <div
@@ -92,13 +92,7 @@ function DataOwner({
           onAsideTabChange={setAsideTab}
         />
         <div className="min-w-0 overflow-hidden rounded-xl border border-border/80 bg-card">
-          <VersionDetailAside
-            {...shared}
-            selectedId={selected}
-            canWrite={canWrite}
-            asideTab={asideTab}
-            onAsideTabChange={setAsideTab}
-          />
+          <VersionDetailAside {...shared} selectedId={selected} asideTab={asideTab} onAsideTabChange={setAsideTab} />
         </div>
       </div>
     );
@@ -175,12 +169,13 @@ function QuestionOwner({
   canWrite: boolean;
   runId: string | null;
 }) {
-  const progress = useHswProgress(projectId, workspace.id, runId);
-  const canvas = useHswCanvas(projectId, workspace.id, runId);
-  const handoff = useHswHandoff(projectId, workspace.id, runId);
+  const runScopedEnabled = Boolean(runId);
+  const progress = useHswProgress(projectId, workspace.id, runId, runScopedEnabled);
+  const canvas = useHswCanvas(projectId, workspace.id, runId, runScopedEnabled);
+  const handoff = useHswHandoff(projectId, workspace.id, runId, runScopedEnabled);
   const runs = useHswRuns(projectId, workspace.id);
-  const phases = useHswPhases(projectId, workspace.id, runId);
-  const evidence = useHswEvidence(projectId, workspace.id, runId);
+  const phases = useHswPhases(projectId, workspace.id, runId, tab !== "settings" && runScopedEnabled);
+  const evidence = useHswEvidence(projectId, workspace.id, runId, tab !== "settings" && runScopedEnabled);
   const [selected, setSelected] = useState<string | null>(null);
 
   if (tab === "settings") {
@@ -291,27 +286,32 @@ export function StageManagement({
 
   const stageInfo = WORKSPACE_KIND_INFO[kind];
   const stageRunsList = (history.data?.data ?? []).filter((run) => run.workspace.kind === kind);
-  const activeRuns = stageRunsList.filter((run) => run.workspace_id === owner.id && run.status === "running");
-  const needsRunChoice = tab === "versions" && kind === "data" && activeRuns.length > 1;
-  const validSelectedRunId = selectedRunId && activeRuns.some((run) => run.id === selectedRunId) ? selectedRunId : null;
-  const effectiveRunId = needsRunChoice ? validSelectedRunId : (activeRuns[0]?.id ?? null);
+  const ownerRuns = stageRunsList.filter((run) => run.workspace_id === owner.id);
+  const sortedOwnerRuns = [...ownerRuns].sort((a, b) => b.number - a.number);
+  const activeRuns = sortedOwnerRuns.filter((run) => run.status === "running");
+  const dataVersions = tab === "versions" && kind === "data";
+  const versionRuns = dataVersions ? sortedOwnerRuns : [];
+  const selectedRun = versionRuns.find((run) => run.id === selectedRunId);
+  const defaultRun = activeRuns.length > 1 ? undefined : (activeRuns[0] ?? versionRuns[0]);
+  const effectiveRunId = dataVersions
+    ? ((selectedRun ?? defaultRun)?.id ?? null)
+    : (activeRuns[0]?.id ?? sortedOwnerRuns[0]?.id ?? null);
+  const showRunChoice = versionRuns.length > 1;
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      {needsRunChoice && (
+      {showRunChoice && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/25 px-3.5 py-2.5 text-xs">
-          <span className="text-muted-foreground">
-            {activeRuns.length} runs are active in this workspace. Select a run to inspect its {tab}.
-          </span>
-          <Select value={validSelectedRunId ?? ""} onValueChange={setSelectedRunId}>
-            <SelectTrigger aria-label="Select active run" className="h-8 w-full bg-background text-xs sm:w-72">
-              <SelectValue placeholder="Select an active run…" />
+          <span className="text-muted-foreground">Select a run to inspect its dataset versions.</span>
+          <Select value={effectiveRunId ?? ""} onValueChange={setSelectedRunId}>
+            <SelectTrigger aria-label="Select run" className="h-8 w-full bg-background text-xs sm:w-72">
+              <SelectValue placeholder="Select a run…" />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                {activeRuns.map((run) => (
+                {versionRuns.map((run) => (
                   <SelectItem key={run.id} value={run.id}>
-                    #{String(run.number).padStart(3, "0")} · {run.title}
+                    #{String(run.number).padStart(3, "0")} · {run.title} · {run.status}
                   </SelectItem>
                 ))}
               </SelectGroup>
@@ -322,10 +322,10 @@ export function StageManagement({
 
       {history.isPending && (kind === "data" || kind === "question") ? (
         <ManagementSkeleton />
-      ) : needsRunChoice && !validSelectedRunId ? (
+      ) : showRunChoice && !effectiveRunId ? (
         <ManagementEmpty
-          title="Select an active run"
-          description="Multiple runs are active in this workspace. Choose an active run above to load this view."
+          title="Select a run"
+          description="Multiple runs are active in this workspace. Choose a run above to load its versions."
         />
       ) : kind === "data" ? (
         <WorkspaceRunScopeProvider projectId={project.id} workspaceId={owner.id} runId={effectiveRunId}>

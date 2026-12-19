@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Check, ChevronRight, Lock, Pencil, Plus } from "lucide-react";
+import { Check, ChevronRight, Lock } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -19,8 +19,8 @@ import {
 } from "@/lib/api/services/hsw";
 
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
+import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../../data-studio/sheet/result-story";
 import { stripInternalIdsFromCopy } from "../../data-studio/timeline-reducer";
-import { IntakeDialog, ProposeQuestionDialog } from "../hsw-dialogs";
 import {
   ConfirmedDecisionsStrip,
   type HswLiveFeedData,
@@ -87,6 +87,7 @@ function FlowWires({ count, direction }: { count: number; direction: "in" | "out
 export function ContextScene({
   projectId,
   workspaceId,
+  storyScope,
   canWrite,
   summary,
   liveAgent,
@@ -97,6 +98,7 @@ export function ContextScene({
 }: {
   projectId: string;
   workspaceId: string;
+  storyScope?: string;
   canWrite: boolean;
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
@@ -106,7 +108,6 @@ export function ContextScene({
   onPinnedDataCard?: (sourceName: string) => void;
 }) {
   const [contextDetailOpen, setContextDetailOpen] = useState(false);
-  const [intakeDialogOpen, setIntakeDialogOpen] = useState(false);
   const [pinDialogOpen, setPinDialogOpen] = useState(false);
 
   const ctx = summary?.context;
@@ -140,6 +141,31 @@ export function ContextScene({
   const constraints = data?.constraints ?? [];
   const isPinned = (data?.pin_status ?? "").toLowerCase() === "pinned" || Boolean(data?.version);
   const showContextBlueprint = Boolean(liveAgent?.working && !objective && !purpose?.if_a && !purpose?.if_b);
+
+  const hasContextData = Boolean(objective || isPinned || fields.length > 0 || ethicsItems.length > 0);
+  const contextStory = useGuidedStory({
+    scopeKey: `${storyScope ?? workspaceId}:context`,
+    total: hasContextData ? 4 : 0,
+    beatsPerItem: 2,
+    beatMs: 520,
+    isLive: Boolean(liveAgent?.working) && hasContextData,
+    reducedMotion,
+    signature: `ctx:${Boolean(objective)}:${totalRows ?? 0}:${sealedRows ?? 0}:${fields.length}:${ethicsReviewed}`,
+    scrollBlock: "nearest",
+  });
+
+  const blockState = (idx: number) => {
+    const st = contextStory.itemState(idx);
+    const waiting = contextStory.playing && st === "waiting";
+    const reading = contextStory.playing && st === "active" && contextStory.beat === 0;
+    const settled = !contextStory.playing || st === "done" || (st === "active" && contextStory.beat >= 1);
+    return { st, waiting, reading, settled };
+  };
+
+  const b0 = blockState(0);
+  const b1 = blockState(1);
+  const b2 = blockState(2);
+  const b3 = blockState(3);
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
@@ -206,18 +232,7 @@ export function ContextScene({
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          {canWrite && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              className="h-7 gap-1"
-              onClick={() => setIntakeDialogOpen(true)}
-            >
-              <Pencil data-icon="inline-start" className="size-3" />
-              {ctx?.objective ? "Edit problem" : "Define problem"}
-            </Button>
-          )}
+          <StoryReplayButton story={contextStory} label="Replay framing" />
           <Button
             type="button"
             size="xs"
@@ -231,17 +246,79 @@ export function ContextScene({
         </div>
       </div>
 
+      {contextStory.playing && (
+        <StoryNarratorBar story={contextStory} className="rounded-xl border border-sky-500/25">
+          {contextStory.activeIndex === 0 &&
+            (contextStory.beat === 0 ? (
+              <>Reading pinned dataset schema &amp; row counts…</>
+            ) : (
+              <>
+                <strong>{isPinned ? "Pinned dataset" : "Dataset source"}</strong>:{" "}
+                {totalRows !== null ? `${formatMaybeInt(totalRows)} rows` : isPinned ? "Pinned" : "Not pinned"}
+                {fields.length > 0 ? ` · ${fields.length} columns` : ""}
+              </>
+            ))}
+          {contextStory.activeIndex === 1 &&
+            (contextStory.beat === 0 ? (
+              <>Verifying holdout protection &amp; exploration split…</>
+            ) : (
+              <>
+                <strong>Holdout protection</strong>:{" "}
+                {sealedRows !== null && sealedRows > 0
+                  ? `${formatMaybeInt(sealedRows)} sealed${sealedPct !== null ? ` (${sealedPct}%)` : ""}`
+                  : "Exploration only"}
+              </>
+            ))}
+          {contextStory.activeIndex === 2 &&
+            (contextStory.beat === 0 ? (
+              <>Checking ethics safeguards &amp; study domain…</>
+            ) : (
+              <>
+                <strong>Governance</strong>:{" "}
+                {ethicsItems.length > 0 ? `${ethicsReviewed}/${ethicsItems.length} ethics checks` : domainLabel}
+              </>
+            ))}
+          {contextStory.activeIndex === 3 &&
+            (contextStory.beat === 0 ? (
+              <>Binding inherited column roles &amp; safeguards…</>
+            ) : (
+              <>
+                <strong>Inherited data contract</strong>: {fields.length} column roles ·{" "}
+                {formatClaimCeiling(ctx?.claim_ceiling, data?.readiness)}
+              </>
+            ))}
+        </StoryNarratorBar>
+      )}
+
       {/* 2. 3-column Facts Band (honest counts only, never inventing 80/20) */}
       <div className="grid grid-cols-1 gap-3 @xl:grid-cols-3">
         {/* Data card fact */}
-        <div className="flex flex-col gap-1 rounded-xl border border-border/80 bg-card p-4">
+        <div
+          ref={contextStory.bindItem(0)}
+          className={cn(
+            "flex flex-col gap-1 rounded-xl border border-border/80 bg-card p-4 transition-all duration-300",
+            b0.waiting && "opacity-35",
+            b0.reading && "border-sky-500/45 bg-sky-500/[0.045] ring-1 ring-sky-500/25",
+          )}
+        >
           <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
             {isPinned ? "Pinned dataset" : "Dataset source"}
           </span>
           <span className="font-heading font-semibold text-base text-foreground tabular-nums">
-            {totalRows !== null ? `${formatMaybeInt(totalRows)} rows` : isPinned ? "Pinned" : "Not pinned"}
+            {b0.settled
+              ? totalRows !== null
+                ? `${formatMaybeInt(totalRows)} rows`
+                : isPinned
+                  ? "Pinned"
+                  : "Not pinned"
+              : "Reading…"}
           </span>
-          <span className="font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+          <span
+            className={cn(
+              "font-mono text-[11px] text-muted-foreground transition-opacity duration-300 [overflow-wrap:anywhere]",
+              !b0.settled && "opacity-40",
+            )}
+          >
             {[
               fields.length > 0 ? `${fields.length} columns` : null,
               outcomeCol ? `Target: ${outcomeCol}` : null,
@@ -253,24 +330,44 @@ export function ContextScene({
         </div>
 
         {/* Holdout protection fact */}
-        <div className="flex flex-col gap-1.5 rounded-xl border border-border/80 bg-card p-4">
+        <div
+          ref={contextStory.bindItem(1)}
+          className={cn(
+            "flex flex-col gap-1.5 rounded-xl border border-border/80 bg-card p-4 transition-all duration-300",
+            b1.waiting && "opacity-35",
+            b1.reading && "border-sky-500/45 bg-sky-500/[0.045] ring-1 ring-sky-500/25",
+          )}
+        >
           <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
             Holdout protection
           </span>
           <span className="font-heading font-semibold text-base text-foreground tabular-nums">
-            {sealedRows !== null && sealedRows > 0
-              ? `${formatMaybeInt(sealedRows)} sealed${sealedPct !== null ? ` · ${sealedPct}%` : ""}`
-              : data?.readiness?.toLowerCase().includes("explor")
-                ? "Exploration only"
-                : "Not recorded"}
+            {b1.settled
+              ? sealedRows !== null && sealedRows > 0
+                ? `${formatMaybeInt(sealedRows)} sealed${sealedPct !== null ? ` · ${sealedPct}%` : ""}`
+                : data?.readiness?.toLowerCase().includes("explor")
+                  ? "Exploration only"
+                  : "Not recorded"
+              : "Checking seal…"}
           </span>
           {sealedPct !== null && (
             <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
-              <div className="h-full bg-teal-600/80 dark:bg-teal-400/80" style={{ width: `${100 - sealedPct}%` }} />
-              <div className="h-full bg-amber-500/80 dark:bg-amber-400/80" style={{ width: `${sealedPct}%` }} />
+              <div
+                className="h-full bg-teal-600/80 transition-[width] duration-500 dark:bg-teal-400/80"
+                style={{ width: b1.settled ? `${100 - sealedPct}%` : "0%" }}
+              />
+              <div
+                className="h-full bg-amber-500/80 transition-[width] duration-500 dark:bg-amber-400/80"
+                style={{ width: b1.settled ? `${sealedPct}%` : "0%" }}
+              />
             </div>
           )}
-          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+          <span
+            className={cn(
+              "font-mono text-[11px] text-muted-foreground tabular-nums transition-opacity duration-300",
+              !b1.settled && "opacity-40",
+            )}
+          >
             {explorationRows !== null
               ? `${formatMaybeInt(explorationRows)} available for exploration`
               : data?.holdout?.late_seal
@@ -280,12 +377,28 @@ export function ContextScene({
         </div>
 
         {/* Governance & Domain fact */}
-        <div className="flex flex-col gap-1 rounded-xl border border-border/80 bg-card p-4">
+        <div
+          ref={contextStory.bindItem(2)}
+          className={cn(
+            "flex flex-col gap-1 rounded-xl border border-border/80 bg-card p-4 transition-all duration-300",
+            b2.waiting && "opacity-35",
+            b2.reading && "border-sky-500/45 bg-sky-500/[0.045] ring-1 ring-sky-500/25",
+          )}
+        >
           <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Governance</span>
           <span className="font-heading font-semibold text-base text-foreground tabular-nums">
-            {ethicsItems.length > 0 ? `${ethicsReviewed}/${ethicsItems.length} ethics checks` : domainLabel}
+            {b2.settled
+              ? ethicsItems.length > 0
+                ? `${ethicsReviewed}/${ethicsItems.length} ethics checks`
+                : domainLabel
+              : "Reviewing…"}
           </span>
-          <span className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+          <span
+            className={cn(
+              "text-[11px] text-muted-foreground transition-opacity duration-300 [overflow-wrap:anywhere]",
+              !b2.settled && "opacity-40",
+            )}
+          >
             {[
               ethicsWarnings.length > 0
                 ? `${ethicsWarnings.length} ${ethicsWarnings.length === 1 ? "flag" : "flags"}`
@@ -328,63 +441,66 @@ export function ContextScene({
       )}
 
       {/* 4. Inherited Data Contract */}
-      <HswSection
-        ariaLabel="Inherited data contract"
-        title="Inherited data contract"
-        action={
-          <>
-            {canWrite && !isPinned && (
-              <Button type="button" size="xs" className="h-7 gap-1" onClick={() => setPinDialogOpen(true)}>
-                <Lock data-icon="inline-start" className="size-3" />
-                Pin Data Card
+      <div ref={contextStory.bindItem(3)} className={cn("transition-opacity duration-300", b3.waiting && "opacity-35")}>
+        <HswSection
+          ariaLabel="Inherited data contract"
+          title="Inherited data contract"
+          className={cn(b3.reading && "border-sky-500/45 ring-1 ring-sky-500/25")}
+          action={
+            <>
+              {canWrite && !isPinned && (
+                <Button type="button" size="xs" className="h-7 gap-1" onClick={() => setPinDialogOpen(true)}>
+                  <Lock data-icon="inline-start" className="size-3" />
+                  Pin Data Card
+                </Button>
+              )}
+              <Button type="button" size="xs" variant="outline" className="h-7 gap-1" onClick={onInspectDataCard}>
+                Detail
+                <ChevronRight data-icon="inline-end" className="size-3" />
               </Button>
-            )}
-            <Button type="button" size="xs" variant="outline" className="h-7 gap-1" onClick={onInspectDataCard}>
-              Detail
-              <ChevronRight data-icon="inline-end" className="size-3" />
-            </Button>
-          </>
-        }
-        footer={
-          <p className="text-muted-foreground text-xs leading-relaxed">
-            {constraints.length > 0
-              ? `${constraints.length} inherited ${constraints.length === 1 ? "safeguard" : "safeguards"} active · Claim ceiling: ${formatClaimCeiling(ctx?.claim_ceiling, data?.readiness)}.`
-              : `Claim ceiling: ${formatClaimCeiling(ctx?.claim_ceiling, data?.readiness)}.`}
-          </p>
-        }
-      >
-        {fields.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {fields.map((f) => (
-              <Badge
-                key={f.name}
-                variant="outline"
-                className={cn(
-                  "h-auto min-h-6 max-w-full whitespace-normal px-2 font-mono text-[11px] font-normal [overflow-wrap:anywhere]",
-                  f.name === outcomeCol
-                    ? "border-teal-600/35 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                    : f.name === groupCol || f.name === timeCol
-                      ? "border-sky-500/30 bg-sky-500/[0.07] text-sky-800 dark:border-sky-400/35 dark:text-sky-300"
-                      : "border-border/80 bg-muted/35 text-foreground/85",
-                )}
-              >
-                {f.name}
-                {f.name === groupCol
-                  ? " · Group"
-                  : f.name === timeCol
-                    ? " · Time"
-                    : f.name === outcomeCol
-                      ? " · Target"
-                      : ""}
-              </Badge>
-            ))}
-          </div>
-        ) : (
-          <p className="text-muted-foreground text-xs">
-            No pinned column roles yet. Pin a published Data Card or continue in literature-only mode.
-          </p>
-        )}
-      </HswSection>
+            </>
+          }
+          footer={
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              {constraints.length > 0
+                ? `${constraints.length} inherited ${constraints.length === 1 ? "safeguard" : "safeguards"} active · Claim ceiling: ${formatClaimCeiling(ctx?.claim_ceiling, data?.readiness)}.`
+                : `Claim ceiling: ${formatClaimCeiling(ctx?.claim_ceiling, data?.readiness)}.`}
+            </p>
+          }
+        >
+          {fields.length > 0 ? (
+            <div className={cn("flex flex-wrap gap-1.5 transition-opacity duration-300", !b3.settled && "opacity-45")}>
+              {fields.map((f) => (
+                <Badge
+                  key={f.name}
+                  variant="outline"
+                  className={cn(
+                    "h-auto min-h-6 max-w-full whitespace-normal px-2 font-mono text-[11px] font-normal [overflow-wrap:anywhere]",
+                    f.name === outcomeCol
+                      ? "border-teal-600/35 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                      : f.name === groupCol || f.name === timeCol
+                        ? "border-sky-500/30 bg-sky-500/[0.07] text-sky-800 dark:border-sky-400/35 dark:text-sky-300"
+                        : "border-border/80 bg-muted/35 text-foreground/85",
+                  )}
+                >
+                  {f.name}
+                  {f.name === groupCol
+                    ? " · Group"
+                    : f.name === timeCol
+                      ? " · Time"
+                      : f.name === outcomeCol
+                        ? " · Target"
+                        : ""}
+                </Badge>
+              ))}
+            </div>
+          ) : (
+            <p className="text-muted-foreground text-xs">
+              No pinned column roles yet. Pin a published Data Card or continue in literature-only mode.
+            </p>
+          )}
+        </HswSection>
+      </div>
 
       {/* Context Detail Modal */}
       <HswDetailDialog
@@ -445,26 +561,15 @@ export function ContextScene({
         </div>
       </HswDetailDialog>
 
-      {/* Preserved Write Dialogs */}
       {canWrite && (
-        <>
-          <IntakeDialog
-            open={intakeDialogOpen}
-            onOpenChange={setIntakeDialogOpen}
-            projectId={projectId}
-            workspaceId={workspaceId}
-            initialProblem={ctx?.objective ?? ""}
-            initialScope={ctx?.scope ?? ""}
-          />
-          <PinDataCardDialog
-            open={pinDialogOpen}
-            onOpenChange={setPinDialogOpen}
-            projectId={projectId}
-            workspaceId={workspaceId}
-            objective={ctx?.objective}
-            onPinned={onPinnedDataCard}
-          />
-        </>
+        <PinDataCardDialog
+          open={pinDialogOpen}
+          onOpenChange={setPinDialogOpen}
+          projectId={projectId}
+          workspaceId={workspaceId}
+          objective={ctx?.objective}
+          onPinned={onPinnedDataCard}
+        />
       )}
     </div>
   );
@@ -476,6 +581,7 @@ export function ContextScene({
 export function QuestionScene({
   projectId,
   workspaceId,
+  storyScope,
   canWrite,
   summary,
   liveAgent,
@@ -485,6 +591,7 @@ export function QuestionScene({
 }: {
   projectId: string;
   workspaceId: string;
+  storyScope?: string;
   canWrite: boolean;
   summary: HswStudioSummary | null | undefined;
   liveAgent?: LiveAgentChoreography | null;
@@ -495,7 +602,6 @@ export function QuestionScene({
   const queryClient = useQueryClient();
   const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const [selectedQuestion, setSelectedQuestion] = useState<HswStudioQuestion | null>(null);
-  const [proposeOpen, setProposeOpen] = useState(false);
   const [choosingId, setChoosingId] = useState<string | null>(null);
 
   const questions = summary?.questions ?? [];
@@ -560,6 +666,21 @@ export function QuestionScene({
 
   const showQuestionBlueprint = Boolean(liveAgent?.working && questions.length === 0);
 
+  const guided = useGuidedStory({
+    scopeKey: `${storyScope ?? workspaceId}:question`,
+    total: questions.length,
+    beatsPerItem: 2,
+    beatMs: 620,
+    isLive: Boolean(liveAgent?.working) && questions.length > 0,
+    reducedMotion,
+    signature: `q:${questions.map((q) => `${q.detail.id}:${q.role}`).join("|")}`,
+    scrollBlock: "center",
+  });
+  const activeQuestion = guided.playing ? (questions[guided.activeIndex] ?? null) : null;
+  const focusIsActive = Boolean(
+    activeQuestion && focusQuestion && activeQuestion.detail.id === focusQuestion.detail.id,
+  );
+
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
       {showQuestionBlueprint && liveAgent && (
@@ -609,20 +730,6 @@ export function QuestionScene({
         title="Research flow"
         subtitle={`${flowSignals.length} signals · ${questions.length} ${questions.length === 1 ? "question" : "questions"} · ${hypotheses.length} ${hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`}
         className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
-        action={
-          canWrite ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              className="h-7 gap-1"
-              onClick={() => setProposeOpen(true)}
-            >
-              <Plus data-icon="inline-start" className="size-3.5" />
-              Propose question
-            </Button>
-          ) : undefined
-        }
       >
         {liveAgent?.working && <LiveScanBeam actor={liveAgent.actor} reducedMotion={reducedMotion} />}
         {focusQuestion ? (
@@ -653,10 +760,12 @@ export function QuestionScene({
               type="button"
               onClick={() => setSelectedQuestion(focusQuestion)}
               className={cn(
-                "flex min-w-0 cursor-pointer flex-col gap-2 rounded-xl border p-4 text-left transition-colors",
-                focusQuestion.role === "primary"
-                  ? "border-teal-600/35 bg-teal-500/[0.06] hover:bg-teal-500/[0.1] dark:border-teal-400/35"
-                  : "border-border bg-background hover:bg-muted/40",
+                "flex min-w-0 cursor-pointer flex-col gap-2 rounded-xl border p-4 text-left transition-all duration-300",
+                focusIsActive
+                  ? "border-sky-500/55 bg-sky-500/[0.06] ring-1 ring-sky-500/30"
+                  : focusQuestion.role === "primary"
+                    ? "border-teal-600/35 bg-teal-500/[0.06] hover:bg-teal-500/[0.1] dark:border-teal-400/35"
+                    : "border-border bg-background hover:bg-muted/40",
               )}
             >
               <div className="flex flex-wrap items-center gap-1.5">
@@ -738,9 +847,29 @@ export function QuestionScene({
         title="Candidate questions"
         subtitle="Select a question to inspect its population, adjustment variables, threats, and completion criteria."
         bodyClassName="p-0"
+        action={<StoryReplayButton story={guided} label="Replay" />}
       >
+        <StoryNarratorBar story={guided}>
+          {activeQuestion &&
+            (guided.beat === 0 ? (
+              <>
+                Evaluating candidate{" "}
+                <strong>
+                  Q{guided.activeIndex + 1} · {humanizeHswKey(activeQuestion.family)}
+                </strong>
+                …
+              </>
+            ) : (
+              <>
+                <strong>Q{guided.activeIndex + 1}</strong> →{" "}
+                {activeQuestion.role === "primary" ? "Selected as primary question" : "Kept as alternative direction"}
+              </>
+            ))}
+        </StoryNarratorBar>
         {questions.length === 0 ? (
-          <div className="px-4 py-8 text-center text-muted-foreground text-xs">No questions proposed yet.</div>
+          <div className="px-4 py-8 text-center text-muted-foreground text-xs">
+            The agent will propose questions using your study brief.
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <Table className="text-xs @max-3xl:block">
@@ -761,34 +890,59 @@ export function QuestionScene({
                 </TableRow>
               </TableHeader>
               <TableBody className="@max-3xl:block">
-                {questions.map((q) => {
+                {questions.map((q, idx) => {
                   const isPrimary = q.role === "primary";
                   const rationale = q.rationale || q.rationale_display;
+                  const gState = guided.itemState(idx);
+                  const isWaiting = guided.playing && gState === "waiting";
+                  const isActive = guided.playing && gState === "active";
+                  const showVerdict = !guided.playing || gState === "done" || (isActive && guided.beat >= 1);
                   return (
                     <TableRow
                       key={`${q.detail.id}-v${q.detail.version}`}
+                      ref={guided.bindItem(idx)}
                       onClick={() => setSelectedQuestion(q)}
-                      className="cursor-pointer border-border/60 transition-colors hover:bg-muted/25 @max-3xl:flex @max-3xl:flex-wrap @max-3xl:items-center @max-3xl:gap-2 @max-3xl:px-4 @max-3xl:py-3 @max-3xl:[&>td]:p-0"
+                      className={cn(
+                        "cursor-pointer border-border/60 transition-all duration-300 hover:bg-muted/25 @max-3xl:flex @max-3xl:flex-wrap @max-3xl:items-center @max-3xl:gap-2 @max-3xl:px-4 @max-3xl:py-3 @max-3xl:[&>td]:p-0",
+                        isWaiting && "opacity-35",
+                        isActive && "bg-sky-500/[0.06] ring-1 ring-inset ring-sky-500/35",
+                      )}
                     >
                       <TableCell className="whitespace-normal py-3 pl-4 leading-relaxed [overflow-wrap:anywhere] @max-3xl:basis-full">
                         <div className="font-medium text-foreground">{q.question || q.title}</div>
-                        {rationale && <p className="mt-1 text-muted-foreground">{rationale}</p>}
+                        {rationale && (
+                          <p
+                            className={cn(
+                              "mt-1 text-muted-foreground transition-opacity duration-300",
+                              !showVerdict && "opacity-45",
+                            )}
+                          >
+                            {rationale}
+                          </p>
+                        )}
                       </TableCell>
                       <TableCell className="py-3 font-mono text-[11px] text-muted-foreground capitalize">
                         {humanizeHswKey(q.family)}
                       </TableCell>
                       <TableCell className="py-3">
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "h-5 px-2 text-[10.5px]",
-                            isPrimary
-                              ? "border-teal-600/35 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                              : "border-border bg-muted/40 text-muted-foreground",
-                          )}
-                        >
-                          {isPrimary ? "Primary" : "Alternative"}
-                        </Badge>
+                        {showVerdict ? (
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              "h-5 px-2 text-[10.5px] transition-transform duration-200",
+                              isActive && guided.beat === 1 && "scale-105",
+                              isPrimary
+                                ? "border-teal-600/35 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                                : "border-border bg-muted/40 text-muted-foreground",
+                            )}
+                          >
+                            {isPrimary ? "Primary" : "Alternative"}
+                          </Badge>
+                        ) : (
+                          <span className="inline-flex h-5 items-center rounded-full border border-sky-500/35 bg-sky-500/10 px-2 font-mono text-[10px] text-sky-800 dark:text-sky-200">
+                            {isActive ? "Evaluating…" : "Pending"}
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell className="py-3 pr-4 text-right @max-3xl:ml-auto">
                         <div className="flex items-center justify-end gap-1.5">
@@ -1004,15 +1158,6 @@ export function QuestionScene({
           </div>
         )}
       </HswDetailDialog>
-
-      {canWrite && (
-        <ProposeQuestionDialog
-          open={proposeOpen}
-          onOpenChange={setProposeOpen}
-          projectId={projectId}
-          workspaceId={workspaceId}
-        />
-      )}
     </div>
   );
 }

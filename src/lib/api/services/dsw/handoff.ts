@@ -167,7 +167,23 @@ export interface PurposeViewCreateRequest {
   reason: string;
 }
 
+export interface PublicationReview {
+  code: "REVIEW_RUNNING" | "REVIEW_REQUIRED" | "REVIEW_RECHECK_REQUIRED" | "REVIEW_BLOCKED" | "REPAIRS_REQUIRED" | null;
+  pending_rechecks: number;
+  open_blockers: number;
+  requires_restatement: boolean;
+}
+
+export function canPublishRevision(preview: PublishPreviewResponse | undefined, note: string) {
+  return Boolean(
+    preview?.publication_review?.code === null &&
+      !preview.integrity_errors.length &&
+      (!preview.publication_review.requires_restatement || note.trim()),
+  );
+}
+
 export interface PublishPreviewResponse {
+  publication_review?: PublicationReview;
   revision: number;
   output_sha256: string | null;
   integrity_errors: Array<{ code: string; message: string; [field: string]: unknown }>;

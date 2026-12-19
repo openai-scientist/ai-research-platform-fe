@@ -48,6 +48,7 @@ const directions: Record<string, string> = {
 export function HypothesisScene({
   projectId,
   workspaceId,
+  storyScope,
   canWrite,
   summary,
   progress,
@@ -59,6 +60,7 @@ export function HypothesisScene({
 }: {
   projectId: string;
   workspaceId: string;
+  storyScope?: string;
   canWrite: boolean;
   summary: HswStudioSummary | null | undefined;
   progress: QuestionProgressResponse | undefined;
@@ -88,6 +90,7 @@ export function HypothesisScene({
       <HswHypothesesTab
         projectId={projectId}
         workspaceId={workspaceId}
+        storyScope={storyScope}
         canWrite={canWrite}
         progress={progress}
         choreography={liveAgent}

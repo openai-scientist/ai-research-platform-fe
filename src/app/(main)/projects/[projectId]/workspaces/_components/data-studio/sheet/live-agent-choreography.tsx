@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, Check } from "lucide-react";
+import { ArrowRight, Check, ChevronDown } from "lucide-react";
 import { motion } from "motion/react";
 import { type OrbState, ThinkingOrb } from "thinking-orbs";
 
-import type { LiveThinkingStep, TimelineActor } from "../timeline-reducer";
+import type { LiveThinkingStep, PauseExplanation, TimelineActor } from "../timeline-reducer";
 import type { WorkflowPhaseKey } from "../workflow/types";
 
 export type LiveActorKind = "agent" | "critic";
@@ -549,6 +549,104 @@ export function FollowAgentBanner({
         <span>Follow {choreography.actorName}</span>
         <ArrowRight className="size-3" aria-hidden="true" />
       </button>
+    </div>
+  );
+}
+
+/**
+ * Shared pause explanation banner for DSW & HSW studios.
+ * Always explains *why* the agent stopped (Data Workspace wait, budget, failure, manual stop, or closing note)
+ * instead of showing a vague generic "Paused" notice.
+ */
+export function PausedRunBanner({
+  explanation,
+  workingPhaseLabel,
+  actionLabel,
+  disabled = false,
+  onContinue,
+}: {
+  explanation: PauseExplanation;
+  workingPhaseLabel: string;
+  actionLabel?: string;
+  disabled?: boolean;
+  onContinue?: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  const shellClass =
+    explanation.tone === "error"
+      ? "border-rose-500/35 bg-background/95 dark:border-rose-400/35"
+      : explanation.tone === "warning"
+        ? "border-amber-500/35 bg-background/95 dark:border-amber-400/35"
+        : "border-border bg-card/95";
+
+  const tintClass =
+    explanation.tone === "error"
+      ? "bg-rose-500/[0.06] dark:bg-rose-400/[0.08]"
+      : explanation.tone === "warning"
+        ? "bg-amber-500/[0.06] dark:bg-amber-400/[0.08]"
+        : "";
+
+  const dotClass =
+    explanation.tone === "error"
+      ? "bg-rose-500"
+      : explanation.tone === "warning"
+        ? "bg-amber-500"
+        : "bg-muted-foreground/65";
+
+  const titleClass =
+    explanation.tone === "error"
+      ? "text-rose-950 dark:text-rose-100"
+      : explanation.tone === "warning"
+        ? "text-amber-950 dark:text-amber-100"
+        : "text-foreground";
+
+  const detailText = expanded && explanation.fullDetail ? explanation.fullDetail : explanation.reason;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={cn(
+        "sticky top-2.5 z-30 flex flex-col gap-1.5 overflow-hidden rounded-xl border px-3.5 py-2.5 text-xs shadow-sm backdrop-blur-md",
+        shellClass,
+      )}
+    >
+      {tintClass && <span aria-hidden="true" className={cn("pointer-events-none absolute inset-0", tintClass)} />}
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={cn("size-2 shrink-0 rounded-full", dotClass)} aria-hidden="true" />
+          <span className={cn("truncate", titleClass)}>
+            <strong className="font-semibold">{explanation.title}</strong>{" "}
+            <span className="text-muted-foreground">on</span>{" "}
+            <strong className="font-medium text-foreground">{workingPhaseLabel}</strong>
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {explanation.fullDetail && (
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
+              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+            >
+              <span>{expanded ? "Less" : "More"}</span>
+              <ChevronDown className={cn("size-3 transition-transform", expanded && "rotate-180")} aria-hidden="true" />
+            </button>
+          )}
+          {onContinue && actionLabel && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onContinue}
+              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-3 font-medium text-background text-xs shadow-2xs transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <span>{actionLabel}</span>
+              <ArrowRight className="size-3" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </div>
+      <p className="relative z-10 pl-4 text-muted-foreground text-xs leading-relaxed">{detailText}</p>
     </div>
   );
 }

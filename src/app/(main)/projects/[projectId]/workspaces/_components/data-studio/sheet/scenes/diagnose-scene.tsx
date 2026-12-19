@@ -17,8 +17,9 @@ import {
 } from "@/lib/api/services/dsw";
 
 import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
-import { DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
+import { BlueprintTransition, DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
+import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { SceneDetailDialog, SceneNotice, SceneSectionBox } from "./scene-shared";
 
@@ -57,10 +58,9 @@ function categoryMeta(cat: CellCategory): { label: string; cellClass: string; ba
       };
     case "open":
       return {
-        label: "Open",
-        cellClass:
-          "bg-rose-500/12 text-rose-800 hover:bg-rose-500/20 dark:bg-rose-400/15 dark:text-rose-200 dark:hover:bg-rose-400/25",
-        badgeClass: "border-rose-600/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300",
+        label: "Detected",
+        cellClass: "border border-border/80 bg-muted/70 text-foreground/80 hover:bg-muted",
+        badgeClass: "border-border bg-muted text-muted-foreground",
       };
   }
 }
@@ -266,8 +266,57 @@ export function DiagnoseScene({
     return { activeGroups, scopes: sortedScopes, cellMap };
   }, [normalized.groups, filter, search]);
 
-  // Auto-select first populated cell if current selection is not in the visible matrix.
+  // Ordered list of populated classified cells for guided cell-by-cell triage walkthrough.
+  const triageCells = useMemo(() => {
+    const out: Array<{
+      cellKey: string;
+      scope: string;
+      group: DiagnoseGroupKey;
+      topCat: CellCategory;
+      items: StudioSummaryDiagnoseFinding[];
+    }> = [];
+    for (const scope of matrix.scopes) {
+      for (const group of matrix.activeGroups) {
+        const cellKey = `${scope}::${group}`;
+        const items = matrix.cellMap.get(cellKey);
+        if (!items || items.length === 0) continue;
+        const topCat = items.reduce<CellCategory>((best, item) => {
+          const cat = classifyFindingCategory(item);
+          return PRIORITY[cat] > PRIORITY[best] ? cat : best;
+        }, classifyFindingCategory(items[0]));
+        if (topCat !== "open") {
+          out.push({ cellKey, scope, group, topCat, items });
+        }
+      }
+    }
+    return out;
+  }, [matrix]);
+
+  const triageIndexByCell = useMemo(
+    () => new Map(triageCells.map((entry, idx) => [entry.cellKey, idx])),
+    [triageCells],
+  );
+
+  const triageSignatures = useMemo(
+    () => triageCells.map((entry) => `${entry.cellKey}:${entry.topCat}:${entry.items.length}`),
+    [triageCells],
+  );
+
+  const guided = useGuidedStory({
+    scopeKey: `${controller.activeRunId ?? "run"}:diagnose`,
+    total: triageCells.length,
+    beatsPerItem: 2,
+    beatMs: 520,
+    isLive: Boolean(controller.story.live || liveAgent?.working) && triageCells.length > 0,
+    reducedMotion: controller.reducedMotion,
+    itemSignatures: triageSignatures,
+  });
+
+  const activeTriageCell = guided.playing ? (triageCells[guided.activeIndex] ?? null) : null;
+
+  // Auto-follow the cell being triaged during guided playback; otherwise keep user's selection.
   const effectiveCellKey = useMemo(() => {
+    if (activeTriageCell) return activeTriageCell.cellKey;
     if (selectedCellKey && matrix.cellMap.has(selectedCellKey)) {
       const [scope] = selectedCellKey.split("::");
       if (scope && matrix.scopes.includes(scope)) return selectedCellKey;
@@ -279,7 +328,7 @@ export function DiagnoseScene({
       }
     }
     return null;
-  }, [selectedCellKey, matrix]);
+  }, [activeTriageCell, selectedCellKey, matrix]);
 
   const activeCellItems = effectiveCellKey ? (matrix.cellMap.get(effectiveCellKey) ?? []) : [];
   const activeScope = effectiveCellKey ? effectiveCellKey.split("::")[0] : null;
@@ -302,6 +351,7 @@ export function DiagnoseScene({
   ];
 
   const handleSelectCell = (cellKey: string) => {
+    if (guided.playing) guided.skip();
     setSelectedCellKey(cellKey);
     setSelectedFindingIdx(0);
     setExpandedReason(false);
@@ -310,10 +360,12 @@ export function DiagnoseScene({
   const showDiagnoseBlueprint = Boolean(liveAgent?.working && normalized.total === 0);
 
   return (
-    <div className="@container flex min-w-0 flex-col gap-4">
-      {showDiagnoseBlueprint && (
-        <DswPhaseBlueprint phase="diagnose" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-      )}
+    <div data-dsw-waiting={showDiagnoseBlueprint} className="@container relative flex min-w-0 flex-col gap-4">
+      <BlueprintTransition>
+        {showDiagnoseBlueprint && (
+          <DswPhaseBlueprint phase="diagnose" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+        )}
+      </BlueprintTransition>
       {!showDiagnoseBlueprint && liveAgent?.working && (
         <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
       )}
@@ -326,7 +378,7 @@ export function DiagnoseScene({
       )}
 
       {/* Filter pills + backend-authoritative classification summary */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <div data-dsw-reveal="filters" className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {filterTabs.map((tab) => {
             const active = filter === tab.id;
@@ -386,22 +438,25 @@ export function DiagnoseScene({
         }
         className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
         action={
-          matrix.scopes.length > 6 && (
-            <div className="relative w-44">
-              <Search
-                aria-hidden
-                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-              />
-              <Input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter columns…"
-                aria-label="Filter columns in diagnosis board"
-                className="h-7 pl-8 text-xs"
-              />
-            </div>
-          )
+          <>
+            <StoryReplayButton story={guided} label="Replay triage" />
+            {matrix.scopes.length > 6 && (
+              <div className="relative w-44">
+                <Search
+                  aria-hidden
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Filter columns…"
+                  aria-label="Filter columns in diagnosis board"
+                  className="h-7 pl-8 text-xs"
+                />
+              </div>
+            )}
+          </>
         }
         bodyClassName="p-0"
         footer={
@@ -476,17 +531,36 @@ export function DiagnoseScene({
                     <p className="text-muted-foreground text-xs">No classification rationale recorded yet.</p>
                   )}
 
-                  {/* Linked counts / statistics evidence when available */}
+                  {/* Linked counts / statistics evidence when available (skip raw objects to avoid [object Object]) */}
                   {activeFinding.counts && Object.keys(activeFinding.counts).length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1.5 font-mono text-[10.5px] text-muted-foreground">
                       {Object.entries(activeFinding.counts)
+                        .flatMap(([k, v]): Array<[string, string]> => {
+                          if (v === null || v === undefined) return [];
+                          if (typeof v === "number") {
+                            return [[k, Number.isInteger(v) ? v.toLocaleString("en-US") : String(v)]];
+                          }
+                          if (typeof v === "string" || typeof v === "boolean") return [[k, String(v)]];
+                          if (Array.isArray(v)) {
+                            const scalars = v.filter((item) => typeof item === "string" || typeof item === "number");
+                            if (scalars.length > 0 && scalars.length <= 3) {
+                              return [[k, scalars.join(", ")]];
+                            }
+                            return [[k, `${v.length} ${v.length === 1 ? "item" : "items"}`]];
+                          }
+                          if (typeof v === "object") {
+                            const count = Object.keys(v as Record<string, unknown>).length;
+                            return count > 0 ? [[k, `${count} entries`]] : [];
+                          }
+                          return [];
+                        })
                         .slice(0, 4)
-                        .map(([k, v]) => (
+                        .map(([k, formatted]) => (
                           <span
                             key={k}
                             className="rounded border border-border/70 bg-background px-1.5 py-0.5 tabular-nums"
                           >
-                            {k.replaceAll("_", " ")}: <strong className="text-foreground">{String(v)}</strong>
+                            {k.replaceAll("_", " ")}: <strong className="text-foreground">{formatted}</strong>
                           </span>
                         ))}
                     </div>
@@ -548,6 +622,21 @@ export function DiagnoseScene({
         }
       >
         {liveAgent?.working && <DswLiveScanBeam actor={liveAgent.actor} reducedMotion={controller.reducedMotion} />}
+        <StoryNarratorBar story={guided}>
+          {activeTriageCell &&
+            (guided.beat === 0 ? (
+              <>
+                Inspecting <strong className="font-mono text-foreground">{activeTriageCell.scope}</strong> ·{" "}
+                <span>{DIAGNOSE_GROUP_LABELS[activeTriageCell.group]}</span> — checking evidence below…
+              </>
+            ) : (
+              <>
+                Classified <strong className="font-mono text-foreground">{activeTriageCell.scope}</strong> ·{" "}
+                <span>{DIAGNOSE_GROUP_LABELS[activeTriageCell.group]}</span> →{" "}
+                <strong>{categoryMeta(activeTriageCell.topCat).label}</strong>
+              </>
+            ))}
+        </StoryNarratorBar>
         {matrix.scopes.length === 0 || matrix.activeGroups.length === 0 ? (
           <div className="px-4 py-8 text-center text-muted-foreground text-xs">
             {normalized.total === 0
@@ -555,7 +644,7 @@ export function DiagnoseScene({
               : "No findings match the current filter."}
           </div>
         ) : (
-          <div className="overflow-x-auto px-4 pb-4">
+          <div className="overflow-x-auto px-4 pt-3 pb-4">
             <table className="w-full min-w-[36rem] border-separate border-spacing-1 text-xs">
               <thead>
                 <tr>
@@ -563,7 +652,13 @@ export function DiagnoseScene({
                     Column / scope
                   </th>
                   {matrix.activeGroups.map((group) => (
-                    <th key={group} className="px-1.5 py-1.5 text-center font-medium text-[11px] text-muted-foreground">
+                    <th
+                      key={group}
+                      className={cn(
+                        "px-1.5 py-1.5 text-center font-medium text-[11px] text-muted-foreground transition-colors",
+                        activeTriageCell?.group === group && "rounded-md bg-sky-500/10 text-sky-800 dark:text-sky-300",
+                      )}
+                    >
                       {DIAGNOSE_GROUP_LABELS[group]}
                     </th>
                   ))}
@@ -572,7 +667,12 @@ export function DiagnoseScene({
               <tbody>
                 {matrix.scopes.map((scope) => (
                   <tr key={scope}>
-                    <th className="sticky left-0 z-10 bg-card px-2 py-1 text-left font-mono font-medium text-[11.5px] text-foreground">
+                    <th
+                      className={cn(
+                        "sticky left-0 z-10 bg-card px-2 py-1 text-left font-mono font-medium text-[11.5px] text-foreground transition-colors",
+                        activeTriageCell?.scope === scope && "text-sky-700 dark:text-sky-300",
+                      )}
+                    >
                       <span className="block max-w-40 truncate" title={scope}>
                         {scope}
                       </span>
@@ -593,18 +693,48 @@ export function DiagnoseScene({
                       }, classifyFindingCategory(cellItems[0]));
                       const meta = categoryMeta(topCat);
                       const isPicked = effectiveCellKey === cellKey;
+                      const mixed = cellItems.some((item) => classifyFindingCategory(item) !== topCat);
+
+                      const triageIdx = triageIndexByCell.get(cellKey);
+                      const gState = triageIdx !== undefined ? guided.itemState(triageIdx) : "done";
+                      const isWaitingTriage = guided.playing && gState === "waiting";
+                      const isReviewingNow = guided.playing && gState === "active" && guided.beat === 0;
+                      const isJustSettled = guided.playing && gState === "active" && guided.beat === 1;
+
+                      const buttonLabel = isReviewingNow
+                        ? "Reviewing…"
+                        : isWaitingTriage
+                          ? cellItems.length === 1
+                            ? "Detected"
+                            : `${cellItems.length} · Detected`
+                          : mixed
+                            ? `${cellItems.length} · Mixed`
+                            : cellItems.length === 1
+                              ? meta.label
+                              : `${cellItems.length} · ${meta.label}`;
+
+                      const buttonTone = isReviewingNow
+                        ? "border border-sky-500 bg-sky-500/12 text-sky-800 ring-2 ring-sky-500/25 scale-[1.03] dark:text-sky-200"
+                        : isWaitingTriage
+                          ? "border border-border/80 bg-muted/65 text-muted-foreground hover:bg-muted"
+                          : mixed
+                            ? "bg-muted text-foreground hover:bg-accent"
+                            : meta.cellClass;
+
                       return (
                         <td key={group} className="p-0">
                           <button
+                            ref={triageIdx !== undefined ? guided.bindItem(triageIdx) : undefined}
                             type="button"
                             onClick={() => handleSelectCell(cellKey)}
                             className={cn(
-                              "w-full cursor-pointer rounded-md px-2 py-1.5 text-center font-medium text-[11px] transition-colors whitespace-nowrap",
-                              meta.cellClass,
-                              isPicked && "ring-1.5 ring-foreground ring-offset-1 ring-offset-card",
+                              "w-full cursor-pointer whitespace-nowrap rounded-md px-2 py-1.5 text-center font-medium text-[11px] transition-all duration-300",
+                              buttonTone,
+                              isJustSettled && "scale-[1.03] ring-2 ring-teal-500/35",
+                              isPicked && !isReviewingNow && "ring-1.5 ring-foreground ring-offset-1 ring-offset-card",
                             )}
                           >
-                            {cellItems.length === 1 ? meta.label : `${cellItems.length} · ${meta.label}`}
+                            {buttonLabel}
                           </button>
                         </td>
                       );

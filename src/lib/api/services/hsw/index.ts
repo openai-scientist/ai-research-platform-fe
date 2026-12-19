@@ -516,6 +516,7 @@ export const hswApi = {
     const res = await apiService.post<ApiResult<Record<string, unknown>>>(
       withRunId(`${questionWorkspacePath(projectId, workspaceId)}/critique`, runId),
       {},
+      { timeout: 230_000 },
     );
     return res.data;
   },

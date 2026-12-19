@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import { cn } from "cn";
 import { AlertCircle, Check, ChevronRight, LockKeyhole, Play, XCircle } from "lucide-react";
@@ -25,8 +25,9 @@ import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { CritiquePanel } from "../../workflow/phase-4-diagnose/critique-panel";
 import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
 import { splitLabel, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
-import { DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
+import { BlueprintTransition, DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
+import { type GuidedStoryController, StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { SceneDetailDialog, SceneNotice, SceneSectionBox } from "./scene-shared";
 
@@ -282,11 +283,122 @@ function tierVerdictTone(blocked: number, ready: boolean): string {
   return "text-muted-foreground";
 }
 
-function AuditScorecardGrid({
+function ReadinessRingBanner({
+  passed,
+  total,
+  blocked,
+  assessed,
+  levelLabel,
+  summaryParts,
+  hasStaleStep,
+  working,
+  actor,
+  reducedMotion,
+  action,
+}: {
+  passed: number;
+  total: number;
+  blocked: number;
+  assessed: boolean;
+  levelLabel: string | null;
+  summaryParts: string[];
+  hasStaleStep: boolean;
+  working: boolean;
+  actor: "agent" | "critic";
+  reducedMotion: boolean;
+  action?: ReactNode;
+}) {
+  const radius = 24;
+  const circumference = 2 * Math.PI * radius;
+  const ratio = total > 0 ? Math.min(1, passed / total) : 0;
+  const dash = circumference * ratio;
+  const isCleared = assessed && blocked === 0 && total > 0;
+
+  const title = !assessed
+    ? "Readiness checks not yet evaluated"
+    : blocked === 0
+      ? "All readiness checks passed"
+      : `${blocked} readiness ${blocked === 1 ? "check" : "checks"} blocked`;
+
+  return (
+    <section
+      aria-label="Dataset audit summary"
+      className={cn(
+        "relative flex flex-wrap items-center justify-between gap-4 overflow-hidden rounded-xl border border-border/80 bg-card px-4 py-3.5",
+        working && "border-sky-500/40 ring-1 ring-sky-500/15",
+      )}
+    >
+      {working && (
+        <div className="pointer-events-none absolute inset-x-0 top-0">
+          <DswLiveScanBeam actor={actor} reducedMotion={reducedMotion} />
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 items-center gap-3.5">
+        <div className="relative grid size-14 shrink-0 place-items-center">
+          <svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true">
+            <circle cx="28" cy="28" r={radius} fill="none" strokeWidth="5" className="stroke-muted" />
+            {total > 0 && (
+              <circle
+                cx="28"
+                cy="28"
+                r={radius}
+                fill="none"
+                strokeWidth="5"
+                strokeLinecap="round"
+                strokeDasharray={`${dash} ${circumference}`}
+                transform="rotate(-90 28 28)"
+                className={cn(
+                  "transition-[stroke-dasharray] duration-500",
+                  isCleared ? "stroke-teal-600 dark:stroke-teal-400" : "stroke-amber-500 dark:stroke-amber-400",
+                )}
+              />
+            )}
+          </svg>
+          <span className="absolute font-mono font-semibold text-foreground text-xs tabular-nums">
+            {total > 0 ? `${passed}/${total}` : "—"}
+          </span>
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-heading font-semibold text-foreground text-sm leading-snug">{title}</h3>
+            {assessed && levelLabel && (
+              <span
+                className={cn(
+                  "inline-flex items-center rounded-full border px-2 py-0.5 font-medium text-[11px]",
+                  isCleared
+                    ? "border-teal-600/25 bg-teal-500/10 text-teal-800 dark:border-teal-400/30 dark:text-teal-300"
+                    : "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
+                )}
+              >
+                {levelLabel}
+              </span>
+            )}
+            {hasStaleStep && (
+              <Badge variant="outline" className="text-[10px]">
+                Recipe out of date
+              </Badge>
+            )}
+          </div>
+          {summaryParts.length > 0 && (
+            <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">{summaryParts.join(" · ")}</p>
+          )}
+        </div>
+      </div>
+
+      {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
+    </section>
+  );
+}
+
+function AuditGatesStack({
   review,
+  guided,
   onInspectTier,
 }: {
   review: StudioReviewSummary;
+  guided: GuidedStoryController;
   onInspectTier: (tier: StudioReadinessTier, showCleaning: boolean) => void;
 }) {
   const { tiers, level, assessed } = review.readiness;
@@ -300,7 +412,7 @@ function AuditScorecardGrid({
 
   if (tiers.length === 0 && cleaning.length === 0) {
     return (
-      <div className="border-t px-4 py-6 text-muted-foreground text-sm">
+      <div className="border-t px-4 py-6 text-muted-foreground text-xs">
         Readiness checks will appear here once verification runs.
       </div>
     );
@@ -331,12 +443,7 @@ function AuditScorecardGrid({
   return (
     <div className="border-t">
       {items.length > 0 && (
-        <div
-          className={cn(
-            "grid grid-cols-1 @2xl:divide-x divide-y @2xl:divide-y-0",
-            items.length === 2 ? "@2xl:grid-cols-2" : "@2xl:grid-cols-3",
-          )}
-        >
+        <div className="divide-y divide-border/70">
           {items.map((entry) => {
             const { tier, index, purpose, waiting, ready, blocked, passed, available, unavailable, showCleaning } =
               entry;
@@ -355,32 +462,47 @@ function AuditScorecardGrid({
             const hasNextTier = index < items.length - 1;
             const footerVerdict = tierVerdictCopy(entry, hasNextTier);
             const totalChecksCount = tier.checks.length + (showCleaning ? cleaning.length : 0);
+            const gState = guided.itemState(index);
+            const isGateWaiting = guided.playing && gState === "waiting";
+            const isGateChecking = guided.playing && gState === "active" && guided.beat === 0;
+            const showGateResult = !guided.playing || gState === "done" || (gState === "active" && guided.beat >= 1);
 
             return (
               <div
                 key={tier.level}
+                ref={guided.bindItem(index)}
+                data-dsw-part=""
                 className={cn(
-                  "flex min-w-0 flex-col gap-3 p-4",
-                  blocked > 0 && "bg-amber-500/[0.035] dark:bg-amber-500/[0.05]",
+                  "flex min-w-0 flex-col gap-2.5 px-4 py-3.5 transition-all duration-300",
+                  isGateWaiting && "opacity-35",
+                  isGateChecking && "bg-sky-500/[0.05] ring-1 ring-inset ring-sky-500/35",
+                  !isGateChecking && showGateResult && blocked > 0 && "bg-amber-500/[0.035] dark:bg-amber-500/[0.05]",
                 )}
               >
-                {/* Column Header */}
-                <div className="flex flex-col gap-2">
+                {/* Gate Header */}
+                <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className="font-mono text-muted-foreground text-xs tabular-nums">{index + 1}.</span>
-                      <h4 className="truncate font-semibold text-foreground text-sm">{purpose}</h4>
+                      <h4 className="truncate font-semibold text-foreground text-xs">{purpose}</h4>
                     </div>
-                    <span
-                      className={cn(
-                        "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono font-semibold text-[11px] tabular-nums",
-                        tierBadgeClass(blocked, waiting, ready),
-                      )}
-                    >
-                      {waiting && <LockKeyhole className="size-3" aria-hidden />}
-                      {!waiting && ready && <Check className="size-3" aria-hidden />}
-                      {available > 0 ? `${passed}/${available}` : "—"}
-                    </span>
+                    {showGateResult ? (
+                      <span
+                        className={cn(
+                          "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono font-semibold text-[11px] tabular-nums transition-transform duration-200",
+                          guided.playing && gState === "active" && guided.beat === 1 && "scale-105",
+                          tierBadgeClass(blocked, waiting, ready),
+                        )}
+                      >
+                        {waiting && <LockKeyhole className="size-3" aria-hidden />}
+                        {!waiting && ready && <Check className="size-3" aria-hidden />}
+                        {available > 0 ? `${passed}/${available}` : "—"}
+                      </span>
+                    ) : (
+                      <span className="inline-flex shrink-0 items-center rounded-full border border-border bg-muted/60 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                        {isGateChecking ? "Checking…" : "Pending"}
+                      </span>
+                    )}
                   </div>
 
                   {/* Segmented check bar */}
@@ -389,7 +511,17 @@ function AuditScorecardGrid({
                       {tier.checks.map((chk) => (
                         <span
                           key={chk.name}
-                          className={cn("h-1.5 flex-1 rounded-full", checkSegmentClass(chk.status, waiting))}
+                          data-dsw-bar="left"
+                          data-dsw-change={`${tier.level}/${chk.name}`}
+                          data-dsw-value={chk.status}
+                          className={cn(
+                            "h-1.5 flex-1 rounded-full transition-colors duration-300",
+                            showGateResult
+                              ? checkSegmentClass(chk.status, waiting)
+                              : isGateChecking
+                                ? "animate-pulse bg-sky-500/45"
+                                : "bg-muted",
+                          )}
                         />
                       ))}
                     </div>
@@ -397,68 +529,79 @@ function AuditScorecardGrid({
                 </div>
 
                 {/* Scannable inline checklist */}
-                <ul className="flex flex-1 flex-col gap-2 text-xs leading-snug">
-                  {visibleBlocked.map((item) => (
-                    <li key={item.name} className="flex items-start gap-2 text-rose-800 dark:text-rose-300">
-                      <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                      <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
-                        {formatBlockedCheckCopy(item, repeatedFailed)}
-                      </span>
-                    </li>
-                  ))}
-                  {hiddenBlockedCount > 0 && (
-                    <li className="flex items-start gap-2 text-amber-800 dark:text-amber-300">
-                      <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                      <span>
-                        +{hiddenBlockedCount} more blocked {hiddenBlockedCount === 1 ? "check" : "checks"}
-                      </span>
-                    </li>
-                  )}
+                {!showGateResult ? (
+                  <p className="py-1 text-muted-foreground text-xs italic">
+                    {isGateChecking
+                      ? `Evaluating ${tier.checks.length} ${tier.checks.length === 1 ? "requirement" : "requirements"}…`
+                      : "Waiting for previous gate…"}
+                  </p>
+                ) : (
+                  <ul className="flex flex-col gap-1.5 text-xs leading-snug">
+                    {visibleBlocked.map((item) => (
+                      <li key={item.name} className="flex items-start gap-2 text-rose-800 dark:text-rose-300">
+                        <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
+                          {formatBlockedCheckCopy(item, repeatedFailed)}
+                        </span>
+                      </li>
+                    ))}
+                    {hiddenBlockedCount > 0 && (
+                      <li className="flex items-start gap-2 text-amber-800 dark:text-amber-300">
+                        <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                        <span>
+                          +{hiddenBlockedCount} more blocked {hiddenBlockedCount === 1 ? "check" : "checks"}
+                        </span>
+                      </li>
+                    )}
 
-                  {visiblePassed.map((item) => (
-                    <li key={item.name} className="flex items-start gap-2 text-foreground/90">
-                      <Check
-                        className={cn(
-                          "mt-0.5 size-3.5 shrink-0",
-                          waiting ? "text-teal-600/60 dark:text-teal-400/60" : "text-teal-700 dark:text-teal-400",
-                        )}
-                        aria-hidden
-                      />
-                      <span className="min-w-0 [overflow-wrap:anywhere]">{humanizeCheck(item.name)}</span>
-                    </li>
-                  ))}
+                    {visiblePassed.map((item) => (
+                      <li key={item.name} className="flex items-start gap-2 text-foreground/90">
+                        <Check
+                          className={cn(
+                            "mt-0.5 size-3.5 shrink-0",
+                            waiting ? "text-teal-600/60 dark:text-teal-400/60" : "text-teal-700 dark:text-teal-400",
+                          )}
+                          aria-hidden
+                        />
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{humanizeCheck(item.name)}</span>
+                      </li>
+                    ))}
 
-                  {remainingPassedCount > 0 && (
-                    <li className="flex items-start gap-2 text-muted-foreground">
-                      <Check className="mt-0.5 size-3.5 shrink-0 text-teal-600/70 dark:text-teal-400/70" aria-hidden />
-                      <span>
-                        {blockedChecks.length > 0
-                          ? `${remainingPassedCount} other ${remainingPassedCount === 1 ? "check" : "checks"} passed`
-                          : `+${remainingPassedCount} more ${remainingPassedCount === 1 ? "rule" : "rules"} passed`}
-                      </span>
-                    </li>
-                  )}
+                    {remainingPassedCount > 0 && (
+                      <li className="flex items-start gap-2 text-muted-foreground">
+                        <Check
+                          className="mt-0.5 size-3.5 shrink-0 text-teal-600/70 dark:text-teal-400/70"
+                          aria-hidden
+                        />
+                        <span>
+                          {blockedChecks.length > 0
+                            ? `${remainingPassedCount} other ${remainingPassedCount === 1 ? "check" : "checks"} passed`
+                            : `+${remainingPassedCount} more ${remainingPassedCount === 1 ? "rule" : "rules"} passed`}
+                        </span>
+                      </li>
+                    )}
 
-                  {unavailable > 0 && (
-                    <li className="flex items-start gap-2 text-muted-foreground">
-                      <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                      <span>
-                        {unavailableChecks.length === 1
-                          ? `${humanizeCheck(unavailableChecks[0].name)} (unavailable)`
-                          : `${unavailable} checks unavailable`}
-                      </span>
-                    </li>
-                  )}
+                    {unavailable > 0 && (
+                      <li className="flex items-start gap-2 text-muted-foreground">
+                        <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                        <span>
+                          {unavailableChecks.length === 1
+                            ? `${humanizeCheck(unavailableChecks[0].name)} (unavailable)`
+                            : `${unavailable} checks unavailable`}
+                        </span>
+                      </li>
+                    )}
 
-                  {tier.checks.length === 0 && (
-                    <li className="text-muted-foreground">No checks recorded for this tier.</li>
-                  )}
-                </ul>
+                    {tier.checks.length === 0 && (
+                      <li className="text-muted-foreground">No checks recorded for this tier.</li>
+                    )}
+                  </ul>
+                )}
 
-                {/* Column Footer */}
-                <div className="mt-auto flex items-center justify-between gap-2 border-border/60 border-t pt-2.5">
+                {/* Gate Footer */}
+                <div className="flex items-center justify-between gap-2 pt-0.5">
                   <span
-                    className={cn("min-w-0 truncate font-medium text-[11.5px]", tierVerdictTone(blocked, ready))}
+                    className={cn("min-w-0 truncate font-medium text-[11px]", tierVerdictTone(blocked, ready))}
                     title={footerVerdict}
                   >
                     {footerVerdict}
@@ -505,9 +648,11 @@ export function VerifyScene({
 
   const critiqueQuery = useApiQuery(
     [...dswCritiqueKey(projectId, workspaceId), activeRunId ?? "default"],
-    async (signal) => (await dswFindingsCoverageCardsCritique.getCritique(projectId, workspaceId, signal)).data,
+    async (signal) =>
+      (await dswFindingsCoverageCardsCritique.getCritique(projectId, workspaceId, signal, activeRunId)).data,
     {
       enabled: Boolean(projectId && workspaceId),
+      refetchInterval: ({ state }) => (!state.error && state.data?.state === "running" ? 2000 : false),
       silentErrorCodes: ["DATA_REFUSED", "NOT_SEALED", "DATASET_FILE_MISSING", "PARENT_UNREADABLE", "NOT_FOUND"],
       refetchOnWindowFocus: false,
     },
@@ -522,133 +667,90 @@ export function VerifyScene({
   const groupedLimitations = useMemo(() => groupLimitations(limitations?.items ?? []), [limitations?.items]);
 
   const readinessCounts = readiness?.counts ?? null;
-  const isFullyCleared = Boolean(
-    readiness?.assessed && readinessCounts && readinessCounts.blocked === 0 && readinessCounts.available > 0,
-  );
-  const scorePillLabel = readiness?.assessed
-    ? [
-        formatReadinessLevelLabel(readiness.level, true),
-        readinessCounts && readinessCounts.available > 0
-          ? `${readinessCounts.passed}/${readinessCounts.available}`
-          : null,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "Not assessed";
+  const levelLabel = readiness?.assessed ? formatReadinessLevelLabel(readiness.level, true) : null;
 
   const approved = studioSummary?.treat.steps.filter((step) => step.state === "approved") ?? [];
+  const hasStaleStep = approved.some((step) => step.stale);
   const facts = cleaningFacts(controller);
   const diffFacts = facts.filter(
     (fact) => fact.label !== "Steps in recipe" && (fact.label !== "Columns dropped" || fact.value !== "0"),
   );
-  const hasProofStrip = diffFacts.length > 0 || approved.length > 0 || (limitations?.total ?? 0) > 0;
+  const summaryParts = [
+    ...diffFacts.map((fact) => `${fact.value} ${fact.label.toLowerCase()}`),
+    approved.length > 0
+      ? `${approved.length} ${approved.length === 1 ? "step" : "steps"} (${approved.map((step) => stepKindLabel(step.kind ?? "transform")).join(", ")})`
+      : null,
+    limitations
+      ? `${limitations.total} ${limitations.total === 1 ? "limitation carried" : "limitations carried"}`
+      : null,
+  ].filter((part): part is string => Boolean(part));
+
   const phaseBlockers = blockers?.phases ?? [];
   const critiqueStale = Boolean(critique?.state?.toLowerCase().includes("stale"));
   const cleaningChecks = review?.verification.available ? review.verification.checks : [];
   const showVerifyBlueprint = (Boolean(liveAgent?.working) || verifyRunning) && !readiness?.assessed;
+  const tiersList = readiness?.tiers ?? [];
+  const guided = useGuidedStory({
+    scopeKey: `${activeRunId ?? "run"}:verify`,
+    total: tiersList.length,
+    beatsPerItem: 2,
+    beatMs: 650,
+    isLive:
+      Boolean(controller.story.live || liveAgent?.working) && Boolean(readiness?.assessed) && tiersList.length > 0,
+    reducedMotion: controller.reducedMotion,
+    signature: `verify:${readiness?.level ?? ""}:${readinessCounts?.passed ?? 0}/${readinessCounts?.available ?? 0}`,
+    scrollBlock: "nearest",
+  });
+  const activeGate = guided.playing ? (tiersList[guided.activeIndex] ?? null) : null;
 
   return (
-    <div className="@container flex min-w-0 flex-col gap-4 text-foreground">
-      {showVerifyBlueprint && (
-        <DswPhaseBlueprint phase="verify" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-      )}
+    <div
+      data-dsw-waiting={showVerifyBlueprint}
+      className="@container relative flex min-w-0 flex-col gap-4 text-foreground"
+    >
+      <BlueprintTransition>
+        {showVerifyBlueprint && (
+          <DswPhaseBlueprint phase="verify" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+        )}
+      </BlueprintTransition>
       {!showVerifyBlueprint && liveAgent?.working && (
         <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
       )}
 
-      <SceneSectionBox
-        title={
-          <span className="flex flex-wrap items-center gap-2">
-            <span>Dataset audit scorecard</span>
-            <span
-              className={cn(
-                "inline-flex items-center rounded-full border px-2 py-0.5 font-mono font-semibold text-[11px] tabular-nums",
-                isFullyCleared
-                  ? "border-teal-600/25 bg-teal-500/10 text-teal-800 dark:border-teal-400/30 dark:text-teal-300"
-                  : readiness?.assessed
-                    ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
-                    : "border-border bg-muted text-muted-foreground",
-              )}
-            >
-              {scorePillLabel}
-            </span>
-          </span>
-        }
-        subtitle="Automated readiness and reproducibility audit"
-        bodyClassName="p-0"
-        className={cn("shadow-xs", liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
+      {/* 1. Top Readiness Ring Summary (matching HSW Step 06) */}
+      <ReadinessRingBanner
+        passed={readinessCounts?.passed ?? 0}
+        total={readinessCounts?.available ?? 0}
+        blocked={readinessCounts?.blocked ?? 0}
+        assessed={Boolean(readiness?.assessed)}
+        levelLabel={levelLabel}
+        summaryParts={summaryParts}
+        hasStaleStep={hasStaleStep}
+        working={Boolean(liveAgent?.working) || verifyRunning}
+        actor={liveAgent?.actor ?? "agent"}
+        reducedMotion={controller.reducedMotion}
         action={
           canWrite ? (
             <Button
               type="button"
-              size="sm"
+              size="xs"
               variant="outline"
-              className="whitespace-nowrap"
+              className="h-7 gap-1 whitespace-nowrap"
               disabled={verifyRunning}
               onClick={() => void handleRunVerify()}
             >
-              {verifyRunning ? <Spinner data-icon="inline-start" /> : <Play data-icon="inline-start" />}
+              {verifyRunning ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <Play data-icon="inline-start" className="size-3" />
+              )}
               {verifyRunning ? "Verifying…" : "Run verification"}
             </Button>
           ) : undefined
         }
-      >
-        {(Boolean(liveAgent?.working) || verifyRunning) && (
-          <DswLiveScanBeam actor={liveAgent?.actor ?? "agent"} reducedMotion={controller.reducedMotion} />
-        )}
-        {/* Compact Clean Diff & Recipe Proof Ribbon */}
-        {hasProofStrip && (
-          <div className="flex flex-wrap items-center gap-2 border-t bg-muted/35 px-4 py-2.5 text-xs">
-            <span className="font-mono font-semibold text-[10.5px] text-muted-foreground uppercase tracking-wider">
-              Audit diff
-            </span>
+      />
 
-            {diffFacts.map((fact) => (
-              <span
-                key={fact.label}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border/80 bg-card px-2 py-1 text-foreground tabular-nums"
-              >
-                <strong className="font-mono font-semibold">{fact.value}</strong>
-                <span className="text-muted-foreground">{fact.label.toLowerCase()}</span>
-              </span>
-            ))}
-
-            {approved.length > 0 && (
-              <span className="inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-md border border-border/80 bg-card px-2 py-1 text-foreground">
-                <Check className="size-3 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
-                <span className="font-mono font-semibold tabular-nums">{approved.length}</span>
-                <span className="text-muted-foreground">{approved.length === 1 ? "step:" : "steps:"}</span>
-                <span className="min-w-0 text-foreground/90">
-                  {approved.map((step) => stepKindLabel(step.kind ?? "transform")).join(" · ")}
-                </span>
-                {approved.some((step) => step.stale) && (
-                  <Badge variant="outline" className="ml-0.5 text-[10px]">
-                    Out of date
-                  </Badge>
-                )}
-              </span>
-            )}
-
-            {limitations && (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-border/80 bg-card px-2 py-1 text-foreground tabular-nums">
-                <strong className="font-mono font-semibold">{limitations.total}</strong>
-                <span className="text-muted-foreground">
-                  {limitations.total === 1 ? "limitation carried" : "limitations carried"}
-                </span>
-              </span>
-            )}
-          </div>
-        )}
-
-        {review && (
-          <AuditScorecardGrid
-            key={activeRunId}
-            review={review}
-            onInspectTier={(tier, showCleaning) => setInspected({ tier, showCleaning })}
-          />
-        )}
-      </SceneSectionBox>
-
+      {/* 2. Notices & phase blockers */}
       {phaseBlockers.map((blocker, index) => (
         <SceneNotice key={`${blocker.phase}-${blocker.name}-${index}`}>
           {humanizeCheck(blocker.phase)} ·{" "}
@@ -659,118 +761,171 @@ export function VerifyScene({
         </SceneNotice>
       ))}
       {critiqueStale && <SceneNotice>The independent review predates the current revision.</SceneNotice>}
-      <CritiquePanel
-        critique={critiqueQuery.data}
-        isLoading={critiqueQuery.isPending}
-        isError={critiqueQuery.isError}
-        error={critiqueQuery.error}
-        projectId={projectId}
-        workspaceId={workspaceId}
-        datasetId={datasetInfo?.datasetId}
-        canWrite={canWrite}
-        onErrorAction={() => void critiqueQuery.refetch()}
-      />
-
-      <Collapsible className="overflow-hidden rounded-xl border border-border/80 bg-card">
-        <CollapsibleTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            className="h-11 w-full justify-between rounded-none px-4 hover:bg-muted/40 [&[aria-expanded=true]>svg]:rotate-90"
-          >
-            <span className="flex items-center gap-2 font-heading font-semibold text-foreground text-sm">
-              <span>Recorded limitations</span>
-              <span className="rounded-full bg-muted px-2 py-0.5 font-mono font-medium text-[11px] text-muted-foreground tabular-nums">
-                {limitations?.total ?? 0}
-              </span>
-              {groupedLimitations.length > 0 && groupedLimitations.length < (limitations?.total ?? 0) && (
-                <span className="font-normal text-muted-foreground text-xs">
-                  {groupedLimitations.length} {groupedLimitations.length === 1 ? "area" : "areas"}
-                </span>
-              )}
-            </span>
-            <ChevronRight data-icon="inline-end" className="text-muted-foreground transition-transform" />
+      {controller.dismissedReviewGate && controller.reviewAction && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/30 px-4 py-3">
+          <p className="text-sm">{controller.reviewAction}</p>
+          <Button size="sm" onClick={controller.reopenReviewGate}>
+            Choose next action
           </Button>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="border-t">
-          {groupedLimitations.length > 0 ? (
-            <ul className="divide-y divide-border/60">
-              {groupedLimitations.map((entry) => {
-                const visibleCols = entry.columns.slice(0, 2);
-                const extraCols = entry.columns.slice(2);
-                const subtitleParts = [...entry.methods, entry.notRechecked ? "Not re-checked" : null].filter(Boolean);
-                return (
-                  <li
-                    key={entry.key}
-                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-xs @2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto]"
-                  >
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="font-medium text-foreground text-sm">{entry.title}</span>
-                      {entry.count > 1 && (
-                        <span className="rounded bg-muted px-1.5 py-px font-mono font-medium text-[10.5px] text-muted-foreground tabular-nums">
-                          ×{entry.count}
-                        </span>
-                      )}
-                      {subtitleParts.length > 0 && (
-                        <span className="truncate text-muted-foreground">{subtitleParts.join(" · ")}</span>
-                      )}
-                    </div>
+        </div>
+      )}
 
-                    <div className="col-span-2 flex flex-wrap items-center gap-1 @2xl:col-span-1">
-                      {visibleCols.length > 0 ? (
-                        <>
-                          {visibleCols.map((col) => (
-                            <code
-                              key={col}
-                              className="rounded border border-border/70 bg-muted/45 px-1.5 py-0.5 font-mono text-[11px] text-foreground/90"
-                            >
-                              {col}
-                            </code>
-                          ))}
-                          {extraCols.length > 0 && (
-                            <span
-                              className="rounded border border-border/70 bg-muted/30 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
-                              title={entry.columns.join(", ")}
-                            >
-                              +{extraCols.length}
-                            </span>
+      {/* 3. Two-column Agent Debate (left) + Sticky Readiness Gates & Limitations (right) */}
+      <div className="grid grid-cols-1 items-start gap-4 @3xl:grid-cols-[minmax(0,1.75fr)_minmax(16.5rem,0.9fr)]">
+        {/* Left: Flat Agent Debate Card */}
+        <CritiquePanel
+          variant="card"
+          onDebateBusyChange={controller.onDebateBusyChange}
+          critique={critiqueQuery.data}
+          repairFindings={controller.progress.open_blockers}
+          isLoading={critiqueQuery.isPending}
+          isError={critiqueQuery.isError}
+          error={critiqueQuery.error}
+          projectId={projectId}
+          workspaceId={workspaceId}
+          datasetId={datasetInfo?.datasetId}
+          canWrite={canWrite}
+          onErrorAction={() => void critiqueQuery.refetch()}
+        />
+
+        {/* Right: Sticky Readiness Gates + Recorded Limitations */}
+        <div className="flex min-w-0 flex-col gap-4 @3xl:sticky @3xl:top-4">
+          <SceneSectionBox
+            ariaLabel="Readiness gates"
+            title="Readiness gates"
+            subtitle={
+              readinessCounts && readinessCounts.available > 0
+                ? `${readinessCounts.passed}/${readinessCounts.available} checks passed`
+                : "Automated readiness audit"
+            }
+            bodyClassName="p-0"
+            action={<StoryReplayButton story={guided} label="Replay" />}
+          >
+            <StoryNarratorBar story={guided}>
+              {activeGate &&
+                (guided.beat === 0 ? (
+                  <>
+                    Auditing{" "}
+                    <strong>
+                      Gate {guided.activeIndex + 1} · {tierLabel(activeGate.level)}
+                    </strong>{" "}
+                    ({activeGate.checks.length} {activeGate.checks.length === 1 ? "check" : "checks"})…
+                  </>
+                ) : (
+                  <>
+                    <strong>{tierLabel(activeGate.level)}</strong>: {activeGate.counts.passed}/
+                    {activeGate.counts.available} passed
+                    {activeGate.counts.blocked > 0 ? ` · ${activeGate.counts.blocked} blocked` : " · Cleared"}
+                  </>
+                ))}
+            </StoryNarratorBar>
+
+            {review && (
+              <AuditGatesStack
+                key={activeRunId}
+                review={review}
+                guided={guided}
+                onInspectTier={(tier, showCleaning) => setInspected({ tier, showCleaning })}
+              />
+            )}
+          </SceneSectionBox>
+
+          <Collapsible className="overflow-hidden rounded-xl border border-border/80 bg-card">
+            <CollapsibleTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-11 w-full justify-between rounded-none px-4 hover:bg-muted/40 [&[aria-expanded=true]>svg]:rotate-90"
+              >
+                <span className="flex items-center gap-2 font-heading font-semibold text-foreground text-sm">
+                  <span>Recorded limitations</span>
+                  <span className="rounded-full bg-muted px-2 py-0.5 font-mono font-medium text-[11px] text-muted-foreground tabular-nums">
+                    {limitations?.total ?? 0}
+                  </span>
+                </span>
+                <ChevronRight data-icon="inline-end" className="text-muted-foreground transition-transform" />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="border-t">
+              {groupedLimitations.length > 0 ? (
+                <ul className="divide-y divide-border/60">
+                  {groupedLimitations.map((entry) => {
+                    const visibleCols = entry.columns.slice(0, 2);
+                    const extraCols = entry.columns.slice(2);
+                    const subtitleParts = [...entry.methods, entry.notRechecked ? "Not re-checked" : null].filter(
+                      Boolean,
+                    );
+                    return (
+                      <li key={entry.key} className="flex flex-col gap-1.5 px-4 py-2.5 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <span className="font-medium text-foreground text-xs">{entry.title}</span>
+                            {entry.count > 1 && (
+                              <span className="rounded bg-muted px-1.5 py-px font-mono font-medium text-[10.5px] text-muted-foreground tabular-nums">
+                                ×{entry.count}
+                              </span>
+                            )}
+                          </div>
+                          <span className="shrink-0 text-[10.5px] text-muted-foreground">{entry.sourceLabel}</span>
+                        </div>
+
+                        {subtitleParts.length > 0 && (
+                          <p className="text-[11px] text-muted-foreground leading-snug">{subtitleParts.join(" · ")}</p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-1">
+                          {visibleCols.length > 0 ? (
+                            <>
+                              {visibleCols.map((col) => (
+                                <code
+                                  key={col}
+                                  className="rounded border border-border/70 bg-muted/45 px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/90"
+                                >
+                                  {col}
+                                </code>
+                              ))}
+                              {extraCols.length > 0 && (
+                                <span
+                                  className="rounded border border-border/70 bg-muted/30 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground"
+                                  title={entry.columns.join(", ")}
+                                >
+                                  +{extraCols.length}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">Dataset-level</span>
                           )}
-                        </>
-                      ) : (
-                        <span className="text-muted-foreground">Dataset-level</span>
-                      )}
-                    </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="px-4 py-3 text-muted-foreground text-xs">No limitations recorded.</p>
+              )}
 
-                    <span className="col-start-2 row-start-1 shrink-0 text-[11px] text-muted-foreground @2xl:col-start-3">
-                      {entry.sourceLabel}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="px-4 py-3 text-muted-foreground text-sm">No limitations recorded.</p>
-          )}
-
-          {readiness && readiness.scoped.length > 0 && (
-            <div className="border-t bg-muted/20 px-4 py-2.5 text-xs">
-              <div className="mb-1 font-medium text-muted-foreground">
-                Scoped readiness notes ({readiness.scoped.length})
-              </div>
-              <ul className="space-y-1 text-foreground/85">
-                {readiness.scoped.map((sc) => {
-                  const text = String(sc.why ?? sc.reason ?? sc.text ?? sc.name ?? JSON.stringify(sc));
-                  return (
-                    <li key={text} className="leading-relaxed">
-                      • {text}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-        </CollapsibleContent>
-      </Collapsible>
+              {readiness && readiness.scoped.length > 0 && (
+                <div className="border-t bg-muted/20 px-4 py-2.5 text-xs">
+                  <div className="mb-1 font-medium text-muted-foreground">
+                    Scoped readiness notes ({readiness.scoped.length})
+                  </div>
+                  <ul className="space-y-1 text-foreground/85">
+                    {readiness.scoped.map((sc) => {
+                      const text = String(sc.why ?? sc.reason ?? sc.text ?? sc.name ?? JSON.stringify(sc));
+                      return (
+                        <li key={text} className="leading-relaxed">
+                          • {text}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </CollapsibleContent>
+          </Collapsible>
+        </div>
+      </div>
 
       <SceneDetailDialog
         open={Boolean(inspected)}

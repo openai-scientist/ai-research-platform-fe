@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 
 import type { Metadata } from "next";
 
+import { APP_CONFIG } from "@/config/app-config";
 import { getRoleHomePath } from "@/lib/auth/auth-config";
 import { getAuthenticatedUser } from "@/server/auth";
 import { isGoogleSignInAvailable } from "@/server/google-sign-in";
@@ -10,8 +11,8 @@ import { EmailSignInForm } from "../_components/email-sign-in-form";
 import { GoogleSignInFeedback } from "../_components/social-auth/google-sign-in-feedback";
 
 export const metadata: Metadata = {
-  title: "Sign in · OpenAI Scientist",
-  description: "Sign in to OpenAI Scientist.",
+  title: `Sign in · ${APP_CONFIG.name}`,
+  description: `Sign in to ${APP_CONFIG.name}.`,
   alternates: { canonical: "/auth/login" },
 };
 

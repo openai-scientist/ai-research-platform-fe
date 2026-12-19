@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { isActionableDiagnoseFinding } from "@/lib/api/services/dsw";
 
 import { CoveragePanel } from "../../workflow/phase-4-diagnose/coverage-panel";
-import { DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
+import { BlueprintTransition, DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
 import {
   computeCategoricalStats,
   computeDateStats,
@@ -22,6 +22,7 @@ import {
   TypeCompositionBar,
 } from "../eda-visuals";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
+import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { formatMaybeInt, SceneBarRow, SceneDetailDialog, SceneKpiBand, SceneSectionBox } from "./scene-shared";
 
@@ -174,7 +175,9 @@ export function SurveyScene({
       const dictEntry = dictMap.get(name);
       const values = previewRows.map((row) => row[idx]);
       const kind = inferColumnKind(name, schemaCol?.type, previewRows, idx);
-      const missingCount = values.filter(isEmptyCell).length;
+      const isMasked = (value: unknown) => ["[REDACTED]", "...", "\u2026"].includes(String(value).trim());
+      const maskedCount = values.filter(isMasked).length;
+      const missingCount = values.filter((value) => !isMasked(value) && isEmptyCell(value)).length;
       const numeric = kind === "numeric" ? computeNumericStats(previewRows, idx) : null;
       const categorical =
         kind === "categorical" || kind === "boolean" ? computeCategoricalStats(previewRows, idx) : null;
@@ -183,7 +186,7 @@ export function SurveyScene({
       const samples: string[] = [];
       const seen = new Set<string>();
       for (const raw of values) {
-        if (isEmptyCell(raw)) continue;
+        if (isMasked(raw) || isEmptyCell(raw)) continue;
         const text = String(raw).trim();
         if (!text || text === "…" || seen.has(text)) continue;
         seen.add(text);
@@ -208,6 +211,7 @@ export function SurveyScene({
         meaningFull: summaryEntry?.meaning ?? dictEntry?.meaning ?? null,
         unit: summaryEntry?.unit ?? dictEntry?.unit ?? null,
         missingCount,
+        maskedCount,
         numeric,
         categorical,
         date,
@@ -322,11 +326,24 @@ export function SurveyScene({
   const maxBar = Math.max(1, colCount ?? 1, ...checkBars.map((b) => b.count));
   const showSurveyBlueprint = Boolean(liveAgent?.working && !survey && allFindings.length === 0 && !coverage);
 
+  const guided = useGuidedStory({
+    scopeKey: `${controller.activeRunId ?? "run"}:survey`,
+    total: filteredProfiles.length,
+    beatsPerItem: 3,
+    beatMs: 300,
+    isLive: Boolean(controller.story.live || liveAgent?.working) && !showSurveyBlueprint && previewRows.length > 0,
+    reducedMotion: controller.reducedMotion,
+    signature: `profiles:${colProfiles.length}:findings:${actionableFindingsCount}`,
+  });
+  const activeGuidedCol = guided.playing ? (filteredProfiles[guided.activeIndex] ?? null) : null;
+
   return (
-    <div className="@container flex min-w-0 flex-col gap-4">
-      {showSurveyBlueprint && (
-        <DswPhaseBlueprint phase="survey" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-      )}
+    <div data-dsw-waiting={showSurveyBlueprint} className="@container relative flex min-w-0 flex-col gap-4">
+      <BlueprintTransition>
+        {showSurveyBlueprint && (
+          <DswPhaseBlueprint phase="survey" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
+        )}
+      </BlueprintTransition>
       {!showSurveyBlueprint && liveAgent?.working && (
         <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
       )}
@@ -437,6 +454,7 @@ export function SurveyScene({
         bodyClassName="p-0"
         action={
           <>
+            <StoryReplayButton story={guided} label="Replay" />
             <div className="flex flex-wrap items-center gap-1">
               {(
                 [
@@ -493,127 +511,190 @@ export function SurveyScene({
         {filteredProfiles.length === 0 ? (
           <div className="px-4 py-8 text-center text-muted-foreground text-xs">No matching columns.</div>
         ) : (
-          <div className="overflow-x-auto">
-            <Table className="text-xs">
-              <TableHeader>
-                <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
-                  <TableHead className="h-9 w-[24%] pl-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
-                    Column
-                  </TableHead>
-                  <TableHead className="h-9 w-[20%] font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
-                    Distribution
-                  </TableHead>
-                  <TableHead className="h-9 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
-                    Range / Top values
-                  </TableHead>
-                  <TableHead className="h-9 w-24 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
-                    Missing
-                  </TableHead>
-                  <TableHead className="h-9 w-28 pr-4 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
-                    Findings
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredProfiles.map((col) => {
-                  const missingPct =
-                    previewRows.length > 0 ? Math.round((col.missingCount / previewRows.length) * 100) : 0;
-                  return (
-                    <TableRow
-                      key={col.name}
-                      onClick={() => setSelectedCol(col.name)}
-                      className="group cursor-pointer border-border/60 transition-colors hover:bg-muted/25"
-                    >
-                      {/* Column name + subtle type/role */}
-                      <TableCell className="py-2.5 pl-4 align-middle">
-                        <div className="flex flex-col gap-0.5">
-                          <span className="truncate font-mono font-semibold text-foreground">{col.name}</span>
-                          <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-                            <span>{col.type}</span>
-                            {col.role === "Target" && (
-                              <span className="text-teal-700 dark:text-teal-300">· target</span>
-                            )}
-                            {col.role === "Excluded" && (
-                              <span className="text-rose-700 dark:text-rose-300">· excluded</span>
-                            )}
+          <>
+            <StoryNarratorBar story={guided}>
+              {activeGuidedCol &&
+                (guided.beat === 0 ? (
+                  <>
+                    Scanning <strong className="font-mono text-foreground">{activeGuidedCol.name}</strong> (
+                    {activeGuidedCol.type}) values…
+                  </>
+                ) : guided.beat === 1 ? (
+                  <>
+                    Computing distribution for{" "}
+                    <strong className="font-mono text-foreground">{activeGuidedCol.name}</strong>
+                    {activeGuidedCol.numeric
+                      ? ` (${formatCompactNum(activeGuidedCol.numeric.min)} – ${formatCompactNum(activeGuidedCol.numeric.max)})`
+                      : activeGuidedCol.categorical
+                        ? ` (${activeGuidedCol.categorical.unique} distinct)`
+                        : ""}
+                  </>
+                ) : (
+                  <>
+                    Profiled <strong className="font-mono text-foreground">{activeGuidedCol.name}</strong> ·{" "}
+                    {activeGuidedCol.findings.length > 0
+                      ? `${activeGuidedCol.findings.length} ${activeGuidedCol.findings.length === 1 ? "finding" : "findings"} flagged`
+                      : "Clean"}
+                  </>
+                ))}
+            </StoryNarratorBar>
+            <div className="overflow-x-auto">
+              <Table className="text-xs">
+                <TableHeader>
+                  <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
+                    <TableHead className="h-9 w-[24%] pl-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                      Column
+                    </TableHead>
+                    <TableHead className="h-9 w-[20%] font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                      Distribution
+                    </TableHead>
+                    <TableHead className="h-9 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                      Range / Top values
+                    </TableHead>
+                    <TableHead className="h-9 w-24 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                      Missing
+                    </TableHead>
+                    <TableHead className="h-9 w-28 pr-4 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                      Findings
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredProfiles.map((col, idx) => {
+                    const missingPct =
+                      previewRows.length > 0 ? Math.round((col.missingCount / previewRows.length) * 100) : 0;
+                    const gState = guided.itemState(idx);
+                    const isGuidedActive = gState === "active";
+                    const isGuidedWaiting = gState === "waiting";
+                    const showDist = !guided.playing || gState === "done" || (isGuidedActive && guided.beat >= 1);
+                    const showVerdict = !guided.playing || gState === "done" || (isGuidedActive && guided.beat >= 2);
+                    return (
+                      <TableRow
+                        key={col.name}
+                        ref={guided.bindItem(idx)}
+                        onClick={() => setSelectedCol(col.name)}
+                        className={cn(
+                          "group cursor-pointer border-border/60 transition-all duration-300 hover:bg-muted/25",
+                          isGuidedWaiting && "opacity-35",
+                          isGuidedActive && "bg-sky-500/[0.06] shadow-[inset_3px_0_0_var(--color-sky-500)]",
+                        )}
+                      >
+                        {/* Column name + subtle type/role */}
+                        <TableCell className="py-2.5 pl-4 align-middle">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="truncate font-mono font-semibold text-foreground">{col.name}</span>
+                            <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                              <span>{col.type}</span>
+                              {col.role === "Target" && (
+                                <span className="text-teal-700 dark:text-teal-300">· target</span>
+                              )}
+                              {col.role === "Excluded" && (
+                                <span className="text-rose-700 dark:text-rose-300">· excluded</span>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      </TableCell>
+                        </TableCell>
 
-                      {/* Mini distribution graphic */}
-                      <TableCell className="py-2.5 align-middle">
-                        <MiniDistribution numeric={col.numeric} categorical={col.categorical} date={col.date} />
-                      </TableCell>
+                        {/* Mini distribution graphic — grows cleanly on Beat 1 */}
+                        <TableCell className="py-2.5 align-middle">
+                          <div
+                            className={cn(
+                              "origin-bottom transition-all duration-300",
+                              showDist ? "scale-y-100 opacity-100" : "scale-y-20 opacity-25",
+                            )}
+                          >
+                            <MiniDistribution numeric={col.numeric} categorical={col.categorical} date={col.date} />
+                          </div>
+                        </TableCell>
 
-                      {/* Concise quantitative summary */}
-                      <TableCell className="py-2.5 align-middle font-mono text-[11.5px] tabular-nums">
-                        {col.numeric ? (
-                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                            <span className="text-foreground/90">
-                              {formatCompactNum(col.numeric.min)} – {formatCompactNum(col.numeric.max)}
+                        {/* Concise quantitative summary */}
+                        <TableCell className="py-2.5 align-middle font-mono text-[11.5px] tabular-nums">
+                          {!showDist ? (
+                            <span className="font-sans text-muted-foreground/60 italic">
+                              {isGuidedActive ? "Measuring…" : "—"}
                             </span>
-                            <span className="text-[11px] text-muted-foreground">
-                              med {formatCompactNum(col.numeric.median)}
-                            </span>
-                            {col.numeric.outliers.length > 0 && (
-                              <span className="text-[10.5px] text-amber-700 dark:text-amber-300">
-                                · {col.numeric.outliers.length} outlier{col.numeric.outliers.length === 1 ? "" : "s"}
+                          ) : col.numeric ? (
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              <span className="text-foreground/90">
+                                {formatCompactNum(col.numeric.min)} – {formatCompactNum(col.numeric.max)}
                               </span>
-                            )}
-                          </div>
-                        ) : col.date ? (
-                          <span className="text-foreground/90">
-                            {col.date.minLabel} → {col.date.maxLabel}
-                          </span>
-                        ) : col.categorical && col.categorical.top.length > 0 ? (
-                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                            <span className="text-foreground/90">{col.categorical.unique} distinct</span>
-                            <span className="max-w-44 truncate text-[11px] text-muted-foreground">
-                              top &ldquo;{col.categorical.top[0]?.label}&rdquo; (
-                              {Math.round((col.categorical.top[0]?.share ?? 0) * 100)}%)
+                              <span className="text-[11px] text-muted-foreground">
+                                med {formatCompactNum(col.numeric.median)}
+                              </span>
+                              {col.numeric.outliers.length > 0 && (
+                                <span className="text-[10.5px] text-amber-700 dark:text-amber-300">
+                                  · {col.numeric.outliers.length} outlier{col.numeric.outliers.length === 1 ? "" : "s"}
+                                </span>
+                              )}
+                            </div>
+                          ) : col.date ? (
+                            <span className="text-foreground/90">
+                              {col.date.minLabel} → {col.date.maxLabel}
                             </span>
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground/50">—</span>
-                        )}
-                      </TableCell>
-
-                      {/* Preview missingness */}
-                      <TableCell className="py-2.5 text-right align-middle font-mono text-[11.5px] tabular-nums">
-                        {col.missingCount > 0 ? (
-                          <span className="text-amber-700 dark:text-amber-300">
-                            {missingPct}% <span className="text-[10.5px] opacity-75">({col.missingCount})</span>
-                          </span>
-                        ) : (
-                          <span className="text-muted-foreground/60">0%</span>
-                        )}
-                      </TableCell>
-
-                      {/* Findings count + chevron */}
-                      <TableCell className="py-2.5 pr-4 text-right align-middle">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {col.findings.length > 0 ? (
-                            <Badge
-                              variant="outline"
-                              className="h-5 border-amber-500/35 bg-amber-500/10 px-1.5 font-mono text-[10.5px] text-amber-800 dark:text-amber-300"
-                            >
-                              {col.findings.length}
-                            </Badge>
+                          ) : col.categorical && col.categorical.top.length > 0 ? (
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              <span className="text-foreground/90">{col.categorical.unique} distinct</span>
+                              <span className="max-w-44 truncate text-[11px] text-muted-foreground">
+                                top &ldquo;{col.categorical.top[0]?.label}&rdquo; (
+                                {Math.round((col.categorical.top[0]?.share ?? 0) * 100)}%)
+                              </span>
+                            </div>
                           ) : (
-                            <span className="font-mono text-[11px] text-muted-foreground/50">—</span>
+                            <span className="text-muted-foreground/50">—</span>
                           )}
-                          <ChevronRight
-                            className="size-3.5 shrink-0 text-muted-foreground/35 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground/70"
-                            aria-hidden
-                          />
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
+                        </TableCell>
+
+                        {/* Preview missingness */}
+                        <TableCell className="py-2.5 text-right align-middle font-mono text-[11.5px] tabular-nums">
+                          {!showVerdict ? (
+                            <span className="text-muted-foreground/45">…</span>
+                          ) : previewRows.length === 0 ? (
+                            "No preview"
+                          ) : col.maskedCount > 0 ? (
+                            <span className="text-muted-foreground">
+                              {col.missingCount > 0 && `${col.missingCount} missing / `}
+                              {col.maskedCount} masked
+                            </span>
+                          ) : col.missingCount > 0 ? (
+                            <span className="text-amber-700 dark:text-amber-300">
+                              {missingPct}% <span className="text-[10.5px] opacity-75">({col.missingCount})</span>
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground/60">0%</span>
+                          )}
+                        </TableCell>
+
+                        {/* Findings count + chevron */}
+                        <TableCell className="py-2.5 pr-4 text-right align-middle">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {!showVerdict ? (
+                              <span className="font-mono text-[11px] text-muted-foreground/45">…</span>
+                            ) : col.findings.length > 0 ? (
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  "h-5 border-amber-500/35 bg-amber-500/10 px-1.5 font-mono text-[10.5px] text-amber-800 transition-transform duration-200 dark:text-amber-300",
+                                  isGuidedActive && guided.beat === 2 && "scale-105",
+                                )}
+                              >
+                                {col.findings.length}
+                              </Badge>
+                            ) : (
+                              <span className="font-mono text-[11px] text-muted-foreground/50">—</span>
+                            )}
+                            <ChevronRight
+                              className="size-3.5 shrink-0 text-muted-foreground/35 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground/70"
+                              aria-hidden
+                            />
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </>
         )}
       </SceneSectionBox>
 

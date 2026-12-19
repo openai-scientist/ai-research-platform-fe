@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import Link from "next/link";
 
 import { Flag, ShieldCheck } from "lucide-react";
+import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,14 +15,13 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 
 import { useCanWrite } from "../use-can-write";
-import { HandoffApprovalDialog } from "./handoff-approval-dialog";
 import { dswTone } from "./studio-tone";
 import { type InboxItem, useProjectInbox } from "./use-project-inbox";
 
 type Filter = "all" | "mine" | "approvals" | "resolved";
 const FILTERS: readonly { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
-  { value: "mine", label: "Assigned to me" },
+  { value: "mine", label: "Run decisions" },
   { value: "approvals", label: "Approvals" },
   { value: "resolved", label: "Resolved" },
 ];
@@ -36,18 +36,20 @@ export function pick(items: readonly InboxItem[], filter: Filter) {
 }
 
 export function NeedsYouView({
-  projectId,
   items,
   loading,
-  canWrite,
+  isError = false,
 }: {
   projectId: string;
   items: readonly InboxItem[];
   loading: boolean;
   canWrite: boolean;
+  isError?: boolean;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
-  const [approving, setApproving] = useState<InboxItem | null>(null);
+  useEffect(() => {
+    if (isError) toast.error("Could not load all pending decisions. Please try again.", { id: "project-inbox-error" });
+  }, [isError]);
   const shown = pick(items, filter);
   return (
     <div className="flex max-w-4xl flex-col gap-6">
@@ -70,7 +72,7 @@ export function NeedsYouView({
           <Skeleton className="h-14" />
           <Skeleton className="h-14" />
         </div>
-      ) : shown.length === 0 ? (
+      ) : shown.length === 0 && !isError ? (
         <Empty className="border-y">
           <EmptyHeader>
             <EmptyTitle>{filter === "resolved" ? "Nothing resolved yet" : "You are all caught up"}</EmptyTitle>
@@ -101,15 +103,9 @@ export function NeedsYouView({
                   <Badge variant="secondary" className={dswTone.attention}>
                     {item.kind === "decision" ? "Decision" : "Approval"}
                   </Badge>
-                  {item.kind === "decision" ? (
-                    <Button asChild size="sm">
-                      <Link href={item.href}>Open</Link>
-                    </Button>
-                  ) : (
-                    <Button size="sm" onClick={() => setApproving(item)}>
-                      Review
-                    </Button>
-                  )}
+                  <Button asChild size="sm">
+                    <Link href={item.href}>{item.kind === "decision" ? "Open" : "Review"}</Link>
+                  </Button>
                 </>
               ) : (
                 <Badge variant="outline" className={item.state === "approved" ? dswTone.complete : dswTone.rejected}>
@@ -120,23 +116,14 @@ export function NeedsYouView({
           ))}
         </ul>
       )}
-      {approving && (
-        <HandoffApprovalDialog
-          projectId={projectId}
-          runId={approving.runId}
-          title={approving.title}
-          detail={`${approving.workspaceName} · ${approving.detail}`}
-          canWrite={canWrite}
-          open
-          onOpenChange={(open) => !open && setApproving(null)}
-        />
-      )}
     </div>
   );
 }
 
 export function NeedsYouPage({ project }: { project: ProjectItem }) {
   const canWrite = useCanWrite(project);
-  const { items, isPending } = useProjectInbox(project.id);
-  return <NeedsYouView projectId={project.id} items={items} loading={isPending} canWrite={canWrite} />;
+  const { items, isPending, isError } = useProjectInbox(project.id);
+  return (
+    <NeedsYouView projectId={project.id} items={items} loading={isPending} canWrite={canWrite} isError={isError} />
+  );
 }
