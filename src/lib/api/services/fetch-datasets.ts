@@ -298,6 +298,72 @@ export interface DatasetVersionUsage {
 export type DatasetVersionUsageResponse = ApiResult<DatasetVersionUsage[]>;
 export type DatasetVersionDetailResponse = ApiResult<DatasetVersionItem>;
 
+export type ProfileCheckStatus = "queued" | "running" | "done" | "failed";
+
+export interface ProfileBin {
+  from: number | string;
+  to: number | string;
+  count: number;
+}
+
+/** One column of the upload profile. A personal column the project masks keeps counts only. */
+export interface ProfileColumn {
+  name: string;
+  type: string;
+  valid: number;
+  mismatched: number;
+  missing: number;
+  coded: number;
+  codes?: string[];
+  unique: number;
+  top?: { value: string; count: number }[];
+  other?: number;
+  numeric?: {
+    min: number;
+    max: number;
+    mean: number;
+    std: number;
+    q25: number;
+    q50: number;
+    q75: number;
+    zeros: number;
+  };
+  datetime?: { min: string; max: string };
+  histogram?: ProfileBin[];
+  personal: boolean;
+  masked?: boolean;
+}
+
+export interface ProfileFinding {
+  check: string;
+  kind: string;
+  columns?: string[];
+  counts?: Record<string, unknown>;
+  statistics?: Record<string, unknown>;
+  status?: string;
+  reason?: string | null;
+}
+
+export interface ProfileTable {
+  version_id: string;
+  sheet: string | null;
+  rows: number;
+  column_count: number;
+  table_sha256: string;
+  status: "queued" | "profiling" | "ready" | "partial";
+  progress: { done: number; failed: number; total: number };
+  checks: { check: string; status: ProfileCheckStatus; error_kind: string | null; computed_at: string | null }[];
+  stats: { rows: number; columns: ProfileColumn[]; exact_duplicate_rows: number } | null;
+  personal_columns: string[];
+  findings: ProfileFinding[] | null;
+}
+
+export interface DatasetProfile {
+  status: "unavailable" | "profiling" | "ready" | "partial";
+  masking: boolean;
+  tables: ProfileTable[];
+}
+
 const PACKAGE_LONG_REQUEST_TIMEOUT_MS = 240_000;
 
 const datasetsPath = (projectId: string) => `${projectPath(projectId)}/datasets`;
@@ -499,6 +565,23 @@ export const fetchDatasets = {
       `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}/preview`,
       { limit: 100, ...(reveal ? { reveal: true } : {}) },
       { signal },
+    );
+    return response.data;
+  },
+  /** The upload profile of a version's tables; checks run in the background after upload. */
+  profile: async (projectId: string, datasetId: string, versionId: string, signal?: AbortSignal) => {
+    const response = await apiService.get<ApiResult<DatasetProfile>>(
+      `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}/profile`,
+      undefined,
+      { signal },
+    );
+    return response.data;
+  },
+  /** Runs the failed profile checks of a version again. */
+  retryProfile: async (projectId: string, datasetId: string, versionId: string) => {
+    const response = await apiService.post<ApiResult<{ queued: number }>>(
+      `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}/profile/retry`,
+      {},
     );
     return response.data;
   },

@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { cn } from "cn";
 import { Eye, EyeOff, Package, Sheet } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -19,6 +18,7 @@ import { CsvFileInput } from "./csv-file-input";
 import { DatasetCsvPreview } from "./dataset-csv-preview";
 import { formatSize, timeAgo } from "./dataset-format";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
+import { issuesToReview, useDatasetProfile } from "./dataset-profile";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { ListState, perform, validateDatasetFile } from "./workspace-ui";
 
@@ -135,78 +135,65 @@ export function DatasetPreview({
   const versionId = version?.id;
   // biome-ignore lint/correctness/useExhaustiveDependencies: switching to another version hides personal data again.
   useEffect(() => setRevealed(false), [versionId]);
+  // the same query (and cache) as the preview's: the summary reads the upload profile
+  const profile = useDatasetProfile(projectId, dataset.id, versionId ?? "", Boolean(versionId));
   if (!version)
     return <ListState pending={false} failed={false} empty title="Dataset versions" retry={() => undefined} />;
   // Package versions use DatasetPackageView and per-resource preview, never the ordinary CSV preview.
   if (isPackageVersion(version)) return null;
   const older = version.id !== dataset.latest_version?.id;
+  const table = profile.data?.tables[0];
+  const summary: { label: string; value: string }[] = [
+    { label: "Rows", value: version.row_count.toLocaleString("en-US") },
+    { label: "Columns", value: version.column_names.length.toLocaleString("en-US") },
+    {
+      label: "Exact duplicate rows",
+      value: table?.stats ? table.stats.exact_duplicate_rows.toLocaleString("en-US") : "–",
+    },
+    { label: "Personal data columns", value: table ? String(table.personal_columns.length) : "–" },
+    { label: "Issues to review", value: table?.findings ? String(issuesToReview(table.findings)) : "–" },
+  ];
   return (
     <section aria-label={`Preview of version ${version.version_number}`} className="flex min-w-0 flex-col gap-2">
-      <div
-        className={cn(
-          "flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-3 py-1.5 text-sm",
-          older ? "bg-amber-500/10 text-amber-900 dark:text-amber-200" : "px-0",
-        )}
-      >
-        <span className="font-medium">
-          {older ? `Viewing v${version.version_number}` : "Preview"}
-          <span className="font-normal text-muted-foreground">
-            {older
-              ? ` · from ${timeAgo(version.created_at)} · ${version.row_count.toLocaleString("en-US")} rows`
-              : ` · first 100 rows and 50 columns of v${version.version_number}`}
+      {older && (
+        <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-amber-500/10 px-3 py-1.5 text-amber-900 text-sm dark:text-amber-200">
+          <span className="font-medium">
+            Viewing v{version.version_number}
+            <span className="font-normal text-muted-foreground">
+              {` · from ${timeAgo(version.created_at)} · ${version.row_count.toLocaleString("en-US")} rows`}
+            </span>
           </span>
-        </span>
-        <div className="ml-auto flex items-center gap-2">
-          {maskingAvailable && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7"
-              aria-pressed={revealed}
-              title={
-                revealed
-                  ? "Showing the original values. This view is recorded."
-                  : "Personal data is hidden here; downloads hold the original."
-              }
-              onClick={() => setRevealed((value) => !value)}
-            >
-              {revealed ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
-              {revealed ? "Hide personal data" : "Show personal data"}
-            </Button>
-          )}
-          {older && (
-            <Button variant="outline" size="sm" className="h-7" onClick={onShowLatest}>
-              Back to latest (v{dataset.latest_version?.version_number})
-            </Button>
-          )}
+          <Button variant="outline" size="sm" className="ml-auto h-7" onClick={onShowLatest}>
+            Back to latest (v{dataset.latest_version?.version_number})
+          </Button>
         </div>
-      </div>
-      <Card size="sm">
-        <CardHeader>
-          <CardTitle className="min-w-0 break-words">
-            {version.original_filename}{" "}
-            <span className="font-normal text-muted-foreground">({formatSize(version.size_bytes)})</span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]">
-          <div className="min-w-0 lg:order-2">
-            <p className="font-medium text-sm">Data explorer</p>
-            <p className="mt-2 text-muted-foreground text-xs">
-              Version {version.version_number} · {formatSize(version.size_bytes)}
-            </p>
-            <div className="mt-3 flex min-w-0 items-center gap-2 rounded-md bg-muted px-2.5 py-2 text-sm">
-              <Sheet className="size-4 shrink-0" aria-hidden="true" />
-              <span className="truncate" title={version.original_filename}>
-                {version.original_filename}
-              </span>
-            </div>
-            <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 border-t pt-3 text-muted-foreground text-xs lg:flex-col lg:gap-2">
-              <p className="w-full font-medium text-foreground text-sm">Summary</p>
-              <span>1 file</span>
-              <span>{version.column_names.length} columns</span>
-            </div>
-          </div>
-          <div className="min-w-0 lg:order-1">
+      )}
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_16rem]">
+        <Card size="sm" className="min-w-0">
+          <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="min-w-0 break-words">
+              {version.original_filename}{" "}
+              <span className="font-normal text-muted-foreground">({formatSize(version.size_bytes)})</span>
+            </CardTitle>
+            {maskingAvailable && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7"
+                aria-pressed={revealed}
+                title={
+                  revealed
+                    ? "Showing the original values. This view is recorded."
+                    : "Personal data is hidden here; downloads hold the original."
+                }
+                onClick={() => setRevealed((value) => !value)}
+              >
+                {revealed ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
+                {revealed ? "Hide personal data" : "Show personal data"}
+              </Button>
+            )}
+          </CardHeader>
+          <CardContent className="min-w-0">
             <DatasetCsvPreview
               key={version.id}
               projectId={projectId}
@@ -217,9 +204,39 @@ export function DatasetPreview({
               revealed={revealed}
               onMaskingAvailable={setMaskingAvailable}
             />
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+        {/* the explorer stays in view while the table scrolls, below the app header (h-12) */}
+        <aside aria-label="Data explorer" className="order-first min-w-0 lg:sticky lg:top-16 lg:order-none">
+          <Card size="sm">
+            <CardContent className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <p className="font-medium text-sm">Data explorer</p>
+                <p className="text-muted-foreground text-xs">
+                  Version {version.version_number} · {formatSize(version.size_bytes)} · preview of the first 100 rows
+                </p>
+              </div>
+              <div className="flex min-w-0 items-center gap-2 rounded-md bg-muted px-2.5 py-2 text-sm">
+                <Sheet className="size-4 shrink-0" aria-hidden="true" />
+                <span className="truncate" title={version.original_filename}>
+                  {version.original_filename}
+                </span>
+              </div>
+              <div className="border-t pt-3">
+                <p className="font-medium text-sm">Summary</p>
+                <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs lg:grid-cols-1">
+                  {summary.map((item) => (
+                    <div key={item.label} className="flex items-baseline justify-between gap-3">
+                      <dt className="text-muted-foreground">{item.label}</dt>
+                      <dd className="font-medium tabular-nums">{item.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            </CardContent>
+          </Card>
+        </aside>
+      </div>
     </section>
   );
 }
