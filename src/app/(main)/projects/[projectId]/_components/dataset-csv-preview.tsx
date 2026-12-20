@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
 import { Eye, EyeOff } from "lucide-react";
@@ -152,6 +152,22 @@ export function DatasetCsvPreview({
     () => new Map((profileTable?.stats?.columns ?? []).map((column) => [column.name, column])),
     [profileTable],
   );
+  // Seeing what a column holds before any seal is recorded once per version, so a Data Workspace
+  // that later seals on that column says it was seen first (the backend keeps the first view).
+  const viewsSent = useRef(false);
+  const showsValues = tab === "detail" || tab === "column";
+  useEffect(() => {
+    if (viewsSent.current || !showsValues || !profileTable?.stats) return;
+    const columns = profileTable.stats.columns
+      .filter((column) => !column.masked && (column.histogram?.length || column.top?.length))
+      .map((column) => column.name);
+    if (columns.length === 0) return;
+    viewsSent.current = true;
+    fetchDatasets.recordProfileViews(projectId, datasetId, version.id, columns).catch(() => {
+      // a view that is not recorded is tried again on the next visit
+      viewsSent.current = false;
+    });
+  }, [datasetId, profileTable, projectId, showsValues, version.id]);
   // The rows are the heaviest part (100 rows by up to 50 columns): built once per preview and profile,
   // not on every tab change or click, so switching views stays instant.
   const body = useMemo(() => {

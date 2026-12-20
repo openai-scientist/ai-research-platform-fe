@@ -796,3 +796,25 @@ describe("header phase summary, follow / selection logic, and unified status/com
     ).toEqual({ text: "The data agent is waiting for your answer above.", tone: "muted" });
   });
 });
+
+describe("data.pre_seal_view", () => {
+  it("shows the outcome seen in the upload profile as a warning note at intake", () => {
+    const state = reduceStudyRecord(
+      INITIAL_TIMELINE_STATE,
+      makeRecord(
+        1,
+        "data.pre_seal_view",
+        {
+          summary: "The distribution of churn was shown to 2 people in the dataset's upload profile.",
+          column: "churn",
+          people: 2,
+          first_viewed_at: "2026-12-19T08:00:00+00:00",
+        },
+        { actor: { kind: "platform", user_id: "u-1", label: "upload profile" } },
+      ),
+    );
+    const note = state.items.at(-1);
+    expect(note).toMatchObject({ kind: "decision_note", tone: "warning", title: "Outcome seen before the seal" });
+    expect(note && "detail" in note ? note.detail : "").toContain("churn was shown to 2 people");
+  });
+});

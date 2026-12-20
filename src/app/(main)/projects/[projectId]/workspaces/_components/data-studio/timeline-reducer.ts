@@ -2086,6 +2086,35 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
       return next;
     }
 
+    // The outcome's distribution was already shown in the dataset's upload profile, before this seal.
+    case "data.pre_seal_view": {
+      const column = asString(p.column);
+      const people = typeof p.people === "number" ? p.people : null;
+      const first = asString(p.first_viewed_at);
+      const when = first ? new Date(first) : null;
+      const whenText =
+        when && !Number.isNaN(when.getTime())
+          ? ` first on ${when.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+          : "";
+      let who = "someone";
+      if (people !== null) who = people === 1 ? "1 person" : `${people} people`;
+      pushItem({
+        id: record.id,
+        seq: record.seq,
+        createdAt: record.created_at,
+        actor: "steward",
+        phase: "intake",
+        kind: "decision_note",
+        tone: "warning",
+        title: "Outcome seen before the seal",
+        detail: column
+          ? `The distribution of ${column} was shown to ${who} in the upload profile${whenText}, over every row. Expectations about it stated since are not blind to it.`
+          : (asString(p.summary) ?? null),
+        artifactPhase: "intake",
+      });
+      return next;
+    }
+
     case "rule.seal_blocked": {
       pushItem({
         id: record.id,

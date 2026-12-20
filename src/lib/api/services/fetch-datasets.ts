@@ -577,6 +577,14 @@ export const fetchDatasets = {
     );
     return response.data;
   },
+  /** Records the columns whose distribution the reader saw, so a later seal on one says so. */
+  recordProfileViews: async (projectId: string, datasetId: string, versionId: string, columns: string[]) => {
+    const response = await apiService.post<ApiResult<{ recorded: number }>>(
+      `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}/profile/views`,
+      { columns },
+    );
+    return response.data;
+  },
   /** Runs the failed profile checks of a version again. */
   retryProfile: async (projectId: string, datasetId: string, versionId: string) => {
     const response = await apiService.post<ApiResult<{ queued: number }>>(
