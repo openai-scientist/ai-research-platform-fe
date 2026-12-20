@@ -35,6 +35,7 @@ import { ApiError } from "@/types/api";
 
 import { exploreUrl } from "../../../explore/_components/explore-url";
 import { StudioLayout } from "../studio-layout";
+import { questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
 import { workspaceUrl } from "../workspace-links";
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./add-data-dialog";
 import { affectTheme } from "./affect-theme";
@@ -307,6 +308,7 @@ export function DataStudio({
     open: false,
     tab: "library",
   });
+  const [openChatRequest, setOpenChatRequest] = useState(0);
 
   // Checks job state
   const [checkingSelection, setCheckingSelection] = useState<LoadWorkspaceSelection | null>(null);
@@ -461,6 +463,23 @@ export function DataStudio({
 
   // Automatically finalize the Data run once all 9 steps reach done (covers both UI publish and agent-driven publish).
   const autoCompletedDswRunRef = useRef<Set<string>>(new Set());
+  const prevDswStatusRef = useRef<{ id: string | null; status: RunDetail["status"] }>({
+    id: dswActiveRunId,
+    status: serverRunStatus,
+  });
+  const dswRunToastDescription = [runLabel, runTitle || workspace.name].filter(Boolean).join(" · ");
+
+  useEffect(() => {
+    const prev = prevDswStatusRef.current;
+    prevDswStatusRef.current = { id: dswActiveRunId, status: serverRunStatus };
+    if (dswActiveRunId && prev.id === dswActiveRunId && prev.status === "running" && serverRunStatus === "completed") {
+      toast.success("Data run completed", {
+        id: `dsw-run-completed-${dswActiveRunId}`,
+        description: dswRunToastDescription || undefined,
+      });
+    }
+  }, [dswActiveRunId, dswRunToastDescription, serverRunStatus]);
+
   const dswCompletedReady =
     canWrite &&
     Boolean(dswActiveRunId) &&
@@ -481,6 +500,10 @@ export function DataStudio({
       try {
         await stageRuns.finish(projectId, workspace.id, dswActiveRunId, "completed");
         if (!cancelled) {
+          toast.success("Data run completed", {
+            id: `dsw-run-completed-${dswActiveRunId}`,
+            description: dswRunToastDescription || undefined,
+          });
           await queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] });
         }
       } catch {
@@ -490,7 +513,7 @@ export function DataStudio({
     return () => {
       cancelled = true;
     };
-  }, [dswActiveRunId, dswCompletedReady, projectId, queryClient, workspace.id]);
+  }, [dswActiveRunId, dswCompletedReady, dswRunToastDescription, projectId, queryClient, workspace.id]);
 
   const [storyPhase, setStoryPhase] = useState<WorkflowPhaseKey | null>(null);
   const [debateBusy, setDebateBusy] = useState(false);
@@ -971,12 +994,17 @@ export function DataStudio({
         hasPendingApproval: hasPendingApproval || (!turnRunning && pending > 0),
         allPhasesDone,
       });
+  const runFailed = serverRunStatus === "failed";
+  const runStopped = serverRunStatus === "stopped" || serverRunStatus === "abandoned";
+  const runTerminalStatus = runFailed ? "failed" : runStopped ? "stopped" : null;
+  const runBarStatus = runFailed ? "failed" : runStopped ? "stopped" : runStatus[status.kind];
   const exploreHref = checked && !broken && loadedVersionId ? exploreUrl(projectId, loadedVersionId) : null;
 
   const meta = PHASE_META_BY_KEY[liveWorkingPhase ?? authoritativePhase ?? activePhaseKey];
   const latestActiveLiveStep =
     agent.timeline.liveSteps.findLast((step) => step.status === "running") ?? agent.timeline.liveSteps.at(-1) ?? null;
-  const phaseLabel = `${meta.key === "verify" ? "Validate" : meta.title} · ${meta.number} / 9`;
+  const metaTitle = meta.key === "verify" ? "Validate" : meta.title;
+  const phaseLabel = `${metaTitle} · ${meta.number} / 9`;
   const version = datasetInfo.data?.datasetName
     ? datasetInfo.data.datasetName + " · v" + (datasetInfo.data.versionNumber ?? "—")
     : undefined;
@@ -1209,12 +1237,85 @@ export function DataStudio({
     );
   }
 
+  const handleAskFocus = (focus: WorkspaceAskFocus, customText?: string) => {
+    const displayText = customText?.trim() || questionForWorkspaceFocus(focus);
+    const attachedContext = focus.detail
+      ? `${focus.kind}: ${focus.label} — ${focus.detail}`
+      : `${focus.kind}: ${focus.label}`;
+    setOpenChatRequest((n) => n + 1);
+    if (canWrite) {
+      const now = monotonicIso([...agent.timeline.items, ...agent.timeline.tutor.items, ...local, ...localTutor]);
+      const baseSeq = agent.timeline.lastSeq;
+      const waiting: string[] = [];
+      if (openAsk) waiting.push(openAsk.question);
+      for (const approval of openApprovals) waiting.push(approval.title);
+      setLocalTutor((prev) => [
+        ...prev,
+        {
+          id: `optimistic-tutor-${crypto.randomUUID()}`,
+          kind: "user_message",
+          actor: "you",
+          text: displayText,
+          phase: activePhaseKey,
+          tag: "to the agent",
+          createdAt: now,
+          seq: baseSeq + 0.1 + prev.length * 0.01,
+          afterSeq: baseSeq,
+        },
+      ]);
+      void agent.askTutor(displayText, {
+        stage: activePhaseKey,
+        stage_label: PHASE_META_BY_KEY[activePhaseKey].title,
+        tab: attachedContext,
+        waiting,
+        editable: canWrite,
+      });
+      return;
+    }
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    const seq = agent.timeline.lastSeq + 0.1;
+    const facts = agent.timeline.items.flatMap((i) => {
+      if (i.kind === "agent_message") return [i.text];
+      if (i.kind === "tool_card") return [i.subtitle];
+      return [];
+    });
+    setLocalTutor((prev) => [
+      ...prev,
+      {
+        id,
+        kind: "user_message",
+        actor: "you",
+        text: displayText,
+        phase: activePhaseKey,
+        tag: "to the agent",
+        createdAt: now,
+        seq,
+      },
+      {
+        id: `${id}-answer`,
+        kind: "agent_message",
+        turnId: id,
+        actor: "agent",
+        phase: activePhaseKey,
+        text:
+          "Local summary · " +
+          readOnlyAnswer(`${displayText}\nView: ${attachedContext}`, phaseLabel, status.label, [
+            ...facts,
+            ...sheetController.constraints.map((c) => c.rule),
+          ]),
+        createdAt: now,
+        seq,
+      },
+    ]);
+  };
+
   return (
-    <>
+    <WorkspaceAskContext.Provider value={handleAskFocus}>
       <StudioLayout
         label={runTitle}
         style={affectTheme}
-        pending={pending > 0}
+        pending={!runTerminalStatus && pending > 0}
         sidebar={renderSidebar(activePhaseKey, phaseStates, (key) => {
           handleSelectPhase(key);
           document.getElementById("thread-" + key)?.scrollIntoView({ block: "start" });
@@ -1224,7 +1325,7 @@ export function DataStudio({
             variant="dsw"
             runLabel={runLabel}
             title={runTitle}
-            status={runStatus[status.kind]}
+            status={runBarStatus}
             historyHref={historyHref}
             galleryHref={galleryHref}
             backLabel="Dataset workspace"
@@ -1239,6 +1340,7 @@ export function DataStudio({
             criticRunning={criticRunning}
             doneCount={donePhaseCount}
             stepCount={phaseStates.length}
+            runTerminalStatus={runTerminalStatus}
             onCurrentStep={() => handleSelectPhase(meta.key)}
             userTextOverrides={agent.userTextOverrides}
             projectId={projectId}
@@ -1263,6 +1365,7 @@ export function DataStudio({
             actionHost={actionHost}
             activeDecision={railDecision}
             focusDecision={searchParams.get("decision") === "1"}
+            openChatRequest={openChatRequest}
             onHoverPreview={sheetController.setHoverPreview}
             onStartAgent={() => void agent.startAgent()}
             onSelectPhaseCard={(phaseKey, sourceId) => handleSelectPhase(phaseKey, sourceId)}
@@ -1395,10 +1498,10 @@ export function DataStudio({
                     dswPauseExplanation && !independentReview && !railDecision ? (
                       <PausedRunBanner
                         explanation={dswPauseExplanation}
-                        workingPhaseLabel={`${meta.step} · ${meta.label}`}
+                        workingPhaseLabel={`${String(meta.number).padStart(2, "0")} · ${metaTitle}`}
                         actionLabel={
                           canWrite && !composerReason
-                            ? `${agent.timeline.turnStatus === "failed" ? "Retry" : "Continue"} ${meta.label}`
+                            ? `${agent.timeline.turnStatus === "failed" ? "Retry" : "Continue"} ${metaTitle}`
                             : undefined
                         }
                         disabled={Boolean(agent.busyAction)}
@@ -1407,7 +1510,7 @@ export function DataStudio({
                             ? () => {
                                 handleFollowAgent(meta.key);
                                 void agent.sendText(
-                                  `Continue working on ${meta.label} (${meta.key}) and proceed to the next decision or step.`,
+                                  `Continue working on ${metaTitle} (${meta.key}) and proceed to the next decision or step.`,
                                 );
                               }
                             : undefined
@@ -1439,6 +1542,6 @@ export function DataStudio({
           void runChecksForSelection(selection);
         }}
       />
-    </>
+    </WorkspaceAskContext.Provider>
   );
 }

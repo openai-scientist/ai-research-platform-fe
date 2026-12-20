@@ -7,6 +7,7 @@ import { Check, CheckCircle2, Lightbulb, Plus, XCircle } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { HypothesisItem, QuestionProgressResponse, ResearchQuestionItem } from "@/lib/api/services/hsw";
 
 import {
@@ -16,8 +17,9 @@ import {
 } from "../data-studio/sheet/live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../data-studio/sheet/result-story";
 import { stripInternalIdsFromCopy } from "../data-studio/timeline-reducer";
+import { WorkspaceAskButton } from "../workspace-ask";
 import { WriteHypothesisDialog } from "./hsw-dialogs";
-import { type HswLiveFeedData, LiveResultTicker, LiveScanBeam, LiveWorkingCanvas } from "./hsw-live-effects";
+import { type HswLiveFeedData, LiveResultTicker, LiveScanBeam } from "./hsw-live-effects";
 
 const INTERNAL_ID_PATTERN = /^[a-z_]+-[a-f0-9]{8,}$/i;
 
@@ -444,6 +446,13 @@ function HypothesisCard({
               In the set
             </span>
           )}
+          <WorkspaceAskButton
+            focus={{
+              kind: "hypothesis",
+              label: `H${idx + 1}: ${stripInternalIdsFromCopy(h.claim).slice(0, 110)}`,
+              detail: h.rival ? "Rival explanation" : `${h.form} hypothesis`,
+            }}
+          />
           {onDetail && (
             <Button type="button" size="xs" variant="outline" onClick={onDetail} aria-haspopup="dialog">
               Detail
@@ -791,6 +800,118 @@ const HYP_BEAT_LABELS = [
   "Defining test plan & thresholds",
 ] as const;
 
+function GhostHypothesisCard({ index, reducedMotion }: { index: number; reducedMotion: boolean }) {
+  return (
+    <motion.div
+      initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.24, ease: "easeOut" }}
+      className="flex flex-col gap-3 rounded-xl border border-sky-500/30 bg-card p-4 shadow-2xs"
+    >
+      <header className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="rounded-md bg-foreground px-1.5 py-0.5 font-mono text-[11px] font-semibold text-background">
+            H{index + 1}
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-medium text-[10.5px] text-sky-800 dark:text-sky-300">
+            <span className={cn("size-1.5 rounded-full bg-sky-500", !reducedMotion && "animate-pulse")} aria-hidden />
+            Drafting…
+          </span>
+        </div>
+        <Skeleton className="h-5 w-14 rounded-md" />
+      </header>
+
+      <ol className="flex flex-col gap-3 text-[12.5px]">
+        {/* 1. Claim */}
+        <li className="flex items-start gap-2.5 p-1.5 -mx-1.5">
+          <span className="mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full bg-foreground/10 font-mono text-[10px] font-semibold text-foreground">
+            1
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <span className="font-mono text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+              Claim
+            </span>
+            <Skeleton className="h-4 w-11/12 rounded" />
+            <Skeleton className="h-4 w-3/4 rounded opacity-80" />
+          </div>
+        </li>
+
+        {/* 2. Anchored question */}
+        <li className="flex items-start gap-2.5 p-1.5 -mx-1.5">
+          <span className="mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full bg-amber-500/15 font-mono text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+            2
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <span className="font-mono text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+              Anchored question
+            </span>
+            <div className="rounded-r-md border-amber-500/50 border-l-2 bg-amber-500/[0.06] px-2.5 py-2 dark:border-amber-400/50">
+              <Skeleton className="h-3.5 w-5/6 rounded" />
+            </div>
+          </div>
+        </li>
+
+        {/* 3. Why it should hold */}
+        <li className="flex items-start gap-2.5 p-1.5 -mx-1.5">
+          <span className="mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full bg-muted font-mono text-[10px] font-medium text-muted-foreground">
+            3
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <span className="font-mono text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+              Why it should hold
+            </span>
+            <Skeleton className="h-3.5 w-full rounded" />
+            <Skeleton className="h-3.5 w-4/5 rounded opacity-75" />
+          </div>
+        </li>
+
+        {/* 4. Wrong if */}
+        <li className="flex items-start gap-2.5 p-1.5 -mx-1.5">
+          <span className="mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full bg-rose-500/14 font-mono text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+            4
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <span className="font-mono text-[10px] font-semibold text-rose-700 uppercase tracking-wider dark:text-rose-300">
+              Wrong if
+            </span>
+            <div className="rounded-r-md border-rose-500/45 border-l-2 bg-rose-500/[0.04] px-2.5 py-2 dark:border-rose-400/45">
+              <Skeleton className="h-3.5 w-11/12 rounded" />
+            </div>
+          </div>
+        </li>
+
+        {/* 5. Test plan */}
+        <li className="flex items-start gap-2.5 border-border/60 border-t p-1.5 pt-3 -mx-1.5">
+          <span className="mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full bg-teal-500/15 font-mono text-[10px] font-semibold text-teal-800 dark:text-teal-300">
+            5
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <span className="font-mono text-[10px] font-semibold text-teal-800 uppercase tracking-wider dark:text-teal-300">
+              Test plan
+            </span>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5 rounded-lg border border-teal-600/20 bg-teal-500/[0.04] p-2.5">
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-teal-800/75 uppercase tracking-wider dark:text-teal-300/75">
+                  <CheckCircle2 className="size-3" aria-hidden />
+                  Supports
+                </span>
+                <Skeleton className="h-3 w-5/6 rounded" />
+              </div>
+              <div className="flex flex-col gap-1.5 rounded-lg border border-rose-600/20 bg-rose-500/[0.04] p-2.5">
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-rose-800/75 uppercase tracking-wider dark:text-rose-300/75">
+                  <XCircle className="size-3" aria-hidden />
+                  Refutes
+                </span>
+                <Skeleton className="h-3 w-4/5 rounded" />
+              </div>
+            </div>
+          </div>
+        </li>
+      </ol>
+    </motion.div>
+  );
+}
+
 export function HswHypothesesTab({
   projectId,
   workspaceId,
@@ -906,56 +1027,20 @@ export function HswHypothesesTab({
         </div>
       </div>
 
-      {hypotheses.length === 0 ? (
-        choreography?.working ? (
-          <LiveWorkingCanvas
-            title="Formulating formal hypotheses"
-            scene="hypothesis_anatomy"
-            choreography={choreography}
-            liveFeed={liveFeed}
-            reducedMotion={reducedMotion}
-            slots={[
-              {
-                id: "claim",
-                label: "Testable claims",
-                hint: "Drafting directional or comparative claims from primary question",
-                stages: ["claim"],
-                value: questions.find((q) => Boolean(q.chosen || q.chosen_by)) ? "Anchored to primary question" : null,
-              },
-              {
-                id: "variables",
-                label: "Column bindings",
-                hint: "Mapping predictors, outcome & controls from Data Card",
-                stages: ["variables"],
-              },
-              {
-                id: "falsify",
-                label: "Falsification & effect bar",
-                hint: "Setting explicit refutation rules & minimum effect (SESOI)",
-                stages: ["falsify"],
-              },
-              {
-                id: "rivals",
-                label: "Rival explanations",
-                hint: "Adding competing / null explanations to rule out",
-                stages: ["rivals"],
-              },
-            ]}
-          />
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-y border-border/60 py-5 text-sm text-muted-foreground">
-            <span>
-              {questions.length === 0
-                ? "Record and select a primary research question in Context & Questions before writing hypotheses."
-                : "No hypotheses yet. A testable claim needs a linked question, a rationale and a clear refutation rule."}
-            </span>
-          </div>
-        )
+      {choreography?.working && (
+        <LiveResultTicker choreography={choreography} liveFeed={liveFeed} reducedMotion={reducedMotion} />
+      )}
+
+      {hypotheses.length === 0 && !choreography?.working ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-y border-border/60 py-5 text-sm text-muted-foreground">
+          <span>
+            {questions.length === 0
+              ? "Record and select a primary research question in Context & Questions before writing hypotheses."
+              : "No hypotheses yet. A testable claim needs a linked question, a rationale and a clear refutation rule."}
+          </span>
+        </div>
       ) : (
         <>
-          {choreography?.working && (
-            <LiveResultTicker choreography={choreography} liveFeed={liveFeed} reducedMotion={reducedMotion} />
-          )}
           <StoryNarratorBar story={guidedWithStream} className="rounded-xl border border-sky-500/25">
             {activeHyp && (
               <>
@@ -1002,6 +1087,13 @@ export function HswHypothesesTab({
                 />
               );
             })}
+            {choreography?.working && hypotheses.length < 4 && (
+              <GhostHypothesisCard
+                key={`ghost-h-${hypotheses.length}`}
+                index={hypotheses.length}
+                reducedMotion={reducedMotion}
+              />
+            )}
           </div>
         </>
       )}

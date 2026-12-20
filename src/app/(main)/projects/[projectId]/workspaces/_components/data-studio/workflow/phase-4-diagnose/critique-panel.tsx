@@ -40,8 +40,8 @@ import {
 } from "@/lib/api/services/dsw";
 
 import { AgentAvatar } from "../../../../../_components/run-studio/run-bits";
+import { WorkspaceAskButton } from "../../../workspace-ask";
 import type { StudioInlineError } from "../../data-studio-errors";
-import { DswCritiqueBlueprint } from "../../sheet/dsw-live-blueprints";
 import { StudioErrorAlert } from "../../studio-error-alert";
 import { dswTone } from "../../studio-tone";
 import { describeDiagnoseError, formatDisagreementKind, summarizeCritique } from "./diagnose-model";
@@ -367,14 +367,24 @@ function DisagreementCard({
               )}
             </div>
 
-            {streamPhase === "done" &&
-              (needsRepair ? (
-                <Badge variant="outline" className={`shrink-0 ${dswTone.attention}`}>
-                  Needs repair
-                </Badge>
-              ) : (
-                <DisagreementStatusPill disagreement={disagreement} />
-              ))}
+            {streamPhase === "done" && (
+              <div className="flex shrink-0 items-center gap-1.5">
+                {needsRepair ? (
+                  <Badge variant="outline" className={`shrink-0 ${dswTone.attention}`}>
+                    Needs repair
+                  </Badge>
+                ) : (
+                  <DisagreementStatusPill disagreement={disagreement} />
+                )}
+                <WorkspaceAskButton
+                  focus={{
+                    kind: "objection",
+                    label: `${formatDisagreementKind(disagreement.kind)} #${String(index + 1).padStart(2, "0")}`,
+                    detail: disagreement.text.slice(0, 140),
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           <p className="max-w-3xl text-[13px] text-foreground/95 leading-relaxed [overflow-wrap:anywhere]">
@@ -534,6 +544,64 @@ function DisagreementCard({
   );
 }
 
+function GhostDisagreementThread({ nextIndex, padded }: { nextIndex: number; padded: boolean }) {
+  const num = `#${String(nextIndex + 1).padStart(2, "0")}`;
+  return (
+    <motion.div
+      key={`ghost-disagreement-${nextIndex}`}
+      aria-hidden="true"
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+      className={cn("flex flex-col gap-3 bg-sky-500/[0.025] py-3.5 text-xs", padded && "px-4")}
+    >
+      {/* Turn 1: Independent Critic */}
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3">
+        <div className="flex flex-col items-center">
+          <AgentAvatar agent="skeptic" size="md" />
+          <span className="mt-1.5 w-px flex-1 bg-border/80" />
+        </div>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-foreground text-xs">Critic</span>
+              <span className="text-muted-foreground">·</span>
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">Point {num}</span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-medium text-[10.5px] text-sky-700 dark:text-sky-300">
+                <span className="size-1.5 animate-pulse rounded-full bg-sky-500" />
+                Auditing…
+              </span>
+            </div>
+            <Skeleton className="h-4 w-20 rounded-full" />
+          </div>
+          <div className="space-y-1.5 pt-0.5">
+            <Skeleton className="h-3 w-11/12 rounded" />
+            <Skeleton className="h-3 w-3/4 rounded" />
+          </div>
+        </div>
+      </div>
+
+      {/* Turn 2: Data agent reply */}
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 opacity-80">
+        <div className="flex flex-col items-center">
+          <AgentAvatar agent="methodologist" size="md" />
+        </div>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-foreground text-xs">Data agent</span>
+            <span className="text-muted-foreground">·</span>
+            <Skeleton className="h-3 w-24 rounded" />
+          </div>
+          <div className="space-y-1.5">
+            <Skeleton className="h-3 w-4/5 rounded" />
+            <Skeleton className="h-3 w-1/2 rounded" />
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
 export function CritiquePanel({
   critique,
   repairFindings = [],
@@ -545,6 +613,7 @@ export function CritiquePanel({
   workspaceId,
   datasetId,
   canWrite,
+  agentWorking = false,
   variant = "default",
   onErrorAction,
 }: {
@@ -558,6 +627,7 @@ export function CritiquePanel({
   workspaceId: string;
   datasetId?: string | null;
   canWrite: boolean;
+  agentWorking?: boolean;
   variant?: "default" | "card";
   onErrorAction: (action: { kind: string }) => void;
 }) {
@@ -804,17 +874,17 @@ export function CritiquePanel({
           </div>
         )}
 
-        {!isLoading && !isError && isRunning && (
+        {!isLoading && !isError && (isRunning || (summary.state === "none" && agentWorking)) && (
           <div
             className={cn(
               isCard ? "border-border/70 border-t" : "overflow-hidden rounded-xl border border-border/80 bg-card",
             )}
           >
-            <DswCritiqueBlueprint />
+            <GhostDisagreementThread nextIndex={0} padded={isCard} />
           </div>
         )}
 
-        {!isLoading && !isError && summary.state === "none" && (
+        {!isLoading && !isError && summary.state === "none" && !agentWorking && (
           <p
             className={cn(
               "text-muted-foreground text-xs leading-relaxed",
@@ -933,15 +1003,19 @@ export function CritiquePanel({
             {detail.state !== "not_independent" && (
               <div className="flex flex-col">
                 {disagreements.length === 0 ? (
-                  <div
-                    className={cn(
-                      "flex items-center gap-2 text-muted-foreground text-xs",
-                      isCard ? "px-4 py-6" : "border-emerald-500/60 border-l-2 py-1.5 pl-3",
-                    )}
-                  >
-                    <Handshake className="size-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden />
-                    <span>Critic and Data agent are in agreement — no reproduced disagreements recorded.</span>
-                  </div>
+                  agentWorking ? (
+                    <GhostDisagreementThread nextIndex={0} padded={isCard} />
+                  ) : (
+                    <div
+                      className={cn(
+                        "flex items-center gap-2 text-muted-foreground text-xs",
+                        isCard ? "px-4 py-6" : "border-emerald-500/60 border-l-2 py-1.5 pl-3",
+                      )}
+                    >
+                      <Handshake className="size-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden />
+                      <span>Critic and Data agent are in agreement — no reproduced disagreements recorded.</span>
+                    </div>
+                  )
                 ) : filteredEntries.length === 0 ? (
                   <p className={cn("text-center text-muted-foreground text-xs", isCard ? "px-4 py-6" : "py-4")}>
                     No disagreements match the current filter.
@@ -977,6 +1051,9 @@ export function CritiquePanel({
                         />
                       );
                     })}
+                    {agentWorking && !debateCursor && filter === "all" && (
+                      <GhostDisagreementThread nextIndex={disagreements.length} padded={isCard} />
+                    )}
                   </div>
                 )}
               </div>
@@ -1098,14 +1175,23 @@ export function CritiquePanel({
                                 >
                                   <div className="flex flex-col gap-2 p-3.5">
                                     <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                      <span
-                                        className={cn(
-                                          "inline-flex items-center rounded-full border px-2 py-px font-medium text-[10px]",
-                                          category.tone,
-                                        )}
-                                      >
-                                        {category.label}
-                                      </span>
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span
+                                          className={cn(
+                                            "inline-flex items-center rounded-full border px-2 py-px font-medium text-[10px]",
+                                            category.tone,
+                                          )}
+                                        >
+                                          {category.label}
+                                        </span>
+                                        <WorkspaceAskButton
+                                          focus={{
+                                            kind: "finding",
+                                            label: name,
+                                            detail: cols.length > 0 ? cols.join(", ") : category.label,
+                                          }}
+                                        />
+                                      </div>
                                       <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                                         #{String(idx + 1).padStart(2, "0")}
                                       </span>

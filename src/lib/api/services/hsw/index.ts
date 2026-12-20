@@ -137,9 +137,10 @@ export interface QuestionProgressResponse {
 }
 
 export interface QuestionCanvasResponse {
+  stage?: string;
   nodes?: Array<Record<string, unknown>>;
   edges?: Array<Record<string, unknown>>;
-  pieces?: Record<string, unknown>;
+  pieces?: Array<Record<string, unknown>> | Record<string, unknown>;
   intake?: {
     problem?: string;
     scope?: string;

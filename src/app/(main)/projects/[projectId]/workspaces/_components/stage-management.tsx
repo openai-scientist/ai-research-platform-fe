@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
@@ -61,12 +61,14 @@ function DataOwner({
   stageRunsList,
   tab,
   canWrite,
+  approveId,
 }: {
   projectId: string;
   summary: WorkspaceSummary;
   stageRunsList?: readonly StageRun[];
   tab: ManagementTab;
   canWrite: boolean;
+  approveId?: string | null;
 }) {
   const dataset = useWorkspaceDataset(projectId, summary);
   const [selected, setSelected] = useState<string | null>(null);
@@ -103,7 +105,7 @@ function DataOwner({
         {...shared}
         stageRunsList={stageRunsList}
         canWrite={canWrite}
-        approveId={null}
+        approveId={approveId ?? null}
         selectedId={selected}
         onSelect={setSelected}
       />
@@ -128,6 +130,7 @@ function DataManagement({
   tab,
   canWrite,
   runId,
+  approveId,
 }: {
   projectId: string;
   workspace: ProjectWorkspace;
@@ -135,6 +138,7 @@ function DataManagement({
   tab: ManagementTab;
   canWrite: boolean;
   runId: string | null;
+  approveId?: string | null;
 }) {
   const { summaries, isPending } = useDataWorkspaces(projectId, workspace.id, runId);
   const summary = summaries.find((item) => item.home.id === workspace.id);
@@ -150,6 +154,7 @@ function DataManagement({
       stageRunsList={stageRunsList}
       tab={tab}
       canWrite={canWrite}
+      approveId={approveId}
     />
   );
 }
@@ -161,6 +166,7 @@ function QuestionOwner({
   tab,
   canWrite,
   runId,
+  approveId,
 }: {
   projectId: string;
   workspace: ProjectWorkspace;
@@ -168,6 +174,7 @@ function QuestionOwner({
   tab: ManagementTab;
   canWrite: boolean;
   runId: string | null;
+  approveId?: string | null;
 }) {
   const runScopedEnabled = Boolean(runId);
   const progress = useHswProgress(projectId, workspace.id, runId, runScopedEnabled);
@@ -177,6 +184,12 @@ function QuestionOwner({
   const phases = useHswPhases(projectId, workspace.id, runId, tab !== "settings" && runScopedEnabled);
   const evidence = useHswEvidence(projectId, workspace.id, runId, tab !== "settings" && runScopedEnabled);
   const [selected, setSelected] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (tab === "handoffs" && approveId) {
+      setSelected(approveId);
+    }
+  }, [approveId, tab]);
 
   if (tab === "settings") {
     return (
@@ -255,6 +268,7 @@ export function StageManagement({
   tab,
   canWrite,
   initialOwnerId,
+  approveId,
 }: {
   project: ProjectItem;
   workspaces: ProjectWorkspace[];
@@ -262,6 +276,7 @@ export function StageManagement({
   tab: ManagementTab;
   canWrite: boolean;
   initialOwnerId?: string;
+  approveId?: string | null;
 }) {
   const owners = workspaces.filter(
     (workspace) =>
@@ -336,6 +351,7 @@ export function StageManagement({
             tab={tab}
             canWrite={canWrite}
             runId={effectiveRunId}
+            approveId={approveId}
           />
         </WorkspaceRunScopeProvider>
       ) : kind === "question" ? (
@@ -348,6 +364,7 @@ export function StageManagement({
             tab={tab}
             canWrite={canWrite}
             runId={effectiveRunId}
+            approveId={approveId}
           />
         </WorkspaceRunScopeProvider>
       ) : tab === "settings" ? (

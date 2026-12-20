@@ -12,6 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 
+import { WorkspaceAskButton } from "../../../workspace-ask";
 import { EdaChartRenderer } from "../../workflow/phase-6-eda/eda-chart-renderer";
 import { FeaturesPatternsPanel } from "../../workflow/phase-6-eda/features-patterns-panel";
 import { BlueprintTransition, DswEdaBlueprint, DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
@@ -275,10 +276,8 @@ export function ExploreScene({
         />
       </SceneSectionBox>
 
-      {/* 2. Exploratory Charts (drawn one-by-one with Recharts animation + auto-scroll) */}
-      {edaRunning ? (
-        <DswEdaBlueprint columnCount={columns.length} declaredOutcome={declaredOutcome} reducedMotion={reducedMotion} />
-      ) : savedCharts.length > 0 ? (
+      {/* 2. Exploratory Charts (drawn one-by-one with Recharts animation + progressive trailing ghost card) */}
+      {savedCharts.length > 0 || edaRunning || liveAgent?.working ? (
         <SceneSectionBox
           ariaLabel="Exploratory charts"
           title={
@@ -289,9 +288,11 @@ export function ExploreScene({
             >
               <BarChart3 className="size-4 text-teal-600 dark:text-teal-400" aria-hidden />
               <span>Exploratory charts</span>
-              <span className="rounded-full bg-muted px-2 py-0.5 font-mono font-medium text-[11px] text-muted-foreground tabular-nums">
-                {savedCharts.length}
-              </span>
+              {savedCharts.length > 0 && (
+                <span className="rounded-full bg-muted px-2 py-0.5 font-mono font-medium text-[11px] text-muted-foreground tabular-nums">
+                  {savedCharts.length}
+                </span>
+              )}
             </span>
           }
           subtitle="Plotted on the exploration split while keeping the confirmatory holdout sealed."
@@ -355,6 +356,14 @@ export function ExploreScene({
                         {item.title || `Exploratory chart ${idx + 1}`}
                       </h4>
                     </div>
+                    {showChart && (
+                      <WorkspaceAskButton
+                        focus={{
+                          kind: "chart",
+                          label: item.title || `Exploratory chart ${idx + 1}`,
+                        }}
+                      />
+                    )}
                     {isPreparing && (
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-teal-600/30 bg-teal-500/10 px-2 py-0.5 font-mono text-[10px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300">
                         <span
@@ -396,6 +405,42 @@ export function ExploreScene({
                 </div>
               );
             })}
+            {(edaRunning || Boolean(liveAgent?.working)) && savedCharts.length < 8 && (
+              <motion.div
+                key={`ghost-chart-${savedCharts.length}`}
+                initial={reducedMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.24, ease: "easeOut" }}
+                className="flex flex-col gap-2.5 rounded-xl border border-sky-500/30 bg-background p-3.5 shadow-2xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 font-mono text-[10.5px] text-sky-700 tabular-nums dark:text-sky-300">
+                      {String(savedCharts.length + 1).padStart(2, "0")}
+                    </span>
+                    <Skeleton className="h-3.5 w-40 rounded" />
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-medium text-[10px] text-sky-800 dark:text-sky-300">
+                    <span
+                      className={cn("size-1.5 rounded-full bg-sky-500", !reducedMotion && "animate-pulse")}
+                      aria-hidden
+                    />
+                    Plotting…
+                  </span>
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="flex h-[210px] flex-col justify-end gap-2.5 rounded-lg border border-border/50 border-dashed bg-muted/15 p-4"
+                >
+                  <div className="flex flex-1 items-end gap-2 pt-4">
+                    {[38, 64, 82, 50, 72, 46, 60].map((h, bIdx) => (
+                      <Skeleton key={bIdx} className="flex-1 rounded-t-sm bg-muted/75" style={{ height: `${h}%` }} />
+                    ))}
+                  </div>
+                  <Skeleton className="h-2 w-full rounded-full bg-muted/60" />
+                </div>
+              </motion.div>
+            )}
           </div>
         </SceneSectionBox>
       ) : null}

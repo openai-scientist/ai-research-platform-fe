@@ -34,6 +34,7 @@ import {
   type StudioLimitationItem,
 } from "@/lib/api/services/dsw";
 
+import { WorkspaceAskButton } from "../../../workspace-ask";
 import { currentHandoffForVersion, deriveReadinessView } from "../../readiness-model";
 import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { versionLabel } from "../../workflow/phase-5-treat/treat-model";
@@ -41,7 +42,7 @@ import { viewLimitations } from "../../workflow/phase-7-verify/verify-model";
 import { formatConstraintValue } from "../../workflow/phase-8-handoff/handoff-helpers";
 import { PurposeViewsCard } from "../../workflow/phase-8-handoff/purpose-views-card";
 import { useSealCounts } from "../../workspace-adapter";
-import { BlueprintTransition, DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
+import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
@@ -602,14 +603,7 @@ export function HandoffScene({
 
   return (
     <article data-dsw-waiting={showHandoffBlueprint} className="@container relative flex w-full min-w-0 flex-col gap-4">
-      <BlueprintTransition>
-        {showHandoffBlueprint && (
-          <DswPhaseBlueprint phase="handoff" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-        )}
-      </BlueprintTransition>
-      {!showHandoffBlueprint && liveAgent?.working && (
-        <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-      )}
+      {liveAgent?.working && <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />}
 
       {/* 1. Unified Release Passport Card (ZERO duplication — replaces separate KPI row + giant anatomy box) */}
       <section
@@ -1129,6 +1123,13 @@ export function HandoffScene({
                               <Collapsible>
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                   <span>{c.rule}</span>
+                                  <WorkspaceAskButton
+                                    focus={{
+                                      kind: "constraint",
+                                      label: c.label,
+                                      detail: c.columns.length > 0 ? c.columns.join(", ") : c.rule.slice(0, 120),
+                                    }}
+                                  />
                                   <CollapsibleTrigger asChild>
                                     <button
                                       type="button"
@@ -1148,7 +1149,16 @@ export function HandoffScene({
                                 </CollapsibleContent>
                               </Collapsible>
                             ) : (
-                              c.rule
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span>{c.rule}</span>
+                                <WorkspaceAskButton
+                                  focus={{
+                                    kind: "constraint",
+                                    label: c.label,
+                                    detail: c.columns.length > 0 ? c.columns.join(", ") : c.rule.slice(0, 120),
+                                  }}
+                                />
+                              </div>
                             )}
                           </TableCell>
                           {hasMixedConstraintLevels && (

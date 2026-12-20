@@ -2,7 +2,17 @@
 
 import "@xyflow/react/dist/style.css";
 
-import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  memo,
+  type RefObject,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   Background,
@@ -30,6 +40,7 @@ import {
   BookOpenText,
   CircleAlert,
   Download,
+  FastForward,
   Filter,
   FlaskConical,
   Layers,
@@ -39,6 +50,7 @@ import {
   Microscope,
   Network,
   Orbit,
+  Play,
   Puzzle,
   ScanSearch,
   ShieldAlert,
@@ -59,6 +71,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type {
@@ -83,7 +96,7 @@ import {
 } from "@/lib/run-stream/semantic-graph";
 
 import { AgentCursor } from "../run-bits";
-import { useWorkspace } from "../workspace-context";
+import { WorkspaceContext } from "../workspace-context";
 import { PendingLines, Placeholder } from "./scene-ui";
 
 // ---------- what the graph is made of ----------
@@ -404,19 +417,13 @@ type RowFlowNode = Node<{ title: string; line: string; stage: string; fresh: boo
 
 const hidden = { opacity: 0, border: 0, width: 1, height: 1, minWidth: 0, minHeight: 0 };
 
-function EntityNode({ id, data }: NodeProps<EntityFlowNode>) {
+const EntityNode = memo(function EntityNode({ id, data }: NodeProps<EntityFlowNode>) {
   const { node, compact } = data;
   const caption = compact ? null : captionOf(node);
   const topic = node.type === "question" && node.stage === 1;
-  return (
-    <motion.div
-      data-cursor={data.ego === false ? `mapnode:${id}` : undefined}
-      initial={data.fresh ? { opacity: 0, scale: 0.86, y: -6 } : false}
-      animate={{ opacity: data.dim ? 0.18 : 1, scale: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-      style={compact ? { width: EGO_W, height: EGO_H } : { width: widthOf(node), height: heightOf(node) }}
-      className="flex cursor-pointer flex-col gap-1.5"
-    >
+  const boxStyle = compact ? { width: EGO_W, height: EGO_H } : { width: widthOf(node), height: heightOf(node) };
+  const inner = (
+    <>
       <Handle type="target" position={Position.Top} id="t" style={hidden} isConnectable={false} />
       <Handle type="source" position={Position.Top} id="ts" style={hidden} isConnectable={false} />
       <Handle type="source" position={Position.Bottom} id="b" style={hidden} isConnectable={false} />
@@ -459,50 +466,103 @@ function EntityNode({ id, data }: NodeProps<EntityFlowNode>) {
           {caption.strong && <b className="truncate font-semibold text-foreground">{caption.strong}</b>}
         </span>
       )}
-    </motion.div>
+    </>
   );
-}
 
-function LayerBand({ data, width, height }: NodeProps<BandFlowNode>) {
-  const meta = LAYERS[data.layer];
+  if (data.fresh) {
+    return (
+      <motion.div
+        data-cursor={data.ego === false ? `mapnode:${id}` : undefined}
+        initial={{ opacity: 0, scale: 0.86, y: -6 }}
+        animate={{ opacity: data.dim ? 0.18 : 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+        style={boxStyle}
+        className="flex cursor-pointer flex-col gap-1.5"
+      >
+        {inner}
+      </motion.div>
+    );
+  }
+
   return (
-    <motion.div
-      initial={data.fresh ? { opacity: 0 } : false}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.5 }}
+    <div
+      data-cursor={data.ego === false ? `mapnode:${id}` : undefined}
+      style={{ ...boxStyle, opacity: data.dim ? 0.18 : 1 }}
+      className="flex cursor-pointer flex-col gap-1.5 transition-opacity duration-200"
+    >
+      {inner}
+    </div>
+  );
+});
+
+const LayerBand = memo(function LayerBand({ data, width, height }: NodeProps<BandFlowNode>) {
+  const meta = LAYERS[data.layer];
+  const content = (
+    <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+      <b className="font-semibold text-[15px] uppercase tracking-wide">
+        <span className="mr-2 font-mono text-muted-foreground">{meta.code}</span>
+        {meta.title}
+      </b>
+      <span className="text-[13px] text-muted-foreground">{meta.asks}</span>
+      {data.hidden > 0 && (
+        <span className="text-[13px] text-muted-foreground italic">
+          Collapsed · {data.hidden} {data.hidden === 1 ? "entity" : "entities"}
+        </span>
+      )}
+    </span>
+  );
+  if (data.fresh) {
+    return (
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.5 }}
+        style={{ width, height }}
+        className="pointer-events-none flex flex-col rounded-2xl bg-foreground/[0.03] px-5 pt-3.5 ring-1 ring-foreground/10"
+      >
+        {content}
+      </motion.div>
+    );
+  }
+  return (
+    <div
       style={{ width, height }}
       className="pointer-events-none flex flex-col rounded-2xl bg-foreground/[0.03] px-5 pt-3.5 ring-1 ring-foreground/10"
     >
-      <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-        <b className="font-semibold text-[15px] uppercase tracking-wide">
-          <span className="mr-2 font-mono text-muted-foreground">{meta.code}</span>
-          {meta.title}
-        </b>
-        <span className="text-[13px] text-muted-foreground">{meta.asks}</span>
-        {data.hidden > 0 && (
-          <span className="text-[13px] text-muted-foreground italic">
-            Collapsed · {data.hidden} {data.hidden === 1 ? "entity" : "entities"}
-          </span>
-        )}
-      </span>
-    </motion.div>
+      {content}
+    </div>
   );
-}
+});
 
-function RowLabel({ data }: NodeProps<RowFlowNode>) {
-  return (
-    <motion.div
-      initial={data.fresh ? { opacity: 0, x: -6 } : false}
-      animate={{ opacity: 1, x: 0 }}
-      style={{ width: LABEL_W }}
-      className="pointer-events-none flex flex-col gap-0.5 border-foreground/20 border-l-2 pl-3"
-    >
+const RowLabel = memo(function RowLabel({ data }: NodeProps<RowFlowNode>) {
+  const content = (
+    <>
       <span className="font-mono text-[11px] text-muted-foreground uppercase tracking-wide">{data.stage}</span>
       <b className="font-semibold text-[15px] leading-tight">{data.title}</b>
       <span className="text-[13px] text-muted-foreground leading-snug">{data.line}</span>
-    </motion.div>
+    </>
   );
-}
+  if (data.fresh) {
+    return (
+      <motion.div
+        initial={{ opacity: 0, x: -6 }}
+        animate={{ opacity: 1, x: 0 }}
+        style={{ width: LABEL_W }}
+        className="pointer-events-none flex flex-col gap-0.5 border-foreground/20 border-l-2 pl-3"
+      >
+        {content}
+      </motion.div>
+    );
+  }
+  return (
+    <div
+      style={{ width: LABEL_W }}
+      className="pointer-events-none flex flex-col gap-0.5 border-foreground/20 border-l-2 pl-3"
+    >
+      {content}
+    </div>
+  );
+});
 
 /** The arrowhead at the end of a relation, drawn with it so exported images keep it. */
 function headAt(x: number, y: number, angle: number) {
@@ -555,33 +615,38 @@ function RelationPath({
   else if (data.hot) width = 2.2;
   return (
     <>
-      <motion.g
-        initial={data.fresh ? { opacity: 0 } : false}
-        animate={{ opacity }}
-        transition={{ duration: 0.3 }}
-        className="cursor-pointer"
-      >
-        <path d={path} fill="none" stroke="transparent" strokeWidth={14} />
-        <motion.path
-          d={path}
-          fill="none"
-          className={look.stroke}
-          strokeWidth={width}
-          strokeDasharray={dash}
-          initial={data.fresh && !dash ? { pathLength: 0 } : false}
-          animate={dash ? undefined : { pathLength: 1 }}
-          transition={{ duration: 0.55, ease: "easeInOut" }}
-        />
-        <path d={head} className={look.fill} />
-      </motion.g>
+      {data.fresh ? (
+        <motion.g
+          initial={{ opacity: 0 }}
+          animate={{ opacity }}
+          transition={{ duration: 0.3 }}
+          className="cursor-pointer"
+        >
+          <path d={path} fill="none" stroke="transparent" strokeWidth={14} />
+          <motion.path
+            d={path}
+            fill="none"
+            className={look.stroke}
+            strokeWidth={width}
+            strokeDasharray={dash}
+            initial={!dash ? { pathLength: 0 } : false}
+            animate={dash ? undefined : { pathLength: 1 }}
+            transition={{ duration: 0.55, ease: "easeInOut" }}
+          />
+          <path d={head} className={look.fill} />
+        </motion.g>
+      ) : (
+        <g style={{ opacity }} className="cursor-pointer transition-opacity duration-200">
+          <path d={path} fill="none" stroke="transparent" strokeWidth={14} />
+          <path d={path} fill="none" className={look.stroke} strokeWidth={width} strokeDasharray={dash} />
+          <path d={head} className={look.fill} />
+        </g>
+      )}
       {data.labelled && !data.dim && (
         <EdgeLabelRenderer>
-          <motion.button
+          <button
             type="button"
             onClick={() => data.onPick(data.edge.id)}
-            initial={data.fresh ? { opacity: 0 } : false}
-            animate={{ opacity: 1 }}
-            transition={{ delay: data.fresh ? 0.35 : 0 }}
             style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
             className={cn(
               "nodrag nopan pointer-events-auto absolute cursor-pointer whitespace-nowrap rounded-full bg-background px-1.5 py-px text-[10.5px] text-muted-foreground italic ring-1 ring-foreground/10 hover:text-foreground",
@@ -590,7 +655,7 @@ function RelationPath({
             )}
           >
             {look.label}
-          </motion.button>
+          </button>
         </EdgeLabelRenderer>
       )}
     </>
@@ -599,7 +664,7 @@ function RelationPath({
 
 type RelationFlowEdge = Edge<RelationData, "relation" | "ego">;
 
-function LayeredEdge({
+const LayeredEdge = memo(function LayeredEdge({
   sourceX,
   sourceY,
   targetX,
@@ -626,7 +691,7 @@ function LayeredEdge({
       data={data}
     />
   );
-}
+});
 
 /** Where the line from one node's centre towards another's leaves its box. */
 function rim(from: InternalNode, to: InternalNode): [number, number] {
@@ -645,7 +710,7 @@ function rim(from: InternalNode, to: InternalNode): [number, number] {
 }
 
 /** A straight relation between two nodes of the ego graph, from rim to rim. */
-function EgoEdge({ source, target, data }: EdgeProps<RelationFlowEdge>) {
+const EgoEdge = memo(function EgoEdge({ source, target, data }: EdgeProps<RelationFlowEdge>) {
   const a = useInternalNode(source);
   const b = useInternalNode(target);
   if (!a || !b || !data) return null;
@@ -661,7 +726,7 @@ function EgoEdge({ source, target, data }: EdgeProps<RelationFlowEdge>) {
       data={data}
     />
   );
-}
+});
 
 const nodeTypes = { entity: EntityNode, band: LayerBand, row: RowLabel };
 const edgeTypes = { relation: LayeredEdge, ego: EgoEdge };
@@ -675,12 +740,13 @@ const MIN_READABLE_ZOOM = 0.4;
  * than its frame would shrink to dots: it is shown from its left edge at a zoom that fits its height, to be panned.
  */
 function useFit(key: string, visible: boolean, live: boolean, focus?: { x: number; y: number } | null) {
-  const { follow, state } = useWorkspace();
+  const workspace = useContext(WorkspaceContext);
+  const follow = workspace?.follow ?? true;
   const flow = useReactFlow();
   const width = useStore((s) => s.width);
   const height = useStore((s) => s.height);
   // Only a stage the engine is drawing right now has a newest node to follow.
-  const drawing = live && state.lifecycle === "running" && !state.gate;
+  const drawing = live && (workspace ? workspace.state.lifecycle === "running" && !workspace.state.gate : true);
   const fx = focus?.x;
   const fy = focus?.y;
   useEffect(() => {
@@ -763,89 +829,93 @@ function LayeredCanvas({
     const e = data.edges.find((x) => x.id === pick.id);
     return e ? new Set([e.from, e.to]) : null;
   }, [pick, data.edges]);
-  const fresh = (id: string) => live && !shown.current.has(id);
-
-  const nodes: (EntityFlowNode | BandFlowNode | RowFlowNode)[] = [
-    ...placed.bands.map(
-      (b): BandFlowNode => ({
-        id: `band-${b.layer}`,
-        type: "band",
-        position: { x: b.x, y: b.y },
-        width: b.width,
-        height: b.height,
-        zIndex: -1,
-        draggable: false,
-        selectable: false,
-        data: { layer: b.layer, hidden: b.hidden, fresh: fresh(`band-${b.layer}`) },
-      }),
-    ),
-    ...data.nodes
-      .filter((n) => placed.nodes.has(n.id))
-      .map(
-        (n): EntityFlowNode => ({
-          id: n.id,
-          type: "entity",
-          position: placed.nodes.get(n.id) as { x: number; y: number },
-          width: widthOf(n),
-          height: heightOf(n),
+  const nodes = useMemo<(EntityFlowNode | BandFlowNode | RowFlowNode)[]>(() => {
+    const isFresh = (id: string) => live && !shown.current.has(id);
+    return [
+      ...placed.bands.map(
+        (b): BandFlowNode => ({
+          id: `band-${b.layer}`,
+          type: "band",
+          position: { x: b.x, y: b.y },
+          width: b.width,
+          height: b.height,
+          zIndex: -1,
           draggable: false,
-          data: {
-            node: n,
-            qualifier: qualifierOf(n, data.edges),
-            fresh: fresh(n.id),
-            dim: Boolean(lit && !lit.has(n.id)),
-            picked: pick?.kind === "node" && pick.id === n.id,
-            ego: false,
-          },
+          selectable: false,
+          data: { layer: b.layer, hidden: b.hidden, fresh: isFresh(`band-${b.layer}`) },
         }),
       ),
-    ...placed.rows.map(
-      (r): RowFlowNode => ({
-        id: `row-${r.row}`,
-        type: "row",
-        position: { x: r.x, y: r.y },
-        width: LABEL_W,
-        height: 44,
-        draggable: false,
-        selectable: false,
-        data: { ...ROWS[r.row], fresh: fresh(`row-${r.row}`) },
-      }),
-    ),
-  ];
+      ...data.nodes
+        .filter((n) => placed.nodes.has(n.id))
+        .map(
+          (n): EntityFlowNode => ({
+            id: n.id,
+            type: "entity",
+            position: placed.nodes.get(n.id) as { x: number; y: number },
+            width: widthOf(n),
+            height: heightOf(n),
+            draggable: false,
+            data: {
+              node: n,
+              qualifier: qualifierOf(n, data.edges),
+              fresh: isFresh(n.id),
+              dim: Boolean(lit && !lit.has(n.id)),
+              picked: pick?.kind === "node" && pick.id === n.id,
+              ego: false,
+            },
+          }),
+        ),
+      ...placed.rows.map(
+        (r): RowFlowNode => ({
+          id: `row-${r.row}`,
+          type: "row",
+          position: { x: r.x, y: r.y },
+          width: LABEL_W,
+          height: 44,
+          draggable: false,
+          selectable: false,
+          data: { ...ROWS[r.row], fresh: isFresh(`row-${r.row}`) },
+        }),
+      ),
+    ];
+  }, [data.edges, data.nodes, lit, live, pick, placed, shown]);
 
   const [hovered, setHovered] = useState<string | null>(null);
-  const edges: RelationFlowEdge[] = data.edges
-    .filter((e) => relations.has(e.relation) && placed.nodes.has(e.from) && placed.nodes.has(e.to))
-    .map((e) => {
-      const a = rowOf(byId.get(e.from) as MapNode);
-      const b = rowOf(byId.get(e.to) as MapNode);
-      const picked = pick?.kind === "edge" && pick.id === e.id;
-      const hot = picked || Boolean(pick?.kind === "node" && lit?.has(e.from) && lit?.has(e.to));
-      const flags: RelationData = {
-        edge: e,
-        fresh: fresh(e.id),
-        dim: Boolean(lit && !hot),
-        hot,
-        picked,
-        faint: a - b >= 3,
-        labelled: hot || hovered === e.id,
-        onPick: onPickEdge,
-      };
-      const common = { id: e.id, type: "relation" as const, source: e.from, target: e.to, data: flags };
-      if (a === b) {
-        const rightward = (placed.nodes.get(e.from)?.x ?? 0) < (placed.nodes.get(e.to)?.x ?? 0);
-        return { ...common, sourceHandle: rightward ? "rs" : "ls", targetHandle: rightward ? "lt" : "rt" };
-      }
-      // Each relation keeps the direction it is stated in; one that reads upward is drawn upward.
-      return a < b
-        ? { ...common, sourceHandle: "b", targetHandle: "t" }
-        : { ...common, sourceHandle: "ts", targetHandle: "bt" };
-    });
+  const edges = useMemo<RelationFlowEdge[]>(() => {
+    const isFresh = (id: string) => live && !shown.current.has(id);
+    return data.edges
+      .filter((e) => relations.has(e.relation) && placed.nodes.has(e.from) && placed.nodes.has(e.to))
+      .map((e) => {
+        const a = rowOf(byId.get(e.from) as MapNode);
+        const b = rowOf(byId.get(e.to) as MapNode);
+        const picked = pick?.kind === "edge" && pick.id === e.id;
+        const hot = picked || Boolean(pick?.kind === "node" && lit?.has(e.from) && lit?.has(e.to));
+        const flags: RelationData = {
+          edge: e,
+          fresh: isFresh(e.id),
+          dim: Boolean(lit && !hot),
+          hot,
+          picked,
+          faint: a - b >= 3,
+          labelled: hot || hovered === e.id,
+          onPick: onPickEdge,
+        };
+        const common = { id: e.id, type: "relation" as const, source: e.from, target: e.to, data: flags };
+        if (a === b) {
+          const rightward = (placed.nodes.get(e.from)?.x ?? 0) < (placed.nodes.get(e.to)?.x ?? 0);
+          return { ...common, sourceHandle: rightward ? "rs" : "ls", targetHandle: rightward ? "lt" : "rt" };
+        }
+        // Each relation keeps the direction it is stated in; one that reads upward is drawn upward.
+        return a < b
+          ? { ...common, sourceHandle: "b", targetHandle: "t" }
+          : { ...common, sourceHandle: "ts", targetHandle: "bt" };
+      });
+  }, [byId, data.edges, hovered, lit, live, onPickEdge, pick, placed.nodes, relations, shown]);
 
   useEffect(() => {
     for (const n of nodes) shown.current.add(n.id);
     for (const e of edges) shown.current.add(e.id);
-  });
+  }, [nodes, edges, shown]);
   const last = data.nodes[data.nodes.length - 1];
   const lastAt = last ? placed.nodes.get(last.id) : undefined;
   useFit(
@@ -1538,6 +1608,19 @@ const PIECE_ORDER: CanvasPieceId[] = [
   "design",
 ];
 
+/** Narrative order used to reveal pieces one by one (core puzzle outward to contributions & boundaries). */
+const CANVAS_REVEAL_ORDER: CanvasPieceId[] = [
+  "puzzle",
+  "question",
+  "audience",
+  "setting",
+  "theory",
+  "design",
+  "findings",
+  "contributions",
+  "boundaries",
+];
+
 /** Radius of a tab, and how far its centre sits past the edge: the edge cuts it narrower, so it reads as a neck. */
 const TAB_R = 15;
 const TAB_D = 10;
@@ -1568,16 +1651,24 @@ function Tab({ side, at, group }: { side: Side; at: string; group: Group }) {
   );
 }
 
+type PieceStage = "filled" | "revealing" | "waiting" | "drafting" | "pending";
+
 function PieceCard({
   id,
   piece,
+  stage,
   fresh,
+  stepBadge,
+  cardRef,
   onRef,
   typeOf,
 }: {
   id: CanvasPieceId;
   piece?: CanvasPiece;
+  stage: PieceStage;
   fresh: boolean;
+  stepBadge?: string | null;
+  cardRef?: (el: HTMLElement | null) => void;
   onRef(ref: string): void;
   /** The entity a record named on the canvas is drawn as on the layered canvas, so its badge shares its colour. */
   typeOf(ref: string): EntityType | undefined;
@@ -1587,10 +1678,21 @@ function PieceCard({
   const Icon = meta.icon;
   const pending = piece?.status === "pending";
   const centre = id === "puzzle";
+  const hasItems = Boolean(piece && piece.items.length > 0);
+  const showItems = hasItems && (stage === "filled" || stage === "revealing");
+  const animateItems = stage === "revealing" || fresh;
+
   return (
     <section
+      ref={cardRef}
       data-cursor={`piece:${id}`}
-      className={cn("relative flex min-w-0 flex-col gap-3 px-6 py-5", group.fill, meta.area)}
+      className={cn(
+        "relative flex min-w-0 flex-col gap-3 px-6 py-5 transition-all duration-300",
+        group.fill,
+        meta.area,
+        stage === "waiting" && "opacity-45",
+        (stage === "revealing" || stage === "drafting") && "ring-2 ring-inset ring-sky-500/45",
+      )}
     >
       {meta.tabs.map((t) => (
         <Tab key={t.side} side={t.side} at={t.at} group={meta.group} />
@@ -1598,13 +1700,41 @@ function PieceCard({
       {centre ? (
         <header className="flex flex-col items-center gap-1 text-center">
           <Icon className="size-6 text-foreground" />
-          <b className="font-semibold text-base uppercase tracking-wider">{meta.title}</b>
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <b className="font-semibold text-base uppercase tracking-wider">{meta.title}</b>
+            {stage === "drafting" && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/12 px-2 py-px font-medium text-[10px] text-sky-700 dark:text-sky-300">
+                <span className="size-1.5 animate-pulse rounded-full bg-sky-500" aria-hidden />
+                Drafting…
+              </span>
+            )}
+            {stage === "revealing" && stepBadge && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/12 px-2 py-px font-mono font-medium text-[10px] text-sky-700 tabular-nums dark:text-sky-300">
+                <span className="size-1.5 animate-pulse rounded-full bg-sky-500" aria-hidden />
+                {stepBadge}
+              </span>
+            )}
+          </div>
           <span className="max-w-64 text-[11px] text-muted-foreground italic leading-snug">{meta.asks[0]}</span>
         </header>
       ) : (
         <header className="flex items-start gap-3">
           <span className="min-w-0 flex-1">
-            <b className={cn("block font-semibold text-[13px] uppercase tracking-wider", group.title)}>{meta.title}</b>
+            <span className="flex flex-wrap items-center gap-1.5">
+              <b className={cn("font-semibold text-[13px] uppercase tracking-wider", group.title)}>{meta.title}</b>
+              {stage === "drafting" && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/12 px-2 py-px font-medium text-[10px] text-sky-700 dark:text-sky-300">
+                  <span className="size-1.5 animate-pulse rounded-full bg-sky-500" aria-hidden />
+                  Drafting…
+                </span>
+              )}
+              {stage === "revealing" && stepBadge && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/12 px-2 py-px font-mono font-medium text-[10px] text-sky-700 tabular-nums dark:text-sky-300">
+                  <span className="size-1.5 animate-pulse rounded-full bg-sky-500" aria-hidden />
+                  {stepBadge}
+                </span>
+              )}
+            </span>
             <ul className="mt-1.5 flex list-disc flex-col gap-0.5 pl-4 text-[11px] text-muted-foreground italic leading-snug">
               {meta.asks.map((ask) => (
                 <li key={ask}>{ask}</li>
@@ -1614,56 +1744,94 @@ function PieceCard({
           <Icon className={cn("mt-0.5 size-4.5 shrink-0", group.title)} />
         </header>
       )}
-      {piece ? (
-        <motion.ul className="flex flex-col gap-1.5 text-[12px] leading-snug">
-          {piece.items.map((item, i) => (
-            <motion.li
-              // biome-ignore lint/suspicious/noArrayIndexKey: canvas lines have no ids and never reorder
-              key={`${id}-${i}`}
-              initial={fresh ? { opacity: 0, y: 4 } : false}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: fresh ? 0.08 * i : 0, duration: 0.3 }}
-              className={cn(
-                "rounded-md bg-card px-2.5 py-1.5 shadow-xs ring-1",
-                group.item,
-                centre && i === 0 && "font-(family-name:--font-lora) text-center text-[15px]",
-              )}
-            >
-              {/* The records a line comes from lead it, inline, so each reads as "[C1] what C1 says". Each once:
-                  older runs may name a record twice. */}
-              {[...new Set(item.refs)].map((r) => {
-                const type = typeOf(r);
-                return type ? (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => onRef(r)}
-                    title={`${ENTITY[type].name} ${r}: show it on the layered canvas`}
-                    className={cn(
-                      "mr-1.5 inline-flex h-4.5 -translate-y-px items-center gap-1 rounded px-1 align-middle font-sans font-semibold text-[10px] text-white ring-1 hover:opacity-85",
-                      ENTITY[type].box,
-                    )}
-                  >
-                    <span className="opacity-75">{ENTITY[type].tag}</span>
-                    {r}
-                  </button>
-                ) : (
-                  <span
-                    key={r}
-                    className="mr-1.5 inline-flex h-4.5 -translate-y-px items-center rounded bg-muted px-1 align-middle font-sans text-[10px] text-muted-foreground"
-                  >
-                    {r}
-                  </span>
-                );
-              })}
-              {item.text}
-            </motion.li>
-          ))}
-        </motion.ul>
+      {showItems && piece ? (
+        <ul className="flex flex-col gap-1.5 text-[12px] leading-snug">
+          {piece.items.map((item, i) => {
+            const itemClass = cn(
+              "rounded-md bg-card px-2.5 py-1.5 shadow-xs ring-1",
+              group.item,
+              centre && i === 0 && "font-(family-name:--font-lora) text-center text-[15px]",
+            );
+            const body = (
+              <>
+                {/* The records a line comes from lead it, inline, so each reads as "[C1] what C1 says". Each once:
+                    older runs may name a record twice. */}
+                {[...new Set(item.refs)].map((r) => {
+                  const type = typeOf(r);
+                  return type ? (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => onRef(r)}
+                      title={`${ENTITY[type].name} ${r}: show it on the layered canvas`}
+                      className={cn(
+                        "mr-1.5 inline-flex h-4.5 -translate-y-px items-center gap-1 rounded px-1 align-middle font-sans font-semibold text-[10px] text-white ring-1 hover:opacity-85",
+                        ENTITY[type].box,
+                      )}
+                    >
+                      <span className="opacity-75">{ENTITY[type].tag}</span>
+                      {r}
+                    </button>
+                  ) : (
+                    <span
+                      key={r}
+                      className="mr-1.5 inline-flex h-4.5 -translate-y-px items-center rounded bg-muted px-1 align-middle font-sans text-[10px] text-muted-foreground"
+                    >
+                      {r}
+                    </span>
+                  );
+                })}
+                {item.text}
+              </>
+            );
+            if (animateItems) {
+              return (
+                <motion.li
+                  // biome-ignore lint/suspicious/noArrayIndexKey: canvas lines have no ids and never reorder
+                  key={`${id}-${i}`}
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: Math.min(i, 5) * 0.07, duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+                  className={itemClass}
+                >
+                  {body}
+                </motion.li>
+              );
+            }
+            return (
+              <li
+                // biome-ignore lint/suspicious/noArrayIndexKey: canvas lines have no ids and never reorder
+                key={`${id}-${i}`}
+                className={itemClass}
+              >
+                {body}
+              </li>
+            );
+          })}
+        </ul>
+      ) : stage === "drafting" ? (
+        <div className="flex flex-col gap-1.5" aria-hidden="true">
+          <div className={cn("rounded-md bg-card/80 px-2.5 py-2 ring-1", group.item)}>
+            <Skeleton className="h-3 w-5/6 rounded" />
+            <Skeleton className="mt-1.5 h-2.5 w-3/5 rounded opacity-70" />
+          </div>
+          <div className={cn("rounded-md bg-card/60 px-2.5 py-2 ring-1 opacity-75", group.item)}>
+            <Skeleton className="h-3 w-2/3 rounded" />
+          </div>
+        </div>
+      ) : stage === "waiting" ? (
+        <div className="flex flex-col gap-1.5" aria-hidden="true">
+          <div className={cn("rounded-md bg-card/55 px-2.5 py-2 ring-1", group.item)}>
+            <div className="h-2.5 w-4/5 rounded bg-foreground/10" />
+          </div>
+          <div className={cn("rounded-md bg-card/40 px-2.5 py-2 ring-1", group.item)}>
+            <div className="h-2.5 w-3/5 rounded bg-foreground/10" />
+          </div>
+        </div>
       ) : (
-        <PendingLines lines={3} />
+        <PendingLines lines={2} />
       )}
-      {piece?.note && (
+      {piece?.note && stage !== "waiting" && (
         <p
           className={cn(
             "text-[11px] leading-snug",
@@ -1693,28 +1861,149 @@ function ResearchCanvas({
   live: boolean;
   onRef(ref: string): void;
 }) {
-  const pieces = new Map(data.pieces.map((p) => [p.id, p]));
+  const pieces = useMemo(() => new Map(data.pieces.map((p) => [p.id, p])), [data.pieces]);
   // A hypothesis and the contribution it informs share its id; a reference means the hypothesis.
-  const types = new Map<string, EntityType>();
-  for (const n of data.nodes) {
-    const ref = n.id.split(":")[1];
-    if (ref && !types.has(ref)) types.set(ref, n.type);
-  }
-  const typeOf = (ref: string) => types.get(ref);
-  const seen = useRef(new Set(data.pieces.map((p) => p.id)));
+  const types = useMemo(() => {
+    const map = new Map<string, EntityType>();
+    for (const n of data.nodes) {
+      const ref = n.id.split(":")[1];
+      if (ref && !map.has(ref)) map.set(ref, n.type);
+    }
+    return map;
+  }, [data.nodes]);
+  const typeOf = useCallback((ref: string) => types.get(ref), [types]);
+
+  const filledOrder = useMemo(
+    () => CANVAS_REVEAL_ORDER.filter((id) => (pieces.get(id)?.items.length ?? 0) > 0),
+    [pieces],
+  );
+  // First unfilled piece in logical research order gets the live "Drafting…" spotlight while the agent runs.
+  const nextDraftingId = useMemo(
+    () => (live ? (CANVAS_REVEAL_ORDER.find((id) => (pieces.get(id)?.items.length ?? 0) === 0) ?? null) : null),
+    [live, pieces],
+  );
+
+  // Track ONLY actually filled pieces so pending -> filled transitions animate cleanly during live runs.
+  const seenFilledRef = useRef<Set<CanvasPieceId>>(new Set(filledOrder));
+  const [freshIds, setFreshIds] = useState<Set<CanvasPieceId>>(() => new Set());
   useEffect(() => {
-    for (const p of data.pieces) seen.current.add(p.id);
-  });
+    const newlyFilled = filledOrder.filter((id) => !seenFilledRef.current.has(id));
+    if (newlyFilled.length === 0) return;
+    for (const id of newlyFilled) seenFilledRef.current.add(id);
+    if (!live) return;
+    setFreshIds((prev) => new Set([...prev, ...newlyFilled]));
+    const timer = window.setTimeout(() => {
+      setFreshIds((prev) => {
+        const next = new Set(prev);
+        for (const id of newlyFilled) next.delete(id);
+        return next;
+      });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [filledOrder, live]);
+
+  // Piece-by-piece progressive reveal + Replay controller.
+  const [revealIdx, setRevealIdx] = useState<number | null>(null);
+  const cardRefs = useRef<Partial<Record<CanvasPieceId, HTMLElement | null>>>({});
+  const userScrolledRef = useRef(false);
+
+  const startReplay = useCallback(() => {
+    if (filledOrder.length === 0) return;
+    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setRevealIdx(null);
+      return;
+    }
+    userScrolledRef.current = false;
+    setRevealIdx(0);
+  }, [filledOrder.length]);
+
+  const stopReplay = useCallback(() => {
+    setRevealIdx(null);
+  }, []);
+
+  useEffect(() => {
+    if (revealIdx === null) return;
+    const onScrollIntent = () => {
+      userScrolledRef.current = true;
+    };
+    window.addEventListener("wheel", onScrollIntent, { passive: true });
+    window.addEventListener("touchstart", onScrollIntent, { passive: true });
+    return () => {
+      window.removeEventListener("wheel", onScrollIntent);
+      window.removeEventListener("touchstart", onScrollIntent);
+    };
+  }, [revealIdx]);
+
+  useEffect(() => {
+    if (revealIdx === null) return;
+    if (revealIdx >= filledOrder.length) {
+      setRevealIdx(null);
+      return;
+    }
+    const activeId = filledOrder[revealIdx];
+    if (!userScrolledRef.current) {
+      const frameId = requestAnimationFrame(() => {
+        cardRefs.current[activeId]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+      const timer = window.setTimeout(() => {
+        setRevealIdx((cur) => (cur === null ? null : cur + 1 >= filledOrder.length ? null : cur + 1));
+      }, 620);
+      return () => {
+        cancelAnimationFrame(frameId);
+        window.clearTimeout(timer);
+      };
+    }
+    const timer = window.setTimeout(() => {
+      setRevealIdx((cur) => (cur === null ? null : cur + 1 >= filledOrder.length ? null : cur + 1));
+    }, 620);
+    return () => window.clearTimeout(timer);
+  }, [revealIdx, filledOrder]);
+
+  const revealPosById = useMemo(() => new Map(filledOrder.map((id, i) => [id, i])), [filledOrder]);
+  const revealing = revealIdx !== null;
+  const activeRevealId = revealing ? filledOrder[revealIdx] : null;
+  const shownFilledCount = revealing ? Math.min(revealIdx + 1, filledOrder.length) : filledOrder.length;
+
   const fields = [
     { label: "Project title", value: topic, wide: true },
     { label: "Run", value: runLabel },
     { label: "Date", value: date?.slice(0, 10) ?? "" },
-    { label: "Filled", value: `${data.pieces.filter((p) => p.status === "filled").length} of 9` },
+    { label: "Filled", value: `${shownFilledCount} of 9` },
   ];
   return (
     <div className="flex flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
       <header className="flex flex-wrap items-end gap-x-6 gap-y-2">
-        <b className="font-semibold text-lg uppercase tracking-wider">Research canvas</b>
+        <div className="flex items-center gap-2.5">
+          <b className="font-semibold text-lg uppercase tracking-wider">Research canvas</b>
+          {revealing ? (
+            <div className="flex items-center gap-1.5">
+              {activeRevealId && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 font-medium text-[11px] text-sky-800 dark:text-sky-200">
+                  <span className="size-1.5 animate-pulse rounded-full bg-sky-500" aria-hidden />
+                  <span className="font-mono tabular-nums">
+                    {revealIdx + 1}/{filledOrder.length}
+                  </span>
+                  <span>{PIECES[activeRevealId].title}</span>
+                </span>
+              )}
+              <Button type="button" size="xs" variant="ghost" onClick={stopReplay} className="h-6 gap-1 text-xs">
+                <FastForward className="size-3" aria-hidden />
+                Show all
+              </Button>
+            </div>
+          ) : filledOrder.length > 1 ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={startReplay}
+              className="h-6 gap-1 text-muted-foreground text-xs hover:text-foreground"
+            >
+              <Play className="size-3" aria-hidden />
+              Replay
+            </Button>
+          ) : null}
+        </div>
         <dl className="flex min-w-0 flex-1 flex-wrap gap-2 text-[11px]">
           {fields.map((f) => (
             <div key={f.label} className={cn("flex min-w-0 flex-col gap-0.5", f.wide ? "flex-1" : "shrink-0")}>
@@ -1727,16 +2016,43 @@ function ResearchCanvas({
         </dl>
       </header>
       <div className="grid gap-px overflow-hidden rounded-lg bg-foreground/20 ring-1 ring-foreground/20 lg:grid-cols-3 lg:grid-rows-[auto_auto_auto]">
-        {PIECE_ORDER.map((id) => (
-          <PieceCard
-            key={id}
-            id={id}
-            piece={pieces.get(id)}
-            fresh={live && !seen.current.has(id)}
-            onRef={onRef}
-            typeOf={typeOf}
-          />
-        ))}
+        {PIECE_ORDER.map((id) => {
+          const piece = pieces.get(id);
+          const pos = revealPosById.get(id);
+          let stage: PieceStage;
+          let stepBadge: string | null = null;
+          if (pos !== undefined) {
+            if (!revealing) {
+              stage = "filled";
+            } else if (pos < revealIdx) {
+              stage = "filled";
+            } else if (pos === revealIdx) {
+              stage = "revealing";
+              stepBadge = `${pos + 1}/${filledOrder.length}`;
+            } else {
+              stage = "waiting";
+            }
+          } else if (id === nextDraftingId && !revealing) {
+            stage = "drafting";
+          } else {
+            stage = "pending";
+          }
+          return (
+            <PieceCard
+              key={id}
+              id={id}
+              piece={piece}
+              stage={stage}
+              fresh={freshIds.has(id)}
+              stepBadge={stepBadge}
+              cardRef={(el) => {
+                cardRefs.current[id] = el;
+              }}
+              onRef={onRef}
+              typeOf={typeOf}
+            />
+          );
+        })}
       </div>
       <footer className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
         {(["framing", "theory", "method", "conclusions"] as const).map((g) => (
@@ -1818,12 +2134,14 @@ export function MapScene({
   runLabel,
   date,
   live,
+  defaultTab = "layers",
 }: {
   data: MapContent;
   topic: string;
   runLabel: string;
   date?: string;
   live: boolean;
+  defaultTab?: Tab;
 }) {
   const scene = useRef<HTMLDivElement>(null);
   const layersRef = useRef<HTMLDivElement>(null);
@@ -1834,7 +2152,7 @@ export function MapScene({
   const egoBounds = useRef<Bounds | null>(null);
   const [pick, setPick] = useState<Pick>(null);
   const [egoId, setEgoId] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("layers");
+  const [tab, setTab] = useState<Tab>(defaultTab);
   const [chosen, setChosen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [hops, setHops] = useState<1 | 2>(1);
@@ -1860,17 +2178,26 @@ export function MapScene({
   const ego =
     egoId && byId.has(egoId) ? egoId : (data.nodes.find((n) => n.type === "hypothesis")?.id ?? data.nodes[0]?.id);
 
-  const pickNode = (id: string | null) => {
+  const pickNode = useCallback((id: string | null) => {
     setPick(id ? { kind: "node", id } : null);
     if (id) setEgoId(id);
-  };
-  const pickEdge = (id: string) => {
-    setPick({ kind: "edge", id });
-    // The ego graph stays where it is when the relation touches it, and moves to the relation's source otherwise.
-    const e = data.edges.find((x) => x.id === id);
-    if (e && ego !== e.from && ego !== e.to) setEgoId(e.from);
-  };
-  const toggleNode = (id: string | null) => pickNode(id && pick?.kind === "node" && pick.id === id ? null : id);
+  }, []);
+  const pickEdge = useCallback(
+    (id: string) => {
+      setPick({ kind: "edge", id });
+      // The ego graph stays where it is when the relation touches it, and moves to the relation's source otherwise.
+      const e = data.edges.find((x) => x.id === id);
+      if (e && ego !== e.from && ego !== e.to) setEgoId(e.from);
+    },
+    [data.edges, ego],
+  );
+  const toggleNode = useCallback((id: string | null) => {
+    setPick((prev) => {
+      const next = id && prev?.kind === "node" && prev.id === id ? null : id;
+      if (next) setEgoId(next);
+      return next ? { kind: "node", id: next } : null;
+    });
+  }, []);
   const showTab = (next: Tab) => {
     setTab(next);
     setChosen(true);
@@ -1969,7 +2296,7 @@ export function MapScene({
   };
 
   const lastNode = data.nodes[data.nodes.length - 1];
-  const lastPiece = data.pieces[data.pieces.length - 1];
+  const lastPiece = [...data.pieces].reverse().find((p) => p.items.length > 0) ?? data.pieces[data.pieces.length - 1];
   let target: string | null = null;
   if (tab === "layers" && lastNode && placed.nodes.has(lastNode.id)) target = `mapnode:${lastNode.id}`;
   if (tab === "canvas" && lastPiece) target = `piece:${lastPiece.id}`;
@@ -2083,7 +2410,8 @@ export function MapScene({
             </TabsTrigger>
           </TabsList>
           <span className="text-muted-foreground text-xs tabular-nums">
-            {data.nodes.length} entities · {data.edges.length} relations · {data.pieces.length} of 9 pieces
+            {data.nodes.length} entities · {data.edges.length} relations ·{" "}
+            {data.pieces.filter((p) => p.status === "filled").length} of 9 pieces
           </span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -2120,7 +2448,7 @@ export function MapScene({
           </DropdownMenu>
         </div>
 
-        <TabsContent value="layers" forceMount className="flex flex-col gap-2.5 data-[state=inactive]:hidden">
+        <TabsContent value="layers" className="flex flex-col gap-2.5">
           {data.nodes.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="text-muted-foreground">Layers</span>
@@ -2154,20 +2482,22 @@ export function MapScene({
                 ref={layersRef}
                 className="h-[760px] min-w-0 overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10"
               >
-                <ReactFlowProvider>
-                  <LayeredCanvas
-                    data={data}
-                    placed={placed}
-                    relations={relations}
-                    pick={pick}
-                    onPickNode={toggleNode}
-                    onPickEdge={pickEdge}
-                    live={live}
-                    visible={tab === "layers"}
-                    narrow={panelOpen}
-                    shown={shown}
-                  />
-                </ReactFlowProvider>
+                {tab === "layers" && (
+                  <ReactFlowProvider>
+                    <LayeredCanvas
+                      data={data}
+                      placed={placed}
+                      relations={relations}
+                      pick={pick}
+                      onPickNode={toggleNode}
+                      onPickEdge={pickEdge}
+                      live={live}
+                      visible={tab === "layers"}
+                      narrow={panelOpen}
+                      shown={shown}
+                    />
+                  </ReactFlowProvider>
+                )}
               </div>
               {tab === "layers" && panel}
             </div>
@@ -2176,7 +2506,7 @@ export function MapScene({
           )}
         </TabsContent>
 
-        <TabsContent value="canvas" forceMount className="data-[state=inactive]:hidden">
+        <TabsContent value="canvas">
           <div ref={canvasRef}>
             <ResearchCanvas data={data} topic={topic} runLabel={runLabel} date={date} live={live} onRef={pickRef} />
           </div>

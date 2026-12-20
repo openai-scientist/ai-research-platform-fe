@@ -8,11 +8,12 @@ import { ArrowRight, ChevronRight, ExternalLink, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { isActionableDiagnoseFinding } from "@/lib/api/services/dsw";
 
 import { CoveragePanel } from "../../workflow/phase-4-diagnose/coverage-panel";
-import { BlueprintTransition, DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
+import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import {
   computeCategoricalStats,
   computeDateStats,
@@ -339,14 +340,7 @@ export function SurveyScene({
 
   return (
     <div data-dsw-waiting={showSurveyBlueprint} className="@container relative flex min-w-0 flex-col gap-4">
-      <BlueprintTransition>
-        {showSurveyBlueprint && (
-          <DswPhaseBlueprint phase="survey" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-        )}
-      </BlueprintTransition>
-      {!showSurveyBlueprint && liveAgent?.working && (
-        <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-      )}
+      {liveAgent?.working && <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />}
 
       {/* 1. 4-tile KPI Band (real numbers only, never fabricating 0 when survey is null) */}
       <SceneKpiBand
@@ -426,12 +420,30 @@ export function SurveyScene({
             <h4 className="font-medium text-foreground text-xs">
               {survey?.by_check ? "Findings by check" : "Columns affected by each check"}
             </h4>
-            {checkBars.length > 0 ? (
+            {checkBars.length > 0 || liveAgent?.working ? (
               <div className="flex flex-col gap-2">
                 {checkBars.map((bar) => (
                   <SceneBarRow key={bar.key} label={bar.label} value={bar.count} max={maxBar} tone="teal" />
                 ))}
-                <p className="pt-1 text-[11px] text-muted-foreground">A column can appear in more than one check.</p>
+                {liveAgent?.working && (
+                  <div
+                    key={`ghost-check-${checkBars.length}`}
+                    className="grid grid-cols-[7.5rem_1fr_auto] items-center gap-2.5 rounded-md bg-sky-500/[0.04] px-1.5 py-1"
+                  >
+                    <Skeleton className="h-3 w-24 rounded" />
+                    <Skeleton className="h-2 w-3/5 rounded-full" />
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] text-sky-700 dark:text-sky-300">
+                      <span
+                        className={cn("size-1.5 rounded-full bg-sky-500", !controller.reducedMotion && "animate-pulse")}
+                        aria-hidden
+                      />
+                      Checking…
+                    </span>
+                  </div>
+                )}
+                {checkBars.length > 0 && (
+                  <p className="pt-1 text-[11px] text-muted-foreground">A column can appear in more than one check.</p>
+                )}
               </div>
             ) : (
               <p className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-3 py-4 text-muted-foreground text-xs">

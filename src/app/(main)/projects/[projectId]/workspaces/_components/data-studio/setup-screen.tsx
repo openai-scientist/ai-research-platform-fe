@@ -11,7 +11,7 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 
 import { StudioLayout } from "../studio-layout";
 import { dataOutputs, dataStages, type StudioStep, StudioSteps } from "../studio-steps";
-import { workspacesUrl } from "../workspace-links";
+import { stageUrl } from "../workspace-links";
 import { type SetupFlow, useSetupFlow } from "./setup-flow";
 import { SetupSteward } from "./setup-steward";
 import { SetupWizard } from "./setup-wizard";
@@ -210,7 +210,7 @@ export function SetupShell({
   headerAction?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const backHref = workspacesUrl(project.id);
+  const backHref = stageUrl(project.id, "data");
   return (
     <StudioLayout
       label={`${summary.name} workspace setup`}

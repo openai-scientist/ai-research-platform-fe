@@ -7,11 +7,13 @@ import { ArrowRight, Check, ChevronRight, ExternalLink, GitCompareArrows } from 
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { StudioSummaryTreatStep } from "@/lib/api/services/dsw";
 
+import { WorkspaceAskButton } from "../../../workspace-ask";
 import { stepKindLabel, stepStateMeta, versionLabel } from "../../workflow/phase-5-treat/treat-model";
-import { BlueprintTransition, DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
+import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
@@ -195,14 +197,7 @@ export function TreatScene({
 
   return (
     <div data-dsw-waiting={showTreatBlueprint} className="@container relative flex min-w-0 flex-col gap-4">
-      <BlueprintTransition>
-        {showTreatBlueprint && (
-          <DswPhaseBlueprint phase="treat" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-        )}
-      </BlueprintTransition>
-      {!showTreatBlueprint && liveAgent?.working && (
-        <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-      )}
+      {liveAgent?.working && <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />}
 
       {/* 1. Transformation Pipeline */}
       <SceneSectionBox
@@ -323,6 +318,19 @@ export function TreatScene({
               </div>
             );
           })}
+          {liveAgent?.working && (
+            <div key={`ghost-pill-${steps.length}`} className="inline-flex items-center gap-1.5">
+              <ChevronRight className="size-3.5 text-sky-500/70" aria-hidden />
+              <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-sky-500/35 bg-sky-500/10 px-3 font-medium text-sky-800 text-xs dark:text-sky-300">
+                <span
+                  className={cn("size-1.5 rounded-full bg-sky-500", !controller.reducedMotion && "animate-pulse")}
+                  aria-hidden
+                />
+                <span className="font-mono text-[10.5px]">S{steps.length + 1}</span>
+                <span>Planning…</span>
+              </span>
+            </div>
+          )}
           {latestVersionLabel && (
             <div
               className={cn(
@@ -376,6 +384,13 @@ export function TreatScene({
                       ? `${selectedStep.columns.length} columns`
                       : formatTargetSummary(selectedStep.columns)}
                   </Badge>
+                  <WorkspaceAskButton
+                    focus={{
+                      kind: "recipe",
+                      label: `Step ${selectedStep.order}: ${selectedStep.label}`,
+                      detail: formatTargetSummary(selectedStep.columns),
+                    }}
+                  />
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                   {selectedStep.columns.length === 1 && (
@@ -447,7 +462,7 @@ export function TreatScene({
           ) : undefined
         }
       >
-        {steps.length === 0 ? (
+        {steps.length === 0 && !liveAgent?.working ? (
           <div className="px-4 py-8 text-center text-muted-foreground text-xs">
             No cleaning steps have been proposed or applied in this run.
           </div>
@@ -535,6 +550,40 @@ export function TreatScene({
                     </TableRow>
                   );
                 })}
+                {liveAgent?.working && (
+                  <TableRow
+                    key={`ghost-step-${steps.length}`}
+                    className="border-sky-500/20 bg-sky-500/[0.03] hover:bg-sky-500/[0.03]"
+                  >
+                    <TableCell className="py-3 pl-4 font-mono text-[11px] text-sky-700 dark:text-sky-300">
+                      S{steps.length + 1}
+                    </TableCell>
+                    <TableCell className="py-3">
+                      <Skeleton className="h-3.5 w-28 rounded" />
+                    </TableCell>
+                    <TableCell className="py-3">
+                      <Skeleton className="h-3.5 w-24 rounded" />
+                    </TableCell>
+                    <TableCell className="py-3">
+                      <Skeleton className="h-3.5 w-5/6 rounded" />
+                    </TableCell>
+                    <TableCell className="py-3">
+                      <span className="inline-flex h-5 items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 font-medium text-[10.5px] text-sky-800 dark:text-sky-300">
+                        <span
+                          className={cn(
+                            "size-1.5 rounded-full bg-sky-500",
+                            !controller.reducedMotion && "animate-pulse",
+                          )}
+                          aria-hidden
+                        />
+                        Planning…
+                      </span>
+                    </TableCell>
+                    <TableCell className="py-3 pr-4 text-right">
+                      <Skeleton className="ml-auto h-6 w-12 rounded-md" />
+                    </TableCell>
+                  </TableRow>
+                )}
               </TableBody>
             </Table>
           </div>

@@ -1,55 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 
-import { Database, Flag, Lightbulb, type LucideIcon, PencilRuler, Play } from "lucide-react";
+import { Flag } from "lucide-react";
 
 import { SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
-import { WORKSPACE_KIND_INFO, WORKSPACE_KINDS, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 
 import { useProjectInbox } from "./data-studio/use-project-inbox";
-import { workspacesUrl } from "./workspace-links";
-
-const ICONS: Record<WorkspaceKind, LucideIcon> = {
-  data: Database,
-  question: Lightbulb,
-  design: PencilRuler,
-  execution: Play,
-};
-
-/** The research modules as plain links. A module's workspaces live on its own page, not in the sidebar. */
-export function WorkspaceModules({ projectId }: { projectId: string }) {
-  const pathname = usePathname();
-  const module = useSearchParams().get("module");
-  const { isMobile, setOpenMobile } = useSidebar();
-  const base = workspacesUrl(projectId);
-  const inWorkspaces = pathname === base || pathname.startsWith(`${base}/`);
-  return (
-    <>
-      {WORKSPACE_KINDS.map((kind) => {
-        const Icon = ICONS[kind];
-        const label = WORKSPACE_KIND_INFO[kind].label;
-        const active = inWorkspaces && (kind === "data" ? !module || module === "data" : module === kind);
-        return (
-          <SidebarMenuItem key={kind}>
-            <SidebarMenuButton asChild tooltip={label} isActive={active}>
-              <Link
-                href={kind === "data" ? base : `${base}?module=${kind}`}
-                prefetch={false}
-                aria-current={active ? "page" : undefined}
-                onClick={() => isMobile && setOpenMobile(false)}
-              >
-                <Icon />
-                <span>{label}</span>
-              </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        );
-      })}
-    </>
-  );
-}
 
 /** Project-wide inbox: decisions and approvals waiting on the person, with their count. */
 export function NeedsYouNavItem({ projectId }: { projectId: string }) {

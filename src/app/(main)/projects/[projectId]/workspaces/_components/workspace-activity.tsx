@@ -18,7 +18,7 @@ import { type StudyRecordItem, subscribeWorkspaceEvents } from "@/lib/api/servic
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { type RunDataset, stageRuns } from "@/lib/api/services/stage-runs";
 
-import { workspacesUrl } from "./workspace-links";
+import { stageUrl } from "./workspace-links";
 
 const numFmt = new Intl.NumberFormat("en-US");
 
@@ -88,6 +88,9 @@ function extractReadableFacts(payload: unknown): {
 function statusPillClass(status: string): string {
   if (status === "completed") {
     return "border-emerald-600/30 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/30 dark:text-emerald-300";
+  }
+  if (status === "failed") {
+    return "border-rose-500/35 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300";
   }
   if (status === "stopped") {
     return "border-amber-500/35 bg-amber-500/10 text-amber-900 dark:border-amber-400/35 dark:text-amber-200";
@@ -178,7 +181,7 @@ function ActivityFrame({
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-6 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button asChild variant="ghost" size="sm" className="-ml-2 text-muted-foreground hover:text-foreground">
-          <Link href={`${workspacesUrl(workspace.project_id)}?module=${encodeURIComponent(workspace.kind)}`}>
+          <Link href={stageUrl(workspace.project_id, workspace.kind)}>
             <ArrowLeft data-icon="inline-start" className="size-3.5" />
             Back to stage
           </Link>

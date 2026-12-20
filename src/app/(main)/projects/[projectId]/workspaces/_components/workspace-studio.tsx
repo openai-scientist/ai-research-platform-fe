@@ -20,7 +20,7 @@ import { WorkspaceShell } from "./data-studio/workspace-shell";
 import { QuestionStudio } from "./question-studio/question-studio";
 import { useCanWrite } from "./use-can-write";
 import { FrozenRunActivity, LegacyWorkspaceActivity } from "./workspace-activity";
-import { workspacesUrl, workspaceUrl } from "./workspace-links";
+import { stageUrl, withStageQuery, workspaceUrl } from "./workspace-links";
 
 export function WorkspaceStudio({
   project,
@@ -40,9 +40,12 @@ export function WorkspaceStudio({
   const query = useWorkspacesQuery(project.id);
   const workspace = query.data?.find((item) => item.id === workspaceId);
   const kind = workspace && isWorkspaceKind(workspace.kind) ? workspace.kind : null;
-  const stageHref = `${workspacesUrl(project.id)}?module=${kind ?? "data"}`;
+  const stageHref = stageUrl(project.id, kind ?? "data");
+  const approveParam = params.get("approve");
   const managementHref =
-    managementView && kind ? `${stageHref}&tab=${managementView}&owner=${encodeURIComponent(workspaceId)}` : null;
+    managementView && kind
+      ? withStageQuery(stageHref, { tab: managementView, owner: workspaceId, approve: approveParam })
+      : null;
   const history = useQuery({
     queryKey: ["stage-history", project.id],
     queryFn: ({ signal }) => stageRuns.history(project.id, signal),

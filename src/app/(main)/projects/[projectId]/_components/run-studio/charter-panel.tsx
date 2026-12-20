@@ -639,7 +639,9 @@ export function CharterReview({
             <Button onClick={() => onAnswer({ option_id: "retry" })} disabled={pending}>
               <RotateCw />
               {pending ? "Asking…" : "Ask the PI again"}
-              {recommendedAction === "retry" && <Badge variant="secondary">PI recommends</Badge>}
+              {recommendedAction === "retry" && (
+                <Badge className="border-emerald-500/40 bg-emerald-600 font-semibold text-white">PI recommends</Badge>
+              )}
             </Button>
           </>
         ) : (
@@ -651,7 +653,9 @@ export function CharterReview({
             <Button onClick={() => onAnswer({ option_id: "endorse", ...extra })} disabled={pending || !draft.charter}>
               <Check />
               {pending ? "Endorsing…" : "Endorse the plan"}
-              {recommendedAction === "endorse" && <Badge variant="secondary">PI recommends</Badge>}
+              {recommendedAction === "endorse" && (
+                <Badge className="border-emerald-500/40 bg-emerald-600 font-semibold text-white">PI recommends</Badge>
+              )}
             </Button>
           </>
         )}

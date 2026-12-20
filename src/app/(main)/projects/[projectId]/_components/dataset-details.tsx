@@ -76,7 +76,7 @@ import { displayDatasetName } from "@/lib/display-filename";
 import { ProjectRole } from "@/types/enums";
 
 import { resolveDatasetExploreAction, resolveVersionExploreAction } from "../explore/_components/explore-url";
-import { workspacesUrl } from "../workspaces/_components/workspace-links";
+import { stageUrl } from "../workspaces/_components/workspace-links";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connections/dataset-connection-source";
 import { useDatasetApproval } from "./dataset-approval";
@@ -359,7 +359,7 @@ export function DatasetDetails({
               <div className="flex max-w-full flex-wrap items-center gap-2">
                 {resolvedLatest && (
                   <Button asChild>
-                    <Link prefetch={false} href={workspacesUrl(project.id)}>
+                    <Link prefetch={false} href={stageUrl(project.id, "data")}>
                       <FlaskConical data-icon="inline-start" />
                       Open in Data Studio
                     </Link>

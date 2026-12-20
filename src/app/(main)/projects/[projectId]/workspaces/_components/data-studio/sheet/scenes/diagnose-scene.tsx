@@ -8,6 +8,7 @@ import { ArrowRight, ExternalLink, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   DIAGNOSE_GROUP_KEYS,
   DIAGNOSE_GROUP_LABELS,
@@ -16,8 +17,9 @@ import {
   type StudioSummaryDiagnoseFinding,
 } from "@/lib/api/services/dsw";
 
+import { WorkspaceAskButton } from "../../../workspace-ask";
 import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
-import { BlueprintTransition, DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
+import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
@@ -361,14 +363,7 @@ export function DiagnoseScene({
 
   return (
     <div data-dsw-waiting={showDiagnoseBlueprint} className="@container relative flex min-w-0 flex-col gap-4">
-      <BlueprintTransition>
-        {showDiagnoseBlueprint && (
-          <DswPhaseBlueprint phase="diagnose" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-        )}
-      </BlueprintTransition>
-      {!showDiagnoseBlueprint && liveAgent?.working && (
-        <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-      )}
+      {liveAgent?.working && <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />}
 
       {staleCount > 0 && (
         <SceneNotice>
@@ -512,6 +507,13 @@ export function DiagnoseScene({
                         Stale
                       </Badge>
                     )}
+                    <WorkspaceAskButton
+                      focus={{
+                        kind: "finding",
+                        label: humanizeName(activeFinding.check || activeFinding.kind),
+                        detail: `${activeScope} · ${categoryMeta(activeCategory).label}`,
+                      }}
+                    />
                   </div>
 
                   {displayReason ? (
@@ -638,11 +640,29 @@ export function DiagnoseScene({
             ))}
         </StoryNarratorBar>
         {matrix.scopes.length === 0 || matrix.activeGroups.length === 0 ? (
-          <div className="px-4 py-8 text-center text-muted-foreground text-xs">
-            {normalized.total === 0
-              ? "No quality findings recorded for this run yet."
-              : "No findings match the current filter."}
-          </div>
+          showDiagnoseBlueprint ? (
+            <div className="overflow-x-auto px-4 pt-3 pb-4">
+              <div className="flex min-w-[32rem] flex-col gap-2">
+                {["dg-sk-1", "dg-sk-2", "dg-sk-3", "dg-sk-4"].map((rowKey, rIdx) => (
+                  <div key={rowKey} className="grid grid-cols-[10rem_repeat(4,minmax(0,1fr))] items-center gap-2">
+                    <Skeleton className="h-3.5 w-28 rounded" />
+                    {["c1", "c2", "c3", "c4"].map((colKey, cIdx) => (
+                      <Skeleton
+                        key={`${rowKey}-${colKey}`}
+                        className={cn("h-7 w-full rounded-md", (rIdx + cIdx) % 2 === 0 ? "opacity-80" : "opacity-35")}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="px-4 py-8 text-center text-muted-foreground text-xs">
+              {normalized.total === 0
+                ? "No quality findings recorded for this run yet."
+                : "No findings match the current filter."}
+            </div>
+          )
         ) : (
           <div className="overflow-x-auto px-4 pt-3 pb-4">
             <table className="w-full min-w-[36rem] border-separate border-spacing-1 text-xs">

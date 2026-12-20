@@ -699,6 +699,7 @@ export function WorkspaceTimeline({
   submittingCallId,
   allPhasesDone,
   hasAgentActivity,
+  runTerminalStatus = null,
   activeDecision = null,
   onHoverPreview,
   onStartAgent,
@@ -719,6 +720,7 @@ export function WorkspaceTimeline({
   userTextOverrides,
   emptyWelcome,
   openRequest,
+  openChatRequest,
   tutor,
   completedCopy,
   readyCopy,
@@ -753,6 +755,8 @@ export function WorkspaceTimeline({
   submittingCallId: string | null;
   allPhasesDone: boolean;
   hasAgentActivity: boolean;
+  /** Terminal run status from the server (`failed` or `stopped`) to suppress misleading "Next for you" prompts. */
+  runTerminalStatus?: "failed" | "stopped" | null;
   /** Active decision card docked onto the expanding composer tray. */
   activeDecision?: DockedDecisionSpec | null;
   /** Independent side-channel Tutor Q&A stream (`POST /workspaces/{id}/ask`, `role="tutor"`). */
@@ -779,6 +783,8 @@ export function WorkspaceTimeline({
   userTextOverrides?: ReadonlyMap<string, string>;
   emptyWelcome?: ReactNode;
   openRequest?: number;
+  /** Increment to open the rail (if collapsed) and switch directly to the Ask the assistant tab. */
+  openChatRequest?: number;
   /** Open and focus a pending decision when arriving from a decision link. */
   focusDecision?: boolean;
   /** Start as the narrow rail (setup keeps the chat one click away). */
@@ -881,6 +887,15 @@ export function WorkspaceTimeline({
     if (choice && choice.id !== pendingId) setChoice(null);
   }, [hiddenGate, choice, pendingId]);
   const reviewedRequest = useRef(0);
+  const lastChatRequest = useRef(0);
+
+  useEffect(() => {
+    if (!openChatRequest || lastChatRequest.current === openChatRequest) return;
+    lastChatRequest.current = openChatRequest;
+    if (setOpen) setOpen(true);
+    else setSetupCollapsed(false);
+    setRailTab("chat");
+  }, [openChatRequest, setOpen]);
 
   useEffect(() => {
     const requested = Boolean(openRequest && reviewedRequest.current !== openRequest);
@@ -1341,7 +1356,60 @@ export function WorkspaceTimeline({
             <TabsContent value="now" className="flex min-h-0 flex-1 flex-col">
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                 <div className="flex flex-col gap-3.5 p-3">
-                  {allPhasesDone && !hasOpenDockDecision ? (
+                  {runTerminalStatus === "failed" ? (
+                    <div
+                      role="status"
+                      className="flex flex-col gap-2 rounded-xl border border-rose-500/35 bg-rose-500/[0.07] px-3.5 py-3 text-xs dark:border-rose-400/35"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 font-semibold text-rose-900 dark:text-rose-200">
+                          <span className="size-1.5 shrink-0 rounded-full bg-rose-500" aria-hidden="true" />
+                          Run failed
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setRailTab("activity")}
+                          className="inline-flex cursor-pointer items-center gap-1 font-medium text-[11px] text-rose-800 underline-offset-4 hover:underline dark:text-rose-300"
+                        >
+                          Inspect activity
+                          <ArrowRight className="size-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <p className="text-[11.5px] text-rose-900/85 leading-relaxed dark:text-rose-200/85">
+                        {(() => {
+                          const failureNote = items.findLast(
+                            (item) =>
+                              (item.kind === "decision_note" && /fail|error/i.test(`${item.title} ${item.detail}`)) ||
+                              (item.kind === "system_job" && item.status === "failed"),
+                          );
+                          if (failureNote?.kind === "decision_note") {
+                            return failureNote.detail || failureNote.title;
+                          }
+                          if (failureNote?.kind === "system_job") {
+                            return failureNote.detail || failureNote.label;
+                          }
+                          return "This run ended with an error. Check Activity for recorded details or start a new run.";
+                        })()}
+                      </p>
+                    </div>
+                  ) : runTerminalStatus === "stopped" ? (
+                    <div
+                      role="status"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-xs"
+                    >
+                      <span className="flex items-center gap-1.5 font-medium text-foreground">
+                        <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/65" aria-hidden="true" />
+                        Run stopped
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setRailTab("activity")}
+                        className="cursor-pointer text-[11px] underline-offset-4 hover:text-foreground hover:underline"
+                      >
+                        Activity
+                      </button>
+                    </div>
+                  ) : allPhasesDone && !hasOpenDockDecision ? (
                     <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3.5 py-2.5 text-emerald-900 text-xs dark:text-emerald-200">
                       <Check className="size-3.5 shrink-0" aria-hidden="true" />
                       <span>{idleSummary()}</span>

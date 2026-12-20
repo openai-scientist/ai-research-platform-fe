@@ -575,14 +575,6 @@ export function HswDataCardDialog({
             <DialogTitle className="font-serif font-semibold text-base text-foreground">
               {domainLabel ? `Data Card · ${domainLabel}` : "Pinned Data Card"}
             </DialogTitle>
-            {data?.version && (
-              <Badge
-                variant="outline"
-                className="h-5 border-teal-700/30 bg-teal-500/10 px-1.5 font-mono text-[10.5px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-              >
-                {data.version}
-              </Badge>
-            )}
             <Badge
               variant="outline"
               className={cn(

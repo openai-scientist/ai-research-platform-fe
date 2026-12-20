@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
@@ -19,6 +19,7 @@ import {
   Lock,
   Play,
   Plug,
+  RefreshCw,
   Sparkles,
   Upload,
 } from "lucide-react";
@@ -47,6 +48,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useWorkspaceSchemaQuery } from "@/hooks/use-data-studio";
 import { useInfiniteDatasets, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
+import { invalidateWorkspaceConfig } from "@/hooks/use-workspace-configuration";
 import { dswHandoff, isAgentMode } from "@/lib/api/services/dsw";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
@@ -118,6 +120,12 @@ const DATA_MODE_HINTS = {
   together: "Review key decisions and higher-risk changes.",
   auto: "Pause only for required approvals.",
 } as const;
+
+const QUESTION_MODE_HINTS: Record<NonNullable<RunStart["mode"]>, string> = {
+  guided: "Stops before every agent decision for your sign-off.",
+  together: "Runs routine work automatically; pauses at key research checkpoints.",
+  auto: "Runs straight through and pauses only for required policy gates.",
+};
 
 const LITERATURE_OPTIONS = [
   {
@@ -495,7 +503,7 @@ export function StartRunDialog({
   const isData = workspace.kind === "data";
   const isQuestion = workspace.kind === "question";
   const draftKey = questionRunDraftKey(userId, projectId, workspace.id);
-  const [restored] = useState(() => {
+  const [restored, setRestored] = useState(() => {
     try {
       return {
         draft:
@@ -524,10 +532,14 @@ export function StartRunDialog({
     queryFn: ({ signal }) => workspaceLinksApi.listLinks(projectId, signal),
     enabled: open && isQuestion,
   });
+  const questionSetup = useRef<QuestionRunSetup>(restored.draft?.setup ?? { run: null, saved: {} });
+  const [createdQuestionRun, setCreatedQuestionRun] = useState<WorkspaceRunRecord | null>(
+    restored.draft?.setup.run ?? null,
+  );
   const stageHistoryQuery = useQuery({
     queryKey: ["stage-history", projectId],
     queryFn: ({ signal }) => stageRuns.history(projectId, signal),
-    enabled: open && isQuestion,
+    enabled: isQuestion && (open || Boolean(createdQuestionRun)),
   });
 
   const [step, setStep] = useState(draft?.step ?? 0);
@@ -558,13 +570,28 @@ export function StartRunDialog({
   const [publicSources, setPublicSources] = useState<"propose_first" | "search_allowed" | "selected_only">(
     draft?.publicSources ?? "propose_first",
   );
+  const [questionMode, setQuestionMode] = useState<NonNullable<RunStart["mode"]> | null>(
+    draft?.mode && isAgentMode(draft.mode) ? draft.mode : null,
+  );
+  const questionModeTouched = useRef(Boolean(draft?.mode && isAgentMode(draft.mode)));
   const [mode, setMode] = useState<NonNullable<RunStart["mode"]>>("together");
+
+  useEffect(() => {
+    if (!open || !isQuestion) return;
+    if (!questionModeTouched.current && inheritedMode) {
+      setQuestionMode(inheritedMode);
+    }
+  }, [inheritedMode, isQuestion, open]);
+
+  useEffect(() => {
+    if (!open || !isQuestion || !workspaceConfig.isError) return;
+    toast.error("Could not load the current workspace mode.", {
+      id: `hsw-setup-mode-error-${workspace.id}`,
+      description: "Choose a mode explicitly, or start without choosing one to keep the current workspace setting.",
+    });
+  }, [isQuestion, open, workspace.id, workspaceConfig.isError]);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
-  const questionSetup = useRef<QuestionRunSetup>(restored.draft?.setup ?? { run: null, saved: {} });
-  const [createdQuestionRun, setCreatedQuestionRun] = useState<WorkspaceRunRecord | null>(
-    restored.draft?.setup.run ?? null,
-  );
   const [previewBusy, setPreviewBusy] = useState(false);
   const [preview, setPreview] = useState<RunPreview | null>(null);
   const [dialogContainer, setDialogContainer] = useState<HTMLDivElement | null>(null);
@@ -586,6 +613,7 @@ export function StartRunDialog({
       questionSource,
       selectedLinkId,
       publicSources,
+      mode: questionMode,
     }),
     [
       step,
@@ -599,6 +627,7 @@ export function StartRunDialog({
       questionSource,
       selectedLinkId,
       publicSources,
+      questionMode,
     ],
   );
   const checkpoint = () => {
@@ -609,8 +638,24 @@ export function StartRunDialog({
         setup: questionSetup.current,
       });
   };
+  const hasQuestionDraftContent =
+    createdQuestionRun !== null ||
+    questionSetup.current.creation !== undefined ||
+    title.trim().length > 0 ||
+    purpose.trim().length > 0 ||
+    researchScope.trim().length > 0 ||
+    decisionUse.trim().length > 0 ||
+    answerA.trim().length > 0 ||
+    answerB.trim().length > 0 ||
+    initialQuestion.text.trim().length > 0;
   useEffect(() => {
-    if (!isQuestion || draftFinished.current || restored.error) return;
+    if (!open || !isQuestion) return;
+    if (!createdQuestionRun && !questionSetup.current.creation) {
+      draftFinished.current = false;
+    }
+  }, [createdQuestionRun, isQuestion, open]);
+  useEffect(() => {
+    if (!isQuestion || draftFinished.current || restored.error || !hasQuestionDraftContent) return;
     try {
       writeQuestionRunDraft(window.sessionStorage, draftKey, {
         version: 1,
@@ -622,7 +667,7 @@ export function StartRunDialog({
         id: "hsw-draft-storage",
       });
     }
-  }, [draftForm, draftKey, isQuestion, restored.error]);
+  }, [draftForm, draftKey, hasQuestionDraftContent, isQuestion, restored.error]);
 
   const versions = useInfiniteDatasetVersions(projectId, isData ? datasetId : "", { kind: "all" });
   const eligibleVersions = useMemo(
@@ -716,13 +761,22 @@ export function StartRunDialog({
     setStep(to);
   };
 
-  const resetForm = () => {
+  const resetForm = useCallback(() => {
     if (isQuestion) {
       draftFinished.current = true;
-      window.sessionStorage.removeItem(draftKey);
+      try {
+        if (typeof window !== "undefined") {
+          window.sessionStorage.removeItem(draftKey);
+        }
+      } catch {
+        // Ignore storage errors when clearing a draft.
+      }
     }
     questionSetup.current = { run: null, saved: {} };
     setCreatedQuestionRun(null);
+    setRestored({ draft: null, error: null });
+    setRecoveryRuns([]);
+    setRecoveryRunId("");
     setStep(0);
     setDir(1);
     setTitle("");
@@ -743,9 +797,26 @@ export function StartRunDialog({
     setQuestionSource("dsw_link");
     setSelectedLinkId("");
     setPublicSources("propose_first");
+    setQuestionMode(inheritedMode);
+    questionModeTouched.current = false;
     setMode("together");
     setPreview(null);
-  };
+  }, [draftKey, inheritedMode, isQuestion]);
+
+  const trackedQuestionRun = useMemo(() => {
+    if (!isQuestion || !createdQuestionRun) return null;
+    return stageHistoryQuery.data?.data.find((run) => run.id === createdQuestionRun.id) ?? null;
+  }, [createdQuestionRun, isQuestion, stageHistoryQuery.data?.data]);
+
+  const setupSummaryNotFound = setupSummary.error instanceof ApiError && setupSummary.error.status === 404;
+
+  // Clear saved setup draft automatically once the tracked run has ended (failed, stopped, completed) or no longer exists.
+  useEffect(() => {
+    if (!isQuestion || !createdQuestionRun || busy || submitting.current) return;
+    if ((trackedQuestionRun && trackedQuestionRun.status !== "running") || setupSummaryNotFound) {
+      resetForm();
+    }
+  }, [busy, createdQuestionRun, isQuestion, resetForm, setupSummaryNotFound, trackedQuestionRun]);
 
   const handleOpenChange = (next: boolean) => {
     if (busy || submitting.current) return;
@@ -941,16 +1012,19 @@ export function StartRunDialog({
   const buildBody = (): RunStart | null => {
     if (hasWizard && !steps.every((_, index) => validateStep(index))) return null;
     if (isQuestion) {
+      const modeField = questionMode ? { mode: questionMode } : {};
       if (questionSource === "dsw_link") {
         return {
           title: title.trim(),
           purpose: purpose.trim() || undefined,
+          ...modeField,
           question_link_id: selectedLinkId,
         };
       }
       return {
         title: title.trim(),
         purpose: purpose.trim() || undefined,
+        ...modeField,
         question_intake: {
           mode: "literature_only",
           objective: purpose.trim() || null,
@@ -1010,6 +1084,9 @@ export function StartRunDialog({
       toast.error("Enter the research problem before starting the run.");
       return;
     }
+    if (isQuestion && !previewOnly) {
+      draftFinished.current = false;
+    }
     submitting.current = true;
     if (previewOnly) setPreviewBusy(true);
     else setBusy(true);
@@ -1024,6 +1101,11 @@ export function StartRunDialog({
         if (isQuestion) {
           questionSetup.current.run = run;
           setCreatedQuestionRun(run);
+          onOpenChange(false);
+          if (request.mode) {
+            void client.invalidateQueries({ queryKey: ["hsw-setup-mode", projectId, workspace.id] });
+            void invalidateWorkspaceConfig(client, projectId, workspace.id);
+          }
           let savingStep = "research problem";
           try {
             const intake = {
@@ -1099,7 +1181,7 @@ export function StartRunDialog({
             await startQuestionAgent(projectId, workspace.id, run.id, questionSetup.current, checkpoint);
           } catch (error) {
             toast.error(error instanceof Error ? error.message : "Could not finish starting the hypothesis run.", {
-              description: `Run ${formatRunNumber(run.number)} was created. Could not finish ${savingStep}. Your draft is kept; retry on this run. The agent has not been confirmed started.`,
+              description: `Run ${formatRunNumber(run.number)} was created. Could not finish ${savingStep}. Reopen New hypothesis run to continue the saved setup. The agent has not been confirmed started.`,
             });
             await client.invalidateQueries({ queryKey: ["stage-history", projectId] });
             if (createdQuestionRun) void setupSummary.refetch();
@@ -1144,11 +1226,19 @@ export function StartRunDialog({
   const aimMeta = AIM_OPTIONS.find((item) => item.value === aim) ?? AIM_OPTIONS[0];
   const modeMeta = MODE_OPTIONS.find((item) => item.value === mode) ?? MODE_OPTIONS[1];
 
+  const effectiveQuestionMode = questionMode ?? inheritedMode;
   const questionPlan = QUESTION_PHASES.map((phase) => ({
     ...phase,
-    stop: inheritedMode === "guided" ? true : inheritedMode === "together" ? phase.togetherStop : false,
+    stop: effectiveQuestionMode === "guided" ? true : effectiveQuestionMode === "together" ? phase.togetherStop : false,
   }));
   const questionStopCount = questionPlan.filter((phase) => phase.stop).length;
+  const questionModeLocked = busy || Boolean(createdQuestionRun) || Boolean(questionSetup.current.creation);
+  const inheritedModeLabel = inheritedMode
+    ? (MODE_OPTIONS.find((option) => option.value === inheritedMode)?.label ?? inheritedMode)
+    : null;
+  const selectedQuestionModeLabel = questionMode
+    ? (MODE_OPTIONS.find((option) => option.value === questionMode)?.label ?? questionMode)
+    : null;
   const mainDialogOpen = open && addDataTab === null;
 
   return (
@@ -1186,11 +1276,26 @@ export function StartRunDialog({
                   : "Set a clear title and purpose for this run."}
             </DialogDescription>
             {createdQuestionRun && (
-              <p role="status" className="text-sm text-muted-foreground">
-                Continuing setup for run {formatRunNumber(createdQuestionRun.number)}. Saved:{" "}
-                {Object.keys(questionSetup.current.saved).join(", ") || "run only"}. The agent has not been confirmed
-                started. Retry uses this run and keeps your draft.
-              </p>
+              <div
+                role="status"
+                className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-900 text-xs dark:border-amber-400/30 dark:text-amber-200"
+              >
+                <span className="min-w-0 flex-1 leading-relaxed">
+                  Continuing setup for run {formatRunNumber(createdQuestionRun.number)}. Saved:{" "}
+                  {Object.keys(questionSetup.current.saved).join(", ") || "run only"}. The agent has not been confirmed
+                  started.
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={busy}
+                  onClick={resetForm}
+                  className="h-7 shrink-0 bg-background text-foreground"
+                >
+                  Start fresh
+                </Button>
+              </div>
             )}
             {isQuestion && questionSetup.current.creation && recoveryRuns.length > 0 && (
               <Field>
@@ -1217,27 +1322,32 @@ export function StartRunDialog({
                       ID: {candidate.id}. Creator: {candidate.started_by ?? "Unavailable"}.
                     </FieldDescription>
                   ))}
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={busy || !recoveryRunId}
-                  onClick={() => {
-                    const candidate = recoveryRuns.find((item) => item.id === recoveryRunId);
-                    if (!candidate) return;
-                    questionSetup.current.run = candidate;
-                    delete questionSetup.current.creation;
-                    try {
-                      checkpoint();
-                    } catch {
-                      toast.error("Could not preserve the recovered run. Enable session storage before continuing.");
-                      return;
-                    }
-                    setCreatedQuestionRun(candidate);
-                    setRecoveryRuns([]);
-                  }}
-                >
-                  Use selected saved run
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy || !recoveryRunId}
+                    onClick={() => {
+                      const candidate = recoveryRuns.find((item) => item.id === recoveryRunId);
+                      if (!candidate) return;
+                      questionSetup.current.run = candidate;
+                      delete questionSetup.current.creation;
+                      try {
+                        checkpoint();
+                      } catch {
+                        toast.error("Could not preserve the recovered run. Enable session storage before continuing.");
+                        return;
+                      }
+                      setCreatedQuestionRun(candidate);
+                      setRecoveryRuns([]);
+                    }}
+                  >
+                    Use selected saved run
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" disabled={busy} onClick={resetForm}>
+                    Start fresh
+                  </Button>
+                </div>
               </Field>
             )}
             {hasWizard && <WizardStepper steps={steps} step={step} disabled={busy || previewBusy} onMove={move} />}
@@ -2171,6 +2281,7 @@ export function StartRunDialog({
                     </FieldGroup>
                   </fieldset>
                 )}
+
                 {isQuestion && step === 3 && (
                   <>
                     {setupSummary.data && !setupSummary.data.data.context.domain_known && (
@@ -2248,13 +2359,123 @@ export function StartRunDialog({
                         limitations. Pinning a card alone does not confirm handoff readiness.
                       </p>
                     )}
-                    <p className="text-sm text-muted-foreground">
-                      Workspace mode:{" "}
-                      {inheritedMode
-                        ? MODE_OPTIONS.find((option) => option.value === inheritedMode)?.label
-                        : "Inherited from workspace settings"}
-                      . This mode is shared by all runs. Starting this run keeps the workspace mode unchanged.
-                    </p>
+                    <Field>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <FieldLabel id="question-run-mode-label">Workspace agent mode</FieldLabel>
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="outline" className="h-5 px-2 font-normal text-[10.5px] text-muted-foreground">
+                            Shared workspace setting
+                          </Badge>
+                          {workspaceConfig.isError && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={workspaceConfig.isFetching}
+                              onClick={() => void workspaceConfig.refetch()}
+                              className="h-6 gap-1 text-[11px]"
+                            >
+                              <RefreshCw
+                                className={cn("size-3", workspaceConfig.isFetching && "animate-spin")}
+                                aria-hidden
+                              />
+                              Retry
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      {workspaceConfig.isPending && !questionMode ? (
+                        <div
+                          className="mt-1 grid gap-2.5 sm:grid-cols-3"
+                          role="status"
+                          aria-label="Loading workspace mode"
+                        >
+                          {[0, 1, 2].map((idx) => (
+                            <Skeleton key={idx} className="h-24 w-full rounded-xl" />
+                          ))}
+                        </div>
+                      ) : (
+                        <RadioGroup
+                          aria-labelledby="question-run-mode-label"
+                          value={questionMode ?? ""}
+                          onValueChange={(value) => {
+                            if (!isAgentMode(value)) return;
+                            questionModeTouched.current = true;
+                            setQuestionMode(value);
+                          }}
+                          disabled={questionModeLocked}
+                          className="mt-1 grid gap-2.5 sm:grid-cols-3"
+                        >
+                          {MODE_OPTIONS.map((opt) => {
+                            const hint = QUESTION_MODE_HINTS[opt.value];
+                            const selected = questionMode === opt.value;
+                            const isCurrent = inheritedMode === opt.value;
+                            const selectedTone =
+                              opt.value === "guided"
+                                ? "border-sky-500/50 bg-sky-500/[0.05] ring-1 ring-sky-500/20 dark:border-sky-400/50"
+                                : opt.value === "together"
+                                  ? "border-teal-600/50 bg-teal-500/[0.05] ring-1 ring-teal-600/20 dark:border-teal-400/50"
+                                  : "border-amber-500/50 bg-amber-500/[0.05] ring-1 ring-amber-500/20 dark:border-amber-400/50";
+                            const dotTone =
+                              opt.value === "guided"
+                                ? "bg-sky-500"
+                                : opt.value === "together"
+                                  ? "bg-teal-600 dark:bg-teal-400"
+                                  : "bg-amber-500";
+                            return (
+                              <label
+                                key={opt.value}
+                                htmlFor={`question-mode-${opt.value}`}
+                                className={cn(
+                                  "relative flex flex-col gap-1.5 rounded-xl border p-3 transition-colors",
+                                  questionModeLocked
+                                    ? "cursor-not-allowed opacity-70"
+                                    : "cursor-pointer hover:bg-muted/50",
+                                  selected && selectedTone,
+                                )}
+                              >
+                                {isCurrent ? (
+                                  <Badge
+                                    variant="outline"
+                                    className="absolute -top-2 right-3 h-4 border-border bg-background px-1.5 text-[10px] text-muted-foreground"
+                                  >
+                                    Current
+                                  </Badge>
+                                ) : opt.recommended ? (
+                                  <Badge
+                                    variant="outline"
+                                    className="absolute -top-2 right-3 h-4 border-teal-600/30 bg-background px-1.5 text-[10px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                                  >
+                                    Recommended
+                                  </Badge>
+                                ) : null}
+                                <span className="flex items-center gap-2 font-semibold text-sm">
+                                  <span className={cn("size-2 shrink-0 rounded-full", dotTone)} aria-hidden />
+                                  {opt.label}
+                                  <RadioGroupItem
+                                    id={`question-mode-${opt.value}`}
+                                    value={opt.value}
+                                    className="ml-auto"
+                                  />
+                                </span>
+                                <span className="text-muted-foreground text-xs leading-snug">{hint}</span>
+                              </label>
+                            );
+                          })}
+                        </RadioGroup>
+                      )}
+
+                      <FieldDescription className="text-xs leading-relaxed">
+                        {questionModeLocked
+                          ? "Run already created. Retrying setup keeps the mode saved with this run."
+                          : workspaceConfig.isError && !questionMode
+                            ? "Current workspace mode is unavailable. Select a mode to update this workspace, or start without selecting one to keep the existing setting."
+                            : selectedQuestionModeLabel && inheritedModeLabel && questionMode !== inheritedMode
+                              ? `Mode is shared across this workspace. Starting this run updates the workspace mode from ${inheritedModeLabel} to ${selectedQuestionModeLabel} for later runs and sessions; running sessions keep their existing gates.`
+                              : "Mode is shared across this workspace, not isolated to a single run. Changing it updates later runs and sessions; running sessions keep their existing gates."}
+                      </FieldDescription>
+                    </Field>
                     <Collapsible className="rounded-xl border">
                       <CollapsibleTrigger asChild>
                         <button
@@ -2273,11 +2494,11 @@ export function StartRunDialog({
                           <div className="flex items-center justify-between gap-2 text-xs">
                             <span className="font-semibold text-foreground">7-phase execution plan</span>
                             <span className="text-muted-foreground">
-                              {!inheritedMode
+                              {!effectiveQuestionMode
                                 ? "Follows workspace mode"
                                 : questionStopCount
                                   ? `${questionStopCount} checkpoint${questionStopCount > 1 ? "s" : ""}`
-                                  : "Runs straight through"}
+                                  : "Policy gates only"}
                             </span>
                           </div>
 
@@ -2298,7 +2519,11 @@ export function StartRunDialog({
                                   </Badge>
                                 ) : (
                                   <span className="text-[11px] text-muted-foreground">
-                                    {inheritedMode ? "Runs on its own" : "Follows workspace mode"}
+                                    {effectiveQuestionMode === "auto"
+                                      ? "Policy gates only"
+                                      : effectiveQuestionMode
+                                        ? "Runs on its own"
+                                        : "Follows workspace mode"}
                                   </span>
                                 )}
                               </li>

@@ -9,6 +9,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { invalidateHswWorkspace, useHswMutationScope } from "@/hooks/use-hsw-workflow";
 import {
@@ -21,13 +22,8 @@ import {
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../../data-studio/sheet/result-story";
 import { stripInternalIdsFromCopy } from "../../data-studio/timeline-reducer";
-import {
-  ConfirmedDecisionsStrip,
-  type HswLiveFeedData,
-  LiveResultTicker,
-  LiveScanBeam,
-  LiveWorkingCanvas,
-} from "../hsw-live-effects";
+import { WorkspaceAskButton } from "../../workspace-ask";
+import { ConfirmedDecisionsStrip, type HswLiveFeedData, LiveResultTicker, LiveScanBeam } from "../hsw-live-effects";
 import { PinDataCardDialog } from "../pin-data-card-dialog";
 import {
   capitalizeSentence,
@@ -140,7 +136,6 @@ export function ContextScene({
   const domainLabel = formatDomainLabel(ctx?.domain);
   const constraints = data?.constraints ?? [];
   const isPinned = (data?.pin_status ?? "").toLowerCase() === "pinned" || Boolean(data?.version);
-  const showContextBlueprint = Boolean(liveAgent?.working && !objective && !purpose?.if_a && !purpose?.if_b);
 
   const hasContextData = Boolean(objective || isPinned || fields.length > 0 || ethicsItems.length > 0);
   const contextStory = useGuidedStory({
@@ -169,47 +164,7 @@ export function ContextScene({
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
-      {showContextBlueprint && liveAgent && (
-        <LiveWorkingCanvas
-          title="Framing study context & governance"
-          scene="auto"
-          choreography={liveAgent}
-          liveFeed={liveFeed}
-          reducedMotion={reducedMotion}
-          slots={[
-            {
-              id: "objective",
-              label: "Study objective",
-              hint: "Clarifying research focus and decision context",
-              stages: ["intake", "context", "objective"],
-              value: objective || null,
-            },
-            {
-              id: "data_card",
-              label: "Pinned Data Card",
-              hint: "Inheriting holdout seal, column roles & constraints",
-              stages: ["data", "pin", "read_input"],
-              value: isPinned ? (data?.version ?? "Pinned") : null,
-            },
-            {
-              id: "decision",
-              label: "Decision criteria (A / B)",
-              hint: "Mapping how findings inform action vs. uncertainty",
-              stages: ["purpose", "decision"],
-              value: purpose?.if_a ? "Recorded" : null,
-            },
-            {
-              id: "ethics",
-              label: "Governance & ethics",
-              hint: "Reviewing ethical safeguards and claim ceiling",
-              stages: ["ethics", "governance"],
-              value: ethicsItems.length > 0 ? `${ethicsReviewed}/${ethicsItems.length} checked` : null,
-            },
-          ]}
-        />
-      )}
-
-      {!showContextBlueprint && liveAgent?.working && (
+      {liveAgent?.working && (
         <LiveResultTicker choreography={liveAgent} liveFeed={liveFeed} reducedMotion={reducedMotion} />
       )}
 
@@ -222,9 +177,16 @@ export function ContextScene({
       >
         <div className="min-w-0 flex-1 basis-72 [overflow-wrap:anywhere]">
           <div className="font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider">Study objective</div>
-          <p className="mt-1 font-heading font-semibold text-base text-foreground leading-snug">
-            {objective || "No study objective recorded yet."}
-          </p>
+          {!objective && liveAgent?.working ? (
+            <div className="mt-1.5 flex flex-col gap-1.5">
+              <Skeleton className="h-5 w-3/4 rounded" />
+              <Skeleton className="h-3.5 w-1/2 rounded" />
+            </div>
+          ) : (
+            <p className="mt-1 font-heading font-semibold text-base text-foreground leading-snug">
+              {objective || "No study objective recorded yet."}
+            </p>
+          )}
           {scope && <p className="mt-1 text-muted-foreground text-xs leading-relaxed">{scope}</p>}
           {liveAgent?.working && liveFeed && (
             <ConfirmedDecisionsStrip facts={liveFeed.confirmedFacts} reducedMotion={reducedMotion} />
@@ -664,8 +626,6 @@ export function QuestionScene({
     }
   };
 
-  const showQuestionBlueprint = Boolean(liveAgent?.working && questions.length === 0);
-
   const guided = useGuidedStory({
     scopeKey: `${storyScope ?? workspaceId}:question`,
     total: questions.length,
@@ -683,44 +643,7 @@ export function QuestionScene({
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
-      {showQuestionBlueprint && liveAgent && (
-        <LiveWorkingCanvas
-          title="Drafting candidate research questions"
-          scene="question_forge"
-          choreography={liveAgent}
-          liveFeed={liveFeed}
-          reducedMotion={reducedMotion}
-          slots={[
-            {
-              id: "signals",
-              label: "Data signals & roles",
-              hint: "Extracting candidate predictors, outcome & adjustments",
-              stages: ["signals", "variables"],
-              value: flowSignals.length > 0 ? `${flowSignals.length} signals` : null,
-            },
-            {
-              id: "candidates",
-              label: "Candidate questions",
-              hint: "Proposing distinct research directions aligned to claim ceiling",
-              stages: ["propose", "question", "directions"],
-            },
-            {
-              id: "scope",
-              label: "Population & completion criteria",
-              hint: "Binding observation unit, eligibility & threats to validity",
-              stages: ["scope", "criteria"],
-            },
-            {
-              id: "primary",
-              label: "Primary selection",
-              hint: "Ranking candidates for researcher approval",
-              stages: ["choose", "select"],
-            },
-          ]}
-        />
-      )}
-
-      {!showQuestionBlueprint && liveAgent?.working && (
+      {liveAgent?.working && (
         <LiveResultTicker choreography={liveAgent} liveFeed={liveFeed} reducedMotion={reducedMotion} />
       )}
 
@@ -834,6 +757,35 @@ export function QuestionScene({
               )}
             </div>
           </div>
+        ) : liveAgent?.working ? (
+          <div className="grid grid-cols-1 items-center gap-3 rounded-xl bg-muted/25 p-3.5 @2xl:grid-cols-[minmax(0,1fr)_2.5rem_minmax(0,1.9fr)_2.5rem_minmax(0,1.4fr)] @2xl:gap-0">
+            <div className="flex flex-wrap gap-1.5 @2xl:flex-col">
+              {flowSignals.length > 0
+                ? flowSignals.map((sig) => (
+                    <div
+                      key={sig}
+                      className="truncate rounded-lg border border-border/80 bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground/90"
+                    >
+                      {sig}
+                    </div>
+                  ))
+                : ["s1", "s2", "s3"].map((k) => <Skeleton key={k} className="h-7 w-full rounded-lg" />)}
+            </div>
+            <FlowWires count={Math.max(1, flowSignals.length || 3)} direction="in" />
+            <div className="flex flex-col gap-2 rounded-xl border border-sky-500/35 bg-background p-4">
+              <div className="flex items-center gap-2">
+                <Skeleton className="h-5 w-16 rounded-full" />
+                <Skeleton className="h-4 w-20 rounded" />
+              </div>
+              <Skeleton className="h-4 w-11/12 rounded" />
+              <Skeleton className="h-4 w-3/4 rounded" />
+            </div>
+            <FlowWires count={2} direction="out" />
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-12 w-full rounded-lg" />
+              <Skeleton className="h-12 w-full rounded-lg" />
+            </div>
+          </div>
         ) : (
           <p className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-4 py-6 text-center text-muted-foreground text-xs">
             No candidate research questions recorded yet.
@@ -866,7 +818,7 @@ export function QuestionScene({
               </>
             ))}
         </StoryNarratorBar>
-        {questions.length === 0 ? (
+        {questions.length === 0 && !liveAgent?.working ? (
           <div className="px-4 py-8 text-center text-muted-foreground text-xs">
             The agent will propose questions using your study brief.
           </div>
@@ -926,18 +878,27 @@ export function QuestionScene({
                       </TableCell>
                       <TableCell className="py-3">
                         {showVerdict ? (
-                          <Badge
-                            variant="outline"
-                            className={cn(
-                              "h-5 px-2 text-[10.5px] transition-transform duration-200",
-                              isActive && guided.beat === 1 && "scale-105",
-                              isPrimary
-                                ? "border-teal-600/35 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                                : "border-border bg-muted/40 text-muted-foreground",
-                            )}
-                          >
-                            {isPrimary ? "Primary" : "Alternative"}
-                          </Badge>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge
+                              variant="outline"
+                              className={cn(
+                                "h-5 px-2 text-[10.5px] transition-transform duration-200",
+                                isActive && guided.beat === 1 && "scale-105",
+                                isPrimary
+                                  ? "border-teal-600/35 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                                  : "border-border bg-muted/40 text-muted-foreground",
+                              )}
+                            >
+                              {isPrimary ? "Primary" : "Alternative"}
+                            </Badge>
+                            <WorkspaceAskButton
+                              focus={{
+                                kind: "question",
+                                label: q.question || q.title,
+                                detail: humanizeHswKey(q.family),
+                              }}
+                            />
+                          </div>
                         ) : (
                           <span className="inline-flex h-5 items-center rounded-full border border-sky-500/35 bg-sky-500/10 px-2 font-mono text-[10px] text-sky-800 dark:text-sky-200">
                             {isActive ? "Evaluating…" : "Pending"}
@@ -979,6 +940,39 @@ export function QuestionScene({
                     </TableRow>
                   );
                 })}
+                {liveAgent?.working && questions.length < 4 && (
+                  <TableRow
+                    key={`ghost-q-${questions.length}`}
+                    className="border-sky-500/20 bg-sky-500/[0.03] hover:bg-sky-500/[0.03]"
+                  >
+                    <TableCell className="py-3 pl-4">
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center gap-2">
+                          <span className="rounded bg-foreground/90 px-1.5 py-px font-mono font-semibold text-[10px] text-background">
+                            Q{questions.length + 1}
+                          </span>
+                          <Skeleton className="h-3.5 w-3/4 rounded" />
+                        </div>
+                        <Skeleton className="h-3 w-1/2 rounded opacity-70" />
+                      </div>
+                    </TableCell>
+                    <TableCell className="py-3">
+                      <Skeleton className="h-4 w-16 rounded" />
+                    </TableCell>
+                    <TableCell className="py-3">
+                      <span className="inline-flex h-5 items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 font-medium text-[10.5px] text-sky-800 dark:text-sky-300">
+                        <span
+                          className={cn("size-1.5 rounded-full bg-sky-500", !reducedMotion && "animate-pulse")}
+                          aria-hidden
+                        />
+                        Drafting…
+                      </span>
+                    </TableCell>
+                    <TableCell className="py-3 pr-4 text-right">
+                      <Skeleton className="ml-auto h-6 w-14 rounded-md" />
+                    </TableCell>
+                  </TableRow>
+                )}
               </TableBody>
             </Table>
           </div>

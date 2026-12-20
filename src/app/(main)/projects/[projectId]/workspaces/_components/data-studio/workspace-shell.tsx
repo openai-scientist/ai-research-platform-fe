@@ -11,7 +11,7 @@ import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import type { RunDetail } from "@/lib/api/services/stage-runs";
 
 import { dataSteps, StudioSteps } from "../studio-steps";
-import { workspacesUrl } from "../workspace-links";
+import { stageUrl } from "../workspace-links";
 import { DataStudio, DataStudioSkeleton } from "./data-studio";
 
 export function WorkspaceShell({
@@ -27,10 +27,12 @@ export function WorkspaceShell({
   workspace: ProjectWorkspace;
   run: Pick<RunDetail, "id" | "number" | "title" | "status" | "purpose" | "goal_review">;
 }) {
-  const stageHref = `${workspacesUrl(project.id)}?module=data`;
+  const stageHref = stageUrl(project.id, "data");
   const runTag = `#${String(run.number).padStart(3, "0")}`;
   const isRunning = run.status === "running";
   const isCompleted = run.status === "completed";
+  const isFailed = run.status === "failed";
+  const isStopped = run.status === "stopped" || run.status === "abandoned";
 
   return (
     <TooltipProvider>
@@ -72,18 +74,29 @@ export function WorkspaceShell({
                           ? "relative inline-flex size-1.5 rounded-full bg-sky-500"
                           : isCompleted
                             ? "relative inline-flex size-1.5 rounded-full bg-emerald-500"
-                            : "relative inline-flex size-1.5 rounded-full bg-amber-500"
+                            : isFailed
+                              ? "relative inline-flex size-1.5 rounded-full bg-rose-500"
+                              : isStopped
+                                ? "relative inline-flex size-1.5 rounded-full bg-muted-foreground/60"
+                                : "relative inline-flex size-1.5 rounded-full bg-amber-500"
                       }
                     />
                   </span>
                   <span className="shrink-0 font-mono text-muted-foreground">{runTag}</span>
                   <span className="min-w-0 flex-1 truncate font-medium text-foreground">{run.title}</span>
-                  {!isRunning && (
+                  {isFailed ? (
+                    <Badge
+                      variant="outline"
+                      className="h-4.5 shrink-0 border-rose-500/35 bg-rose-500/10 px-1.5 text-[10px] text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+                    >
+                      Failed
+                    </Badge>
+                  ) : !isRunning ? (
                     <Badge variant="outline" className="h-4.5 shrink-0 gap-1 px-1.5 text-[10px] text-muted-foreground">
                       <Lock className="size-2.5" aria-hidden />
                       Read-only
                     </Badge>
-                  )}
+                  ) : null}
                 </div>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">

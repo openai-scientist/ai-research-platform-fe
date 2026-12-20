@@ -754,8 +754,8 @@ export function SheetDecisionPanel({
                                 <span className="break-words">{opt.label}</span>
                                 {opt.recommended && (
                                   <Badge
-                                    variant="secondary"
-                                    className="inline-flex h-4 shrink-0 items-center rounded-full bg-emerald-500/15 px-1.5 font-semibold text-[10px] text-emerald-700 dark:text-emerald-300"
+                                    variant="outline"
+                                    className="inline-flex h-4 shrink-0 items-center rounded-full border-emerald-600/30 bg-emerald-500/15 px-1.5 font-semibold text-[10px] text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300"
                                   >
                                     recommended
                                   </Badge>
@@ -972,7 +972,14 @@ export function SheetGateBody({
                   />
                   <span className="flex min-w-0 flex-wrap items-center gap-1.5 font-semibold text-sm">
                     <span className="break-words">{opt.label}</span>
-                    {opt.recommended && <Badge variant="secondary">recommended</Badge>}
+                    {opt.recommended && (
+                      <Badge
+                        variant="outline"
+                        className="border-emerald-600/30 bg-emerald-500/15 font-semibold text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300"
+                      >
+                        recommended
+                      </Badge>
+                    )}
                   </span>
                   {options.length > 1 && canWrite && idx < 9 ? (
                     <Kbd className="row-span-2 hidden self-start sm:inline-flex">{idx + 1}</Kbd>

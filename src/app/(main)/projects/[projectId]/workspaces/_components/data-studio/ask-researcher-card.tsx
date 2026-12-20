@@ -106,8 +106,8 @@ export function AskResearcherCard({
                     <span>{option.label}</span>
                     {option.recommended && (
                       <Badge
-                        variant="secondary"
-                        className="inline-flex h-4 items-center rounded-full bg-emerald-500/15 px-1.5 font-semibold text-[10px] text-emerald-700 dark:text-emerald-300"
+                        variant="outline"
+                        className="inline-flex h-4 items-center rounded-full border-emerald-600/30 bg-emerald-500/15 px-1.5 font-semibold text-[10px] text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300"
                       >
                         recommended
                       </Badge>

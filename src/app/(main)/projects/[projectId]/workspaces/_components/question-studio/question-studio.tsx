@@ -10,10 +10,12 @@ import { ArrowRight, ChevronLeft, Flag, Lightbulb, Lock } from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   hswRootKey,
+  invalidateHswWorkspace,
   useHswCanvas,
   useHswEvidence,
   useHswHandoff,
@@ -25,7 +27,7 @@ import {
 import { useWorkspaceAgent } from "@/hooks/use-workspace-agent";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
-import type { QuestionPhaseKey, WorkspaceRunRecord } from "@/lib/api/services/hsw";
+import { hswApi, type QuestionPhaseKey, type WorkspaceRunRecord } from "@/lib/api/services/hsw";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
@@ -40,7 +42,8 @@ import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeli
 import { useOpenDecisions, WorkspaceTimeline } from "../data-studio/workspace-timeline";
 import { StudioLayout } from "../studio-layout";
 import { type StudioStep, StudioStepPage, StudioSteps } from "../studio-steps";
-import { workspacesUrl, workspaceUrl } from "../workspace-links";
+import { questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
+import { stageUrl, workspaceUrl } from "../workspace-links";
 import { adaptHswGate } from "./hsw-gate-adapter";
 import { deriveHswLiveChoreography } from "./hsw-live-choreography";
 import { deriveHswLiveFeed } from "./hsw-live-effects";
@@ -211,7 +214,6 @@ export function QuestionStudio({
     if (!turnFailed || agent.isReplaying || latestTurnNote?.kind !== "decision_note") return;
     toast.error(latestTurnNote.detail || "The agent could not finish this turn.", {
       id: `hsw-turn-failed-${workspace.id}-${latestTurnNote.id}`,
-      position: "bottom-right",
     });
   }, [agent.isReplaying, latestTurnNote, turnFailed, workspace.id]);
   const previous = useRef({ workspace: workspace.id, completedCount, lastSeq, status, replaying: agent.isReplaying });
@@ -252,6 +254,7 @@ export function QuestionStudio({
   const [viewedPhase, setViewedPhase] = useState<QuestionPhaseKey | null>(null);
   const activePhase: QuestionPhaseKey = following || viewedPhase === null ? serverCurrentPhase : viewedPhase;
   const [openDecision, setOpenDecision] = useState(0);
+  const [openChatRequest, setOpenChatRequest] = useState(0);
   const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null);
 
   const [localTutor, setLocalTutor] = useState<TimelineItem[]>([]);
@@ -275,6 +278,25 @@ export function QuestionStudio({
 
   const tutorRunning = agent.tutorBusy || agent.timeline.tutor.turnStatus !== "idle";
   const hasWaiting = Boolean(openAsk || openApproval);
+  const hswRunToastDescription = [formatRunTag(currentRun.number), currentRun.title || workspace.name]
+    .filter(Boolean)
+    .join(" · ");
+  const prevHswStatusRef = useRef<{ id: string; status: string }>({
+    id: currentRun.id,
+    status: currentRun.status,
+  });
+
+  useEffect(() => {
+    const prev = prevHswStatusRef.current;
+    prevHswStatusRef.current = { id: currentRun.id, status: currentRun.status };
+    if (prev.id === currentRun.id && prev.status === "running" && currentRun.status === "completed") {
+      toast.success("Hypothesis run completed", {
+        id: `hsw-run-completed-${currentRun.id}`,
+        description: hswRunToastDescription || undefined,
+      });
+    }
+  }, [currentRun.id, currentRun.status, hswRunToastDescription]);
+
   const hswCompletedReady =
     canWrite &&
     currentRun.status === "running" &&
@@ -292,6 +314,10 @@ export function QuestionStudio({
       try {
         await stageRuns.finish(project.id, workspace.id, currentRun.id, "completed", undefined, { handoff: true });
         if (!cancelled) {
+          toast.success("Hypothesis run completed", {
+            id: `hsw-run-completed-${currentRun.id}`,
+            description: hswRunToastDescription || undefined,
+          });
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["stage-history", project.id] }),
             queryClient.invalidateQueries({ queryKey: hswRootKey(project.id, workspace.id) }),
@@ -304,7 +330,7 @@ export function QuestionStudio({
     return () => {
       cancelled = true;
     };
-  }, [currentRun.id, hswCompletedReady, project.id, queryClient, workspace.id]);
+  }, [currentRun.id, hswCompletedReady, hswRunToastDescription, project.id, queryClient, workspace.id]);
   const [nowMode, setComposerMode] = useNowComposerMode(openAsk?.callId);
   const steps: StudioStep<QuestionPhaseKey>[] = PHASE_ORDER.map(({ key, label, group }) => ({
     note: {
@@ -331,24 +357,78 @@ export function QuestionStudio({
           ? "in_progress"
           : (phaseMap.get(key)?.state ?? "unknown"),
   }));
-  const runDisplayStatus = turnRunning
-    ? "running"
-    : hasWaiting
-      ? "waiting"
-      : doneCount >= 7 && !turnFailed
+  const runFailed = currentRun.status === "failed";
+  const runStopped = currentRun.status === "stopped" || currentRun.status === "abandoned";
+  const runTerminalStatus = runFailed ? "failed" : runStopped ? "stopped" : null;
+  const runDisplayStatus = runFailed
+    ? "failed"
+    : runStopped
+      ? "stopped"
+      : currentRun.status === "completed"
         ? "completed"
-        : "paused";
+        : turnRunning
+          ? "running"
+          : hasWaiting
+            ? "waiting"
+            : doneCount >= 7 && !turnFailed
+              ? "completed"
+              : "paused";
 
-  const showPausedBanner = !turnRunning && !hasWaiting && doneCount < 7 && agent.timeline.hasAgentActivity;
+  const showPausedBanner =
+    !runTerminalStatus && !turnRunning && !hasWaiting && doneCount < 7 && agent.timeline.hasAgentActivity;
+  const critiqueBlockers = studioSummaryQuery.data?.review?.critique?.blockers;
   const pauseExplanation = useMemo(
     () =>
       showPausedBanner
         ? derivePauseExplanation(agent.timeline, {
-            blockers: studioSummaryQuery.data?.review?.critique?.blockers ?? [],
+            // each blocker is an open review finding; the banner names it by its text
+            blockers: (critiqueBlockers ?? []).flatMap((blocker) =>
+              typeof blocker.text === "string" ? [blocker.text] : [],
+            ),
           })
         : null,
-    [agent.timeline, showPausedBanner, studioSummaryQuery.data?.review?.critique?.blockers],
+    [agent.timeline, showPausedBanner, critiqueBlockers],
   );
+  // The review runs once per round; another round is the researcher's call, which the agent cannot
+  // make for them. When the review went stale, the banner offers that round instead of "Continue".
+  const critiqueStale =
+    (serverCurrentPhase === "critique" || serverCurrentPhase === "handoff") &&
+    (studioSummaryQuery.data?.review?.critique?.state ?? "").toLowerCase() === "stale";
+  const [rerunningCritique, setRerunningCritique] = useState(false);
+  const bannerExplanation = useMemo(
+    () =>
+      pauseExplanation && critiqueStale
+        ? {
+            ...pauseExplanation,
+            tone: "warning" as const,
+            title: "Review out of date",
+            reason:
+              "The hypotheses changed after the independent review. Only you can start another review round; the agent cannot run it.",
+            fullDetail: pauseExplanation.reason,
+          }
+        : pauseExplanation,
+    [critiqueStale, pauseExplanation],
+  );
+  const rerunCritique = async () => {
+    if (rerunningCritique) return;
+    setRerunningCritique(true);
+    try {
+      const response = await hswApi.runCritique(project.id, workspace.id, currentRun.id);
+      if (response.data.state === "failed") {
+        const reason = typeof response.data.reason === "string" ? response.data.reason : undefined;
+        toast.error("Independent critique failed", { description: reason });
+      } else {
+        toast.success("Independent critique started.", {
+          description: "Continue the run once the new review is in.",
+        });
+      }
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : "Could not run independent critique.");
+    } finally {
+      await invalidateHswWorkspace(queryClient, project.id, workspace.id);
+      setRerunningCritique(false);
+    }
+  };
 
   const activeLiveStep =
     agent.timeline.liveSteps?.findLast((step) => step.status === "running") ?? agent.timeline.liveSteps?.at(-1) ?? null;
@@ -428,7 +508,7 @@ export function QuestionStudio({
 
   const activeQueries = [phasesQuery, studioSummaryQuery];
   const missingQueries = activeQueries.filter((query) => query.isError && !query.data);
-  const galleryHref = `${workspacesUrl(project.id)}?module=question`;
+  const galleryHref = stageUrl(project.id, "question");
   const pinnedData = progressQuery.data?.data;
 
   const renderComposer = (mode: string) => {
@@ -503,487 +583,547 @@ export function QuestionStudio({
     );
   };
 
+  const handleAskFocus = (focus: WorkspaceAskFocus, customText?: string) => {
+    if (!isRunWritable) return;
+    const text = customText?.trim() || questionForWorkspaceFocus(focus);
+    const attachedContext = focus.detail
+      ? `${focus.kind}: ${focus.label} — ${focus.detail}`
+      : `${focus.kind}: ${focus.label}`;
+    setOpenChatRequest((n) => n + 1);
+    const now = new Date().toISOString();
+    const waiting: string[] = [];
+    if (openAsk) waiting.push(openAsk.question);
+    for (const approval of openApprovals) waiting.push(approval.title);
+    setLocalTutor((prev) => [
+      ...prev,
+      {
+        id: `tutor-opt-${crypto.randomUUID()}`,
+        kind: "user_message",
+        actor: "you",
+        text,
+        tag: "to the agent",
+        createdAt: now,
+        seq: agent.timeline.lastSeq + 0.1 + prev.length * 0.01,
+      },
+    ]);
+    void agent.askTutor(text, {
+      stage: activePhase,
+      stage_label: activePhaseMeta.label,
+      tab: attachedContext,
+      editable: canWrite,
+      waiting,
+    });
+  };
+
   return (
-    <TooltipProvider>
-      <StudioLayout
-        label={workspace.name}
-        style={affectTheme}
-        pending={hasWaiting}
-        sidebar={
-          <nav aria-label="Workspace" className="flex min-h-0 w-[15.5rem] flex-1 flex-col bg-sidebar">
-            {/* Top pinned: Workspace identity + Status/Run bar + Needs you cue */}
-            <div className="flex shrink-0 flex-col gap-1.5 border-b border-border/70 px-2 pt-2.5 pb-2.5">
-              <div className="flex items-center gap-2 rounded-lg px-1.5 py-1">
-                <span className="grid size-7 shrink-0 place-items-center rounded-md border border-teal-700/25 bg-teal-500/10 text-teal-800 dark:border-teal-400/30 dark:text-teal-300">
-                  <Lightbulb aria-hidden className="size-3.5" />
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <b className="truncate font-semibold text-[13px] leading-tight">{workspace.name}</b>
-                  <span className="truncate text-[11px] text-muted-foreground">
-                    {pinnedData?.domain ?? "Hypothesis workspace"}
+    <WorkspaceAskContext.Provider value={isRunWritable ? handleAskFocus : null}>
+      <TooltipProvider>
+        <StudioLayout
+          label={workspace.name}
+          style={affectTheme}
+          pending={hasWaiting}
+          sidebar={
+            <nav aria-label="Workspace" className="flex min-h-0 w-[15.5rem] flex-1 flex-col bg-sidebar">
+              {/* Top pinned: Workspace identity + Status/Run bar + Needs you cue */}
+              <div className="flex shrink-0 flex-col gap-1.5 border-b border-border/70 px-2 pt-2.5 pb-2.5">
+                <div className="flex items-center gap-2 rounded-lg px-1.5 py-1">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-md border border-teal-700/25 bg-teal-500/10 text-teal-800 dark:border-teal-400/30 dark:text-teal-300">
+                    <Lightbulb aria-hidden className="size-3.5" />
                   </span>
-                </span>
-                {pinnedData?.workspace_id && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="shrink-0 text-teal-700 dark:text-teal-400">
-                        <Lock className="size-3.5" aria-label="Pinned to Data Card" />
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>Pinned to Data Card</TooltipContent>
-                  </Tooltip>
-                )}
-              </div>
-
-              {currentRun && (
-                <div className="flex items-center gap-1.5 px-2 py-1 text-xs">
-                  <PulseDot
-                    className={STATUS_TONE[runDisplayStatus].dot}
-                    pulse={runDisplayStatus === "running" || runDisplayStatus === "waiting"}
-                  />
-                  <span className="font-mono text-muted-foreground">{formatRunTag(currentRun.number)}</span>
-                  <span className="truncate font-medium">{currentRun.title}</span>
-                </div>
-              )}
-
-              {/* Slim Needs you banner (matches DSW) */}
-              {hasWaiting && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleFollowAgent();
-                    setOpenDecision((n) => n + 1);
-                  }}
-                  className="mt-0.5 flex w-full cursor-pointer items-center gap-1.5 rounded-md border border-amber-600/30 bg-amber-500/10 px-2 py-1 text-left text-amber-900 text-xs transition-colors hover:bg-amber-500/15 dark:border-amber-400/30 dark:text-amber-200"
-                >
-                  <Flag className="size-3 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate font-medium">
-                    {openApproval && !openAsk ? "Review approval" : (openAsk?.question ?? "Decision waiting")}
-                  </span>
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums opacity-75">
-                    {Number(Boolean(openAsk)) + openApprovals.length}
-                  </span>
-                </button>
-              )}
-            </div>
-
-            {/* Middle scrollable: compact foldable 7-step journey (always visible like DSW) */}
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <StudioSteps
-                foldable
-                compact
-                steps={steps}
-                active={view === "run" ? activePhase : null}
-                onSelect={handleSelectPhase}
-              />
-            </div>
-          </nav>
-        }
-        header={
-          view === "run" ? (
-            <RunBar
-              runLabel={currentRun ? `Run ${formatRunTag(currentRun.number)}` : "Hypothesis studio"}
-              title={currentRun?.title || workspace.name}
-              status={runDisplayStatus}
-              galleryHref={galleryHref}
-              backLabel="Question stage"
-              agentMode={agent.mode}
-              onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
-              canWrite={isRunWritable}
-            />
-          ) : (
-            <>
-              <Button
-                asChild
-                variant="ghost"
-                size="xs"
-                className="h-7 shrink-0 px-1.5 text-muted-foreground text-xs hover:text-foreground"
-              >
-                <Link href={galleryHref}>
-                  <ChevronLeft data-icon="inline-start" className="size-3.5" />
-                  <span className="max-sm:sr-only">Hypothesis workspaces</span>
-                </Link>
-              </Button>
-              <span aria-hidden className="text-muted-foreground/60 text-xs">
-                /
-              </span>
-              <h1 className="shrink-0 font-medium text-[13px]">{HSW_VIEW_TITLES[view]}</h1>
-              <span className="min-w-0 truncate text-muted-foreground text-xs">{workspace.name}</span>
-            </>
-          )
-        }
-        aside={
-          view === "run" ? (
-            <WorkspaceTimeline
-              questionWorkflow
-              agentLabel="Hypothesis agent"
-              expandedGates
-              actionHost={isViewingWorkingPhase ? actionHost : null}
-              doneCount={doneCount}
-              stepCount={steps.length}
-              onCurrentStep={handleFollowAgent}
-              currentStep={steps.find((step) => step.key === serverCurrentPhase)?.label ?? "Hypothesis workflow"}
-              userTextOverrides={agent.userTextOverrides}
-              projectId={project.id}
-              userId={userId}
-              studioPhase="ready"
-              items={agent.timeline.items.map(adaptHswGate)}
-              tutor={tutorTimeline}
-              streaming={agent.timeline.streaming}
-              liveSteps={agent.timeline.liveSteps}
-              turnStartedAtMs={agent.timeline.turnStartedAtMs}
-              turnStatus={agent.timeline.turnStatus}
-              pauseExplanation={pauseExplanation}
-              activeActor={agent.timeline.activeActor}
-              streamStatus={agent.streamStatus}
-              selection={null}
-              onSelectPhaseCard={handleFollowAgent}
-              exploreHref={null}
-              canWrite={isRunWritable}
-              busyAgentAction={agent.busyAction}
-              submittingCallId={agent.submittingCallId}
-              allPhasesDone={doneCount >= 7}
-              hasAgentActivity={agent.timeline.hasAgentActivity}
-              openRequest={openDecision}
-              activeDecision={null}
-              onStartAgent={() => void agent.startAgent(QUESTION_START_PROMPT)}
-              onAnswerAsk={(callId, payload) => void agent.answerAsk(callId, payload)}
-              onDecideApproval={(input) => void agent.decideApproval(input)}
-              composer={openApproval && !openAsk ? null : renderComposer(nowMode)}
-              askComposer={renderComposer("ask")}
-              context={{
-                version: pinnedData?.readiness ? `Data Card · ${pinnedData.readiness}` : null,
-                sealed: (pinnedData?.held_out?.rows ?? 0) > 0,
-                locks: [],
-                review: reviews[agent.mode],
-                pending: Number(Boolean(openAsk)) + openApprovals.length,
-              }}
-              completedCopy="All seven hypothesis phases are complete. Review the handoff brief for Experiment Design."
-              readyCopy={{
-                title: "Workspace ready for the Hypothesis agent",
-                description: "The agent works through all 7 phases and stops whenever a decision is yours.",
-                cta: "Start the Hypothesis agent",
-              }}
-            />
-          ) : view === "handoffs" ? null : (
-            <HswContractAside
-              projectId={project.id}
-              workspace={workspace}
-              progress={progressQuery.data}
-              phases={phasesQuery.data}
-              evidence={evidenceQuery.data}
-              doneCount={doneCount}
-              stepCount={steps.length}
-              onSelectPhase={handleSelectPhase}
-            />
-          )
-        }
-      >
-        {view !== "run" ? (
-          <div className="min-h-0 flex-1 overflow-y-auto bg-background px-5 py-6 md:px-10 md:py-7">
-            {view === "runs" && (
-              <HswRunHistoryView
-                projectId={project.id}
-                workspace={workspace}
-                runs={runs}
-                runsLoading={runsQuery.isPending}
-                steps={steps}
-                doneCount={doneCount}
-                currentPhaseLabel={
-                  steps.find((step) => step.key === phasesQuery.data?.current)?.label ?? activePhaseMeta.label
-                }
-                hasWaiting={hasWaiting}
-                progress={progressQuery.data}
-                canvas={canvasQuery.data}
-                handoff={handoffQuery.data}
-                canWrite={canWrite}
-                onOpenRun={() => navigateView("run")}
-                onNewRun={() => setNewRunOpen(true)}
-              />
-            )}
-            {view === "handoffs" && (
-              <>
-                <HswHandoffsView
-                  projectId={project.id}
-                  workspace={workspace}
-                  runs={runs}
-                  handoff={handoffQuery.data}
-                  progress={progressQuery.data}
-                  openRun={openRun}
-                  canWrite={canWrite}
-                  selectedId={selectedHandoffId}
-                  onSelect={setSelectedHandoffId}
-                  onOpenHandoffStep={() => handleSelectPhase("handoff")}
-                  onNewRun={canWrite ? () => setNewRunOpen(true) : undefined}
-                />
-                <HswHandoffDetailDialog
-                  open={selectedHandoffId !== null}
-                  onOpenChange={(open) => {
-                    if (!open) setSelectedHandoffId(null);
-                  }}
-                  projectId={project.id}
-                  workspace={workspace}
-                  runs={runs}
-                  progress={progressQuery.data}
-                  phases={phasesQuery.data}
-                  canvas={canvasQuery.data}
-                  evidence={evidenceQuery.data}
-                  handoff={handoffQuery.data}
-                  doneCount={doneCount}
-                  stepCount={steps.length}
-                  selectedId={selectedHandoffId}
-                  canWrite={canWrite}
-                  onSelectPhase={handleSelectPhase}
-                />
-              </>
-            )}
-            {view === "settings" && (
-              <HswSettingsView
-                projectId={project.id}
-                workspace={workspace}
-                progress={progressQuery.data}
-                canvas={canvasQuery.data}
-                handoff={handoffQuery.data}
-                canWrite={canWrite}
-              />
-            )}
-          </div>
-        ) : (
-          <main
-            aria-label="Hypothesis studio canvas"
-            className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
-          >
-            <StudioStepPage
-              onSelect={handleSelectPhase}
-              steps={steps}
-              active={activePhase}
-              title={activePhaseMeta.headline}
-              purpose={activePhaseMeta.subtitle}
-            >
-              {turnRunning &&
-                (isViewingWorkingPhase ? (
-                  <LiveWorkstreamBanner choreography={liveChoreography} reducedMotion={reducedMotion} />
-                ) : (
-                  <FollowAgentBanner
-                    choreography={liveChoreography}
-                    workingPhaseLabel={workingPhaseLabel}
-                    onFollow={handleFollowAgent}
-                    reducedMotion={reducedMotion}
-                  />
-                ))}
-              {hasWaiting && !isViewingWorkingPhase && (
-                <div
-                  role="status"
-                  className="sticky top-2.5 z-30 flex flex-wrap items-center justify-between gap-2.5 overflow-hidden rounded-xl border border-amber-500/35 bg-background/92 px-3.5 py-2 text-xs shadow-sm backdrop-blur-md"
-                >
-                  <span aria-hidden className="pointer-events-none absolute inset-0 rounded-xl bg-amber-500/[0.08]" />
-                  <div className="relative z-10 flex min-w-0 items-center gap-2">
-                    <Flag className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
-                    <span className="truncate text-amber-950 dark:text-amber-100">
-                      <strong className="font-semibold">Decision waiting</strong> on{" "}
-                      <strong className="font-semibold">{workingPhaseLabel}</strong>
-                      {(openAsk?.question ?? openApproval?.title) && (
-                        <span className="hidden text-amber-900/80 sm:inline dark:text-amber-200/80">
-                          {" "}
-                          · {openAsk?.question ?? openApproval?.title}
-                        </span>
-                      )}
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <b className="truncate font-semibold text-[13px] leading-tight">{workspace.name}</b>
+                    <span className="truncate text-[11px] text-muted-foreground">
+                      {pinnedData?.domain ?? "Hypothesis workspace"}
                     </span>
+                  </span>
+                  {pinnedData?.workspace_id && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="shrink-0 text-teal-700 dark:text-teal-400">
+                          <Lock className="size-3.5" aria-label="Pinned to Data Card" />
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent>Pinned to Data Card</TooltipContent>
+                    </Tooltip>
+                  )}
+                </div>
+
+                {currentRun && (
+                  <div className="flex items-center gap-1.5 px-2 py-1 text-xs">
+                    <PulseDot
+                      className={STATUS_TONE[runDisplayStatus].dot}
+                      pulse={runDisplayStatus === "running" || runDisplayStatus === "waiting"}
+                    />
+                    <span className="font-mono text-muted-foreground">{formatRunTag(currentRun.number)}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium">{currentRun.title}</span>
+                    {runFailed && (
+                      <Badge
+                        variant="outline"
+                        className="h-4.5 shrink-0 border-rose-500/35 bg-rose-500/10 px-1.5 text-[10px] text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+                      >
+                        Failed
+                      </Badge>
+                    )}
                   </div>
+                )}
+
+                {/* Slim Needs you banner (matches DSW) */}
+                {hasWaiting && (
                   <button
                     type="button"
                     onClick={() => {
                       handleFollowAgent();
                       setOpenDecision((n) => n + 1);
                     }}
-                    className="relative z-10 inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-amber-600 px-3 font-medium text-white text-xs shadow-2xs transition-opacity hover:opacity-90 dark:bg-amber-500"
+                    className="mt-0.5 flex w-full cursor-pointer items-center gap-1.5 rounded-md border border-amber-600/30 bg-amber-500/10 px-2 py-1 text-left text-amber-900 text-xs transition-colors hover:bg-amber-500/15 dark:border-amber-400/30 dark:text-amber-200"
                   >
-                    <span>Review decision</span>
-                    <ArrowRight className="size-3" aria-hidden />
+                    <Flag className="size-3 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {openApproval && !openAsk ? "Review approval" : (openAsk?.question ?? "Decision waiting")}
+                    </span>
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums opacity-75">
+                      {Number(Boolean(openAsk)) + openApprovals.length}
+                    </span>
                   </button>
-                </div>
-              )}
-              {pauseExplanation && (
-                <PausedRunBanner
-                  explanation={pauseExplanation}
-                  workingPhaseLabel={workingPhaseLabel}
-                  actionLabel={
-                    isRunWritable ? `${turnFailed ? "Retry" : "Continue"} ${workingPhaseMeta.label}` : undefined
+                )}
+              </div>
+
+              {/* Middle scrollable: compact foldable 7-step journey (always visible like DSW) */}
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <StudioSteps
+                  foldable
+                  compact
+                  steps={steps}
+                  active={view === "run" ? activePhase : null}
+                  onSelect={handleSelectPhase}
+                />
+              </div>
+            </nav>
+          }
+          header={
+            view === "run" ? (
+              <RunBar
+                runLabel={currentRun ? `Run ${formatRunTag(currentRun.number)}` : "Hypothesis studio"}
+                title={currentRun?.title || workspace.name}
+                status={runDisplayStatus}
+                galleryHref={galleryHref}
+                backLabel="Question stage"
+                agentMode={agent.mode}
+                onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
+                canWrite={isRunWritable}
+              />
+            ) : (
+              <>
+                <Button
+                  asChild
+                  variant="ghost"
+                  size="xs"
+                  className="h-7 shrink-0 px-1.5 text-muted-foreground text-xs hover:text-foreground"
+                >
+                  <Link href={galleryHref}>
+                    <ChevronLeft data-icon="inline-start" className="size-3.5" />
+                    <span className="max-sm:sr-only">Hypothesis workspaces</span>
+                  </Link>
+                </Button>
+                <span aria-hidden className="text-muted-foreground/60 text-xs">
+                  /
+                </span>
+                <h1 className="shrink-0 font-medium text-[13px]">{HSW_VIEW_TITLES[view]}</h1>
+                <span className="min-w-0 truncate text-muted-foreground text-xs">{workspace.name}</span>
+              </>
+            )
+          }
+          aside={
+            view === "run" ? (
+              <WorkspaceTimeline
+                questionWorkflow
+                agentLabel="Hypothesis agent"
+                expandedGates
+                actionHost={isViewingWorkingPhase ? actionHost : null}
+                doneCount={doneCount}
+                stepCount={steps.length}
+                runTerminalStatus={runTerminalStatus}
+                onCurrentStep={handleFollowAgent}
+                currentStep={steps.find((step) => step.key === serverCurrentPhase)?.label ?? "Hypothesis workflow"}
+                userTextOverrides={agent.userTextOverrides}
+                projectId={project.id}
+                userId={userId}
+                studioPhase="ready"
+                items={agent.timeline.items.map(adaptHswGate)}
+                tutor={tutorTimeline}
+                streaming={agent.timeline.streaming}
+                liveSteps={agent.timeline.liveSteps}
+                turnStartedAtMs={agent.timeline.turnStartedAtMs}
+                turnStatus={agent.timeline.turnStatus}
+                pauseExplanation={pauseExplanation}
+                activeActor={agent.timeline.activeActor}
+                streamStatus={agent.streamStatus}
+                selection={null}
+                onSelectPhaseCard={handleFollowAgent}
+                exploreHref={null}
+                canWrite={isRunWritable}
+                busyAgentAction={agent.busyAction}
+                submittingCallId={agent.submittingCallId}
+                allPhasesDone={doneCount >= 7}
+                hasAgentActivity={agent.timeline.hasAgentActivity}
+                openRequest={openDecision}
+                openChatRequest={openChatRequest}
+                activeDecision={null}
+                onStartAgent={() => void agent.startAgent(QUESTION_START_PROMPT)}
+                onAnswerAsk={(callId, payload) => void agent.answerAsk(callId, payload)}
+                onDecideApproval={(input) => void agent.decideApproval(input)}
+                composer={openApproval && !openAsk ? null : renderComposer(nowMode)}
+                askComposer={renderComposer("ask")}
+                context={{
+                  version: pinnedData?.readiness ? `Data Card · ${pinnedData.readiness}` : null,
+                  sealed: (pinnedData?.held_out?.rows ?? 0) > 0,
+                  locks: [],
+                  review: reviews[agent.mode],
+                  pending: Number(Boolean(openAsk)) + openApprovals.length,
+                }}
+                completedCopy="All seven hypothesis phases are complete. Review the handoff brief for Experiment Design."
+                readyCopy={{
+                  title: "Workspace ready for the Hypothesis agent",
+                  description: "The agent works through all 7 phases and stops whenever a decision is yours.",
+                  cta: "Start the Hypothesis agent",
+                }}
+              />
+            ) : view === "handoffs" ? null : (
+              <HswContractAside
+                projectId={project.id}
+                workspace={workspace}
+                progress={progressQuery.data}
+                phases={phasesQuery.data}
+                evidence={evidenceQuery.data}
+                doneCount={doneCount}
+                stepCount={steps.length}
+                onSelectPhase={handleSelectPhase}
+              />
+            )
+          }
+        >
+          {view !== "run" ? (
+            <div className="min-h-0 flex-1 overflow-y-auto bg-background px-5 py-6 md:px-10 md:py-7">
+              {view === "runs" && (
+                <HswRunHistoryView
+                  projectId={project.id}
+                  workspace={workspace}
+                  runs={runs}
+                  runsLoading={runsQuery.isPending}
+                  steps={steps}
+                  doneCount={doneCount}
+                  currentPhaseLabel={
+                    steps.find((step) => step.key === phasesQuery.data?.current)?.label ?? activePhaseMeta.label
                   }
-                  disabled={Boolean(agent.busyAction)}
-                  onContinue={
-                    isRunWritable
-                      ? () => {
-                          handleFollowAgent();
-                          void agent.sendText(
-                            `Continue working on ${workingPhaseMeta.label} (${serverCurrentPhase}) and advance through the remaining phases until the next decision or handoff.`,
-                          );
-                        }
-                      : undefined
-                  }
+                  hasWaiting={hasWaiting}
+                  progress={progressQuery.data}
+                  canvas={canvasQuery.data}
+                  handoff={handoffQuery.data}
+                  canWrite={canWrite}
+                  onOpenRun={() => navigateView("run")}
+                  onNewRun={() => setNewRunOpen(true)}
                 />
               )}
-              {activeQueries.some((query) => query.isPending) ? (
-                <p role="status" className="p-6 text-sm text-muted-foreground">
-                  Loading workspace…
-                </p>
-              ) : missingQueries.length > 0 ? (
-                <Button
-                  className="m-5"
-                  variant="outline"
-                  onClick={() => {
-                    for (const query of missingQueries) void query.refetch();
-                  }}
-                >
-                  Reload workspace data
-                </Button>
-              ) : (
-                <div className="flex flex-col gap-4">
-                  <HswHeaderStrip
-                    context={studioSummaryQuery.data?.context}
-                    canPin={isRunWritable}
-                    onInspectDataCard={() => setDataCardDialogOpen(true)}
-                    onPinDataCard={() => setHeaderPinDialogOpen(true)}
+              {view === "handoffs" && (
+                <>
+                  <HswHandoffsView
+                    projectId={project.id}
+                    workspace={workspace}
+                    runs={runs}
+                    handoff={handoffQuery.data}
+                    progress={progressQuery.data}
+                    openRun={openRun}
+                    canWrite={canWrite}
+                    selectedId={selectedHandoffId}
+                    onSelect={setSelectedHandoffId}
+                    onOpenHandoffStep={() => handleSelectPhase("handoff")}
+                    onNewRun={canWrite ? () => setNewRunOpen(true) : undefined}
                   />
-
-                  {activePhase === "context" && (
-                    <ContextScene
-                      projectId={project.id}
-                      workspaceId={workspace.id}
-                      storyScope={currentRun.id}
-                      canWrite={isRunWritable}
-                      summary={studioSummaryQuery.data}
-                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
-                      liveFeed={liveFeed}
-                      reducedMotion={reducedMotion}
-                      onInspectDataCard={() => setDataCardDialogOpen(true)}
-                      onPinnedDataCard={(sourceName) => {
-                        if (isRunWritable && !turnRunning) {
-                          void agent.sendText(
-                            `I have linked and pinned the published Data Card from ${sourceName}. Please read the pinned handoff with read_input and continue through the research phases.`,
-                          );
-                        }
-                      }}
-                    />
-                  )}
-
-                  {activePhase === "question" && (
-                    <QuestionScene
-                      projectId={project.id}
-                      workspaceId={workspace.id}
-                      storyScope={currentRun.id}
-                      canWrite={isRunWritable}
-                      summary={studioSummaryQuery.data}
-                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
-                      liveFeed={liveFeed}
-                      reducedMotion={reducedMotion}
-                      onOpenHypotheses={() => handleSelectPhase("hypothesis")}
-                    />
-                  )}
-
-                  {activePhase === "literature" && (
-                    <LiteratureScene
-                      storyScope={currentRun.id}
-                      summary={studioSummaryQuery.data}
-                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
-                      liveFeed={liveFeed}
-                      reducedMotion={reducedMotion}
-                      running={turnRunning}
-                      onStart={
-                        isRunWritable && !agent.busyAction && !hasWaiting
-                          ? () =>
-                              void agent.sendText(
-                                "Review the literature for the primary question. Screen studies and extract verified evidence.",
-                              )
-                          : undefined
-                      }
-                    />
-                  )}
-
-                  {activePhase === "synthesis" && (
-                    <SynthesisScene
-                      storyScope={currentRun.id}
-                      summary={studioSummaryQuery.data}
-                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
-                      liveFeed={liveFeed}
-                      reducedMotion={reducedMotion}
-                      onOpenHypotheses={() => handleSelectPhase("hypothesis")}
-                    />
-                  )}
-
-                  {activePhase === "hypothesis" && (
-                    <HypothesisScene
-                      projectId={project.id}
-                      workspaceId={workspace.id}
-                      storyScope={currentRun.id}
-                      canWrite={isRunWritable}
-                      summary={studioSummaryQuery.data}
-                      progress={progressQuery.data}
-                      liveFeed={liveFeed}
-                      reducedMotion={reducedMotion}
-                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
-                      onOpenQuestion={() => handleSelectPhase("question")}
-                      onOpenSynthesis={() => handleSelectPhase("synthesis")}
-                    />
-                  )}
-
-                  {activePhase === "critique" && (
-                    <CritiqueScene
-                      projectId={project.id}
-                      workspaceId={workspace.id}
-                      storyScope={currentRun.id}
-                      canWrite={isRunWritable}
-                      summary={studioSummaryQuery.data}
-                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
-                      liveFeed={liveFeed}
-                      reducedMotion={reducedMotion}
-                    />
-                  )}
-
-                  {activePhase === "handoff" && (
-                    <HandoffScene
-                      storyScope={currentRun.id}
-                      summary={studioSummaryQuery.data}
-                      liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
-                      liveFeed={liveFeed}
-                      reducedMotion={reducedMotion}
-                      onNavigate={handleSelectPhase}
-                    />
-                  )}
-
-                  <HswDataCardDialog
-                    open={dataCardDialogOpen}
-                    onOpenChange={setDataCardDialogOpen}
-                    context={studioSummaryQuery.data?.context}
-                    review={studioSummaryQuery.data?.review}
+                  <HswHandoffDetailDialog
+                    open={selectedHandoffId !== null}
+                    onOpenChange={(open) => {
+                      if (!open) setSelectedHandoffId(null);
+                    }}
+                    projectId={project.id}
+                    workspace={workspace}
+                    runs={runs}
+                    progress={progressQuery.data}
+                    phases={phasesQuery.data}
+                    canvas={canvasQuery.data}
+                    evidence={evidenceQuery.data}
+                    handoff={handoffQuery.data}
+                    doneCount={doneCount}
+                    stepCount={steps.length}
+                    selectedId={selectedHandoffId}
+                    canWrite={canWrite}
+                    onSelectPhase={handleSelectPhase}
                   />
-
-                  {isRunWritable && (
-                    <PinDataCardDialog
-                      open={headerPinDialogOpen}
-                      onOpenChange={setHeaderPinDialogOpen}
-                      projectId={project.id}
-                      workspaceId={workspace.id}
-                      objective={studioSummaryQuery.data?.context.objective}
-                      onPinned={(sourceName) => {
-                        if (isRunWritable && !turnRunning) {
-                          void agent.sendText(
-                            `I have linked and pinned the published Data Card from ${sourceName}. Please read the pinned handoff with read_input and continue through the research phases.`,
-                          );
-                        }
-                      }}
-                    />
-                  )}
-                </div>
+                </>
               )}
-            </StudioStepPage>
-            <div
-              ref={setActionHost}
-              className="flex max-h-[65%] min-h-0 shrink-0 flex-col overflow-y-auto empty:hidden"
-            />
-          </main>
-        )}
-      </StudioLayout>
-    </TooltipProvider>
+              {view === "settings" && (
+                <HswSettingsView
+                  projectId={project.id}
+                  workspace={workspace}
+                  progress={progressQuery.data}
+                  canvas={canvasQuery.data}
+                  handoff={handoffQuery.data}
+                  canWrite={canWrite}
+                />
+              )}
+            </div>
+          ) : (
+            <main
+              aria-label="Hypothesis studio canvas"
+              className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+            >
+              <StudioStepPage
+                onSelect={handleSelectPhase}
+                steps={steps}
+                active={activePhase}
+                title={activePhaseMeta.headline}
+                purpose={activePhaseMeta.subtitle}
+              >
+                {turnRunning &&
+                  (isViewingWorkingPhase ? (
+                    <LiveWorkstreamBanner choreography={liveChoreography} reducedMotion={reducedMotion} />
+                  ) : (
+                    <FollowAgentBanner
+                      choreography={liveChoreography}
+                      workingPhaseLabel={workingPhaseLabel}
+                      onFollow={handleFollowAgent}
+                      reducedMotion={reducedMotion}
+                    />
+                  ))}
+                {hasWaiting && !isViewingWorkingPhase && (
+                  <div
+                    role="status"
+                    className="sticky top-2.5 z-30 flex flex-wrap items-center justify-between gap-2.5 overflow-hidden rounded-xl border border-amber-500/35 bg-background/92 px-3.5 py-2 text-xs shadow-sm backdrop-blur-md"
+                  >
+                    <span aria-hidden className="pointer-events-none absolute inset-0 rounded-xl bg-amber-500/[0.08]" />
+                    <div className="relative z-10 flex min-w-0 items-center gap-2">
+                      <Flag className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+                      <span className="truncate text-amber-950 dark:text-amber-100">
+                        <strong className="font-semibold">Decision waiting</strong> on{" "}
+                        <strong className="font-semibold">{workingPhaseLabel}</strong>
+                        {(openAsk?.question ?? openApproval?.title) && (
+                          <span className="hidden text-amber-900/80 sm:inline dark:text-amber-200/80">
+                            {" "}
+                            · {openAsk?.question ?? openApproval?.title}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleFollowAgent();
+                        setOpenDecision((n) => n + 1);
+                      }}
+                      className="relative z-10 inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-amber-600 px-3 font-medium text-white text-xs shadow-2xs transition-opacity hover:opacity-90 dark:bg-amber-500"
+                    >
+                      <span>Review decision</span>
+                      <ArrowRight className="size-3" aria-hidden />
+                    </button>
+                  </div>
+                )}
+                {bannerExplanation && (
+                  <PausedRunBanner
+                    explanation={bannerExplanation}
+                    workingPhaseLabel={workingPhaseLabel}
+                    actionLabel={
+                      !isRunWritable
+                        ? undefined
+                        : critiqueStale
+                          ? rerunningCritique
+                            ? "Running critique…"
+                            : "Re-run critique"
+                          : `${turnFailed ? "Retry" : "Continue"} ${workingPhaseMeta.label}`
+                    }
+                    disabled={Boolean(agent.busyAction) || rerunningCritique}
+                    onContinue={
+                      isRunWritable && critiqueStale
+                        ? () => void rerunCritique()
+                        : isRunWritable
+                          ? () => {
+                              handleFollowAgent();
+                              void agent.sendText(
+                                `Continue working on ${workingPhaseMeta.label} (${serverCurrentPhase}) and advance through the remaining phases until the next decision or handoff.`,
+                              );
+                            }
+                          : undefined
+                    }
+                  />
+                )}
+                {activeQueries.some((query) => query.isPending) ? (
+                  <p role="status" className="p-6 text-sm text-muted-foreground">
+                    Loading workspace…
+                  </p>
+                ) : missingQueries.length > 0 ? (
+                  <Button
+                    className="m-5"
+                    variant="outline"
+                    onClick={() => {
+                      for (const query of missingQueries) void query.refetch();
+                    }}
+                  >
+                    Reload workspace data
+                  </Button>
+                ) : (
+                  <div className="flex flex-col gap-4">
+                    <HswHeaderStrip
+                      context={studioSummaryQuery.data?.context}
+                      canPin={isRunWritable}
+                      onInspectDataCard={() => setDataCardDialogOpen(true)}
+                      onPinDataCard={() => setHeaderPinDialogOpen(true)}
+                    />
+
+                    {activePhase === "context" && (
+                      <ContextScene
+                        projectId={project.id}
+                        workspaceId={workspace.id}
+                        storyScope={currentRun.id}
+                        canWrite={isRunWritable}
+                        summary={studioSummaryQuery.data}
+                        liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                        liveFeed={liveFeed}
+                        reducedMotion={reducedMotion}
+                        onInspectDataCard={() => setDataCardDialogOpen(true)}
+                        onPinnedDataCard={(sourceName) => {
+                          if (isRunWritable && !turnRunning) {
+                            void agent.sendText(
+                              `I have linked and pinned the published Data Card from ${sourceName}. Please read the pinned handoff with read_input and continue through the research phases.`,
+                            );
+                          }
+                        }}
+                      />
+                    )}
+
+                    {activePhase === "question" && (
+                      <QuestionScene
+                        projectId={project.id}
+                        workspaceId={workspace.id}
+                        storyScope={currentRun.id}
+                        canWrite={isRunWritable}
+                        summary={studioSummaryQuery.data}
+                        liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                        liveFeed={liveFeed}
+                        reducedMotion={reducedMotion}
+                        onOpenHypotheses={() => handleSelectPhase("hypothesis")}
+                      />
+                    )}
+
+                    {activePhase === "literature" && (
+                      <LiteratureScene
+                        storyScope={currentRun.id}
+                        summary={studioSummaryQuery.data}
+                        liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                        liveFeed={liveFeed}
+                        reducedMotion={reducedMotion}
+                        running={turnRunning}
+                        onStart={
+                          isRunWritable && !agent.busyAction && !hasWaiting
+                            ? () =>
+                                void agent.sendText(
+                                  "Review the literature for the primary question. Screen studies and extract verified evidence.",
+                                )
+                            : undefined
+                        }
+                      />
+                    )}
+
+                    {activePhase === "synthesis" && (
+                      <SynthesisScene
+                        storyScope={currentRun.id}
+                        summary={studioSummaryQuery.data}
+                        canvas={canvasQuery.data}
+                        topic={currentRun?.title || project.name}
+                        runLabel={currentRun ? formatRunTag(currentRun.number) : "Run"}
+                        runDate={currentRun?.finished_at ?? currentRun?.started_at ?? undefined}
+                        liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                        liveFeed={liveFeed}
+                        reducedMotion={reducedMotion}
+                        onOpenHypotheses={() => handleSelectPhase("hypothesis")}
+                      />
+                    )}
+
+                    {activePhase === "hypothesis" && (
+                      <HypothesisScene
+                        projectId={project.id}
+                        workspaceId={workspace.id}
+                        storyScope={currentRun.id}
+                        canWrite={isRunWritable}
+                        summary={studioSummaryQuery.data}
+                        progress={progressQuery.data}
+                        liveFeed={liveFeed}
+                        reducedMotion={reducedMotion}
+                        liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                        onOpenQuestion={() => handleSelectPhase("question")}
+                        onOpenSynthesis={() => handleSelectPhase("synthesis")}
+                      />
+                    )}
+
+                    {activePhase === "critique" && (
+                      <CritiqueScene
+                        projectId={project.id}
+                        workspaceId={workspace.id}
+                        storyScope={currentRun.id}
+                        canWrite={isRunWritable}
+                        summary={studioSummaryQuery.data}
+                        liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                        liveFeed={liveFeed}
+                        reducedMotion={reducedMotion}
+                      />
+                    )}
+
+                    {activePhase === "handoff" && (
+                      <HandoffScene
+                        storyScope={currentRun.id}
+                        summary={studioSummaryQuery.data}
+                        canvas={canvasQuery.data}
+                        topic={currentRun?.title || project.name}
+                        runLabel={currentRun ? formatRunTag(currentRun.number) : "Run"}
+                        runDate={currentRun?.finished_at ?? currentRun?.started_at ?? undefined}
+                        liveAgent={turnRunning && isViewingWorkingPhase ? liveChoreography : null}
+                        liveFeed={liveFeed}
+                        reducedMotion={reducedMotion}
+                        onNavigate={handleSelectPhase}
+                      />
+                    )}
+
+                    <HswDataCardDialog
+                      open={dataCardDialogOpen}
+                      onOpenChange={setDataCardDialogOpen}
+                      context={studioSummaryQuery.data?.context}
+                      review={studioSummaryQuery.data?.review}
+                    />
+
+                    {isRunWritable && (
+                      <PinDataCardDialog
+                        open={headerPinDialogOpen}
+                        onOpenChange={setHeaderPinDialogOpen}
+                        projectId={project.id}
+                        workspaceId={workspace.id}
+                        objective={studioSummaryQuery.data?.context.objective}
+                        onPinned={(sourceName) => {
+                          if (isRunWritable && !turnRunning) {
+                            void agent.sendText(
+                              `I have linked and pinned the published Data Card from ${sourceName}. Please read the pinned handoff with read_input and continue through the research phases.`,
+                            );
+                          }
+                        }}
+                      />
+                    )}
+                  </div>
+                )}
+              </StudioStepPage>
+              <div
+                ref={setActionHost}
+                className="flex max-h-[65%] min-h-0 shrink-0 flex-col overflow-y-auto empty:hidden"
+              />
+            </main>
+          )}
+        </StudioLayout>
+      </TooltipProvider>
+    </WorkspaceAskContext.Provider>
   );
 }

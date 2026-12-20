@@ -21,11 +21,12 @@ import {
   type StudioReviewSummary,
 } from "@/lib/api/services/dsw";
 
+import { WorkspaceAskButton } from "../../../workspace-ask";
 import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { CritiquePanel } from "../../workflow/phase-4-diagnose/critique-panel";
 import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
 import { splitLabel, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
-import { BlueprintTransition, DswLiveActionStrip, DswLiveScanBeam, DswPhaseBlueprint } from "../dsw-live-blueprints";
+import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import { type GuidedStoryController, StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
@@ -537,14 +538,25 @@ function AuditGatesStack({
                   </p>
                 ) : (
                   <ul className="flex flex-col gap-1.5 text-xs leading-snug">
-                    {visibleBlocked.map((item) => (
-                      <li key={item.name} className="flex items-start gap-2 text-rose-800 dark:text-rose-300">
-                        <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">
-                          {formatBlockedCheckCopy(item, repeatedFailed)}
-                        </span>
-                      </li>
-                    ))}
+                    {visibleBlocked.map((item) => {
+                      const checkCopy = formatBlockedCheckCopy(item, repeatedFailed);
+                      return (
+                        <li
+                          key={item.name}
+                          className="flex flex-wrap items-start gap-x-2 gap-y-1 text-rose-800 dark:text-rose-300"
+                        >
+                          <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                          <span className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{checkCopy}</span>
+                          <WorkspaceAskButton
+                            focus={{
+                              kind: "check",
+                              label: humanizeCheck(item.name),
+                              detail: checkCopy,
+                            }}
+                          />
+                        </li>
+                      );
+                    })}
                     {hiddenBlockedCount > 0 && (
                       <li className="flex items-start gap-2 text-amber-800 dark:text-amber-300">
                         <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -708,14 +720,7 @@ export function VerifyScene({
       data-dsw-waiting={showVerifyBlueprint}
       className="@container relative flex min-w-0 flex-col gap-4 text-foreground"
     >
-      <BlueprintTransition>
-        {showVerifyBlueprint && (
-          <DswPhaseBlueprint phase="verify" choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-        )}
-      </BlueprintTransition>
-      {!showVerifyBlueprint && liveAgent?.working && (
-        <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />
-      )}
+      {liveAgent?.working && <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />}
 
       {/* 1. Top Readiness Ring Summary (matching HSW Step 06) */}
       <ReadinessRingBanner
@@ -785,6 +790,7 @@ export function VerifyScene({
           workspaceId={workspaceId}
           datasetId={datasetInfo?.datasetId}
           canWrite={canWrite}
+          agentWorking={Boolean(liveAgent?.working)}
           onErrorAction={() => void critiqueQuery.refetch()}
         />
 
@@ -865,6 +871,13 @@ export function VerifyScene({
                                 ×{entry.count}
                               </span>
                             )}
+                            <WorkspaceAskButton
+                              focus={{
+                                kind: "limitation",
+                                label: entry.title,
+                                detail: entry.columns.length > 0 ? entry.columns.join(", ") : entry.sourceLabel,
+                              }}
+                            />
                           </div>
                           <span className="shrink-0 text-[10.5px] text-muted-foreground">{entry.sourceLabel}</span>
                         </div>

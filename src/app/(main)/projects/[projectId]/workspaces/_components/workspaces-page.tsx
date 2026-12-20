@@ -5,13 +5,21 @@ import { useSearchParams } from "next/navigation";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useWorkspacesQuery } from "@/hooks/use-workspaces-query";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
-import { isWorkspaceKind } from "@/lib/api/services/fetch-workspaces";
+import { isWorkspaceKind, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 
 import { StageHub } from "./stage-hub";
 
-export function WorkspacesPage({ project, userId }: { project: ProjectItem; userId: string }) {
+export function WorkspacesPage({
+  project,
+  userId,
+  defaultKind,
+}: {
+  project: ProjectItem;
+  userId: string;
+  defaultKind?: WorkspaceKind;
+}) {
   const module = useSearchParams().get("module");
-  const kind = module && isWorkspaceKind(module) ? module : "data";
+  const kind = defaultKind ?? (module && isWorkspaceKind(module) ? module : "data");
   const query = useWorkspacesQuery(project.id);
   if (query.isPending) {
     return (

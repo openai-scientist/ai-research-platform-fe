@@ -12,14 +12,10 @@ import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { AuthUser } from "@/lib/auth/auth-config";
 import type { ProjectSummary } from "@/lib/projects/project-data";
-import {
-  getProjectFooterItems,
-  getProjectSidebarItems,
-  PROJECT_RESEARCH_GROUP_ID,
-} from "@/navigation/sidebar/project-sidebar-items";
+import { getProjectFooterItems, getProjectSidebarItems } from "@/navigation/sidebar/project-sidebar-items";
 import type { NavMainLinkItem } from "@/navigation/sidebar/sidebar-items";
 
-import { NeedsYouNavItem, WorkspaceModules } from "../workspaces/_components/workspace-modules";
+import { NeedsYouNavItem } from "../workspaces/_components/workspace-modules";
 import { ProjectSwitcher } from "./project-switcher";
 
 function ProjectSidebarFooter({ items }: { readonly items: readonly NavMainLinkItem[] }) {
@@ -91,7 +87,6 @@ export function ProjectSidebar({
       items={items}
       groupMenuAfter={{
         1: <NeedsYouNavItem projectId={activeProject.id} />,
-        [PROJECT_RESEARCH_GROUP_ID]: <WorkspaceModules projectId={activeProject.id} />,
       }}
       footer={<ProjectSidebarFooter items={footerItems} />}
       showQuickCreate={false}

@@ -1,3 +1,5 @@
+import type { RunStart } from "@/lib/api/services/stage-runs";
+
 import type { InitialResearchQuestion } from "../question-run-fields";
 import type { QuestionRunSetup } from "./question-run-setup";
 
@@ -16,6 +18,7 @@ export interface QuestionRunDraft {
     questionSource: "dsw_link" | "literature_only";
     selectedLinkId: string;
     publicSources: "propose_first" | "search_allowed" | "selected_only";
+    mode?: NonNullable<RunStart["mode"]> | null;
   };
 }
 

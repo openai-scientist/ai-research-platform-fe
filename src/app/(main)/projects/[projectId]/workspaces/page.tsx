@@ -1,18 +1,33 @@
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 
-import { getProjectAccess } from "@/lib/auth/project-access";
-import { getAuthenticatedUser } from "@/server/auth";
-import { getWorkspaceProject } from "@/server/projects";
+import { stageUrl } from "./_components/workspace-links";
 
-import { WorkspacesPage } from "./_components/workspaces-page";
+function forwardedSearch(search: Record<string, string | string[] | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(search)) {
+    if (key === "module" || value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) params.append(key, item);
+    } else {
+      params.set(key, value);
+    }
+  }
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
 
-export default async function Page({ params }: { params: Promise<{ projectId: string }> }) {
+export default async function Page({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ projectId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { projectId } = await params;
-  const user = await getAuthenticatedUser(projectId);
-  if (!user) redirect("/auth/login");
-  const project = await getWorkspaceProject(projectId);
-  if (!project) notFound();
-  if (!getProjectAccess(project.my_role, project.status).canRead) redirect("/projects");
+  const search = await searchParams;
+  const rawModule = Array.isArray(search.module) ? search.module[0] : search.module;
+  const targetKind =
+    rawModule === "question" || rawModule === "design" || rawModule === "execution" ? rawModule : "data";
 
-  return <WorkspacesPage project={project} userId={user.id} />;
+  redirect(`${stageUrl(projectId, targetKind)}${forwardedSearch(search)}`);
 }

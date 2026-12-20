@@ -117,7 +117,7 @@ export function runPosition(run: RunItem) {
   return { label, number: index + 1, total: states.length || RUN_PHASE_KEYS.length };
 }
 
-export type RunDisplay = "running" | "waiting" | "completed" | "paused";
+export type RunDisplay = "running" | "waiting" | "completed" | "paused" | "stopped" | "failed";
 export function displayOf(run: RunItem): RunDisplay {
   if (run.state === "waiting") return "waiting";
   if (run.state === "done") return "completed";

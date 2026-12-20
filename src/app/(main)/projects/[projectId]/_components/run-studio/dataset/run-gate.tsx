@@ -223,7 +223,18 @@ export function RunGate({
                   <FieldContent>
                     <FieldTitle id={`${inputId}-label`} className="flex-wrap gap-x-2 gap-y-1">
                       <span>{label}</span>
-                      {isDefault && <Badge variant="secondary">{isNeutralDefault ? "Default" : "Recommended"}</Badge>}
+                      {isDefault && (
+                        <Badge
+                          variant={isNeutralDefault ? "secondary" : "outline"}
+                          className={
+                            isNeutralDefault
+                              ? undefined
+                              : "border-emerald-600/30 bg-emerald-500/15 font-semibold text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300"
+                          }
+                        >
+                          {isNeutralDefault ? "Default" : "Recommended"}
+                        </Badge>
+                      )}
                     </FieldTitle>
                     {option.description && <FieldDescription>{option.description}</FieldDescription>}
                   </FieldContent>
