@@ -18,13 +18,29 @@ export type WorkspaceAskKind =
   | "hypothesis"
   | "evidence"
   | "objection"
-  | "brief";
+  | "brief"
+  | "phase"
+  | "source";
 
 export interface WorkspaceAskFocus {
   kind: WorkspaceAskKind;
   label: string;
   detail?: string;
   prompt?: string;
+}
+
+function clip(text: string, max: number): string {
+  const flat = text.replace(/s+/g, " ").trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
+}
+
+/** The parts of the screen a question carries, within the lengths the backend takes. */
+export function askScreen(focus: WorkspaceAskFocus | null, tab: string | null, waiting: readonly string[]) {
+  return {
+    tab: tab ? clip(tab, 60) : null,
+    focus: focus ? { kind: focus.kind, label: clip(focus.label, 200), text: clip(focus.detail ?? "", 2000) } : null,
+    waiting: waiting.slice(0, 8).map((item) => clip(item, 300)),
+  };
 }
 
 export type WorkspaceAskFn = (focus: WorkspaceAskFocus, text?: string) => void;
@@ -64,6 +80,10 @@ export function questionForWorkspaceFocus(focus: WorkspaceAskFocus): string {
       return `Explain the literature evidence "${focus.label}"${detailSuffix}: what does it support or challenge for my research question?`;
     case "objection":
       return `What does this critique objection "${focus.label}"${detailSuffix} mean, and how should I address or revise around it?`;
+    case "phase":
+      return `Walk me through "${focus.label}"${detailSuffix}: what was decided here, on what evidence, and what should I check before moving on?`;
+    case "source":
+      return `Explain this source "${focus.label}"${detailSuffix}: what does it actually claim, how strong is it, and how does it bear on my question?`;
     case "brief":
       return `Explain this section of the handoff brief "${focus.label}"${detailSuffix}: what will the next stage test and what should I double-check before approving?`;
     default:
@@ -76,11 +96,14 @@ export function WorkspaceAskButton({
   text,
   label = "Ask",
   className,
+  onAsked,
 }: {
   focus: WorkspaceAskFocus;
   text?: string;
   label?: string;
   className?: string;
+  /** Runs after the question is sent, e.g. to close the dialog the button sits in. */
+  onAsked?: () => void;
 }) {
   const ask = useWorkspaceAsk();
   if (!ask) return null;
@@ -90,6 +113,7 @@ export function WorkspaceAskButton({
       onClick={(event) => {
         event.stopPropagation();
         ask(focus, text);
+        onAsked?.();
       }}
       className={cn(
         "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-blue-700 text-xs outline-none transition-colors hover:bg-blue-500/10 focus-visible:ring-2 focus-visible:ring-ring dark:text-blue-300",

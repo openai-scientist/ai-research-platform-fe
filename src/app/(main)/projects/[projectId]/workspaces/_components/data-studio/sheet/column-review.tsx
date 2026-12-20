@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ColumnRole } from "@/lib/api/services/dsw";
 
+import { WorkspaceAskButton } from "../../workspace-ask";
 import { AgentSpotlightBadge, type LiveAgentChoreography, useChangedKeys } from "./live-agent-choreography";
 import { type GuidedStoryController, StoryNarratorBar, StoryReplayButton, useGuidedStory } from "./result-story";
 import { formatMaybeInt, SceneDetailDialog, SceneKpiBand, SceneNotice } from "./scenes/scene-shared";
@@ -711,6 +712,14 @@ function GroupRows({
                     />
                   )}
                   {isSpotlit && liveAgent && <AgentSpotlightBadge actor={liveAgent.actor} compact />}
+                  <WorkspaceAskButton
+                    className="opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                    focus={{
+                      kind: "column",
+                      label: row.name,
+                      detail: `${row.type} · ${roleDisplayLabel(row.effectiveRole, row.isOutcome)}`,
+                    }}
+                  />
                 </div>
                 <span className="truncate font-mono text-[11px] text-muted-foreground">
                   {row.type}

@@ -35,7 +35,7 @@ import { ApiError } from "@/types/api";
 
 import { exploreUrl } from "../../../explore/_components/explore-url";
 import { StudioLayout } from "../studio-layout";
-import { questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
+import { askScreen, questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
 import { workspaceUrl } from "../workspace-links";
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./add-data-dialog";
 import { affectTheme } from "./affect-theme";
@@ -47,7 +47,7 @@ import {
   type StudioErrorAction,
   type StudioInlineError,
 } from "./data-studio-errors";
-import { readOnlyAnswer, recordStart } from "./run-adapter";
+import { recordStart } from "./run-adapter";
 import { RunBar } from "./run-bar";
 import { RunEditor, type View, viewOf } from "./run-editor";
 import { DataSheetCanvas } from "./sheet/data-sheet-canvas";
@@ -267,6 +267,7 @@ export function DataStudio({
   historyHref,
   galleryHref,
   canWrite,
+  canAsk = canWrite,
 }: {
   renderSidebar: (
     active: WorkflowPhaseKey,
@@ -288,6 +289,8 @@ export function DataStudio({
   /** The Data workspaces gallery, where the run bar's exit goes. */
   galleryHref: string;
   canWrite: boolean;
+  /** May ask the read-only assistant, also once the run is finished. */
+  canAsk?: boolean;
 }) {
   const getDataRunId = useDataRunScope();
   const projectId = project.id;
@@ -327,6 +330,7 @@ export function DataStudio({
     workspaceId: workspace.id,
     enabled: !progress.isPending,
     canWrite,
+    canAsk,
   });
 
   const { error: agentError, clearError: clearAgentError } = agent;
@@ -1004,7 +1008,6 @@ export function DataStudio({
   const latestActiveLiveStep =
     agent.timeline.liveSteps.findLast((step) => step.status === "running") ?? agent.timeline.liveSteps.at(-1) ?? null;
   const metaTitle = meta.key === "verify" ? "Validate" : meta.title;
-  const phaseLabel = `${metaTitle} · ${meta.number} / 9`;
   const version = datasetInfo.data?.datasetName
     ? datasetInfo.data.datasetName + " · v" + (datasetInfo.data.versionNumber ?? "—")
     : undefined;
@@ -1025,6 +1028,36 @@ export function DataStudio({
   ]
     .filter(Boolean)
     .join(" · ");
+
+  /** Ask the read-only assistant about the run: a finished run is still asked about, never answered locally. */
+  function askAssistant(displayText: string, attachedContext: string | null, focus: WorkspaceAskFocus | null = null) {
+    if (!canAsk) return;
+    const now = monotonicIso([...agent.timeline.items, ...agent.timeline.tutor.items, ...local, ...localTutor]);
+    const baseSeq = agent.timeline.lastSeq;
+    const waiting: string[] = [];
+    if (openAsk) waiting.push(openAsk.question);
+    for (const approval of openApprovals) waiting.push(approval.title);
+    setLocalTutor((prev) => [
+      ...prev,
+      {
+        id: `optimistic-tutor-${crypto.randomUUID()}`,
+        kind: "user_message",
+        actor: "you",
+        text: displayText,
+        phase: activePhaseKey,
+        tag: "to the agent",
+        createdAt: now,
+        seq: baseSeq + 0.1 + prev.length * 0.01,
+        afterSeq: baseSeq,
+      },
+    ]);
+    void agent.askTutor(displayText, {
+      stage: activePhaseKey,
+      stage_label: PHASE_META_BY_KEY[activePhaseKey].title,
+      ...askScreen(focus, attachedContext, waiting),
+      editable: canWrite,
+    });
+  }
 
   function renderComposer(composerMode: string, options?: { chatTab?: boolean }) {
     const isChatTab = Boolean(options?.chatTab);
@@ -1090,76 +1123,7 @@ export function DataStudio({
           onSubmit={async (displayText, attachedContext) => {
             const text = attachedContext ? `${displayText}\nView: ${attachedContext}` : displayText;
             if (isAsk) {
-              if (canWrite) {
-                const now = monotonicIso([
-                  ...agent.timeline.items,
-                  ...agent.timeline.tutor.items,
-                  ...local,
-                  ...localTutor,
-                ]);
-                const baseSeq = agent.timeline.lastSeq;
-                const waiting: string[] = [];
-                if (openAsk) waiting.push(openAsk.question);
-                for (const approval of openApprovals) waiting.push(approval.title);
-                setLocalTutor((prev) => [
-                  ...prev,
-                  {
-                    id: `optimistic-tutor-${crypto.randomUUID()}`,
-                    kind: "user_message",
-                    actor: "you",
-                    text: displayText,
-                    phase: activePhaseKey,
-                    tag: "to the agent",
-                    createdAt: now,
-                    seq: baseSeq + 0.1 + prev.length * 0.01,
-                    afterSeq: baseSeq,
-                  },
-                ]);
-                void agent.askTutor(displayText, {
-                  stage: activePhaseKey,
-                  stage_label: PHASE_META_BY_KEY[activePhaseKey].title,
-                  tab: attachedContext || undefined,
-                  waiting,
-                  editable: canWrite,
-                });
-                return;
-              }
-              const now = new Date().toISOString();
-              const id = crypto.randomUUID();
-              const seq = agent.timeline.lastSeq + 0.1;
-              const facts = agent.timeline.items.flatMap((i) => {
-                if (i.kind === "agent_message") return [i.text];
-                if (i.kind === "tool_card") return [i.subtitle];
-                return [];
-              });
-              setLocalTutor((prev) => [
-                ...prev,
-                {
-                  id,
-                  kind: "user_message",
-                  actor: "you",
-                  text: displayText,
-                  phase: activePhaseKey,
-                  tag: "to the agent",
-                  createdAt: now,
-                  seq,
-                },
-                {
-                  id: id + "-answer",
-                  kind: "agent_message",
-                  turnId: id,
-                  actor: "agent",
-                  phase: activePhaseKey,
-                  text:
-                    "Local summary · " +
-                    readOnlyAnswer(text, phaseLabel, status.label, [
-                      ...facts,
-                      ...sheetController.constraints.map((c) => c.rule),
-                    ]),
-                  createdAt: now,
-                  seq,
-                },
-              ]);
+              askAssistant(displayText, attachedContext);
               return;
             }
             if (!canWrite) return;
@@ -1239,79 +1203,12 @@ export function DataStudio({
 
   const handleAskFocus = (focus: WorkspaceAskFocus, customText?: string) => {
     const displayText = customText?.trim() || questionForWorkspaceFocus(focus);
-    const attachedContext = focus.detail
-      ? `${focus.kind}: ${focus.label} — ${focus.detail}`
-      : `${focus.kind}: ${focus.label}`;
     setOpenChatRequest((n) => n + 1);
-    if (canWrite) {
-      const now = monotonicIso([...agent.timeline.items, ...agent.timeline.tutor.items, ...local, ...localTutor]);
-      const baseSeq = agent.timeline.lastSeq;
-      const waiting: string[] = [];
-      if (openAsk) waiting.push(openAsk.question);
-      for (const approval of openApprovals) waiting.push(approval.title);
-      setLocalTutor((prev) => [
-        ...prev,
-        {
-          id: `optimistic-tutor-${crypto.randomUUID()}`,
-          kind: "user_message",
-          actor: "you",
-          text: displayText,
-          phase: activePhaseKey,
-          tag: "to the agent",
-          createdAt: now,
-          seq: baseSeq + 0.1 + prev.length * 0.01,
-          afterSeq: baseSeq,
-        },
-      ]);
-      void agent.askTutor(displayText, {
-        stage: activePhaseKey,
-        stage_label: PHASE_META_BY_KEY[activePhaseKey].title,
-        tab: attachedContext,
-        waiting,
-        editable: canWrite,
-      });
-      return;
-    }
-    const now = new Date().toISOString();
-    const id = crypto.randomUUID();
-    const seq = agent.timeline.lastSeq + 0.1;
-    const facts = agent.timeline.items.flatMap((i) => {
-      if (i.kind === "agent_message") return [i.text];
-      if (i.kind === "tool_card") return [i.subtitle];
-      return [];
-    });
-    setLocalTutor((prev) => [
-      ...prev,
-      {
-        id,
-        kind: "user_message",
-        actor: "you",
-        text: displayText,
-        phase: activePhaseKey,
-        tag: "to the agent",
-        createdAt: now,
-        seq,
-      },
-      {
-        id: `${id}-answer`,
-        kind: "agent_message",
-        turnId: id,
-        actor: "agent",
-        phase: activePhaseKey,
-        text:
-          "Local summary · " +
-          readOnlyAnswer(`${displayText}\nView: ${attachedContext}`, phaseLabel, status.label, [
-            ...facts,
-            ...sheetController.constraints.map((c) => c.rule),
-          ]),
-        createdAt: now,
-        seq,
-      },
-    ]);
+    askAssistant(displayText, null, focus);
   };
 
   return (
-    <WorkspaceAskContext.Provider value={handleAskFocus}>
+    <WorkspaceAskContext.Provider value={canAsk ? handleAskFocus : null}>
       <StudioLayout
         label={runTitle}
         style={affectTheme}

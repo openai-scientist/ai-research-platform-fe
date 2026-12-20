@@ -416,6 +416,13 @@ export function ContextScene({
                   Pin Data Card
                 </Button>
               )}
+              <WorkspaceAskButton
+                focus={{
+                  kind: "limitation",
+                  label: "Inherited data contract",
+                  detail: `Claim ceiling: ${formatClaimCeiling(ctx?.claim_ceiling, data?.readiness)}`,
+                }}
+              />
               <Button type="button" size="xs" variant="outline" className="h-7 gap-1" onClick={onInspectDataCard}>
                 Detail
                 <ChevronRight data-icon="inline-end" className="size-3" />
@@ -471,9 +478,15 @@ export function ContextScene({
         title="Study context & decision criteria"
         description={`${domainLabel} · ${formatClaimCeiling(ctx?.claim_ceiling, data?.readiness)}`}
         footer={
-          <Button type="button" size="sm" variant="outline" onClick={() => setContextDetailOpen(false)}>
-            Close
-          </Button>
+          <div className="flex w-full items-center justify-between gap-2">
+            <WorkspaceAskButton
+              focus={{ kind: "phase", label: "Study context & decision criteria", detail: domainLabel }}
+              onAsked={() => setContextDetailOpen(false)}
+            />
+            <Button type="button" size="sm" variant="outline" onClick={() => setContextDetailOpen(false)}>
+              Close
+            </Button>
+          </div>
         }
       >
         <div className="flex flex-col gap-4 text-xs">

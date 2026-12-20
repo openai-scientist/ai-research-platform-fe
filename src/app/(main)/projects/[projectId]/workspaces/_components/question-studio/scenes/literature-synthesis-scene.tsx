@@ -658,9 +658,21 @@ export function LiteratureScene({
                     </Button>
                   )}
                 </div>
-                <Button type="button" size="sm" variant="outline" onClick={() => setSelectedSource(null)}>
-                  Close
-                </Button>
+                <div className="flex items-center gap-2">
+                  {selectedSource && (
+                    <WorkspaceAskButton
+                      focus={{
+                        kind: "source",
+                        label: selectedSource.title,
+                        detail: statusInfo?.label,
+                      }}
+                      onAsked={() => setSelectedSource(null)}
+                    />
+                  )}
+                  <Button type="button" size="sm" variant="outline" onClick={() => setSelectedSource(null)}>
+                    Close
+                  </Button>
+                </div>
               </div>
             }
           >
@@ -1232,6 +1244,13 @@ export function SynthesisScene({
                             </span>
                           )}
                         </div>
+                        <WorkspaceAskButton
+                          focus={{
+                            kind: "evidence",
+                            label: gap.text || gap.justification?.open_problem || "Research gap",
+                            prompt: `Explain this research gap "${gap.text || gap.justification?.open_problem || "Research gap"}": is it a real gap in the literature, and how should it shape my hypotheses?`,
+                          }}
+                        />
                         <Button
                           type="button"
                           size="xs"
@@ -1312,9 +1331,21 @@ export function SynthesisScene({
                         </Button>
                       )}
                     </div>
-                    <Button type="button" size="sm" variant="outline" onClick={() => setSelectedCard(null)}>
-                      Close
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      {selectedCard && (
+                        <WorkspaceAskButton
+                          focus={{
+                            kind: "evidence",
+                            label: selectedCard.title,
+                            detail: cardDisplayLabel(selectedCard),
+                          }}
+                          onAsked={() => setSelectedCard(null)}
+                        />
+                      )}
+                      <Button type="button" size="sm" variant="outline" onClick={() => setSelectedCard(null)}>
+                        Close
+                      </Button>
+                    </div>
                   </div>
                 }
               >

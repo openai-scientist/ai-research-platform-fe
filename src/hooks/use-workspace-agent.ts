@@ -225,12 +225,15 @@ export function useWorkspaceAgent({
   workspaceId,
   enabled,
   canWrite,
+  canAsk = canWrite,
   inheritWorkspaceMode = false,
 }: {
   projectId: string;
   workspaceId: string;
   enabled: boolean;
   canWrite: boolean;
+  /** May ask the read-only tutor: a finished run can still be asked about. Defaults to `canWrite`. */
+  canAsk?: boolean;
   inheritWorkspaceMode?: boolean;
 }): WorkspaceAgentController {
   const queryClient = useQueryClient();
@@ -691,7 +694,7 @@ export function useWorkspaceAgent({
   const askTutor = useCallback(
     async (rawText: string, screen?: TutorScreenPayload | null) => {
       const text = rawText.trim();
-      if (!text || !canWrite) return;
+      if (!text || !canAsk) return;
       setTutorBusy(true);
       setError(null);
       dispatch({ type: "tutor_starting" });
@@ -719,7 +722,7 @@ export function useWorkspaceAgent({
         setTutorBusy(false);
       }
     },
-    [canWrite, projectId, reportError, runId, workspaceId],
+    [canAsk, projectId, reportError, runId, workspaceId],
   );
 
   return {

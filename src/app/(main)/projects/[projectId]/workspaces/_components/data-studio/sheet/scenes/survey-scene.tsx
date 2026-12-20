@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { isActionableDiagnoseFinding } from "@/lib/api/services/dsw";
 
+import { WorkspaceAskButton } from "../../../workspace-ask";
 import { CoveragePanel } from "../../workflow/phase-4-diagnose/coverage-panel";
 import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import {
@@ -401,7 +402,7 @@ export function SurveyScene({
               </p>
             </div>
 
-            <div>
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 size="xs"
@@ -412,6 +413,16 @@ export function SurveyScene({
                 Review classifications
                 <ArrowRight data-icon="inline-end" className="size-3" />
               </Button>
+              <WorkspaceAskButton
+                label="Ask about the survey"
+                focus={{
+                  kind: "phase",
+                  label: "Survey",
+                  detail: diagnoseSummary
+                    ? `${diagnoseSummary.classified} of ${diagnoseSummary.total} findings classified`
+                    : fallbackHealth.headline,
+                }}
+              />
             </div>
           </div>
 
@@ -747,6 +758,15 @@ export function SurveyScene({
         footer={
           activeColProfile && (
             <>
+              <WorkspaceAskButton
+                className="mr-auto"
+                focus={{
+                  kind: "column",
+                  label: activeColProfile.name,
+                  detail: `${activeColProfile.type} · ${activeColProfile.role}`,
+                }}
+                onAsked={() => setSelectedCol(null)}
+              />
               <Button type="button" size="sm" variant="outline" onClick={() => setSelectedCol(null)}>
                 Close
               </Button>
@@ -837,9 +857,19 @@ export function SurveyScene({
                         <span className="font-medium text-foreground">
                           {humanizeCheckKey(ef.finding.check || ef.finding.kind)}
                         </span>
-                        <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
-                          {ef.disposition.label}
-                        </Badge>
+                        <span className="flex items-center gap-1">
+                          <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
+                            {ef.disposition.label}
+                          </Badge>
+                          <WorkspaceAskButton
+                            focus={{
+                              kind: "finding",
+                              label: humanizeCheckKey(ef.finding.check || ef.finding.kind),
+                              detail: `${activeColProfile.name} · ${ef.disposition.label}`,
+                            }}
+                            onAsked={() => setSelectedCol(null)}
+                          />
+                        </span>
                       </div>
                       {ef.finding.reason && <p className="text-muted-foreground">{ef.finding.reason}</p>}
                     </li>

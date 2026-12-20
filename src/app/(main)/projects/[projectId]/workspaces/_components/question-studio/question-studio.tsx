@@ -42,7 +42,7 @@ import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeli
 import { useOpenDecisions, WorkspaceTimeline } from "../data-studio/workspace-timeline";
 import { StudioLayout } from "../studio-layout";
 import { type StudioStep, StudioStepPage, StudioSteps } from "../studio-steps";
-import { questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
+import { askScreen, questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
 import { stageUrl, workspaceUrl } from "../workspace-links";
 import { adaptHswGate } from "./hsw-gate-adapter";
 import { deriveHswLiveChoreography } from "./hsw-live-choreography";
@@ -135,12 +135,15 @@ export function QuestionStudio({
   project,
   userId,
   canWrite,
+  canAsk = canWrite,
   workspace,
   run,
 }: {
   project: ProjectItem;
   userId: string;
   canWrite: boolean;
+  /** May ask the read-only assistant, also once the run is finished. */
+  canAsk?: boolean;
   workspace: ProjectWorkspace;
   run: WorkspaceRunRecord;
 }) {
@@ -188,6 +191,7 @@ export function QuestionStudio({
     workspaceId: workspace.id,
     enabled: true,
     canWrite: isRunWritable,
+    canAsk,
   });
 
   const { error, clearError } = agent;
@@ -512,7 +516,7 @@ export function QuestionStudio({
   const pinnedData = progressQuery.data?.data;
 
   const renderComposer = (mode: string) => {
-    if (!isRunWritable) {
+    if (!isRunWritable && !(mode === "ask" && canAsk)) {
       return (
         <p className="border-t p-3 text-muted-foreground text-xs">
           {currentRun.status === "running" ? "Read-only workspace" : "Read-only run history"}
@@ -558,9 +562,8 @@ export function QuestionStudio({
                 ? {
                     stage: activePhase,
                     stage_label: activePhaseMeta.label,
-                    tab: attachedContext,
+                    ...askScreen(null, attachedContext, waiting),
                     editable: canWrite,
-                    waiting,
                   }
                 : null,
             );
@@ -584,11 +587,8 @@ export function QuestionStudio({
   };
 
   const handleAskFocus = (focus: WorkspaceAskFocus, customText?: string) => {
-    if (!isRunWritable) return;
+    if (!canAsk) return;
     const text = customText?.trim() || questionForWorkspaceFocus(focus);
-    const attachedContext = focus.detail
-      ? `${focus.kind}: ${focus.label} — ${focus.detail}`
-      : `${focus.kind}: ${focus.label}`;
     setOpenChatRequest((n) => n + 1);
     const now = new Date().toISOString();
     const waiting: string[] = [];
@@ -609,14 +609,13 @@ export function QuestionStudio({
     void agent.askTutor(text, {
       stage: activePhase,
       stage_label: activePhaseMeta.label,
-      tab: attachedContext,
+      ...askScreen(focus, null, waiting),
       editable: canWrite,
-      waiting,
     });
   };
 
   return (
-    <WorkspaceAskContext.Provider value={isRunWritable ? handleAskFocus : null}>
+    <WorkspaceAskContext.Provider value={canAsk ? handleAskFocus : null}>
       <TooltipProvider>
         <StudioLayout
           label={workspace.name}

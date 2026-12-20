@@ -18,12 +18,14 @@ export function WorkspaceShell({
   project,
   userId,
   canWrite,
+  canAsk = canWrite,
   workspace,
   run,
 }: {
   project: ProjectItem;
   userId: string;
   canWrite: boolean;
+  canAsk?: boolean;
   workspace: ProjectWorkspace;
   run: Pick<RunDetail, "id" | "number" | "title" | "status" | "purpose" | "goal_review">;
 }) {
@@ -51,6 +53,7 @@ export function WorkspaceShell({
           historyHref={stageHref}
           galleryHref={stageHref}
           canWrite={canWrite}
+          canAsk={canAsk}
           renderSidebar={(active, states, select) => (
             <nav aria-label="Run steps" className="flex min-h-0 flex-1 flex-col bg-sidebar">
               <div className="flex shrink-0 flex-col gap-1.5 border-border/70 border-b px-2 pt-2.5 pb-2.5">

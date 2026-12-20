@@ -54,6 +54,8 @@ export interface TutorScreenPayload {
   tab?: string | null;
   in_view?: string[];
   shown?: string[];
+  /** What the researcher asked about from the page (label up to 200 characters, text up to 2000). */
+  focus?: { kind: string; label: string; text?: string } | null;
   waiting?: string[];
   editable?: boolean;
 }

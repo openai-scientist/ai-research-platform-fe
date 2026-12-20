@@ -175,6 +175,7 @@ export function WorkspaceStudio({
         project={project}
         userId={userId}
         canWrite={effectiveCanWrite}
+        canAsk={canWrite}
         workspace={workspace}
         run={run}
       />
@@ -186,6 +187,7 @@ export function WorkspaceStudio({
       project={project}
       userId={userId}
       canWrite={effectiveCanWrite}
+      canAsk={canWrite}
       workspace={workspace}
       run={run}
     />

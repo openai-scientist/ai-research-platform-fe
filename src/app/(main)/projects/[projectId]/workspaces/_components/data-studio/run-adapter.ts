@@ -10,15 +10,6 @@ export function setupFor(runs: readonly RunItem[]) {
     source: latest?.versionId,
   };
 }
-// Mock read-only Ask. Do not send a question into a mutating agent turn.
-export function readOnlyAnswer(question: string, phase: string, status: string, facts: string[]) {
-  const words = question
-    .toLowerCase()
-    .split(/\W+/)
-    .filter((t) => t.length > 3);
-  const matches = facts.filter((f) => words.some((w) => f.toLowerCase().includes(w)));
-  return [phase, status, ...(matches.length ? matches : facts).slice(-2)].join(" · ");
-}
 export function startedAt(run: RunItem["run"] & { started_at?: string; created_at?: string }) {
   const id = run.id;
   for (const field of ["started_at", "created_at"] as const) {
