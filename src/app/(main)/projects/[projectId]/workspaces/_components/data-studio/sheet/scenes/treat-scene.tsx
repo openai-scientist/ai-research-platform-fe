@@ -37,6 +37,8 @@ interface NormalizedTreatStep {
   stale: boolean;
   findings: string[];
   params: Record<string, unknown> | null;
+  stepClass: string | null;
+  basis: string | null;
 }
 
 function normalizeStep(raw: StudioSummaryTreatStep, idx: number, hasCleanRevision: boolean): NormalizedTreatStep {
@@ -61,7 +63,111 @@ function normalizeStep(raw: StudioSummaryTreatStep, idx: number, hasCleanRevisio
     stale: Boolean(raw.stale),
     findings: raw.findings ?? [],
     params: raw.params ?? null,
+    stepClass: raw.step_class ?? null,
+    basis: typeof raw.basis === "string" ? raw.basis : null,
   };
+}
+
+type ChangeTier = "format" | "value_evidence" | "value_assumption" | "rows" | "other";
+
+/** The tiers of change of spec 9.4, in the order a reviewer can approve them with least risk. */
+const TIERS: { tier: ChangeTier; title: string; note: string; tone: "plain" | "caution" }[] = [
+  { tier: "format", title: "Format", note: "Same meaning, another representation.", tone: "plain" },
+  { tier: "value_evidence", title: "Values on evidence", note: "Each cites what justifies it.", tone: "plain" },
+  {
+    tier: "value_assumption",
+    title: "Values on an assumption",
+    note: "No cited evidence: each stays a limitation of the handoff.",
+    tone: "caution",
+  },
+  {
+    tier: "rows",
+    title: "Rows dropped or merged",
+    note: "Changes which units the study holds. Review each impact.",
+    tone: "caution",
+  },
+  { tier: "other", title: "Other changes", note: "Code or outcome steps: review one by one.", tone: "caution" },
+];
+
+function tierOf(step: NormalizedTreatStep): ChangeTier {
+  if (step.kind === "code") return "other";
+  if (step.stepClass === "format") return "format";
+  if (step.stepClass === "rows") return "rows";
+  if (step.stepClass === "value") return step.basis === "assumption" ? "value_assumption" : "value_evidence";
+  return "other";
+}
+
+/**
+ * The steps waiting for approval, grouped by tier of change (spec 9.3 and 9.4): a reviewer can
+ * approve a whole group of low-risk changes at once, while the groups that change values without
+ * evidence or drop rows say so before their button.
+ */
+function PendingApprovals({
+  steps,
+  busy,
+  onApprove,
+  onOpen,
+}: {
+  steps: readonly NormalizedTreatStep[];
+  busy: boolean;
+  onApprove: (ids: string[]) => void;
+  onOpen: (id: string) => void;
+}) {
+  const groups = TIERS.map((t) => ({ ...t, steps: steps.filter((s) => tierOf(s) === t.tier) })).filter(
+    (g) => g.steps.length > 0,
+  );
+  if (groups.length === 0) return null;
+  return (
+    <section aria-label="Steps waiting for approval" className="mt-3 flex flex-col gap-2 border-t pt-3">
+      <p className="text-muted-foreground text-xs">
+        {steps.length} {steps.length === 1 ? "step waits" : "steps wait"} for approval, grouped by how far they change
+        the data.
+      </p>
+      <ul className="flex flex-col divide-y overflow-hidden rounded-lg border">
+        {groups.map((group) => (
+          <li key={group.tier} className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2.5">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="inline-flex items-center gap-1.5 font-medium text-sm">
+                <span
+                  aria-hidden
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    group.tone === "caution" ? "bg-amber-500" : "bg-teal-500 dark:bg-teal-400",
+                  )}
+                />
+                {group.title}
+                <span className="text-muted-foreground tabular-nums">{group.steps.length}</span>
+              </span>
+              <span className="text-muted-foreground text-xs">{group.note}</span>
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {group.steps.map((step) => (
+                  <button
+                    key={step.id}
+                    type="button"
+                    onClick={() => onOpen(step.id)}
+                    className="cursor-pointer rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    S{step.order} · {step.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant={group.tone === "caution" ? "outline" : "default"}
+              className="h-7 shrink-0 gap-1"
+              disabled={busy}
+              onClick={() => onApprove(group.steps.map((s) => s.id))}
+            >
+              <Check data-icon="inline-start" className="size-3" />
+              Approve {group.steps.length === 1 ? "step" : `${group.steps.length} steps`}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 function formatTargetSummary(columns: readonly string[]): string {
@@ -214,18 +320,6 @@ export function TreatScene({
         action={
           <>
             <StoryReplayButton story={guided} label="Replay pipeline" />
-            {canWrite && proposedSteps.length > 0 && (
-              <Button
-                type="button"
-                size="xs"
-                className="h-7 gap-1"
-                disabled={treatBusy}
-                onClick={() => void handleApproveStepsBatch(proposedSteps.map((s) => s.id))}
-              >
-                <Check data-icon="inline-start" className="size-3" />
-                Approve {proposedSteps.length === 1 ? "step" : `all ${proposedSteps.length}`}
-              </Button>
-            )}
             {versionsList.length > 1 && (
               <Button
                 type="button"
@@ -348,6 +442,14 @@ export function TreatScene({
             </div>
           )}
         </div>
+        {canWrite && proposedSteps.length > 0 && (
+          <PendingApprovals
+            steps={proposedSteps}
+            busy={treatBusy}
+            onApprove={(ids) => void handleApproveStepsBatch(ids)}
+            onOpen={setDetailStepId}
+          />
+        )}
       </SceneSectionBox>
 
       {/* 2. Cleaning Recipe Table + Inline Step Diff Panel */}
