@@ -436,8 +436,11 @@ export const fetchDatasets = {
     if (data.name_edited) form.append("name_edited", "true");
     if (data.description !== undefined) form.append("description", data.description);
     form.append("file", data.file);
+    // Reading and checking a large file takes longer than the default 30 s; a timeout here would
+    // report a failure for an upload the server finishes, and a retry would add a second version.
     const response = await apiService.upload<DatasetUploadResponse>(datasetsPath(projectId), form, onProgress, {
       signal,
+      timeout: 300_000,
     });
     return response.data;
   },

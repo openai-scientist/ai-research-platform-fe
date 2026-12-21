@@ -282,7 +282,8 @@ function resolveHandoffMeta(link: WorkspaceLinkRecord, sourceRun?: StageRun): Ha
   const primaryDataset = sourceRun?.datasets?.find((d) => d.role === "primary") ?? sourceRun?.datasets?.[0] ?? null;
   const runTitle = sourceRun?.title?.trim() || primaryDataset?.dataset_name?.trim() || null;
   const title = runTitle ?? link.source?.workspace_name?.trim() ?? "Data workspace";
-  const versionLabel = `Data Card v${link.version}`;
+  // `link.version` counts revisions of the handoff, not versions of the data: say so, and say nothing for the first.
+  const versionLabel = link.version > 1 ? `Data Card · revised ${link.version - 1}×` : "Data Card";
 
   const datasetParts: string[] = [];
   if (primaryDataset?.dataset_name?.trim() && primaryDataset.dataset_name.trim() !== title) {
@@ -880,11 +881,27 @@ export function StartRunDialog({
     enabled: open && isQuestion && questionSource === "dsw_link" && Boolean(selectedLink?.source?.workspace_id),
     retry: false,
   });
+  // The Data Card names only the columns it says something about; the table it hands has them all.
+  // The schema is read by the platform id of the dataset the source run opened.
+  const sourceDatasetVersionId =
+    (
+      selectedLinkItem?.sourceRun?.datasets?.find((d) => d.role === "primary") ??
+      selectedLinkItem?.sourceRun?.datasets?.[0]
+    )?.version_id ?? null;
+  const sourceSchema = useWorkspaceSchemaQuery(
+    projectId,
+    selectedLink?.source?.workspace_id ?? "",
+    sourceDatasetVersionId,
+    open && isQuestion && questionSource === "dsw_link" && Boolean(sourceDatasetVersionId),
+  );
 
   const { questionColumns, handoffOutcome, handoffForbiddenColumns, handoffSuggestedQuestions } = useMemo(() => {
     const summaryCols = Object.keys(setupSummary.data?.data.context.data.roles ?? {});
     const doc = sourceHandoffQuery.data?.data;
     const colSet = new Set<string>(summaryCols);
+    for (const column of sourceSchema.data?.columns ?? []) {
+      if (column.name?.trim()) colSet.add(column.name.trim());
+    }
     if (doc) {
       if (doc.outcome?.trim()) colSet.add(doc.outcome.trim());
       for (const view of doc.views ?? []) {
@@ -924,7 +941,7 @@ export function StartRunDialog({
       handoffForbiddenColumns: Array.from(forbidden),
       handoffSuggestedQuestions: suggestions,
     };
-  }, [setupSummary.data, sourceHandoffQuery.data]);
+  }, [setupSummary.data, sourceHandoffQuery.data, sourceSchema.data]);
 
   const validateStep = (currentStep: number): boolean => {
     if (currentStep === 0) {
@@ -2587,6 +2604,11 @@ export function StartRunDialog({
               </span>
             )}
 
+            {busy && (
+              <span role="status" className="text-muted-foreground text-xs">
+                Opening the run reads the whole dataset; this can take a few minutes. Keep this window open.
+              </span>
+            )}
             {!isFinalStep ? (
               <Button type="button" disabled={busy || previewBusy} onClick={handleNext}>
                 Next: {steps[step + 1]}

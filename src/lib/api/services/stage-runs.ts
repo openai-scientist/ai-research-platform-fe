@@ -25,6 +25,8 @@ export interface RunDataset {
   version_id: string;
   number: number;
   kind: string;
+  layout?: string | null;
+  package_sha256?: string | null;
   rows: number | null;
   role: string;
   key?: string;
@@ -112,9 +114,19 @@ export const stageRuns = {
       )
     ).data,
   preview: async (projectId: string, workspaceId: string, body: RunStart) =>
-    (await apiService.post<ApiResult<RunPreview>>(`${workspacePath(projectId, workspaceId)}/runs/preview`, body)).data,
+    (
+      await apiService.post<ApiResult<RunPreview>>(`${workspacePath(projectId, workspaceId)}/runs/preview`, body, {
+        timeout: 600_000,
+      })
+    ).data,
+  // Opening a run reads and measures its data, minutes for a large collection; the run exists before
+  // that ends, so a short timeout would invite a second run.
   start: async (projectId: string, workspaceId: string, body: RunStart) =>
-    (await apiService.post<ApiResult<WorkspaceRunRecord>>(`${workspacePath(projectId, workspaceId)}/runs`, body)).data,
+    (
+      await apiService.post<ApiResult<WorkspaceRunRecord>>(`${workspacePath(projectId, workspaceId)}/runs`, body, {
+        timeout: 600_000,
+      })
+    ).data,
   resolveGoal: async (
     projectId: string,
     workspaceId: string,

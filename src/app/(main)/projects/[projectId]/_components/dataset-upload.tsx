@@ -498,9 +498,9 @@ export function DatasetUpload({
                 )}
               </span>
               <span className="text-muted-foreground text-xs">
-                {acceptedTypesLabel} files · up to 50 MiB
+                {acceptedTypesLabel} files · up to 50 MiB each
                 {packageAvailable
-                  ? " · drop several files to upload as one multi-table dataset"
+                  ? " · drop several files to upload as one multi-table dataset (up to 256 MiB together)"
                   : " · existing names follow the project's version/copy policy"}
               </span>
             </span>
@@ -617,8 +617,8 @@ export function DatasetUpload({
             </EmptyMedia>
             <EmptyTitle>Drop files to upload</EmptyTitle>
             <EmptyDescription>
-              {acceptedTypesLabel} files · Up to 50 MiB per file.
-              {packageAvailable && " Multiple files or a .zip can be kept together in a collection."}
+              {acceptedTypesLabel} files · Up to 50 MiB for a single file.
+              {packageAvailable && " Several files or a .zip are kept together in one dataset, up to 256 MiB in all."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
