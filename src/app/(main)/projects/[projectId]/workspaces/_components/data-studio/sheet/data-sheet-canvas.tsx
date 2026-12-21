@@ -25,9 +25,12 @@ import { toast } from "sonner";
 import { SegmentedControl } from "@/components/affectui/segmented-control-clean";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cleanResourceStem, STACK_SOURCE_COLUMN } from "@/lib/api/services/dataset-package-schemas";
 
 import { scrollGridToColumn } from "../../../../_components/dataset-sheet-utils";
 import { AnimatedNumber } from "../../../../_components/run-studio/animated-number";
@@ -36,7 +39,9 @@ import { dswTone } from "../studio-tone";
 import type { LiveThinkingStep, TimelineActor, TimelineItem } from "../timeline-reducer";
 import { versionLabel } from "../workflow/phase-5-treat/treat-model";
 import type { DerivedPhaseState, WorkflowPhaseKey } from "../workflow/types";
+import { type DswCollectionPart, shortPartName } from "./collection-provenance";
 import { ColumnReview } from "./column-review";
+import { buildSourceAccentMap, DswCollectionBuiltFromStrip, DswRawResourcePreview } from "./dsw-collection-parts";
 import {
   AgentSpotlightBadge,
   deriveLiveChoreography,
@@ -148,10 +153,13 @@ export function DataSheetCanvas({
   const gridRef = useRef<HTMLDivElement>(null);
   const tableStageRef = useRef<HTMLDivElement>(null);
   const [manualPhase, setManualPhase] = useState<WorkflowPhaseKey | null>(null);
-  const [showRows, setShowRows] = useState(
+  const [centerView, setCenterView] = useState<"scene" | "table">(() =>
     (controller.activePhase === "understand" && (controller.dictionary?.columns.length ?? 0) === 0) ||
-      controller.activePhase === "treat",
+    controller.activePhase === "treat"
+      ? "table"
+      : "scene",
   );
+  const [sourceFileFilter, setSourceFileFilter] = useState<string>("__all__");
   const [sweepIdx, setSweepIdx] = useState<number | null>(null);
 
   const {
@@ -167,6 +175,7 @@ export function DataSheetCanvas({
     progress,
     handoff,
     datasetInfo,
+    collectionProvenance,
     mode,
     title,
     stats,
@@ -241,7 +250,7 @@ export function DataSheetCanvas({
   const inspectColumn = (name: string) => {
     setManualPhase(activePhase);
     setInspectedColumn(name);
-    setShowRows(true);
+    setCenterView("table");
     requestAnimationFrame(() => scrollGridToColumn(gridRef.current, name));
   };
 
@@ -324,8 +333,9 @@ export function DataSheetCanvas({
   const archivedHandoff = activePhase === "handoff" && controller.studioSummary?.review?.publication.published;
   const hasPhaseScene =
     activePhase !== "intake" && activePhase !== "choose" && (checked || archivedHandoff) && !isChecking;
-  const reviewing = activePhase === "understand" && !showRows && checked && !isChecking;
-  const showingScene = hasPhaseScene && !showRows;
+  const reviewing = activePhase === "understand" && centerView === "scene" && checked && !isChecking;
+  const showingScene = hasPhaseScene && centerView === "scene";
+  const showingTable = !showingScene;
   const liveStepCol = activeLiveStep
     ? (columns.find(
         (name) => activeLiveStep.label.includes(name) || (activeLiveStep.detail?.includes(name) ?? false),
@@ -338,7 +348,7 @@ export function DataSheetCanvas({
   const sweepKey = `${workspaceId}:${activePhase}`;
   const shouldSweep =
     liveWorking &&
-    !showingScene &&
+    showingTable &&
     !reducedMotion &&
     !isScanningAnim &&
     !liveStepCol &&
@@ -365,7 +375,7 @@ export function DataSheetCanvas({
   }, [shouldSweep, columns.length, sweepKey]);
 
   const activeScanCol =
-    !showingScene && !reducedMotion
+    showingTable && !reducedMotion
       ? isScanningAnim && scanningColumnIndex !== null
         ? (columns[scanningColumnIndex] ?? null)
         : liveWorking
@@ -380,8 +390,8 @@ export function DataSheetCanvas({
       setReviewTarget(null);
       return;
     }
-    if (showRows) {
-      setShowRows(false);
+    if (centerView !== "scene") {
+      setCenterView("scene");
       return;
     }
     const frame = requestAnimationFrame(() => {
@@ -394,7 +404,7 @@ export function DataSheetCanvas({
       setReviewTarget(null);
     });
     return () => cancelAnimationFrame(frame);
-  }, [activePhase, reducedMotion, reviewTarget, setReviewTarget, showRows]);
+  }, [activePhase, centerView, reducedMotion, reviewTarget, setReviewTarget]);
 
   const describedCount = dictionary?.columns.length ?? 0;
   const hasDictionary = describedCount > 0;
@@ -407,25 +417,28 @@ export function DataSheetCanvas({
     setScanAnchor(null);
     setManualPhase(null);
     setInspectedColumn(null);
-    setShowRows((activePhase === "understand" && !hasDictionaryRef.current) || activePhase === "treat");
+    setSourceFileFilter("__all__");
+    setCenterView(
+      (activePhase === "understand" && !hasDictionaryRef.current) || activePhase === "treat" ? "table" : "scene",
+    );
   }, [activePhase]);
 
   useEffect(() => {
-    if (activePhase !== "understand" || manualPhase === activePhase || isScanningAnim || !showRows) return;
+    if (activePhase !== "understand" || manualPhase === activePhase || isScanningAnim || centerView !== "table") return;
     if (dictionaryReady || (hasDictionary && !liveWorking)) {
       setScanAnchor(activeScanCol);
       sweepDoneRef.current = sweepKey;
-      setShowRows(false);
+      setCenterView("scene");
     }
   }, [
     activePhase,
     activeScanCol,
+    centerView,
     dictionaryReady,
     hasDictionary,
     isScanningAnim,
     liveWorking,
     manualPhase,
-    showRows,
     sweepKey,
   ]);
 
@@ -487,10 +500,10 @@ export function DataSheetCanvas({
   } | null>(null);
   // Smoothly keep the actively scanned column in horizontal view (yield to manual Treat sweep)
   useEffect(() => {
-    if (activeScanCol && !showingScene && !treatSweep) {
+    if (activeScanCol && showingTable && !treatSweep) {
       scrollGridToColumn(gridRef.current, activeScanCol);
     }
-  }, [activeScanCol, showingScene, treatSweep]);
+  }, [activeScanCol, showingTable, treatSweep]);
   const [laserRect, setLaserRect] = useState<{
     left: number;
     width: number;
@@ -509,7 +522,7 @@ export function DataSheetCanvas({
   };
 
   const treatSweepAutoKey =
-    activePhase === "treat" && !showingScene && treatAllCols.length > 0
+    activePhase === "treat" && showingTable && treatAllCols.length > 0
       ? `${workspaceId}:${activeTreatStep?.id ?? "none"}:${treatSweepMode}:${treatAllCols.join(",")}`
       : null;
 
@@ -596,7 +609,8 @@ export function DataSheetCanvas({
     }
     const stageRect = stage.getBoundingClientRect();
     const cellRect = headerCell.getBoundingClientRect();
-    const headerHeight = headerCell.offsetHeight;
+    const thead = stage.querySelector<HTMLElement>("thead");
+    const headerHeight = thead?.offsetHeight ?? headerCell.offsetHeight;
     const bodyTop = headerHeight + scroller.scrollTop;
     const maxBodyHeight = Math.max(0, stage.offsetHeight - bodyTop);
     const visibleBodyHeight = Math.min(maxBodyHeight, Math.max(120, scroller.clientHeight - headerHeight));
@@ -608,6 +622,121 @@ export function DataSheetCanvas({
       height: visibleBodyHeight,
     });
   }, [activeLaserCol]);
+
+  // Collection provenance helpers for source chips highlight, raw-file preview, and stacked-file row filtering
+  const provenanceScopeKey = collectionProvenance?.versionId ?? "";
+  const [sourceHighlightState, setSourceHighlightState] = useState<{ scope: string; resource: string | null }>({
+    scope: "",
+    resource: null,
+  });
+  const [previewPartState, setPreviewPartState] = useState<{ scope: string; part: DswCollectionPart | null }>({
+    scope: "",
+    part: null,
+  });
+  const highlightedSourcePart =
+    sourceHighlightState.scope === provenanceScopeKey ? sourceHighlightState.resource : null;
+  const previewingPart = previewPartState.scope === provenanceScopeKey ? previewPartState.part : null;
+  const setPreviewingPart = (part: DswCollectionPart | null) =>
+    setPreviewPartState({ scope: provenanceScopeKey, part });
+
+  const sourceAccentMap = useMemo(() => buildSourceAccentMap(collectionProvenance), [collectionProvenance]);
+  const primaryResourceName = useMemo(
+    () => collectionProvenance?.parts.find((part) => part.role === "primary")?.resourceName ?? null,
+    [collectionProvenance],
+  );
+  const mainPartLabel = useMemo(() => {
+    const main = collectionProvenance?.parts.find((part) => part.role === "primary");
+    return main ? shortPartName(main.label) : "the main table";
+  }, [collectionProvenance]);
+
+  const columnResourceOf = (columnName: string): string | null => {
+    if (!collectionProvenance) return null;
+    return collectionProvenance.columnProvenance.get(columnName)?.resourceName ?? primaryResourceName;
+  };
+
+  const handleToggleSourcePart = (resourceName: string | null) => {
+    setSourceHighlightState({ scope: provenanceScopeKey, resource: resourceName });
+    if (!resourceName || !gridRef.current) return;
+    const firstMatch = sheetData.headers.find((h) => columnResourceOf(h.name) === resourceName);
+    if (firstMatch) {
+      scrollGridToColumn(gridRef.current, firstMatch.name);
+    }
+  };
+
+  const sourceFileColIdx = useMemo(() => columns.indexOf(STACK_SOURCE_COLUMN), [columns]);
+  const stackFilterOptions = useMemo(() => {
+    if (!collectionProvenance?.hasStackParts || sourceFileColIdx < 0) return [];
+    const counts = new Map<string, number>();
+    for (const row of previewRows) {
+      const val = String(row[sourceFileColIdx] ?? "").trim();
+      if (!val) continue;
+      counts.set(val, (counts.get(val) ?? 0) + 1);
+    }
+    return collectionProvenance.parts
+      .filter((p) => p.role === "primary" || p.role === "stack")
+      .map((part) => {
+        const previewCount =
+          counts.get(part.resourceName) ?? counts.get(part.label) ?? counts.get(cleanResourceStem(part.label)) ?? 0;
+        return {
+          resourceName: part.resourceName,
+          label: part.label,
+          previewCount,
+        };
+      });
+  }, [collectionProvenance, previewRows, sourceFileColIdx]);
+
+  const filteredSheetRows = useMemo(() => {
+    if (sourceFileFilter === "__all__" || sourceFileColIdx < 0 || !collectionProvenance?.hasStackParts) {
+      return sheetData.rows;
+    }
+    const chosen = stackFilterOptions.find((opt) => opt.resourceName === sourceFileFilter);
+    const accepted = new Set<string>([sourceFileFilter]);
+    if (chosen) {
+      accepted.add(chosen.label);
+      accepted.add(cleanResourceStem(chosen.label));
+    }
+    return sheetData.rows.filter((row) => {
+      const rawCell = previewRows[row.rowIndex]?.[sourceFileColIdx] ?? row.cells[sourceFileColIdx]?.displayValue;
+      const raw = String(rawCell ?? "").trim();
+      return accepted.has(raw);
+    });
+  }, [
+    collectionProvenance?.hasStackParts,
+    previewRows,
+    sheetData.rows,
+    sourceFileColIdx,
+    sourceFileFilter,
+    stackFilterOptions,
+  ]);
+
+  const activeFilterOption =
+    sourceFileFilter !== "__all__"
+      ? (stackFilterOptions.find((opt) => opt.resourceName === sourceFileFilter) ?? null)
+      : null;
+
+  const phaseSceneOptions = useMemo((): { value: "scene" | "table"; label: string }[] => {
+    const base: { value: "scene" | "table"; label: string }[] =
+      activePhase === "understand"
+        ? [
+            { value: "scene", label: "Dictionary" },
+            { value: "table", label: "Data table" },
+          ]
+        : activePhase === "treat"
+          ? [
+              { value: "table", label: "Data table" },
+              { value: "scene", label: "Recipe" },
+            ]
+          : activePhase === "handoff"
+            ? [
+                { value: "scene", label: "Datasheet" },
+                { value: "table", label: "Data table" },
+              ]
+            : [
+                { value: "scene", label: "Phase view" },
+                { value: "table", label: "Data table" },
+              ];
+    return base;
+  }, [activePhase]);
 
   return (
     <div className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -632,38 +761,18 @@ export function DataSheetCanvas({
                 Codebook
               </Button>
             )}
-            {hasPhaseScene && (
+            {hasPhaseScene ? (
               <SegmentedControl<"scene" | "table">
                 aria-label="Center workspace view"
                 size="sm"
-                value={showRows ? "table" : "scene"}
+                value={showingTable ? "table" : "scene"}
                 onChange={(next) => {
                   setManualPhase(activePhase);
-                  setShowRows(next === "table");
+                  setCenterView(next);
                 }}
-                options={
-                  activePhase === "understand"
-                    ? [
-                        { value: "scene", label: "Dictionary" },
-                        { value: "table", label: "Data table" },
-                      ]
-                    : activePhase === "treat"
-                      ? [
-                          { value: "table", label: "Data table" },
-                          { value: "scene", label: "Recipe" },
-                        ]
-                      : activePhase === "handoff"
-                        ? [
-                            { value: "scene", label: "Datasheet" },
-                            { value: "table", label: "Data table" },
-                          ]
-                        : [
-                            { value: "scene", label: "Phase view" },
-                            { value: "table", label: "Data table" },
-                          ]
-                }
+                options={phaseSceneOptions}
               />
-            )}
+            ) : null}
           </>
         }
       >
@@ -709,7 +818,7 @@ export function DataSheetCanvas({
           pausedBanner
         )}
         {stats.length > 0 &&
-          !showingScene &&
+          showingTable &&
           activePhase !== "treat" &&
           activePhase !== "intake" &&
           activePhase !== "understand" && (
@@ -732,7 +841,7 @@ export function DataSheetCanvas({
           )}
 
         {((affected.length > 0 && activePhase !== "treat" && !(showingScene && activePhase === "explore")) ||
-          ((activePhase === "intake" || activePhase === "understand") && !showingScene && checked)) && (
+          ((activePhase === "intake" || activePhase === "understand") && showingTable && checked)) && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[11.5px]">
             {affected.length > 0 && activePhase !== "treat" && !(showingScene && activePhase === "explore") && (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -741,7 +850,7 @@ export function DataSheetCanvas({
                   <Button
                     key={name}
                     size="xs"
-                    variant={target === name && showRows ? "secondary" : "ghost"}
+                    variant={target === name && showingTable ? "secondary" : "ghost"}
                     className="h-6 max-w-full rounded-full border border-border bg-secondary/75 px-2.5 font-mono text-[11px] text-foreground hover:bg-secondary"
                     onClick={() => inspectColumn(name)}
                   >
@@ -750,7 +859,7 @@ export function DataSheetCanvas({
                 ))}
               </div>
             )}
-            {(activePhase === "intake" || activePhase === "understand") && !showingScene && checked && (
+            {(activePhase === "intake" || activePhase === "understand") && showingTable && checked && (
               <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
                 {[
                   { label: `${numFmt.format(totalRows)} rows`, done: totalRows > 0 },
@@ -820,18 +929,61 @@ export function DataSheetCanvas({
               : "relative flex h-[68dvh] min-h-80 flex-col overflow-hidden rounded-2xl bg-card ring-1 ring-foreground/10",
           )}
         >
-          {/* Slim toolbar (only shown when viewing raw Data table or Intake/Choose) */}
-          {!showingScene && (
+          {/* Compact 1-row Source Chips Strip + Popover for multi-file Data Package collections */}
+          {showingTable && collectionProvenance && (
+            <DswCollectionBuiltFromStrip
+              provenance={collectionProvenance}
+              totalRows={totalRows}
+              totalColumns={columns.length}
+              datasetHref={
+                collectionProvenance.datasetId
+                  ? `/projects/${projectId}/datasets/${collectionProvenance.datasetId}`
+                  : null
+              }
+              highlightedSource={previewingPart ? null : highlightedSourcePart}
+              previewingPart={previewingPart}
+              onToggleSource={handleToggleSourcePart}
+              onPreviewPart={setPreviewingPart}
+            />
+          )}
+
+          {/* Slim toolbar (only shown when viewing raw Data table or Intake/Choose, hidden during raw unjoined file preview) */}
+          {showingTable && !previewingPart && (
             <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3.5 py-2 text-xs text-muted-foreground">
-              <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-foreground">
-                <FileSpreadsheet className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
-                <span className="truncate">{activeDatasetName}</span>
-              </span>
+              {!collectionProvenance && (
+                <span className="inline-flex min-w-0 items-center gap-1.5 font-semibold text-foreground">
+                  <FileSpreadsheet className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                  <span className="truncate">{activeDatasetName}</span>
+                </span>
+              )}
 
               <span className="truncate font-mono text-[11px] tabular-nums">
-                {previewRows.length} of {numFmt.format(totalRows)} rows
+                {sourceFileFilter !== "__all__"
+                  ? `${filteredSheetRows.length} of ${previewRows.length} preview rows`
+                  : `${previewRows.length} of ${numFmt.format(totalRows)} rows`}
                 {previewMaskingApplied ? " · masked" : ""}
               </span>
+
+              {collectionProvenance?.hasStackParts && stackFilterOptions.length > 0 && (
+                <div className="inline-flex items-center gap-1.5">
+                  <span className="text-[11px] text-muted-foreground whitespace-nowrap">Rows from</span>
+                  <Select value={sourceFileFilter} onValueChange={setSourceFileFilter}>
+                    <SelectTrigger size="sm" aria-label="Filter rows by source file" className="h-6.5 text-xs">
+                      <SelectValue placeholder="All files" />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        <SelectItem value="__all__">All files ({previewRows.length})</SelectItem>
+                        {stackFilterOptions.map((opt) => (
+                          <SelectItem key={opt.resourceName} value={opt.resourceName}>
+                            {opt.label} ({opt.previewCount})
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
 
               <span className="flex-1" />
 
@@ -1084,7 +1236,7 @@ export function DataSheetCanvas({
           )}
 
           {/* Seal counts strip (honest split counts — backend does not expose per-row seal mask) */}
-          {showSealStrip && (
+          {showingTable && showSealStrip && (
             <div
               data-dsw-reveal="seal"
               className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-sky-500/[0.04] px-3.5 py-2 text-xs"
@@ -1126,7 +1278,7 @@ export function DataSheetCanvas({
           )}
 
           {/* Explore unlocked banner (table mode only) */}
-          {!showingScene && activePhase === "explore" && outcomeUnlocked && (
+          {showingTable && activePhase === "explore" && outcomeUnlocked && (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-sky-500/[0.05] px-3.5 py-1.5 text-xs">
               <span className="inline-flex items-center gap-1.5 text-sky-800 dark:text-sky-300">
                 <Eye className="size-3.5" aria-hidden="true" />
@@ -1142,410 +1294,461 @@ export function DataSheetCanvas({
             </div>
           )}
 
-          {/* Scrollable Phase Scene OR Sheet Grid */}
-          <div
-            ref={gridRef}
-            className={cn(
-              showingScene
-                ? "flex flex-col"
-                : "[&_[data-slot=table-container]]:overflow-visible min-h-0 flex-1 overflow-auto overscroll-contain",
-            )}
-          >
-            {reviewing ? (
-              <ColumnReview
-                controller={controller}
-                scanAnchor={scanAnchor}
-                liveAgent={isViewingWorkingPhase ? liveChoreography : undefined}
-              />
-            ) : showingScene ? (
-              <PhaseSceneView
-                controller={controller}
-                liveAgent={isViewingWorkingPhase ? liveChoreography : undefined}
-                onInspectColumnInTable={inspectColumn}
-              />
-            ) : previewLoading && previewRows.length === 0 ? (
-              <div className="flex flex-col gap-2.5 p-4" role="status" aria-label="Loading dataset preview">
-                <Skeleton className="h-9 w-full" />
-                <Skeleton className="h-7 w-full" />
-                <Skeleton className="h-7 w-full" />
-                <Skeleton className="h-7 w-5/6" />
-                <Skeleton className="h-7 w-4/5" />
-              </div>
-            ) : columns.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
-                <p className="font-medium text-foreground text-sm">Schema preview unavailable</p>
-                <p className="max-w-sm text-muted-foreground text-xs">
-                  {isChecking
-                    ? "Reading columns and running deterministic intake checks…"
-                    : "Run checks on a platform dataset version to inspect the masked sheet."}
-                </p>
-                {!isChecking && canWrite && (
-                  <Button type="button" size="xs" variant="outline" onClick={() => onOpenAddData("library")}>
-                    <RefreshCw data-icon="inline-start" />
-                    Choose dataset
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <div
-                ref={tableStageRef}
-                data-dsw-reveal={activePhase === "intake" && previewRows.length ? "preview" : undefined}
-                className="relative w-max min-w-full"
-              >
-                {/* Vertical top-to-bottom Laser Scan Beam overlay synced to the active column */}
-                {treatSweep && laserRect && laserRect.height > 0 && (
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      left: laserRect.left,
-                      width: laserRect.width,
-                      top: laserRect.top,
-                      height: laserRect.height,
-                    }}
-                    className="pointer-events-none absolute z-[5] overflow-hidden"
-                  >
-                    <motion.div
-                      key={`${treatSweep.colIdx}-${treatSweep.stage}-${treatSweepNonce}`}
-                      initial={{ y: -48, opacity: 0.95 }}
-                      animate={{ y: laserRect.height, opacity: [0.95, 1, 1, 0] }}
-                      transition={{
-                        duration: treatSweep.durationMs / 1000,
-                        ease: "linear",
-                        times: [0, 0.08, 0.88, 1],
+          {/* Inline Read-only Preview for an unjoined file from the Sources popover */}
+          {showingTable && previewingPart && collectionProvenance?.datasetId && collectionProvenance.versionId ? (
+            <DswRawResourcePreview
+              projectId={projectId}
+              datasetId={collectionProvenance.datasetId}
+              versionId={collectionProvenance.versionId}
+              part={previewingPart}
+              mainLabel={mainPartLabel}
+              datasetHref={`/projects/${projectId}/datasets/${collectionProvenance.datasetId}`}
+              onBack={() => setPreviewingPart(null)}
+            />
+          ) : (
+            <div
+              ref={gridRef}
+              className={cn(
+                showingScene
+                  ? "flex flex-col"
+                  : "[&_[data-slot=table-container]]:overflow-visible min-h-0 flex-1 overflow-auto overscroll-contain",
+              )}
+            >
+              {reviewing ? (
+                <ColumnReview
+                  controller={controller}
+                  scanAnchor={scanAnchor}
+                  liveAgent={isViewingWorkingPhase ? liveChoreography : undefined}
+                />
+              ) : showingScene ? (
+                <PhaseSceneView
+                  controller={controller}
+                  liveAgent={isViewingWorkingPhase ? liveChoreography : undefined}
+                  onInspectColumnInTable={inspectColumn}
+                />
+              ) : previewLoading && previewRows.length === 0 ? (
+                <div className="flex flex-col gap-2.5 p-4" role="status" aria-label="Loading dataset preview">
+                  <Skeleton className="h-9 w-full" />
+                  <Skeleton className="h-7 w-full" />
+                  <Skeleton className="h-7 w-full" />
+                  <Skeleton className="h-7 w-5/6" />
+                  <Skeleton className="h-7 w-4/5" />
+                </div>
+              ) : columns.length === 0 ? (
+                <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+                  <p className="font-medium text-foreground text-sm">Schema preview unavailable</p>
+                  <p className="max-w-sm text-muted-foreground text-xs">
+                    {isChecking
+                      ? "Reading columns and running deterministic intake checks…"
+                      : "Run checks on a platform dataset version to inspect the masked sheet."}
+                  </p>
+                  {!isChecking && canWrite && (
+                    <Button type="button" size="xs" variant="outline" onClick={() => onOpenAddData("library")}>
+                      <RefreshCw data-icon="inline-start" />
+                      Choose dataset
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div
+                  ref={tableStageRef}
+                  data-dsw-reveal={activePhase === "intake" && previewRows.length ? "preview" : undefined}
+                  className="relative w-max min-w-full"
+                >
+                  {/* Vertical top-to-bottom Laser Scan Beam overlay synced to the active column */}
+                  {treatSweep && laserRect && laserRect.height > 0 && (
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        left: laserRect.left,
+                        width: laserRect.width,
+                        top: laserRect.top,
+                        height: laserRect.height,
                       }}
-                      className="absolute inset-x-0 top-0 h-12"
+                      className="pointer-events-none absolute z-[5] overflow-hidden"
                     >
-                      {/* Soft luminous trail behind the laser edge */}
-                      <div
-                        className={cn(
-                          "h-full w-full bg-gradient-to-b from-transparent",
-                          treatSweep.stage === "red"
-                            ? "via-rose-500/14 to-rose-500/32"
-                            : treatSweep.stage === "green"
-                              ? "via-emerald-500/14 to-emerald-500/32"
-                              : "via-sky-500/12 to-sky-500/28",
-                        )}
-                      />
-                      {/* Razor-sharp laser line at the leading edge */}
-                      <div
-                        className={cn(
-                          "h-[2px] w-full",
-                          treatSweep.stage === "red"
-                            ? "bg-rose-500 shadow-[0_0_10px_2px_rgba(225,29,72,0.55)]"
-                            : treatSweep.stage === "green"
-                              ? "bg-emerald-500 shadow-[0_0_10px_2px_rgba(16,185,129,0.55)]"
-                              : "bg-sky-500 shadow-[0_0_10px_2px_rgba(14,165,233,0.5)]",
-                        )}
-                      />
-                    </motion.div>
-                  </div>
-                )}
-
-                <Table className="w-full border-separate border-spacing-0 text-[12.5px] tabular-nums">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead
-                        scope="col"
-                        className="sticky top-0 left-0 z-30 w-11 border-b bg-muted px-2 py-2 text-right align-top font-mono font-medium text-[11px] text-muted-foreground"
+                      <motion.div
+                        key={`${treatSweep.colIdx}-${treatSweep.stage}-${treatSweepNonce}`}
+                        initial={{ y: -48, opacity: 0.95 }}
+                        animate={{ y: laserRect.height, opacity: [0.95, 1, 1, 0] }}
+                        transition={{
+                          duration: treatSweep.durationMs / 1000,
+                          ease: "linear",
+                          times: [0, 0.08, 0.88, 1],
+                        }}
+                        className="absolute inset-x-0 top-0 h-12"
                       >
-                        #
-                      </TableHead>
-                      {sheetData.headers.map((h) => {
-                        const step = controller.sortedSteps.find(
-                          (s) => s.columns.includes(h.name) && s.state !== "rejected",
-                        );
-                        const clickable = mode.columnClickAction !== "none";
-                        const sweepPos = treatSweep ? treatSweep.cols.indexOf(h.name) : -1;
-                        const isSweepActive = treatSweep !== null && sweepPos === treatSweep.colIdx;
-                        const isSweepScanning = isSweepActive && treatSweep.stage === "scanning";
-                        const isSweepRed = isSweepActive && treatSweep.stage === "red";
-                        const isSweepGreen = isSweepActive && treatSweep.stage === "green";
-                        const isSweepDoneFix =
-                          treatSweep !== null &&
-                          treatSweep.mode === "fix" &&
-                          treatTargetSet.has(h.name) &&
-                          sweepPos >= 0 &&
-                          sweepPos < treatSweep.colIdx;
-                        const isAgentSpotlit =
-                          treatSweep === null &&
-                          isViewingWorkingPhase &&
-                          (liveChoreography.focusedColumns.includes(h.name) || h.name === activeScanCol);
-                        const isRecentlyStamped = recentlyUpdatedColumns.has(h.name);
-                        return (
-                          <TableHead
-                            key={h.name}
-                            scope="col"
-                            data-cursor={`col:${h.name}`}
-                            tabIndex={clickable ? 0 : undefined}
-                            onKeyDown={(event) => {
-                              if (
-                                clickable &&
-                                event.target === event.currentTarget &&
-                                (event.key === "Enter" || event.key === " ")
-                              ) {
-                                event.preventDefault();
-                                setInspectedColumn(h.name);
-                                handleHeaderClick(h.name);
-                              }
-                            }}
-                            onClick={
-                              clickable
-                                ? () => {
-                                    setInspectedColumn(h.name);
-                                    handleHeaderClick(h.name);
-                                  }
-                                : undefined
-                            }
-                            title={
-                              h.meaning?.meaning
-                                ? `${h.name}${h.meaning.unit ? ` (${h.meaning.unit})` : ""}: ${h.meaning.meaning}`
-                                : h.name
-                            }
-                            className={cn(
-                              "sticky top-0 z-20 min-w-32 border-b bg-muted px-3 py-2 text-left align-top font-semibold transition-colors duration-300",
-                              clickable && "cursor-pointer hover:bg-teal-100 dark:hover:bg-teal-950",
-                              h.name === target && "ring-2 ring-inset ring-amber-500",
-                              h.highlight === "focus" &&
-                                "bg-amber-50 shadow-[inset_0_-2px_0_var(--color-amber-500)] dark:bg-amber-950",
-                              (h.highlight === "scanning" || isAgentSpotlit || isSweepScanning) &&
-                                (liveChoreography.actor === "critic" && isAgentSpotlit
-                                  ? "bg-violet-50 shadow-[inset_0_-2px_0_var(--color-violet-500)] dark:bg-violet-950"
-                                  : "bg-sky-50 shadow-[inset_0_-2px_0_var(--color-sky-500)] dark:bg-sky-950"),
-                              isRecentlyStamped &&
-                                !isAgentSpotlit &&
-                                "bg-emerald-50 shadow-[inset_0_-2px_0_var(--color-emerald-500)] dark:bg-emerald-950",
-                              isSweepRed && "bg-rose-50 shadow-[inset_0_-2px_0_var(--color-rose-600)] dark:bg-rose-950",
-                              isSweepGreen &&
-                                "bg-emerald-50 shadow-[inset_0_-2px_0_var(--color-emerald-600)] dark:bg-emerald-950",
-                              isSweepDoneFix && "shadow-[inset_0_-2px_0_var(--color-emerald-500)]",
-                              h.highlight === "added" &&
-                                "bg-emerald-50 shadow-[inset_0_-2px_0_var(--color-emerald-500)] dark:bg-emerald-950",
-                              h.highlight === "removed" &&
-                                "bg-rose-50 text-muted-foreground line-through dark:bg-rose-950",
-                              h.highlight === "forbidden" &&
-                                "ds-stripes-forbidden bg-muted shadow-[inset_0_-2px_0_var(--color-rose-500)]",
-                              h.highlight === "predicted" &&
-                                "bg-sky-50 shadow-[inset_0_-2px_0_var(--color-sky-500)] dark:bg-sky-950",
-                            )}
-                          >
-                            <div className="flex items-center gap-1.5 whitespace-nowrap">
-                              <span className="font-mono font-normal text-[10px] text-muted-foreground">
-                                {h.typeTag}
-                              </span>
-                              <span className="truncate text-foreground">{h.name}</span>
-                              {isAgentSpotlit && <AgentSpotlightBadge actor={liveChoreography.actor} compact />}
-                              {isRecentlyStamped && !isAgentSpotlit && (
-                                <Badge variant="outline" className={cn("h-4 px-1 text-[9px]", dswTone.complete)}>
-                                  Updated
-                                </Badge>
-                              )}
-                              {(h.highlight === "added" || step?.state === "proposed") && (
-                                <Badge
-                                  variant="outline"
-                                  className={step?.state === "proposed" ? dswTone.attention : dswTone.complete}
-                                >
-                                  {step?.state === "proposed" ? "Proposed" : "+ "} {step?.proposed_by ?? "Agent"}
-                                </Badge>
-                              )}
-                              {h.highlight === "forbidden" && (
-                                <Badge variant="outline" className={dswTone.rejected}>
-                                  Locked
-                                </Badge>
-                              )}
-                              {h.locked && (
-                                <Lock
-                                  className="size-3 shrink-0 text-muted-foreground"
-                                  aria-label="Locked until the outcome gate"
-                                />
-                              )}
-                            </div>
-
-                            {mode.headerBand === "dictionary" || mode.headerBand === "handoff_roles" ? (
-                              <div className="mt-1 flex items-center gap-1 font-normal">
-                                {h.meaning ? (
-                                  <span
-                                    className={cn(
-                                      "inline-flex items-center gap-1 font-mono text-[10.5px] lowercase",
-                                      h.meaning.role === "outcome"
-                                        ? "font-semibold text-slate-900 underline decoration-slate-400 underline-offset-2 dark:text-slate-100"
-                                        : "text-muted-foreground",
-                                    )}
-                                  >
-                                    {h.meaning.confirmed_by && (
-                                      <Check className="size-2.5 text-teal-700 dark:text-teal-400" aria-hidden="true" />
-                                    )}
-                                    {h.meaning.role}
-                                  </span>
-                                ) : (
-                                  <span className="font-mono text-[10.5px] text-muted-foreground/70">unassigned</span>
-                                )}
-                              </div>
-                            ) : (
-                              <span
-                                className={cn(
-                                  "mt-0.5 block truncate font-normal text-[11px]",
-                                  h.subTone === "amber" && "text-amber-700 dark:text-amber-400",
-                                  h.subTone === "sky" && "text-sky-700 dark:text-sky-400",
-                                  h.subTone === "rose" && "text-rose-700 dark:text-rose-400",
-                                  h.subTone === "emerald" && "text-emerald-700 dark:text-emerald-400",
-                                  h.subTone === "muted" && "text-muted-foreground",
-                                )}
-                              >
-                                {h.subtext}
-                              </span>
-                            )}
-
-                            {/* 04 Survey: Tiny distribution sparkline bars */}
-                            {mode.headerBand === "sparkline" && h.sparkline && (
-                              <MiniSparkline sparkline={h.sparkline} />
-                            )}
-
-                            {/* 07 Explore: Relation bar against permutation noise line once unlocked */}
-                            {mode.headerBand === "outcome_gate" && h.outcomeRelation && (
-                              <OutcomeRelationLabel
-                                relation={h.outcomeRelation}
-                                lookLabel={`Exploration · recorded look #${Math.max(1, recordedLooksCount)}`}
-                              />
-                            )}
-
-                            {/* Live column scan underline sweep */}
-                            {(h.highlight === "scanning" ||
-                              (treatSweep === null && h.name === activeScanCol) ||
-                              isSweepActive) && (
-                              <span
-                                aria-hidden="true"
-                                className={cn(
-                                  "pointer-events-none absolute inset-x-0 bottom-0 h-0.5",
-                                  isSweepRed
-                                    ? "bg-rose-600 dark:bg-rose-400"
-                                    : isSweepGreen
-                                      ? "bg-emerald-600 dark:bg-emerald-400"
-                                      : "ds-scan-bar",
-                                )}
-                              />
-                            )}
-                          </TableHead>
-                        );
-                      })}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {sheetData.rows.map((row) => (
-                      <TableRow
-                        key={row.rowIndex}
-                        className={cn(
-                          "transition-colors hover:bg-muted/30",
-                          row.dropped && "bg-rose-500/8 line-through opacity-55",
-                        )}
-                      >
-                        <TableCell
+                        {/* Soft luminous trail behind the laser edge */}
+                        <div
                           className={cn(
-                            "sticky left-0 z-10 border-b bg-background px-2 py-1.5 text-right font-mono text-[11px] text-muted-foreground",
-                            sealed && exploratoryOnly && "shadow-[inset_2px_0_0_var(--color-slate-400)]",
+                            "h-full w-full bg-gradient-to-b from-transparent",
+                            treatSweep.stage === "red"
+                              ? "via-rose-500/14 to-rose-500/32"
+                              : treatSweep.stage === "green"
+                                ? "via-emerald-500/14 to-emerald-500/32"
+                                : "via-sky-500/12 to-sky-500/28",
                           )}
-                        >
-                          {row.rowNumber}
-                        </TableCell>
-                        {row.cells.map((cell) => {
-                          const isColScanning = treatSweep === null && cell.column === activeScanCol;
-                          const cellSweepPos = treatSweep ? treatSweep.cols.indexOf(cell.column) : -1;
-                          const isCellSweepActive = treatSweep !== null && cellSweepPos === treatSweep.colIdx;
-                          const isCellSweepScanning = isCellSweepActive && treatSweep.stage === "scanning";
-                          const isCellSweepPending = treatSweep !== null && cellSweepPos > treatSweep.colIdx;
-                          const isFixRedPhase =
-                            treatSweep?.mode === "fix" &&
-                            cell.tone === "diff_changed" &&
-                            (isCellSweepPending ||
-                              (isCellSweepActive && (treatSweep.stage === "scanning" || treatSweep.stage === "red")));
-                          const isFixGreenFlash =
-                            treatSweep?.mode === "fix" &&
-                            cell.tone === "diff_changed" &&
-                            isCellSweepActive &&
-                            treatSweep.stage === "green";
-                          const isScanRedCol = isCellSweepActive && treatSweep.stage === "red";
-                          const isScanDirtyCell =
-                            isScanRedCol &&
-                            (cell.tone === "odd" || cell.tone === "empty" || cell.tone === "focus_empty");
-                          const staggerDelay =
-                            isColScanning || isCellSweepActive
-                              ? {
-                                  transitionDelay: `${Math.round(
-                                    (Math.min(row.rowIndex, 16) / 16) * ((treatSweep?.durationMs ?? 550) * 0.78),
-                                  )}ms`,
-                                }
-                              : undefined;
+                        />
+                        {/* Razor-sharp laser line at the leading edge */}
+                        <div
+                          className={cn(
+                            "h-[2px] w-full",
+                            treatSweep.stage === "red"
+                              ? "bg-rose-500 shadow-[0_0_10px_2px_rgba(225,29,72,0.55)]"
+                              : treatSweep.stage === "green"
+                                ? "bg-emerald-500 shadow-[0_0_10px_2px_rgba(16,185,129,0.55)]"
+                                : "bg-sky-500 shadow-[0_0_10px_2px_rgba(14,165,233,0.5)]",
+                          )}
+                        />
+                      </motion.div>
+                    </div>
+                  )}
 
+                  <Table className="w-full border-separate border-spacing-0 text-[12.5px] tabular-nums">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead
+                          scope="col"
+                          className="sticky top-0 left-0 z-30 w-11 border-b bg-muted px-2 py-2 text-right align-top font-mono font-medium text-[11px] text-muted-foreground"
+                        >
+                          #
+                        </TableHead>
+                        {sheetData.headers.map((h) => {
+                          const colOrigin = collectionProvenance?.columnProvenance.get(h.name) ?? null;
+                          const colResource = columnResourceOf(h.name);
+                          const sourceAccent =
+                            collectionProvenance?.hasLookupParts && colResource
+                              ? (sourceAccentMap.get(colResource) ?? null)
+                              : null;
+                          const isSourceMatched =
+                            highlightedSourcePart !== null && colResource === highlightedSourcePart;
+                          const isSourceDimmed =
+                            highlightedSourcePart !== null && colResource !== highlightedSourcePart;
+                          const step = controller.sortedSteps.find(
+                            (s) => s.columns.includes(h.name) && s.state !== "rejected",
+                          );
+                          const clickable = mode.columnClickAction !== "none";
+                          const sweepPos = treatSweep ? treatSweep.cols.indexOf(h.name) : -1;
+                          const isSweepActive = treatSweep !== null && sweepPos === treatSweep.colIdx;
+                          const isSweepScanning = isSweepActive && treatSweep.stage === "scanning";
+                          const isSweepRed = isSweepActive && treatSweep.stage === "red";
+                          const isSweepGreen = isSweepActive && treatSweep.stage === "green";
+                          const isSweepDoneFix =
+                            treatSweep !== null &&
+                            treatSweep.mode === "fix" &&
+                            treatTargetSet.has(h.name) &&
+                            sweepPos >= 0 &&
+                            sweepPos < treatSweep.colIdx;
+                          const isAgentSpotlit =
+                            treatSweep === null &&
+                            isViewingWorkingPhase &&
+                            (liveChoreography.focusedColumns.includes(h.name) || h.name === activeScanCol);
+                          const isRecentlyStamped = recentlyUpdatedColumns.has(h.name);
                           return (
-                            <TableCell
-                              key={cell.column}
-                              title={cell.title}
-                              style={staggerDelay}
+                            <TableHead
+                              key={h.name}
+                              scope="col"
+                              data-cursor={`col:${h.name}`}
+                              tabIndex={clickable ? 0 : undefined}
+                              onKeyDown={(event) => {
+                                if (
+                                  clickable &&
+                                  event.target === event.currentTarget &&
+                                  (event.key === "Enter" || event.key === " ")
+                                ) {
+                                  event.preventDefault();
+                                  setInspectedColumn(h.name);
+                                  handleHeaderClick(h.name);
+                                }
+                              }}
+                              onClick={
+                                clickable
+                                  ? () => {
+                                      setInspectedColumn(h.name);
+                                      handleHeaderClick(h.name);
+                                    }
+                                  : undefined
+                              }
+                              title={[
+                                h.meaning?.meaning
+                                  ? `${h.name}${h.meaning.unit ? ` (${h.meaning.unit})` : ""}: ${h.meaning.meaning}`
+                                  : h.name,
+                                colOrigin?.tooltip,
+                              ]
+                                .filter(Boolean)
+                                .join("\n")}
                               className={cn(
-                                "max-w-52 truncate whitespace-nowrap border-b px-3 py-1.5 transition-colors",
-                                isCellSweepActive ? "duration-500" : "duration-300",
-                                cell.displayValue === "[REDACTED]" && "font-mono text-muted-foreground italic",
-                                cell.column === target && "bg-muted/50",
-                                (isColScanning || isCellSweepScanning) &&
-                                  "border-x border-sky-500/20 bg-sky-500/[0.05] text-foreground",
-                                isScanRedCol && "border-x border-rose-500/20 bg-rose-500/[0.05]",
-                                isCellSweepActive &&
-                                  treatSweep?.stage === "green" &&
-                                  "border-x border-emerald-500/20 bg-emerald-500/[0.04]",
-                                cell.numeric ? "text-right font-mono" : "text-left",
-                                cell.tone === "empty" && "bg-rose-500/8 text-rose-700 dark:text-rose-300",
-                                cell.tone === "focus_empty" &&
-                                  "bg-rose-500/15 font-medium text-rose-900 dark:text-rose-200",
-                                cell.tone === "odd" &&
-                                  "underline decoration-amber-600/60 decoration-dotted underline-offset-2",
-                                isScanDirtyCell &&
-                                  "bg-rose-500/20 font-medium text-rose-900 no-underline ring-1 ring-inset ring-rose-500/35 dark:bg-rose-500/25 dark:text-rose-200",
-                                cell.tone === "focus" && "bg-muted/35 text-foreground",
-                                cell.tone === "scanning" && "bg-slate-500/8 text-foreground",
-                                cell.tone === "locked" && "text-muted-foreground/70",
-                                cell.tone === "diff_changed" &&
-                                  (isFixRedPhase
-                                    ? "bg-rose-500/20 text-rose-900 ring-1 ring-inset ring-rose-500/35 dark:bg-rose-500/25 dark:text-rose-200"
-                                    : isFixGreenFlash
-                                      ? "bg-emerald-500/22 text-emerald-950 ring-1 ring-inset ring-emerald-500/40 dark:bg-emerald-500/25 dark:text-emerald-100"
-                                      : "bg-emerald-500/12 text-foreground"),
-                                cell.tone === "added" && "bg-teal-500/10 font-mono text-teal-800 dark:text-teal-300",
-                                cell.tone === "forbidden" && "ds-stripes-forbidden text-muted-foreground",
-                                cell.outlined && "shadow-[inset_0_0_0_1.5px_var(--color-slate-600)]",
+                                "sticky top-0 z-20 min-w-32 border-b bg-muted px-3 py-2 text-left align-top font-semibold transition-all duration-300",
+                                sourceAccent?.topBorder,
+                                isSourceMatched && sourceAccent?.headerBg,
+                                isSourceDimmed && "[&>*]:opacity-35",
+                                colOrigin && "border-l border-l-blue-500/20",
+                                clickable && "cursor-pointer hover:bg-teal-100 dark:hover:bg-teal-950",
+                                h.name === target && "ring-2 ring-inset ring-amber-500",
+                                h.highlight === "focus" &&
+                                  "bg-amber-50 shadow-[inset_0_-2px_0_var(--color-amber-500)] dark:bg-amber-950",
+                                (h.highlight === "scanning" || isAgentSpotlit || isSweepScanning) &&
+                                  (liveChoreography.actor === "critic" && isAgentSpotlit
+                                    ? "bg-violet-50 shadow-[inset_0_-2px_0_var(--color-violet-500)] dark:bg-violet-950"
+                                    : "bg-sky-50 shadow-[inset_0_-2px_0_var(--color-sky-500)] dark:bg-sky-950"),
+                                isRecentlyStamped &&
+                                  !isAgentSpotlit &&
+                                  "bg-emerald-50 shadow-[inset_0_-2px_0_var(--color-emerald-500)] dark:bg-emerald-950",
+                                isSweepRed &&
+                                  "bg-rose-50 shadow-[inset_0_-2px_0_var(--color-rose-600)] dark:bg-rose-950",
+                                isSweepGreen &&
+                                  "bg-emerald-50 shadow-[inset_0_-2px_0_var(--color-emerald-600)] dark:bg-emerald-950",
+                                isSweepDoneFix && "shadow-[inset_0_-2px_0_var(--color-emerald-500)]",
+                                h.highlight === "added" &&
+                                  "bg-emerald-50 shadow-[inset_0_-2px_0_var(--color-emerald-500)] dark:bg-emerald-950",
+                                h.highlight === "removed" &&
+                                  "bg-rose-50 text-muted-foreground line-through dark:bg-rose-950",
+                                h.highlight === "forbidden" &&
+                                  "ds-stripes-forbidden bg-muted shadow-[inset_0_-2px_0_var(--color-rose-500)]",
+                                h.highlight === "predicted" &&
+                                  "bg-sky-50 shadow-[inset_0_-2px_0_var(--color-sky-500)] dark:bg-sky-950",
                               )}
                             >
-                              {cell.tone === "diff_changed" && cell.oldValue !== undefined ? (
-                                isFixRedPhase ? (
-                                  <del className="font-medium decoration-rose-600/70">{cell.oldValue}</del>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <del className="text-rose-700/75 dark:text-rose-300/75">{cell.oldValue}</del>
-                                    <span aria-hidden="true" className="text-muted-foreground">
-                                      →
+                              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                                <span className="font-mono font-normal text-[10px] text-muted-foreground">
+                                  {h.typeTag}
+                                </span>
+                                <span className="truncate text-foreground">{h.name}</span>
+                                {isAgentSpotlit && <AgentSpotlightBadge actor={liveChoreography.actor} compact />}
+                                {isRecentlyStamped && !isAgentSpotlit && (
+                                  <Badge variant="outline" className={cn("h-4 px-1 text-[9px]", dswTone.complete)}>
+                                    Updated
+                                  </Badge>
+                                )}
+                                {(h.highlight === "added" || step?.state === "proposed") && (
+                                  <Badge
+                                    variant="outline"
+                                    className={step?.state === "proposed" ? dswTone.attention : dswTone.complete}
+                                  >
+                                    {step?.state === "proposed" ? "Proposed" : "+ "} {step?.proposed_by ?? "Agent"}
+                                  </Badge>
+                                )}
+                                {h.highlight === "forbidden" && (
+                                  <Badge variant="outline" className={dswTone.rejected}>
+                                    Locked
+                                  </Badge>
+                                )}
+                                {h.locked && (
+                                  <Lock
+                                    className="size-3 shrink-0 text-muted-foreground"
+                                    aria-label="Locked until the outcome gate"
+                                  />
+                                )}
+                              </div>
+
+                              {mode.headerBand === "dictionary" || mode.headerBand === "handoff_roles" ? (
+                                <div className="mt-1 flex items-center gap-1 font-normal">
+                                  {h.meaning ? (
+                                    <span
+                                      className={cn(
+                                        "inline-flex items-center gap-1 font-mono text-[10.5px] lowercase",
+                                        h.meaning.role === "outcome"
+                                          ? "font-semibold text-slate-900 underline decoration-slate-400 underline-offset-2 dark:text-slate-100"
+                                          : "text-muted-foreground",
+                                      )}
+                                    >
+                                      {h.meaning.confirmed_by && (
+                                        <Check
+                                          className="size-2.5 text-teal-700 dark:text-teal-400"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                      {h.meaning.role}
                                     </span>
-                                    <span className="font-medium text-emerald-700 dark:text-emerald-300">
-                                      {cell.displayValue}
-                                    </span>
-                                  </span>
-                                )
+                                  ) : (
+                                    <span className="font-mono text-[10.5px] text-muted-foreground/70">unassigned</span>
+                                  )}
+                                </div>
                               ) : (
-                                cell.displayValue
+                                <span
+                                  className={cn(
+                                    "mt-0.5 block truncate font-normal text-[11px]",
+                                    h.subTone === "amber" && "text-amber-700 dark:text-amber-400",
+                                    h.subTone === "sky" && "text-sky-700 dark:text-sky-400",
+                                    h.subTone === "rose" && "text-rose-700 dark:text-rose-400",
+                                    h.subTone === "emerald" && "text-emerald-700 dark:text-emerald-400",
+                                    h.subTone === "muted" && "text-muted-foreground",
+                                  )}
+                                >
+                                  {h.subtext}
+                                </span>
                               )}
-                            </TableCell>
+
+                              {/* 04 Survey: Tiny distribution sparkline bars */}
+                              {mode.headerBand === "sparkline" && h.sparkline && (
+                                <MiniSparkline sparkline={h.sparkline} />
+                              )}
+
+                              {/* 07 Explore: Relation bar against permutation noise line once unlocked */}
+                              {mode.headerBand === "outcome_gate" && h.outcomeRelation && (
+                                <OutcomeRelationLabel
+                                  relation={h.outcomeRelation}
+                                  lookLabel={`Exploration · recorded look #${Math.max(1, recordedLooksCount)}`}
+                                />
+                              )}
+
+                              {/* Live column scan underline sweep */}
+                              {(h.highlight === "scanning" ||
+                                (treatSweep === null && h.name === activeScanCol) ||
+                                isSweepActive) && (
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "pointer-events-none absolute inset-x-0 bottom-0 h-0.5",
+                                    isSweepRed
+                                      ? "bg-rose-600 dark:bg-rose-400"
+                                      : isSweepGreen
+                                        ? "bg-emerald-600 dark:bg-emerald-400"
+                                        : "ds-scan-bar",
+                                  )}
+                                />
+                              )}
+                            </TableHead>
                           );
                         })}
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredSheetRows.map((row) => (
+                        <TableRow
+                          key={row.rowIndex}
+                          className={cn(
+                            "transition-colors hover:bg-muted/30",
+                            row.dropped && "bg-rose-500/8 line-through opacity-55",
+                          )}
+                        >
+                          <TableCell
+                            className={cn(
+                              "sticky left-0 z-10 border-b bg-background px-2 py-1.5 text-right font-mono text-[11px] text-muted-foreground",
+                              sealed && exploratoryOnly && "shadow-[inset_2px_0_0_var(--color-slate-400)]",
+                            )}
+                          >
+                            {row.rowNumber}
+                          </TableCell>
+                          {row.cells.map((cell) => {
+                            const cellResource = columnResourceOf(cell.column);
+                            const cellSourceAccent =
+                              collectionProvenance?.hasLookupParts && cellResource
+                                ? (sourceAccentMap.get(cellResource) ?? null)
+                                : null;
+                            const isCellSourceMatched =
+                              highlightedSourcePart !== null && cellResource === highlightedSourcePart;
+                            const isCellSourceDimmed =
+                              highlightedSourcePart !== null && cellResource !== highlightedSourcePart;
+                            const isColScanning = treatSweep === null && cell.column === activeScanCol;
+                            const cellSweepPos = treatSweep ? treatSweep.cols.indexOf(cell.column) : -1;
+                            const isCellSweepActive = treatSweep !== null && cellSweepPos === treatSweep.colIdx;
+                            const isCellSweepScanning = isCellSweepActive && treatSweep.stage === "scanning";
+                            const isCellSweepPending = treatSweep !== null && cellSweepPos > treatSweep.colIdx;
+                            const isFixRedPhase =
+                              treatSweep?.mode === "fix" &&
+                              cell.tone === "diff_changed" &&
+                              (isCellSweepPending ||
+                                (isCellSweepActive && (treatSweep.stage === "scanning" || treatSweep.stage === "red")));
+                            const isFixGreenFlash =
+                              treatSweep?.mode === "fix" &&
+                              cell.tone === "diff_changed" &&
+                              isCellSweepActive &&
+                              treatSweep.stage === "green";
+                            const isScanRedCol = isCellSweepActive && treatSweep.stage === "red";
+                            const isScanDirtyCell =
+                              isScanRedCol &&
+                              (cell.tone === "odd" || cell.tone === "empty" || cell.tone === "focus_empty");
+                            const staggerDelay =
+                              isColScanning || isCellSweepActive
+                                ? {
+                                    transitionDelay: `${Math.round(
+                                      (Math.min(row.rowIndex, 16) / 16) * ((treatSweep?.durationMs ?? 550) * 0.78),
+                                    )}ms`,
+                                  }
+                                : undefined;
 
-                {previewRows.length === 0 && (
-                  <p className="sticky left-0 w-fit max-w-full px-4 py-6 text-muted-foreground text-xs">
-                    Preview rows are unavailable for this version; column metadata is shown in the headers above.
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
+                            return (
+                              <TableCell
+                                key={cell.column}
+                                title={cell.title}
+                                style={staggerDelay}
+                                className={cn(
+                                  "max-w-52 truncate whitespace-nowrap border-b px-3 py-1.5 transition-all",
+                                  isCellSweepActive ? "duration-500" : "duration-300",
+                                  isCellSourceMatched && cellSourceAccent?.cellBg,
+                                  isCellSourceDimmed && "opacity-35",
+                                  cell.displayValue === "[REDACTED]" && "font-mono text-muted-foreground italic",
+                                  cell.column === target && "bg-muted/50",
+                                  (isColScanning || isCellSweepScanning) &&
+                                    "border-x border-sky-500/20 bg-sky-500/[0.05] text-foreground",
+                                  isScanRedCol && "border-x border-rose-500/20 bg-rose-500/[0.05]",
+                                  isCellSweepActive &&
+                                    treatSweep?.stage === "green" &&
+                                    "border-x border-emerald-500/20 bg-emerald-500/[0.04]",
+                                  cell.numeric ? "text-right font-mono" : "text-left",
+                                  cell.tone === "empty" && "bg-rose-500/8 text-rose-700 dark:text-rose-300",
+                                  cell.tone === "focus_empty" &&
+                                    "bg-rose-500/15 font-medium text-rose-900 dark:text-rose-200",
+                                  cell.tone === "odd" &&
+                                    "underline decoration-amber-600/60 decoration-dotted underline-offset-2",
+                                  isScanDirtyCell &&
+                                    "bg-rose-500/20 font-medium text-rose-900 no-underline ring-1 ring-inset ring-rose-500/35 dark:bg-rose-500/25 dark:text-rose-200",
+                                  cell.tone === "focus" && "bg-muted/35 text-foreground",
+                                  cell.tone === "scanning" && "bg-slate-500/8 text-foreground",
+                                  cell.tone === "locked" && "text-muted-foreground/70",
+                                  cell.tone === "diff_changed" &&
+                                    (isFixRedPhase
+                                      ? "bg-rose-500/20 text-rose-900 ring-1 ring-inset ring-rose-500/35 dark:bg-rose-500/25 dark:text-rose-200"
+                                      : isFixGreenFlash
+                                        ? "bg-emerald-500/22 text-emerald-950 ring-1 ring-inset ring-emerald-500/40 dark:bg-emerald-500/25 dark:text-emerald-100"
+                                        : "bg-emerald-500/12 text-foreground"),
+                                  cell.tone === "added" && "bg-teal-500/10 font-mono text-teal-800 dark:text-teal-300",
+                                  cell.tone === "forbidden" && "ds-stripes-forbidden text-muted-foreground",
+                                  cell.outlined && "shadow-[inset_0_0_0_1.5px_var(--color-slate-600)]",
+                                )}
+                              >
+                                {cell.tone === "diff_changed" && cell.oldValue !== undefined ? (
+                                  isFixRedPhase ? (
+                                    <del className="font-medium decoration-rose-600/70">{cell.oldValue}</del>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <del className="text-rose-700/75 dark:text-rose-300/75">{cell.oldValue}</del>
+                                      <span aria-hidden="true" className="text-muted-foreground">
+                                        →
+                                      </span>
+                                      <span className="font-medium text-emerald-700 dark:text-emerald-300">
+                                        {cell.displayValue}
+                                      </span>
+                                    </span>
+                                  )
+                                ) : (
+                                  cell.displayValue
+                                )}
+                              </TableCell>
+                            );
+                          })}
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+
+                  {previewRows.length === 0 ? (
+                    <p className="sticky left-0 w-fit max-w-full px-4 py-6 text-muted-foreground text-xs">
+                      Preview rows are unavailable for this version; column metadata is shown in the headers above.
+                    </p>
+                  ) : filteredSheetRows.length === 0 && activeFilterOption ? (
+                    <div className="sticky left-0 flex w-fit max-w-full flex-wrap items-center gap-2.5 px-4 py-6 text-muted-foreground text-xs">
+                      <span>
+                        No rows from <strong className="font-medium text-foreground">{activeFilterOption.label}</strong>{" "}
+                        appear in the first {previewRows.length} preview rows.
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </StudioStepPage>
       {/* Secondary Inspector Dialog (per-column EDA chart, codebook/context, coverage, critique/compare, publish) */}

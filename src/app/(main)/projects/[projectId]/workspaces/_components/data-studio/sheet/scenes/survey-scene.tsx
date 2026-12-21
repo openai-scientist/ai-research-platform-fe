@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, ChevronRight, ExternalLink, Search } from "lucide-react";
+import { ArrowRight, ChevronRight, ExternalLink, Layers, Search } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { isActionableDiagnoseFinding } from "@/lib/api/services/dsw";
 
 import { WorkspaceAskButton } from "../../../workspace-ask";
 import { CoveragePanel } from "../../workflow/phase-4-diagnose/coverage-panel";
+import { computeStackFileComparison } from "../collection-provenance";
 import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import {
   computeCategoricalStats,
@@ -159,7 +160,14 @@ export function SurveyScene({
     onSelectPhase,
     studioSummary,
     previewMaskingApplied,
+    collectionProvenance,
   } = controller;
+
+  const stackComparison = useMemo(
+    () => computeStackFileComparison(collectionProvenance, columns, previewRows),
+    [collectionProvenance, columns, previewRows],
+  );
+  const stackComparisonHasUnseenFiles = stackComparison.some((item) => item.previewRowCount === 0);
 
   const survey = studioSummary?.survey ?? null;
   const summaryDictMap = useMemo(
@@ -466,6 +474,103 @@ export function SurveyScene({
           </div>
         </div>
       </SceneSectionBox>
+
+      {/* 2b. Per-file comparison for stacked collections (hidden when there is no stack part) */}
+      {stackComparison.length > 0 && (
+        <SceneSectionBox
+          ariaLabel="Stacked files comparison"
+          title="Stacked files comparison"
+          subtitle="Compare total rows and preview missingness across files stacked into this table"
+          bodyClassName="p-0"
+        >
+          <div className="overflow-x-auto">
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
+                  <TableHead className="h-9 pl-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Source file
+                  </TableHead>
+                  <TableHead className="h-9 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Total rows
+                  </TableHead>
+                  <TableHead className="h-9 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    In preview
+                  </TableHead>
+                  <TableHead className="h-9 pr-4 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Missing share (preview)
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {stackComparison.map((item) => (
+                  <TableRow
+                    key={item.resourceName}
+                    className={cn(
+                      "border-border/60",
+                      item.standsOut && "bg-amber-500/[0.06] hover:bg-amber-500/[0.09]",
+                    )}
+                  >
+                    <TableCell className="py-2.5 pl-4 align-middle">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Layers
+                          className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                          aria-hidden="true"
+                        />
+                        <span className="font-mono font-medium text-foreground">{item.label}</span>
+                        <Badge variant="outline" className="h-4.5 px-1.5 font-normal text-[10px] whitespace-nowrap">
+                          {item.isMain ? "Main table" : "More rows"}
+                        </Badge>
+                        {item.standsOut && (
+                          <Badge
+                            variant="outline"
+                            className="h-4.5 border-amber-500/45 bg-amber-500/15 px-1.5 font-normal text-[10px] text-amber-900 whitespace-nowrap dark:text-amber-200"
+                          >
+                            Higher missingness
+                          </Badge>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="py-2.5 text-right align-middle font-mono tabular-nums">
+                      {formatMaybeInt(item.totalRows)}
+                    </TableCell>
+                    <TableCell className="py-2.5 text-right align-middle font-mono text-muted-foreground tabular-nums">
+                      {item.previewRowCount > 0 ? formatMaybeInt(item.previewRowCount) : "0"}
+                    </TableCell>
+                    <TableCell className="py-2.5 pr-4 text-right align-middle font-mono tabular-nums">
+                      {item.missingSharePct !== null ? (
+                        <span
+                          className={cn(
+                            item.standsOut
+                              ? "font-semibold text-amber-800 dark:text-amber-300"
+                              : item.missingSharePct > 0
+                                ? "text-foreground"
+                                : "text-muted-foreground/70",
+                          )}
+                        >
+                          {item.missingSharePct.toFixed(1)}%
+                          {item.columnsWithMissing > 0 && (
+                            <span className="ml-1 font-sans text-[10.5px] font-normal text-muted-foreground">
+                              ({item.columnsWithMissing} {item.columnsWithMissing === 1 ? "col" : "cols"})
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="font-sans text-muted-foreground">Not in preview</span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          {stackComparisonHasUnseenFiles && (
+            <p className="border-t px-4 py-2 text-[11px] text-muted-foreground">
+              Preview missingness is computed from the first {previewRows.length} rows of the combined table; open Parts
+              to inspect files that start further down.
+            </p>
+          )}
+        </SceneSectionBox>
+      )}
 
       {/* 3. Visual Column Profile Table */}
       <SceneSectionBox

@@ -262,6 +262,8 @@ export function DataStudio({
   runLabel,
   runTitle,
   runStatus: serverRunStatus,
+  runDatasets,
+  runPlan,
   researchGoal,
   goalReview,
   historyHref,
@@ -282,6 +284,8 @@ export function DataStudio({
   runLabel: string;
   runTitle: string;
   runStatus: RunDetail["status"];
+  runDatasets?: RunDetail["datasets"];
+  runPlan?: RunDetail["plan"];
   researchGoal?: string | null;
   goalReview?: RunDetail["goal_review"];
   /** The workspace's run history, where the run bar's back link goes. */
@@ -791,6 +795,8 @@ export function DataStudio({
     handoff: dswHandoff.data,
     handoffLoading: dswHandoff.isPending,
     datasetInfo: resolvedDatasetInfo,
+    runDatasets,
+    runPlan,
     schema: schemaQuery.data,
     openAsk,
     openApproval,

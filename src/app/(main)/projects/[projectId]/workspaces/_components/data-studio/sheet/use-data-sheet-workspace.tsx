@@ -15,6 +15,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useApiQuery } from "@/hooks/use-api";
 import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { dataHandoffKey, dataProgressKey, type WorkspaceDatasetInfo } from "@/hooks/use-data-studio";
+import { usePackageVersionDetailQuery } from "@/hooks/use-dataset-packages";
 import { useDswJob } from "@/hooks/use-dsw-job";
 import {
   dswCardsKey,
@@ -53,7 +54,7 @@ import {
 } from "@/lib/api/services/dsw";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
-import { stageRuns } from "@/lib/api/services/stage-runs";
+import { type RunDataset, stageRuns } from "@/lib/api/services/stage-runs";
 
 import { MAX_PREVIEW_ROWS } from "../../../../_components/dataset-sheet-utils";
 import type { AddDataTab } from "../add-data-dialog";
@@ -85,6 +86,7 @@ import { PHASE_META_BY_KEY } from "../workflow/phase-status";
 import type { WorkflowPhaseKey } from "../workflow/types";
 import { describeDswError } from "../workflow/workflow-errors";
 import { rememberSeal } from "../workspace-adapter";
+import { buildDswCollectionProvenance, parseRunPlanCombination } from "./collection-provenance";
 import { explorationNote, isExploratoryLook, outcomeIntent } from "./outcome-intent";
 import { evaluateFindings } from "./phase-scene-model";
 import { PublishVersionDialogBody } from "./publish-version-dialog-body";
@@ -148,6 +150,8 @@ export interface UseDataSheetWorkspaceOptions {
   handoff: DataHandoffDocument | undefined;
   handoffLoading: boolean;
   datasetInfo: WorkspaceDatasetInfo | undefined;
+  runDatasets?: readonly RunDataset[] | null;
+  runPlan?: Record<string, unknown> | null;
   schema: VersionSchema | undefined;
   openAsk: AskQuestionItem | null;
   openApproval: ApprovalRequestItem | null;
@@ -189,6 +193,8 @@ export function useDataSheetWorkspace({
   handoff,
   handoffLoading,
   datasetInfo,
+  runDatasets,
+  runPlan,
   schema,
   openAsk,
   openApproval,
@@ -244,6 +250,32 @@ export function useDataSheetWorkspace({
       refetchOnWindowFocus: false,
       silentErrorCodes: ["DATASET_FILE_MISSING", "NOT_FOUND", "FORBIDDEN"],
     },
+  );
+
+  // Collection provenance (only active for multi-file Data Package runs; plain single-file runs stay untouched)
+  const runPlanCombination = useMemo(() => parseRunPlanCombination(runPlan), [runPlan]);
+  const runPrimaryDataset = useMemo(
+    () =>
+      runDatasets?.find((item) => item.layout === "package") ??
+      runDatasets?.find((item) => item.role === "primary") ??
+      runDatasets?.[0] ??
+      null,
+    [runDatasets],
+  );
+  const collectionDatasetId = runPrimaryDataset?.dataset_id ?? datasetInfo?.datasetId ?? null;
+  const collectionVersionId =
+    runPrimaryDataset?.version_id ?? datasetInfo?.previewVersionId ?? datasetInfo?.versionId ?? null;
+  const isCollectionRun =
+    runPlanCombination?.layout === "package" ||
+    Boolean(runPlanCombination?.primary) ||
+    (runPlanCombination?.parts.length ?? 0) > 0 ||
+    runPrimaryDataset?.layout === "package" ||
+    datasetInfo?.filename === "datapackage.json";
+  const packageDetailQuery = usePackageVersionDetailQuery(
+    projectId,
+    collectionDatasetId ?? undefined,
+    collectionVersionId ?? undefined,
+    Boolean(sheetActive && isCollectionRun && collectionDatasetId && collectionVersionId),
   );
 
   // Core DSW phase data queries (only enabled while the sheet is active)
@@ -2270,8 +2302,35 @@ export function useDataSheetWorkspace({
     ((afterReview || isPublishGate) && (!gateKey || gateKey !== revealedGate));
 
   // ---- Scene line copy (eyebrow, serif title, big mono stats) ----
+  const collectionProvenance = useMemo(
+    () =>
+      buildDswCollectionProvenance({
+        runDatasets,
+        runPlan,
+        packageDetail: packageDetailQuery.data?.data ?? null,
+        datasetNameFallback: datasetInfo?.datasetName ?? null,
+        datasetIdFallback: collectionDatasetId,
+        versionIdFallback: collectionVersionId,
+        totalRowsFallback: totalRows > 0 ? totalRows : null,
+        totalColumnsFallback: totalColumnsCount > 0 ? totalColumnsCount : null,
+      }),
+    [
+      collectionDatasetId,
+      collectionVersionId,
+      datasetInfo?.datasetName,
+      packageDetailQuery.data?.data,
+      runDatasets,
+      runPlan,
+      totalColumnsCount,
+      totalRows,
+    ],
+  );
+
+  const safeFilename =
+    datasetInfo?.filename && datasetInfo.filename !== "datapackage.json" ? datasetInfo.filename : null;
   const activeDatasetName =
-    datasetInfo?.filename ??
+    collectionProvenance?.collectionName ??
+    safeFilename ??
     datasetInfo?.datasetName ??
     (studioSummaryQuery.data?.review?.publication.published ? "Published dataset" : "Workspace table");
   const verifyView = verifyResult ? viewVerification(verifyResult) : null;
@@ -2451,6 +2510,7 @@ export function useDataSheetWorkspace({
     title,
     stats,
     activeDatasetName,
+    collectionProvenance,
     columns,
     previewRows,
     previewLoading: preview.isLoading,

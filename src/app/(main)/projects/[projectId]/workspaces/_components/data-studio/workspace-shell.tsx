@@ -27,7 +27,7 @@ export function WorkspaceShell({
   canWrite: boolean;
   canAsk?: boolean;
   workspace: ProjectWorkspace;
-  run: Pick<RunDetail, "id" | "number" | "title" | "status" | "purpose" | "goal_review">;
+  run: Pick<RunDetail, "id" | "number" | "title" | "status" | "purpose" | "goal_review" | "datasets" | "plan">;
 }) {
   const stageHref = stageUrl(project.id, "data");
   const runTag = `#${String(run.number).padStart(3, "0")}`;
@@ -48,6 +48,8 @@ export function WorkspaceShell({
           runLabel={`Run ${runTag}`}
           runTitle={run.title}
           runStatus={run.status}
+          runDatasets={run.datasets}
+          runPlan={run.plan}
           researchGoal={run.purpose}
           goalReview={run.status === "running" ? run.goal_review : null}
           historyHref={stageHref}
