@@ -449,7 +449,7 @@ export function DatasetDetails({
                       {shownIsPackage && canWrite && (
                         <DropdownMenuItem onSelect={() => setPackageEditOpen(true)}>
                           <Package />
-                          Edit package roles &amp; metadata
+                          Change how files combine
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>

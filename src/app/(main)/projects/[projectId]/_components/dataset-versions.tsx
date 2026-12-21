@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff, Package, Sheet } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { usePackageFeatureAvailable } from "@/hooks/use-dataset-packages";
@@ -168,18 +167,23 @@ export function DatasetPreview({
           </Button>
         </div>
       )}
-      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_16rem]">
-        <Card size="sm" className="min-w-0">
-          <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="min-w-0 break-words">
-              {version.original_filename}{" "}
-              <span className="font-normal text-muted-foreground">({formatSize(version.size_bytes)})</span>
-            </CardTitle>
+      <div className="grid min-w-0 items-start gap-6 border-t pt-5 lg:grid-cols-[minmax(0,1fr)_15rem] lg:gap-0">
+        <div className="flex min-w-0 flex-col gap-3 lg:pr-6">
+          <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1.5">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
+              <h2 className="min-w-0 break-words font-semibold text-base text-foreground">
+                {version.original_filename}
+              </h2>
+              <span className="text-muted-foreground tabular-nums">
+                {formatSize(version.size_bytes)} · {version.row_count.toLocaleString("en-US")} rows ·{" "}
+                {version.column_names.length.toLocaleString("en-US")} columns
+              </span>
+            </div>
             {maskingAvailable && (
               <Button
-                variant="outline"
+                variant="ghost"
                 size="sm"
-                className="h-7"
+                className="h-7 whitespace-nowrap px-2 text-xs"
                 aria-pressed={revealed}
                 title={
                   revealed
@@ -192,49 +196,48 @@ export function DatasetPreview({
                 {revealed ? "Hide personal data" : "Show personal data"}
               </Button>
             )}
-          </CardHeader>
-          <CardContent className="min-w-0">
-            <DatasetCsvPreview
-              key={version.id}
-              projectId={projectId}
-              datasetId={dataset.id}
-              version={version}
-              inline
-              note={false}
-              revealed={revealed}
-              onMaskingAvailable={setMaskingAvailable}
-            />
-          </CardContent>
-        </Card>
+          </div>
+          <DatasetCsvPreview
+            key={version.id}
+            projectId={projectId}
+            datasetId={dataset.id}
+            version={version}
+            inline
+            note={false}
+            revealed={revealed}
+            onMaskingAvailable={setMaskingAvailable}
+          />
+        </div>
         {/* the explorer stays in view while the table scrolls, below the app header (h-12) */}
-        <aside aria-label="Data explorer" className="order-first min-w-0 lg:sticky lg:top-16 lg:order-none">
-          <Card size="sm">
-            <CardContent className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1">
-                <p className="font-medium text-sm">Data explorer</p>
-                <p className="text-muted-foreground text-xs">
-                  Version {version.version_number} · {formatSize(version.size_bytes)} · preview of the first 100 rows
-                </p>
-              </div>
-              <div className="flex min-w-0 items-center gap-2 rounded-md bg-muted px-2.5 py-2 text-sm">
-                <Sheet className="size-4 shrink-0" aria-hidden="true" />
-                <span className="truncate" title={version.original_filename}>
-                  {version.original_filename}
-                </span>
-              </div>
-              <div className="border-t pt-3">
-                <p className="font-medium text-sm">Summary</p>
-                <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs lg:grid-cols-1">
-                  {summary.map((item) => (
-                    <div key={item.label} className="flex items-baseline justify-between gap-3">
-                      <dt className="text-muted-foreground">{item.label}</dt>
-                      <dd className="font-medium tabular-nums">{item.value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            </CardContent>
-          </Card>
+        <aside
+          aria-label="Data explorer"
+          className="min-w-0 border-t pt-5 lg:sticky lg:top-16 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6"
+        >
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-0.5">
+              <h2 className="font-medium text-foreground text-sm">Data explorer</h2>
+              <p className="text-muted-foreground text-xs tabular-nums">
+                Version {version.version_number} · {formatSize(version.size_bytes)} · preview of the first 100 rows
+              </p>
+            </div>
+            <div className="flex min-w-0 items-center gap-2 rounded-md bg-muted/70 px-2.5 py-1.5 text-sm">
+              <Sheet className="size-4 shrink-0 text-foreground/75" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate" title={version.original_filename}>
+                {version.original_filename}
+              </span>
+            </div>
+            <div className="border-t pt-4">
+              <h3 className="font-medium text-foreground text-sm">Summary</h3>
+              <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs lg:grid-cols-1">
+                {summary.map((item) => (
+                  <div key={item.label} className="flex items-baseline justify-between gap-3">
+                    <dt className="text-muted-foreground">{item.label}</dt>
+                    <dd className="font-medium tabular-nums">{item.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          </div>
         </aside>
       </div>
     </section>

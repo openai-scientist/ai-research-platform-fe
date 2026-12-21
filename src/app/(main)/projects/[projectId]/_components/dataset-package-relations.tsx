@@ -275,16 +275,16 @@ function RelationEditPopover({
   if (!node.isTabular) {
     popoverBody = (
       <p className="text-muted-foreground text-xs">
-        Non-tabular files stay with the package as Aside and are not combined into the analysis table.
+        Not a data table — kept alongside the dataset as a reference file.
       </p>
     );
   } else if (node.role === "primary") {
     popoverBody = (
       <div className="flex flex-col gap-2.5">
-        <p className="text-muted-foreground text-xs">Primary table that other files stack onto or join into.</p>
+        <p className="text-muted-foreground text-xs">Main table that other files append rows to or add columns onto.</p>
         {otherTabularResources.length > 0 && onChangeRole && (
           <div className="flex flex-col gap-1">
-            <span className="font-medium text-xs">Switch primary table</span>
+            <span className="font-medium text-xs">Switch main table</span>
             <Select
               disabled={disabled}
               value={node.name}
@@ -295,12 +295,12 @@ function RelationEditPopover({
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full" aria-label="Switch primary table">
+              <SelectTrigger size="sm" className="w-full" aria-label="Switch main table">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  <SelectItem value={node.name}>{node.name} (Primary)</SelectItem>
+                  <SelectItem value={node.name}>{node.name} (Main table)</SelectItem>
                   {otherTabularResources.map((item) => (
                     <SelectItem key={item.name} value={item.name}>
                       {item.name}
@@ -345,14 +345,14 @@ function RelationEditPopover({
                 size="sm"
                 variant="outline"
                 className="w-full justify-start"
-                disabled={disabled}
+                disabled={Boolean(disabled) || joinKeyOptions.length === 0}
                 onClick={() => {
                   onChangeRole(node.name, "lookup", suggestedKey ?? joinKeyOptions[0]?.key ?? null);
                   setOpen(false);
                 }}
               >
                 <Link2 data-icon="inline-start" />
-                Join as lookup
+                Add extra columns (match ID)
               </Button>
               <Button
                 type="button"
@@ -366,7 +366,7 @@ function RelationEditPopover({
                 }}
               >
                 <Layers data-icon="inline-start" />
-                Stack under primary
+                Add more rows (same columns)
               </Button>
             </>
           )}
@@ -384,7 +384,7 @@ function RelationEditPopover({
               }}
             >
               <Link2 data-icon="inline-start" />
-              Join as lookup
+              Add extra columns (match ID)
             </Button>
           )}
 
@@ -401,7 +401,7 @@ function RelationEditPopover({
               }}
             >
               <Crown data-icon="inline-start" />
-              Set as primary
+              Use as main table
             </Button>
           )}
 
@@ -418,7 +418,7 @@ function RelationEditPopover({
               }}
             >
               <Link2Off data-icon="inline-start" />
-              {node.role === "lookup" ? "Remove relation (keep aside)" : "Remove from stack (keep aside)"}
+              Keep as reference only
             </Button>
           )}
         </div>
@@ -1481,7 +1481,7 @@ export function DatasetPackageRelations({
             {model.asides.length > 0 && (
               <div className="flex min-w-0 flex-col gap-1.5 border-t pt-3" data-slot="relations-aside-list">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-medium text-muted-foreground text-xs">Kept, not joined</span>
+                  <span className="font-medium text-muted-foreground text-xs">Reference only (not combined)</span>
                   <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
                     {model.asides.length}
                   </Badge>

@@ -12,7 +12,7 @@ import {
 import { ResourceRoleBadge } from "./dataset-package-badge";
 
 function contributionSummary(item: CombineContribution): string {
-  if (item.role === "aside") return "Kept alongside package · not combined";
+  if (item.role === "aside") return "Kept as reference · not part of the table";
   if (item.role === "primary") {
     return `${item.rows_added.toLocaleString("en-US")} base rows`;
   }
@@ -20,19 +20,15 @@ function contributionSummary(item: CombineContribution): string {
     return `+${item.rows_added.toLocaleString("en-US")} stacked rows`;
   }
   const parts: string[] = [];
-  if (item.key) parts.push(`key ${item.key}`);
+  if (item.key) parts.push(`matched on ${item.key}`);
   if (item.matched_rows !== null) parts.push(`${item.matched_rows.toLocaleString("en-US")} matched`);
   if (item.missed_rows !== null) {
-    parts.push(
-      item.missed_rows === 0
-        ? "0 lookup misses"
-        : `${item.missed_rows.toLocaleString("en-US")} lookup ${item.missed_rows === 1 ? "miss" : "misses"}`,
-    );
+    parts.push(item.missed_rows === 0 ? "0 unmatched" : `${item.missed_rows.toLocaleString("en-US")} unmatched`);
   }
   if (item.columns_added !== null && item.columns_added > 0) {
     parts.push(`+${item.columns_added} ${item.columns_added === 1 ? "col" : "cols"}`);
   }
-  return parts.length > 0 ? parts.join(" · ") : "Lookup table";
+  return parts.length > 0 ? parts.join(" · ") : "Joined details";
 }
 
 function renderStatusBadge(refused: boolean, pending: boolean) {
@@ -43,7 +39,7 @@ function renderStatusBadge(refused: boolean, pending: boolean) {
         className="gap-1 border-amber-500/40 bg-amber-500/10 font-normal text-amber-900 dark:text-amber-200"
       >
         <AlertTriangle data-icon="inline-start" aria-hidden="true" />
-        Combination refused
+        Needs adjustment
       </Badge>
     );
   }
@@ -51,7 +47,7 @@ function renderStatusBadge(refused: boolean, pending: boolean) {
     return (
       <Badge variant="secondary" className="gap-1 font-normal">
         <Clock data-icon="inline-start" aria-hidden="true" />
-        Pending inspection
+        Inspecting files
       </Badge>
     );
   }
@@ -61,7 +57,7 @@ function renderStatusBadge(refused: boolean, pending: boolean) {
       className="gap-1 border-emerald-500/40 bg-emerald-500/10 font-normal text-emerald-900 dark:text-emerald-200"
     >
       <CheckCircle2 data-icon="inline-start" aria-hidden="true" />
-      Ready to combine
+      Ready
     </Badge>
   );
 }
@@ -69,14 +65,14 @@ function renderStatusBadge(refused: boolean, pending: boolean) {
 function formatSummaryLine(report: CombineReport, refused: boolean): string {
   if (!refused && report.total_rows !== null) {
     const prefix = report.approximate ? "~" : "";
-    const cols = report.total_columns !== null ? ` · ${report.total_columns} columns` : "";
+    const cols = report.total_columns !== null ? ` × ${report.total_columns} columns` : "";
     const approx = report.approximate ? " (estimated from file preview)" : "";
-    return `${prefix}${report.total_rows.toLocaleString("en-US")} combined rows${cols}${approx}`;
+    return `${prefix}${report.total_rows.toLocaleString("en-US")} rows${cols}${approx}`;
   }
   if (refused) {
-    return "Fix the roles or join keys below before opening a Workspace or sealing this package.";
+    return "Adjust the file roles or matching columns below before continuing.";
   }
-  return "Files will be combined when inspected.";
+  return "Files will be combined once inspected.";
 }
 
 /**
@@ -85,7 +81,7 @@ function formatSummaryLine(report: CombineReport, refused: boolean): string {
  */
 export function DatasetPackageCombineReport({
   report,
-  title = "Combine report",
+  title = "How files combine",
   compact = false,
 }: {
   report: CombineReport | null;

@@ -17,9 +17,11 @@ import { respond, success } from "../test-utils";
 import {
   applyHighConfidenceSuggestions,
   applySinglePrimaryRole,
+  assessResourceRoleOptions,
   buildLocalCombinePreview,
   buildRelationDiagramModel,
   formatAsideReason,
+  formatCombinedTableSummary,
   formatCombineRefusal,
   formatCompactRelationEdgeLabel,
   formatPackageError,
@@ -30,6 +32,8 @@ import {
   getPackageFileCount,
   getPackageSubmitBlockReason,
   hasExplicitVersionLayout,
+  inferRowEntity,
+  isDocumentationLikeResource,
   isPackageRouteUnavailable,
   isPackageVersion,
   MAX_PACKAGE_RESOURCES,
@@ -1625,9 +1629,12 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
         key: "zip_prefix",
       }),
     ).toBe("zip prefix repeats");
-    expect(formatAsideReason("no_shared_key", { resourceName: "notes" })).toBe("no shared key column");
+    expect(formatAsideReason("no_shared_key", { resourceName: "extra_metrics" })).toBe("no shared key column");
+    expect(formatAsideReason("no_shared_key", { resourceName: "notes" })).toContain("documentation or notes");
     expect(formatAsideReason("low_coverage", { resourceName: "extra", coverage: 0.14 })).toBe("only 14% of rows match");
-    expect(formatAsideReason(null, { resourceName: "codebook", format: "pdf" })).toBe("not a tabular file");
+    expect(formatAsideReason(null, { resourceName: "codebook", format: "pdf" })).toBe(
+      "Not a data table — kept as a reference file.",
+    );
   });
 
   it("auto-detects primary, stacks, chained lookups, and repeating-key asides locally before upload", () => {
@@ -1927,8 +1934,10 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
     expect(model.secondaryStackGroups).toHaveLength(1);
     expect(model.secondaryStackGroups[0]?.head.name).toBe("sales-january");
     expect(model.secondaryStackGroups[0]?.members.map((m) => m.name)).toEqual(["sales-february"]);
-    expect(model.asides.find((a) => a.node.name === "sales-february")?.reason).toBe("stacks with sales-january");
-    expect(model.asides.find((a) => a.node.name === "codebook")?.reason).toBe("not a tabular file");
+    expect(model.asides.find((a) => a.node.name === "sales-february")?.reason).toBe("same columns as sales-january");
+    expect(model.asides.find((a) => a.node.name === "codebook")?.reason).toBe(
+      "Not a data table — kept as a reference file.",
+    );
 
     // Switching primary to the stack group's head (`sales-january`) surfaces `sales-february` under its primary stacks.
     const switchedResources = (uploadResponse?.resources ?? []).map((item) => ({
@@ -2047,11 +2056,11 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
     });
     // Check-level candidate is not duplicated in "Kept, not joined".
     expect(model.asides.map((a) => a.node.name)).toEqual(["olist-order-payments-dataset", "olist-geolocation-dataset"]);
-    // Aside reasons preserve backend wording and fall back to "kept with package" when reason is null.
+    // Aside reasons preserve backend wording and fall back to "kept as reference" when reason is null.
     expect(model.asides.find((a) => a.node.name === "olist-order-payments-dataset")?.reason).toBe(
       "order_id repeats in olist-order-payments-dataset",
     );
-    expect(model.asides.find((a) => a.node.name === "olist-geolocation-dataset")?.reason).toBe("kept with package");
+    expect(model.asides.find((a) => a.node.name === "olist-geolocation-dataset")?.reason).toBe("kept as reference");
 
     expect(formatRelationSummary(model)).toBe("No relationships applied · 1 suggestion to review");
     expect(
@@ -2241,12 +2250,103 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
       const model = buildRelationDiagramModel(fromUpload?.resources ?? [], suggestion);
       expect(model.sampled).toBe(true);
       expect(model.asides.map((a) => [a.node.name, a.reason])).toEqual([
-        ["olist-geolocation-dataset", "No sufficiently matching shared key with the combined table was found"],
+        ["olist-geolocation-dataset", "No matching column shared with the main table"],
         ["olist-order-payments-dataset", "order_id repeats in olist-order-payments-dataset"],
         ["olist-order-reviews-dataset", "order_id repeats in olist-order-reviews-dataset"],
-        ["notes-extra", "kept with package"],
+        ["notes-extra", "Looks like documentation or notes — usually kept as reference, not part of the table."],
       ]);
     }
+  });
+
+  it("recognizes documentation-like files, infers row units, and explains role effects in plain English", () => {
+    expect(
+      isDocumentationLikeResource({
+        name: "data-dictionary",
+        filename: "data_dictionary.csv",
+        format: "csv",
+        column_names: ["file", "column", "type", "description"],
+      }),
+    ).toMatchObject({
+      isDoc: true,
+      kind: "dictionary",
+    });
+
+    expect(
+      isDocumentationLikeResource({
+        name: "fields-overview",
+        filename: "fields_overview.csv",
+        format: "csv",
+        column_names: ["variable", "definition", "units"],
+      }),
+    ).toMatchObject({
+      isDoc: true,
+      kind: "dictionary",
+    });
+
+    expect(
+      isDocumentationLikeResource({
+        name: "cohort-generation-assumptions",
+        filename: "cohort_generation_assumptions.md",
+        format: "md",
+        column_names: [],
+      }),
+    ).toMatchObject({
+      isDoc: true,
+      kind: "non_tabular",
+    });
+
+    expect(
+      isDocumentationLikeResource({
+        name: "diabetes-clinic-cohort",
+        filename: "diabetes_clinic_cohort.csv",
+        format: "csv",
+        column_names: ["patient_id", "age", "sex", "bmi"],
+      }).isDoc,
+    ).toBe(false);
+
+    expect(inferRowEntity(["patient_id", "age", "sex"])).toEqual({
+      singular: "patient",
+      plural: "patients",
+      idColumn: "patient_id",
+    });
+    expect(inferRowEntity(["age", "sex", "bmi"])).toBeNull();
+
+    const cohortResources = [
+      {
+        name: "diabetes-clinic-cohort",
+        filename: "diabetes_clinic_cohort.csv",
+        format: "csv",
+        role: "primary" as const,
+        key: null,
+        row_count: 5000,
+        column_names: ["patient_id", "age", "sex", ...Array.from({ length: 24 }, (_, i) => `col_${i}`)],
+      },
+      {
+        name: "data-dictionary",
+        filename: "data_dictionary.csv",
+        format: "csv",
+        role: "aside" as const,
+        key: null,
+        row_count: 81,
+        column_names: ["file", "column", "type", "description"],
+      },
+    ];
+
+    expect(formatCombinedTableSummary(cohortResources)).toBe(
+      "5,000 patients × 27 columns, from diabetes_clinic_cohort; data_dictionary kept as reference",
+    );
+
+    const assessment = assessResourceRoleOptions(cohortResources, "data-dictionary");
+    expect(assessment.docHint.isDoc).toBe(true);
+    expect(assessment.stack.available).toBe(false);
+    expect(assessment.stack.unavailableReason).toContain("4 vs 27 columns");
+    expect(assessment.lookup.available).toBe(false);
+    expect(assessment.lookup.unavailableReason).toContain("No column name matches diabetes_clinic_cohort");
+    expect(assessment.suggestion).toMatchObject({
+      role: "aside",
+      badgeLabel: "Suggested: Reference only",
+      canApply: false,
+    });
   });
 
   it("formats HTTP 413 payload-too-large and interrupted multipart upload errors with actionable size guidance", () => {

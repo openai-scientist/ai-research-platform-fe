@@ -3,13 +3,28 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { cn } from "cn";
-import { Check, Copy, Eye, EyeOff, FileText, GitBranch, KeyRound, Pencil, Sheet, ShieldCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  Copy,
+  Eye,
+  EyeOff,
+  FileText,
+  GitBranch,
+  KeyRound,
+  Pencil,
+  Sheet,
+  ShieldCheck,
+  Table2,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { DialogScrollArea } from "@/components/dialog-scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -20,6 +35,7 @@ import { usePackageRelationSuggestionsQuery, usePackageVersionDetailQuery } from
 import { useDatasetAccessRefresh, useProjectAccess } from "@/hooks/use-project-access";
 import { projectKeys } from "@/lib/api/query-keys";
 import {
+  formatCombinedTableSummary,
   formatPackageError,
   hasExplicitPackageCombination,
   hasRelationSuggestionResources,
@@ -34,7 +50,7 @@ import { displayFilename } from "@/lib/display-filename";
 import { ApiError } from "@/types/api";
 
 import { formatSize, timeAgo } from "./dataset-format";
-import { ResourceRoleBadge } from "./dataset-package-badge";
+import { RESOURCE_ROLE_META, ResourceRoleBadge } from "./dataset-package-badge";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
 import { DatasetPackageCombineReport } from "./dataset-package-combine-report";
 import { DatasetPackageRelations } from "./dataset-package-relations";
@@ -221,8 +237,8 @@ function PackageResourcePreviewGrid({
           </EmptyMedia>
           <EmptyTitle>{displayFilename(resource.original_filename ?? resource.name)}</EmptyTitle>
           <EmptyDescription>
-            {resource.format.toUpperCase()} file · {formatSize(resource.bytes)}. Kept inside the Data Package as an
-            aside file; export the package to view its contents.
+            {resource.format.toUpperCase()} file · {formatSize(resource.bytes)}. Kept inside this dataset as a reference
+            file; export the package to view its contents.
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
@@ -336,6 +352,14 @@ export function DatasetPackageView({
   const [selectedResourceName, setSelectedResourceName] = useState<string>("");
   const [revealed, setRevealed] = useState(false);
   const [maskingAvailable, setMaskingAvailable] = useState(false);
+  const [technicalOpen, setTechnicalOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [editInitialTab, setEditInitialTab] = useState<"resources" | "metadata">("resources");
+
+  function openPackageEditor(tab: "resources" | "metadata") {
+    setEditInitialTab(tab);
+    onEditOpenChange(true);
+  }
 
   const orderedResources = useMemo(() => {
     const list = detail?.resources ?? [];
@@ -403,6 +427,14 @@ export function DatasetPackageView({
   );
   const packageHash = detail.package_sha256 ?? (detail.sha256 || null);
   const hasExplicitCombination = hasExplicitPackageCombination(detail);
+  const combineRefused = Boolean(
+    detail.combine && (detail.combine.status === "refused" || detail.combine.refusals.length > 0),
+  );
+  const analysisSummary = formatCombinedTableSummary(orderedResources, detail.combine);
+  const activeLinksCount = orderedResources.filter(
+    (resource) => resource.role === "lookup" || resource.role === "stack",
+  ).length;
+  const showMapDisclosure = hasExplicitCombination && (orderedResources.length >= 4 || activeLinksCount >= 2);
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -416,13 +448,74 @@ export function DatasetPackageView({
               {detail.resources.length === 1 ? "file" : "files"}
             </span>
           </span>
-          <Button variant="outline" size="sm" className="h-7" onClick={onShowLatest}>
+          <Button variant="outline" size="sm" className="h-7 whitespace-nowrap" onClick={onShowLatest}>
             Back to latest (v{dataset.latest_version?.version_number})
           </Button>
         </div>
       )}
 
-      {/* Individual tables & resources FIRST so collections can be inspected and used immediately */}
+      {/* One-line plain-English analysis table summary with one clear action */}
+      <Card size="sm" data-slot="package-analysis-summary">
+        <CardContent className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+            <Table2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="min-w-0 break-words font-medium text-foreground tabular-nums">{analysisSummary}</span>
+            {combineRefused && (
+              <Badge
+                variant="outline"
+                className="gap-1 border-amber-500/40 bg-amber-500/10 font-normal text-amber-900 dark:text-amber-200"
+              >
+                <AlertTriangle data-icon="inline-start" aria-hidden="true" />
+                Needs adjustment
+              </Badge>
+            )}
+          </div>
+          {canWrite && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 self-start whitespace-nowrap sm:shrink-0 sm:self-auto"
+              onClick={() => openPackageEditor("resources")}
+            >
+              <Pencil data-icon="inline-start" />
+              Change how files combine
+            </Button>
+          )}
+        </CardContent>
+
+        {hasExplicitCombination && (
+          <CardContent className="flex min-w-0 flex-col gap-3 border-t pt-3">
+            <DatasetPackageCombineReport report={detail.combine} title="How files combine" compact />
+            {showMapDisclosure && (
+              <Collapsible open={mapOpen} onOpenChange={setMapOpen}>
+                <CollapsibleTrigger asChild>
+                  <Button type="button" variant="ghost" size="sm" className="h-7 whitespace-nowrap px-2 text-xs">
+                    <GitBranch data-icon="inline-start" />
+                    {mapOpen ? "Hide relationship map" : "Show relationship map"}
+                    <ChevronDown
+                      data-icon="inline-end"
+                      className={cn("transition-transform", mapOpen && "rotate-180")}
+                    />
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="pt-2">
+                  <DatasetPackageRelations
+                    resources={orderedResources}
+                    suggestion={relationSuggestion}
+                    combineReport={detail.combine}
+                    selectedResource={activeResource?.name}
+                    onSelectResource={setSelectedResourceName}
+                    compact
+                    hideSummary
+                  />
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+          </CardContent>
+        )}
+      </Card>
+
+      {/* Individual tables & files explorer */}
       <Card size="sm">
         <CardHeader>
           <CardTitle className="min-w-0 break-words">
@@ -438,7 +531,7 @@ export function DatasetPackageView({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-7"
+                className="h-7 whitespace-nowrap"
                 aria-pressed={revealed}
                 title={
                   revealed
@@ -457,7 +550,7 @@ export function DatasetPackageView({
           {orderedResources.length === 0 ? (
             <Empty className="border border-dashed py-8">
               <EmptyHeader>
-                <EmptyTitle>No resources listed</EmptyTitle>
+                <EmptyTitle>No files listed</EmptyTitle>
                 <EmptyDescription>This dataset version does not contain any files yet.</EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -468,7 +561,7 @@ export function DatasetPackageView({
               className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]"
             >
               <div className="min-w-0 overflow-x-auto lg:order-2 lg:overflow-visible">
-                <p className="mb-2 font-medium text-sm">Data explorer</p>
+                <p className="mb-2 font-medium text-sm">Files in this dataset</p>
                 <p className="mb-2 text-muted-foreground text-xs">
                   Version {detail.version_number} · {formatSize(detail.size_bytes)}
                 </p>
@@ -477,7 +570,7 @@ export function DatasetPackageView({
                     <TabsTrigger
                       key={resource.name}
                       value={resource.name}
-                      className="flex-none gap-1.5 px-2.5 lg:w-full lg:justify-start"
+                      className="flex-none gap-1.5 whitespace-nowrap px-2.5 lg:w-full lg:justify-start"
                     >
                       {isTabularFormat(resource.format) ? (
                         <Sheet className="size-3.5 shrink-0 text-foreground/75" strokeWidth={1.75} aria-hidden="true" />
@@ -487,11 +580,9 @@ export function DatasetPackageView({
                       <span className="max-w-44 truncate" title={resource.original_filename ?? resource.name}>
                         {displayFilename(resource.original_filename ?? resource.name)}
                       </span>
-                      {hasExplicitCombination && (
-                        <span className="rounded bg-muted px-1 py-px text-[10px] text-muted-foreground capitalize">
-                          {resource.role}
-                        </span>
-                      )}
+                      <span className="ml-auto rounded bg-muted px-1 py-px text-[10px] text-muted-foreground">
+                        {RESOURCE_ROLE_META[resource.role].shortLabel}
+                      </span>
                     </TabsTrigger>
                   ))}
                 </TabsList>
@@ -499,7 +590,7 @@ export function DatasetPackageView({
                   <p className="font-medium text-sm">Summary</p>
                   <p className="text-muted-foreground text-xs">{orderedResources.length} files</p>
                   <p className="text-muted-foreground text-xs">
-                    {orderedResources.reduce((sum, resource) => sum + resource.column_names.length, 0)} columns
+                    {orderedResources.reduce((sum, resource) => sum + resource.column_names.length, 0)} columns total
                   </p>
                 </div>
               </div>
@@ -510,7 +601,7 @@ export function DatasetPackageView({
                   className="mt-0 flex min-w-0 flex-col gap-3 lg:order-1"
                 >
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border bg-muted/25 px-3 py-2 text-xs">
-                    {hasExplicitCombination && <ResourceRoleBadge role={resource.role} />}
+                    <ResourceRoleBadge role={resource.role} />
                     <Badge variant="outline" className="font-mono text-[11px] uppercase">
                       {resource.format}
                     </Badge>
@@ -550,187 +641,181 @@ export function DatasetPackageView({
         </CardContent>
       </Card>
 
-      {/* Relationships & combination: preserved in full when configured, optional & non-blocking otherwise */}
-      {hasExplicitCombination ? (
-        <>
-          <DatasetPackageRelations
-            resources={orderedResources}
-            suggestion={relationSuggestion}
-            combineReport={detail.combine}
-            selectedResource={activeResource?.name}
-            onSelectResource={setSelectedResourceName}
-          />
-          <DatasetPackageCombineReport report={detail.combine} />
-        </>
-      ) : (
-        <Card size="sm" data-slot="optional-relationships-card">
+      {/* Collapsed Technical details: Integrity hashes + Frictionless Data Package metadata */}
+      <Collapsible open={technicalOpen} onOpenChange={setTechnicalOpen}>
+        <Card size="sm" data-slot="package-technical-details">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <GitBranch className="size-4 text-muted-foreground" aria-hidden="true" />
-              <span>Relationships &amp; combination</span>
-              <Badge variant="secondary" className="h-5 px-1.5 font-normal text-[11px]">
-                Optional
-              </Badge>
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <ShieldCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span>Technical details</span>
             </CardTitle>
-            <CardDescription>
-              Inspect each table above on its own. Optionally configure lookup joins or stack matching tables when you
-              want a combined view for downstream analysis.
+            <CardDescription className="text-xs">
+              Integrity hashes (SHA-256) and Frictionless package metadata for reproducibility.
             </CardDescription>
-            {canWrite && (
-              <CardAction>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 whitespace-nowrap"
-                  onClick={() => onEditOpenChange(true)}
-                >
-                  <Pencil data-icon="inline-start" />
-                  Configure relationships
+            <CardAction>
+              <CollapsibleTrigger asChild>
+                <Button type="button" variant="ghost" size="sm" className="h-7 whitespace-nowrap">
+                  {technicalOpen ? "Hide" : "Show"}
+                  <ChevronDown
+                    data-icon="inline-end"
+                    className={cn("transition-transform", technicalOpen && "rotate-180")}
+                  />
                 </Button>
-              </CardAction>
-            )}
+              </CollapsibleTrigger>
+            </CardAction>
           </CardHeader>
-        </Card>
-      )}
 
-      {/* Integrity hashes + Package metadata */}
-      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        <Card size="sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-1.5">
-              <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
-              Integrity hashes
-            </CardTitle>
-            <CardDescription>
-              One canonical SHA-256 names the whole package, alongside each resource&apos;s file hash.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex min-w-0 flex-col gap-3">
-            {packageHash && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/25 px-3 py-2">
-                <span className="font-medium text-xs">Package descriptor</span>
-                <CopyableHash label="SHA-256" hash={packageHash} />
-              </div>
-            )}
-            {orderedResources.length > 0 && (
-              <ul className="flex min-w-0 flex-col divide-y rounded-lg border" aria-label="Per-file hashes">
-                {orderedResources.map((resource) => (
-                  <li key={resource.name} className="flex min-w-0 flex-col gap-1 px-3 py-2 text-xs">
-                    <div className="flex min-w-0 items-center justify-between gap-2">
-                      <span className="truncate font-medium" title={resource.path}>
-                        {resource.name}
-                      </span>
-                      <span className="shrink-0 text-muted-foreground tabular-nums">
-                        {resource.format.toUpperCase()} · {formatSize(resource.bytes)}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                      {resource.sha256 ? (
-                        <CopyableHash label="SHA-256" hash={resource.sha256} />
-                      ) : (
-                        <span className="text-muted-foreground">SHA-256 pending</span>
-                      )}
-                      {resource.md5 && <CopyableHash label="MD5" hash={resource.md5} />}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card size="sm">
-          <CardHeader>
-            <CardTitle>Package metadata</CardTitle>
-            <CardDescription>Frictionless Data Package v2 descriptor fields.</CardDescription>
-            {canWrite && (
-              <CardAction>
-                <Button variant="outline" size="sm" className="h-7" onClick={() => onEditOpenChange(true)}>
-                  <Pencil data-icon="inline-start" />
-                  Edit package
-                </Button>
-              </CardAction>
-            )}
-          </CardHeader>
-          <CardContent>
-            {hasMetadata && descriptor ? (
-              <dl className="flex min-w-0 flex-col gap-3 text-sm">
-                {descriptor.title && (
+          <CollapsibleContent>
+            <CardContent className="border-t pt-4">
+              <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-3 rounded-lg border bg-muted/15 p-3.5">
                   <div className="flex flex-col gap-0.5">
-                    <dt className="text-muted-foreground text-xs">Title</dt>
-                    <dd className="break-words font-medium">{descriptor.title}</dd>
+                    <h3 className="flex items-center gap-1.5 font-medium text-sm">
+                      <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
+                      Integrity hashes
+                    </h3>
+                    <p className="text-muted-foreground text-xs">
+                      One canonical SHA-256 identifies the whole package, alongside each file&apos;s hash.
+                    </p>
                   </div>
-                )}
-                {descriptor.description && (
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-muted-foreground text-xs">Description</dt>
-                    <dd className="whitespace-pre-wrap break-words text-sm">{descriptor.description}</dd>
-                  </div>
-                )}
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {descriptor.licenses.length > 0 && (
-                    <div className="flex flex-col gap-1">
-                      <dt className="text-muted-foreground text-xs">License</dt>
-                      <dd className="flex flex-wrap gap-1">
-                        {descriptor.licenses.map((lic) => (
-                          <Badge key={lic.name || lic.title} variant="outline" className="font-normal">
-                            {lic.title || lic.name}
-                          </Badge>
-                        ))}
-                      </dd>
+                  {packageHash && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2">
+                      <span className="font-medium text-xs">Package descriptor</span>
+                      <CopyableHash label="SHA-256" hash={packageHash} />
                     </div>
                   )}
-                  {descriptor.doi && (
-                    <div className="flex flex-col gap-0.5">
-                      <dt className="text-muted-foreground text-xs">DOI</dt>
-                      <dd className="break-all font-mono text-xs">{descriptor.doi}</dd>
-                    </div>
+                  {orderedResources.length > 0 && (
+                    <ul
+                      className="flex min-w-0 flex-col divide-y rounded-lg border bg-background"
+                      aria-label="Per-file hashes"
+                    >
+                      {orderedResources.map((resource) => (
+                        <li key={resource.name} className="flex min-w-0 flex-col gap-1 px-3 py-2 text-xs">
+                          <div className="flex min-w-0 items-center justify-between gap-2">
+                            <span className="truncate font-medium" title={resource.path}>
+                              {resource.name}
+                            </span>
+                            <span className="shrink-0 text-muted-foreground tabular-nums">
+                              {resource.format.toUpperCase()} · {formatSize(resource.bytes)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                            {resource.sha256 ? (
+                              <CopyableHash label="SHA-256" hash={resource.sha256} />
+                            ) : (
+                              <span className="text-muted-foreground">SHA-256 pending</span>
+                            )}
+                            {resource.md5 && <CopyableHash label="MD5" hash={resource.md5} />}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
                   )}
                 </div>
-                {descriptor.contributors.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    <dt className="text-muted-foreground text-xs">Creators</dt>
-                    <dd className="flex flex-wrap gap-1.5 text-sm">
-                      {descriptor.contributors.map((person) => (
-                        <Badge key={person.title} variant="secondary" className="font-normal">
-                          {person.title}
-                        </Badge>
-                      ))}
-                    </dd>
+
+                <div className="flex min-w-0 flex-col gap-3 rounded-lg border bg-muted/15 p-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex flex-col gap-0.5">
+                      <h3 className="font-medium text-sm">Package metadata</h3>
+                      <p className="text-muted-foreground text-xs">Frictionless Data Package v2 descriptor fields.</p>
+                    </div>
+                    {canWrite && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 whitespace-nowrap"
+                        onClick={() => openPackageEditor("metadata")}
+                      >
+                        <Pencil data-icon="inline-start" />
+                        Edit details
+                      </Button>
+                    )}
                   </div>
-                )}
-                {descriptor.keywords.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    <dt className="text-muted-foreground text-xs">Keywords</dt>
-                    <dd className="flex flex-wrap gap-1">
-                      {descriptor.keywords.map((keyword) => (
-                        <Badge key={keyword} variant="outline" className="font-normal">
-                          {keyword}
-                        </Badge>
-                      ))}
-                    </dd>
-                  </div>
-                )}
-              </dl>
-            ) : (
-              <p className={cn("text-muted-foreground text-sm")}>
-                No package metadata added yet.
-                {canWrite && " Use Edit package to add a license, creators, keywords, or DOI."}
-              </p>
-            )}
-          </CardContent>
+                  {hasMetadata && descriptor ? (
+                    <dl className="flex min-w-0 flex-col gap-3 text-sm">
+                      {descriptor.title && (
+                        <div className="flex flex-col gap-0.5">
+                          <dt className="text-muted-foreground text-xs">Title</dt>
+                          <dd className="break-words font-medium">{descriptor.title}</dd>
+                        </div>
+                      )}
+                      {descriptor.description && (
+                        <div className="flex flex-col gap-0.5">
+                          <dt className="text-muted-foreground text-xs">Description</dt>
+                          <dd className="whitespace-pre-wrap break-words text-sm">{descriptor.description}</dd>
+                        </div>
+                      )}
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {descriptor.licenses.length > 0 && (
+                          <div className="flex flex-col gap-1">
+                            <dt className="text-muted-foreground text-xs">License</dt>
+                            <dd className="flex flex-wrap gap-1">
+                              {descriptor.licenses.map((lic) => (
+                                <Badge key={lic.name || lic.title} variant="outline" className="font-normal">
+                                  {lic.title || lic.name}
+                                </Badge>
+                              ))}
+                            </dd>
+                          </div>
+                        )}
+                        {descriptor.doi && (
+                          <div className="flex flex-col gap-0.5">
+                            <dt className="text-muted-foreground text-xs">DOI</dt>
+                            <dd className="break-all font-mono text-xs">{descriptor.doi}</dd>
+                          </div>
+                        )}
+                      </div>
+                      {descriptor.contributors.length > 0 && (
+                        <div className="flex flex-col gap-1">
+                          <dt className="text-muted-foreground text-xs">Creators</dt>
+                          <dd className="flex flex-wrap gap-1.5 text-sm">
+                            {descriptor.contributors.map((person) => (
+                              <Badge key={person.title} variant="secondary" className="font-normal">
+                                {person.title}
+                              </Badge>
+                            ))}
+                          </dd>
+                        </div>
+                      )}
+                      {descriptor.keywords.length > 0 && (
+                        <div className="flex flex-col gap-1">
+                          <dt className="text-muted-foreground text-xs">Keywords</dt>
+                          <dd className="flex flex-wrap gap-1">
+                            {descriptor.keywords.map((keyword) => (
+                              <Badge key={keyword} variant="outline" className="font-normal">
+                                {keyword}
+                              </Badge>
+                            ))}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+                  ) : (
+                    <p className="text-muted-foreground text-sm">
+                      No citation or descriptor metadata added yet.
+                      {canWrite && " Use Edit details to add a license, creators, keywords, or DOI."}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </CardContent>
+          </CollapsibleContent>
         </Card>
-      </div>
+      </Collapsible>
 
       {canWrite && (
         <DatasetPackageBuilderDialog
           open={editOpen}
-          onOpenChange={onEditOpenChange}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setEditInitialTab("resources");
+            onEditOpenChange(nextOpen);
+          }}
           projectId={projectId}
           datasetId={dataset.id}
           datasetName={dataset.name}
           initialVersion={detail}
           initialSuggestion={relationSuggestion}
+          initialTab={editInitialTab}
         />
       )}
     </div>
