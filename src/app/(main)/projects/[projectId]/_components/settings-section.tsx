@@ -16,11 +16,12 @@ import { useRestoreProjectMutation } from "@/hooks/use-projects-query";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { ProjectRole, ProjectStatus } from "@/types/enums";
 
+import { WorkspaceConfigSettings } from "../workspaces/_components/workspace-config-settings";
 import { MembersSection } from "./members-section";
 import { ProjectEmailSettings } from "./project-email-settings";
 import { SettingsApiProvider, useProjectSettings, wireField } from "./settings-api";
 import { fieldSupported, openTab, tabVisible } from "./settings-capabilities";
-import { SettingsAccess, SettingsData, SettingsLiterature, SettingsModels, SettingsReview } from "./settings-extra";
+import { SettingsAccess, SettingsData, SettingsReview } from "./settings-extra";
 import { ChoiceRow, useDraft } from "./settings-kit";
 import { SettingsDangerZone, StatusRow } from "./settings-lifecycle";
 import {
@@ -50,8 +51,8 @@ const GROUPS: { label: string; tabs: { id: string; label: string }[] }[] = [
     label: "Research",
     tabs: [
       { id: "runs", label: "Research runs" },
-      { id: "models", label: "AI models" },
-      { id: "literature", label: "Literature" },
+      { id: "models", label: "AI agents" },
+      { id: "literature", label: "Literature & questions" },
       { id: "review", label: "Review & publishing" },
     ],
   },
@@ -75,6 +76,13 @@ type Tab = string;
 const sameTags = (a: string[], b: string[]) => a.length === b.length && a.every((tag, index) => tag === b[index]);
 
 /** Everything that describes the project, edited and saved together. */
+/** Every IANA time zone the browser knows, with the saved one first kept even if the list lacks it. */
+function timeZoneOptions(current: string) {
+  const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+  const list = zones.includes(current) ? zones : [current, ...zones];
+  return list.map((zone) => ({ value: zone, label: zone.replaceAll("_", " ") }));
+}
+
 function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boolean }) {
   const settings = useProjectSettings();
   const initial = {
@@ -95,7 +103,7 @@ function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boo
     objective.trim() !== initial.objective.trim() ||
     domain.trim() !== initial.domain.trim() ||
     !sameTags(tags, initial.tags);
-  const prefs = useDraft("general", { visibility: "members" });
+  const prefs = useDraft("general", { language: "en", timezone: "Asia/Ho_Chi_Minh" });
   useUnsavedWarning(dirty);
 
   const discard = () => {
@@ -191,19 +199,31 @@ function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boo
           </SettingsRow>
         </SettingsGroup>
       </form>
-      <SettingsGroup title="Workspace">
+      <SettingsGroup title="Language and time">
         <ChoiceRow
-          id="settings-visibility"
-          field="visibility"
-          label="Visibility"
-          value={prefs.values.visibility}
-          onChange={prefs.set("visibility")}
+          id="settings-language"
+          field="language"
+          label="Language"
+          hint="Every agent of a run answers and writes in this language."
+          value={prefs.values.language}
+          onChange={prefs.set("language")}
           disabled={readOnly}
           wide
           options={[
-            { value: "members", label: "Members only" },
-            { value: "organization", label: "Organization visibility (unavailable)", disabled: true },
+            { value: "en", label: "English" },
+            { value: "vi", label: "Vietnamese" },
           ]}
+        />
+        <ChoiceRow
+          id="settings-timezone"
+          field="timezone"
+          label="Time zone"
+          hint="Dates in the project, and the day the monthly budget resets."
+          value={prefs.values.timezone}
+          onChange={prefs.set("timezone")}
+          disabled={readOnly}
+          wide
+          options={timeZoneOptions(prefs.values.timezone)}
         />
       </SettingsGroup>
       <SettingsGroup title="About">
@@ -352,8 +372,22 @@ function SettingsContent({ workspace }: { workspace: WorkspaceProps }) {
             />
           )}
           {tab === "runs" && <SettingsRuns readOnly={archived} />}
-          {tab === "models" && <SettingsModels readOnly={archived} />}
-          {tab === "literature" && <SettingsLiterature readOnly={archived} />}
+          {(tab === "models" || tab === "literature") && (
+            <div className="flex flex-col gap-4">
+              <SettingsHeading title={tab === "models" ? "AI agents" : "Literature & questions"} />
+              <p className="-mt-2 text-muted-foreground text-sm">
+                {tab === "models"
+                  ? "How the agents of every workspace in this project work. A workspace can set its own value; an open run keeps what it started with."
+                  : "How the Hypothesis stage searches and reads the literature. A workspace can set its own value; an open run keeps what it started with."}
+              </p>
+              <WorkspaceConfigSettings
+                projectId={project.id}
+                workspaceId={null}
+                section={tab === "models" ? "agent" : "research"}
+                canWrite={!archived}
+              />
+            </div>
+          )}
           {tab === "review" && <SettingsReview readOnly={archived} />}
           {tab === "data" && <SettingsData readOnly={archived} />}
           {tab === "spending" && (

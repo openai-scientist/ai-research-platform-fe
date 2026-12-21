@@ -15,6 +15,7 @@ import {
   type ProjectSettingsSnapshot,
   SETTINGS_SECTIONS,
   type SettingsSectionId,
+  type SettingValue,
   type SettingValues,
 } from "@/lib/api/services/fetch-project-settings";
 import { ApiError, type ApiResult } from "@/types/api";
@@ -88,10 +89,17 @@ export function SettingsApiProvider({ project: initial, children }: { project: P
     if (!SETTINGS_SECTIONS.includes(section as SettingsSectionId)) return null;
     const id = section as SettingsSectionId;
     const names = FIELD_NAMES[id] ?? {};
+    const stored = snapshot.sections[id];
     const wire = Object.fromEntries(
       Object.entries(values)
-        .map(([field, value]) => [names[field] ?? field, value])
-        .filter(([field]) => typeof field === "string" && Object.hasOwn(snapshot.sections[id], field)),
+        .map(([field, value]): [string, SettingValue] => [names[field] ?? field, value])
+        .filter(([field]) => Object.hasOwn(stored, field))
+        // A number field is typed as text in the form; the API takes it only as a number.
+        .map(([field, value]): [string, SettingValue] =>
+          typeof stored[field] === "number" && typeof value === "string"
+            ? [field, Number(value.replace(/[\s,_]/g, ""))]
+            : [field, value],
+        ),
     );
     try {
       const result = await saveMutation.mutateAsync({ section: id, version, values: wire });

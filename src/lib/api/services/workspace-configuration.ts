@@ -1,6 +1,7 @@
 import type { ApiResult } from "@/types/api";
 
 import apiService from "../core";
+import { projectPath } from "../request";
 import { workspacePath } from "./fetch-workspaces";
 
 export type ConfigApplies = "run" | "design" | "now";
@@ -51,10 +52,16 @@ export interface ConfigurationRollback {
   to_version: number;
 }
 
-const configBase = (projectId: string, workspaceId: string) => `${workspacePath(projectId, workspaceId)}/configuration`;
+/** The configuration of a Workspace, or of the project itself when `workspaceId` is null. */
+const configBase = (projectId: string, workspaceId: string | null) =>
+  workspaceId ? `${workspacePath(projectId, workspaceId)}/configuration` : `${projectPath(projectId)}/configuration`;
 
 export const workspaceConfigurationApi = {
-  get: async (projectId: string, workspaceId: string, signal?: AbortSignal): Promise<ApiResult<ConfigurationView>> => {
+  get: async (
+    projectId: string,
+    workspaceId: string | null,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<ConfigurationView>> => {
     const res = await apiService.get<ApiResult<ConfigurationView>>(configBase(projectId, workspaceId), undefined, {
       signal,
     });
@@ -63,7 +70,7 @@ export const workspaceConfigurationApi = {
 
   patch: async (
     projectId: string,
-    workspaceId: string,
+    workspaceId: string | null,
     body: ConfigurationPatch,
   ): Promise<ApiResult<ConfigurationView>> => {
     const res = await apiService.patch<ApiResult<ConfigurationView>>(configBase(projectId, workspaceId), body);
@@ -72,7 +79,7 @@ export const workspaceConfigurationApi = {
 
   listVersions: async (
     projectId: string,
-    workspaceId: string,
+    workspaceId: string | null,
     signal?: AbortSignal,
   ): Promise<ApiResult<ConfigurationVersion[]>> => {
     const res = await apiService.get<ApiResult<ConfigurationVersion[]>>(
@@ -85,7 +92,7 @@ export const workspaceConfigurationApi = {
 
   rollback: async (
     projectId: string,
-    workspaceId: string,
+    workspaceId: string | null,
     body: ConfigurationRollback,
   ): Promise<ApiResult<ConfigurationView>> => {
     const res = await apiService.post<ApiResult<ConfigurationView>>(

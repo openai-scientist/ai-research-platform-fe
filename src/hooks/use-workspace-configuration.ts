@@ -8,36 +8,40 @@ import { workspaceConfigurationApi } from "@/lib/api/services/workspace-configur
 
 const SILENT_CONFIG_CODES = ["NOT_FOUND", "FORBIDDEN"] as const;
 
-export const workspaceConfigKey = (projectId: string, workspaceId: string) =>
-  [...workspacesKey(projectId), workspaceId, "configuration"] as const;
+export const workspaceConfigKey = (projectId: string, workspaceId: string | null) =>
+  [...workspacesKey(projectId), workspaceId ?? "project", "configuration"] as const;
 
-export const workspaceConfigVersionsKey = (projectId: string, workspaceId: string) =>
+export const workspaceConfigVersionsKey = (projectId: string, workspaceId: string | null) =>
   [...workspaceConfigKey(projectId, workspaceId), "versions"] as const;
 
-export function useWorkspaceConfigQuery(projectId: string, workspaceId: string, enabled = true) {
+export function useWorkspaceConfigQuery(projectId: string, workspaceId: string | null, enabled = true) {
   return useApiQuery(
     workspaceConfigKey(projectId, workspaceId),
     async (signal) => (await workspaceConfigurationApi.get(projectId, workspaceId, signal)).data,
     {
-      enabled: enabled && Boolean(projectId && workspaceId),
+      enabled: enabled && Boolean(projectId),
       silentErrorCodes: SILENT_CONFIG_CODES,
       refetchOnWindowFocus: false,
     },
   );
 }
 
-export function useWorkspaceConfigVersionsQuery(projectId: string, workspaceId: string, enabled = true) {
+export function useWorkspaceConfigVersionsQuery(projectId: string, workspaceId: string | null, enabled = true) {
   return useApiQuery(
     workspaceConfigVersionsKey(projectId, workspaceId),
     async (signal) => (await workspaceConfigurationApi.listVersions(projectId, workspaceId, signal)).data,
     {
-      enabled: enabled && Boolean(projectId && workspaceId),
+      enabled: enabled && Boolean(projectId),
       silentErrorCodes: SILENT_CONFIG_CODES,
       refetchOnWindowFocus: false,
     },
   );
 }
 
-export async function invalidateWorkspaceConfig(queryClient: QueryClient, projectId: string, workspaceId: string) {
+export async function invalidateWorkspaceConfig(
+  queryClient: QueryClient,
+  projectId: string,
+  workspaceId: string | null,
+) {
   await queryClient.invalidateQueries({ queryKey: workspaceConfigKey(projectId, workspaceId) });
 }

@@ -39,8 +39,14 @@ describe("project settings capabilities", () => {
     expect(sectionHasSupported(today, "nothing")).toBe(false);
   });
 
-  it("hides the tabs that are only settings and apply nothing: AI models and Literature", () => {
-    expect(TABS.filter((tab) => !tabVisible(today, tab))).toEqual(["models", "literature"]);
+  it("hides a tab of settings only while none of its fields applies", () => {
+    expect(tabVisible({ ...today, "review.before_lock": off }, "review")).toBe(false);
+    expect(TABS.filter((tab) => !tabVisible(today, tab))).toEqual([]);
+  });
+
+  it("always shows AI agents and Literature: they are the project configuration, not settings fields", () => {
+    expect(tabVisible({}, "models")).toBe(true);
+    expect(tabVisible({}, "literature")).toBe(true);
   });
 
   it("never hides a tab with more than settings in it", () => {
@@ -49,9 +55,9 @@ describe("project settings capabilities", () => {
     expect(tabVisible({}, "spending")).toBe(true);
   });
 
-  it("opens General for a tab that is hidden or unknown, and a shown tab as asked", () => {
-    expect(openTab(today, "models", TABS)).toBe("general");
-    expect(openTab(today, "literature", TABS)).toBe("general");
+  it("opens General for a tab that is unknown, and a shown tab as asked", () => {
+    expect(openTab(today, "models", TABS)).toBe("models");
+    expect(openTab(today, "literature", TABS)).toBe("literature");
     expect(openTab(today, "integrations", TABS)).toBe("general");
     expect(openTab(today, "nope", TABS)).toBe("general");
     expect(openTab(today, null, TABS)).toBe("general");

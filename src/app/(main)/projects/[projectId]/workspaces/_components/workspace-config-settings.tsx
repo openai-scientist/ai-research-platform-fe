@@ -301,7 +301,8 @@ export function WorkspaceConfigSettings({
   canWrite,
 }: {
   projectId: string;
-  workspaceId: string;
+  /** Null for the project's own configuration, which every Workspace of it inherits. */
+  workspaceId: string | null;
   section: WorkspaceConfigSection;
   canWrite: boolean;
 }) {
@@ -485,7 +486,7 @@ export function WorkspaceConfigSettings({
       if (error instanceof ApiError && error.status === 409) {
         await invalidateWorkspaceConfig(queryClient, projectId, workspaceId);
       }
-      toast.error(error instanceof ApiError && error.message ? error.message : "Could not save workspace settings.");
+      toast.error(error instanceof ApiError && error.message ? error.message : "Could not save the settings.");
     } finally {
       setSaving(false);
     }
@@ -537,7 +538,7 @@ export function WorkspaceConfigSettings({
   if (settingsByKey.size === 0) {
     return (
       <div className="rounded-xl border border-dashed bg-muted/20 px-5 py-8 text-center text-muted-foreground text-sm">
-        No configurable settings are available for this workspace yet.
+        No configurable settings are available for this {workspaceId ? "workspace" : "project"} yet.
       </div>
     );
   }
@@ -558,7 +559,7 @@ export function WorkspaceConfigSettings({
         )}
         <span className="rounded border border-border/80 bg-background px-1.5 py-px font-mono text-[10px] text-muted-foreground">
           {willUnset
-            ? `Reset → ${formatOriginLabel(setting.origin === "workspace" ? "project" : setting.origin)}`
+            ? `Reset → ${formatOriginLabel(setting.origin === "workspace" ? "project" : setting.origin === "project" ? "platform" : setting.origin)}`
             : formatOriginLabel(setting.origin)}
         </span>
         {modified && (
@@ -609,9 +610,9 @@ export function WorkspaceConfigSettings({
             <strong className="font-medium text-foreground">
               {openRuns.length} active {openRuns.length === 1 ? "run" : "runs"}
             </strong>{" "}
-            in this workspace will keep the <span className="font-medium text-foreground">Next run</span> settings they
-            opened with. Changes marked <span className="font-medium text-foreground">Takes effect now</span> apply
-            immediately.
+            in this {workspaceId ? "workspace" : "project"} will keep the{" "}
+            <span className="font-medium text-foreground">Next run</span> settings they opened with. Changes marked{" "}
+            <span className="font-medium text-foreground">Takes effect now</span> apply immediately.
           </p>
         </div>
       )}
