@@ -36,7 +36,9 @@ export function WorkspaceStudio({
   const params = useSearchParams();
   const runId = params.get("runId");
   const oldView = params.get("view");
-  const managementView = oldView === "versions" || oldView === "handoffs" || oldView === "settings" ? oldView : null;
+  // Run history and the other workspace-wide views live on the stage page, never inside a run's studio.
+  const managementView =
+    oldView === "runs" || oldView === "versions" || oldView === "handoffs" || oldView === "settings" ? oldView : null;
   const query = useWorkspacesQuery(project.id);
   const workspace = query.data?.find((item) => item.id === workspaceId);
   const kind = workspace && isWorkspaceKind(workspace.kind) ? workspace.kind : null;

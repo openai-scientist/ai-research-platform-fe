@@ -18,7 +18,7 @@ import {
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../data-studio/sheet/result-story";
 import { stripInternalIdsFromCopy } from "../data-studio/timeline-reducer";
 import { WorkspaceAskButton } from "../workspace-ask";
-import { WriteHypothesisDialog } from "./hsw-dialogs";
+import { WithdrawHypothesisDialog, WriteHypothesisDialog } from "./hsw-dialogs";
 import { type HswLiveFeedData, LiveResultTicker, LiveScanBeam } from "./hsw-live-effects";
 
 const INTERNAL_ID_PATTERN = /^[a-z_]+-[a-f0-9]{8,}$/i;
@@ -341,6 +341,8 @@ function HypothesisCard({
   reducedMotion,
   cardRef,
   onDetail,
+  onWithdraw,
+  onRevise,
 }: {
   h: HypothesisItem;
   idx: number;
@@ -355,8 +357,18 @@ function HypothesisCard({
   skipTick: number;
   reducedMotion: boolean;
   onDetail?: () => void;
+  /** Withdraw the hypothesis, when the researcher may write. */
+  onWithdraw?: () => void;
+  /** Write a new version of the hypothesis, starting from it. */
+  onRevise?: () => void;
   cardRef?: (el: HTMLElement | null) => void;
 }) {
+  // What the handoff refuses (logos_question.rules.chain_problems): no chain, no cited theory, a rival without its prediction.
+  const incomplete = [
+    ...(h.chain?.mechanism?.trim() ? [] : ["no mechanism"]),
+    ...((h.chain?.theory_grounds?.length ?? 0) > 0 ? [] : ["no source for the theory"]),
+    ...(h.rival && !h.rival_prediction?.trim() ? ["no rival prediction"] : []),
+  ];
   const colEntries = Object.entries(h.columns ?? {}).filter(([, cols]) => cols.length > 0);
   const readableGrounds = (h.grounds ?? []).filter((g) => !INTERNAL_ID_PATTERN.test(g.trim()));
   const reasoningText = onDetail ? h.reasoning?.find(Boolean) : h.reasoning?.join(" ");
@@ -449,13 +461,37 @@ function HypothesisCard({
           <WorkspaceAskButton
             focus={{
               kind: "hypothesis",
-              label: `H${idx + 1}: ${stripInternalIdsFromCopy(h.claim).slice(0, 110)}`,
+              label: `H${idx + 1}: ${stripInternalIdsFromCopy(h.statement ?? "").slice(0, 110)}`,
               detail: h.rival ? "Rival explanation" : `${h.form} hypothesis`,
             }}
           />
+          {incomplete.length > 0 && (
+            <span
+              title={`Not ready for handoff: ${incomplete.join(", ")}. Revise it to add its reasoning.`}
+              className="rounded-full bg-rose-500/12 px-2 py-0.5 font-mono text-[11px] font-medium text-rose-800 dark:text-rose-300"
+            >
+              Incomplete reasoning
+            </span>
+          )}
           {onDetail && (
             <Button type="button" size="xs" variant="outline" onClick={onDetail} aria-haspopup="dialog">
               Detail
+            </Button>
+          )}
+          {onRevise && (
+            <Button
+              type="button"
+              size="xs"
+              variant={incomplete.length > 0 ? "outline" : "ghost"}
+              onClick={onRevise}
+              aria-haspopup="dialog"
+            >
+              Revise
+            </Button>
+          )}
+          {onWithdraw && (
+            <Button type="button" size="xs" variant="ghost" onClick={onWithdraw} aria-haspopup="dialog">
+              Withdraw
             </Button>
           )}
         </div>
@@ -936,6 +972,8 @@ export function HswHypothesesTab({
   const questions = progress?.questions ?? [];
   const hypotheses: HypothesisItem[] = progress?.hypotheses ?? [];
   const [writeOpen, setWriteOpen] = useState(false);
+  const [withdrawing, setWithdrawing] = useState<HypothesisItem | null>(null);
+  const [revising, setRevising] = useState<HypothesisItem | null>(null);
   const [replayTick, setReplayTick] = useState(0);
   const [skipTick, setSkipTick] = useState(0);
 
@@ -1075,6 +1113,15 @@ export function HswHypothesesTab({
                   workspaceId={workspaceId}
                   anchoredQ={anchoredQ}
                   onDetail={detailFor?.(h.id)}
+                  onWithdraw={canWrite ? () => setWithdrawing(h) : undefined}
+                  onRevise={
+                    canWrite
+                      ? () => {
+                          setRevising(h);
+                          setWriteOpen(true);
+                        }
+                      : undefined
+                  }
                   isActiveTarget={isActiveTarget}
                   isWaiting={isWaiting}
                   activeClause={activeClause}
@@ -1099,9 +1146,21 @@ export function HswHypothesesTab({
       )}
 
       {canWrite && (
+        <WithdrawHypothesisDialog
+          hypothesis={withdrawing}
+          onOpenChange={(open) => !open && setWithdrawing(null)}
+          projectId={projectId}
+          workspaceId={workspaceId}
+        />
+      )}
+      {canWrite && (
         <WriteHypothesisDialog
           open={writeOpen}
-          onOpenChange={setWriteOpen}
+          onOpenChange={(open) => {
+            setWriteOpen(open);
+            if (!open) setRevising(null);
+          }}
+          revising={revising}
           projectId={projectId}
           workspaceId={workspaceId}
           questions={questions}

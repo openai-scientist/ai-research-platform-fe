@@ -47,6 +47,7 @@ import { stageUrl, workspaceUrl } from "../workspace-links";
 import { adaptHswGate } from "./hsw-gate-adapter";
 import { deriveHswLiveChoreography } from "./hsw-live-choreography";
 import { deriveHswLiveFeed } from "./hsw-live-effects";
+import { RestatementDialog } from "./hsw-restatement-dialog";
 import {
   formatRunTag,
   HswContractAside,
@@ -399,19 +400,35 @@ export function QuestionStudio({
     (serverCurrentPhase === "critique" || serverCurrentPhase === "handoff") &&
     (studioSummaryQuery.data?.review?.critique?.state ?? "").toLowerCase() === "stale";
   const [rerunningCritique, setRerunningCritique] = useState(false);
+  const [restating, setRestating] = useState(false);
+  // Once the Run's review rounds are spent, another round is refused: the agent records each
+  // repaired finding as rechecked, then the researcher completes the Run restating the repairs.
+  const critiqueRounds = studioSummaryQuery.data?.review?.critique?.rounds ?? null;
+  const roundsSpent = Boolean(critiqueRounds && critiqueRounds.used >= critiqueRounds.max);
+  // What is handed but the last review never read (the readiness "critique" condition names it),
+  // as the H-numbers the researcher sees.
+  const unreadLabels = useMemo(() => {
+    const condition = (studioSummaryQuery.data?.review?.readiness?.levels ?? [])
+      .flatMap((level) => level.conditions)
+      .find((item) => item.name === "critique" && !item.holds);
+    const ids = condition?.why.match(/(?:hypothesis|question)-[a-z0-9]+/gi) ?? [];
+    const order = (progressQuery.data?.hypotheses ?? []).map((h) => h.id);
+    return [...new Set(ids)].map((id) => (order.includes(id) ? `H${order.indexOf(id) + 1}` : "the main question"));
+  }, [studioSummaryQuery.data?.review?.readiness?.levels, progressQuery.data?.hypotheses]);
   const bannerExplanation = useMemo(
     () =>
       pauseExplanation && critiqueStale
         ? {
             ...pauseExplanation,
             tone: "warning" as const,
-            title: "Review out of date",
-            reason:
-              "The hypotheses changed after the independent review. Only you can start another review round; the agent cannot run it.",
+            title: roundsSpent ? "Review rounds used up" : "Review out of date",
+            reason: roundsSpent
+              ? `The ${critiqueRounds?.max ?? 3} review rounds of this run are spent. Ask the agent to record each finding you repaired, then complete the run with a short summary of the fixes.${unreadLabels.length > 0 ? ` The review never read ${unreadLabels.join(", ")}: it can be handed off only as the repair of a review finding; if it is not one, start a new run from the same Data Card.` : ""}`
+              : "The hypotheses changed after the independent review. Only you can start another review round; the agent cannot run it.",
             fullDetail: pauseExplanation.reason,
           }
         : pauseExplanation,
-    [critiqueStale, pauseExplanation],
+    [critiqueRounds?.max, critiqueStale, pauseExplanation, roundsSpent, unreadLabels],
   );
   const rerunCritique = async () => {
     if (rerunningCritique) return;
@@ -932,27 +949,53 @@ export function QuestionStudio({
                     actionLabel={
                       !isRunWritable
                         ? undefined
-                        : critiqueStale
-                          ? rerunningCritique
-                            ? "Running critique…"
-                            : "Re-run critique"
-                          : `${turnFailed ? "Retry" : "Continue"} ${workingPhaseMeta.label}`
+                        : critiqueStale && roundsSpent
+                          ? "Record repairs"
+                          : critiqueStale
+                            ? rerunningCritique
+                              ? "Running critique…"
+                              : "Re-run critique"
+                            : `${turnFailed ? "Retry" : "Continue"} ${workingPhaseMeta.label}`
                     }
                     disabled={Boolean(agent.busyAction) || rerunningCritique}
                     onContinue={
-                      isRunWritable && critiqueStale
-                        ? () => void rerunCritique()
-                        : isRunWritable
-                          ? () => {
-                              handleFollowAgent();
-                              void agent.sendText(
-                                `Continue working on ${workingPhaseMeta.label} (${serverCurrentPhase}) and advance through the remaining phases until the next decision or handoff.`,
-                              );
-                            }
-                          : undefined
+                      isRunWritable && critiqueStale && roundsSpent
+                        ? () => {
+                            handleFollowAgent();
+                            void agent.sendText(
+                              "The review rounds of this run are spent. For every review finding that the changes since the review repaired, record it as fixed with record_finding_recheck, citing the evidence you checked; when a new or revised hypothesis is that repair, cite its id as evidence. Change nothing else.",
+                            );
+                          }
+                        : isRunWritable && critiqueStale
+                          ? () => void rerunCritique()
+                          : isRunWritable
+                            ? () => {
+                                handleFollowAgent();
+                                void agent.sendText(
+                                  `Continue working on ${workingPhaseMeta.label} (${serverCurrentPhase}) and advance through the remaining phases until the next decision or handoff.`,
+                                );
+                              }
+                            : undefined
                     }
                   />
                 )}
+                {isRunWritable && critiqueStale && roundsSpent && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/6 px-3 py-2 text-xs">
+                    <span className="text-muted-foreground">
+                      When the agent has recorded the repairs, complete the run and say what was fixed.
+                    </span>
+                    <Button type="button" size="xs" onClick={() => setRestating(true)}>
+                      Complete with a summary of fixes
+                    </Button>
+                  </div>
+                )}
+                <RestatementDialog
+                  open={restating}
+                  onOpenChange={setRestating}
+                  projectId={project.id}
+                  workspaceId={workspace.id}
+                  runId={currentRun.id}
+                />
                 {activeQueries.some((query) => query.isPending) ? (
                   <p role="status" className="p-6 text-sm text-muted-foreground">
                     Loading workspace…

@@ -271,6 +271,8 @@ export interface HswStudioReview {
     basis_sha256: string | null;
     objections: HswStudioCritiqueObjection[];
     blockers: Array<Record<string, unknown>>;
+    /** Review rounds the open Run has used and may use; null outside an open Run. */
+    rounds?: { used: number; max: number } | null;
   };
   preflight: HswStudioExitRequirement;
   exit_requirements: HswStudioExitRequirement[];

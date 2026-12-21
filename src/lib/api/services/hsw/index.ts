@@ -94,6 +94,7 @@ export interface HypothesisItem {
   rival?: boolean;
   rival_prediction?: string;
   reasoning?: string[];
+  chain?: { theory?: string; theory_grounds?: string[]; mechanism?: string; secondary?: string[] } | null;
   columns?: Record<string, string[]>;
   grounds?: string[];
   limits?: string[];
@@ -499,12 +500,34 @@ export const hswApi = {
       refuted_if?: string | null;
       rival?: boolean;
       rival_prediction?: string;
+      /** The reasoning the hypothesis is the last link of: theory (with kept, quote-checked cards) and mechanism. */
+      chain?: { theory: string; theory_grounds: string[]; mechanism: string; secondary?: string[] } | null;
+      reasoning?: string[];
+      /** The current hypothesis this one is a new version of. */
+      replaces?: string;
     },
     runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const res = await apiService.post<ApiResult<Record<string, unknown>>>(
       withRunId(`${questionWorkspacePath(projectId, workspaceId)}/hypotheses`, runId),
       body,
+    );
+    return res.data;
+  },
+
+  withdrawHypothesis: async (
+    projectId: string,
+    workspaceId: string,
+    hypothesisId: string,
+    reason: string,
+    runId?: string | null,
+  ): Promise<ApiResult<Record<string, unknown>>> => {
+    const res = await apiService.post<ApiResult<Record<string, unknown>>>(
+      withRunId(
+        `${questionWorkspacePath(projectId, workspaceId)}/hypotheses/${encodeURIComponent(hypothesisId)}/withdraw`,
+        runId,
+      ),
+      { reason },
     );
     return res.data;
   },

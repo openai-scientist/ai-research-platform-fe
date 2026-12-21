@@ -136,7 +136,7 @@ export function StudioComposer({
   }, [draftRequest, aui]);
 
   let placeholder = setupChat ? "Tell the agent what to do, or ask why…" : "Guide the next step…";
-  if (mode === "ask") placeholder = "Ask about this run…";
+  if (mode === "ask") placeholder = "Ask a question: the assistant explains, it changes nothing in the run";
   else if (!setupChat && !canWrite) placeholder = reason?.text ?? "Read-only access.";
   else if (mode === "answer") placeholder = "Or type your own answer…";
   else if (mode === "branch") placeholder = "What should the new run do differently?";

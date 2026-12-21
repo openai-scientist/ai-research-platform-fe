@@ -507,6 +507,8 @@ export function CritiqueScene({
   const objections = critique?.objections ?? [];
 
   const isStale = (critique?.state ?? "").toLowerCase() === "stale";
+  // No review round left: another one is refused, the run is completed with a restatement instead.
+  const roundsSpent = Boolean(critique?.rounds && critique.rounds.used >= critique.rounds.max);
   const preflightCounts = useMemo(() => countApplicableChecks(preflight?.checks ?? []), [preflight?.checks]);
 
   const objCounts = useMemo(() => {
@@ -706,7 +708,7 @@ export function CritiqueScene({
         subtitle={ringSubtitle}
         className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
         action={
-          canWrite ? (
+          canWrite && !roundsSpent ? (
             <Button
               type="button"
               size="xs"
@@ -730,7 +732,11 @@ export function CritiqueScene({
       {isStale && (
         <HswNotice>
           <strong className="font-semibold">Review out of date.</strong>{" "}
-          {canWrite ? "Run the review again before handoff." : "The workspace changed after this review."}
+          {!canWrite
+            ? "The workspace changed after this review."
+            : roundsSpent
+              ? `All ${critique?.rounds?.max ?? 3} review rounds are used: have the agent record the repairs, then complete the run with a restatement.`
+              : "Run the review again before handoff."}
           {critique?.reason && <span className="block wrap-anywhere">{critique.reason}</span>}
         </HswNotice>
       )}
@@ -1333,8 +1339,10 @@ export function HandoffScene({
                 </>
               ) : (
                 <>
-                  <strong className="font-semibold">Review out of date.</strong> Re-run Critique before handing off to
-                  Experiment Design.
+                  <strong className="font-semibold">Review out of date.</strong>{" "}
+                  {review?.critique.rounds && review.critique.rounds.used >= review.critique.rounds.max
+                    ? "No review round is left: complete the run with a summary of fixes from the banner above, or start a new run."
+                    : "Re-run Critique before handing off to Experiment Design."}
                 </>
               )}
               {review?.critique.reason && <span className="block wrap-anywhere">{review.critique.reason}</span>}
