@@ -37,10 +37,47 @@ export interface DocumentPaperStatusMeta {
   detailMessage: string | null;
 }
 
+function otherDocumentStatus(
+  document: Pick<PaperIndexItem, "status" | "progress" | "error"> | null | undefined,
+): DocumentPaperStatusMeta | null {
+  if (!document || document.status === "deleting") return null;
+  const base = { inProgress: false, canRetry: false, canEditProfile: false };
+  if (document.status === "failed") {
+    return {
+      ...base,
+      state: "failed",
+      tone: "error",
+      badgeLabel: "Index failed",
+      canRetry: true,
+      detailHeading: "Indexing failed",
+      detailMessage: document.error?.trim() || "The document could not be indexed. Retry indexing to try again.",
+    };
+  }
+  if (document.status === "queued" || document.status === "parsing" || document.status === "embedding") {
+    return {
+      ...base,
+      state: document.status as "queued" | "parsing" | "embedding",
+      tone: document.status === "queued" ? "muted" : "working",
+      badgeLabel: document.status === "queued" ? "Queued" : "Indexing…",
+      inProgress: true,
+      detailHeading: "Indexing document",
+      detailMessage: "The document is being prepared for search.",
+    };
+  }
+  return {
+    ...base,
+    state: "searchable",
+    tone: "ready",
+    badgeLabel: "Searchable",
+    detailHeading: "Document is indexed",
+    detailMessage: "Explore can search this document.",
+  };
+}
+
 /**
  * Derives truthful Document-side paper indexing and Research Profile status for a confirmed paper.
- * Always returns `null` when the document is unconfirmed or confirmed as `"other"` so classification
- * stays strictly separate from paper indexing/profile state.
+ * Returns `null` when the document is unconfirmed. A document confirmed as `"other"` has no research profile, so
+ * only its search index is reported: a failed one with its reason, or that it can be searched.
  */
 export function getDocumentPaperStatusMeta(input: {
   confirmedType: DocumentClassificationType | null | undefined;
@@ -48,6 +85,7 @@ export function getDocumentPaperStatusMeta(input: {
   papersEnabled: boolean;
   papersLoading?: boolean;
 }): DocumentPaperStatusMeta | null {
+  if (input.confirmedType === "other") return otherDocumentStatus(input.paper);
   if (input.confirmedType !== "paper") return null;
 
   if (!input.papersEnabled) {
@@ -411,8 +449,12 @@ export function DocumentPaperStatusButton({
         event.stopPropagation();
         onOpenProfile(event.currentTarget);
       }}
-      aria-label={`Open research profile for ${filename}: ${meta.badgeLabel}`}
-      title={meta.detailHeading ?? "Open research profile"}
+      aria-label={`Open ${confirmedType === "paper" ? "research profile for " : ""}${filename}: ${meta.badgeLabel}`}
+      title={
+        confirmedType === "paper"
+          ? (meta.detailHeading ?? "Open research profile")
+          : [meta.detailHeading, meta.detailMessage].filter(Boolean).join(": ")
+      }
       className={cn(
         "inline-flex shrink-0 cursor-pointer items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
         className,

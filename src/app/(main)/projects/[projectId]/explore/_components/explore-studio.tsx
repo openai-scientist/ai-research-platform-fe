@@ -198,6 +198,8 @@ import {
   isPapersDisabledError,
   isPapersFeatureEnabled,
   isPaperUploadFileAccepted,
+  isReferenceSelectable,
+  lastReferences,
   PAPER_UPLOAD_ACCEPT,
 } from "./explore-papers";
 import {
@@ -457,17 +459,20 @@ export function ExploreStudio({
   const hasCheckablePapers = readySelectedPaperCount > 0;
   const hasLoadedSources = hasLoadedData || hasLoadedPapers;
 
-  const [referenceSelection, setReferenceSelection] = useState<{ sessionId: string | null; ids: string[] }>({
+  // `ids` is null until the researcher chooses: a reopened analysis then shows what it consulted before.
+  const [referenceSelection, setReferenceSelection] = useState<{ sessionId: string | null; ids: string[] | null }>({
     sessionId: activeSessionId,
-    ids: [],
+    ids: null,
   });
   const activateCreatedSession = useCallback((id: string) => {
     setSessionId(id);
-    setReferenceSelection((prev) => ({ sessionId: id, ids: prev.sessionId === null ? prev.ids : [] }));
+    setReferenceSelection((prev) => ({ sessionId: id, ids: prev.sessionId === null ? prev.ids : null }));
   }, []);
-  const referenceDocumentIds = referenceSelection.sessionId === activeSessionId ? referenceSelection.ids : [];
+  const savedReferences = useMemo(() => lastReferences(sessionSteps), [sessionSteps]);
+  const chosenReferences = referenceSelection.sessionId === activeSessionId ? referenceSelection.ids : null;
+  const referenceDocumentIds = chosenReferences ?? savedReferences;
   const referenceDocuments = papers.filter(
-    (paper) => referenceDocumentIds.includes(paper.project_file_id) && isPaperSelectable(paper),
+    (paper) => referenceDocumentIds.includes(paper.project_file_id) && isReferenceSelectable(paper),
   );
 
   const [explicitMode, setExplicitMode] = useState<ExploreWorkspaceMode | null>(null);
@@ -1223,7 +1228,7 @@ export function ExploreStudio({
       setCreatingNewSession(startNewSession);
       setPanelExpanded(false);
       setSessionId(nextSessionId);
-      setReferenceSelection({ sessionId: nextSessionId, ids: [] });
+      setReferenceSelection({ sessionId: nextSessionId, ids: null });
       setExplicitMode(null);
       setPanel((current) =>
         options?.keepHistoryOpen && current.open && current.tab === "history"
@@ -3619,10 +3624,12 @@ export function ExploreStudio({
             {referenceDocumentIds.length >= 24 && (
               <p className="p-2 text-xs text-muted-foreground">Up to 24 references</p>
             )}
-            {papers.filter(isPaperSelectable).length === 0 && (
-              <span className="block p-2 text-xs text-muted-foreground">No indexed documents available.</span>
+            {papers.filter(isReferenceSelectable).length === 0 && (
+              <span className="block p-2 text-xs text-muted-foreground">
+                No documents to consult yet. Upload a data dictionary or notes in Documents.
+              </span>
             )}
-            {papers.filter(isPaperSelectable).map((document) => (
+            {papers.filter(isReferenceSelectable).map((document) => (
               <DropdownMenuCheckboxItem
                 key={document.project_file_id}
                 checked={referenceDocumentIds.includes(document.project_file_id)}

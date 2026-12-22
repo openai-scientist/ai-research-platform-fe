@@ -317,7 +317,10 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
     >
       <div className="flex min-w-0 items-center gap-3 px-3.5 py-2.5">
         <span
-          className={cn("grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg px-1 ring-1", thumbTone)}
+          className={cn(
+            "grid h-12 w-16 shrink-0 grid-cols-1 place-items-center overflow-hidden rounded-lg ring-1",
+            thumbTone,
+          )}
         >
           {thumbNode}
         </span>
@@ -696,7 +699,7 @@ function ReportChatBlock({
             </div>
 
             <div className="flex min-w-0 items-center gap-3 px-3.5 py-3">
-              <span className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-indigo-500/10 px-1 text-indigo-700 ring-1 ring-indigo-500/25 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30">
+              <span className="grid h-12 w-16 shrink-0 grid-cols-1 place-items-center overflow-hidden rounded-lg bg-indigo-500/10 text-indigo-700 ring-1 ring-indigo-500/25 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30">
                 {summary.firstChartPlan ? (
                   <ChartThumb plan={summary.firstChartPlan} />
                 ) : (

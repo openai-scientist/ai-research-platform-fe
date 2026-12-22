@@ -407,6 +407,12 @@ export const exploreStepSchema = z.object({
     .nullable()
     .optional()
     .transform((v) => v ?? undefined),
+  /** The documents the question consulted for what the columns mean. */
+  reference_documents: z
+    .array(z.object({ project_file_id: z.string() }))
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
   part: z
     .enum(["all", "exploration"])
     .nullable()
@@ -467,6 +473,8 @@ export const exploreStepSchema = z.object({
 
 /** One exploratory question and its answer (or multi-chart report); `parent_step_id` is the step it follows up on. */
 export interface ExploreStep {
+  /** The documents the question consulted for what the columns mean. */
+  reference_documents?: Array<{ project_file_id: string }>;
   id: string;
   session_id: string;
   parent_step_id: string | null;

@@ -516,6 +516,25 @@ export function isPaperSelectable(
   return getPaperStatusMeta(paper).checkable;
 }
 
+/**
+ * A document a data question may consult. A plain-text one (a data dictionary, notes) is read from
+ * the file itself, so it does not wait for its search index.
+ */
+export function isReferenceSelectable(
+  paper: Pick<PaperIndexItem, "status" | "progress" | "profile_error" | "filename"> | null | undefined,
+): boolean {
+  if (!paper || paper.status === "deleting") return false;
+  return isPaperSelectable(paper) || /\.(txt|md|markdown)$/i.test(paper.filename ?? "");
+}
+
+/** The references a reopened analysis had: those of its last data question. A follow-up needs the same ones. */
+export function lastReferences(
+  steps: readonly { kind?: string; reference_documents?: Array<{ project_file_id: string }> }[],
+): string[] {
+  const asked = steps.findLast((step) => step.kind !== "paper_answer" && step.reference_documents);
+  return asked?.reference_documents?.map((document) => document.project_file_id) ?? [];
+}
+
 /** Filters project files to pdf/docx/text documents not yet indexed in `papers`. */
 export function filterIndexableProjectFiles(
   files: readonly ProjectFileItem[],

@@ -67,6 +67,23 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
     enabled: papersEnabled && hasInProgressPapers(papers),
   });
 
+  // Indexing ends minutes after it is asked for: say how a retry went, with the reason when it failed.
+  const retriedRef = useRef(new Set<string>());
+  useEffect(() => {
+    for (const id of retriedRef.current) {
+      const item = papersByFileId.get(id);
+      if (!item || ["queued", "parsing", "embedding"].includes(item.status)) continue;
+      retriedRef.current.delete(id);
+      const name = item.filename ?? "Document";
+      if (item.status === "failed") {
+        toast.error(`${name} could not be indexed`, {
+          description: item.error?.trim() || undefined,
+          position: "bottom-right",
+        });
+      } else toast.success("Document indexed", { description: name, position: "bottom-right" });
+    }
+  }, [papersByFileId]);
+
   const handleRetryIndexing = async (file: ProjectFileItem) => {
     if (!canWrite || !papersEnabled || reindexPaper.isPending) return;
     setReindexingFileId(file.id);
@@ -77,6 +94,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
         await fetchPapers.index(project.id, { project_file_id: file.id });
         await papersQuery.refetch();
       }
+      retriedRef.current.add(file.id);
       toast.success("Document indexing queued", { description: file.filename });
     } catch (error) {
       if (!papersByFileId.has(file.id)) {

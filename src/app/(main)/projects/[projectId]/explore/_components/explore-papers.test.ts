@@ -34,6 +34,8 @@ import {
   isPaperSelectable,
   isPapersDisabledError,
   isPapersFeatureEnabled,
+  isReferenceSelectable,
+  lastReferences,
   PAPER_AI_NOTICE,
   parseCitationTokens,
   scalePdfBbox,
@@ -1515,5 +1517,25 @@ describe("not_found rendering and Papers tab visibility", () => {
         renderedHeight: 792,
       }),
     ).toEqual([]);
+  });
+});
+
+describe("references of a data question", () => {
+  it("come back with a reopened analysis, from its last data question", () => {
+    const reference = (id: string) => ({ project_file_id: id });
+    expect(
+      lastReferences([
+        { kind: "answer", reference_documents: [reference("old")] },
+        { kind: "answer", reference_documents: [reference("dictionary")] },
+        { kind: "paper_answer" },
+      ]),
+    ).toEqual(["dictionary"]);
+    expect(lastReferences([{ kind: "answer", reference_documents: [] }])).toEqual([]);
+    expect(lastReferences([])).toEqual([]);
+  });
+
+  it("may be a text document whose index failed, not a PDF", () => {
+    expect(isReferenceSelectable(makePaper({ status: "failed", filename: "dictionary.md" }))).toBe(true);
+    expect(isReferenceSelectable(makePaper({ status: "failed", filename: "paper.pdf" }))).toBe(false);
   });
 });

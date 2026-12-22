@@ -694,9 +694,19 @@ describe("truthful document upload toast & composer Sources popover body", () =>
   it("separates document classification from paper indexing/profile lifecycle states in Documents", () => {
     const readyPaper = makePaper({ id: "p-1", project_file_id: "file-1", status: "ready" });
 
-    // Unconfirmed and confirmed-other documents never expose Research Profile status, even if a legacy index exists.
+    // An unconfirmed document has no status; a confirmed-other one reports its search index, never a profile.
     expect(getDocumentPaperStatusMeta({ confirmedType: null, paper: readyPaper, papersEnabled: true })).toBeNull();
-    expect(getDocumentPaperStatusMeta({ confirmedType: "other", paper: readyPaper, papersEnabled: true })).toBeNull();
+    expect(getDocumentPaperStatusMeta({ confirmedType: "other", paper: null, papersEnabled: true })).toBeNull();
+    expect(
+      getDocumentPaperStatusMeta({ confirmedType: "other", paper: readyPaper, papersEnabled: true }),
+    ).toMatchObject({ badgeLabel: "Searchable", canEditProfile: false, canRetry: false });
+    expect(
+      getDocumentPaperStatusMeta({
+        confirmedType: "other",
+        paper: { ...readyPaper, status: "failed", error: "Save a Jina AI key to index documents" },
+        papersEnabled: true,
+      }),
+    ).toMatchObject({ canRetry: true, detailMessage: "Save a Jina AI key to index documents" });
 
     // Offline service
     const offline = getDocumentPaperStatusMeta({ confirmedType: "paper", paper: null, papersEnabled: false });
