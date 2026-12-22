@@ -107,7 +107,7 @@ const WORKSPACE_WIDE_SEGMENTS = new Set(["runs", "inputs", "skills", "exposures"
  * workspace unless the caller already specified `run_id` or hits a workspace-wide route.
  */
 function injectStudioRunScope(config: AxiosRequestConfig): void {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || !window.location) return;
   const pathMatch = /^\/projects\/([^/]+)\/workspaces\/([^/]+)$/.exec(window.location.pathname);
   if (!pathMatch) return;
   const runId = new URLSearchParams(window.location.search).get("runId");
@@ -134,6 +134,8 @@ function injectStudioRunScope(config: AxiosRequestConfig): void {
   config.params = { ...(existingParams ?? {}), run_id: runId };
 }
 
+const CLOSING_RUN_RETRY_MS = 800;
+
 export class ApiService {
   private readonly baseURL: string;
   private readonly client: AxiosInstance;
@@ -143,6 +145,8 @@ export class ApiService {
   private authRetryAt = 0;
   private authRateLimit: ApiError | null = null;
   private reauthHandler: (() => Promise<boolean>) | null = null;
+  /** Reads refused because their run had just closed: retried once before anyone is told. */
+  private readonly closingRunReads = new WeakSet<ApiError>();
 
   constructor(baseURL: string, timeout = 30000) {
     this.baseURL = baseURL.replace(/\/+$/, "");
@@ -222,11 +226,8 @@ export class ApiService {
       path?.includes("/workspaces/") &&
       typeof window !== "undefined"
     ) {
-      toast.error(error.message || "The selected run is no longer active.", {
-        id: "workspace-run-mismatch",
-        description: "Select an active run from the stage before trying again.",
-      });
-      window.dispatchEvent(new Event("data-run-mismatch"));
+      if (method?.toUpperCase() === "GET") this.closingRunReads.add(error);
+      else this.reportRunMismatch(error);
     }
     if (
       error.code === "RUN_ID_REQUIRED" &&
@@ -251,6 +252,14 @@ export class ApiService {
       this.setCsrfToken(null);
       if (typeof window !== "undefined") window.dispatchEvent(new Event("auth:expired"));
     }
+  }
+
+  private reportRunMismatch(error: ApiError): void {
+    toast.error(error.message || "The selected run is no longer active.", {
+      id: "workspace-run-mismatch",
+      description: "Select an active run from the stage before trying again.",
+    });
+    window.dispatchEvent(new Event("data-run-mismatch"));
   }
 
   private responseError(response: AxiosResponse<unknown>): ApiError {
@@ -340,11 +349,28 @@ export class ApiService {
     try {
       return await this.client.request<T>(config);
     } catch (error) {
+      if (error instanceof ApiError && this.closingRunReads.has(error)) return this.readAgain<T>(config, error);
       if (!(error instanceof ApiError) || error.code !== "CSRF_INVALID" || config.signal?.aborted) throw error;
       // Only retry an explicitly rejected CSRF request, once. Never replay other mutations.
       return this.client.request<T>(config);
     }
   }
+
+  /**
+   * A read under way while its run closes is refused, although a closed run can be read. It is read once more
+   * after the close; a refusal that stays means the run is really not there, and is said.
+   */
+  private async readAgain<T>(config: AxiosRequestConfig, refused: ApiError): Promise<AxiosResponse<T>> {
+    await new Promise((resolve) => setTimeout(resolve, CLOSING_RUN_RETRY_MS));
+    if (config.signal?.aborted) throw refused;
+    try {
+      return await this.client.request<T>(config);
+    } catch (error) {
+      if (error instanceof ApiError && this.closingRunReads.has(error)) this.reportRunMismatch(error);
+      throw error;
+    }
+  }
+
   get<T>(url: string, params?: RequestParams, options?: RequestOptions): Promise<AxiosResponse<T>> {
     return this.request<T>({ ...options, method: "GET", url, params });
   }

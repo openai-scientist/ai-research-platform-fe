@@ -1,5 +1,6 @@
 import axios, { AxiosError, CanceledError, type InternalAxiosRequestConfig } from "axios";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
 import { PUBLIC_AUTH_PATHS } from "@/lib/auth/auth-config";
 import { ApiError } from "@/types/api";
@@ -225,5 +226,53 @@ describe("session API client", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  describe("a run that closes under a request", () => {
+    const url = "/projects/p/workspaces/w/data/progress?run_id=r";
+    let said: MockInstance;
+    const notActive = failure("RUN_MISMATCH");
+
+    beforeEach(() => {
+      said = vi.spyOn(toast, "error").mockReturnValue("");
+      vi.stubGlobal("window", new EventTarget());
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    const refuse = async (config: InternalAxiosRequestConfig) => respond(config, notActive, 409);
+
+    it("reads again without a word when the closed run answers", async () => {
+      adapter.mockImplementationOnce(refuse);
+      const read = api.get(url);
+      await vi.runAllTimersAsync();
+      await expect(read).resolves.toMatchObject({ status: 200 });
+      expect(said).not.toHaveBeenCalled();
+    });
+
+    it("says so once when the run stays refused", async () => {
+      adapter.mockImplementation(refuse);
+      const read = expect(api.get(url)).rejects.toMatchObject({ code: "RUN_MISMATCH" });
+      await vi.runAllTimersAsync();
+      await read;
+      expect(adapter).toHaveBeenCalledTimes(2);
+      expect(said).toHaveBeenCalledTimes(1);
+    });
+
+    it("never sends a write twice", async () => {
+      adapter.mockImplementation((config) =>
+        config.url === "/auth/csrf-token"
+          ? Promise.resolve(respond(config, success({ csrf_token: "csrf" })))
+          : refuse(config),
+      );
+      const write = expect(api.post(url)).rejects.toMatchObject({ code: "RUN_MISMATCH" });
+      await vi.runAllTimersAsync();
+      await write;
+      expect(adapter.mock.calls.filter(([config]) => config.method === "post")).toHaveLength(1);
+      expect(said).toHaveBeenCalledTimes(1);
+    });
   });
 });
