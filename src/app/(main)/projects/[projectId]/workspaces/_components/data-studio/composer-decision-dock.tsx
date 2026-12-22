@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
+import { ProposedPapers } from "./proposed-papers";
 import {
   type DockedDecisionOption,
   type DockedDecisionSpec,
@@ -655,6 +656,7 @@ export function ComposerDecisionDock({
       const hasPhasePreview = Boolean(openApproval.preview?.fromPhase && openApproval.preview?.toPhase);
       const questionChoice = openApproval.preview?.questionChoice;
       const correction = questionWorkflow ? openApproval.preview?.questionCorrection : undefined;
+      const papers = openApproval.preview?.papers ?? [];
       const hasBudgetInfo = isBudget && (openApproval.doneList.length > 0 || openApproval.nextTitle);
       const hasExtra =
         openApproval.needsPrediction ||
@@ -662,6 +664,7 @@ export function ComposerDecisionDock({
         hasPhasePreview ||
         Boolean(questionChoice) ||
         Boolean(correction) ||
+        papers.length > 0 ||
         hasBudgetInfo;
 
       const resolvedContext = dedupeDecisionContext(question, cleanWhy ?? questionChoice?.reason ?? null);
@@ -700,6 +703,7 @@ export function ComposerDecisionDock({
             {correction && (
               <QuestionCorrectionPreviewBlock current={correction.current} proposed={correction.proposed} />
             )}
+            {papers.length > 0 && <ProposedPapers papers={papers} />}
             {hasBudgetInfo && (
               <div className="flex flex-col gap-0.5 rounded-lg bg-muted/40 p-2 text-xs">
                 {openApproval.doneList.length > 0 && (

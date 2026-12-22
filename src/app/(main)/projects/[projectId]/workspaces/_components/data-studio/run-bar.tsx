@@ -85,9 +85,12 @@ export function RunBar({
       <span aria-hidden className="text-muted-foreground/60 text-xs">
         /
       </span>
-      <h1 className="min-w-16 flex-1 truncate font-medium text-[13px]">
-        {runLabel} · {title}
-      </h1>
+      <div className="flex min-w-16 flex-1 items-baseline gap-2 overflow-hidden">
+        <h1 className="min-w-0 shrink truncate font-medium text-[13px]">
+          {runLabel} · {title}
+        </h1>
+        {progress && <div className="hidden min-w-0 shrink-[2] md:block">{progress}</div>}
+      </div>
 
       <div className="flex flex-wrap items-center gap-2">
         <StatusPill status={status} className="shrink-0" />
@@ -158,7 +161,6 @@ export function RunBar({
           </div>
         )}
       </div>
-      {progress && <div className="min-w-0 basis-full pl-1.5 sm:pl-2">{progress}</div>}
     </div>
   );
 }

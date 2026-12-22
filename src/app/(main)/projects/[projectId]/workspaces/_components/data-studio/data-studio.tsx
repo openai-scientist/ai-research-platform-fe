@@ -35,6 +35,7 @@ import { ApiError } from "@/types/api";
 
 import { exploreUrl } from "../../../explore/_components/explore-url";
 import { StudioLayout } from "../studio-layout";
+import { useStudioLoading } from "../use-studio-loading";
 import { askScreen, questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
 import { workspaceUrl } from "../workspace-links";
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./add-data-dialog";
@@ -264,6 +265,7 @@ export function DataStudio({
   runTitle,
   runStatus: serverRunStatus,
   runDatasets,
+  publishedVersionId = null,
   runPlan,
   researchGoal,
   goalReview,
@@ -286,6 +288,8 @@ export function DataStudio({
   runTitle: string;
   runStatus: RunDetail["status"];
   runDatasets?: RunDetail["datasets"];
+  /** The dataset version this run published, which its Data Card describes. */
+  publishedVersionId?: string | null;
   runPlan?: RunDetail["plan"];
   researchGoal?: string | null;
   goalReview?: RunDetail["goal_review"];
@@ -327,6 +331,12 @@ export function DataStudio({
 
   const loadedVersionId = checkingSelection?.versionId ?? handoff.data?.platformVersionId ?? null;
   const schemaQuery = useWorkspaceSchemaQuery(projectId, workspace.id, loadedVersionId, checked);
+  const publishedSchema = useWorkspaceSchemaQuery(
+    projectId,
+    workspace.id,
+    publishedVersionId,
+    checked && Boolean(publishedVersionId),
+  );
   const datasetInfo = useWorkspaceDatasetInfo(projectId, handoff.data, checked && !progressBroken, schemaQuery.data);
 
   // Live workspace agent session & SSE Study Record timeline
@@ -799,10 +809,13 @@ export function DataStudio({
     runDatasets,
     runPlan,
     schema: schemaQuery.data,
+    publishedSchema: publishedSchema.data,
     openAsk,
     openApproval,
+    openApprovals,
     submittingCallId: agent.submittingCallId,
     onAnswerAsk: handleAnswerAsk,
+    onDecideApproval: agent.decideApproval,
     onSelectPhase: handleSelectPhase,
     onAdvancePhase: handleAdvancePhase,
     advancingPhase,
@@ -1019,7 +1032,8 @@ export function DataStudio({
     ? datasetInfo.data.datasetName + " · v" + (datasetInfo.data.versionNumber ?? "—")
     : undefined;
   const [nowMode, setMode] = useNowComposerMode(openAsk?.callId);
-  if (progress.isPending) {
+  const loading = useStudioLoading(progress.isPending, agent);
+  if (loading) {
     return <DataStudioSkeleton />;
   }
 

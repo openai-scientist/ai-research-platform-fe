@@ -8,6 +8,7 @@ import type {
 } from "@/lib/api/services/dsw";
 import { isAgentMode, parseAskOptions } from "@/lib/api/services/dsw";
 
+import { type ProposedPaper, parseProposedPapers } from "./proposed-papers";
 import type { ComposerReason, StudioPhase } from "./studio-model";
 import {
   defaultWorkflowPhase,
@@ -85,6 +86,7 @@ export interface ApprovalPreviewInfo {
   toPhase?: string;
   direction?: "forward" | "back";
   openExits?: string[];
+  papers?: ProposedPaper[];
   questionChoice?: QuestionChoicePreview;
   questionCorrection?: {
     current: string | Record<string, unknown>;
@@ -151,6 +153,8 @@ export interface ApprovalRequestItem extends TimelineItemBase {
   recommended?: boolean;
   callId: string;
   tool: string;
+  /** The cleaning step a `data_approve_step` request is about. */
+  stepId?: string | null;
   title: string;
   why: string | null;
   reason: "approval" | "budget" | string;
@@ -934,6 +938,7 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
         .filter((item) => item.length > 0)
     : undefined;
   const questionChoice = parseQuestionChoicePreview(obj) ?? undefined;
+  const papers = parseProposedPapers(obj.papers);
   const current = asRecord(obj.current) ?? asString(obj.current);
   const proposed = asRecord(obj.proposed) ?? asString(obj.proposed);
   const questionCorrection = current && proposed ? { current, proposed } : undefined;
@@ -942,6 +947,7 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
   for (const [key, value] of Object.entries(obj)) {
     if (isHiddenPreviewKey(key)) continue;
     if (questionChoice && key === "reason") continue;
+    if (papers.length > 0 && key === "papers") continue;
     const cell = readMetricCell(value);
     if (cell === null) continue;
     if (typeof cell === "string" && isOpaqueIdValue(cell)) continue;
@@ -965,12 +971,22 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
     !toPhase &&
     (!openExits || openExits.length === 0) &&
     !questionChoice &&
-    !questionCorrection
+    !questionCorrection &&
+    papers.length === 0
   ) {
     return null;
   }
 
-  return { metrics, fromPhase, toPhase, direction, openExits, questionChoice, questionCorrection };
+  return {
+    metrics,
+    fromPhase,
+    toPhase,
+    direction,
+    openExits,
+    questionChoice,
+    questionCorrection,
+    ...(papers.length > 0 ? { papers } : {}),
+  };
 }
 
 function isAskResearcherRequest(payload: Record<string, unknown>): boolean {
@@ -1847,6 +1863,7 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
           kind: "approval_request",
           callId,
           tool,
+          stepId: tool === "data_approve_step" ? asString(args?.step_id) : null,
           title: approvalTitle,
           why: asString(args?.reason) ?? asString(p.why),
           reason: asString(p.reason) ?? "approval",
@@ -2521,6 +2538,10 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
       else if (status === "cancelled") turnStatus = "cancelled";
       else if (status === "failed") turnStatus = "failed";
 
+      // The Critic checks beside the run: its failure stops nothing, and what the agent waits for stays.
+      const criticFailed = status === "failed" && actorFromRole(asString(p.role)) === "critic";
+      if (criticFailed) turnStatus = next.pendingCallIds.length > 0 ? "waiting_approval" : "done";
+
       const errorText = asString(p.error) ?? asString(p.message) ?? asString(p.reason);
       const summaryText = asString(p.summary) ?? asString(p.detail);
       next = {
@@ -2550,6 +2571,17 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
           tone: "muted",
           title: "Turn stopped",
           detail: "The agent stopped; send a message whenever you want to continue.",
+        });
+      } else if (criticFailed) {
+        pushItem({
+          id: record.id,
+          seq: record.seq,
+          createdAt: record.created_at,
+          actor: "critic",
+          kind: "decision_note",
+          tone: "warning",
+          title: "Critic check did not finish",
+          detail: "Your answers are saved and the run goes on. This check is recorded as not done.",
         });
       } else if (status === "failed") {
         const errorType = asString(p.error);
@@ -3129,7 +3161,7 @@ export function derivePauseExplanation(
     return {
       kind: "turn_done",
       tone: "neutral",
-      title: "Agent finished its turn",
+      title: "Paused · continue when you are ready",
       reason: latestAgentShort.short,
       fullDetail: latestAgentShort.truncated ? latestAgentClean : null,
     };
@@ -3145,7 +3177,7 @@ export function derivePauseExplanation(
     return {
       kind: "turn_done",
       tone: "neutral",
-      title: "Agent finished its turn",
+      title: "Paused · continue when you are ready",
       reason: short,
       fullDetail: truncated ? text : null,
     };

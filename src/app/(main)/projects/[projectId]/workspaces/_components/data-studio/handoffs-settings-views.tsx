@@ -55,6 +55,7 @@ import { ApiError } from "@/types/api";
 import { SettingsGroup, SettingsHeading, SettingsRow, useUnsavedWarning } from "../../../_components/settings-panel";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
+import { publishedVersionOf } from "./card-schema";
 import { HandoffApiApproval } from "./handoff-api-approval";
 import { currentHandoffForVersion, deriveReadinessView } from "./readiness-model";
 import { setupFor } from "./run-adapter";
@@ -93,6 +94,8 @@ interface DswHandoffEntry {
   datasetName: string | null;
   datasetId: string | null;
   versionId: string | null;
+  /** The version the run published, whose columns the review lists. */
+  publishedVersionId: string | null;
   rows: number | null;
   columns: number | null;
   readinessLabel: string;
@@ -162,6 +165,7 @@ function buildDswHandoffEntries(
       datasetName,
       datasetId: primary?.dataset_id ?? null,
       versionId: primary?.version_id ?? null,
+      publishedVersionId: publishedVersionOf(run),
       rows: primary?.rows ?? null,
       columns: null,
       readinessLabel: "Published",
@@ -184,6 +188,7 @@ function buildDswHandoffEntries(
       datasetName: null,
       datasetId: null,
       versionId: summary.versionId,
+      publishedVersionId: null,
       rows: summary.rows,
       columns: summary.columns,
       readinessLabel: run.progress?.readiness ? deriveReadinessView(run.progress.readiness).label : "Published",
@@ -557,11 +562,12 @@ export function HandoffDetailDialog({
   const progressQuery = useDswProgressQuery(projectId, runWorkspaceId, active, explicitRunId);
   const handoffQuery = useDswHandoffQuery(projectId, runWorkspaceId, active, explicitRunId);
   const dictionaryQuery = useDswDictionaryQuery(projectId, runWorkspaceId, active, explicitRunId);
+  const schemaVersionId = selectedEntry?.publishedVersionId ?? targetVersionId;
   const schemaQuery = useWorkspaceSchemaQuery(
     projectId,
     runWorkspaceId,
-    targetVersionId,
-    Boolean(active && targetVersionId),
+    schemaVersionId,
+    Boolean(active && schemaVersionId),
   );
   const workingRevision = useDswWorkingRevisionQuery({
     projectId,
@@ -597,6 +603,10 @@ export function HandoffDetailDialog({
 
   const constraints = liveProgress?.constraints ?? handoffDoc?.constraints ?? [];
   const { binding, informational } = useMemo(() => partitionConstraints(constraints), [constraints]);
+  // The researcher settled that no rows are kept aside: "sealed" would promise a check nobody can make.
+  const noHoldout = constraints.some((c) => c.kind === "exploratory_only");
+  let holdoutLabel = summary.sealed ? "Sealed" : "Unsealed";
+  if (noHoldout) holdoutLabel = "None";
   const outcomeName = handoffDoc?.outcome ?? constraints.find((c) => c.kind === "outcome")?.columns[0] ?? null;
 
   const forbiddenColumns = useMemo(() => {
@@ -732,7 +742,7 @@ export function HandoffDetailDialog({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 flex-col gap-1.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <DialogTitle className="font-serif font-semibold text-base text-foreground">
+                <DialogTitle className="font-(family-name:--font-lora) font-normal text-[19px] text-foreground leading-snug">
                   {datasetName}
                   {cleanNum !== null ? ` · Clean v${cleanNum}` : ""}
                 </DialogTitle>
@@ -885,15 +895,11 @@ export function HandoffDetailDialog({
                     <GlossaryTerm term="holdout">Holdout split</GlossaryTerm>
                   </span>
                   <span className="font-mono text-[11px] font-semibold text-foreground tabular-nums">
-                    {split
-                      ? `${split.explorePct}% / ${100 - split.explorePct}%`
-                      : summary.sealed
-                        ? "Sealed"
-                        : "Unsealed"}
+                    {split && !noHoldout ? `${split.explorePct}% / ${100 - split.explorePct}%` : holdoutLabel}
                   </span>
                 </div>
                 <div className="flex h-2 w-full overflow-hidden rounded-full bg-secondary/80" aria-hidden>
-                  {split ? (
+                  {split && !noHoldout ? (
                     <>
                       <div
                         className="h-full bg-sky-600/80 dark:bg-sky-400/80"
@@ -909,7 +915,9 @@ export function HandoffDetailDialog({
                   )}
                 </div>
                 <p className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                  {split ? (
+                  {noHoldout ? (
+                    "All rows are for exploration; no rows are kept aside"
+                  ) : split ? (
                     <>
                       {formatCount(split.exploration)} <GlossaryTerm term="exploration">exploration</GlossaryTerm> ·{" "}
                       {formatCount(split.confirmation)} <GlossaryTerm term="sealed">sealed</GlossaryTerm>

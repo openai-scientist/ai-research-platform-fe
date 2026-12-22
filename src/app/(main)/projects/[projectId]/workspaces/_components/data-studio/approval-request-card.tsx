@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 
+import { ProposedPapers } from "./proposed-papers";
 import type { ApprovalRequestItem } from "./timeline-reducer";
 import { PHASE_META_BY_KEY } from "./workflow/phase-status";
 import type { WorkflowPhaseKey } from "./workflow/types";
@@ -95,6 +96,8 @@ export function ApprovalRequestCard({
               )}
             </div>
           )}
+
+          {item.preview.papers && <ProposedPapers papers={item.preview.papers} />}
 
           {item.preview.metrics.length > 0 && (
             <div className="grid grid-cols-2 gap-1.5">

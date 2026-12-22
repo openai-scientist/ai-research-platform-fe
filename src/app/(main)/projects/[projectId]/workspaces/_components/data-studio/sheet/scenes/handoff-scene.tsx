@@ -321,7 +321,7 @@ export function HandoffScene({
     progress,
     handoff: snapshot,
     handoffLoading,
-    schema,
+    resultSchema: schema,
     dictionary,
     forbiddenColumns,
     declaredOutcome,
@@ -618,7 +618,9 @@ export function HandoffScene({
         {/* Top bar: Dataset title + Version + Publish status + Download/Publish actions */}
         <header className="flex flex-wrap items-center justify-between gap-3 border-border/70 border-b px-5 py-3.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <h3 className="font-heading font-semibold text-base text-foreground">{activeDatasetName}</h3>
+            <h3 className="font-(family-name:--font-lora) font-normal text-[19px] text-foreground leading-snug">
+              {activeDatasetName}
+            </h3>
             <span className="font-mono text-muted-foreground text-xs">{cleanVersionText}</span>
             <Badge
               variant="outline"

@@ -35,6 +35,7 @@ import { cleanResourceStem, STACK_SOURCE_COLUMN } from "@/lib/api/services/datas
 import { scrollGridToColumn } from "../../../../_components/dataset-sheet-utils";
 import { AnimatedNumber } from "../../../../_components/run-studio/animated-number";
 import { dataSteps, StudioStepPage } from "../../studio-steps";
+import { addedColumns } from "../card-schema";
 import { dswTone } from "../studio-tone";
 import type { LiveThinkingStep, TimelineActor, TimelineItem } from "../timeline-reducer";
 import { versionLabel } from "../workflow/phase-5-treat/treat-model";
@@ -232,6 +233,10 @@ export function DataSheetCanvas({
     onOpenSeal,
   } = controller;
 
+  // A flag column changes no existing cell, so the summary names it.
+  const newStepColumns = activeTreatStep
+    ? addedColumns(controller.schema, [{ state: "approved", columns: activeTreatStep.columns }])
+    : [];
   const reference =
     source?.kind === "tool_card"
       ? source.subtitle
@@ -788,7 +793,9 @@ export function DataSheetCanvas({
             <p className="text-muted-foreground text-sm">
               {controller.activePreview.part === "exploration" ? "Exploration rows" : "All rows"} ·{" "}
               {controller.activePreview.impact.rowsBefore ?? "—"} → {controller.activePreview.impact.rowsAfter ?? "—"}{" "}
-              rows · {controller.activePreview.impact.cellsChanged} cells changed
+              rows · {controller.activePreview.impact.cellsChanged} existing cells changed
+              {newStepColumns.length > 0 &&
+                ` · adds ${newStepColumns.length} ${newStepColumns.length === 1 ? "column" : "columns"}: ${newStepColumns.join(", ")}`}
             </p>
             <p className="mt-1 text-sm">
               {controller.activePreview.impact.findingsGone.length} findings expected to resolve ·{" "}

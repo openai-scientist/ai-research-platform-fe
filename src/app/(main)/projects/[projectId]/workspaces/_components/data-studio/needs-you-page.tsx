@@ -141,6 +141,8 @@ export function NeedsYouView({
   const questionHref = stageUrl(projectId, "question");
   const columns = 6;
 
+  let waitingCaption = counts.all > 0 ? "Action required to continue" : "No blockers right now";
+  if (loading) waitingCaption = "Checking your runs…";
   const summaryCards: Array<{
     key: Filter;
     label: string;
@@ -153,9 +155,9 @@ export function NeedsYouView({
       key: "all",
       label: "Waiting on you",
       value: counts.all,
-      caption: counts.all > 0 ? "Action required to continue" : "No blockers right now",
-      icon: counts.all > 0 ? Flag : CheckCircle2,
-      accent: counts.all > 0 ? "amber" : "teal",
+      caption: waitingCaption,
+      icon: counts.all > 0 || loading ? Flag : CheckCircle2,
+      accent: loading ? "muted" : counts.all > 0 ? "amber" : "teal",
     },
     {
       key: "mine",

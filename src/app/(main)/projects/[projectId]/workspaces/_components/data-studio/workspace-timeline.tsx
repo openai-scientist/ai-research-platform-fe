@@ -1141,6 +1141,7 @@ export function WorkspaceTimeline({
     (!usingTutorChat && (isWorking || allPhasesDone));
 
   const entries = useMemo(() => activityRows(items), [items]);
+  const savedAnswers = items.filter((item) => item.kind === "ask_question" && item.state === "answered").length;
   const canStart = !isWorking && !criticRunning && studioPhase === "ready" && !allPhasesDone && !hasAgentActivity;
   function idleSummary() {
     if (allPhasesDone) return completedCopy ?? "All data steps are complete.";
@@ -1540,6 +1541,13 @@ export function WorkspaceTimeline({
                       <span className="mt-0.5 text-[11px] text-muted-foreground">Activity</span>
                     </button>
                   </div>
+                  {currentStep && doneCount !== undefined && stepCount !== undefined && doneCount < stepCount && (
+                    <p className="-mt-1 px-1 text-[11.5px] text-muted-foreground leading-relaxed">
+                      Now on <span className="font-medium text-foreground">{currentStep}</span>
+                      {savedAnswers > 0 && ` · ${savedAnswers} ${savedAnswers === 1 ? "answer" : "answers"} saved`}. A
+                      step counts once everything in it is settled.
+                    </p>
+                  )}
 
                   {(() => {
                     const workingRole: ActivityRole | null = isWorking

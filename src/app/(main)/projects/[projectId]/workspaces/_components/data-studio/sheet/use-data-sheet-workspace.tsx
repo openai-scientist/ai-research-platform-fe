@@ -58,6 +58,7 @@ import { type RunDataset, stageRuns } from "@/lib/api/services/stage-runs";
 
 import { MAX_PREVIEW_ROWS } from "../../../../_components/dataset-sheet-utils";
 import type { AddDataTab } from "../add-data-dialog";
+import { cardSchema } from "../card-schema";
 import type { StudioInlineError } from "../data-studio-errors";
 import { currentHandoffForVersion } from "../readiness-model";
 import { detectTimeColumn, SEAL_METHOD_OPTIONS } from "../seal-dialog";
@@ -153,13 +154,16 @@ export interface UseDataSheetWorkspaceOptions {
   runDatasets?: readonly RunDataset[] | null;
   runPlan?: Record<string, unknown> | null;
   schema: VersionSchema | undefined;
+  publishedSchema: VersionSchema | undefined;
   openAsk: AskQuestionItem | null;
   openApproval: ApprovalRequestItem | null;
+  openApprovals: readonly ApprovalRequestItem[];
   submittingCallId: string | null;
   onAnswerAsk: (
     callId: string,
     payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
   ) => void;
+  onDecideApproval: (input: { callId: string; approve: boolean; rejectReason?: string }) => Promise<void>;
   onSelectPhase: (phase: WorkflowPhaseKey) => void;
   onAdvancePhase: (targetPhase: "verify" | "handoff") => Promise<void>;
   advancingPhase?: boolean;
@@ -196,10 +200,13 @@ export function useDataSheetWorkspace({
   runDatasets,
   runPlan,
   schema,
+  publishedSchema,
   openAsk,
   openApproval,
+  openApprovals,
   submittingCallId,
   onAnswerAsk,
+  onDecideApproval,
   onSelectPhase,
   onAdvancePhase,
   advancingPhase = false,
@@ -726,6 +733,10 @@ export function useDataSheetWorkspace({
 
   const pendingSteps = useMemo(() => sortedSteps.filter((s) => s.state === "proposed"), [sortedSteps]);
   const approvedSteps = useMemo(() => sortedSteps.filter((s) => s.state === "approved"), [sortedSteps]);
+  const resultSchema = useMemo(
+    () => cardSchema(schema, publishedSchema, approvedSteps),
+    [approvedSteps, publishedSchema, schema],
+  );
   const activeTreatStep = useMemo(() => {
     if (selectedStepId) {
       const hit = sortedSteps.find((s) => s.id === selectedStepId);
@@ -1008,12 +1019,34 @@ export function useDataSheetWorkspace({
     [analysisScope, canWrite, datasetInfo?.datasetId, previewStepJob, projectId, workspaceId, getDataRunId],
   );
 
+  // The agent may be waiting for this very step's approval. The answer goes to that request, so the
+  // step is decided once and the agent goes on; approving the recipe directly would leave it waiting.
+  const stepRequest = useCallback(
+    (stepId: string) => openApprovals.find((item) => item.stepId === stepId) ?? null,
+    [openApprovals],
+  );
+
   const handleDecideStep = useCallback(
     async (stepId: string, decision: "approve" | "reject", reason: string) => {
       if (!canWrite || treatBusy) return;
       setTreatBusy(true);
       setActionError(null);
       setActionNotice(null);
+      const request = stepRequest(stepId);
+      if (request) {
+        try {
+          await onDecideApproval({
+            callId: request.callId,
+            approve: decision === "approve",
+            ...(reason.trim() ? { rejectReason: reason.trim() } : {}),
+          });
+          setRejectingStep(false);
+          setRejectStepReason("");
+        } finally {
+          setTreatBusy(false);
+        }
+        return;
+      }
       try {
         const revision = await withLatestRevision(revisionRef.current, (number) =>
           decision === "approve"
@@ -1039,7 +1072,7 @@ export function useDataSheetWorkspace({
         setTreatBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, projectId, queryClient, treatBusy, workspaceId],
+    [canWrite, datasetInfo?.datasetId, onDecideApproval, projectId, queryClient, stepRequest, treatBusy, workspaceId],
   );
 
   const handleApproveStepsBatch = useCallback(
@@ -1049,8 +1082,10 @@ export function useDataSheetWorkspace({
       setActionError(null);
       setActionNotice(null);
       let approvedCount = 0;
+      const requested = stepIds.flatMap((id) => stepRequest(id) ?? []);
+      const direct = stepIds.filter((id) => !stepRequest(id));
       try {
-        for (const stepId of stepIds) {
+        for (const stepId of direct) {
           const revision = await withLatestRevision(revisionRef.current, (number) =>
             dswStepsParamsVersions
               .approveRevisionStep(projectId, workspaceId, number, stepId, {
@@ -1061,8 +1096,14 @@ export function useDataSheetWorkspace({
           revisionRef.current = revision.number;
           approvedCount += 1;
         }
-        setActionNotice(`${approvedCount} ${approvedCount === 1 ? "step" : "steps"} approved · clean version rebuilt.`);
-        await invalidateDswWorkspace(queryClient, projectId, workspaceId);
+        if (approvedCount > 0) {
+          setActionNotice(
+            `${approvedCount} ${approvedCount === 1 ? "step" : "steps"} approved · clean version rebuilt.`,
+          );
+          await invalidateDswWorkspace(queryClient, projectId, workspaceId);
+        }
+        // Last, because the answer sets the agent going again on the same recipe.
+        for (const request of requested) await onDecideApproval({ callId: request.callId, approve: true });
       } catch (err) {
         if (approvedCount > 0) {
           await invalidateDswWorkspace(queryClient, projectId, workspaceId);
@@ -1072,7 +1113,7 @@ export function useDataSheetWorkspace({
         setTreatBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, projectId, queryClient, treatBusy, workspaceId],
+    [canWrite, datasetInfo?.datasetId, onDecideApproval, projectId, queryClient, stepRequest, treatBusy, workspaceId],
   );
 
   const handleRunEda = useCallback(async () => {
@@ -2505,6 +2546,7 @@ export function useDataSheetWorkspace({
     handoffLoading,
     datasetInfo,
     schema,
+    resultSchema,
     mode,
     eyebrow,
     title,

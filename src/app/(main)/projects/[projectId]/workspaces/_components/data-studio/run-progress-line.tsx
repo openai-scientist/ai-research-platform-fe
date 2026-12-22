@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 
+import { cn } from "cn";
+
 import type { TimelineItem } from "./timeline-reducer";
 
 export type RunWaitingOn = "you" | "agent" | "review" | "idle" | "done";
@@ -58,20 +60,25 @@ export function RunProgressLine({
   round?: { used: number; max: number } | null;
 }) {
   const now = useNow();
+  // "The agent is working" is what the Running pill beside it already says; only the time is new.
+  let who: string | null = WAITING_TEXT[waitingOn];
+  if (waitingOn === "agent") who = null;
+  else if (waitingOn === "you" && waitingFor) who = `${WAITING_TEXT.you}: ${waitingFor}`;
   const parts = [
-    waitingOn === "you" && waitingFor ? `${WAITING_TEXT.you}: ${waitingFor}` : WAITING_TEXT[waitingOn],
-    waitingOn !== "done" && lastAt ? `last step ${ago(Math.max(0, now - lastAt))}` : null,
+    who,
+    waitingOn !== "done" && lastAt
+      ? `${waitingOn === "agent" ? "Last step" : "last step"} ${ago(Math.max(0, now - lastAt))}`
+      : null,
     round && round.max > 0 ? `review round ${Math.min(round.used, round.max)} of ${round.max}` : null,
   ].filter(Boolean);
   return (
     <p
       aria-live="polite"
       data-waiting-on={waitingOn}
-      className={
-        waitingOn === "you"
-          ? "min-w-0 truncate font-medium text-amber-700 text-xs dark:text-amber-300"
-          : "min-w-0 truncate text-muted-foreground text-xs"
-      }
+      className={cn(
+        "min-w-0 truncate text-amber-700 text-xs dark:text-amber-300",
+        waitingOn === "you" && "font-medium",
+      )}
     >
       {parts.join(" · ")}
     </p>

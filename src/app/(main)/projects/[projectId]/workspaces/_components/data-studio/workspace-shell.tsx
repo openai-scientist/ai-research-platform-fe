@@ -12,6 +12,7 @@ import type { RunDetail } from "@/lib/api/services/stage-runs";
 
 import { dataSteps, StudioSteps } from "../studio-steps";
 import { stageUrl } from "../workspace-links";
+import { publishedVersionOf } from "./card-schema";
 import { DataStudio, DataStudioSkeleton } from "./data-studio";
 
 export function WorkspaceShell({
@@ -27,7 +28,10 @@ export function WorkspaceShell({
   canWrite: boolean;
   canAsk?: boolean;
   workspace: ProjectWorkspace;
-  run: Pick<RunDetail, "id" | "number" | "title" | "status" | "purpose" | "goal_review" | "datasets" | "plan">;
+  run: Pick<
+    RunDetail,
+    "id" | "number" | "title" | "status" | "purpose" | "goal_review" | "datasets" | "plan" | "outputs"
+  >;
 }) {
   const stageHref = stageUrl(project.id, "data");
   const runTag = `#${String(run.number).padStart(3, "0")}`;
@@ -49,6 +53,7 @@ export function WorkspaceShell({
           runTitle={run.title}
           runStatus={run.status}
           runDatasets={run.datasets}
+          publishedVersionId={publishedVersionOf(run)}
           runPlan={run.plan}
           researchGoal={run.purpose}
           goalReview={run.status === "running" ? run.goal_review : null}
