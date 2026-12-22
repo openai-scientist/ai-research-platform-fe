@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { GlossaryTerm } from "@/components/glossary-term";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useApiQuery } from "@/hooks/use-api";
@@ -829,7 +830,7 @@ export function DataCardDocument({
           <div className="flex min-w-0 flex-col gap-2">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-medium text-foreground">
-                Holdout split
+                <GlossaryTerm term="holdout">Holdout split</GlossaryTerm>
                 {holdoutSplit?.method && (
                   <span className="ml-1.5 font-mono text-[10.5px] font-normal text-muted-foreground">
                     ({holdoutSplit.method})
@@ -876,7 +877,9 @@ export function DataCardDocument({
           {/* Column Guardrails Visual */}
           <div className="flex min-w-0 flex-col gap-2">
             <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-medium text-foreground">Leakage guardrails</span>
+              <span className="font-medium text-foreground">
+                <GlossaryTerm term="leakage">Leakage guardrails</GlossaryTerm>
+              </span>
               <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                 {roleCounts.blocked > 0
                   ? `${roleCounts.blocked} blocked · ${roleCounts.allowed} allowed`

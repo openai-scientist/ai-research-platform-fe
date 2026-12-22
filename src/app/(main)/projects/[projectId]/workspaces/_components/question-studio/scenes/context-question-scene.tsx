@@ -7,6 +7,7 @@ import { cn } from "cn";
 import { Check, ChevronRight, Lock } from "lucide-react";
 import { toast } from "sonner";
 
+import { GlossaryTerm } from "@/components/glossary-term";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -225,10 +226,15 @@ export function ContextScene({
               <>Verifying holdout protection &amp; exploration split…</>
             ) : (
               <>
-                <strong>Holdout protection</strong>:{" "}
-                {sealedRows !== null && sealedRows > 0
-                  ? `${formatMaybeInt(sealedRows)} sealed${sealedPct !== null ? ` (${sealedPct}%)` : ""}`
-                  : "Exploration only"}
+                <strong>
+                  <GlossaryTerm term="holdout">Holdout protection</GlossaryTerm>
+                </strong>
+                :{" "}
+                {sealedRows !== null && sealedRows > 0 ? (
+                  `${formatMaybeInt(sealedRows)} sealed${sealedPct !== null ? ` (${sealedPct}%)` : ""}`
+                ) : (
+                  <GlossaryTerm term="explorationOnly">Exploration only</GlossaryTerm>
+                )}
               </>
             ))}
           {contextStory.activeIndex === 2 &&
@@ -304,13 +310,17 @@ export function ContextScene({
             Holdout protection
           </span>
           <span className="font-heading font-semibold text-base text-foreground tabular-nums">
-            {b1.settled
-              ? sealedRows !== null && sealedRows > 0
-                ? `${formatMaybeInt(sealedRows)} sealed${sealedPct !== null ? ` · ${sealedPct}%` : ""}`
-                : data?.readiness?.toLowerCase().includes("explor")
-                  ? "Exploration only"
-                  : "Not recorded"
-              : "Checking seal…"}
+            {b1.settled ? (
+              sealedRows !== null && sealedRows > 0 ? (
+                `${formatMaybeInt(sealedRows)} sealed${sealedPct !== null ? ` · ${sealedPct}%` : ""}`
+              ) : data?.readiness?.toLowerCase().includes("explor") ? (
+                <GlossaryTerm term="explorationOnly">Exploration only</GlossaryTerm>
+              ) : (
+                "Not recorded"
+              )
+            ) : (
+              "Checking seal…"
+            )}
           </span>
           {sealedPct !== null && (
             <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
@@ -510,7 +520,9 @@ export function ContextScene({
           )}
           {ctx?.claim_ceiling_reasons && ctx.claim_ceiling_reasons.length > 0 && (
             <div>
-              <div className="font-medium text-foreground">Claim ceiling reasons</div>
+              <div className="font-medium text-foreground">
+                <GlossaryTerm term="ceiling">Claim ceiling</GlossaryTerm> reasons
+              </div>
               <ul className="mt-1.5 list-disc space-y-1 pl-4 text-muted-foreground">
                 {ctx.claim_ceiling_reasons.map((r, i) => (
                   <li key={i}>{stripInternalIdsFromCopy(r)}</li>
