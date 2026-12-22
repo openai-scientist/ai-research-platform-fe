@@ -38,6 +38,9 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -59,7 +62,6 @@ import { adminKeys, connectionKeys, projectKeys } from "@/lib/api/query-keys";
 import {
   formatPackageError,
   formatVersionSourceLabel,
-  getPackageFileCount,
   isPackageVersion,
   mergeVersionDetail,
   needsVersionLayoutFallback,
@@ -83,7 +85,6 @@ import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connec
 import { useDatasetApproval } from "./dataset-approval";
 import { timeAgo } from "./dataset-format";
 import { DatasetHistory } from "./dataset-history";
-import { PackageBadge } from "./dataset-package-badge";
 import { DatasetPackageView } from "./dataset-package-view";
 import { PersonalColumnsButton } from "./dataset-personal-columns";
 import { DatasetSourceIcon } from "./dataset-source-icon";
@@ -248,7 +249,6 @@ export function DatasetDetails({
     packageFeatureAvailable: packageAvailable,
   });
   const shownIsPackage = shownFlow === "package";
-  const shownFileCount = getPackageFileCount(shown);
 
   async function handleExportDataPackage() {
     if (!dataset || !shown) return;
@@ -346,16 +346,20 @@ export function DatasetDetails({
         <>
           <header className="flex min-w-0 flex-col gap-3">
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-3">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 basis-80 items-start gap-2.5">
                 <DatasetSourceIcon dataset={dataset} version={shown} large />
-                <h1 className="min-w-0 break-words font-heading font-semibold text-xl" title={dataset.name}>
+                <h1 className="min-w-0 break-words pt-0.5 font-heading font-semibold text-xl" title={dataset.name}>
                   {dataset.display_name?.trim() ||
                     displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
+                  {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
+                    <span
+                      className="ml-2 whitespace-nowrap font-normal text-muted-foreground text-xs"
+                      title={`Suggested name for ${dataset.name}`}
+                    >
+                      Suggested
+                    </span>
+                  )}
                 </h1>
-                {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
-                  <span className="text-muted-foreground text-xs">Suggested</span>
-                )}
-                {shownIsPackage && <PackageBadge count={shownFileCount} />}
               </div>
               <div className="flex max-w-full flex-wrap items-center gap-2">
                 {resolvedLatest && (
@@ -368,7 +372,7 @@ export function DatasetDetails({
                 )}
                 {exploreAction &&
                   (exploreAction.href ? (
-                    <Button asChild variant="secondary">
+                    <Button asChild variant="outline">
                       <Link prefetch={false} href={exploreAction.href}>
                         <ChartColumnBig data-icon="inline-start" />
                         Open in Explore
@@ -378,7 +382,7 @@ export function DatasetDetails({
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <span className="inline-flex">
-                          <Button type="button" variant="secondary" disabled>
+                          <Button type="button" variant="outline" disabled>
                             <ChartColumnBig data-icon="inline-start" />
                             Open in Explore
                           </Button>
@@ -388,48 +392,7 @@ export function DatasetDetails({
                     </Tooltip>
                   ))}
                 <DatasetConnectionActions dataset={dataset} projectId={project.id} canWrite={canWrite} />
-                {shownIsPackage && shown && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="outline" disabled={exportPackage.isPending}>
-                        {exportPackage.isPending ? (
-                          <Spinner data-icon="inline-start" />
-                        ) : (
-                          <Download data-icon="inline-start" />
-                        )}
-                        Export
-                        <ChevronDown data-icon="inline-end" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="min-w-64">
-                      <DropdownMenuGroup>
-                        <DropdownMenuItem onSelect={() => void handleExportDataPackage()}>
-                          <Package />
-                          <span>Data Package (.zip)</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem disabled className="justify-between gap-3">
-                          <span>Croissant (JSON-LD)</span>
-                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
-                            Coming soon
-                          </Badge>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem disabled className="justify-between gap-3">
-                          <span>DataCite (JSON)</span>
-                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
-                            Coming soon
-                          </Badge>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem disabled className="justify-between gap-3">
-                          <span>DCAT-US 3.0 (JSON)</span>
-                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
-                            Coming soon
-                          </Badge>
-                        </DropdownMenuItem>
-                      </DropdownMenuGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
+                {canWrite && <UploadVersionButton dataset={dataset} projectId={project.id} />}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="outline">
@@ -446,6 +409,39 @@ export function DatasetDetails({
                             {shown.id === latest?.id ? "Download CSV" : `Download v${shown.version_number}`}
                           </a>
                         </DropdownMenuItem>
+                      )}
+                      {shownIsPackage && shown && (
+                        <DropdownMenuSub>
+                          <DropdownMenuSubTrigger disabled={exportPackage.isPending}>
+                            {exportPackage.isPending ? <Spinner /> : <Download />}
+                            Export
+                          </DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent className="min-w-64">
+                            <DropdownMenuItem onSelect={() => void handleExportDataPackage()}>
+                              <Package />
+                              <span>Data Package (.zip)</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem disabled className="justify-between gap-3">
+                              <span>Croissant (JSON-LD)</span>
+                              <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                                Coming soon
+                              </Badge>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled className="justify-between gap-3">
+                              <span>DataCite (JSON)</span>
+                              <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                                Coming soon
+                              </Badge>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled className="justify-between gap-3">
+                              <span>DCAT-US 3.0 (JSON)</span>
+                              <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                                Coming soon
+                              </Badge>
+                            </DropdownMenuItem>
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
                       )}
                       {shownIsPackage && canWrite && (
                         <DropdownMenuItem onSelect={() => setPackageEditOpen(true)}>
@@ -487,7 +483,6 @@ export function DatasetDetails({
                     )}
                   </DropdownMenuContent>
                 </DropdownMenu>
-                {canWrite && <UploadVersionButton dataset={dataset} projectId={project.id} />}
               </div>
             </div>
             {resolvedLatest ? (
@@ -533,28 +528,32 @@ export function DatasetDetails({
                     </span>
                   </>
                 )}
+                {shownFlow === "file" && (
+                  <>
+                    <Dot />
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span
+                          // biome-ignore lint/a11y/noNoninteractiveTabindex: the explanation must be reachable by keyboard.
+                          tabIndex={0}
+                          className="inline-flex cursor-help items-center gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <ShieldCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                          Original kept
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">
+                        The uploaded values are never changed here. Cleaning happens on a copy in Data Studio.
+                      </TooltipContent>
+                    </Tooltip>
+                  </>
+                )}
               </p>
             ) : (
               <p className="text-muted-foreground text-sm">No versions yet</p>
             )}
             {dataset.description?.trim() && (
               <p className="max-w-prose whitespace-pre-wrap break-words text-sm">{dataset.description.trim()}</p>
-            )}
-            {shown && shownFlow === "file" && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/30 px-3.5 py-2.5 text-xs">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <ShieldCheck className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                  <span className="font-medium text-foreground">Original asset preserved</span>
-                  {shown.original_filename && (
-                    <Badge variant="outline" className="max-w-56 truncate bg-background font-mono text-[11px]">
-                      {shown.original_filename}
-                    </Badge>
-                  )}
-                  <span className="text-muted-foreground">
-                    Uploaded values are never modified here — clean and explore with full provenance in Data Studio.
-                  </span>
-                </div>
-              </div>
             )}
           </header>
           <PersonalColumnsButton

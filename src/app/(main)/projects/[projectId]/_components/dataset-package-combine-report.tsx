@@ -83,10 +83,13 @@ export function DatasetPackageCombineReport({
   report,
   title = "How files combine",
   compact = false,
+  bare = false,
 }: {
   report: CombineReport | null;
   title?: string;
   compact?: boolean;
+  /** Only the files and any refusals, where the caller already gives the title, the status and the total. */
+  bare?: boolean;
 }) {
   if (!report) {
     return (
@@ -160,6 +163,8 @@ export function DatasetPackageCombineReport({
       )}
     </div>
   );
+
+  if (bare) return content;
 
   if (compact) {
     return (

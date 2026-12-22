@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { Eye, EyeOff, Package, Sheet } from "lucide-react";
+import { Eye, EyeOff, Package } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -18,7 +18,7 @@ import { CsvFileInput } from "./csv-file-input";
 import { DatasetCsvPreview } from "./dataset-csv-preview";
 import { formatSize, timeAgo } from "./dataset-format";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
-import { issuesToReview, useDatasetProfile } from "./dataset-profile";
+import { useDatasetProfile } from "./dataset-profile";
 import { WorkspaceFormDialog } from "./workspace-form-dialog";
 import { ListState, perform, validateDatasetFile } from "./workspace-ui";
 
@@ -43,7 +43,7 @@ export function UploadVersionButton({ dataset, projectId }: { dataset: DatasetIt
         description={`Adds the file as v${next} of ${dataset.name}. Earlier versions are kept.`}
         submitLabel={`Upload as v${next}`}
         triggerLabel="Upload new version"
-        triggerVariant="default"
+        triggerVariant="outline"
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         pending={upload.isPending}
@@ -117,6 +117,11 @@ export function UploadVersionButton({ dataset, projectId }: { dataset: DatasetIt
   );
 }
 
+/** "0 duplicate rows", "1 duplicate row". */
+function countOf(count: number, noun: string) {
+  return `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 /** The rows of the version being looked at: the latest one, or an older one picked in the history. */
 export function DatasetPreview({
   dataset,
@@ -143,16 +148,15 @@ export function DatasetPreview({
   if (isPackageVersion(version)) return null;
   const older = version.id !== dataset.latest_version?.id;
   const table = profile.data?.tables[0];
-  const summary: { label: string; value: string }[] = [
-    { label: "Rows", value: version.row_count.toLocaleString("en-US") },
-    { label: "Columns", value: version.column_names.length.toLocaleString("en-US") },
-    {
-      label: "Exact duplicate rows",
-      value: table?.stats ? table.stats.exact_duplicate_rows.toLocaleString("en-US") : "–",
-    },
-    { label: "Personal data columns", value: table ? String(table.personal_columns.length) : "–" },
-    { label: "Issues to review", value: table?.findings ? String(issuesToReview(table.findings)) : "–" },
-  ];
+  const facts = [
+    formatSize(versionDataBytes(version)),
+    // The page heading gives the latest version's size; an older one says its own.
+    older && `${version.row_count.toLocaleString("en-US")} rows`,
+    older && `${versionColumnCount(version).toLocaleString("en-US")} columns`,
+    table?.stats && countOf(table.stats.exact_duplicate_rows, "duplicate row"),
+    table && countOf(table.personal_columns.length, "personal data column"),
+    version.row_count > 100 && "preview of the first 100 rows",
+  ].filter(Boolean);
   return (
     <section aria-label={`Preview of version ${version.version_number}`} className="flex min-w-0 flex-col gap-2">
       {older && (
@@ -168,79 +172,40 @@ export function DatasetPreview({
           </Button>
         </div>
       )}
-      <div className="grid min-w-0 items-start gap-6 border-t pt-5 lg:grid-cols-[minmax(0,1fr)_15rem] lg:gap-0">
-        <div className="flex min-w-0 flex-col gap-3 lg:pr-6">
-          <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1.5">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
-              <h2 className="min-w-0 break-words font-semibold text-base text-foreground">
-                {version.original_filename}
-              </h2>
-              <span className="text-muted-foreground tabular-nums">
-                {formatSize(versionDataBytes(version))} · {version.row_count.toLocaleString("en-US")} rows ·{" "}
-                {versionColumnCount(version).toLocaleString("en-US")} columns
-              </span>
-            </div>
-            {maskingAvailable && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 whitespace-nowrap px-2 text-xs"
-                aria-pressed={revealed}
-                title={
-                  revealed
-                    ? "Showing the original values. This view is recorded."
-                    : "Personal data is hidden here; downloads hold the original."
-                }
-                onClick={() => setRevealed((value) => !value)}
-              >
-                {revealed ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
-                {revealed ? "Hide personal data" : "Show personal data"}
-              </Button>
-            )}
+      <div className="flex min-w-0 flex-col gap-3 border-t pt-5">
+        <div className="flex min-h-7 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
+            <h2 className="min-w-0 break-words font-medium text-foreground text-sm">{version.original_filename}</h2>
+            <span className="text-muted-foreground tabular-nums">{facts.join(" · ")}</span>
           </div>
-          <DatasetCsvPreview
-            key={version.id}
-            projectId={projectId}
-            datasetId={dataset.id}
-            version={version}
-            inline
-            note={false}
-            revealed={revealed}
-            onMaskingAvailable={setMaskingAvailable}
-          />
+          {maskingAvailable && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 whitespace-nowrap px-2 text-xs"
+              aria-pressed={revealed}
+              title={
+                revealed
+                  ? "Showing the original values. This view is recorded."
+                  : "Personal data is hidden here; downloads hold the original."
+              }
+              onClick={() => setRevealed((value) => !value)}
+            >
+              {revealed ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
+              {revealed ? "Hide personal data" : "Show personal data"}
+            </Button>
+          )}
         </div>
-        {/* the explorer stays in view while the table scrolls, below the app header (h-12) */}
-        <aside
-          aria-label="Data explorer"
-          className="min-w-0 border-t pt-5 lg:sticky lg:top-16 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6"
-        >
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-0.5">
-              <h2 className="font-medium text-foreground text-sm">Data explorer</h2>
-              <p className="text-muted-foreground text-xs tabular-nums">
-                Version {version.version_number} · {formatSize(versionDataBytes(version))} · preview of the first 100
-                rows
-              </p>
-            </div>
-            <div className="flex min-w-0 items-center gap-2 rounded-md bg-muted/70 px-2.5 py-1.5 text-sm">
-              <Sheet className="size-4 shrink-0 text-foreground/75" strokeWidth={1.75} aria-hidden="true" />
-              <span className="truncate" title={version.original_filename}>
-                {version.original_filename}
-              </span>
-            </div>
-            <div className="border-t pt-4">
-              <h3 className="font-medium text-foreground text-sm">Summary</h3>
-              <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs lg:grid-cols-1">
-                {summary.map((item) => (
-                  <div key={item.label} className="flex items-baseline justify-between gap-3">
-                    <dt className="text-muted-foreground">{item.label}</dt>
-                    <dd className="font-medium tabular-nums">{item.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          </div>
-        </aside>
+        <DatasetCsvPreview
+          key={version.id}
+          projectId={projectId}
+          datasetId={dataset.id}
+          version={version}
+          inline
+          note={false}
+          revealed={revealed}
+          onMaskingAvailable={setMaskingAvailable}
+        />
       </div>
     </section>
   );

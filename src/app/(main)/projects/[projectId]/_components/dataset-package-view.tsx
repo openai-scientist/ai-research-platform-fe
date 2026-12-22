@@ -13,8 +13,6 @@ import {
   Eye,
   EyeOff,
   FileText,
-  GitBranch,
-  KeyRound,
   Pencil,
   Sheet,
   ShieldCheck,
@@ -53,12 +51,12 @@ import { ApiError } from "@/types/api";
 
 import { stageUrl } from "../workspaces/_components/workspace-links";
 import { formatSize, timeAgo } from "./dataset-format";
-import { RESOURCE_ROLE_META, ResourceRoleBadge } from "./dataset-package-badge";
+import { RESOURCE_ROLE_META } from "./dataset-package-badge";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
 import { DatasetPackageCombineReport } from "./dataset-package-combine-report";
 import { DatasetPackageRelations } from "./dataset-package-relations";
 import { DatasetPreviewColumns } from "./dataset-preview-columns";
-import { shortHash, VersionHash } from "./dataset-version-integrity";
+import { shortHash } from "./dataset-version-integrity";
 import { ListState } from "./workspace-ui";
 
 const REDACTED = "[REDACTED]";
@@ -127,13 +125,16 @@ export function PackageResourcePreviewTable({
       className="max-h-[max(16rem,calc(100dvh-26rem))] rounded-lg border border-border"
       contentClassName="p-0!"
     >
-      <Table>
-        <TableHeader className="sticky top-0 bg-muted">
+      <Table className="text-xs">
+        <TableHeader className="sticky top-0 z-10 bg-muted">
           <TableRow>
-            <TableHead className="w-12">Row</TableHead>
+            <TableHead className="h-9 w-12 border-border/70 border-r text-[11px] text-muted-foreground">Row</TableHead>
             {columns.map((column, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: Column positions are fixed in this immutable preview.
-              <TableHead key={index} className="min-w-36 whitespace-normal break-words">
+              <TableHead
+                key={index}
+                className="h-9 min-w-36 max-w-72 whitespace-nowrap border-border/70 border-r text-xs"
+              >
                 <span className="inline-flex items-center gap-1.5">
                   {column || `Column ${index + 1}`}
                   {preview.rows.every((row) => row[index] === REDACTED) && (
@@ -150,10 +151,16 @@ export function PackageResourcePreviewTable({
           {preview.rows.map((row, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: Row coordinates are stable in this unsorted preview.
             <TableRow key={index}>
-              <TableCell className="align-top text-muted-foreground tabular-nums">{index + 1}</TableCell>
+              <TableCell className="border-border/70 border-r py-1.5 text-muted-foreground tabular-nums">
+                {index + 1}
+              </TableCell>
               {columns.map((_, column) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: Column index identifies each cell.
-                <TableCell key={column} className="max-w-80 whitespace-pre-wrap break-words align-top">
+                <TableCell
+                  // biome-ignore lint/suspicious/noArrayIndexKey: Column index identifies each cell.
+                  key={column}
+                  className="max-w-72 truncate border-border/70 border-r py-1.5 tabular-nums"
+                  title={row[column] === REDACTED ? undefined : (row[column] ?? "")}
+                >
                   {row[column] === REDACTED ? <MaskedCell /> : (row[column] ?? "")}
                 </TableCell>
               ))}
@@ -171,6 +178,8 @@ function PackageResourcePreviewGrid({
   versionId,
   resource,
   revealed,
+  maskingAvailable: showsSwitch,
+  onRevealedChange,
   onMaskingAvailable,
   combinedSummary,
 }: {
@@ -179,6 +188,8 @@ function PackageResourcePreviewGrid({
   versionId: string;
   resource: PackageResource;
   revealed: boolean;
+  maskingAvailable: boolean;
+  onRevealedChange: (revealed: boolean) => void;
   onMaskingAvailable: (available: boolean) => void;
   /** What the combined table is, in a sentence, for where its statistics are worked out. */
   combinedSummary: string;
@@ -264,20 +275,58 @@ function PackageResourcePreviewGrid({
       />
       {preview && hasRows && (
         <Tabs value={view} onValueChange={setView} className="min-w-0">
-          <TabsList variant="line" className="justify-start">
-            <TabsTrigger value="detail">Detail</TabsTrigger>
-            <TabsTrigger value="compact">Compact</TabsTrigger>
-            <TabsTrigger value="column">Column</TabsTrigger>
-          </TabsList>
-          <TabsContent value="detail" className="min-w-0">
-            <div className="flex flex-wrap gap-x-5 gap-y-1 border-y bg-muted/25 px-3 py-3 text-muted-foreground text-xs">
-              <span>{resource.row_count?.toLocaleString("en-US") ?? "Unknown"} rows</span>
-              <span>{preview.columns.length} columns</span>
-              <span>Preview of {preview.rows.length} rows</span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b pb-1">
+            <TabsList variant="line" className="justify-start">
+              <TabsTrigger value="detail">Detail</TabsTrigger>
+              <TabsTrigger value="column">Column</TabsTrigger>
+            </TabsList>
+            <p className="text-muted-foreground text-xs tabular-nums">
+              {[
+                resource.row_count !== null && `${resource.row_count.toLocaleString("en-US")} rows`,
+                `${preview.columns.length} columns`,
+                `${resource.format.toUpperCase()}, ${formatSize(resource.bytes)}`,
+                resource.role === "lookup" && resource.key && `matched on ${resource.key}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+            <div className="flex items-center gap-2 text-muted-foreground text-xs sm:ml-auto">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span
+                    // biome-ignore lint/a11y/noNoninteractiveTabindex: the explanation must be reachable by keyboard.
+                    tabIndex={0}
+                    className="inline-flex cursor-help items-center gap-1.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="size-1.5 rounded-full bg-muted-foreground/50" aria-hidden="true" />
+                    Not profiled
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-xs">
+                  Files in a package are not profiled on upload. Column statistics are worked out on the combined table
+                  when a Data run opens it.
+                </TooltipContent>
+              </Tooltip>
+              {showsSwitch && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 whitespace-nowrap px-2 text-foreground text-xs"
+                  aria-pressed={revealed}
+                  title={
+                    revealed
+                      ? "Showing the original values. This view is recorded."
+                      : "Personal data is hidden here; exports hold the original."
+                  }
+                  onClick={() => onRevealedChange(!revealed)}
+                >
+                  {revealed ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
+                  {revealed ? "Hide personal data" : "Show personal data"}
+                </Button>
+              )}
             </div>
-            <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
-          </TabsContent>
-          <TabsContent value="compact" className="min-w-0">
+          </div>
+          <TabsContent value="detail" className="min-w-0">
             <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
           </TabsContent>
           <TabsContent value="column">
@@ -374,7 +423,8 @@ export function DatasetPackageView({
   const [revealed, setRevealed] = useState(false);
   const [maskingAvailable, setMaskingAvailable] = useState(false);
   const [technicalOpen, setTechnicalOpen] = useState(false);
-  const [mapOpen, setMapOpen] = useState(false);
+  // Closed until asked for, unless the files cannot be combined yet.
+  const [combineOpen, setCombineOpen] = useState<boolean | null>(null);
   const [editInitialTab, setEditInitialTab] = useState<"resources" | "metadata">("resources");
 
   function openPackageEditor(tab: "resources" | "metadata") {
@@ -455,7 +505,7 @@ export function DatasetPackageView({
   const activeLinksCount = orderedResources.filter(
     (resource) => resource.role === "lookup" || resource.role === "stack",
   ).length;
-  const showMapDisclosure = hasExplicitCombination && (orderedResources.length >= 4 || activeLinksCount >= 2);
+  const showMap = hasExplicitCombination && (orderedResources.length >= 4 || activeLinksCount >= 2);
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -475,195 +525,123 @@ export function DatasetPackageView({
         </div>
       )}
 
-      {/* One-line plain-English analysis table summary with one clear action */}
-      <Card size="sm" data-slot="package-analysis-summary">
-        <CardContent className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-            <Table2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="min-w-0 break-words font-medium text-foreground tabular-nums">{analysisSummary}</span>
+      {/* What the files make together: one sentence, with the file-by-file account behind it */}
+      <Collapsible
+        open={hasExplicitCombination && (combineOpen ?? combineRefused)}
+        onOpenChange={setCombineOpen}
+        className="rounded-xl border bg-card"
+        data-slot="package-analysis-summary"
+      >
+        <div className="flex min-w-0 flex-col gap-2 px-3.5 py-2.5 md:flex-row md:items-center md:justify-between">
+          <div className="flex min-w-0 items-start gap-2 text-sm">
+            <Table2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="min-w-0 break-words tabular-nums">{analysisSummary}</span>
             {combineRefused && (
               <Badge
                 variant="outline"
-                className="gap-1 border-amber-500/40 bg-amber-500/10 font-normal text-amber-900 dark:text-amber-200"
+                className="shrink-0 gap-1 border-amber-500/40 bg-amber-500/10 font-normal text-amber-900 dark:text-amber-200"
               >
                 <AlertTriangle data-icon="inline-start" aria-hidden="true" />
                 Needs adjustment
               </Badge>
             )}
           </div>
-          {canWrite && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 self-start whitespace-nowrap sm:shrink-0 sm:self-auto"
-              onClick={() => openPackageEditor("resources")}
-            >
-              <Pencil data-icon="inline-start" />
-              Change how files combine
-            </Button>
-          )}
-        </CardContent>
-
-        {hasExplicitCombination && (
-          <CardContent className="flex min-w-0 flex-col gap-3 border-t pt-3">
-            <DatasetPackageCombineReport report={detail.combine} title="How files combine" compact />
-            {showMapDisclosure && (
-              <Collapsible open={mapOpen} onOpenChange={setMapOpen}>
-                <CollapsibleTrigger asChild>
-                  <Button type="button" variant="ghost" size="sm" className="h-7 whitespace-nowrap px-2 text-xs">
-                    <GitBranch data-icon="inline-start" />
-                    {mapOpen ? "Hide relationship map" : "Show relationship map"}
-                    <ChevronDown
-                      data-icon="inline-end"
-                      className={cn("transition-transform", mapOpen && "rotate-180")}
-                    />
-                  </Button>
-                </CollapsibleTrigger>
-                <CollapsibleContent className="pt-2">
-                  <DatasetPackageRelations
-                    resources={orderedResources}
-                    suggestion={relationSuggestion}
-                    combineReport={detail.combine}
-                    selectedResource={activeResource?.name}
-                    onSelectResource={setSelectedResourceName}
-                    compact
-                    hideSummary
+          <div className="flex shrink-0 flex-wrap items-center gap-1">
+            {hasExplicitCombination && (
+              <CollapsibleTrigger asChild>
+                <Button type="button" variant="ghost" size="sm" className="group whitespace-nowrap">
+                  How files combine
+                  <ChevronDown
+                    data-icon="inline-end"
+                    className="transition-transform group-data-[state=open]:rotate-180"
                   />
-                </CollapsibleContent>
-              </Collapsible>
+                </Button>
+              </CollapsibleTrigger>
             )}
-          </CardContent>
-        )}
-      </Card>
-
-      {/* Individual tables & files explorer */}
-      <Card size="sm">
-        <CardHeader>
-          <CardTitle className="min-w-0 break-words">
-            {activeResource
-              ? displayFilename(activeResource.original_filename ?? activeResource.name)
-              : "Tables & files"}{" "}
-            {activeResource && (
-              <span className="font-normal text-muted-foreground">({formatSize(activeResource.bytes)})</span>
-            )}
-          </CardTitle>
-          {maskingAvailable && (
-            <CardAction>
+            {canWrite && (
               <Button
-                variant="outline"
+                variant="ghost"
                 size="sm"
-                className="h-7 whitespace-nowrap"
-                aria-pressed={revealed}
-                title={
-                  revealed
-                    ? "Showing the original values. This view is recorded."
-                    : "Personal data is hidden here; exports hold the original."
-                }
-                onClick={() => setRevealed((value) => !value)}
+                className="whitespace-nowrap"
+                aria-label="Change how files combine"
+                onClick={() => openPackageEditor("resources")}
               >
-                {revealed ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
-                {revealed ? "Hide personal data" : "Show personal data"}
+                <Pencil data-icon="inline-start" />
+                Change
               </Button>
-            </CardAction>
+            )}
+          </div>
+        </div>
+        <CollapsibleContent className="flex min-w-0 flex-col gap-3 border-t p-3.5">
+          <DatasetPackageCombineReport report={detail.combine} bare />
+          {showMap && (
+            <DatasetPackageRelations
+              resources={orderedResources}
+              suggestion={relationSuggestion}
+              combineReport={detail.combine}
+              selectedResource={activeResource?.name}
+              onSelectResource={setSelectedResourceName}
+              compact
+              hideSummary
+            />
           )}
-        </CardHeader>
-        <CardContent className="flex min-w-0 flex-col gap-4">
-          {orderedResources.length === 0 ? (
-            <Empty className="border border-dashed py-8">
-              <EmptyHeader>
-                <EmptyTitle>No files listed</EmptyTitle>
-                <EmptyDescription>This dataset version does not contain any files yet.</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <Tabs
-              value={activeResource?.name ?? orderedResources[0].name}
-              onValueChange={setSelectedResourceName}
-              className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]"
-            >
-              <div className="min-w-0 overflow-x-auto lg:order-2 lg:overflow-visible">
-                <p className="mb-2 font-medium text-sm">Files in this dataset</p>
-                <p className="mb-2 text-muted-foreground text-xs">
-                  Version {detail.version_number} · {orderedResources.length}{" "}
-                  {orderedResources.length === 1 ? "file" : "files"},{" "}
-                  {formatSize(orderedResources.reduce((total, resource) => total + (resource.bytes ?? 0), 0))} in total
-                </p>
-                <TabsList className="w-max min-w-full justify-start lg:h-auto lg:w-full lg:flex-col lg:items-stretch lg:gap-1 lg:bg-transparent lg:p-0">
-                  {orderedResources.map((resource) => (
-                    <TabsTrigger
-                      key={resource.name}
-                      value={resource.name}
-                      className="flex-none gap-1.5 whitespace-nowrap px-2.5 lg:w-full lg:justify-start"
-                    >
-                      {isTabularFormat(resource.format) ? (
-                        <Sheet className="size-3.5 shrink-0 text-foreground/75" strokeWidth={1.75} aria-hidden="true" />
-                      ) : (
-                        <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      )}
-                      <span className="max-w-44 truncate" title={resource.original_filename ?? resource.name}>
-                        {displayFilename(resource.original_filename ?? resource.name)}
-                      </span>
-                      <span className="ml-auto rounded bg-muted px-1 py-px text-[10px] text-muted-foreground">
-                        {RESOURCE_ROLE_META[resource.role].shortLabel}
-                      </span>
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-                <div className="mt-4 hidden flex-col gap-2 border-t pt-4 lg:flex">
-                  <p className="font-medium text-sm">Summary</p>
-                  <p className="text-muted-foreground text-xs">{orderedResources.length} files</p>
-                  <p className="text-muted-foreground text-xs">
-                    {orderedResources.reduce((sum, resource) => sum + resource.column_names.length, 0)} columns total
-                  </p>
-                </div>
-              </div>
+        </CollapsibleContent>
+      </Collapsible>
+
+      {/* The files: pick one, then look at its rows */}
+      {orderedResources.length === 0 ? (
+        <Empty className="border border-dashed py-8">
+          <EmptyHeader>
+            <EmptyTitle>No files listed</EmptyTitle>
+            <EmptyDescription>This dataset version does not contain any files yet.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <Tabs
+          value={activeResource?.name ?? orderedResources[0].name}
+          onValueChange={setSelectedResourceName}
+          className="min-w-0 gap-3 border-t pt-5"
+        >
+          <div className="min-w-0 overflow-x-auto overflow-y-hidden">
+            <TabsList className="w-max justify-start" aria-label="Files in this dataset">
               {orderedResources.map((resource) => (
-                <TabsContent
+                <TabsTrigger
                   key={resource.name}
                   value={resource.name}
-                  className="mt-0 flex min-w-0 flex-col gap-3 lg:order-1"
+                  className="flex-none gap-1.5 whitespace-nowrap px-2.5"
                 >
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border bg-muted/25 px-3 py-2 text-xs">
-                    <ResourceRoleBadge role={resource.role} />
-                    <Badge variant="outline" className="font-mono text-[11px] uppercase">
-                      {resource.format}
-                    </Badge>
-                    <span className="text-muted-foreground tabular-nums">{formatSize(resource.bytes)}</span>
-                    {resource.row_count !== null && (
-                      <span className="text-muted-foreground tabular-nums">
-                        {resource.row_count.toLocaleString("en-US")} rows
-                      </span>
-                    )}
-                    {resource.column_names.length > 0 && (
-                      <span className="text-muted-foreground tabular-nums">{resource.column_names.length} columns</span>
-                    )}
-                    {resource.role === "lookup" && resource.key && (
-                      <span className="inline-flex items-center gap-1 font-mono text-foreground">
-                        <KeyRound className="size-3 text-violet-600 dark:text-violet-400" aria-hidden="true" />
-                        {resource.key}
-                      </span>
-                    )}
-                    {resource.sha256 && (
-                      <div className="sm:ml-auto">
-                        <VersionHash hash={resource.sha256} />
-                      </div>
-                    )}
-                  </div>
-                  <PackageResourcePreviewGrid
-                    projectId={projectId}
-                    datasetId={dataset.id}
-                    versionId={detail.id}
-                    resource={resource}
-                    revealed={revealed}
-                    onMaskingAvailable={setMaskingAvailable}
-                    combinedSummary={analysisSummary}
-                  />
-                </TabsContent>
+                  {isTabularFormat(resource.format) ? (
+                    <Sheet className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span className="max-w-56 truncate" title={resource.original_filename ?? resource.name}>
+                    {displayFilename(resource.original_filename ?? resource.name)}
+                  </span>
+                  <span className="font-normal text-[11px] text-muted-foreground">
+                    {RESOURCE_ROLE_META[resource.role].shortLabel}
+                  </span>
+                </TabsTrigger>
               ))}
-            </Tabs>
-          )}
-        </CardContent>
-      </Card>
+            </TabsList>
+          </div>
+          {orderedResources.map((resource) => (
+            <TabsContent key={resource.name} value={resource.name} className="mt-0 flex min-w-0 flex-col gap-2">
+              <PackageResourcePreviewGrid
+                projectId={projectId}
+                datasetId={dataset.id}
+                versionId={detail.id}
+                resource={resource}
+                revealed={revealed}
+                maskingAvailable={maskingAvailable}
+                onRevealedChange={setRevealed}
+                onMaskingAvailable={setMaskingAvailable}
+                combinedSummary={analysisSummary}
+              />
+            </TabsContent>
+          ))}
+        </Tabs>
+      )}
 
       {/* Collapsed Technical details: Integrity hashes + Frictionless Data Package metadata */}
       <Collapsible open={technicalOpen} onOpenChange={setTechnicalOpen}>
