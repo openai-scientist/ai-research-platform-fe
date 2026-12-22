@@ -8,12 +8,34 @@ export const QUESTION_START_PROMPT =
   "Use the accepted Data Card if linked, otherwise follow the literature-only search policy. " +
   "Propose questions if needed and pause for required decisions.";
 
+/** The families a question may have before a person confirms what the data is about (core
+ * `WITHOUT_DOMAIN`): any other is refused until the Context step settles the domain. */
+export const FAMILIES_WITHOUT_DOMAIN: ReadonlySet<string> = new Set(["describe", "explore", "structure"]);
+
+/** The start prompt, carrying the researcher's starting question when it could not be saved yet:
+ * the agent proposes it once the stage accepts it. */
+export function questionStartPrompt(
+  held?: { text: string; family: string; targets: Record<string, string[]>; reason: string } | null,
+): string {
+  if (!held) return QUESTION_START_PROMPT;
+  const roles = Object.entries(held.targets)
+    .filter(([, columns]) => columns.length > 0)
+    .map(([role, columns]) => `${role}: ${columns.join(", ")}`)
+    .join("; ");
+  return (
+    `${QUESTION_START_PROMPT} The researcher's starting question could not be saved yet (${held.reason}): ` +
+    `"${held.text}" (${held.family}${roles ? `; ${roles}` : ""}). Propose it as their question as soon as ` +
+    "the stage accepts it, keeping its words and columns, and say so when you do."
+  );
+}
+
 export async function startQuestionAgent(
   projectId: string,
   workspaceId: string,
   runId: string,
   setup: QuestionRunSetup,
   checkpoint: () => void,
+  prompt: string = QUESTION_START_PROMPT,
 ) {
   const sessions = await dswAgentChat.listSessions(projectId, workspaceId, undefined, runId);
   if (!sessions) throw new Error("Session history is unavailable. Agent start was not retried.");
@@ -42,7 +64,7 @@ export async function startQuestionAgent(
     }
   }
   if (recordedStart) {
-    setup.saved.agent = JSON.stringify(QUESTION_START_PROMPT);
+    setup.saved.agent = JSON.stringify(prompt);
     delete setup.pending?.agent;
     checkpoint();
     return;
@@ -62,8 +84,8 @@ export async function startQuestionAgent(
   await saveQuestionRunStep(
     setup,
     "agent",
-    QUESTION_START_PROMPT,
-    () => dswAgentChat.sendTurn(projectId, workspaceId, session.id, QUESTION_START_PROMPT, runId),
+    prompt,
+    () => dswAgentChat.sendTurn(projectId, workspaceId, session.id, prompt, runId),
     async () => false,
     checkpoint,
   );

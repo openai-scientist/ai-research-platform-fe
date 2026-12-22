@@ -435,7 +435,7 @@ export function WriteHypothesisDialog({
 }) {
   const queryClient = useQueryClient();
   const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
-  const primaryQuestion = questions.find((q) => q.chosen) ?? questions[0];
+  const primaryQuestion = questions.find((q) => Boolean(q.chosen || q.chosen_by)) ?? questions[0];
 
   const [questionId, setQuestionId] = useState(primaryQuestion?.id ?? "");
   const [form, setForm] = useState<string>("performance");
@@ -464,7 +464,8 @@ export function WriteHypothesisDialog({
   // Start from the hypothesis being revised, each time the dialog opens on it.
   useEffect(() => {
     if (!open || !revising) return;
-    setQuestionId(revising.question_id ?? "");
+    // The progress payload names the question `question`; older payloads, `question_id`.
+    setQuestionId(revising.question_id ?? revising.question ?? "");
     setForm(revising.form || "performance");
     setStatement(revising.statement ?? "");
     setRefutedIf(revising.refuted_if ?? "");
@@ -475,11 +476,11 @@ export function WriteHypothesisDialog({
     setRivalPrediction(revising.rival_prediction ?? "");
   }, [open, revising]);
 
+  // A new hypothesis starts on the run's chosen question each time the form opens, not on the
+  // question a revision opened before.
   useEffect(() => {
-    if (open && !questionId && primaryQuestion?.id) {
-      setQuestionId(primaryQuestion.id);
-    }
-  }, [open, questionId, primaryQuestion?.id]);
+    if (open && !revising && primaryQuestion?.id) setQuestionId(primaryQuestion.id);
+  }, [open, revising, primaryQuestion?.id]);
 
   const handleSubmit = async () => {
     const targetQ = questionId || primaryQuestion?.id;
@@ -554,7 +555,16 @@ export function WriteHypothesisDialog({
           <FieldGroup className="gap-5">
             <Field>
               <FieldLabel>Anchored research question</FieldLabel>
-              <Select value={questionId || primaryQuestion?.id || ""} onValueChange={setQuestionId}>
+              {revising && (
+                <FieldDescription>
+                  A revision stays on the same question. To put it on another question, withdraw it and write a new one.
+                </FieldDescription>
+              )}
+              <Select
+                value={questionId || primaryQuestion?.id || ""}
+                onValueChange={setQuestionId}
+                disabled={Boolean(revising)}
+              >
                 <SelectTrigger className="w-full text-xs">
                   <SelectValue placeholder="Select research question" />
                 </SelectTrigger>

@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
+import Link from "next/link";
+
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import {
   ArrowRight,
-  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -62,6 +63,7 @@ import {
 } from "@/lib/api/services/hsw";
 import { type RunPreview, type RunSplit, type RunStart, type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { workspaceConfigurationApi } from "@/lib/api/services/workspace-configuration";
+import { versionColumnCount } from "@/lib/dataset-version-size";
 import { ApiError } from "@/types/api";
 
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./data-studio/add-data-dialog";
@@ -84,8 +86,13 @@ import {
   recoveredRunSource,
   saveQuestionRunStep,
 } from "./question-studio/question-run-setup";
-import { startQuestionAgent } from "./question-studio/start-question-agent";
+import {
+  FAMILIES_WITHOUT_DOMAIN,
+  questionStartPrompt,
+  startQuestionAgent,
+} from "./question-studio/start-question-agent";
 import { RowSplitPreview } from "./row-split-preview";
+import { stageUrl, withStageQuery } from "./workspace-links";
 
 const numFmt = new Intl.NumberFormat("en-US");
 const splitMethods = SEAL_METHOD_OPTIONS.filter((option) => option.value !== "none");
@@ -126,80 +133,6 @@ const QUESTION_MODE_HINTS: Record<NonNullable<RunStart["mode"]>, string> = {
   together: "Runs routine work automatically; pauses at key research checkpoints.",
   auto: "Runs straight through and pauses only for required policy gates.",
 };
-
-const LITERATURE_OPTIONS = [
-  {
-    value: "propose_first",
-    label: "Review queries",
-    description: "Review the agent's search terms before it searches public sources.",
-    recommended: true,
-  },
-  {
-    value: "search_allowed",
-    label: "Auto search",
-    description: "Let the agent search public sources without asking first.",
-  },
-  {
-    value: "selected_only",
-    label: "Project only",
-    description: "Use only selected project documents. Skip public searches.",
-  },
-] as const;
-
-function QuestionChoiceCards<T extends string>({
-  label,
-  id,
-  options,
-  value,
-  onChange,
-  disabled,
-}: {
-  label: string;
-  id: string;
-  options: readonly { value: T; label: string; description: string; recommended?: boolean }[];
-  value: T;
-  onChange: (value: T) => void;
-  disabled: boolean;
-}) {
-  return (
-    <Field>
-      <FieldLabel id={id}>{label}</FieldLabel>
-      <RadioGroup
-        aria-labelledby={id}
-        value={value}
-        disabled={disabled}
-        onValueChange={(next) => {
-          const option = options.find((item) => item.value === next);
-          if (option) onChange(option.value);
-        }}
-        className="mt-1 grid grid-cols-1 gap-x-2 gap-y-3 sm:grid-cols-3"
-      >
-        {options.map((option) => (
-          <label
-            key={option.value}
-            htmlFor={`${id}-${option.value}`}
-            className={cn(
-              "relative flex cursor-pointer flex-col gap-1.5 rounded-xl border p-3.5 transition-colors hover:bg-muted/40",
-              value === option.value &&
-                "border-teal-600/50 bg-teal-500/[0.05] ring-1 ring-teal-600/20 dark:border-teal-400/50",
-            )}
-          >
-            {option.recommended && (
-              <span className="absolute -top-2 right-3 rounded-full border border-teal-600/30 bg-background px-2 py-px text-[10px] font-medium text-teal-800 dark:border-teal-400/35 dark:text-teal-300">
-                Recommended
-              </span>
-            )}
-            <span className="flex items-center justify-between gap-1 text-sm font-semibold">
-              {option.label}
-              <RadioGroupItem id={`${id}-${option.value}`} value={option.value} />
-            </span>
-            <span className="text-xs leading-snug text-muted-foreground">{option.description}</span>
-          </label>
-        ))}
-      </RadioGroup>
-    </Field>
-  );
-}
 
 const MODE_OPTIONS: readonly {
   value: NonNullable<RunStart["mode"]>;
@@ -564,13 +497,7 @@ export function StartRunDialog({
   const [decisionUse, setDecisionUse] = useState(draft?.decisionUse ?? "");
   const [answerA, setAnswerA] = useState(draft?.answerA ?? "");
   const [answerB, setAnswerB] = useState(draft?.answerB ?? "");
-  const [questionSource, setQuestionSource] = useState<"dsw_link" | "literature_only">(
-    draft?.questionSource ?? "dsw_link",
-  );
   const [selectedLinkId, setSelectedLinkId] = useState(draft?.selectedLinkId ?? "");
-  const [publicSources, setPublicSources] = useState<"propose_first" | "search_allowed" | "selected_only">(
-    draft?.publicSources ?? "propose_first",
-  );
   const [questionMode, setQuestionMode] = useState<NonNullable<RunStart["mode"]> | null>(
     draft?.mode && isAgentMode(draft.mode) ? draft.mode : null,
   );
@@ -611,25 +538,12 @@ export function StartRunDialog({
       decisionUse,
       answerA,
       answerB,
-      questionSource,
+      questionSource: "dsw_link",
       selectedLinkId,
-      publicSources,
+      publicSources: "propose_first",
       mode: questionMode,
     }),
-    [
-      step,
-      title,
-      purpose,
-      initialQuestion,
-      researchScope,
-      decisionUse,
-      answerA,
-      answerB,
-      questionSource,
-      selectedLinkId,
-      publicSources,
-      questionMode,
-    ],
+    [step, title, purpose, initialQuestion, researchScope, decisionUse, answerA, answerB, selectedLinkId, questionMode],
   );
   const checkpoint = () => {
     if (isQuestion && !draftFinished.current)
@@ -724,15 +638,25 @@ export function StartRunDialog({
   }, [linksQuery.data?.data, sourceRunsByKey, workspace.id]);
 
   const acceptedDataLinks = useMemo(() => acceptedDataLinkItems.map((item) => item.link), [acceptedDataLinkItems]);
+  // Data Cards handed off but not approved yet: a run cannot pin them until someone approves them.
+  const waitingDataLinks = useMemo(
+    () =>
+      (linksQuery.data?.data ?? []).filter(
+        (link) =>
+          link.source?.kind === "data" &&
+          (link.status === "submitted" || link.status === "approved") &&
+          (!link.target?.workspace_id || link.target.workspace_id === workspace.id),
+      ),
+    [linksQuery.data?.data, workspace.id],
+  );
 
+  // The first accepted Data Card is picked for the researcher.
   useEffect(() => {
     if (!isQuestion || linksQuery.isPending) return;
-    if (acceptedDataLinks.length === 0 && questionSource === "dsw_link" && !selectedLinkId) {
-      setQuestionSource("literature_only");
-    } else if (acceptedDataLinks.length >= 1 && questionSource === "dsw_link" && !selectedLinkId) {
+    if (acceptedDataLinks.length >= 1 && !selectedLinkId) {
       setSelectedLinkId(acceptedDataLinks[0].id);
     }
-  }, [acceptedDataLinks, isQuestion, linksQuery.isPending, questionSource, selectedLinkId]);
+  }, [acceptedDataLinks, isQuestion, linksQuery.isPending, selectedLinkId]);
 
   const schema = useWorkspaceSchemaQuery(
     projectId,
@@ -795,9 +719,7 @@ export function StartRunDialog({
     setAim("predict_or_test");
     setSplit(defaultSplit);
     setOutcome("");
-    setQuestionSource("dsw_link");
     setSelectedLinkId("");
-    setPublicSources("propose_first");
     setQuestionMode(inheritedMode);
     questionModeTouched.current = false;
     setMode("together");
@@ -878,24 +800,49 @@ export function StartRunDialog({
         signal,
         selectedLink?.source?.run_id ?? null,
       ),
-    enabled: open && isQuestion && questionSource === "dsw_link" && Boolean(selectedLink?.source?.workspace_id),
+    enabled: open && isQuestion && Boolean(selectedLink?.source?.workspace_id),
     retry: false,
   });
   // The Data Card names only the columns it says something about; the table it hands has them all.
   // The schema is read by the platform id of the dataset the source run opened.
-  const sourceDatasetVersionId =
+  // The table handed on is the one the run published (with the columns its treatment added); the
+  // one it opened is read only when the published one cannot be.
+  const publishedDatasetVersionId =
+    (
+      (selectedLinkItem?.sourceRun?.outputs as { published_datasets?: Array<{ version_id?: string }> } | null)
+        ?.published_datasets ?? []
+    ).find((d) => d.version_id)?.version_id ?? null;
+  const openedDatasetVersionId =
     (
       selectedLinkItem?.sourceRun?.datasets?.find((d) => d.role === "primary") ??
       selectedLinkItem?.sourceRun?.datasets?.[0]
     )?.version_id ?? null;
-  const sourceSchema = useWorkspaceSchemaQuery(
+  const readsSourceSchema = open && isQuestion;
+  const publishedSchema = useWorkspaceSchemaQuery(
     projectId,
     selectedLink?.source?.workspace_id ?? "",
-    sourceDatasetVersionId,
-    open && isQuestion && questionSource === "dsw_link" && Boolean(sourceDatasetVersionId),
+    publishedDatasetVersionId,
+    readsSourceSchema && Boolean(publishedDatasetVersionId),
   );
+  const openedSchema = useWorkspaceSchemaQuery(
+    projectId,
+    selectedLink?.source?.workspace_id ?? "",
+    openedDatasetVersionId,
+    readsSourceSchema &&
+      Boolean(openedDatasetVersionId) &&
+      (!publishedDatasetVersionId ||
+        publishedSchema.isError ||
+        (publishedSchema.isSuccess && !publishedSchema.data?.columns?.length)),
+  );
+  const sourceSchema = publishedSchema.data?.columns?.length ? publishedSchema : openedSchema;
 
-  const { questionColumns, handoffOutcome, handoffForbiddenColumns, handoffSuggestedQuestions } = useMemo(() => {
+  const {
+    questionColumns,
+    handoffOutcome,
+    handoffForbiddenColumns,
+    handoffForbiddenReasons,
+    handoffSuggestedQuestions,
+  } = useMemo(() => {
     const summaryCols = Object.keys(setupSummary.data?.data.context.data.roles ?? {});
     const doc = sourceHandoffQuery.data?.data;
     const colSet = new Set<string>(summaryCols);
@@ -917,10 +864,14 @@ export function StartRunDialog({
     }
 
     const forbidden = new Set<string>();
+    const forbiddenReasons: Record<string, string> = {};
     for (const constraint of doc?.constraints ?? []) {
       if (constraint.kind === "forbidden_column") {
+        const why = constraint.rule?.replace(/^never use as a predictor:s*/i, "").trim();
         for (const col of constraint.columns ?? []) {
-          if (col?.trim()) forbidden.add(col.trim());
+          if (!col?.trim()) continue;
+          forbidden.add(col.trim());
+          if (why) forbiddenReasons[col.trim()] = why;
         }
       }
     }
@@ -939,6 +890,7 @@ export function StartRunDialog({
       questionColumns: Array.from(colSet),
       handoffOutcome: doc?.outcome?.trim() || null,
       handoffForbiddenColumns: Array.from(forbidden),
+      handoffForbiddenReasons: forbiddenReasons,
       handoffSuggestedQuestions: suggestions,
     };
   }, [setupSummary.data, sourceHandoffQuery.data, sourceSchema.data]);
@@ -953,8 +905,8 @@ export function StartRunDialog({
         toast.warning("Choose a dataset and version to continue.");
         return false;
       }
-      if (isQuestion && questionSource === "dsw_link" && !selectedLink) {
-        toast.warning("Choose an accepted Data handoff link, or switch to Literature only.");
+      if (isQuestion && !selectedLink) {
+        toast.warning("Choose an accepted Data handoff to ground the questions in.");
         return false;
       }
       return true;
@@ -1010,19 +962,6 @@ export function StartRunDialog({
 
   const handleNext = () => {
     if (!validateStep(step)) return;
-    if (
-      isQuestion &&
-      step === 3 &&
-      questionSource === "literature_only" &&
-      /\b(data[ -]?card|dsw|hold[ -]?out|linked dataset)\b/i.test(
-        [purpose, researchScope, decisionUse, initialQuestion.text].join(" "),
-      )
-    ) {
-      toast.warning("Your brief mentions dataset checks, but this run uses literature only.", {
-        description: "Choose an accepted Data handoff to use a Data Card or holdout.",
-        duration: 6500,
-      });
-    }
     move(step + 1);
   };
 
@@ -1030,24 +969,11 @@ export function StartRunDialog({
     if (hasWizard && !steps.every((_, index) => validateStep(index))) return null;
     if (isQuestion) {
       const modeField = questionMode ? { mode: questionMode } : {};
-      if (questionSource === "dsw_link") {
-        return {
-          title: title.trim(),
-          purpose: purpose.trim() || undefined,
-          ...modeField,
-          question_link_id: selectedLinkId,
-        };
-      }
       return {
         title: title.trim(),
         purpose: purpose.trim() || undefined,
         ...modeField,
-        question_intake: {
-          mode: "literature_only",
-          objective: purpose.trim() || null,
-          documents: [],
-          public_sources: publicSources,
-        },
+        question_link_id: selectedLinkId,
       };
     }
     if (!isData) {
@@ -1112,6 +1038,9 @@ export function StartRunDialog({
         const result = await stageRuns.preview(projectId, workspace.id, request);
         setPreview(result.data);
       } else {
+        // A starting question the stage cannot take yet; the agent is given it to propose later.
+        let heldQuestion: { text: string; family: string; targets: Record<string, string[]>; reason: string } | null =
+          null;
         const run = isQuestion
           ? await ensureQuestionRun(projectId, workspace.id, questionSetup.current, request, checkpoint, userId)
           : (await stageRuns.start(projectId, workspace.id, request)).data;
@@ -1182,20 +1111,42 @@ export function StartRunDialog({
                 why_it_matters: initialQuestion.why.trim(),
                 done_when: initialQuestion.done.trim(),
               };
-              await saveQuestionRunStep(
-                questionSetup.current,
-                "question",
-                question,
-                () => hswApi.proposeQuestion(projectId, workspace.id, question, run.id),
-                async () =>
-                  (await hswApi.getProgress(projectId, workspace.id, undefined, run.id)).data.questions.some((saved) =>
-                    matchesSavedFields(question, saved),
-                  ),
-                checkpoint,
-              );
+              // Until a person confirms what the data is about (the Context step), the stage takes
+              // only describe, explore and structure questions. Any other, or one the stage refuses,
+              // goes to the agent with the start prompt instead of stopping the start half way.
+              if (!FAMILIES_WITHOUT_DOMAIN.has(question.family)) {
+                heldQuestion = {
+                  ...question,
+                  reason: "the data's domain is confirmed in the Context step first",
+                };
+              } else {
+                try {
+                  await saveQuestionRunStep(
+                    questionSetup.current,
+                    "question",
+                    question,
+                    () => hswApi.proposeQuestion(projectId, workspace.id, question, run.id),
+                    async () =>
+                      (await hswApi.getProgress(projectId, workspace.id, undefined, run.id)).data.questions.some(
+                        (saved) => matchesSavedFields(question, saved),
+                      ),
+                    checkpoint,
+                  );
+                } catch (error) {
+                  if (!(error instanceof ApiError && error.code === "QUESTION_REFUSED")) throw error;
+                  heldQuestion = { ...question, reason: error.message };
+                }
+              }
             }
             savingStep = "agent start";
-            await startQuestionAgent(projectId, workspace.id, run.id, questionSetup.current, checkpoint);
+            await startQuestionAgent(
+              projectId,
+              workspace.id,
+              run.id,
+              questionSetup.current,
+              checkpoint,
+              questionStartPrompt(heldQuestion),
+            );
           } catch (error) {
             toast.error(error instanceof Error ? error.message : "Could not finish starting the hypothesis run.", {
               description: `Run ${formatRunNumber(run.number)} was created. Could not finish ${savingStep}. Reopen New hypothesis run to continue the saved setup. The agent has not been confirmed started.`,
@@ -1209,7 +1160,11 @@ export function StartRunDialog({
         await client.invalidateQueries({ queryKey: ["stage-history", projectId] });
         resetForm();
         onOpenChange(false);
-        if (isQuestion)
+        if (isQuestion && heldQuestion)
+          toast.info("Run started. Your question goes to the agent", {
+            description: `It could not be saved yet (${heldQuestion.reason}); the agent proposes it as yours once the stage accepts it.`,
+          });
+        else if (isQuestion)
           toast.success("Run setup completed.", { description: "Open Activity to review the agent's current status." });
         else toast.success("Run started.");
         onStarted(run);
@@ -1289,7 +1244,7 @@ export function StartRunDialog({
               {isData
                 ? "Pick a dataset, define the research target, and configure how the agent works with you."
                 : isQuestion
-                  ? "Choose your sources, frame the research, and decide how you want to work with the agent."
+                  ? "Pin a Data Card, frame the research, and decide how you want to work with the agent."
                   : "Set a clear title and purpose for this run."}
             </DialogDescription>
             {createdQuestionRun && (
@@ -1464,7 +1419,7 @@ export function StartRunDialog({
                                     ? [
                                         `v${v.version_number}`,
                                         typeof v.row_count === "number" ? `${numFmt.format(v.row_count)} rows` : null,
-                                        v.column_names?.length ? `${v.column_names.length} cols` : null,
+                                        versionColumnCount(v) ? `${versionColumnCount(v)} cols` : null,
                                       ]
                                         .filter(Boolean)
                                         .join(" · ")
@@ -1526,8 +1481,8 @@ export function StartRunDialog({
                                     typeof selectedVersion.row_count === "number"
                                       ? `${numFmt.format(selectedVersion.row_count)} rows`
                                       : null,
-                                    selectedVersion.column_names.length > 0
-                                      ? `${selectedVersion.column_names.length} columns`
+                                    versionColumnCount(selectedVersion) > 0
+                                      ? `${versionColumnCount(selectedVersion)} columns`
                                       : null,
                                     selectedVersion.layout === "package" ? "collection" : selectedVersion.kind,
                                   ]
@@ -2001,191 +1956,133 @@ export function StartRunDialog({
                       </Field>
 
                       <Field>
-                        <FieldLabel>Research source</FieldLabel>
-                        <RadioGroup
-                          value={questionSource}
-                          onValueChange={(value) => setQuestionSource(value as "dsw_link" | "literature_only")}
-                          disabled={busy}
-                          className="grid gap-2 sm:grid-cols-2"
-                        >
-                          <label
-                            htmlFor="q-source-dsw"
-                            className={cn(
-                              "grid cursor-pointer grid-cols-[auto_1fr] gap-x-2.5 gap-y-0.5 rounded-xl border px-3.5 py-3 transition-[background-color,box-shadow,border-color] hover:bg-muted/50",
-                              questionSource === "dsw_link" &&
-                                "border-teal-600/50 bg-teal-500/[0.05] ring-1 ring-teal-600/25 dark:border-teal-400/50",
-                            )}
-                          >
-                            <RadioGroupItem id="q-source-dsw" value="dsw_link" className="row-span-2 mt-0.5" />
-                            <span className="flex items-center gap-1.5 font-semibold text-sm">
-                              <Database
-                                className={cn(
-                                  "size-3.5 shrink-0",
-                                  questionSource === "dsw_link"
-                                    ? "text-teal-700 dark:text-teal-300"
-                                    : "text-muted-foreground",
-                                )}
-                                aria-hidden
-                              />
-                              Accepted Data handoff
-                            </span>
-                            <span className="text-muted-foreground text-xs leading-snug">
-                              Ground questions in an accepted, verified Data Card.
-                            </span>
-                          </label>
-
-                          <label
-                            htmlFor="q-source-lit"
-                            className={cn(
-                              "grid cursor-pointer grid-cols-[auto_1fr] gap-x-2.5 gap-y-0.5 rounded-xl border px-3.5 py-3 transition-[background-color,box-shadow,border-color] hover:bg-muted/50",
-                              questionSource === "literature_only" &&
-                                "border-sky-500/50 bg-sky-500/[0.05] ring-1 ring-sky-500/25 dark:border-sky-400/50",
-                            )}
-                          >
-                            <RadioGroupItem id="q-source-lit" value="literature_only" className="row-span-2 mt-0.5" />
-                            <span className="flex items-center gap-1.5 font-semibold text-sm">
-                              <BookOpen
-                                className={cn(
-                                  "size-3.5 shrink-0",
-                                  questionSource === "literature_only"
-                                    ? "text-sky-700 dark:text-sky-300"
-                                    : "text-muted-foreground",
-                                )}
-                                aria-hidden
-                              />
-                              Literature only
-                            </span>
-                            <span className="text-muted-foreground text-xs leading-snug">
-                              Formulate hypotheses from papers. A pinned Data Card is required later for Experiment
-                              Design handoff.
-                            </span>
-                          </label>
-                        </RadioGroup>
-                      </Field>
-
-                      {questionSource === "dsw_link" ? (
-                        <Field>
-                          <FieldLabel>Accepted Data handoff</FieldLabel>
-                          {linksQuery.isPending ? (
-                            <Skeleton className="h-9 w-full rounded-md" />
-                          ) : acceptedDataLinks.length === 0 ? (
-                            <p className="rounded-lg border border-dashed bg-muted/20 px-3 py-2.5 text-muted-foreground text-xs">
-                              No accepted Data handoffs for this workspace yet. Accept a Data handoff first, or switch
-                              to Literature only.
-                            </p>
+                        <FieldLabel>Accepted Data handoff</FieldLabel>
+                        {linksQuery.isPending ? (
+                          <Skeleton className="h-9 w-full rounded-md" />
+                        ) : acceptedDataLinks.length === 0 ? (
+                          waitingDataLinks.length > 0 ? (
+                            <div className="flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between">
+                              <span className="text-amber-900 dark:text-amber-200">
+                                {waitingDataLinks.length === 1
+                                  ? "A Data Card is waiting for approval."
+                                  : `${waitingDataLinks.length} Data Cards are waiting for approval.`}{" "}
+                                Approve it in the Data stage's Handoffs, then come back to pin it here.
+                              </span>
+                              <Button asChild size="sm" variant="outline" className="shrink-0">
+                                <Link href={withStageQuery(stageUrl(projectId, "data"), { tab: "handoffs" })}>
+                                  Review handoffs
+                                </Link>
+                              </Button>
+                            </div>
                           ) : (
-                            <div className="flex flex-col gap-2">
-                              <Select value={selectedLinkId} onValueChange={setSelectedLinkId} disabled={busy}>
-                                <SelectTrigger className="w-full bg-background">
-                                  <SelectValue placeholder="Choose an accepted Data handoff">
-                                    {selectedLinkItem ? (
-                                      <span className="flex min-w-0 items-center gap-1.5 truncate">
-                                        {selectedLinkItem.meta.runBadge && (
-                                          <span className="font-mono text-muted-foreground text-xs">
-                                            {selectedLinkItem.meta.runBadge}
-                                          </span>
-                                        )}
-                                        <span className="truncate font-medium text-foreground">
-                                          {selectedLinkItem.meta.title}
+                            <p className="rounded-lg border border-dashed bg-muted/20 px-3 py-2.5 text-muted-foreground text-xs">
+                              No Data Card has been handed off to this workspace yet. A Hypothesis run starts from one:
+                              publish a Data Card from a Data run and approve it in the Data stage's Handoffs.
+                            </p>
+                          )
+                        ) : (
+                          <div className="flex flex-col gap-2">
+                            <Select value={selectedLinkId} onValueChange={setSelectedLinkId} disabled={busy}>
+                              <SelectTrigger className="w-full bg-background">
+                                <SelectValue placeholder="Choose an accepted Data handoff">
+                                  {selectedLinkItem ? (
+                                    <span className="flex min-w-0 items-center gap-1.5 truncate">
+                                      {selectedLinkItem.meta.runBadge && (
+                                        <span className="font-mono text-muted-foreground text-xs">
+                                          {selectedLinkItem.meta.runBadge}
                                         </span>
-                                        <span className="shrink-0 font-mono text-[11px] text-teal-700 dark:text-teal-300">
-                                          {selectedLinkItem.meta.versionLabel}
-                                        </span>
+                                      )}
+                                      <span className="truncate font-medium text-foreground">
+                                        {selectedLinkItem.meta.title}
                                       </span>
-                                    ) : null}
-                                  </SelectValue>
-                                </SelectTrigger>
-                                <SelectContent position="popper" className="max-h-64">
-                                  <SelectGroup>
-                                    {acceptedDataLinkItems.map(({ link, meta }, index) => {
-                                      const subtitle = [
-                                        meta.datasetSummary,
-                                        meta.timestampLabel ? `Finished ${meta.timestampLabel}` : null,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(" · ");
-                                      return (
-                                        <SelectItem key={link.id} value={link.id} className="items-start py-2">
-                                          <span className="flex min-w-0 flex-col items-start gap-0.5">
-                                            <span className="flex flex-wrap items-center gap-1.5 text-sm">
-                                              {meta.runBadge && (
-                                                <span className="font-mono text-muted-foreground text-xs">
-                                                  {meta.runBadge}
-                                                </span>
-                                              )}
-                                              <span className="font-medium text-foreground">{meta.title}</span>
-                                              <span className="rounded-md border border-teal-600/25 bg-teal-500/10 px-1.5 py-px font-mono text-[10.5px] text-teal-800 dark:border-teal-400/30 dark:text-teal-300">
-                                                {meta.versionLabel}
+                                      <span className="shrink-0 font-mono text-[11px] text-teal-700 dark:text-teal-300">
+                                        {selectedLinkItem.meta.versionLabel}
+                                      </span>
+                                    </span>
+                                  ) : null}
+                                </SelectValue>
+                              </SelectTrigger>
+                              <SelectContent position="popper" className="max-h-64">
+                                <SelectGroup>
+                                  {acceptedDataLinkItems.map(({ link, meta }, index) => {
+                                    const subtitle = [
+                                      meta.datasetSummary,
+                                      meta.timestampLabel ? `Finished ${meta.timestampLabel}` : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ");
+                                    return (
+                                      <SelectItem key={link.id} value={link.id} className="items-start py-2">
+                                        <span className="flex min-w-0 flex-col items-start gap-0.5">
+                                          <span className="flex flex-wrap items-center gap-1.5 text-sm">
+                                            {meta.runBadge && (
+                                              <span className="font-mono text-muted-foreground text-xs">
+                                                {meta.runBadge}
                                               </span>
-                                              {index === 0 && acceptedDataLinkItems.length > 1 && (
-                                                <span className="rounded-md bg-muted px-1.5 py-px font-medium text-[10px] text-muted-foreground">
-                                                  Latest
-                                                </span>
-                                              )}
+                                            )}
+                                            <span className="font-medium text-foreground">{meta.title}</span>
+                                            <span className="rounded-md border border-teal-600/25 bg-teal-500/10 px-1.5 py-px font-mono text-[10.5px] text-teal-800 dark:border-teal-400/30 dark:text-teal-300">
+                                              {meta.versionLabel}
                                             </span>
-                                            {subtitle && (
-                                              <span className="text-[11px] text-muted-foreground">{subtitle}</span>
+                                            {index === 0 && acceptedDataLinkItems.length > 1 && (
+                                              <span className="rounded-md bg-muted px-1.5 py-px font-medium text-[10px] text-muted-foreground">
+                                                Latest
+                                              </span>
                                             )}
                                           </span>
-                                        </SelectItem>
-                                      );
-                                    })}
-                                  </SelectGroup>
-                                </SelectContent>
-                              </Select>
+                                          {subtitle && (
+                                            <span className="text-[11px] text-muted-foreground">{subtitle}</span>
+                                          )}
+                                        </span>
+                                      </SelectItem>
+                                    );
+                                  })}
+                                </SelectGroup>
+                              </SelectContent>
+                            </Select>
 
-                              {selectedLinkItem && (
-                                <div className="flex flex-col gap-1 rounded-lg border border-teal-600/20 bg-teal-500/[0.035] px-3 py-2 text-xs dark:border-teal-400/25">
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="flex min-w-0 items-center gap-1.5 text-foreground">
-                                      <Database
-                                        className="size-3.5 shrink-0 text-teal-700 dark:text-teal-300"
-                                        aria-hidden
-                                      />
-                                      <span className="font-medium">
-                                        {selectedLinkItem.meta.runBadge
-                                          ? `Data Run ${selectedLinkItem.meta.runBadge}`
-                                          : "Data Run"}
-                                      </span>
-                                      <span className="text-muted-foreground">·</span>
-                                      <span className="truncate font-medium">{selectedLinkItem.meta.title}</span>
+                            {selectedLinkItem && (
+                              <div className="flex flex-col gap-1 rounded-lg border border-teal-600/20 bg-teal-500/[0.035] px-3 py-2 text-xs dark:border-teal-400/25">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="flex min-w-0 items-center gap-1.5 text-foreground">
+                                    <Database
+                                      className="size-3.5 shrink-0 text-teal-700 dark:text-teal-300"
+                                      aria-hidden
+                                    />
+                                    <span className="font-medium">
+                                      {selectedLinkItem.meta.runBadge
+                                        ? `Data Run ${selectedLinkItem.meta.runBadge}`
+                                        : "Data Run"}
                                     </span>
-                                    <span className="shrink-0 font-mono text-[11px] text-teal-800 dark:text-teal-300">
-                                      {selectedLinkItem.meta.versionLabel}
-                                    </span>
-                                  </div>
-                                  {(selectedLinkItem.meta.datasetSummary || selectedLinkItem.meta.timestampLabel) && (
-                                    <p className="text-[11px] text-muted-foreground">
-                                      {[
-                                        selectedLinkItem.meta.datasetSummary,
-                                        selectedLinkItem.meta.timestampLabel
-                                          ? `Finished ${selectedLinkItem.meta.timestampLabel}`
-                                          : null,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(" · ")}
-                                    </p>
-                                  )}
-                                  {selectedLinkItem.meta.purpose && (
-                                    <p className="line-clamp-1 text-[11px] text-muted-foreground">
-                                      {selectedLinkItem.meta.purpose}
-                                    </p>
-                                  )}
+                                    <span className="text-muted-foreground">·</span>
+                                    <span className="truncate font-medium">{selectedLinkItem.meta.title}</span>
+                                  </span>
+                                  <span className="shrink-0 font-mono text-[11px] text-teal-800 dark:text-teal-300">
+                                    {selectedLinkItem.meta.versionLabel}
+                                  </span>
                                 </div>
-                              )}
-                            </div>
-                          )}
-                        </Field>
-                      ) : (
-                        <QuestionChoiceCards
-                          label="Public literature search"
-                          id="q-search"
-                          options={LITERATURE_OPTIONS}
-                          value={publicSources}
-                          onChange={setPublicSources}
-                          disabled={busy}
-                        />
-                      )}
+                                {(selectedLinkItem.meta.datasetSummary || selectedLinkItem.meta.timestampLabel) && (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    {[
+                                      selectedLinkItem.meta.datasetSummary,
+                                      selectedLinkItem.meta.timestampLabel
+                                        ? `Finished ${selectedLinkItem.meta.timestampLabel}`
+                                        : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                                  </p>
+                                )}
+                                {selectedLinkItem.meta.purpose && (
+                                  <p className="line-clamp-1 text-[11px] text-muted-foreground">
+                                    {selectedLinkItem.meta.purpose}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </Field>
                     </FieldGroup>
                   </fieldset>
                 )}
@@ -2196,16 +2093,9 @@ export function StartRunDialog({
                       <span className="font-medium text-foreground">{title.trim()}</span>
                       <Badge
                         variant="outline"
-                        className={cn(
-                          "h-5 px-2 text-[10.5px]",
-                          questionSource === "dsw_link"
-                            ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                            : "border-sky-500/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/35 dark:text-sky-300",
-                        )}
+                        className="h-5 border-teal-600/30 bg-teal-500/10 px-2 text-[10.5px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
                       >
-                        {questionSource === "dsw_link"
-                          ? (selectedLinkItem?.meta.compactLabel ?? "Data handoff")
-                          : "Literature only"}
+                        {selectedLinkItem?.meta.compactLabel ?? "Data handoff"}
                       </Badge>
                     </div>
                     <Field>
@@ -2313,6 +2203,7 @@ export function StartRunDialog({
                       columns={questionColumns}
                       outcomeColumn={handoffOutcome}
                       forbiddenColumns={handoffForbiddenColumns}
+                      forbiddenReasons={handoffForbiddenReasons}
                       suggestedQuestions={handoffSuggestedQuestions}
                       disabled={
                         busy ||
@@ -2342,18 +2233,7 @@ export function StartRunDialog({
                       </div>
                       <dl className="grid gap-2 text-sm">
                         {[
-                          [
-                            "Source",
-                            questionSource === "dsw_link" && selectedLinkItem
-                              ? selectedLinkItem.meta.compactLabel
-                              : "Literature only · No Data Card or holdout",
-                          ],
-                          [
-                            "Search",
-                            questionSource === "literature_only"
-                              ? LITERATURE_OPTIONS.find((option) => option.value === publicSources)?.label
-                              : null,
-                          ],
+                          ["Source", selectedLinkItem?.meta.compactLabel ?? "Data handoff"],
                           ["Problem", purpose],
                           ["Scope", researchScope],
                           ["Decision", decisionUse],
@@ -2369,13 +2249,6 @@ export function StartRunDialog({
                         )}
                       </dl>
                     </section>
-                    {questionSource === "literature_only" && (
-                      <p className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-3.5 py-2.5 text-amber-900 text-xs leading-relaxed dark:border-amber-400/30 dark:text-amber-200">
-                        Literature research can proceed without data. Handoff to Experiment Design requires a pinned
-                        Data Card. The backend determines readiness; other open checks may be carried forward as
-                        limitations. Pinning a card alone does not confirm handoff readiness.
-                      </p>
-                    )}
                     <Field>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <FieldLabel id="question-run-mode-label">Workspace agent mode</FieldLabel>

@@ -13,6 +13,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 
 import { FAMILY_CARDS } from "./question-studio/question-families";
+import { FAMILIES_WITHOUT_DOMAIN } from "./question-studio/start-question-agent";
 
 const ROLE_META: Record<
   string,
@@ -98,6 +99,14 @@ function parseRoleColumns(raw?: string): string[] {
     .filter(Boolean);
 }
 
+/** A short tag for why a column may not be a predictor, from the Data Card's rule. */
+function forbiddenLabel(reason: string | undefined): string {
+  const text = reason?.toLowerCase() ?? "";
+  if (text.includes("after the outcome")) return "post-outcome";
+  if (text.includes("names the case")) return "ID";
+  return "not allowed";
+}
+
 export function QuestionRunFields({
   value,
   onChange,
@@ -105,6 +114,7 @@ export function QuestionRunFields({
   columns = [],
   outcomeColumn = null,
   forbiddenColumns = [],
+  forbiddenReasons = {},
   suggestedQuestions = [],
 }: {
   value: InitialResearchQuestion;
@@ -113,6 +123,8 @@ export function QuestionRunFields({
   columns?: readonly string[];
   outcomeColumn?: string | null;
   forbiddenColumns?: readonly string[];
+  /** Why the Data Card forbids each column, in the Card's words. */
+  forbiddenReasons?: Readonly<Record<string, string>>;
   suggestedQuestions?: readonly string[];
 }) {
   const [columnSearch, setColumnSearch] = useState("");
@@ -261,6 +273,12 @@ export function QuestionRunFields({
                 );
               })}
             </RadioGroup>
+            {value.text.trim() && !FAMILIES_WITHOUT_DOMAIN.has(value.family) && (
+              <FieldDescription>
+                A {family.label.toLowerCase()} question is saved once you confirm what the data is about in the Context
+                step. Until then the agent keeps it and proposes it as yours.
+              </FieldDescription>
+            )}
           </Field>
 
           <div className="flex flex-col gap-3.5 rounded-xl border border-border/80 bg-muted/20 p-3.5">
@@ -380,8 +398,13 @@ export function QuestionRunFields({
                                 </span>
                               )}
                               {isForbidden && (
-                                <span className="rounded bg-amber-500/15 px-1 font-sans text-[9.5px] font-medium text-amber-800 dark:text-amber-300">
-                                  post-outcome
+                                <span
+                                  title={
+                                    forbiddenReasons[column] ? `Data Card: ${forbiddenReasons[column]}` : undefined
+                                  }
+                                  className="rounded bg-amber-500/15 px-1 font-sans text-[9.5px] font-medium text-amber-800 dark:text-amber-300"
+                                >
+                                  {forbiddenLabel(forbiddenReasons[column])}
                                 </span>
                               )}
                             </button>

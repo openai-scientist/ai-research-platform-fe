@@ -36,6 +36,7 @@ import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
 import { affectTheme } from "../data-studio/affect-theme";
 import { reviews } from "../data-studio/run-adapter";
 import { RunBar } from "../data-studio/run-bar";
+import { lastProgressAt, RunProgressLine } from "../data-studio/run-progress-line";
 import { FollowAgentBanner, LiveWorkstreamBanner, PausedRunBanner } from "../data-studio/sheet/live-agent-choreography";
 import { StudioComposer, useNowComposerMode } from "../data-studio/studio-composer";
 import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeline-reducer";
@@ -131,6 +132,9 @@ const PHASE_ORDER: Array<{
     subtitle: "Review the assembled research question, hypotheses, and constraints before handing off.",
   },
 ];
+
+const AUTO_FINISH_RETRIES = 4;
+const AUTO_FINISH_DELAY_MS = 3000;
 
 export function QuestionStudio({
   project,
@@ -309,27 +313,62 @@ export function QuestionStudio({
     !hasWaiting &&
     !agent.isReplaying &&
     (doneCount >= PHASE_ORDER.length || Boolean(handoffQuery.data?.handed));
+  // A run whose handoff is published is closed here. Right after the publish, the agent's turn may
+  // still be closing and the server answers RUN_BUSY: it is tried again a few times, and a refusal
+  // that stays is said, with a way to close the run by hand, instead of leaving it running unseen.
   const autoCompletedRunRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!hswCompletedReady) return;
     if (autoCompletedRunRef.current.has(currentRun.id)) return;
     autoCompletedRunRef.current.add(currentRun.id);
+    const runId = currentRun.id;
     let cancelled = false;
+    const finish = async () => {
+      await stageRuns.finish(project.id, workspace.id, runId, "completed", undefined, { handoff: true });
+      toast.success("Hypothesis run completed", {
+        id: `hsw-run-completed-${runId}`,
+        description: hswRunToastDescription || undefined,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["stage-history", project.id] }),
+        queryClient.invalidateQueries({ queryKey: hswRootKey(project.id, workspace.id) }),
+      ]);
+    };
+    const transient = (error: unknown) =>
+      !(error instanceof ApiError) || error.status >= 500 || error.code === "RUN_BUSY" || error.status === 429;
     void (async () => {
-      try {
-        await stageRuns.finish(project.id, workspace.id, currentRun.id, "completed", undefined, { handoff: true });
-        if (!cancelled) {
-          toast.success("Hypothesis run completed", {
-            id: `hsw-run-completed-${currentRun.id}`,
-            description: hswRunToastDescription || undefined,
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await finish();
+          return;
+        } catch (error) {
+          if (cancelled) {
+            autoCompletedRunRef.current.delete(runId);
+            return;
+          }
+          if (attempt < AUTO_FINISH_RETRIES && transient(error)) {
+            await new Promise((resolve) => setTimeout(resolve, AUTO_FINISH_DELAY_MS * (attempt + 1)));
+            if (cancelled) {
+              autoCompletedRunRef.current.delete(runId);
+              return;
+            }
+            continue;
+          }
+          toast.warning("The run is still open", {
+            id: `hsw-run-finish-failed-${runId}`,
+            description: error instanceof ApiError ? error.message : "Closing the run failed.",
+            duration: Number.POSITIVE_INFINITY,
+            action: {
+              label: "Finish run",
+              onClick: () => {
+                void finish().catch((again) =>
+                  toast.error(again instanceof ApiError ? again.message : "Could not finish the run."),
+                );
+              },
+            },
           });
-          await Promise.all([
-            queryClient.invalidateQueries({ queryKey: ["stage-history", project.id] }),
-            queryClient.invalidateQueries({ queryKey: hswRootKey(project.id, workspace.id) }),
-          ]);
+          return;
         }
-      } catch {
-        // Leave status untouched if backend requires a final review gate or still holds an active turn.
       }
     })();
     return () => {
@@ -727,6 +766,32 @@ export function QuestionStudio({
                 agentMode={agent.mode}
                 onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
                 canWrite={isRunWritable}
+                progress={
+                  currentRun ? (
+                    <RunProgressLine
+                      waitingOn={
+                        currentRun.status !== "running"
+                          ? "done"
+                          : hasWaiting
+                            ? "you"
+                            : turnRunning
+                              ? agent.timeline.activeActor === "critic"
+                                ? "review"
+                                : "agent"
+                              : "idle"
+                      }
+                      waitingFor={
+                        openAsk
+                          ? "answer the agent's question"
+                          : openApproval
+                            ? "approve or decline the proposed step"
+                            : null
+                      }
+                      lastAt={lastProgressAt(agent.timeline.items, agent.timeline.turnStartedAtMs)}
+                      round={critiqueRounds}
+                    />
+                  ) : null
+                }
               />
             ) : (
               <>
