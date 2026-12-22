@@ -1,60 +1,89 @@
-import { FileCardsSkeleton, SkeletonStatus } from "@/app/(main)/_components/content-skeletons";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { SkeletonStatus } from "@/app/(main)/_components/content-skeletons";
 import { Skeleton } from "@/components/ui/skeleton";
 
-const recent = ["first", "second", "third", "fourth"];
+const GRID_CARDS = ["c1", "c2", "c3", "c4", "c5", "c6"];
+const RAIL_ROWS = ["r1", "r2", "r3", "r4"];
 
-/** The projects page: heading and actions, search, recently opened projects, then every project. */
+/** The projects page skeleton matching the 2-column Vercel-style layout. */
 export function ProjectsSkeleton() {
   return (
-    <SkeletonStatus label="Loading projects" className="flex flex-col gap-4">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-3xl leading-none tracking-tight">Projects</h1>
-          <p className="text-muted-foreground text-sm">Browse research workspaces, activity, and experiment status.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Skeleton className="h-8 w-32" />
-          <Skeleton className="h-8 w-28" />
-        </div>
+    <SkeletonStatus label="Loading projects" className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Skeleton className="h-9 min-w-52 flex-1 rounded-md" />
+        <Skeleton className="size-9 rounded-md" />
+        <Skeleton className="h-9 w-18 rounded-md" />
+        <Skeleton className="h-9 w-30 rounded-md" />
+        <Skeleton className="h-9 w-28 rounded-md" />
       </div>
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
-        <Skeleton className="h-8 w-full md:max-w-lg" />
-        <div className="flex flex-1 flex-wrap gap-2 xl:justify-end">
-          <Skeleton className="h-8 w-32" />
-          <Skeleton className="h-8 w-24" />
-        </div>
-      </div>
-      <div className="flex flex-col gap-2">
-        <Skeleton className="my-1 h-5 w-36" />
-        <RecentProjectsSkeleton />
-      </div>
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-4">
-          <Skeleton className="my-1 h-5 w-28" />
-          <Skeleton className="h-7 w-52" />
-        </div>
-        <FileCardsSkeleton count={8} />
-      </div>
-    </SkeletonStatus>
-  );
-}
 
-/** Recently opened project cards: folder icon and name, then when it was opened. */
-export function RecentProjectsSkeleton({ label }: { label?: string }) {
-  return (
-    <SkeletonStatus label={label} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {recent.map((key) => (
-        <Card key={key} size="sm">
-          <CardHeader className="flex items-center gap-2">
-            <Skeleton className="size-9 shrink-0 rounded-lg" />
-            <Skeleton className="h-4 flex-1" />
-          </CardHeader>
-          <CardContent>
-            <Skeleton className="h-3.5 w-32" />
-          </CardContent>
-        </Card>
-      ))}
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[268px_minmax(0,1fr)]">
+        <div className="order-2 flex flex-col gap-5 lg:order-1">
+          <div className="flex flex-col gap-2.5">
+            <Skeleton className="h-4 w-20" />
+            <div className="rounded-lg border border-border bg-card p-3">
+              <div className="flex flex-col gap-2.5">
+                {RAIL_ROWS.map((key) => (
+                  <div key={key} className="flex items-center justify-between">
+                    <Skeleton className="h-3.5 w-28" />
+                    <Skeleton className="h-3.5 w-10" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            <Skeleton className="h-4 w-28" />
+            <div className="rounded-lg border border-border bg-card p-4">
+              <Skeleton className="h-14 w-full" />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            <Skeleton className="h-4 w-28" />
+            <div className="rounded-lg border border-border bg-card p-3">
+              <div className="flex flex-col gap-2.5">
+                {RAIL_ROWS.slice(0, 3).map((key) => (
+                  <div key={key} className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Skeleton className="size-6 rounded-full" />
+                      <Skeleton className="h-3.5 w-28" />
+                    </div>
+                    <Skeleton className="h-3 w-10" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="order-1 flex flex-col gap-3 lg:order-2">
+          <div className="flex items-center justify-between">
+            <Skeleton className="h-4 w-16" />
+            <Skeleton className="h-3.5 w-16" />
+          </div>
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
+            {GRID_CARDS.map((key) => (
+              <div key={key} className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Skeleton className="size-8 rounded-full" />
+                    <div className="flex flex-col gap-1.5">
+                      <Skeleton className="h-4 w-32" />
+                      <Skeleton className="h-3 w-20" />
+                    </div>
+                  </div>
+                  <Skeleton className="size-6 rounded-full" />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Skeleton className="h-3.5 w-full" />
+                  <Skeleton className="h-3 w-2/3" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
     </SkeletonStatus>
   );
 }

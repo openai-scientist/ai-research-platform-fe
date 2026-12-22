@@ -7,46 +7,22 @@ import { useRouter } from "next/navigation";
 import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { Mail } from "lucide-react";
+import { toast } from "sonner";
 
-import type { FileManagerFile } from "@/app/(main)/dashboard/file-manager/_components/data";
-import { PageNav, useFitPageSize, useLoadAll, useLocalPages } from "@/components/page-nav";
+import { PageNav, useLoadAll, useLocalPages } from "@/components/page-nav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useCurrentUserQuery } from "@/hooks/use-auth-query";
 import { useInvitationsQuery } from "@/hooks/use-invitations-query";
-import { useInfiniteProjects } from "@/hooks/use-projects-query";
+import { useArchiveProjectMutation, useInfiniteProjects, useRestoreProjectMutation } from "@/hooks/use-projects-query";
 import { invitationKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
-import { PROJECT_STATUS_LABELS } from "@/lib/projects/project-status";
-import { getInitials } from "@/lib/utils";
 
 import { CreateProjectDialog } from "./create-project-dialog";
 import { ProjectInvitations } from "./project-invitations";
-import { ProjectsBrowser, projectActions, projectShowOptions, projectSortOptions } from "./projects-browser";
+import { ProjectsBrowser, type ProjectsViewMode, projectShowOptions, projectSortOptions } from "./projects-browser";
 import { ProjectsSkeleton } from "./projects-skeleton";
-
-function toProjectFile(project: ProjectItem, userId: string | undefined): FileManagerFile {
-  return {
-    actionLabels: projectActions,
-    badgeLabel: PROJECT_STATUS_LABELS[project.status],
-    href: "/projects/" + project.id,
-    icon: "project",
-    id: project.id,
-    kind: "document",
-    kindLabel: PROJECT_STATUS_LABELS[project.status],
-    modifiedAt: new Date(project.updated_at).toLocaleDateString("en-US"),
-    name: project.name,
-    owner: "Project workspace",
-    ownerInitials: getInitials(project.name),
-    shared: userId !== undefined && project.owner_user_id !== userId,
-    size: PROJECT_STATUS_LABELS[project.status],
-    starred: false,
-  };
-}
-
-const projectColumns = () =>
-  window.matchMedia("(min-width: 1280px)").matches ? 4 : window.matchMedia("(min-width: 640px)").matches ? 2 : 1;
 
 export function WorkspaceProjects({
   canCreate,
@@ -62,54 +38,62 @@ export function WorkspaceProjects({
   useEffect(() => {
     if (initialInvitationsOpen) setInvitationsOpen(true);
   }, [initialInvitationsOpen]);
+
   const [createOpen, setCreateOpen] = useState(false);
+  const [activeView, setActiveView] = useState<ProjectsViewMode>("grid");
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [show, setShow] = useState("all");
   const [sort, setSort] = useState("activity");
   const [tag, setTag] = useState("all");
+  const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
+
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
     return () => window.clearTimeout(timer);
   }, [search]);
+
   const user = useCurrentUserQuery();
   const userId = user.data?.user.id;
+  const archiveProject = useArchiveProjectMutation();
+  const restoreProject = useRestoreProjectMutation();
+
   const query = useInfiniteProjects(
     {
       include_archived: true,
       ...(debouncedSearch ? { q: debouncedSearch } : {}),
-      ...(status === "all" ? {} : { status: status as ProjectItem["status"] }),
     },
     { placeholderData: keepPreviousData },
   );
+
+  useLoadAll(query);
+
   const filtersActive = debouncedSearch !== "" || status !== "all" || show !== "all" || tag !== "all";
-  // The labels the loaded projects carry, for the Tag filter.
   const tagOptions = [
     { label: "All tags", value: "all" },
     ...[...new Set(query.projects.flatMap((project) => project.tags))]
       .sort((a, b) => a.localeCompare(b))
       .map((name) => ({ label: name, value: name })),
   ];
-  // The API lists newest first and has no sort or sharing filter, so those apply to the loaded projects.
+
   const visible = query.projects
+    .filter((project) => status === "all" || project.status === status)
     .filter((project) => show !== "shared" || (userId !== undefined && project.owner_user_id !== userId))
     .filter((project) => tag === "all" || project.tags.includes(tag))
     .sort((a, b) =>
       sort === "name" ? a.name.localeCompare(b.name) : Date.parse(b.updated_at) - Date.parse(a.updated_at),
     );
-  // Sorting and the sharing and tag filters work on what is loaded, so bring in every page and page it here.
-  useLoadAll(query);
-  // The cards sit 1, 2 or 4 across, like the grid they are drawn in; the toolbar and page bar come with them.
-  const fit = useFitPageSize({ rowHeight: 256, chrome: 150, columns: projectColumns, min: 1 });
+
   const paged = useLocalPages(visible, {
-    pageSize: fit.size,
+    pageSize: 24,
     resetKey: `${debouncedSearch}|${status}|${show}|${sort}|${tag}`,
   });
+
   const invitations = useInvitationsQuery({ limit: 1, offset: 0 });
   const count = invitations.data?.meta.pagination?.total;
-  // Something is waiting for an answer: the button says so before the page is read.
   const waiting = (count ?? 0) > 0;
+
   function changeInvitationsOpen(open: boolean) {
     if (!open && invitationsBusy) return;
     setInvitationsOpen(open);
@@ -122,36 +106,82 @@ export function WorkspaceProjects({
       }
     }
   }
+
+  function resetFilters() {
+    setSearch("");
+    setDebouncedSearch("");
+    setStatus("all");
+    setShow("all");
+    setTag("all");
+    setSort("activity");
+  }
+
+  async function handleArchive(project: ProjectItem) {
+    setBusyProjectId(project.id);
+    try {
+      await archiveProject.mutateAsync(project.id);
+      toast.success("Project archived", { description: project.name });
+    } catch {
+      // Shared mutation hook displays the API error toast.
+    } finally {
+      setBusyProjectId(null);
+    }
+  }
+
+  async function handleRestore(project: ProjectItem) {
+    setBusyProjectId(project.id);
+    try {
+      await restoreProject.mutateAsync(project.id);
+      toast.success("Project restored", { description: project.name });
+    } catch {
+      // Shared mutation hook displays the API error toast.
+    } finally {
+      setBusyProjectId(null);
+    }
+  }
+
   return (
-    <div ref={fit.ref} className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4">
       {query.isPending ? (
         <ProjectsSkeleton />
       ) : (
         <ProjectsBrowser
+          activeView={activeView}
+          onActiveViewChange={setActiveView}
+          allProjects={query.projects}
+          projects={paged.rows}
+          totalFilteredCount={visible.length}
+          userId={userId}
           canCreateProject={canCreate}
           onCreateProject={() => setCreateOpen(true)}
+          onArchiveProject={(project) => void handleArchive(project)}
+          onRestoreProject={(project) => void handleRestore(project)}
+          busyProjectId={busyProjectId}
           filtersActive={filtersActive}
-          projects={paged.rows.map((project) => toProjectFile(project, userId))}
+          pendingInvitationsCount={count ?? 0}
+          onOpenInvitations={() => changeInvitationsOpen(true)}
           toolbarControls={{
             search: { value: search, onChange: setSearch },
+            status: { value: status, onChange: setStatus },
             show: { value: show, onChange: setShow, options: projectShowOptions },
-            type: { value: status, onChange: setStatus },
             tag: { value: tag, onChange: setTag, options: tagOptions },
             sort: { value: sort, onChange: setSort, options: projectSortOptions },
+            onReset: resetFilters,
           }}
           secondaryAction={
             <Button
+              type="button"
               variant="outline"
               className={cn(
-                "relative",
+                "relative h-9 whitespace-nowrap bg-card",
                 waiting && "border-primary/50 bg-primary/5 font-medium text-foreground hover:bg-primary/10",
               )}
               onClick={() => changeInvitationsOpen(true)}
               aria-label={
-                count === undefined ? "Open project invitations" : "Open project invitations, " + count + " pending"
+                count === undefined ? "Open project invitations" : `Open project invitations, ${count} pending`
               }
             >
-              <Mail data-icon="inline-start" />
+              <Mail data-icon="inline-start" aria-hidden="true" />
               Invitations
               <Badge variant={waiting ? "default" : "secondary"} className="tabular-nums">
                 {count ?? (invitations.isPending ? "…" : "—")}
@@ -164,18 +194,20 @@ export function WorkspaceProjects({
               )}
             </Button>
           }
+          footer={<PageNav paged={paged} noun="projects" />}
         />
       )}
       {query.isError && (
         <Button
+          type="button"
           variant="outline"
           disabled={query.isFetching}
           onClick={() => void (!query.data ? query.refetch() : query.loadMore())}
+          className="self-start"
         >
           Retry
         </Button>
       )}
-      <PageNav paged={paged} noun="projects" />
       {canCreate && <CreateProjectDialog open={createOpen} onOpenChange={setCreateOpen} />}
       <Dialog open={invitationsOpen} onOpenChange={changeInvitationsOpen}>
         <DialogContent
