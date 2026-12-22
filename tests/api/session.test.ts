@@ -14,7 +14,6 @@ const accounts = [
   { email: "admin@example.com", role: PlatformRole.PlatformAdmin },
   { email: "pm@example.com", role: ProjectRole.ProjectManager },
   { email: "researcher@example.com", role: ProjectRole.Researcher },
-  { email: "reviewer@example.com", role: ProjectRole.Reviewer },
 ];
 
 // Sign-in needs a code from the inbox, so each account's session cookie comes from the environment:

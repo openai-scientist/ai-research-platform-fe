@@ -9,7 +9,6 @@ import { ProjectRole } from "@/types/enums";
 export const ROLE_CLASSNAMES: Record<ProjectRole, string> = {
   [ProjectRole.ProjectManager]: "bg-violet-500/10 text-violet-700 dark:text-violet-400",
   [ProjectRole.Researcher]: "bg-sky-500/10 text-sky-700 dark:text-sky-400",
-  [ProjectRole.Reviewer]: "bg-teal-500/10 text-teal-700 dark:text-teal-400",
 };
 
 export function RoleBadge({ role, className }: { role: ProjectRole; className?: string }) {

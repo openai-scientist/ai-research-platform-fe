@@ -27,7 +27,6 @@ function session(platformRole = PlatformRole.User): CurrentUser {
     memberships: [
       { project_id: "owned", project_name: "Owned", role: ProjectRole.ProjectManager, archived: false },
       { project_id: "research", project_name: "Research", role: ProjectRole.Researcher, archived: false },
-      { project_id: "review", project_name: "Review", role: ProjectRole.Reviewer, archived: false },
     ],
   };
 }
@@ -44,7 +43,6 @@ describe("platform and project role separation", () => {
   it.each([
     ["owned", ProjectRole.ProjectManager],
     ["research", ProjectRole.Researcher],
-    ["review", ProjectRole.Reviewer],
   ] as const)("uses only the membership for %s", (projectId, role) => {
     const user = toAuthUser(session(), projectId);
     expect(user.projectRole).toBe(role);

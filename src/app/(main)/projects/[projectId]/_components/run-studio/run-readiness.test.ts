@@ -15,6 +15,9 @@ const ready: ReadinessFacts = {
   activeRuns: { state: "ready", value: 0 },
 };
 
+/** A role the app does not give out, such as one stored before it was retired: it gets no rights. */
+const UNKNOWN_ROLE = "reviewer" as ProjectRole;
+
 const asRole = (facts: ReadinessFacts, role: ProjectRole): ReadinessFacts => ({
   ...facts,
   project: { state: "ready", value: { status: ProjectStatus.DataReady, role } },
@@ -40,13 +43,13 @@ describe("evaluateReadiness", () => {
     expect(row(ready, "budget")?.reason).toContain("$3.00 left");
   });
 
-  it("blocks a reviewer, and an archived project, without offering settings to a non-manager", () => {
-    const reviewer: ReadinessFacts = {
+  it("blocks a role it does not know, and an archived project, without offering settings to a non-manager", () => {
+    const stranger: ReadinessFacts = {
       ...ready,
-      project: { state: "ready", value: { status: ProjectStatus.DataReady, role: ProjectRole.Reviewer } },
+      project: { state: "ready", value: { status: ProjectStatus.DataReady, role: UNKNOWN_ROLE } },
     };
-    expect(row(reviewer, "access")?.status).toBe("blocked");
-    expect(row(reviewer, "access")?.actions).toEqual([]);
+    expect(row(stranger, "access")?.status).toBe("blocked");
+    expect(row(stranger, "access")?.actions).toEqual([]);
     const archived: ReadinessFacts = {
       ...ready,
       project: { state: "ready", value: { status: ProjectStatus.Archived, role: ProjectRole.ProjectManager } },
@@ -143,7 +146,7 @@ describe("evaluateReadiness", () => {
 
   it("leaves the budget out for a member, who cannot read the spending", () => {
     expect(row(asRole(ready, ProjectRole.Researcher), "budget")).toBeUndefined();
-    expect(row(asRole(ready, ProjectRole.Reviewer), "budget")).toBeUndefined();
+    expect(row(asRole(ready, UNKNOWN_ROLE), "budget")).toBeUndefined();
   });
 
   it("shows the budget to a project manager", () => {
@@ -176,7 +179,7 @@ describe("evaluateReadiness", () => {
       activeRuns: { state: "ready", value: 1 },
       spending: { state: "ready", value: { capped: true, remaining: 0, unit: "usd", enforced: true, exceeded: true } },
     };
-    for (const role of [ProjectRole.Researcher, ProjectRole.Reviewer]) {
+    for (const role of [ProjectRole.Researcher, UNKNOWN_ROLE]) {
       expect(hrefs(asRole(worst, role)).filter((href) => href.includes("/settings"))).toEqual([]);
     }
     const pm = {
@@ -188,7 +191,7 @@ describe("evaluateReadiness", () => {
 
   it("offers dataset pages only to someone who may write", () => {
     const none: ReadinessFacts = { ...ready, datasets: { state: "ready", value: [] } };
-    expect(row(asRole(none, ProjectRole.Reviewer), "dataset")?.actions).toEqual([]);
+    expect(row(asRole(none, UNKNOWN_ROLE), "dataset")?.actions).toEqual([]);
     expect(row(asRole(none, ProjectRole.Researcher), "dataset")?.actions).toHaveLength(2);
     expect(row({ ...none, project: { state: "loading" } }, "dataset")?.actions).toEqual([]);
   });

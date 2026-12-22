@@ -19,7 +19,6 @@ export const KNOWN_ROUTE_SEGMENTS = new Set([
   "onboarding",
   "privacy",
   "projects",
-  "reviews",
   "terms",
   "unauthorized",
 ]);

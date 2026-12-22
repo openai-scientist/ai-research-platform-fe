@@ -29,14 +29,11 @@ describe("project member role request guards", () => {
     expect(apiService.put).not.toHaveBeenCalled();
   });
 
-  it.each([ProjectRole.Researcher, ProjectRole.Reviewer] as const)(
-    "sends the project-scoped %s role unchanged",
-    async (role) => {
-      vi.mocked(apiService.put).mockResolvedValue({ data: { success: true } } as Awaited<
-        ReturnType<typeof apiService.put>
-      >);
-      await fetchMembers.update("project", "member", { role });
-      expect(apiService.put).toHaveBeenCalledWith("/projects/project/members/member", { role });
-    },
-  );
+  it.each([ProjectRole.Researcher] as const)("sends the project-scoped %s role unchanged", async (role) => {
+    vi.mocked(apiService.put).mockResolvedValue({ data: { success: true } } as Awaited<
+      ReturnType<typeof apiService.put>
+    >);
+    await fetchMembers.update("project", "member", { role });
+    expect(apiService.put).toHaveBeenCalledWith("/projects/project/members/member", { role });
+  });
 });

@@ -31,7 +31,6 @@ Authentication currently uses mock data (no backend required). All accounts use 
 | System Admin | `admin@gmail.com` | `/admin` |
 | Project Manager | `manager@gmail.com` | `/projects` (or last opened project) |
 | Researcher | `researcher@gmail.com` | `/projects` (or last opened project) |
-| Reviewer | `reviewer@gmail.com` | `/reviews` |
 
 ## Scripts
 
@@ -47,6 +46,5 @@ Authentication currently uses mock data (no backend required). All accounts use 
 
 - `src/app/(main)/projects` — project list and project workspace
 - `src/app/(main)/admin` — system administration
-- `src/app/(main)/reviews` — reviewer queue
 - `src/components/ui` — shadcn/ui components
 - `docs/` — BRD and PRD

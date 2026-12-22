@@ -26,7 +26,6 @@ export enum UserStatus {
 export enum ProjectRole {
   ProjectManager = "project_manager",
   Researcher = "researcher",
-  Reviewer = "reviewer",
 }
 
 export enum PlatformRole {

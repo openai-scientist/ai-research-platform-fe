@@ -130,7 +130,6 @@ export function ConfirmAction({
 /** What each role a manager can hand out lets that person do. */
 export const ROLE_DESCRIPTIONS: Record<AssignableProjectRole, string> = {
   [ProjectRole.Researcher]: "Uploads data, starts research runs and works on the results.",
-  [ProjectRole.Reviewer]: "Reviews results. Dataset access follows the project's settings.",
 };
 
 /** A role picker whose options say what the role allows; the closed trigger shows the name only. */

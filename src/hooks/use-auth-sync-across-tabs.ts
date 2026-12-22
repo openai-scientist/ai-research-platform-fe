@@ -18,7 +18,7 @@ export function useAuthSyncAcrossTabs() {
   const router = useRouter();
   const pathname = usePathname();
   const queryClient = useQueryClient();
-  const shouldRestoreSession = ["/admin", "/projects", "/reviews", "/dashboard", ONBOARDING_PATH].some(
+  const shouldRestoreSession = ["/admin", "/projects", "/dashboard", ONBOARDING_PATH].some(
     (path) => pathname === path || pathname.startsWith(`${path}/`),
   );
 

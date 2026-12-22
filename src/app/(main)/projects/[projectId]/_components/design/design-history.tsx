@@ -170,7 +170,7 @@ export function AssignDialog({
   questionText: string;
   members: ProjectMemberItem[];
 }) {
-  const writers = members.filter((m) => m.status === "active" && m.role !== "reviewer");
+  const writers = members.filter((m) => m.status === "active");
   const [assignee, setAssignee] = useState(writers[0]?.user_id ?? "");
   const [due, setDue] = useState("");
   const assign = useApiMutation(

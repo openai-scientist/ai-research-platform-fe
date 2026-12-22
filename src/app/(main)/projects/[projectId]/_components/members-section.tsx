@@ -26,7 +26,7 @@ import { InvitationRow, MemberRow, nameOf, RowsSkeleton } from "./member-rows";
 import { MembersTable } from "./members-table";
 import { perform, type WorkspaceProps } from "./workspace-ui";
 
-const ROLES = [ProjectRole.ProjectManager, ProjectRole.Researcher, ProjectRole.Reviewer] as const;
+const ROLES = [ProjectRole.ProjectManager, ProjectRole.Researcher] as const;
 type RoleFilter = "all" | ProjectRole;
 
 type MemberFilters = Omit<MemberListParams, "limit" | "offset">;

@@ -22,11 +22,9 @@ import { ApiError, type ApiResult } from "@/types/api";
 
 const FIELD_NAMES: Record<string, Record<string, string>> = {
   access: {
-    defaultRole: "default_role",
     expiry: "expiry_days",
     link: "join_link",
     approval: "join_approval",
-    reviewersSeeData: "reviewers_see_data",
   },
   runs: { tokenBudget: "token_budget", stageLimit: "stage_limit", pauseOnFailure: "pause_on_failure" },
   literature: { perRound: "per_round" },

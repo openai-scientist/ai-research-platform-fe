@@ -5,13 +5,8 @@ import { useProjectAccess } from "@/hooks/use-project-access";
 import { DATASET_FILE_TYPE_LABELS } from "@/lib/dataset-file";
 import { formatLifetime } from "@/lib/format-lifetime";
 
-import { ChoiceRow, DraftTab, type Option, SwitchRow, useDraft } from "./settings-kit";
+import { ChoiceRow, DraftTab, SwitchRow, useDraft } from "./settings-kit";
 import { SettingsGroup, SettingsRow, TagInput } from "./settings-panel";
-
-const ROLE_OPTIONS: Option[] = [
-  { value: "researcher", label: "Researcher" },
-  { value: "reviewer", label: "Reviewer" },
-];
 
 /** Who gets into the project, and how. */
 export function SettingsAccess({
@@ -26,12 +21,10 @@ export function SettingsAccess({
   const access = useProjectAccess(projectId);
   const draft = useDraft("access", {
     inviters: "managers",
-    defaultRole: "researcher",
     expiry: "7",
     domains: [] as string[],
     link: false,
     approval: true,
-    reviewersSeeData: true,
   });
   const { values: v, set } = draft;
   const maximumHours = access.context?.invitation?.maximum_ttl_hours;
@@ -69,16 +62,6 @@ export function SettingsAccess({
             { value: "managers", label: "Managers only" },
             { value: "researchers", label: "Managers and researchers" },
           ]}
-        />
-        <ChoiceRow
-          id="access-role"
-          field="defaultRole"
-          label="Default role"
-          hint="Picked first in the invite form."
-          value={v.defaultRole}
-          onChange={set("defaultRole")}
-          options={ROLE_OPTIONS}
-          disabled={readOnly}
         />
         <ChoiceRow
           id="access-expiry"
@@ -125,17 +108,6 @@ export function SettingsAccess({
           />
         )}
       </SettingsGroup>
-      <SettingsGroup title="Reviewers">
-        <SwitchRow
-          id="access-reviewer-data"
-          field="reviewersSeeData"
-          label="Reviewers can open datasets"
-          hint="Off: reviewers see results and papers, not the raw data."
-          checked={v.reviewersSeeData}
-          onChange={set("reviewersSeeData")}
-          disabled={readOnly}
-        />
-      </SettingsGroup>
     </DraftTab>
   );
 }
@@ -144,7 +116,6 @@ export function SettingsAccess({
 export function SettingsReview({ readOnly }: { readOnly: boolean }) {
   const draft = useDraft("review", {
     approvals: "1",
-    approvers: "reviewers",
     selfApproval: false,
     beforeLock: false,
     format: "latex",
@@ -178,25 +149,11 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
             label: `${count} ${count === "1" ? "approval" : "approvals"}`,
           }))}
         />
-        <ChoiceRow
-          id="review-approvers"
-          field="approvers"
-          label="Who can approve"
-          value={v.approvers}
-          onChange={set("approvers")}
-          disabled={readOnly}
-          wide
-          options={[
-            { value: "reviewers", label: "Reviewers" },
-            { value: "reviewers-managers", label: "Reviewers and managers" },
-            { value: "anyone", label: "Anyone in the project" },
-          ]}
-        />
         <SwitchRow
           id="review-before-lock"
           field="beforeLock"
-          label="Independent review before the plan is locked"
-          hint="On: an approved independent review of the run is needed before its plan can be locked."
+          label="Independent critique before a design is locked"
+          hint="On: a design is locked only after a critique by a different AI model than the assistant's."
           checked={v.beforeLock}
           onChange={set("beforeLock")}
           disabled={readOnly}

@@ -32,7 +32,6 @@ describe("project footer navigation", () => {
   it.each([
     [ProjectRole.ProjectManager, true],
     [ProjectRole.Researcher, false],
-    [ProjectRole.Reviewer, false],
     [null, false],
   ] as const)("shows Settings for %s: %s", (role, visible) => {
     const items = getProjectFooterItems("project", role);
@@ -43,7 +42,6 @@ describe("project footer navigation", () => {
   it.each([
     [ProjectRole.ProjectManager, false],
     [ProjectRole.Researcher, true],
-    [ProjectRole.Reviewer, false],
     [null, false],
   ] as const)("shows the Activity page for %s: %s", (role, visible) => {
     const items = getProjectFooterItems("project", role);

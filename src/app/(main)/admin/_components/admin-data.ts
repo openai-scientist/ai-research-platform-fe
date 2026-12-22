@@ -23,7 +23,7 @@ export const recentActivity = [
   { actor: "Noah Williams", event: "uploaded dataset", target: "clinical-trial-v4.csv", time: "18 min ago" },
   { actor: "Research Agent", event: "completed experiment", target: "EXP-2048", time: "32 min ago" },
   { actor: "Finding Agent", event: "generated finding", target: "FND-881", time: "46 min ago" },
-  { actor: "Ava Patel", event: "updated role", target: "RESEARCHER → REVIEWER", time: "1 hr ago" },
+  { actor: "Ava Patel", event: "updated role", target: "RESEARCHER → PROJECT_MANAGER", time: "1 hr ago" },
 ] as const;
 
 export const recentAlerts = [
@@ -69,16 +69,6 @@ export const users = [
     tokens: "2.8M",
     cost: "$126.40",
     lastActive: "18 min ago",
-    status: "Active" as const,
-  },
-  {
-    name: "Reviewer",
-    email: "reviewer@gmail.com",
-    role: "REVIEWER",
-    projects: 12,
-    tokens: "680K",
-    cost: "$31.70",
-    lastActive: "1 hr ago",
     status: "Active" as const,
   },
 ] as const;

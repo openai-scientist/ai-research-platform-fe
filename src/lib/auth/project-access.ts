@@ -1,16 +1,15 @@
 import { ProjectRole, ProjectStatus } from "@/types/enums";
 
-export const ASSIGNABLE_PROJECT_ROLES = [ProjectRole.Researcher, ProjectRole.Reviewer] as const;
+export const ASSIGNABLE_PROJECT_ROLES = [ProjectRole.Researcher] as const;
 export type AssignableProjectRole = (typeof ASSIGNABLE_PROJECT_ROLES)[number];
 
 export const PROJECT_ROLE_LABELS: Record<ProjectRole, string> = {
   [ProjectRole.ProjectManager]: "Project Manager",
   [ProjectRole.Researcher]: "Researcher",
-  [ProjectRole.Reviewer]: "Reviewer",
 };
 
 export function isAssignableProjectRole(role: string): role is AssignableProjectRole {
-  return role === ProjectRole.Researcher || role === ProjectRole.Reviewer;
+  return role === ProjectRole.Researcher;
 }
 
 export function canManageProjectMember(
@@ -27,9 +26,8 @@ export function canManageProjectMember(
 export function getProjectAccess(role: ProjectRole | null | undefined, status: ProjectStatus) {
   const writable = status !== ProjectStatus.Archived;
   return {
-    canRead: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher || role === ProjectRole.Reviewer,
+    canRead: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     canAccessSettings: role === ProjectRole.ProjectManager,
-    // The activity log is for the people who do the work; a Reviewer never sees it.
     canViewActivity: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     canManage: writable && role === ProjectRole.ProjectManager,
     canWrite: writable && (role === ProjectRole.ProjectManager || role === ProjectRole.Researcher),

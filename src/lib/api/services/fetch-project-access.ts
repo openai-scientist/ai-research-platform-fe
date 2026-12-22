@@ -14,7 +14,7 @@ export interface ProjectAccessContext {
     can_read_raw_datasets: boolean;
   };
   invitation: {
-    default_role: "researcher" | "reviewer";
+    default_role: "researcher";
     allowed_roles: ProjectRole[];
     allowed_domains: string[];
     configured_expiry_days: string;

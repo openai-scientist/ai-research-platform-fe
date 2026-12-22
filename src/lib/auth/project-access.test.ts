@@ -14,7 +14,6 @@ describe("project access follows the project's membership", () => {
   it.each([
     [ProjectRole.ProjectManager, true, true, true],
     [ProjectRole.Researcher, true, true, false],
-    [ProjectRole.Reviewer, true, false, false],
     [null, false, false, false],
     [undefined, false, false, false],
   ] as const)("%s has the expected read, write and manage access", (role, canRead, canWrite, canManage) => {
@@ -48,9 +47,10 @@ describe("project access follows the project's membership", () => {
   });
 });
 
-describe("only Researcher and Reviewer can be assigned", () => {
+describe("only Researcher can be assigned", () => {
   it("excludes PM from member assignment", () => {
-    expect(ASSIGNABLE_PROJECT_ROLES).toEqual([ProjectRole.Researcher, ProjectRole.Reviewer]);
+    expect(ASSIGNABLE_PROJECT_ROLES).toEqual([ProjectRole.Researcher]);
+    expect(isAssignableProjectRole("reviewer")).toBe(false);
     expect(isAssignableProjectRole(ProjectRole.ProjectManager)).toBe(false);
     expect(isAssignableProjectRole("platform_admin")).toBe(false);
   });
@@ -90,7 +90,6 @@ describe("the activity log is for people who do the work", () => {
   it.each([
     [ProjectRole.ProjectManager, true],
     [ProjectRole.Researcher, true],
-    [ProjectRole.Reviewer, false],
     [null, false],
   ] as const)("%s may view it: %s", (role, allowed) => {
     expect(getProjectAccess(role, ProjectStatus.Researching).canViewActivity).toBe(allowed);
@@ -110,7 +109,7 @@ describe("who may leave a project", () => {
     expect(getLeaveProjectBlock(project, { user_id: "pm", role: ProjectRole.ProjectManager }, 2)).toBeNull();
   });
 
-  it.each([ProjectRole.Researcher, ProjectRole.Reviewer])("lets a %s leave", (role) => {
-    expect(getLeaveProjectBlock(project, { user_id: "someone", role }, 1)).toBeNull();
+  it("lets a Researcher leave", () => {
+    expect(getLeaveProjectBlock(project, { user_id: "someone", role: ProjectRole.Researcher }, 1)).toBeNull();
   });
 });

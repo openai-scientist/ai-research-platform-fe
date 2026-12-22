@@ -149,8 +149,8 @@ const contracts: Contract[] = [
     name: "update member",
     method: "put",
     url: `${project}/members/member%2F1`,
-    call: () => fetchMembers.update(p, "member/1", { role: ProjectRole.Reviewer }),
-    body: { role: "reviewer" },
+    call: () => fetchMembers.update(p, "member/1", { role: ProjectRole.Researcher }),
+    body: { role: "researcher" },
   },
   {
     name: "remove member",
@@ -444,7 +444,7 @@ describe("API service contracts", () => {
   it.each(["active", "invited"] as const)(
     "member toolbar forwards q, role, status=%s and server pagination",
     async (status) => {
-      const params = { q: "ngo dat", role: ProjectRole.Reviewer, status, limit: 50, offset: 100 };
+      const params = { q: "ngo dat", role: ProjectRole.Researcher, status, limit: 50, offset: 100 };
       await fetchMembers.getList(p, params, signal);
       expect(adapter.mock.calls[0][0]).toMatchObject({ method: "get", url: project + "/members", params, signal });
       expect(adapter.mock.calls[0][0].params).not.toHaveProperty("email");

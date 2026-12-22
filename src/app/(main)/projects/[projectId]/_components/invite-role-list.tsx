@@ -9,7 +9,6 @@ import { ProjectRole } from "@/types/enums";
 const ROLE_TEXT: Record<ProjectRole, string> = {
   [ProjectRole.ProjectManager]: "Runs the project: members, settings, budget and archiving.",
   [ProjectRole.Researcher]: "Does the research: uploads data, starts runs and answers their stage decisions.",
-  [ProjectRole.Reviewer]: "Reads everything and leaves comments. Changes nothing.",
 };
 
 /** The role to give, as one list with a title and a line for each, in the way GitHub asks for a collaborator's role. */
