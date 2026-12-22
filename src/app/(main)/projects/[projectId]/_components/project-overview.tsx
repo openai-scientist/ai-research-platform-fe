@@ -19,6 +19,7 @@ import { ProjectStatus } from "@/types/enums";
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
 import { BudgetUsageCard } from "./budget-usage-card";
 import { ExperimentActivityCard } from "./experiment-activity-card";
+import { GettingStartedCard } from "./getting-started-card";
 import { toManagerDashboard } from "./manager-dashboard-data";
 import { ProjectKpiStrip } from "./project-kpi-strip";
 import { RecentActivityCard } from "./recent-activity-card";
@@ -122,6 +123,8 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
   return (
     <div className="flex flex-col gap-6">
       {header}
+
+      <GettingStartedCard projectId={project.id} datasetCount={datasetSummary?.total ?? null} canWrite={canWrite} />
 
       <ProjectKpiStrip
         baseUrl={baseUrl}
