@@ -21,7 +21,7 @@ export const WORKSPACE_SECTIONS: Record<
   },
   files: {
     title: "Documents",
-    description: "Share PDF, CSV, and Excel reference documents with this project.",
+    description: "Share reference documents with this project: PDF, Word, text, Markdown, CSV or Excel.",
     readOnlyDescription: "Preview and download the reference documents shared with this project.",
   },
   activity: {

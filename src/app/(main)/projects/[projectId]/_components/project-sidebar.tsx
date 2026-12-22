@@ -76,7 +76,10 @@ export function ProjectSidebar({
   const items = getProjectSidebarItems(activeProject.id).map((group) => ({
     ...group,
     items: group.items.filter(
-      (item) => item.id !== "project-datasets" || access.context?.permissions.can_read_raw_datasets,
+      // Hidden only from someone who may not read datasets, not while their access is still loading.
+      (item) =>
+        item.id !== "project-datasets" ||
+        (!access.isError && access.context?.permissions.can_read_raw_datasets !== false),
     ),
   }));
   const footerItems = getProjectFooterItems(activeProject.id, currentRole);

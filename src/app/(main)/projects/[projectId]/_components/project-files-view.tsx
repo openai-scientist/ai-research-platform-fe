@@ -117,6 +117,7 @@ export function ProjectFilesView({
           const name = member ? (member.display_name ?? member.email) : null;
           const classifiable = isClassifiableDocumentKind(file.kind);
           const paper = papersByFileId?.get(file.id) ?? null;
+          const displayName = documentDisplayName(file, paper);
           const paperStatusMeta = getDocumentPaperStatusMeta({
             confirmedType: file.classification?.confirmed_type,
             paper,
@@ -159,11 +160,13 @@ export function ProjectFilesView({
                       title={file.filename}
                       onClick={(event) => onPreview(file, event.currentTarget)}
                     >
-                      {documentDisplayName(file, paper)}
+                      {displayName}
                     </button>
-                    <span className="truncate text-muted-foreground text-xs" title={file.filename}>
-                      {file.filename}
-                    </span>
+                    {displayName !== file.filename && (
+                      <span className="truncate text-muted-foreground text-xs" title={file.filename}>
+                        {file.filename}
+                      </span>
+                    )}
                     {duplicates.has(file.id) && (
                       <span className="text-muted-foreground text-xs">Matching file detected</span>
                     )}
@@ -261,6 +264,7 @@ export function ProjectFilesView({
             const name = member ? (member.display_name ?? member.email) : null;
             const classifiable = isClassifiableDocumentKind(file.kind);
             const paper = papersByFileId?.get(file.id) ?? null;
+            const displayName = documentDisplayName(file, paper);
             return (
               <TableRow key={file.id}>
                 <TableCell className="max-w-0 pl-4">
@@ -276,11 +280,13 @@ export function ProjectFilesView({
                         aria-label={`Preview ${file.filename}`}
                         onClick={(event) => onPreview(file, event.currentTarget)}
                       >
-                        {documentDisplayName(file, paper)}
+                        {displayName}
                       </button>
-                      <span className="truncate text-muted-foreground text-xs" title={file.filename}>
-                        {file.filename}
-                      </span>
+                      {displayName !== file.filename && (
+                        <span className="truncate text-muted-foreground text-xs" title={file.filename}>
+                          {file.filename}
+                        </span>
+                      )}
                       {duplicates.has(file.id) && (
                         <span className="text-muted-foreground text-xs">Matching file detected</span>
                       )}
