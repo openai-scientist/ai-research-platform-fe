@@ -50,16 +50,21 @@ import { displayFilename } from "@/lib/display-filename";
 import { ApiError } from "@/types/api";
 
 import { stageUrl } from "../workspaces/_components/workspace-links";
+import { DatasetCsvPreview } from "./dataset-csv-preview";
+import { DatasetFileTabs, type FileTab } from "./dataset-file-tabs";
 import { formatSize, timeAgo } from "./dataset-format";
 import { RESOURCE_ROLE_META } from "./dataset-package-badge";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
 import { DatasetPackageCombineReport } from "./dataset-package-combine-report";
 import { DatasetPackageRelations } from "./dataset-package-relations";
 import { DatasetPreviewColumns } from "./dataset-preview-columns";
+import { useDatasetProfile } from "./dataset-profile";
 import { shortHash } from "./dataset-version-integrity";
 import { ListState } from "./workspace-ui";
 
 const REDACTED = "[REDACTED]";
+/** The tab of the one table the files make; no file can have this name. */
+const COMBINED = "/combined";
 const MASKED_LABEL = "Hidden to protect personal data";
 
 function MaskedCell() {
@@ -172,6 +177,80 @@ export function PackageResourcePreviewTable({
   );
 }
 
+/** Shows or hides the original values of the personal columns. */
+function PersonalDataSwitch({
+  revealed,
+  onRevealedChange,
+}: {
+  revealed: boolean;
+  onRevealedChange: (revealed: boolean) => void;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-7 whitespace-nowrap px-2 text-foreground text-xs"
+      aria-pressed={revealed}
+      title={
+        revealed
+          ? "Showing the original values. This view is recorded."
+          : "Personal data is hidden here; exports hold the original."
+      }
+      onClick={() => onRevealedChange(!revealed)}
+    >
+      {revealed ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
+      {revealed ? "Hide personal data" : "Show personal data"}
+    </Button>
+  );
+}
+
+/** The table a Data run reads: its rows, the statistics of its columns and what the checks found. */
+function CombinedTablePreview({
+  projectId,
+  version,
+  rows,
+  revealed,
+  maskingAvailable,
+  onRevealedChange,
+  onMaskingAvailable,
+}: {
+  projectId: string;
+  version: DatasetVersionItem;
+  rows: number;
+  revealed: boolean;
+  maskingAvailable: boolean;
+  onRevealedChange: (revealed: boolean) => void;
+  onMaskingAvailable: (available: boolean) => void;
+}) {
+  // The same query (and cache) as the preview's own.
+  const table = useDatasetProfile(projectId, version.dataset_id, version.id).data?.tables[0];
+  const duplicates = table?.stats?.exact_duplicate_rows;
+  const personal = table?.personal_columns.length;
+  const facts = [
+    duplicates !== undefined && `${duplicates.toLocaleString("en-US")} duplicate ${duplicates === 1 ? "row" : "rows"}`,
+    personal !== undefined && `${personal} personal data ${personal === 1 ? "column" : "columns"}`,
+    rows > 100 && "preview of the first 100 rows",
+  ].filter(Boolean);
+  return (
+    <>
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-muted-foreground text-xs">
+        <p className="tabular-nums">{["The table a Data run reads", ...facts].join(" · ")}</p>
+        {maskingAvailable && <PersonalDataSwitch revealed={revealed} onRevealedChange={onRevealedChange} />}
+      </div>
+      <DatasetCsvPreview
+        projectId={projectId}
+        datasetId={version.dataset_id}
+        version={version}
+        combined
+        inline
+        note={false}
+        revealed={revealed}
+        onMaskingAvailable={onMaskingAvailable}
+      />
+    </>
+  );
+}
+
 function PackageResourcePreviewGrid({
   projectId,
   datasetId,
@@ -182,6 +261,7 @@ function PackageResourcePreviewGrid({
   onRevealedChange,
   onMaskingAvailable,
   combinedSummary,
+  onShowCombined,
 }: {
   projectId: string;
   datasetId: string;
@@ -193,6 +273,8 @@ function PackageResourcePreviewGrid({
   onMaskingAvailable: (available: boolean) => void;
   /** What the combined table is, in a sentence, for where its statistics are worked out. */
   combinedSummary: string;
+  /** Opens the combined table; left out when the files do not combine yet. */
+  onShowCombined?: () => void;
 }) {
   const [view, setView] = useState("detail");
   const access = useProjectAccess(projectId);
@@ -303,27 +385,12 @@ function PackageResourcePreviewGrid({
                   </span>
                 </TooltipTrigger>
                 <TooltipContent className="max-w-xs">
-                  Files in a package are not profiled on upload. Column statistics are worked out on the combined table
-                  when a Data run opens it.
+                  {onShowCombined
+                    ? "Files are not profiled one by one. The statistics are in Combined table, the table a Data run reads."
+                    : "Files are profiled as one table, once they are set to combine."}
                 </TooltipContent>
               </Tooltip>
-              {showsSwitch && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 whitespace-nowrap px-2 text-foreground text-xs"
-                  aria-pressed={revealed}
-                  title={
-                    revealed
-                      ? "Showing the original values. This view is recorded."
-                      : "Personal data is hidden here; exports hold the original."
-                  }
-                  onClick={() => onRevealedChange(!revealed)}
-                >
-                  {revealed ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
-                  {revealed ? "Hide personal data" : "Show personal data"}
-                </Button>
-              )}
+              {showsSwitch && <PersonalDataSwitch revealed={revealed} onRevealedChange={onRevealedChange} />}
             </div>
           </div>
           <TabsContent value="detail" className="min-w-0">
@@ -336,13 +403,13 @@ function PackageResourcePreviewGrid({
                 <div className="flex flex-col gap-2 rounded-lg border bg-muted/25 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between">
                   <p className="text-muted-foreground">
                     This dataset is studied as one combined table ({combinedSummary}). Each column&apos;s type, missing
-                    values and distinct counts are worked out on that table when a Data run opens it, not file by file.
+                    values and distinct counts are worked out on that table, not file by file.
                   </p>
-                  <Button asChild size="sm" variant="outline" className="shrink-0">
-                    <Link prefetch={false} href={stageUrl(projectId, "data")}>
-                      Open in Data Studio
-                    </Link>
-                  </Button>
+                  {onShowCombined && (
+                    <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={onShowCombined}>
+                      Open Combined table
+                    </Button>
+                  )}
                 </div>
               }
             />
@@ -442,9 +509,15 @@ export function DatasetPackageView({
     if (orderedResources.length === 0) return null;
     return orderedResources.find((item) => item.name === selectedResourceName) ?? orderedResources[0];
   }, [orderedResources, selectedResourceName]);
+  // The combined table comes first: it is the one studied.
+  const combinedRows = detail?.combine?.status === "ok" ? detail.combine.total_rows : null;
+  const activeTab =
+    combinedRows !== null && (selectedResourceName === "" || selectedResourceName === COMBINED)
+      ? COMBINED
+      : (activeResource?.name ?? "");
 
   // Reset revealed state when switching versions or resource tabs.
-  const activeKey = `${version.id}:${activeResource?.name ?? ""}`;
+  const activeKey = `${version.id}:${activeTab}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: changing version or resource hides personal data again.
   useEffect(() => {
     setRevealed(false);
@@ -505,6 +578,24 @@ export function DatasetPackageView({
   const activeLinksCount = orderedResources.filter(
     (resource) => resource.role === "lookup" || resource.role === "stack",
   ).length;
+  const fileTabs: FileTab[] = orderedResources.map((resource) => ({
+    value: resource.name,
+    name: displayFilename(resource.original_filename ?? resource.name),
+    title: resource.original_filename ?? resource.name,
+    icon: isTabularFormat(resource.format) ? (
+      <Sheet className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+    ) : (
+      <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+    ),
+    note: RESOURCE_ROLE_META[resource.role].shortLabel,
+  }));
+  if (combinedRows !== null) {
+    fileTabs.unshift({
+      value: COMBINED,
+      name: "Combined table",
+      icon: <Table2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />,
+    });
+  }
   const showMap = hasExplicitCombination && (orderedResources.length >= 4 || activeLinksCount >= 2);
 
   return (
@@ -579,7 +670,7 @@ export function DatasetPackageView({
               resources={orderedResources}
               suggestion={relationSuggestion}
               combineReport={detail.combine}
-              selectedResource={activeResource?.name}
+              selectedResource={activeTab === COMBINED ? undefined : activeResource?.name}
               onSelectResource={setSelectedResourceName}
               compact
               hideSummary
@@ -597,34 +688,22 @@ export function DatasetPackageView({
           </EmptyHeader>
         </Empty>
       ) : (
-        <Tabs
-          value={activeResource?.name ?? orderedResources[0].name}
-          onValueChange={setSelectedResourceName}
-          className="min-w-0 gap-3 border-t pt-5"
-        >
-          <div className="min-w-0 overflow-x-auto overflow-y-hidden">
-            <TabsList className="w-max justify-start" aria-label="Files in this dataset">
-              {orderedResources.map((resource) => (
-                <TabsTrigger
-                  key={resource.name}
-                  value={resource.name}
-                  className="flex-none gap-1.5 whitespace-nowrap px-2.5"
-                >
-                  {isTabularFormat(resource.format) ? (
-                    <Sheet className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  ) : (
-                    <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-                  )}
-                  <span className="max-w-56 truncate" title={resource.original_filename ?? resource.name}>
-                    {displayFilename(resource.original_filename ?? resource.name)}
-                  </span>
-                  <span className="font-normal text-[11px] text-muted-foreground">
-                    {RESOURCE_ROLE_META[resource.role].shortLabel}
-                  </span>
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
+        <Tabs value={activeTab} onValueChange={setSelectedResourceName} className="min-w-0 gap-3 border-t pt-5">
+          <DatasetFileTabs tabs={fileTabs} active={activeTab} onSelect={setSelectedResourceName} />
+          {combinedRows !== null && (
+            <TabsContent value={COMBINED} className="mt-0 flex min-w-0 flex-col gap-2">
+              <CombinedTablePreview
+                key={packageHash}
+                projectId={projectId}
+                version={{ ...version, package_sha256: packageHash }}
+                rows={combinedRows}
+                revealed={revealed}
+                maskingAvailable={maskingAvailable}
+                onRevealedChange={setRevealed}
+                onMaskingAvailable={setMaskingAvailable}
+              />
+            </TabsContent>
+          )}
           {orderedResources.map((resource) => (
             <TabsContent key={resource.name} value={resource.name} className="mt-0 flex min-w-0 flex-col gap-2">
               <PackageResourcePreviewGrid
@@ -637,6 +716,7 @@ export function DatasetPackageView({
                 onRevealedChange={setRevealed}
                 onMaskingAvailable={setMaskingAvailable}
                 combinedSummary={analysisSummary}
+                onShowCombined={combinedRows !== null ? () => setSelectedResourceName(COMBINED) : undefined}
               />
             </TabsContent>
           ))}

@@ -566,11 +566,21 @@ export const fetchDatasets = {
   },
   getVersionDownloadUrl: (projectId: string, datasetId: string, versionId: string): string =>
     downloadUrl(versionDownloadPath(projectId, datasetId, versionId)),
-  /** `reveal` shows the original values where the project would mask them; the server records it. */
-  preview: async (projectId: string, datasetId: string, versionId: string, signal?: AbortSignal, reveal = false) => {
+  /**
+   * `reveal` shows the original values where the project would mask them; the server records it.
+   * `combined` asks a package for the one table its files make rather than for its main file.
+   */
+  preview: async (
+    projectId: string,
+    datasetId: string,
+    versionId: string,
+    signal?: AbortSignal,
+    reveal = false,
+    combined = false,
+  ) => {
     const response = await apiService.get<ApiResult<DatasetPreviewData>>(
       `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}/preview`,
-      { limit: 100, ...(reveal ? { reveal: true } : {}) },
+      { limit: 100, ...(reveal ? { reveal: true } : {}), ...(combined ? { combined: true } : {}) },
       { signal },
     );
     return response.data;

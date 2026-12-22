@@ -71,6 +71,7 @@ export function DatasetCsvPreview({
   note = true,
   revealed: controlledRevealed,
   onMaskingAvailable,
+  combined = false,
 }: {
   projectId: string;
   datasetId: string;
@@ -88,6 +89,8 @@ export function DatasetCsvPreview({
   revealed?: boolean;
   /** Told whether the project masks personal data, so the caller knows to offer the switch. */
   onMaskingAvailable?: (available: boolean) => void;
+  /** The one table a package's files combine into; without it a package has no preview here. */
+  combined?: boolean;
 }) {
   const [localOpen, setLocalOpen] = useState(false);
   const [tab, setTabState] = useState("detail");
@@ -115,7 +118,7 @@ export function DatasetCsvPreview({
   const open = controlledOpen ?? localOpen;
   const access = useProjectAccess(projectId);
   const canRead = Boolean(access.context?.permissions.can_read_raw_datasets);
-  const isPackage = isPackageVersion(version);
+  const isPackage = isPackageVersion(version) && !combined;
   const changeOpen = (value: boolean) => {
     if (!value) setRevealed(false);
     setLocalOpen(value);
@@ -124,13 +127,14 @@ export function DatasetCsvPreview({
   const query = useApiQuery(
     [
       ...projectKeys.dataset(projectId, datasetId),
-      "preview",
+      combined ? "combined-preview" : "preview",
       version.id,
+      combined ? version.package_sha256 : null,
       access.userId,
       access.context?.settings_version,
       revealed,
     ],
-    (signal) => fetchDatasets.preview(projectId, datasetId, version.id, signal, revealed),
+    (signal) => fetchDatasets.preview(projectId, datasetId, version.id, signal, revealed, combined),
     { enabled: canRead && !isPackage && (inline ? true : open), gcTime: 0 },
   );
   useDatasetAccessRefresh(projectId, query.error);
