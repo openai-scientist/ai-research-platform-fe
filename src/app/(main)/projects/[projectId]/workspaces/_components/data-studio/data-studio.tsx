@@ -561,6 +561,16 @@ export function DataStudio({
       !openApproval &&
       studioPhase === "ready",
   );
+  const agentIdle =
+    !completed &&
+    !published &&
+    !agent.isReplaying &&
+    !agent.busyAction &&
+    !turnRunning &&
+    !hasPendingApproval &&
+    !openAsk &&
+    !openApproval &&
+    agent.timeline.hasAgentActivity;
   const phaseStates = useMemo(
     () =>
       liveWorkingPhase || reviewingGoal
@@ -573,8 +583,10 @@ export function DataStudio({
                 }
               : st,
           )
-        : resolvedPhaseStates,
-    [resolvedPhaseStates, liveWorkingPhase, reviewingGoal, authoritativePhase],
+        : agentIdle
+          ? resolvedPhaseStates.map((st) => ({ ...st, paused: true }))
+          : resolvedPhaseStates,
+    [resolvedPhaseStates, liveWorkingPhase, reviewingGoal, authoritativePhase, agentIdle],
   );
 
   const followTargetSelection = useMemo<CanvasSelection>(() => {

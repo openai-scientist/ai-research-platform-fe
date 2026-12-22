@@ -1208,12 +1208,12 @@ export function HandoffScene({
       label: "Handoff brief",
       summary: latestHandoff
         ? `v${latestHandoff.version} · ${latestHandoff.current ? "Current" : "Outdated"}`
-        : "Not assembled yet",
+        : "Not published yet",
       content: latestHandoff
         ? `v${latestHandoff.version} · ${latestHandoff.current ? "Current" : "Outdated"}${
             latestHandoff.document_available ? " · Brief document ready" : " · Brief document pending"
           }`
-        : "Not assembled yet",
+        : "Not published yet",
     },
   ];
 

@@ -174,9 +174,9 @@ export function ProjectKpiStrip({
             finishedRuns > 0 ? (
               <Badge
                 className={successClassName(completedRate)}
-                title="Completed runs out of every run that has ended, including failed and stopped ones."
+                title="Completed runs out of all runs, including those still open."
               >
-                {completedRate}% completed
+                {stats.completed} of {stats.total} completed
               </Badge>
             ) : undefined
           }

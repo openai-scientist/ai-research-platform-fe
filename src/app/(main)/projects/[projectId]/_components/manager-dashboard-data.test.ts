@@ -90,6 +90,17 @@ describe("manager dashboard with stage runs", () => {
     expect(result.warnings[0]).toMatchObject({ title: "Decision needed", source: "Hypothesis #003" });
   });
 
+  it("calls an open run whose agent stopped paused, and asks to continue it", () => {
+    const result = toManagerDashboard(project, none, {
+      runs: [question],
+      waitingRunIds: new Set(),
+      pausedRunIds: new Set(["s2"]),
+    });
+    expect(result.experimentStats).toMatchObject({ running: 0, paused: 1 });
+    expect(result.nextMove).toBe("Continue the run");
+    expect(result.warnings[0]).toMatchObject({ title: "Run paused", source: "Hypothesis #003" });
+  });
+
   it("leads from a finished Data run to Hypothesis, and calls its purpose a goal", () => {
     const result = toManagerDashboard(project, none, { runs: [data], waitingRunIds: new Set() });
     expect(result.questionLabel).toBe("Goal");

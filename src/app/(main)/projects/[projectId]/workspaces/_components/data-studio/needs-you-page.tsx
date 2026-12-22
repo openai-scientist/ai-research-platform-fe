@@ -33,7 +33,7 @@ import { timeAgo } from "../../../_components/dataset-format";
 import { useCanWrite } from "../use-can-write";
 import { stageUrl } from "../workspace-links";
 import { InboxHandoffDialog } from "./inbox-handoff-dialog";
-import { type InboxItem, useProjectInbox } from "./use-project-inbox";
+import { type InboxItem, type PausedRun, useProjectInbox } from "./use-project-inbox";
 
 type Filter = "all" | "mine" | "approvals" | "resolved";
 
@@ -88,6 +88,39 @@ function StageIcon({ kind }: { kind?: InboxItem["workspaceKind"] }) {
   return <ShieldCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
 }
 
+/** Open runs that stopped without a question: nothing moves until someone continues them. */
+function PausedRuns({ runs }: { runs: readonly PausedRun[] }) {
+  return (
+    <section aria-labelledby="paused-runs-heading" className="overflow-hidden rounded-xl border bg-card">
+      <div className="flex flex-col gap-0.5 border-b bg-muted/20 px-4 py-3">
+        <h2 id="paused-runs-heading" className="font-medium text-sm">
+          Paused runs <span className="text-muted-foreground tabular-nums">({runs.length})</span>
+        </h2>
+        <p className="text-muted-foreground text-xs">These runs stopped without a question. Open one to continue it.</p>
+      </div>
+      <ul className="divide-y">
+        {runs.map((run) => (
+          <li key={run.id} className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="line-clamp-2 text-sm">{run.title}</span>
+              <span className="text-muted-foreground text-xs">
+                {run.stage} {run.tag}
+                {run.startedAt && ` · started ${timeAgo(run.startedAt)}`}
+              </span>
+            </div>
+            <Button asChild size="sm" variant="outline" className="shrink-0">
+              <Link href={run.href} aria-label={`Open ${run.stage} ${run.tag}`}>
+                Open run
+                <ArrowRight data-icon="inline-end" aria-hidden="true" />
+              </Link>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function NeedsYouView({
   projectId,
   items,
@@ -96,6 +129,7 @@ export function NeedsYouView({
   isError = false,
   isFetching = false,
   activeRunsCount = 0,
+  pausedRuns = [],
   onRefresh,
 }: {
   projectId: string;
@@ -105,6 +139,7 @@ export function NeedsYouView({
   isError?: boolean;
   isFetching?: boolean;
   activeRunsCount?: number;
+  pausedRuns?: readonly PausedRun[];
   onRefresh?: () => void;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
@@ -141,7 +176,7 @@ export function NeedsYouView({
   const questionHref = stageUrl(projectId, "question");
   const columns = 6;
 
-  let waitingCaption = counts.all > 0 ? "Action required to continue" : "No blockers right now";
+  let waitingCaption = counts.all > 0 ? "Action required to continue" : "No answers or approvals waiting";
   if (loading) waitingCaption = "Checking your runs…";
   const summaryCards: Array<{
     key: Filter;
@@ -210,7 +245,7 @@ export function NeedsYouView({
                   <span className="size-1.5 animate-pulse rounded-full bg-amber-500" aria-hidden />
                   <span className="tabular-nums">{counts.all}</span> waiting
                 </Badge>
-              ) : (
+              ) : pausedRuns.length > 0 ? null : (
                 <Badge
                   variant="outline"
                   className="h-5 gap-1 border-emerald-600/25 bg-emerald-500/10 px-2 font-medium text-[11px] text-emerald-800 dark:border-emerald-400/30 dark:text-emerald-300"
@@ -282,6 +317,8 @@ export function NeedsYouView({
           );
         })}
       </section>
+
+      {!loading && pausedRuns.length > 0 && <PausedRuns runs={pausedRuns} />}
 
       {/* Full-width Queue Table Card */}
       <section
@@ -388,7 +425,9 @@ export function NeedsYouView({
                             ? "No run decisions waiting"
                             : filter === "approvals"
                               ? "No handoff approvals waiting"
-                              : "You are all caught up"}
+                              : pausedRuns.length > 0
+                                ? "No decisions or approvals waiting"
+                                : "You are all caught up"}
                     </h2>
                     <p className="mt-1 max-w-md text-muted-foreground text-xs leading-relaxed">
                       {term
@@ -396,7 +435,7 @@ export function NeedsYouView({
                         : filter === "resolved"
                           ? "Approved and rejected workspace handoffs appear here. Answered run decisions remain in each run's timeline."
                           : activeRunsCount > 0
-                            ? `${activeRunsCount} active ${activeRunsCount === 1 ? "run is" : "runs are"} running without open gates right now.`
+                            ? `${activeRunsCount} active ${activeRunsCount === 1 ? "run is" : "runs are"} working and will ask here when they need you.`
                             : "Nothing across this project is waiting for your decision or approval right now."}
                     </p>
 
@@ -580,7 +619,7 @@ export function NeedsYouView({
 
 export function NeedsYouPage({ project }: { project: ProjectItem }) {
   const canWrite = useCanWrite(project);
-  const { items, activeRunsCount, isPending, isFetching, isError, refetch } = useProjectInbox(project.id);
+  const { items, activeRunsCount, pausedRuns, isPending, isFetching, isError, refetch } = useProjectInbox(project.id);
   return (
     <NeedsYouView
       projectId={project.id}
@@ -590,6 +629,7 @@ export function NeedsYouPage({ project }: { project: ProjectItem }) {
       isError={isError}
       isFetching={isFetching}
       activeRunsCount={activeRunsCount}
+      pausedRuns={pausedRuns}
       onRefresh={() => void refetch()}
     />
   );

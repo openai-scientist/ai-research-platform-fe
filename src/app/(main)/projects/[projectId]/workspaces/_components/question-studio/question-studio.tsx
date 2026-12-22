@@ -61,6 +61,7 @@ import {
   HswSettingsView,
 } from "./hsw-workspace-views";
 import { PinDataCardDialog } from "./pin-data-card-dialog";
+import { lastPublicationDeclined, PUBLISH_AGAIN_PROMPT } from "./publication-request";
 import { ContextScene, QuestionScene } from "./scenes/context-question-scene";
 import { CritiqueScene, HandoffScene } from "./scenes/critique-handoff-scene";
 import { HypothesisScene } from "./scenes/hypothesis-scene";
@@ -389,6 +390,7 @@ export function QuestionStudio({
     };
   }, [currentRun.id, hswCompletedReady, hswRunToastDescription, project.id, queryClient, workspace.id]);
   const [nowMode, setComposerMode] = useNowComposerMode(openAsk?.callId);
+  const idle = currentRun.status === "running" && !turnRunning && !hasWaiting;
   const steps: StudioStep<QuestionPhaseKey>[] = PHASE_ORDER.map(({ key, label, group }) => ({
     note: {
       context: "Study context",
@@ -412,7 +414,9 @@ export function QuestionStudio({
         ? "needs_you"
         : turnRunning && phasesQuery.data?.current === key && phaseMap.get(key)?.state !== "done"
           ? "in_progress"
-          : (phaseMap.get(key)?.state ?? "unknown"),
+          : idle && phaseMap.get(key)?.state === "in_progress"
+            ? "paused"
+            : (phaseMap.get(key)?.state ?? "unknown"),
   }));
   const runFailed = currentRun.status === "failed";
   const runStopped = currentRun.status === "stopped" || currentRun.status === "abandoned";
@@ -451,6 +455,9 @@ export function QuestionStudio({
   const critiqueStale =
     (serverCurrentPhase === "critique" || serverCurrentPhase === "handoff") &&
     (studioSummaryQuery.data?.review?.critique?.state ?? "").toLowerCase() === "stale";
+  const critiqueFailed =
+    (serverCurrentPhase === "critique" || serverCurrentPhase === "handoff") &&
+    (studioSummaryQuery.data?.review?.critique?.state ?? "").toLowerCase() === "failed";
   const [rerunningCritique, setRerunningCritique] = useState(false);
   const [restating, setRestating] = useState(false);
   // Once the Run's review rounds are spent, another round is refused: the agent records each
@@ -469,21 +476,53 @@ export function QuestionStudio({
   }, [studioSummaryQuery.data?.review?.readiness?.levels, progressQuery.data?.hypotheses]);
   // Nothing is in the review yet: the next action starts it rather than continues it.
   const startsLiterature = serverCurrentPhase === "literature" && !turnFailed && noStudiesYet(studioSummaryQuery.data);
-  const bannerExplanation = useMemo(
-    () =>
-      pauseExplanation && critiqueStale
-        ? {
-            ...pauseExplanation,
-            tone: "warning" as const,
-            title: roundsSpent ? "Review rounds used up" : "Review out of date",
-            reason: roundsSpent
-              ? `The ${critiqueRounds?.max ?? 3} review rounds of this run are spent. Ask the agent to record each finding you repaired, then complete the run with a short summary of the fixes.${unreadLabels.length > 0 ? ` The review never read ${unreadLabels.join(", ")}: it can be handed off only as the repair of a review finding; if it is not one, start a new run from the same Data Card.` : ""}`
-              : "The hypotheses changed after the independent review. Only you can start another review round; the agent cannot run it.",
-            fullDetail: pauseExplanation.reason,
-          }
-        : pauseExplanation,
-    [critiqueRounds?.max, critiqueStale, pauseExplanation, roundsSpent, unreadLabels],
-  );
+  // The agent does not repeat a request to publish that was declined: only the researcher reopens it.
+  const publicationDeclined =
+    serverCurrentPhase === "handoff" &&
+    !critiqueStale &&
+    !critiqueFailed &&
+    lastPublicationDeclined(agent.timeline.items);
+  const rerunReview = critiqueStale || (critiqueFailed && !roundsSpent);
+  const bannerExplanation = useMemo(() => {
+    if (pauseExplanation && critiqueFailed && !roundsSpent) {
+      return {
+        ...pauseExplanation,
+        tone: "warning" as const,
+        title: "The review did not finish",
+        reason:
+          "The Critic could not complete its comparison, so this run has no independent review yet. Run it again.",
+        fullDetail: null,
+      };
+    }
+    if (pauseExplanation && publicationDeclined) {
+      return {
+        ...pauseExplanation,
+        tone: "warning" as const,
+        title: "Not published: you declined the last request",
+        reason: "Nothing was published. When the package is ready, ask for a new request and approve it.",
+        fullDetail: pauseExplanation.fullDetail ?? pauseExplanation.reason,
+      };
+    }
+    return pauseExplanation && critiqueStale
+      ? {
+          ...pauseExplanation,
+          tone: "warning" as const,
+          title: roundsSpent ? "Review rounds used up" : "Review out of date",
+          reason: roundsSpent
+            ? `The ${critiqueRounds?.max ?? 3} review rounds of this run are spent. Ask the agent to record each finding you repaired, then complete the run with a short summary of the fixes.${unreadLabels.length > 0 ? ` The review never read ${unreadLabels.join(", ")}: it can be handed off only as the repair of a review finding; if it is not one, start a new run from the same Data Card.` : ""}`
+            : "The hypotheses changed after the independent review. Only you can start another review round; the agent cannot run it.",
+          fullDetail: pauseExplanation.reason,
+        }
+      : pauseExplanation;
+  }, [
+    critiqueFailed,
+    critiqueRounds?.max,
+    critiqueStale,
+    pauseExplanation,
+    publicationDeclined,
+    roundsSpent,
+    unreadLabels,
+  ]);
   const rerunCritique = async () => {
     if (rerunningCritique) return;
     setRerunningCritique(true);
@@ -809,7 +848,7 @@ export function QuestionStudio({
                 liveSteps={agent.timeline.liveSteps}
                 turnStartedAtMs={agent.timeline.turnStartedAtMs}
                 turnStatus={agent.timeline.turnStatus}
-                pauseExplanation={pauseExplanation}
+                pauseExplanation={bannerExplanation}
                 activeActor={agent.timeline.activeActor}
                 streamStatus={agent.streamStatus}
                 selection={null}
@@ -989,13 +1028,15 @@ export function QuestionStudio({
                         ? undefined
                         : critiqueStale && roundsSpent
                           ? "Record repairs"
-                          : critiqueStale
+                          : rerunReview
                             ? rerunningCritique
                               ? "Running critique…"
                               : "Re-run critique"
-                            : startsLiterature
-                              ? "Start literature review"
-                              : `${turnFailed ? "Retry" : "Continue"} ${workingPhaseMeta.label}`
+                            : publicationDeclined
+                              ? "Request publication again"
+                              : startsLiterature
+                                ? "Start literature review"
+                                : `${turnFailed ? "Retry" : "Continue"} ${workingPhaseMeta.label}`
                     }
                     disabled={Boolean(agent.busyAction) || rerunningCritique}
                     onContinue={
@@ -1006,15 +1047,17 @@ export function QuestionStudio({
                               "The review rounds of this run are spent. For every review finding that the changes since the review repaired, record it as fixed with record_finding_recheck, citing the evidence you checked; when a new or revised hypothesis is that repair, cite its id as evidence. Change nothing else.",
                             );
                           }
-                        : isRunWritable && critiqueStale
+                        : isRunWritable && rerunReview
                           ? () => void rerunCritique()
                           : isRunWritable
                             ? () => {
                                 handleFollowAgent();
                                 void agent.sendText(
-                                  startsLiterature
-                                    ? LITERATURE_START_PROMPT
-                                    : `Continue working on ${workingPhaseMeta.label} (${serverCurrentPhase}) and advance through the remaining phases until the next decision or handoff.`,
+                                  publicationDeclined
+                                    ? PUBLISH_AGAIN_PROMPT
+                                    : startsLiterature
+                                      ? LITERATURE_START_PROMPT
+                                      : `Continue working on ${workingPhaseMeta.label} (${serverCurrentPhase}) and advance through the remaining phases until the next decision or handoff.`,
                                 );
                               }
                             : undefined

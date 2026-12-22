@@ -10,10 +10,11 @@ import type { ProjectDashboard } from "./project-dashboard-data";
 
 const MAX_ATTENTION_ITEMS = 5;
 
-/** The runs of the stages (Data, Hypothesis, Design, Execution), and which of them wait for an answer. */
+/** The runs of the stages (Data, Hypothesis, Design, Execution), which of them wait for an answer and which are paused. */
 export interface StageResearch {
   runs: readonly StageRun[];
   waitingRunIds: ReadonlySet<string>;
+  pausedRunIds?: ReadonlySet<string>;
 }
 
 /** A run of either kind, a research flow run or a stage run, as the overview counts and lists it. */
@@ -46,7 +47,7 @@ const STAGE_NAMES: Record<string, string> = {
   execution: "Execution",
 };
 
-function stageStatus(run: StageRun, waiting: boolean): RunStatus {
+function stageStatus(run: StageRun, waiting: boolean, paused: boolean): RunStatus {
   switch (run.status) {
     case "completed":
       return RunStatus.Completed;
@@ -57,11 +58,12 @@ function stageStatus(run: StageRun, waiting: boolean): RunStatus {
       return RunStatus.Stopped;
     default:
       if (run.finished_at) return RunStatus.Stopped;
-      return waiting ? RunStatus.AwaitingReview : RunStatus.Running;
+      if (waiting) return RunStatus.AwaitingReview;
+      return paused ? RunStatus.Paused : RunStatus.Running;
   }
 }
 
-function fromStageRun(projectId: string, run: StageRun, waiting: boolean): OverviewRun {
+function fromStageRun(projectId: string, run: StageRun, waiting: boolean, paused: boolean): OverviewRun {
   const kind = run.workspace.kind ?? "data";
   const stage = STAGE_NAMES[kind] ?? run.workspace.name ?? "Research";
   const dataset = run.datasets?.find((item) => item.role === "primary") ?? run.datasets?.[0];
@@ -71,7 +73,7 @@ function fromStageRun(projectId: string, run: StageRun, waiting: boolean): Overv
     name: `${stage} #${String(run.number).padStart(3, "0")}`,
     title: run.title ? run.title : null,
     question: run.purpose ? run.purpose : run.title,
-    status: stageStatus(run, waiting),
+    status: stageStatus(run, waiting, paused),
     createdAt: startedAt,
     startedAt,
     updatedAt: run.finished_at ?? startedAt,
@@ -111,6 +113,8 @@ function nextStageMove(projectId: string, run: OverviewRun): { label: string; hr
   switch (run.status) {
     case RunStatus.AwaitingReview:
       return { label: "Answer the agent", href: run.href };
+    case RunStatus.Paused:
+      return { label: "Continue the run", href: run.href };
     case RunStatus.Failed:
       return { label: "Check why it stopped", href: run.href };
     case RunStatus.Stopped:
@@ -184,7 +188,9 @@ export function toManagerDashboard(
     ...data.runs.map((run, index) =>
       fromResearchRun(project.id, run, data.runs.length - index, index === 0 ? (data.dataset?.name ?? null) : null),
     ),
-    ...stages.runs.map((run) => fromStageRun(project.id, run, stages.waitingRunIds.has(run.id))),
+    ...stages.runs.map((run) =>
+      fromStageRun(project.id, run, stages.waitingRunIds.has(run.id), Boolean(stages.pausedRunIds?.has(run.id))),
+    ),
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const latest = runs.at(0);
   const next = latest?.kind

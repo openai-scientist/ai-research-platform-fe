@@ -22,6 +22,8 @@ export type WorkflowPhaseKey = PhaseKey;
 export type WorkflowPhaseStatusKind = "done" | "in_progress" | "needs_you" | "not_started" | "blocked_by_seal";
 
 export interface DerivedPhaseState {
+  /** The step is under way but its agent stopped without a question: a person continues it. */
+  paused?: boolean;
   /** 1-based ordinal (`phase + 1` from backend `GET /data/progress`). */
   phase: WorkflowPhaseNumber;
   key: WorkflowPhaseKey;

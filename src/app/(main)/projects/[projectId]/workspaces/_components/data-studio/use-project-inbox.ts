@@ -41,6 +41,16 @@ export interface InboxItem {
   state: "open" | "pending" | "approved" | "rejected";
 }
 
+/** A run that is still open while its agent neither works nor waits for an answer: a person continues it. */
+export interface PausedRun {
+  id: string;
+  tag: string;
+  stage: string;
+  title: string;
+  startedAt: string | null;
+  href: string;
+}
+
 function asIsoString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
@@ -108,7 +118,19 @@ export function useProjectInbox(projectId: string) {
   });
 
   const items: InboxItem[] = [];
+  const pausedRuns: PausedRun[] = [];
   runs.forEach((run, index) => {
+    const working = sessions[index]?.data?.filter((session) => session.role !== "tutor" && session.role !== "critic");
+    if (working?.every((session) => session.status !== "running" && session.status !== "waiting_approval")) {
+      pausedRuns.push({
+        id: run.id,
+        tag: `#${String(run.number).padStart(3, "0")}`,
+        stage: run.workspace.kind === "question" ? "Hypothesis" : "Data",
+        title: run.title || "Untitled run",
+        startedAt: run.started_at ?? null,
+        href: `${workspaceUrl(projectId, run.workspace.id)}?runId=${encodeURIComponent(run.id)}`,
+      });
+    }
     const waiting = sessions[index]?.data?.some(
       (session) => session.role !== "tutor" && session.role !== "critic" && session.status === "waiting_approval",
     );
@@ -247,7 +269,9 @@ export function useProjectInbox(projectId: string) {
   return {
     items,
     open: items.filter((item) => item.state === "open" || item.state === "pending"),
-    activeRunsCount: runs.length,
+    pausedRuns,
+    /** Open runs whose agent is working or waits for an answer. */
+    activeRunsCount: runs.length - pausedRuns.length,
     isPending: history.isPending || links.isPending || sessions.some((query) => query.isPending),
     isFetching: history.isFetching || links.isFetching || sessions.some((query) => query.isFetching),
     isError,

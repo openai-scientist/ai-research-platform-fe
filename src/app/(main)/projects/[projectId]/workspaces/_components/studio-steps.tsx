@@ -15,6 +15,7 @@ const statuses = {
   done: "Done",
   needs_you: "Needs you",
   in_progress: "In progress",
+  paused: "Paused",
   not_started: "Not started",
   blocked_by_seal: "Blocked by seal",
   not_applicable: "Not applicable",
@@ -58,11 +59,12 @@ export function dataSteps(states: readonly DerivedPhaseState[]): StudioStep<Work
   const firstPendingIdx = states.findIndex((s) => s.status !== "done");
   const frontierIdx = Math.max(currentIdx, firstPendingIdx);
 
-  return states.map(({ key, title, status, needsYou }, index) => {
+  return states.map(({ key, title, status, needsYou, paused }, index) => {
     const isFuture = frontierIdx >= 0 && index > frontierIdx;
     const rawNeedsYou = (needsYou && status !== "done") || status === "needs_you";
-    const resolvedStatus: StudioStep["status"] =
-      isFuture && rawNeedsYou ? "not_started" : rawNeedsYou ? "needs_you" : status;
+    let resolvedStatus: StudioStep["status"] = status;
+    if (rawNeedsYou) resolvedStatus = isFuture ? "not_started" : "needs_you";
+    else if (paused && status === "in_progress") resolvedStatus = "paused";
     return {
       key,
       label: title,
@@ -85,6 +87,7 @@ function StepMark({ status }: { status: StudioStep["status"] }) {
         )}
       />
     );
+  if (status === "paused") return <span aria-hidden className="size-2 shrink-0 rounded-full bg-muted-foreground/65" />;
   const Icon = { done: Check, blocked_by_seal: Lock, not_applicable: Minus, unknown: Circle, not_started: Circle }[
     status
   ];
@@ -201,6 +204,10 @@ export function StudioSteps<K extends string>({
                 case "in_progress":
                   node = "bg-sky-500 text-white ring-sky-500";
                   note = "In progress";
+                  break;
+                case "paused":
+                  node = "bg-background text-foreground ring-foreground/60";
+                  note = "Paused";
                   break;
                 case "needs_you":
                   node = "bg-amber-500 text-white ring-amber-500";

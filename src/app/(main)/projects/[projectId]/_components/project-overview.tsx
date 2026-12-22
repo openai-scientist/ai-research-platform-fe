@@ -133,6 +133,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
   const dashboard = toManagerDashboard(project, research.data, {
     runs: history.data.data,
     waitingRunIds: new Set(inbox.items.filter((item) => item.kind === "decision").map((item) => item.runId)),
+    pausedRunIds: new Set(inbox.pausedRuns.map((run) => run.id)),
   });
   const runsHref = dashboard.runsHref ?? stageUrl(project.id, "question");
   // Runs of the stages have no budget of their own, so there is nothing to show beside the chart.
